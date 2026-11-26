@@ -5,12 +5,19 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 /// Lector de Google en el teléfono: sin internet y sin enviar la foto a ningún lado.
 bool get ocrAvailable => Platform.isAndroid || Platform.isIOS;
 
+String? _lastError;
+
+/// Por qué falló la última lectura (null si no falló). Diagnóstico temporal del lector.
+String? get lastOcrError => _lastError;
+
 Future<String?> readTextFromImage(String path) async {
+  _lastError = null;
   final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     final result = await recognizer.processImage(InputImage.fromFilePath(path));
     return result.text;
-  } catch (_) {
+  } catch (e) {
+    _lastError = e.toString();
     return null;
   } finally {
     await recognizer.close();

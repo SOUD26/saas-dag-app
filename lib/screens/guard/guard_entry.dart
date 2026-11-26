@@ -59,9 +59,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   void _go(int step) => setState(() => _step = step);
 
-  Future<String?> _takePhoto({int quality = 85}) async {
+  Future<String?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
     try {
-      final x = await _picker.pickImage(source: ImageSource.camera, maxWidth: 1600, imageQuality: quality);
+      final x = await _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
       return x?.path;
     } catch (_) {
       if (mounted) {
@@ -72,8 +72,18 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     }
   }
 
+  // Diagnóstico temporal (2026-11-25): cuando no se lee, muestra qué vio el lector para encontrar la causa.
+  // Quitar cuando el lector funcione en teléfonos reales.
+  String _ocrHint(String? text) {
+    if (text == null) return 'Lector: ${lastOcrError ?? 'no respondió'}';
+    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (t.isEmpty) return 'Lector: no vio letras en la foto.';
+    return 'Lector vio: «${t.length > 90 ? '${t.substring(0, 90)}…' : t}»';
+  }
+
   Future<void> _photoPlate() async {
-    final path = await _takePhoto();
+    // Más resolución que el DPI: la placa suele salir pequeña en la foto. La foto se borra al leerla.
+    final path = await _takePhoto(maxWidth: 2400);
     if (path == null || !mounted) return;
     setState(() => _reading = true);
     final text = await readTextFromImage(path);
@@ -86,7 +96,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     });
     if (plate == null) {
       await showDone(context,
-          title: 'No se leyó la placa', sub: 'Escríbala con el teclado.', color: gOrange, icon: Icons.edit_rounded);
+          title: 'No se leyó la placa', sub: 'Escríbala con el teclado.\n\n${_ocrHint(text)}', color: gOrange, icon: Icons.edit_rounded);
     }
   }
 
@@ -114,7 +124,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     if (r?.cui == null) {
       await showDone(context,
           title: 'No se leyó el número',
-          sub: 'La foto quedó guardada. Escriba el número y el nombre.',
+          sub: 'La foto quedó guardada. Escriba el número y el nombre.\n\n${_ocrHint(text)}',
           color: gOrange,
           icon: Icons.edit_rounded);
     }
