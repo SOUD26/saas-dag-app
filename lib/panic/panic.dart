@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/profile.dart';
+import '../push/native_alarm.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
 
@@ -379,6 +380,7 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   Future<void> _attend(Map<String, dynamic> e) async {
+    unawaited(NativeAlarm.stopAll());
     try {
       final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}) as bool;
       if (first) {

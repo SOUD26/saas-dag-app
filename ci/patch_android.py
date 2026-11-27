@@ -24,13 +24,40 @@ for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
 
 # Alarma de pánico con la app cerrada: notificaciones (Android 13+), batería sin restricción,
 # acceso a "No molestar" y vibración. El canal con sirena se crea en MainActivity.kt.
-for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE"):
+for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE",
+             "USE_FULL_SCREEN_INTENT", "WAKE_LOCK"):
     if f"android.permission.{perm}" not in text:
         text = text.replace(
             "<application",
             f'<uses-permission android:name="android.permission.{perm}"/>\n    <application',
             1,
         )
+
+# Alarma nativa: servicio propio de Firebase (reemplaza al del plugin, al que hereda) y pantalla roja
+# que se enciende sobre el bloqueo. Ver PanicMessagingService.kt / PanicAlarm.kt / PanicAlarmActivity.kt.
+if 'xmlns:tools=' not in text:
+    text = text.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android"',
+                        '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:tools="http://schemas.android.com/tools"', 1)
+if "PanicMessagingService" not in text:
+    block = (
+        '        <service android:name="io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingService"\n'
+        '            tools:node="remove"/>\n'
+        '        <service android:name=".PanicMessagingService" android:exported="false">\n'
+        '            <intent-filter>\n'
+        '                <action android:name="com.google.firebase.MESSAGING_EVENT"/>\n'
+        '            </intent-filter>\n'
+        '        </service>\n'
+        '        <activity android:name=".PanicAlarmActivity"\n'
+        '            android:exported="false"\n'
+        '            android:showWhenLocked="true"\n'
+        '            android:turnScreenOn="true"\n'
+        '            android:launchMode="singleTop"\n'
+        '            android:excludeFromRecents="true"\n'
+        '            android:taskAffinity="com.saasdag.panic"\n'
+        '            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"/>\n'
+        '    </application>'
+    )
+    text = text.replace("    </application>", block, 1)
 
 # Llamar al supervisor con un toque (Android 11+ exige declarar la intención de marcar).
 if "android.intent.action.DIAL" not in text:

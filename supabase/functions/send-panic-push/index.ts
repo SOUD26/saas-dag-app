@@ -1,6 +1,7 @@
 // Envía la notificación de pánico (FCM) al supervisor del sitio y a los administradores de la empresa.
-// Lo llama un disparador de la base (pg_net) cuando entra un pánico. verify_jwt activo: se llama con la llave pública.
-// No guarda ni envía ningún dato personal: solo "PÁNICO · nombre · sitio". Las reglas de quién lo recibe viven aquí
+// Lo llaman disparadores de la base (pg_net): al entrar un pánico (kind "panic") y cuando alguien lo atiende
+// (kind "attended", para callar la alarma en los demás teléfonos). verify_jwt activo: se llama con la llave pública.
+// Envía solo lo necesario para la alarma: nombre de quien lo disparó, sitio y su teléfono (para LLAMAR). Las reglas de quién lo recibe viven aquí
 // y en la base; el súper admin NO lo recibe (decisión de Isaac).
 // Secreto necesario: FCM_SERVICE_ACCOUNT (el JSON de la cuenta de servicio de Firebase). Sin él, no hace nada.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -45,8 +46,11 @@ async function accessToken(sa: { client_email: string; private_key: string }): P
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "método no permitido" }, 405);
   let eventId = "";
+  let kind = "panic";
   try {
-    eventId = String((await req.json()).event_id ?? "");
+    const b = await req.json();
+    eventId = String(b.event_id ?? "");
+    kind = b.kind === "attended" ? "attended" : "panic";
   } catch {
     return json({ error: "cuerpo inválido" }, 400);
   }
@@ -63,25 +67,35 @@ Deno.serve(async (req: Request) => {
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-  // Se reclama una sola vez: si la función se llama dos veces, la segunda no envía nada.
-  const { data: claimed } = await db
-    .from("panic_events")
-    .update({ push_sent_at: new Date().toISOString() })
-    .eq("id", eventId)
-    .is("push_sent_at", null)
-    .select("id, company_id, site_id, sender_id, sender_name, attended_at")
-    .maybeSingle();
-  if (!claimed) return json({ ok: true, sent: 0, reason: "ya enviado o no existe" });
+  type Ev = {
+    id: string; company_id: string; site_id: string; sender_id: string; sender_name: string | null;
+    sender_phone: string | null; attended_by: string | null; attended_name: string | null;
+  };
+  const cols = "id, company_id, site_id, sender_id, sender_name, sender_phone, attended_by, attended_name";
+  let ev: Ev | null = null;
+  if (kind === "panic") {
+    // Se reclama una sola vez: si la función se llama dos veces, la segunda no envía nada.
+    const { data } = await db.from("panic_events")
+      .update({ push_sent_at: new Date().toISOString() })
+      .eq("id", eventId).is("push_sent_at", null).select(cols).maybeSingle();
+    ev = data as Ev | null;
+    if (!ev) return json({ ok: true, sent: 0, reason: "ya enviado o no existe" });
+  } else {
+    const { data } = await db.from("panic_events").select(cols).eq("id", eventId).maybeSingle();
+    ev = data as Ev | null;
+    if (!ev || !ev.attended_by) return json({ ok: true, sent: 0, reason: "no atendido o no existe" });
+  }
 
-  const { data: site } = await db.from("sites").select("name").eq("id", claimed.site_id).maybeSingle();
-  const { data: sups } = await db.from("supervisor_sites").select("supervisor_id").eq("site_id", claimed.site_id);
+  const { data: site } = await db.from("sites").select("name").eq("id", ev.site_id).maybeSingle();
+  const { data: sups } = await db.from("supervisor_sites").select("supervisor_id").eq("site_id", ev.site_id);
   const { data: admins } = await db
-    .from("profiles").select("id").eq("role", "company_admin").eq("company_id", claimed.company_id).eq("active", true);
+    .from("profiles").select("id").eq("role", "company_admin").eq("company_id", ev.company_id).eq("active", true);
   const ids = new Set<string>([
     ...(sups ?? []).map((r: { supervisor_id: string }) => r.supervisor_id),
     ...(admins ?? []).map((r: { id: string }) => r.id),
   ]);
-  ids.delete(claimed.sender_id);
+  ids.delete(ev.sender_id);
+  if (kind === "attended" && ev.attended_by) ids.delete(ev.attended_by);
   if (ids.size === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios" });
 
   // Solo personas activas (un supervisor desactivado no recibe).
@@ -98,6 +112,19 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, reason: String((e as Error).message) });
   }
 
+  // Mensaje SOLO DE DATOS y prioridad alta: lo recibe el servicio nativo de la app aunque esté cerrada
+  // y arma la alarma que suena sin parar. (Con "notification" Android lo mostraría como aviso normal.)
+  const data: Record<string, string> = kind === "panic"
+    ? {
+      type: "panic",
+      event_id: ev.id,
+      site_id: ev.site_id,
+      sender_name: ev.sender_name ?? "Alguien",
+      site_name: site?.name ?? "Sitio",
+      sender_phone: ev.sender_phone ?? "",
+    }
+    : { type: "panic_attended", event_id: ev.id, attended_name: ev.attended_name ?? "Otra persona" };
+
   let sent = 0;
   const dead: string[] = [];
   await Promise.all(tokens.map(async (t: { id: string; token: string }) => {
@@ -105,22 +132,7 @@ Deno.serve(async (req: Request) => {
       method: "POST",
       headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: {
-          token: t.token,
-          notification: { title: "PÁNICO", body: `${claimed.sender_name} · ${site?.name ?? "sitio"}` },
-          data: { type: "panic", event_id: claimed.id, site_id: claimed.site_id },
-          android: {
-            priority: "HIGH",
-            ttl: "600s",
-            notification: {
-              channel_id: "panic_alarm",
-              sound: "siren",
-              notification_priority: "PRIORITY_MAX",
-              visibility: "PUBLIC",
-              default_vibrate_timings: true,
-            },
-          },
-        },
+        message: { token: t.token, data, android: { priority: "HIGH", ttl: kind === "panic" ? "900s" : "3600s" } },
       }),
     });
     if (res.ok) {
@@ -131,5 +143,5 @@ Deno.serve(async (req: Request) => {
     }
   }));
   if (dead.length > 0) await db.from("device_tokens").delete().in("id", dead);
-  return json({ ok: true, sent, removed: dead.length });
+  return json({ ok: true, kind, sent, removed: dead.length });
 });

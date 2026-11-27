@@ -1,40 +1,72 @@
 package com.saasdag.saas_dag_app
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.media.AudioAttributes
+import android.content.ComponentName
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        crearCanalDePanico()
+        PanicAlarm.ensureChannels(this)
     }
 
-    // Canal "panic_alarm": sirena propia, volumen de alarma, vibración larga y visible con el teléfono
-    // bloqueado. Debe existir ANTES de que llegue la primera notificación de pánico.
-    private fun crearCanalDePanico() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val sonido = Uri.parse("android.resource://$packageName/raw/siren")
-        val atributos = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val canal = NotificationChannel(
-            "panic_alarm", "Alarma de pánico", NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Aviso inmediato cuando alguien presiona el botón de pánico"
-            setSound(sonido, atributos)
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 800, 300, 800, 300, 800, 300, 800)
-            enableLights(true)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            setBypassDnd(true) // solo surte efecto si el usuario dio acceso a "No molestar"
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
+                "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
+                "canFullScreen" -> {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    result.success(if (Build.VERSION.SDK_INT >= 34) nm?.canUseFullScreenIntent() ?: false else true)
+                }
+                "openFullScreenSettings" -> {
+                    val ok = if (Build.VERSION.SDK_INT >= 34) {
+                        tryStart(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                    } else false
+                    if (!ok) openAppDetails()
+                    result.success(true)
+                }
+                "openAutostart" -> { result.success(openAutostart()) }
+                else -> result.notImplemented()
+            }
         }
-        manager.createNotificationChannel(canal)
+    }
+
+    private fun tryStart(intent: Intent): Boolean = try {
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+    } catch (_: Exception) { false }
+
+    private fun openAppDetails() {
+        tryStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    // Cada fabricante esconde el "inicio automático" en un lugar distinto: se prueban los conocidos.
+    private fun openAutostart(): Boolean {
+        val candidates = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+            ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+            ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity"),
+        )
+        for (c in candidates) {
+            if (tryStart(Intent().setComponent(c))) return true
+        }
+        openAppDetails()
+        return false
     }
 }

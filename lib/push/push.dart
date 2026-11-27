@@ -5,10 +5,12 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../supabase.dart';
 import '../theme.dart';
 import 'firebase_options.dart';
+import 'native_alarm.dart';
 
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -28,10 +30,25 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool? _notif;
   bool? _battery;
   bool? _dnd;
+  bool? _fullScreen;
+  bool _autostartOk = false;
+  String _maker = '';
   bool _started = false;
+
+  // Fabricantes que cierran apps con sus "limpiadores" si no se les da inicio automático.
+  static const _strictMakers = [
+    'xiaomi', 'redmi', 'poco', 'huawei', 'honor', 'oppo', 'realme', 'vivo', 'iqoo', 'oneplus', 'asus', 'tecno',
+    'infinix', 'itel', 'meizu', 'zte', 'nubia',
+  ];
+  bool get _needsAutostart => _strictMakers.any(_maker.contains);
   StreamSubscription<String>? _refreshSub;
 
-  bool get _allOk => _notif == true && _battery == true && _dnd == true;
+  bool get _allOk =>
+      _notif == true &&
+      _battery == true &&
+      _dnd == true &&
+      _fullScreen == true &&
+      (!_needsAutostart || _autostartOk);
 
   @override
   void initState() {
@@ -58,11 +75,18 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final notif = await Permission.notification.isGranted;
     final battery = await Permission.ignoreBatteryOptimizations.isGranted;
     final dnd = await Permission.accessNotificationPolicy.isGranted;
+    final full = await NativeAlarm.canFullScreen();
+    final maker = await NativeAlarm.manufacturer();
+    final prefs = await SharedPreferences.getInstance();
+    final autostart = prefs.getBool('autostart_ok') ?? false;
     if (!mounted) return;
     setState(() {
       _notif = notif;
       _battery = battery;
       _dnd = dnd;
+      _fullScreen = full;
+      _maker = maker;
+      _autostartOk = autostart;
     });
     if (_allOk && !_started) {
       _started = true;
@@ -133,7 +157,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             const Text(
               'Si alguien presiona el botón de pánico, la alarma debe sonar aunque la app esté cerrada '
-              'o el teléfono bloqueado. Para eso hacen falta estos 3 permisos.',
+              'o el teléfono bloqueado. Para eso hacen falta estos permisos.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.muted, fontSize: 16, height: 1.35),
             ),
@@ -159,6 +183,52 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                   'El botón abre la lista: toca SaaS-DAG y activa el interruptor.',
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
+            ),
+            _Step(
+              ok: _fullScreen == true,
+              title: '4. Alarma en pantalla completa',
+              body: 'Para que la pantalla roja se encienda sola con el teléfono bloqueado. '
+                  'Activa el interruptor de SaaS-DAG.',
+              action: 'Permitir pantalla completa',
+              onTap: () async {
+                await NativeAlarm.openFullScreenSettings();
+              },
+            ),
+            if (_needsAutostart)
+              _Step(
+                ok: _autostartOk,
+                title: '5. Inicio automático',
+                body: 'Este teléfono cierra apps para "ahorrar". Busca SaaS-DAG y activa '
+                    '"Inicio automático". En la lista de apps recientes, mantén presionada SaaS-DAG '
+                    'y toca el candado.',
+                action: 'Abrir inicio automático',
+                onTap: () async {
+                  await NativeAlarm.openAutostart();
+                  if (!mounted) return;
+                  final done = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('¿Ya lo activaste?'),
+                      content: const Text('Confirma solo si activaste "Inicio automático" para SaaS-DAG.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Todavía no')),
+                        FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Sí, ya lo activé')),
+                      ],
+                    ),
+                  );
+                  if (done == true) {
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool('autostart_ok', true);
+                    await _check();
+                  }
+                },
+              ),
+            const SizedBox(height: 8),
+            const Text(
+              'Importante: nunca uses "Forzar detención" en esta app. Android la bloquea por completo '
+              'y no llega ninguna alarma hasta que la vuelvas a abrir.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.danger, fontSize: 15, fontWeight: FontWeight.w700, height: 1.35),
             ),
             const SizedBox(height: 12),
             TextButton(
