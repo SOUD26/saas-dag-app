@@ -9,9 +9,10 @@ import '../../supabase.dart';
 /// Resultado del lector en la nube (función `ocr-reader` en Supabase, que usa Gemini).
 /// La foto viaja al servidor y a Google para leerse; el servidor no la guarda.
 class CloudRead {
-  const CloudRead({this.plate, this.cui, this.firstNames, this.lastNames, this.isLicense = false, this.error});
+  const CloudRead({this.plate, this.cui, this.docNumber, this.firstNames, this.lastNames, this.isLicense = false, this.error});
   final String? plate;
-  final String? cui;
+  final String? cui; // CUI guatemalteco de 13 dígitos
+  final String? docNumber; // número principal del documento (también extranjeros)
   final String? firstNames;
   final String? lastNames;
   final bool isLicense;
@@ -37,6 +38,7 @@ Future<CloudRead> cloudRead(XFile file, String kind) async {
     return CloudRead(
       plate: d['plate'] as String?,
       cui: d['cui'] as String?,
+      docNumber: d['doc_number'] as String?,
       firstNames: d['first_names'] as String?,
       lastNames: d['last_names'] as String?,
       isLicense: d['is_license'] == true,

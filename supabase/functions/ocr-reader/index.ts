@@ -21,8 +21,11 @@ const PROMPTS: Record<string, string> = {
     "Foto de un vehículo en Guatemala. Lee la placa. Formato típico: letra de tipo (P, M, C, A, O, U, TC, etc.) + 3 dígitos + 3 letras, p. ej. P123ABC. " +
     "Devuelve la placa sin espacios ni guiones, en mayúsculas. Si no se ve una placa legible, plate = null. No inventes caracteres.",
   id:
-    "Foto de un documento de identidad de Guatemala: DPI (RENAP) o licencia de conducir. " +
-    "Extrae el CUI (13 dígitos, sin espacios), nombres y apellidos tal como aparecen, y si el documento es una licencia de conducir. " +
+    "Foto de un documento de identidad o licencia de conducir. Casi siempre es de Guatemala (DPI de RENAP o licencia), " +
+    "pero puede ser de otro país (cédula, pasaporte, licencia extranjera). " +
+    "Extrae: doc_number = el número principal de identificación tal como aparece (cédula, CUI o número de licencia; sin espacios); " +
+    "cui = solo si es documento guatemalteco, el CUI de 13 dígitos; country = código ISO de 2 letras del país emisor; " +
+    "nombres y apellidos tal como aparecen; is_license = si es licencia de conducir. " +
     "Si un dato no se lee con claridad, devuélvelo como null. No inventes datos.",
 };
 
@@ -35,12 +38,14 @@ const SCHEMAS: Record<string, unknown> = {
   id: {
     type: "OBJECT",
     properties: {
+      doc_number: { type: "STRING", nullable: true },
       cui: { type: "STRING", nullable: true },
+      country: { type: "STRING", nullable: true },
       first_names: { type: "STRING", nullable: true },
       last_names: { type: "STRING", nullable: true },
       is_license: { type: "BOOLEAN" },
     },
-    required: ["cui", "first_names", "last_names", "is_license"],
+    required: ["doc_number", "cui", "country", "first_names", "last_names", "is_license"],
   },
 };
 
@@ -109,7 +114,7 @@ Deno.serve(async (req) => {
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: SCHEMAS[kind],
-            maxOutputTokens: 256,
+            maxOutputTokens: 384,
           },
         }),
       });
@@ -134,10 +139,14 @@ Deno.serve(async (req) => {
       return json(200, { kind, plate: plate || null });
     }
     const cui = typeof parsed.cui === "string" ? parsed.cui.replace(/\D/g, "") : "";
+    const docNumber = typeof parsed.doc_number === "string" ? parsed.doc_number.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+    const country = typeof parsed.country === "string" ? parsed.country.toUpperCase().slice(0, 2) : null;
     const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().replace(/\s+/g, " ") : null);
     return json(200, {
       kind,
       cui: cui.length === 13 ? cui : null,
+      doc_number: docNumber.length >= 4 ? docNumber : null,
+      country,
       first_names: clean(parsed.first_names),
       last_names: clean(parsed.last_names),
       is_license: parsed.is_license === true,

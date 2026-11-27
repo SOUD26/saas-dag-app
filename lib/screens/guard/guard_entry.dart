@@ -57,7 +57,14 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   int get _totalSteps => _vehicle ? 4 : 3;
   int get _stepNumber => _vehicle ? _step : (_step <= 1 ? 1 : _step - 1);
 
-  void _go(int step) => setState(() => _step = step);
+  /// Documento que exige el sitio para entrar en carro o moto: 'any', 'license' o 'dpi'. A pie: cualquiera.
+  String get _rule => _vehicle ? ((widget.session.site?['vehicle_doc_rule'] as String?) ?? 'any') : 'any';
+  bool get _strict => _rule != 'any';
+
+  void _go(int step) => setState(() {
+        _step = step;
+        if (step == 2 && _strict) _docKind = _rule;
+      });
 
   Future<XFile?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
     try {
@@ -108,8 +115,10 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     String? name;
     var license = false;
     final cloud = await cloudRead(x, 'id');
+    var wrongKind = false;
     if (cloud.error == null) {
-      cui = cloud.cui;
+      wrongKind = _rule == 'license' && !cloud.isLicense;
+      cui = cloud.cui ?? cloud.docNumber;
       license = cloud.isLicense;
       final n = [cloud.firstNames, cloud.lastNames].whereType<String>().join(' ').trim();
       if (n.isNotEmpty) name = nameTitle(n);
@@ -120,11 +129,17 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final isLicense = license;
     setState(() {
       _reading = false;
-      if (isLicense) _docKind = 'license';
-      if (readCui != null) _doc.text = fmtDpi(readCui);
+      if (!_strict && isLicense) _docKind = 'license';
+      if (readCui != null) _doc.text = readCui.length == 13 ? fmtDpi(readCui) : readCui;
       if (readName != null && _name.text.trim().isEmpty) _name.text = readName;
     });
-    if (readCui == null) {
+    if (wrongKind) {
+      await showDone(context,
+          title: 'No parece una licencia',
+          sub: 'Este sitio solo permite entrar en carro o moto con licencia de conducir.',
+          color: gOrange,
+          icon: Icons.warning_rounded);
+    } else if (readCui == null) {
       await showDone(context,
           title: 'No se leyó el número',
           sub: cloud.error == null
@@ -279,21 +294,25 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final suspicious = digits && clean.length == 13 && !dpiLooksValid(clean);
     return [
       _stepHeader(_vehicle ? 'Documento del conductor' : 'Documento de la persona',
-          sub: 'Tome la foto del DPI o de la licencia, de frente.'),
-      ...[
+          sub: _rule == 'license'
+              ? 'Este sitio solo permite entrar con LICENCIA. Tome la foto de frente.'
+              : _rule == 'dpi'
+                  ? 'Este sitio solo permite entrar con DPI. Tome la foto de frente.'
+                  : 'Tome la foto del DPI o de la licencia, de frente.'),
+      if (_rule != 'license')
         GuardButton(
           icon: Icons.badge_rounded,
           label: _reading ? 'Leyendo…' : 'Foto del DPI',
           color: gNavy,
           onTap: _reading ? null : () => _photoDoc('dpi'),
         ),
+      if (_rule != 'dpi')
         GuardButton(
           icon: Icons.credit_card_rounded,
-          label: 'Foto de la licencia',
+          label: _reading ? 'Leyendo…' : 'Foto de la licencia',
           color: gNavy,
           onTap: _reading ? null : () => _photoDoc('license'),
         ),
-      ],
       if (_photo != null)
         const GuardCard(
           color: Color(0xFFE8F5E9),
@@ -432,6 +451,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       case 1:
         return _plateClean.length >= 4;
       case 2:
+        if (_strict) return _docKind == _rule && _docClean.isNotEmpty;
         return _vehicle || _name.text.trim().isNotEmpty || _docClean.isNotEmpty;
       case 3:
         return _otherCompany ? _other.text.trim().isNotEmpty : _companyId != null;
@@ -446,7 +466,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       mainAxisSize: MainAxisSize.min,
       children: [
         GuardMainButton(
-          label: last ? 'Guardar ingreso' : (_step == 2 && _docClean.isEmpty && _vehicle ? 'Seguir sin documento' : 'Siguiente'),
+          label: last ? 'Guardar ingreso' : (_step == 2 && _docClean.isEmpty && _vehicle && !_strict ? 'Seguir sin documento' : 'Siguiente'),
           color: last ? gGreen : gNavy,
           busy: _busy,
           onTap: _canNext ? (last ? _save : () => _go(_step + 1)) : null,

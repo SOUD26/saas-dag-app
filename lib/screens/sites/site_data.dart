@@ -296,6 +296,7 @@ class SiteFull {
     this.roundsRequired = false,
     this.roundsEvery = 120,
     this.visitorControl = false,
+    this.vehicleDocRule = 'any',
     Map<String, dynamic>? survey,
     List<EditPost>? posts,
     List<EditContact>? contacts,
@@ -319,6 +320,9 @@ class SiteFull {
   bool roundsRequired;
   int roundsEvery;
   bool visitorControl;
+
+  /// Documento para entrar en carro o moto: 'any' (DPI o licencia), 'license' o 'dpi'.
+  String vehicleDocRule;
   Map<String, dynamic> survey;
   List<EditPost> posts;
   List<EditContact> contacts;
@@ -354,7 +358,7 @@ Future<SiteFull> loadSiteFull(String id) async {
       .from('sites')
       .select(
           'id, company_id, client_id, name, address, lat, lng, radius_m, active, status, proposed_by, review_note, '
-          'proposed_client_name, rounds_required, rounds_every_minutes, visitor_control, survey')
+          'proposed_client_name, rounds_required, rounds_every_minutes, visitor_control, vehicle_doc_rule, survey')
       .eq('id', id)
       .single();
   final posts = await supabase
@@ -440,6 +444,7 @@ Future<SiteFull> loadSiteFull(String id) async {
     roundsRequired: (s['rounds_required'] as bool?) ?? false,
     roundsEvery: (s['rounds_every_minutes'] as num?)?.toInt() ?? 120,
     visitorControl: (s['visitor_control'] as bool?) ?? false,
+    vehicleDocRule: (s['vehicle_doc_rule'] as String?) ?? 'any',
     survey: Map<String, dynamic>.from((s['survey'] as Map?) ?? const {}),
     posts: postList,
     contacts: [
@@ -627,3 +632,13 @@ String surveyValueText(Object? v) {
   if (v is String) return v;
   return '';
 }
+
+/// Textos de la regla de documento para vehículos.
+const vehicleDocRules = {
+  'any': 'DPI o licencia',
+  'license': 'Solo licencia',
+  'dpi': 'Solo DPI',
+};
+
+Future<void> setVehicleDocRule(String siteId, String rule) =>
+    supabase.rpc('set_site_vehicle_doc_rule', params: {'p_site_id': siteId, 'p_rule': rule});

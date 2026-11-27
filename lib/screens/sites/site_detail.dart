@@ -361,6 +361,40 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     );
   }
 
+  /// El cliente decide qué documento acepta para entrar en carro o moto; el admin lo configura.
+  Widget _docRuleCard(SiteFull s) => _card('Documento para entrar en carro o moto', [
+        const Text('Lo decide el cliente. El guarda solo verá la opción permitida.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final e in vehicleDocRules.entries)
+              ChoiceChip(
+                label: Text(e.value),
+                selected: s.vehicleDocRule == e.key,
+                onSelected: _busy || s.vehicleDocRule == e.key
+                    ? null
+                    : (_) async {
+                        final old = s.vehicleDocRule;
+                        setState(() => s.vehicleDocRule = e.key);
+                        try {
+                          await setVehicleDocRule(s.id!, e.key);
+                          if (mounted) toast(context, 'Guardado: ${e.value}');
+                        } catch (_) {
+                          if (!mounted) return;
+                          setState(() => s.vehicleDocRule = old);
+                          toast(context, 'No se pudo guardar. Revisa tu conexión.');
+                        }
+                      },
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text('A pie siempre se acepta DPI o licencia.', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+      ]);
+
   Widget _row(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -440,6 +474,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         if (s.lat != null && s.lng != null) _row('Ubicación', '${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)}'),
         _row('Rondas con QR', s.roundsRequired ? 'Sí · ${_every(s.roundsEvery)}' : 'No'),
         _row('Control de visitas', s.visitorControl ? 'Sí' : 'No'),
+        if (s.visitorControl && !widget.asAdmin)
+          _row('Para entrar en carro o moto', vehicleDocRules[s.vehicleDocRule] ?? 'DPI o licencia'),
         _row('Bitácora', 'Siempre activa'),
       ]),
       for (final p in s.posts)
@@ -470,6 +506,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ? Pill('Faltan ${p.guardsRequired - p.guards.length}', kOrange)
               : null,
         ),
+      if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
       if (s.approved && s.visitorControl) _entriesCard(s),
       if (s.approved) _logCard(),
       _card('Administradores y contactos del cliente', [
