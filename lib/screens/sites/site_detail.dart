@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate;
+import 'photo_reports.dart';
 import 'site_data.dart';
 import 'site_form.dart';
 import 'visit_history.dart';
@@ -673,6 +674,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.visitorControl && widget.asAdmin) _modeCard(s),
       if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
       if (s.approved && s.visitorControl) _entriesCard(s),
+      if (s.approved && s.id != null) PhotoReportsSiteCard(siteId: s.id!, contacts: s.contacts),
       if (s.approved) _logCard(),
       _card('Administradores y contactos del cliente', [
         if (s.contacts.isEmpty) const Text('Sin contactos registrados.', style: TextStyle(color: AppColors.muted)),

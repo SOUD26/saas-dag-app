@@ -16,6 +16,9 @@ IconData _sourceIcon(String s) {
       return Icons.warning_rounded;
     case 'verification':
       return Icons.how_to_reg_rounded;
+    case 'photo':
+    case 'photo_gap':
+      return Icons.photo_camera_rounded;
   }
   return Icons.flag_rounded;
 }

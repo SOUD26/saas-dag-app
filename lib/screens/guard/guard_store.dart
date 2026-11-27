@@ -18,7 +18,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | handover | entry | exit | log | photo | panic
+  final String kind; // verification | handover | entry | exit | log | photo | panic | report | report_cannot
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -293,7 +293,7 @@ class GuardStore {
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
-    if (op.kind == 'photo' && local is String) await deletePhoto(local);
+    if ((op.kind == 'photo' || op.kind == 'report') && local is String) await deletePhoto(local);
     if (op.kind == 'entry') {
       // Un ingreso rechazado no se queda en "dentro" y su foto no se sube (quedaría huérfana).
       final site = op.params['p_site_id'];
@@ -350,6 +350,10 @@ class GuardStore {
         return supabase.rpc('trigger_panic', params: op.params);
       case 'photo':
         return _sendPhoto(op);
+      case 'report':
+        return _sendReport(op);
+      case 'report_cannot':
+        return supabase.rpc('photo_cannot_leave', params: op.params);
     }
     throw StateError('registro desconocido: ${op.kind}');
   }
@@ -374,6 +378,36 @@ class GuardStore {
     await supabase.rpc('set_entry_photo', params: {'p_entry_id': op.params['entry_id'], 'p_path': path});
     await deletePhoto(local);
     return true;
+  }
+
+  /// Reporte de punto con foto: sube la foto y después avisa al servidor (photo_submit).
+  /// Si la foto ya estaba arriba (se cortó la señal), sigue; el servidor no duplica.
+  Future<dynamic> _sendReport(GuardOp op) async {
+    final local = op.params['local_path'] as String;
+    final path = op.params['path'] as String;
+    final bytes = await readPhoto(local);
+    if (bytes == null) throw const _PhotoGone();
+    try {
+      await supabase.storage.from('photo_reports').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+    } on StorageException catch (e) {
+      final m = e.message.toLowerCase();
+      final duplicate = e.statusCode == '409' || m.contains('exists') || m.contains('duplicate');
+      // 403 al reintentar: el aviso ya quedó hecho en el servidor. photo_submit lo confirma o lo rechaza.
+      if (!duplicate && e.statusCode != '403') rethrow;
+    }
+    final r = await supabase.rpc('photo_submit', params: {
+      'p_task': op.params['p_task'],
+      'p_lat': op.params['p_lat'],
+      'p_lng': op.params['p_lng'],
+      'p_issue': op.params['p_issue'],
+      'p_happened_at': op.params['p_happened_at'],
+    });
+    await deletePhoto(local);
+    return r;
   }
 }
 

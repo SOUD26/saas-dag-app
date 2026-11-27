@@ -8,6 +8,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
+import '../sites/photo_reports.dart' show PhotoOverviewCard;
 import '../sites/site_detail.dart';
 import 'admin_access.dart';
 import 'alert_views.dart';
@@ -336,6 +337,11 @@ class _Dashboard extends StatelessWidget {
               children: [for (final k in kpis) SizedBox(width: w, child: k)],
             );
           },
+        ),
+        PhotoOverviewCard(
+          key: ObjectKey(d),
+          companyId: d.companyId,
+          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
         ),
         const SizedBox(height: 24),
         LayoutBuilder(
