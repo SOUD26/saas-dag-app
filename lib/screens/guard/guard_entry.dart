@@ -7,7 +7,6 @@ import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
-import 'ocr.dart';
 import 'readers.dart';
 
 /// Ingreso en pocos toques: qué entra → placa (foto) → documento (foto) → de dónde viene → guardar.
@@ -72,18 +71,14 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     }
   }
 
-  /// Primero el lector en la nube (Gemini). Si no hay señal o falla, el lector del teléfono como respaldo.
+  /// Lector en la nube (Gemini). Sin señal, el guarda escribe los datos.
   Future<void> _photoPlate() async {
     final x = await _takePhoto(maxWidth: 2000);
     if (x == null || !mounted) return;
     setState(() => _reading = true);
     final cloud = await cloudRead(x, 'plate');
-    String? plate = cloud.plate;
-    if (plate == null && cloud.error != null && ocrAvailable) {
-      final text = await readTextFromImage(x.path);
-      plate = text == null ? null : findPlate(text, moto: _kind == 'motorcycle');
-    }
-    await discardImage(x.path); // la foto de la placa no se guarda
+    final plate = cloud.plate;
+    await deletePhoto(x.path); // la foto de la placa no se guarda
     if (!mounted) return;
     setState(() {
       _reading = false;
@@ -118,12 +113,6 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       license = cloud.isLicense;
       final n = [cloud.firstNames, cloud.lastNames].whereType<String>().join(' ').trim();
       if (n.isNotEmpty) name = nameTitle(n);
-    } else if (ocrAvailable) {
-      final text = await readTextFromImage(x.path);
-      final r = text == null ? null : readId(text);
-      cui = r?.cui;
-      name = r?.name;
-      license = r?.license ?? false;
     }
     if (!mounted) return;
     final readCui = cui;
