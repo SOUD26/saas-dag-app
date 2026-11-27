@@ -22,6 +22,16 @@ for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
             1,
         )
 
+# Alarma de pánico con la app cerrada: notificaciones (Android 13+), batería sin restricción,
+# acceso a "No molestar" y vibración. El canal con sirena se crea en MainActivity.kt.
+for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE"):
+    if f"android.permission.{perm}" not in text:
+        text = text.replace(
+            "<application",
+            f'<uses-permission android:name="android.permission.{perm}"/>\n    <application',
+            1,
+        )
+
 # Llamar al supervisor con un toque (Android 11+ exige declarar la intención de marcar).
 if "android.intent.action.DIAL" not in text:
     dial = (
