@@ -47,3 +47,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// La alarma nativa (PanicMessagingService) hereda del servicio de Firebase del plugin. Solo para compilar:
+// en ejecución la librería la trae el plugin firebase_messaging (así no hay dos versiones).
+dependencies {
+    compileOnly("com.google.firebase:firebase-messaging:24.1.0")
+}
