@@ -70,9 +70,13 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     }
   }
 
+  // Un toque: pide el permiso; si el teléfono ya no lo pregunta (o lo negaron antes),
+  // abre directamente los ajustes donde se activa.
   Future<void> _ask(Permission p) async {
     final status = await p.request();
-    if (status.isPermanentlyDenied) await openAppSettings();
+    if (!status.isGranted && p != Permission.accessNotificationPolicy) {
+      await openAppSettings();
+    }
     await _check();
   }
 
@@ -124,36 +128,36 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
             const Text(
               'Preparar este teléfono',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.ink),
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.ink),
             ),
             const SizedBox(height: 8),
             const Text(
               'Si alguien presiona el botón de pánico, la alarma debe sonar aunque la app esté cerrada '
               'o el teléfono bloqueado. Para eso hacen falta estos 3 permisos.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted),
+              style: TextStyle(color: AppColors.muted, fontSize: 16, height: 1.35),
             ),
             const SizedBox(height: 20),
             _Step(
               ok: _notif == true,
               title: '1. Notificaciones',
               body: 'Para que llegue el aviso de pánico.',
-              action: 'Permitir',
+              action: 'Activar notificaciones',
               onTap: () => _ask(Permission.notification),
             ),
             _Step(
               ok: _battery == true,
               title: '2. Batería sin restricción',
               body: 'Para que el teléfono no duerma la app y siga recibiendo avisos.',
-              action: 'Quitar restricción',
+              action: 'Quitar restricción de batería',
               onTap: () => _ask(Permission.ignoreBatteryOptimizations),
             ),
             _Step(
               ok: _dnd == true,
               title: '3. Acceso a "No molestar"',
               body: 'Para que la alarma suene aunque el teléfono esté en silencio. '
-                  'Se abre una lista: busca SaaS-DAG y actívalo.',
-              action: 'Abrir ajustes',
+                  'El botón abre la lista: toca SaaS-DAG y activa el interruptor.',
+              action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
             const SizedBox(height: 12),
@@ -186,27 +190,36 @@ class _Step extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(ok ? Icons.check_circle : Icons.error_outline,
-                color: ok ? Colors.green : AppColors.danger, size: 30),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text(body, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                ],
-              ),
+            Row(
+              children: [
+                Icon(ok ? Icons.check_circle : Icons.error_outline,
+                    color: ok ? Colors.green : AppColors.danger, size: 30),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                ),
+              ],
             ),
+            const SizedBox(height: 8),
+            Text(body, style: const TextStyle(color: AppColors.ink, fontSize: 16, height: 1.35)),
             if (!ok) ...[
-              const SizedBox(width: 8),
-              FilledButton(onPressed: onTap, child: Text(action)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+                onPressed: onTap,
+                icon: const Icon(Icons.settings),
+                label: Text(action),
+              ),
             ],
           ],
         ),
