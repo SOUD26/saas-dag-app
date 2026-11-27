@@ -94,6 +94,9 @@ String _title(String s) => s
     .map((p) => const {'de', 'del', 'la', 'las', 'los', 'y'}.contains(p) ? p : p[0].toUpperCase() + p.substring(1))
     .join(' ');
 
+/// "JUAN PEREZ DE LA CRUZ" -> "Juan Perez de la Cruz"
+String nameTitle(String s) => _title(s);
+
 /// Lee el número de DPI/CUI (13 dígitos) y, si aparece rotulado, el nombre.
 IdRead readId(String raw) {
   final up = raw.toUpperCase();

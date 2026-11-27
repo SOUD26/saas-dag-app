@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../admin/staff_file.dart' show dpiLooksValid, fmtDpi, onlyDigits;
+import 'cloud_reader.dart';
 import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -59,10 +60,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   void _go(int step) => setState(() => _step = step);
 
-  Future<String?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
+  Future<XFile?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
     try {
-      final x = await _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
-      return x?.path;
+      return await _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
     } catch (_) {
       if (mounted) {
         await showDone(context,
@@ -72,23 +72,18 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     }
   }
 
-  // Diagnóstico temporal (2026-11-25): cuando no se lee, muestra qué vio el lector para encontrar la causa.
-  // Quitar cuando el lector funcione en teléfonos reales.
-  String _ocrHint(String? text) {
-    if (text == null) return 'Lector: ${lastOcrError ?? 'no respondió'}';
-    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (t.isEmpty) return 'Lector: no vio letras en la foto.';
-    return 'Lector vio: «${t.length > 90 ? '${t.substring(0, 90)}…' : t}»';
-  }
-
+  /// Primero el lector en la nube (Gemini). Si no hay señal o falla, el lector del teléfono como respaldo.
   Future<void> _photoPlate() async {
-    // Más resolución que el DPI: la placa suele salir pequeña en la foto. La foto se borra al leerla.
-    final path = await _takePhoto(maxWidth: 2400);
-    if (path == null || !mounted) return;
+    final x = await _takePhoto(maxWidth: 2000);
+    if (x == null || !mounted) return;
     setState(() => _reading = true);
-    final text = await readTextFromImage(path);
-    await discardImage(path); // la foto de la placa no se guarda
-    final plate = text == null ? null : findPlate(text, moto: _kind == 'motorcycle');
+    final cloud = await cloudRead(x, 'plate');
+    String? plate = cloud.plate;
+    if (plate == null && cloud.error != null && ocrAvailable) {
+      final text = await readTextFromImage(x.path);
+      plate = text == null ? null : findPlate(text, moto: _kind == 'motorcycle');
+    }
+    await discardImage(x.path); // la foto de la placa no se guarda
     if (!mounted) return;
     setState(() {
       _reading = false;
@@ -96,35 +91,56 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     });
     if (plate == null) {
       await showDone(context,
-          title: 'No se leyó la placa', sub: 'Escríbala con el teclado.\n\n${_ocrHint(text)}', color: gOrange, icon: Icons.edit_rounded);
+          title: 'No se leyó la placa',
+          sub: cloud.error == null ? 'Escríbala con el teclado.' : 'Escríbala con el teclado.\n\n${cloud.error}',
+          color: gOrange,
+          icon: Icons.edit_rounded);
     }
   }
 
   Future<void> _photoDoc(String kind) async {
-    final path = await _takePhoto(quality: 80);
-    if (path == null || !mounted) return;
+    final x = await _takePhoto(quality: 80);
+    if (x == null || !mounted) return;
     setState(() {
       _reading = true;
       _docKind = kind;
     });
     final old = _photo;
     if (old != null) await deletePhoto(old);
-    _photo = path;
-    final text = await readTextFromImage(path);
-    final r = text == null ? null : readId(text);
+    _photo = x.path;
+
+    String? cui;
+    String? name;
+    var license = false;
+    final cloud = await cloudRead(x, 'id');
+    if (cloud.error == null) {
+      cui = cloud.cui;
+      license = cloud.isLicense;
+      final n = [cloud.firstNames, cloud.lastNames].whereType<String>().join(' ').trim();
+      if (n.isNotEmpty) name = nameTitle(n);
+    } else if (ocrAvailable) {
+      final text = await readTextFromImage(x.path);
+      final r = text == null ? null : readId(text);
+      cui = r?.cui;
+      name = r?.name;
+      license = r?.license ?? false;
+    }
     if (!mounted) return;
+    final readCui = cui;
+    final readName = name;
+    final isLicense = license;
     setState(() {
       _reading = false;
-      if (r != null) {
-        if (r.license) _docKind = 'license';
-        if (r.cui != null) _doc.text = fmtDpi(r.cui);
-        if (r.name != null && _name.text.trim().isEmpty) _name.text = r.name!;
-      }
+      if (isLicense) _docKind = 'license';
+      if (readCui != null) _doc.text = fmtDpi(readCui);
+      if (readName != null && _name.text.trim().isEmpty) _name.text = readName;
     });
-    if (r?.cui == null) {
+    if (readCui == null) {
       await showDone(context,
           title: 'No se leyó el número',
-          sub: 'La foto quedó guardada. Escriba el número y el nombre.\n\n${_ocrHint(text)}',
+          sub: cloud.error == null
+              ? 'Escriba el número y el nombre.'
+              : 'Escriba el número y el nombre.\n\n${cloud.error}',
           color: gOrange,
           icon: Icons.edit_rounded);
     }
@@ -251,9 +267,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       ];
 
   List<Widget> _plateStep() => [
-        _stepHeader('Placa', sub: ocrAvailable ? 'Tome la foto de frente y de cerca.' : null),
-        if (ocrAvailable)
-          GuardButton(
+        _stepHeader('Placa', sub: 'Tome la foto de frente y de cerca.'),
+        GuardButton(
             icon: Icons.photo_camera_rounded,
             label: _reading ? 'Leyendo…' : 'Tomar foto de la placa',
             color: gNavy,
@@ -275,8 +290,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final suspicious = digits && clean.length == 13 && !dpiLooksValid(clean);
     return [
       _stepHeader(_vehicle ? 'Documento del conductor' : 'Documento de la persona',
-          sub: ocrAvailable ? 'Tome la foto del DPI o de la licencia, de frente.' : null),
-      if (ocrAvailable) ...[
+          sub: 'Tome la foto del DPI o de la licencia, de frente.'),
+      ...[
         GuardButton(
           icon: Icons.badge_rounded,
           label: _reading ? 'Leyendo…' : 'Foto del DPI',
