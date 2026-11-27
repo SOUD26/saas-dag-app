@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/profile.dart';
+import '../../panic/panic.dart';
 import '../../supabase.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
@@ -36,12 +38,14 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    PanicContext.guardSend = _sendPanic;
     _open();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    PanicContext.guardSend = null;
     _timer?.cancel();
     _s?.removeListener(_changed);
     _s?.dispose();
@@ -51,6 +55,30 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _s?.refresh();
+  }
+
+  /// Pánico: se intenta enviar de una vez (no espera su turno en la cola); si no hay señal, queda en la cola.
+  Future<bool> _sendPanic(String id, double? lat, double? lng) async {
+    final s = _s;
+    final site = s?.site;
+    if (s == null || site == null) return false;
+    final params = <String, dynamic>{
+      'p_id': id,
+      'p_site_id': site['site_id'],
+      'p_post_id': s.dutyPost?['id'],
+      'p_lat': lat,
+      'p_lng': lng,
+      'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    try {
+      await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
+    } on PostgrestException {
+      return false; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
+    } catch (_) {
+      await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
+      unawaited(s.sync());
+    }
+    return true;
   }
 
   void _changed() {

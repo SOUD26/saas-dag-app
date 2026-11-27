@@ -2,6 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../models/profile.dart' show AppRole;
+import '../../panic/panic.dart';
+
 // Pantallas del guarda: letra grande, botones enormes con ícono y palabra, mucho contraste y una
 // sola cosa por pantalla. Pensado para guardas mayores o con poca vista.
 
@@ -58,7 +61,7 @@ class GuardPage extends StatelessWidget {
           toolbarHeight: 68,
           titleTextStyle: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white),
           title: Text(title),
-          actions: actions,
+          actions: [const PanicButton(role: AppRole.guard), const SizedBox(width: 6), ...?actions],
         ),
         body: LayoutBuilder(
           builder: (context, c) {

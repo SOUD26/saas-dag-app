@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/profile.dart';
+import '../panic/panic.dart';
 import '../screens/admin/admin_home.dart';
 import '../screens/guard/guard_home.dart';
 import '../screens/login_screen.dart';
@@ -96,8 +97,8 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
         if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
-        if (profile.role == AppRole.companyAdmin) return AdminHome(profile: profile);
-        if (profile.role == AppRole.supervisor) return SupervisorHome(profile: profile);
+        if (profile.role == AppRole.companyAdmin) return PanicHost(profile: profile, child: AdminHome(profile: profile));
+        if (profile.role == AppRole.supervisor) return PanicHost(profile: profile, child: SupervisorHome(profile: profile));
         if (profile.role == AppRole.guard) return GuardHome(profile: profile);
         return RoleScreen(profile: profile);
       },

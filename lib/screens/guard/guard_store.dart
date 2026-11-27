@@ -18,7 +18,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | handover | entry | exit | log | photo
+  final String kind; // verification | handover | entry | exit | log | photo | panic
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -346,6 +346,8 @@ class GuardStore {
         return supabase.rpc('register_exit', params: op.params);
       case 'log':
         return supabase.rpc('add_log_entry', params: op.params);
+      case 'panic':
+        return supabase.rpc('trigger_panic', params: op.params);
       case 'photo':
         return _sendPhoto(op);
     }
