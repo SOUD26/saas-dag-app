@@ -361,6 +361,170 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     );
   }
 
+  List<String>? _units; // unidades del sitio (se cargan al abrir la tarjeta)
+  bool _unitsAsked = false;
+
+  Widget _modeCard(SiteFull s) {
+    if (!_unitsAsked && s.siteMode == 'residential' && s.id != null) {
+      _unitsAsked = true;
+      loadSiteUnits(s.id!).then((u) {
+        if (mounted) setState(() => _units = u);
+      }).catchError((Object _) {
+        _unitsAsked = false;
+      });
+    }
+    Future<void> setMode(String m) async {
+      final old = s.siteMode;
+      setState(() => s.siteMode = m);
+      try {
+        await setSiteMode(s.id!, m);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => s.siteMode = old);
+        toast(context, 'No se pudo guardar. Revisa tu conexión.');
+      }
+    }
+
+    final res = s.siteMode == 'residential';
+    final n = _units?.length;
+    return _card('Tipo de sitio', [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        ChoiceChip(
+          label: const Text('Bodega u oficina'),
+          selected: !res,
+          onSelected: res ? (_) => setMode('commercial') : null,
+        ),
+        ChoiceChip(
+          label: const Text('Condominio, residencial o edificio'),
+          selected: res,
+          onSelected: res ? null : (_) => setMode('residential'),
+        ),
+      ]),
+      const SizedBox(height: 6),
+      Text(
+        res
+            ? 'El guarda elige el tipo de visita y la casa o apartamento de una lista.'
+            : 'El guarda anota de qué empresa viene la visita.',
+        style: const TextStyle(color: AppColors.muted, fontSize: 13),
+      ),
+      if (res) ...[
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: Text(n == null ? 'Cargando casas…' : '$n casas / apartamentos')),
+          FilledButton.tonal(
+            onPressed: n == null ? null : () => _editUnits(s),
+            child: const Text('Editar lista'),
+          ),
+        ]),
+        if (n == 0)
+          const Text('Sin lista, el guarda escribe la casa a mano.', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+      ],
+    ]);
+  }
+
+  /// Editor de unidades: generador por bloques (prefijo + rango) y lista editable, una por línea.
+  Future<void> _editUnits(SiteFull s) async {
+    final text = TextEditingController(text: (_units ?? const []).join('\n'));
+    final prefix = TextEditingController();
+    final from = TextEditingController(text: '1');
+    final to = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          int count() => text.text.split('\n').where((l) => l.trim().isNotEmpty).length;
+          void generate() {
+            final a = int.tryParse(from.text.trim());
+            final b = int.tryParse(to.text.trim());
+            if (a == null || b == null || b < a || b - a > 999) return;
+            final p = prefix.text;
+            final gen = [for (var i = a; i <= b; i++) '$p$i'];
+            final cur = text.text.trim();
+            text.text = [if (cur.isNotEmpty) cur, ...gen].join('\n');
+            set(() {});
+          }
+
+          return AlertDialog(
+            title: const Text('Casas, apartamentos o locales'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Agregar un bloque (ej. fase A del 1 al 80 → A-1 … A-80):',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: prefix,
+                          decoration: const InputDecoration(labelText: 'Antes del número', hintText: 'A-  ·  Torre 1 Apto '),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: from,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Desde'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: to,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Hasta'),
+                        ),
+                      ),
+                    ]),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(onPressed: generate, icon: const Icon(Icons.add), label: const Text('Agregar bloque')),
+                    ),
+                    const Divider(),
+                    Text('Lista (una por línea): ${count()}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: text,
+                      minLines: 8,
+                      maxLines: 14,
+                      decoration: const InputDecoration(border: OutlineInputBorder(), hintText: 'A-1\nA-2\nB-1\n…'),
+                      onChanged: (_) => set(() {}),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text('Puede corregir o borrar líneas. Las que quite dejan de salirle al guarda; '
+                        'los ingresos viejos las conservan.', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar')),
+            ],
+          );
+        },
+      ),
+    );
+    if (saved != true || !mounted) return;
+    final labels = text.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    try {
+      final n = await saveSiteUnits(s.id!, labels);
+      final fresh = await loadSiteUnits(s.id!);
+      if (!mounted) return;
+      setState(() => _units = fresh);
+      toast(context, 'Guardadas $n casas / apartamentos');
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo guardar la lista. Revisa tu conexión.');
+    }
+  }
+
   /// El cliente decide qué documento acepta para entrar en carro o moto; el admin lo configura.
   Widget _docRuleCard(SiteFull s) => _card('Documento para entrar en carro o moto', [
         const Text('Lo decide el cliente. El guarda solo verá la opción permitida.',
@@ -506,6 +670,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ? Pill('Faltan ${p.guardsRequired - p.guards.length}', kOrange)
               : null,
         ),
+      if (s.visitorControl && widget.asAdmin) _modeCard(s),
       if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
       if (s.approved && s.visitorControl) _entriesCard(s),
       if (s.approved) _logCard(),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../supabase.dart';
+
 import '../admin/staff_file.dart' show dpiLooksValid, fmtDpi, onlyDigits;
 import 'cloud_reader.dart';
 import 'files.dart';
@@ -36,6 +38,15 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   bool _reading = false;
   String? _excBy; // excepción al documento que exige el sitio: quién autorizó
   String? _excReason;
+  // Sitio residencial (condominio, residencial, edificio): tipo de visita + unidad a la que va.
+  String _visitType = 'visit';
+  String? _unitId;
+  String? _unitLabel;
+  final _unitSearch = TextEditingController();
+  // Visita repetida ("es el mismo de la última vez"): el servidor copia nombre y documento.
+  String? _repeatOf;
+  String? _repeatDocKind;
+  String? _repeatLast4;
   bool _busy = false;
   bool _saved = false;
   final _picker = ImagePicker();
@@ -45,7 +56,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     // Si no se guardó, la foto del documento no se queda en el teléfono.
     final p = _photo;
     if (!_saved && p != null) deletePhoto(p);
-    for (final c in [_plate, _name, _doc, _dest, _other, _search]) {
+    for (final c in [_plate, _name, _doc, _dest, _other, _search, _unitSearch]) {
       c.dispose();
     }
     super.dispose();
@@ -56,7 +67,13 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   String get _docClean =>
       _docKind == 'dpi' || _docKind == 'license' ? onlyDigits(_doc.text) : _doc.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
-  int get _totalSteps => _vehicle ? 4 : 3;
+  bool get _residential => widget.session.site?['site_mode'] == 'residential';
+  List<Map<String, dynamic>> get _units => [
+        for (final u in (widget.session.site?['units'] as List?) ?? const [])
+          if (u is Map) Map<String, dynamic>.from(u),
+      ];
+  int get _lastStep => _residential ? 3 : 4;
+  int get _totalSteps => (_residential ? 3 : 4) - (_vehicle ? 0 : 1);
   int get _stepNumber => _vehicle ? _step : (_step <= 1 ? 1 : _step - 1);
 
   /// Documento que exige el sitio para entrar en carro o moto: 'any', 'license' o 'dpi'. A pie: cualquiera.
@@ -95,7 +112,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       _reading = false;
       if (plate != null) _plate.text = fmtPlate(plate);
     });
-    if (plate == null) {
+    if (plate != null) {
+      await _afterPlate();
+    } else {
       await showDone(context,
           title: 'No se leyó la placa',
           sub: cloud.error == null ? 'Escríbala con el teclado.' : 'Escríbala con el teclado.\n\n${cloud.error}',
@@ -143,7 +162,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
               'No lo deje pasar, o toque "Pedir excepción" y anote quién lo autorizó.',
           color: gOrange,
           icon: Icons.warning_rounded);
-    } else if (readCui == null) {
+    } else if (readCui != null) {
+      if (mounted && _step == 2 && _canNext) _go(3);
+    } else {
       await showDone(context,
           title: 'No se leyó el número',
           sub: cloud.error == null
@@ -221,6 +242,167 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     }
   }
 
+  /// Después de la placa: si ya vino a este sitio, ofrece "es el mismo" y salta al final.
+  Future<void> _afterPlate() async {
+    final site = widget.session.siteId;
+    if (site == null || _plateClean.length < 4) {
+      _go(2);
+      return;
+    }
+    Map<String, dynamic>? r;
+    try {
+      final res = await supabase
+          .rpc('recognize_plate', params: {'p_site_id': site, 'p_plate': _plateClean})
+          .timeout(const Duration(seconds: 6));
+      if (res is Map) r = Map<String, dynamic>.from(res);
+    } catch (_) {
+      // Sin señal: flujo normal.
+    }
+    if (!mounted) return;
+    if (r == null || r['entry_id'] == null) {
+      _go(2);
+      return;
+    }
+    final m = r;
+    final name = (m['person_name'] as String?) ?? 'Sin nombre';
+    final docKind = m['doc_kind'] as String?;
+    final last4 = m['doc_last4'] as String?;
+    final dest = m['destination'] as String?;
+    final visits = (m['visits'] as num?)?.toInt() ?? 1;
+    final docTxt = docKind == null
+        ? 'sin documento'
+        : '${docKind == 'license' ? 'Licencia' : docKind == 'dpi' ? 'DPI' : 'Documento'} ····${last4 ?? ''}';
+    final same = await askYesNo(
+      context,
+      '¿Es $name?',
+      sub: 'Esta placa ya vino ${visits == 1 ? '1 vez' : '$visits veces'}.\n$docTxt${dest != null ? '\nFue a: $dest' : ''}',
+      yes: 'Sí, es el mismo',
+      no: 'No, es otra persona',
+    );
+    if (!mounted) return;
+    if (!same) {
+      _go(2);
+      return;
+    }
+    setState(() {
+      _repeatOf = m['entry_id'] as String;
+      _repeatDocKind = docKind;
+      _repeatLast4 = last4;
+      if (_name.text.trim().isEmpty) _name.text = name == 'Sin nombre' ? '' : name;
+      if (docKind != null) _docKind = docKind;
+      final unit = m['unit_id'] as String?;
+      if (unit != null) {
+        _unitId = unit;
+        _unitLabel = dest;
+      } else if (dest != null && !_residential) {
+        _dest.text = dest;
+      }
+      final vt = m['visit_type'] as String?;
+      if (vt != null) _visitType = vt;
+    });
+    // Si el sitio exige otro documento que el de la última vez, hay que ver el documento (o pedir excepción).
+    if (_strict && _repeatDocKind != _rule) {
+      setState(() => _repeatOf = null);
+      _go(2);
+      return;
+    }
+    _go(3);
+  }
+
+  /// Paso final en sitios residenciales: tipo de visita y unidad, con el resumen y "Guardar".
+  List<Widget> _unitStep() {
+    final q = _unitSearch.text.trim().toLowerCase();
+    final units = _units.where((u) => q.isEmpty || (u['label'] as String? ?? '').toLowerCase().contains(q)).toList();
+    Widget typeBtn(String key, String label, IconData icon) {
+      final sel = _visitType == key;
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: Material(
+            color: sel ? gBlue : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _visitType = key),
+              child: Container(
+                height: 76,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: sel ? gBlue : const Color(0xFFD0D5DD), width: 2),
+                ),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(icon, color: sel ? Colors.white : gInk, size: 28),
+                  Text(label, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: sel ? Colors.white : gInk)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return [
+      _stepHeader('¿A dónde va?'),
+      GuardCard(
+        child: Text(
+          [
+            if (_vehicle) fmtPlate(_plateClean),
+            if (_name.text.trim().isNotEmpty) _name.text.trim(),
+            if (_repeatOf != null) 'Visita repetida${_repeatLast4 != null ? ' · doc ····$_repeatLast4' : ''}',
+            if (_excBy != null) 'Excepción: $_excBy',
+          ].join('\n'),
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
+      ),
+      Row(children: [
+        typeBtn('visit', 'Visita', Icons.person_rounded),
+        typeBtn('supplier', 'Proveedor', Icons.handyman_rounded),
+        typeBtn('delivery', 'Delivery', Icons.delivery_dining_rounded),
+      ]),
+      const SizedBox(height: 12),
+      if (_units.isEmpty)
+        TextField(
+          controller: _dest,
+          textCapitalization: TextCapitalization.characters,
+          style: const TextStyle(fontSize: 22),
+          decoration: const InputDecoration(labelText: 'Casa / apartamento'),
+          onChanged: (_) => setState(() {}),
+        )
+      else ...[
+        if (_units.length > 12)
+          TextField(
+            controller: _unitSearch,
+            textCapitalization: TextCapitalization.characters,
+            style: const TextStyle(fontSize: 21),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Buscar casa (ej. A-12)'),
+            onChanged: (_) => setState(() {}),
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final u in units.take(60))
+              ChoiceChip(
+                label: Text(u['label'] as String? ?? '', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                selected: _unitId == u['id'],
+                onSelected: (_) => setState(() {
+                  _unitId = u['id'] as String?;
+                  _unitLabel = u['label'] as String?;
+                }),
+              ),
+          ],
+        ),
+        if (units.length > 60)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Escriba para buscar la casa.', style: TextStyle(fontSize: 17, color: gSoft)),
+          ),
+      ],
+    ];
+  }
+
   Future<void> _save() async {
     setState(() => _busy = true);
     final s = widget.session;
@@ -243,7 +425,10 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       'doc_number': doc,
       'visitor_company_id': _otherCompany ? null : _companyId,
       'visitor_company_text': _otherCompany ? _other.text.trim() : null,
-      'destination': _dest.text.trim(),
+      'destination': _unitLabel ?? _dest.text.trim(),
+      if (_residential) 'visit_type': _visitType,
+      if (_unitId != null) 'unit_id': _unitId,
+      if (_repeatOf != null) 'repeat_of': _repeatOf,
       if (_excBy != null) 'exception_by': _excBy,
       if (_excReason != null) 'exception_reason': _excReason,
     };
@@ -256,9 +441,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         plate: plate,
         personName: _name.text.trim().isEmpty ? null : _name.text.trim(),
         docKind: doc.isEmpty ? null : _docKind,
-        docLast4: doc.length >= 4 ? doc.substring(doc.length - 4) : null,
+        docLast4: doc.length >= 4 ? doc.substring(doc.length - 4) : _repeatLast4,
         companyName: company,
-        destination: _dest.text.trim().isEmpty ? null : _dest.text.trim(),
+        destination: _unitLabel ?? (_dest.text.trim().isEmpty ? null : _dest.text.trim()),
         synced: false,
       ),
     );
@@ -556,6 +741,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         if (_excBy != null) return _docClean.isNotEmpty || _name.text.trim().isNotEmpty;
         return _vehicle || _name.text.trim().isNotEmpty || _docClean.isNotEmpty;
       case 3:
+        if (_residential) return _units.isEmpty ? _dest.text.trim().isNotEmpty : _unitId != null;
         return _otherCompany ? _other.text.trim().isNotEmpty : _companyId != null;
     }
     return true;
@@ -563,7 +749,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   Widget? _bottom() {
     if (_step == 0) return null;
-    final last = _step == 4;
+    final last = _step == _lastStep;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -571,10 +757,10 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           label: last ? 'Guardar ingreso' : (_step == 2 && _docClean.isEmpty && _vehicle && !_strict ? 'Seguir sin documento' : 'Siguiente'),
           color: last ? gGreen : gNavy,
           busy: _busy,
-          onTap: _canNext ? (last ? _save : () => _go(_step + 1)) : null,
+          onTap: _canNext ? (last ? _save : (_step == 1 ? _afterPlate : () => _go(_step + 1))) : null,
         ),
         TextButton(
-          onPressed: _busy ? null : () => _go(_step == 2 && !_vehicle ? 0 : _step - 1),
+          onPressed: _busy ? null : () => _go(_step == 2 && !_vehicle ? 0 : (_step == 3 && _repeatOf != null ? 1 : _step - 1)),
           child: const Text('Atrás', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
         ),
       ],
@@ -595,7 +781,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         body = _docStep();
         break;
       case 3:
-        body = _companyStep();
+        body = _residential ? _unitStep() : _companyStep();
         break;
       default:
         body = _reviewStep();

@@ -297,6 +297,7 @@ class SiteFull {
     this.roundsEvery = 120,
     this.visitorControl = false,
     this.vehicleDocRule = 'any',
+    this.siteMode = 'commercial',
     Map<String, dynamic>? survey,
     List<EditPost>? posts,
     List<EditContact>? contacts,
@@ -323,6 +324,9 @@ class SiteFull {
 
   /// Documento para entrar en carro o moto: 'any' (DPI o licencia), 'license' o 'dpi'.
   String vehicleDocRule;
+
+  /// 'commercial' (bodega/oficina) o 'residential' (condominio, residencial, edificio).
+  String siteMode;
   Map<String, dynamic> survey;
   List<EditPost> posts;
   List<EditContact> contacts;
@@ -358,7 +362,7 @@ Future<SiteFull> loadSiteFull(String id) async {
       .from('sites')
       .select(
           'id, company_id, client_id, name, address, lat, lng, radius_m, active, status, proposed_by, review_note, '
-          'proposed_client_name, rounds_required, rounds_every_minutes, visitor_control, vehicle_doc_rule, survey')
+          'proposed_client_name, rounds_required, rounds_every_minutes, visitor_control, vehicle_doc_rule, site_mode, survey')
       .eq('id', id)
       .single();
   final posts = await supabase
@@ -445,6 +449,7 @@ Future<SiteFull> loadSiteFull(String id) async {
     roundsEvery: (s['rounds_every_minutes'] as num?)?.toInt() ?? 120,
     visitorControl: (s['visitor_control'] as bool?) ?? false,
     vehicleDocRule: (s['vehicle_doc_rule'] as String?) ?? 'any',
+    siteMode: (s['site_mode'] as String?) ?? 'commercial',
     survey: Map<String, dynamic>.from((s['survey'] as Map?) ?? const {}),
     posts: postList,
     contacts: [
@@ -642,3 +647,22 @@ const vehicleDocRules = {
 
 Future<void> setVehicleDocRule(String siteId, String rule) =>
     supabase.rpc('set_site_vehicle_doc_rule', params: {'p_site_id': siteId, 'p_rule': rule});
+
+Future<void> setSiteMode(String siteId, String mode) =>
+    supabase.rpc('set_site_mode', params: {'p_site_id': siteId, 'p_mode': mode});
+
+/// Casas, apartamentos o locales del sitio, en orden.
+Future<List<String>> loadSiteUnits(String siteId) async {
+  final rows = await supabase
+      .from('site_units')
+      .select('label')
+      .eq('site_id', siteId)
+      .eq('active', true)
+      .order('sort_order');
+  return [for (final r in rows) r['label'] as String];
+}
+
+Future<int> saveSiteUnits(String siteId, List<String> labels) async {
+  final n = await supabase.rpc('save_site_units', params: {'p_site_id': siteId, 'p_labels': labels});
+  return (n as num?)?.toInt() ?? labels.length;
+}
