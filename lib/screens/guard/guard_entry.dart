@@ -34,6 +34,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   String? _companyName;
   bool _otherCompany = false;
   bool _reading = false;
+  String? _excBy; // excepción al documento que exige el sitio: quién autorizó
+  String? _excReason;
   bool _busy = false;
   bool _saved = false;
   final _picker = ImagePicker();
@@ -60,10 +62,12 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   /// Documento que exige el sitio para entrar en carro o moto: 'any', 'license' o 'dpi'. A pie: cualquiera.
   String get _rule => _vehicle ? ((widget.session.site?['vehicle_doc_rule'] as String?) ?? 'any') : 'any';
   bool get _strict => _rule != 'any';
+  bool get _needsRule => _strict && _excBy == null;
+  String get _ruleDoc => _rule == 'license' ? 'licencia' : 'DPI';
 
   void _go(int step) => setState(() {
         _step = step;
-        if (step == 2 && _strict) _docKind = _rule;
+        if (step == 2 && _needsRule && _doc.text.isEmpty) _docKind = _rule;
       });
 
   Future<XFile?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
@@ -113,30 +117,30 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
     String? cui;
     String? name;
-    var license = false;
+    String? actual; // qué documento es de verdad, según el lector
     final cloud = await cloudRead(x, 'id');
-    var wrongKind = false;
     if (cloud.error == null) {
-      wrongKind = _rule == 'license' && !cloud.isLicense;
       cui = cloud.cui ?? cloud.docNumber;
-      license = cloud.isLicense;
+      actual = cloud.isLicense ? 'license' : (cloud.cui != null ? 'dpi' : (cui != null ? 'other' : null));
       final n = [cloud.firstNames, cloud.lastNames].whereType<String>().join(' ').trim();
       if (n.isNotEmpty) name = nameTitle(n);
     }
     if (!mounted) return;
     final readCui = cui;
     final readName = name;
-    final isLicense = license;
+    final actualKind = actual;
+    final wrongKind = actualKind != null && _needsRule && actualKind != _rule;
     setState(() {
       _reading = false;
-      if (!_strict && isLicense) _docKind = 'license';
+      if (actualKind != null) _docKind = actualKind;
       if (readCui != null) _doc.text = readCui.length == 13 ? fmtDpi(readCui) : readCui;
       if (readName != null && _name.text.trim().isEmpty) _name.text = readName;
     });
     if (wrongKind) {
       await showDone(context,
-          title: 'No parece una licencia',
-          sub: 'Este sitio solo permite entrar en carro o moto con licencia de conducir.',
+          title: 'No es $_ruleDoc',
+          sub: 'Este sitio solo permite entrar en carro o moto con $_ruleDoc.\n\n'
+              'No lo deje pasar, o toque "Pedir excepción" y anote quién lo autorizó.',
           color: gOrange,
           icon: Icons.warning_rounded);
     } else if (readCui == null) {
@@ -147,6 +151,73 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
               : 'Escriba el número y el nombre.\n\n${cloud.error}',
           color: gOrange,
           icon: Icons.edit_rounded);
+    }
+  }
+
+  /// El sitio exige un documento que la visita no trae. Se deja pasar solo con autorización anotada;
+  /// el servidor crea una alerta naranja para el administrador.
+  Future<void> _askException() async {
+    const who = ['Administrador del condominio', 'Residente', 'Supervisor'];
+    var picked = who.first;
+    final name = TextEditingController();
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('Entrar sin $_ruleDoc', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('¿Quién lo autorizó?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final w in who)
+                    ChoiceChip(
+                      label: Text(w, style: const TextStyle(fontSize: 17)),
+                      selected: picked == w,
+                      onSelected: (_) => set(() => picked = w),
+                    ),
+                ]),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: name,
+                  textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(fontSize: 20),
+                  decoration: const InputDecoration(labelText: 'Nombre de quien autorizó (o casa)'),
+                  onChanged: (_) => set(() {}),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reason,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(fontSize: 20),
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Motivo (p. ej. extranjera sin licencia)'),
+                  onChanged: (_) => set(() {}),
+                ),
+                const SizedBox(height: 8),
+                const Text('Se avisará al administrador.', style: TextStyle(fontSize: 16, color: gOrange)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar', style: TextStyle(fontSize: 18))),
+            FilledButton(
+              onPressed: name.text.trim().isEmpty || reason.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Autorizado', style: TextStyle(fontSize: 18)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(() {
+        _excBy = '$picked: ${name.text.trim()}';
+        _excReason = reason.text.trim();
+      });
     }
   }
 
@@ -173,6 +244,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       'visitor_company_id': _otherCompany ? null : _companyId,
       'visitor_company_text': _otherCompany ? _other.text.trim() : null,
       'destination': _dest.text.trim(),
+      if (_excBy != null) 'exception_by': _excBy,
+      if (_excReason != null) 'exception_reason': _excReason,
     };
     await s.store.addInside(
       siteId,
@@ -299,19 +372,46 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
               : _rule == 'dpi'
                   ? 'Este sitio solo permite entrar con DPI. Tome la foto de frente.'
                   : 'Tome la foto del DPI o de la licencia, de frente.'),
-      if (_rule != 'license')
+      if (!_needsRule || _rule != 'license')
         GuardButton(
           icon: Icons.badge_rounded,
           label: _reading ? 'Leyendo…' : 'Foto del DPI',
           color: gNavy,
           onTap: _reading ? null : () => _photoDoc('dpi'),
         ),
-      if (_rule != 'dpi')
+      if (!_needsRule || _rule != 'dpi')
         GuardButton(
           icon: Icons.credit_card_rounded,
           label: _reading ? 'Leyendo…' : 'Foto de la licencia',
           color: gNavy,
           onTap: _reading ? null : () => _photoDoc('license'),
+        ),
+      if (_needsRule)
+        GuardButton(
+          icon: Icons.report_rounded,
+          label: 'No trae $_ruleDoc: pedir excepción',
+          color: gOrange,
+          onTap: _reading ? null : _askException,
+        ),
+      if (_excBy != null)
+        GuardCard(
+          color: const Color(0xFFFFF3E0),
+          border: gOrange,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Excepción: sin $_ruleDoc\nAutorizó: $_excBy\nMotivo: $_excReason',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _excBy = null;
+                  _excReason = null;
+                }),
+                child: const Text('Quitar', style: TextStyle(fontSize: 17)),
+              ),
+            ],
+          ),
         ),
       if (_photo != null)
         const GuardCard(
@@ -331,7 +431,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         controller: _doc,
         keyboardType: digits ? TextInputType.number : TextInputType.text,
         style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 1),
-        decoration: InputDecoration(labelText: _docKind == 'license' ? 'Número de licencia' : 'Número de DPI'),
+        decoration: InputDecoration(labelText: _docKind == 'license' ? 'Número de licencia' : _docKind == 'dpi' ? 'Número de DPI' : 'Número de documento'),
         onChanged: (_) => setState(() {}),
       ),
       if (suspicious)
@@ -435,7 +535,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
             line('Entra', _kind == 'vehicle' ? 'Carro o camión' : (_kind == 'motorcycle' ? 'Moto' : 'A pie')),
             if (_vehicle) line('Placa', fmtPlate(_plateClean)),
             if (_name.text.trim().isNotEmpty) line('Nombre', _name.text.trim()),
-            if (doc.isNotEmpty) line(_docKind == 'license' ? 'Licencia' : 'DPI', _docKind == 'dpi' ? fmtDpi(doc) : doc),
+            if (doc.isNotEmpty) line(_docKind == 'license' ? 'Licencia' : _docKind == 'dpi' ? 'DPI' : 'Documento', _docKind == 'dpi' ? fmtDpi(doc) : doc),
+            if (_excBy != null) line('Excepción', 'Autorizó $_excBy · $_excReason'),
             line('Foto', _photo != null ? 'Sí' : 'No'),
             line('Viene de', _otherCompany ? _other.text.trim() : (_companyName ?? '—')),
             if (_dest.text.trim().isNotEmpty) line('Va a', _dest.text.trim()),
@@ -451,7 +552,8 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       case 1:
         return _plateClean.length >= 4;
       case 2:
-        if (_strict) return _docKind == _rule && _docClean.isNotEmpty;
+        if (_needsRule) return _docKind == _rule && _docClean.isNotEmpty;
+        if (_excBy != null) return _docClean.isNotEmpty || _name.text.trim().isNotEmpty;
         return _vehicle || _name.text.trim().isNotEmpty || _docClean.isNotEmpty;
       case 3:
         return _otherCompany ? _other.text.trim().isNotEmpty : _companyId != null;
