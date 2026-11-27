@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Puente con la alarma nativa de Android (sirena en bucle, pantalla completa).
@@ -42,5 +43,61 @@ class NativeAlarm {
     try {
       await _ch.invokeMethod<bool>('openAutostart');
     } catch (_) {}
+  }
+
+  static Future<bool> canOverlay() async {
+    if (!available) return true;
+    try {
+      return await _ch.invokeMethod<bool>('canOverlay') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> openOverlaySettings() async {
+    try {
+      await _ch.invokeMethod<bool>('openOverlaySettings');
+    } catch (_) {}
+  }
+
+  /// Hace sonar la alarma en este mismo teléfono (pantalla roja + sirena), para comprobar que funciona.
+  static Future<void> test() async {
+    try {
+      await _ch.invokeMethod<bool>('testAlarm');
+    } catch (_) {}
+  }
+}
+
+/// Botón de la barra (administrador y supervisor): hace sonar la alarma de pánico en este teléfono.
+class TestAlarmButton extends StatelessWidget {
+  const TestAlarmButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!NativeAlarm.available) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: 'Probar alarma de pánico',
+      icon: const Icon(Icons.campaign_rounded),
+      onPressed: () async {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Probar alarma'),
+            content: const Text(
+              'La sirena sonará fuerte en este teléfono durante 10 segundos y se abrirá la pantalla roja. '
+              'Toca DETENER para callarla. Para probarla con el teléfono bloqueado: bloquéalo en esos 10 segundos.',
+              style: TextStyle(fontSize: 16),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Probar')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await Future<void>.delayed(const Duration(seconds: 10));
+        await NativeAlarm.test();
+      },
+    );
   }
 }

@@ -25,7 +25,8 @@ for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
 # Alarma de pánico con la app cerrada: notificaciones (Android 13+), batería sin restricción,
 # acceso a "No molestar" y vibración. El canal con sirena se crea en MainActivity.kt.
 for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE",
-             "USE_FULL_SCREEN_INTENT", "WAKE_LOCK"):
+             "USE_FULL_SCREEN_INTENT", "WAKE_LOCK", "FOREGROUND_SERVICE",
+             "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "SYSTEM_ALERT_WINDOW"):
     if f"android.permission.{perm}" not in text:
         text = text.replace(
             "<application",
@@ -38,6 +39,9 @@ for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCE
 if 'xmlns:tools=' not in text:
     text = text.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android"',
                         '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:tools="http://schemas.android.com/tools"', 1)
+if "PanicAlarmService" not in text:
+    # versión anterior del bloque (sin el servicio de sirena): se quita y se vuelve a poner completo
+    text = re.sub(r"        <service android:name=\"io\.flutter\.plugins\.firebase\.messaging\.FlutterFirebaseMessagingService\".*?android:theme=\"@android:style/Theme\.Material\.NoActionBar\.Fullscreen\"/>\n", "", text, flags=re.S)
 if "PanicMessagingService" not in text:
     block = (
         '        <service android:name="io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingService"\n'
@@ -47,6 +51,8 @@ if "PanicMessagingService" not in text:
         '                <action android:name="com.google.firebase.MESSAGING_EVENT"/>\n'
         '            </intent-filter>\n'
         '        </service>\n'
+        '        <service android:name=".PanicAlarmService" android:exported="false"\n'
+        '            android:foregroundServiceType="mediaPlayback"/>\n'
         '        <activity android:name=".PanicAlarmActivity"\n'
         '            android:exported="false"\n'
         '            android:showWhenLocked="true"\n'

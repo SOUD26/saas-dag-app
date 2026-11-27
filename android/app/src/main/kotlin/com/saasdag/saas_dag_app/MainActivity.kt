@@ -35,6 +35,15 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "openAutostart" -> { result.success(openAutostart()) }
+                "canOverlay" -> result.success(Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this))
+                "openOverlaySettings" -> {
+                    if (!tryStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) openAppDetails()
+                    result.success(true)
+                }
+                "testAlarm" -> {
+                    PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }

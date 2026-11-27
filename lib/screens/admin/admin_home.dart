@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../models/profile.dart';
+import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
@@ -116,6 +117,7 @@ class _AdminHomeState extends State<AdminHome> {
                   )
                 : Text(widget.profile.companyName ?? 'Administración'),
             actions: [
+              const TestAlarmButton(),
               IconButton(
                 tooltip: 'Actualizar',
                 icon: const Icon(Icons.refresh_rounded),

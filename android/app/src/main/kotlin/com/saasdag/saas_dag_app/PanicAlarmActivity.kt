@@ -77,6 +77,10 @@ class PanicAlarmActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = 24 }
         }
+        root.addView(big("DETENER", Color.rgb(120, 20, 20), Color.WHITE) {
+            PanicAlarm.stopAll(this)
+            finish()
+        })
         root.addView(big("DETENER Y ABRIR", Color.WHITE, Color.rgb(198, 40, 40)) { stopAndOpen() })
         if (!phone.isNullOrBlank()) {
             root.addView(big("LLAMAR", Color.rgb(120, 20, 20), Color.WHITE) {

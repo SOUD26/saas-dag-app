@@ -31,6 +31,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool? _battery;
   bool? _dnd;
   bool? _fullScreen;
+  bool? _overlay;
   bool _autostartOk = false;
   String _maker = '';
   bool _started = false;
@@ -48,6 +49,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _battery == true &&
       _dnd == true &&
       _fullScreen == true &&
+      _overlay == true &&
       (!_needsAutostart || _autostartOk);
 
   @override
@@ -76,6 +78,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final battery = await Permission.ignoreBatteryOptimizations.isGranted;
     final dnd = await Permission.accessNotificationPolicy.isGranted;
     final full = await NativeAlarm.canFullScreen();
+    final overlay = await NativeAlarm.canOverlay();
     final maker = await NativeAlarm.manufacturer();
     final prefs = await SharedPreferences.getInstance();
     final autostart = prefs.getBool('autostart_ok') ?? false;
@@ -85,6 +88,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _battery = battery;
       _dnd = dnd;
       _fullScreen = full;
+      _overlay = overlay;
       _maker = maker;
       _autostartOk = autostart;
     });
@@ -194,10 +198,20 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 await NativeAlarm.openFullScreenSettings();
               },
             ),
+            _Step(
+              ok: _overlay == true,
+              title: '5. Mostrar sobre otras apps',
+              body: 'Para que la pantalla roja de pánico se abra sola encima de todo, '
+                  'incluso con el teléfono bloqueado. Activa el interruptor de SaaS-DAG.',
+              action: 'Permitir mostrar encima',
+              onTap: () async {
+                await NativeAlarm.openOverlaySettings();
+              },
+            ),
             if (_needsAutostart)
               _Step(
                 ok: _autostartOk,
-                title: '5. Inicio automático',
+                title: '6. Inicio automático',
                 body: 'Este teléfono cierra apps para "ahorrar". Busca SaaS-DAG y activa '
                     '"Inicio automático". En la lista de apps recientes, mantén presionada SaaS-DAG '
                     'y toca el candado.',

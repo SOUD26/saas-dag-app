@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/profile.dart';
+import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill;
@@ -103,6 +104,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         foregroundColor: Colors.white,
         title: const Text('Supervisión y monitoreo'),
         actions: [
+              const TestAlarmButton(),
           IconButton(
             tooltip: 'Cerrar sesión',
             icon: const Icon(Icons.logout_rounded),
