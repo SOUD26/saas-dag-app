@@ -45,7 +45,7 @@ begin
     r := r || 'A1 FALLA: aceptó PIN 1234; ';
   exception when others then r := r || 'A1 ok PIN fácil bloqueado; '; end;
   select count(*) into n from public.gatekeepers;
-  r := r || format('A2 lectura directa de porteros=%s (esperado 0); ', n);
+  r := r || format('A2 el admin lee los nombres de porteros=%s (esperado 2, sin PIN); ', n);
   j := public.gate_link_create(s_site, 'Garita principal');
   code := j ->> 'code';
   r := r || format('A3 código de %s letras; ', length(code));
@@ -53,7 +53,8 @@ begin
   -- ===== El supervisor del sitio también vincula (está presente); otra empresa no =====
   perform set_config('request.jwt.claims', json_build_object('sub', u_sup, 'role', 'authenticated')::text, true);
   begin
-    perform public.gate_link_create(s_site, 'X');
+    j := public.gate_link_create(s_site, 'Garita principal');
+    code := j ->> 'code';  -- reemplaza al del admin (un código vivo por sitio)
     r := r || 'S1 supervisor del sitio genera código (esperado); ';
   exception when others then r := r || 'S1 FALLÓ ' || sqlerrm || '; '; end;
   begin
