@@ -77,32 +77,25 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       if (s == AnimationStatus.dismissed) _removeCurtain();
     });
   bool _busy = false;
-  OverlayEntry? _curtain;
   Offset _origin = Offset.zero;
 
   // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
+  // Se dibuja DETRÁS del contenido (PanicCurtainLayer), no encima, para no tapar las letras.
   void _showCurtain() {
-    if (_curtain != null) return;
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     _origin = box.localToGlobal(box.size.center(Offset.zero));
-    _curtain = OverlayEntry(
-      builder: (ctx) => IgnorePointer(
-        child: AnimatedBuilder(
-          animation: _hold,
-          builder: (_, __) => CustomPaint(
-            size: MediaQuery.of(ctx).size,
-            painter: _CurtainPainter(origin: _origin, t: Curves.easeOut.transform(_hold.value)),
-          ),
-        ),
-      ),
-    );
-    Overlay.of(context, rootOverlay: true).insert(_curtain!);
+    _hold.addListener(_pushCurtain);
+  }
+
+  void _pushCurtain() {
+    final t = Curves.easeOut.transform(_hold.value);
+    PanicCurtain.state.value = t <= 0 ? null : CurtainState(_origin, t);
   }
 
   void _removeCurtain() {
-    _curtain?.remove();
-    _curtain = null;
+    _hold.removeListener(_pushCurtain);
+    PanicCurtain.state.value = null;
   }
 
   @override
@@ -275,6 +268,38 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class CurtainState {
+  const CurtainState(this.origin, this.t);
+  final Offset origin; // en coordenadas de pantalla
+  final double t; // 0..1
+}
+
+class PanicCurtain {
+  static final ValueNotifier<CurtainState?> state = ValueNotifier(null);
+}
+
+/// Fondo de luz roja del pánico. Va como primera capa del cuerpo de la pantalla, debajo de las tarjetas y las letras.
+class PanicCurtainLayer extends StatelessWidget {
+  const PanicCurtainLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<CurtainState?>(
+          valueListenable: PanicCurtain.state,
+          builder: (ctx, st, _) {
+            if (st == null) return const SizedBox.shrink();
+            final box = ctx.findRenderObject() as RenderBox?;
+            final origin = box != null && box.hasSize ? box.globalToLocal(st.origin) : st.origin;
+            return CustomPaint(painter: _CurtainPainter(origin: origin, t: st.t));
+          },
         ),
       ),
     );

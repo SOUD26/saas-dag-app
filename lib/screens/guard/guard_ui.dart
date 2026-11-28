@@ -70,12 +70,16 @@ class GuardPage extends StatelessWidget {
     final panic = showPanic && !inTabs;
     return guardFrame(
       context,
+      // Fondo gris + luz roja del pánico DEBAJO de todo el contenido (Isaac): la cortina nunca tapa las letras.
+      Stack(children: [
+      const Positioned.fill(child: ColoredBox(color: gBg)),
+      const PanicCurtainLayer(),
       Scaffold(
-        backgroundColor: gBg,
+        backgroundColor: Colors.transparent,
         appBar: !showHeader
             ? null
             : AppBar(
-          backgroundColor: gBg,
+          backgroundColor: Colors.transparent,
           foregroundColor: gInk,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
@@ -110,6 +114,7 @@ class GuardPage extends StatelessWidget {
                 child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: bottom),
               ),
       ),
+      ]),
     );
   }
 }
