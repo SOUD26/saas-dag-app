@@ -564,14 +564,39 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           color: gBlue,
           onTap: () => setState(() => _tab = 2),
         ),
-        if (duty != null) const SizedBox(height: 28), // lejos de Ingreso y Salida
+        // (Isaac) Más cerca de "Anotar novedad" y relleno de azul para que se note que es entregar el puesto.
         if (duty != null)
-          GuardButton(
-            icon: Icons.assignment_return_rounded,
-            label: 'Entregar puesto',
-            sub: 'Al terminar su turno',
-            color: gRed,
-            onTap: _deliver,
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Material(
+              color: gBlue,
+              borderRadius: BorderRadius.circular(22),
+              elevation: 3,
+              shadowColor: const Color(0x661E4FD8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(22),
+                onTap: _deliver,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                  child: Row(
+                    children: [
+                      Icon(Icons.assignment_return_rounded, size: 34, color: Colors.white),
+                      SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Entregar puesto', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
+                            Text('Al terminar su turno', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xE6FFFFFF))),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 32, color: Colors.white),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         if (s.sites.length > 1 && duty == null)
           TextButton(
