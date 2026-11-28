@@ -493,7 +493,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             ),
           ),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
-        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?),
+        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         for (final r in s.responses.take(2))
           _ResponseTile(
