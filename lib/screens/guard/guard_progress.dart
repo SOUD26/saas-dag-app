@@ -56,8 +56,14 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
         final f = total == 0 ? 1.0 : done / total;
         final full = open == 0;
         return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: GuardCard(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2DED3)),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -66,17 +72,17 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                     Expanded(
                       child: Text(
                         full ? 'Al día, sin pendientes' : 'Tareas del turno: $done de $total',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: full ? gGreen : gInk),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: full ? gGreen : gInk),
                       ),
                     ),
-                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: full ? gGreen : gSoft)),
+                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: full ? gGreen : gSoft)),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
-                    height: 12,
+                    height: 7,
                     color: const Color(0xFFE5E1D6),
                     alignment: Alignment.centerLeft,
                     child: TweenAnimationBuilder<double>(
