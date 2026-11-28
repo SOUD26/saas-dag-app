@@ -12,6 +12,7 @@ import 'relief_card.dart';
 import 'site_alerts_card.dart';
 import 'site_data.dart';
 import 'site_form.dart';
+import 'supervisors_card.dart';
 import 'visit_history.dart';
 import 'visitor_photos.dart';
 import '../guard/readers.dart' show fmtPlate;
@@ -639,6 +640,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!),
+      if (s.approved && s.id != null) SiteSupervisorsCard(siteId: s.id!, companyId: s.companyId, asAdmin: widget.asAdmin),
       if (s.approved && s.id != null) SiteEmergencyCard(siteId: s.id!),
       _card('Datos', [
         _row('Cliente', _clientText(s)),

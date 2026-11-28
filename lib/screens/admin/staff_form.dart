@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../theme.dart';
+import '../../widgets/date_field.dart';
 import '../../widgets/formatters.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
@@ -869,16 +870,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
   }
 
   Widget _date(TextEditingController c, String label, String key) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: c,
-        enabled: !_busy,
-        keyboardType: TextInputType.number,
-        inputFormatters: [DateTextFormatter()],
-        decoration: InputDecoration(labelText: label, hintText: 'dd/mm/aaaa', errorText: _errs[key]),
-      ),
-    );
+    // Vencimientos hasta 2100; nacimiento e ingreso desde 1920.
+    return DateField(controller: c, label: label, errorText: _errs[key], enabled: !_busy);
   }
 
   Widget _info(String k, String v) => Padding(

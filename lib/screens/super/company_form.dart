@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
-import '../../widgets/formatters.dart';
+import '../../widgets/date_field.dart';
 import '../admin/admin_ui.dart';
 import '../admin/staff_file.dart';
 import 'super_data.dart';
@@ -389,15 +389,6 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   }
 
   Widget _date2(TextEditingController x, String label, String key) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: x,
-        enabled: !_busy,
-        keyboardType: TextInputType.number,
-        inputFormatters: [DateTextFormatter()],
-        decoration: InputDecoration(labelText: label, hintText: 'dd/mm/aaaa', errorText: _errs[key]),
-      ),
-    );
+    return DateField(controller: x, label: label, errorText: _errs[key], enabled: !_busy);
   }
 }

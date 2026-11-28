@@ -251,7 +251,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                         const Panel(
                           child: EmptyState(
                             Icons.place_outlined,
-                            'Aún no tienes sitios asignados. Propón uno con el botón de abajo.',
+                            'Aún no tienes sitios asignados. Pídele al administrador que te los asigne; '
+                            'si es un sitio nuevo, propónlo con el botón de abajo.',
                           ),
                         )
                       else
