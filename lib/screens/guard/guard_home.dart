@@ -16,6 +16,7 @@ import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_incident.dart';
 import 'guard_inside.dart';
+import 'guard_progress.dart';
 import 'guard_log.dart';
 import 'guard_relief.dart';
 import 'guard_reports.dart';
@@ -453,6 +454,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     }
 
     final duty = s.dutyPost;
+    if (duty == null) GuardProgress.reset(); // el avance empieza en cero con cada turno
     final sup = s.supervisors.isEmpty ? null : s.supervisors.first;
     if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
     final inside = s.visitorControl ? s.store.inside(site['site_id'] as String).length : 0;
@@ -491,6 +493,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             ),
           ),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
+        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         for (final r in s.responses.take(2))
           _ResponseTile(

@@ -1,0 +1,99 @@
+import 'package:flutter/material.dart';
+
+import 'guard_ui.dart';
+
+/// Avance del turno (idea de Isaac): hechas / (hechas + pendientes). Solo en el teléfono, sin base de datos.
+/// Si llega una tarea nueva, la barra baja: así debe ser. Se pone en cero al iniciar turno.
+class GuardProgress {
+  static final Set<String> _doneIds = {};
+  static final ValueNotifier<int> done = ValueNotifier(0);
+  static final ValueNotifier<int> pending = ValueNotifier(0);
+
+  static void markDone(String id) {
+    if (_doneIds.add(id)) done.value = _doneIds.length;
+  }
+
+  static void setPending(int n) => pending.value = n;
+
+  static void reset() {
+    _doneIds.clear();
+    done.value = 0;
+    pending.value = 0;
+  }
+}
+
+class ShiftProgressBar extends StatefulWidget {
+  const ShiftProgressBar({super.key, required this.reportId});
+  /// Pánico sin parte del incidente (cuenta como 1 pendiente), o null.
+  final String? reportId;
+
+  @override
+  State<ShiftProgressBar> createState() => _ShiftProgressBarState();
+}
+
+class _ShiftProgressBarState extends State<ShiftProgressBar> {
+  @override
+  void didUpdateWidget(covariant ShiftProgressBar old) {
+    super.didUpdateWidget(old);
+    // El parte que estaba pendiente ya no lo está: se llenó.
+    if (old.reportId != null && widget.reportId == null) GuardProgress.markDone('report:${old.reportId}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([GuardProgress.done, GuardProgress.pending]),
+      builder: (context, _) {
+        final done = GuardProgress.done.value;
+        final open = GuardProgress.pending.value + (widget.reportId != null ? 1 : 0);
+        final total = done + open;
+        final f = total == 0 ? 1.0 : done / total;
+        final full = open == 0;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: GuardCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        full ? 'Al día, sin pendientes' : 'Tareas del turno: $done de $total',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: full ? gGreen : gInk),
+                      ),
+                    ),
+                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: full ? gGreen : gSoft)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    height: 12,
+                    color: const Color(0xFFE5E1D6),
+                    alignment: Alignment.centerLeft,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: f),
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, v, __) => FractionallySizedBox(
+                        widthFactor: v.clamp(0.0, 1.0),
+                        child: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(colors: [Color(0xFF2FB36B), Color(0xFF1B7F3B)]),
+                          ),
+                          child: SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
