@@ -124,6 +124,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       final go = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
+        barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
         useRootNavigator: true,
         builder: (_) => const _CountdownDialog(),
       );

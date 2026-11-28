@@ -453,7 +453,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     }
 
     final duty = s.dutyPost;
-    final shift = s.shift;
     final sup = s.supervisors.isEmpty ? null : s.supervisors.first;
     if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
     final inside = s.visitorControl ? s.store.inside(site['site_id'] as String).length : 0;
@@ -523,30 +522,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // 2) Hora grande, estado del turno con el sitio, y avisos de señal o envíos solo si hay problema.
-        _statusCard(
-          duty != null,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                [site['name'] as String? ?? 'Sitio', if (duty != null) duty['name'] as String?].whereType<String>().join(' · '),
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: duty != null ? const Color(0xE6FFFFFF) : gSoft),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                duty != null
-                    ? (s.store.dutySince != null ? 'En turno desde las ${hhmm(s.store.dutySince!)}' : 'En turno')
-                    : (shift != null
-                        ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
-                        : 'Aún no ha iniciado turno'),
-                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: duty != null ? Colors.white : gInk),
-              ),
-              if (duty == null && shift != null)
-                const Text('Aún no ha iniciado', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: gSoft)),
-            ],
-          ),
-        ),
+        // (Isaac) Sin tarjeta de "En turno desde…": la hora grande de arriba y el botón bastan.
         if (!s.online)
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
@@ -682,12 +658,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
-  /// En turno: tarjeta verde con degradado. Sin turno: tarjeta blanca.
-  Widget _statusCard(bool onDuty, Widget child) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: onDuty ? StatusCard(kind: StatusKind.green, child: child) : GuardCard(child: child),
-      );
-
   Widget _syncCard(GuardSession s) {
     final pending = s.pending;
     final bad = s.rejectedCount;
@@ -797,10 +767,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ],
           ),
-          if (phone != null && phone.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            GuardMainButton(label: 'Llamar a mi supervisor', color: gGreen, onTap: () => _call(phone)),
-          ],
+          const SizedBox(height: 12),
+          if (phone != null && phone.isNotEmpty)
+            SizedBox(height: 64, child: GuardMainButton(label: 'Llamar', color: gGreen, onTap: () => _call(phone)))
+          else
+            const Text('Su supervisor no tiene teléfono registrado. Pídale a su administrador que lo agregue.',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
         ],
       ),
     );
