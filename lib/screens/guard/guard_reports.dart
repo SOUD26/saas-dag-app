@@ -123,7 +123,9 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       if (t['id'] == m['task_id'] && !_done.contains(t['id'])) task = t;
     }
     if (task != null) {
-      await _takePhoto(task);
+      // Primero se ve QUÉ se pide; la cámara solo se abre si el guarda lo decide.
+      final go = await _showTask(task);
+      if (go == true && mounted) await _takePhoto(task);
     } else {
       await showDone(context,
           title: 'Ese aviso ya no está pendiente',
@@ -131,6 +133,61 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
           color: gNavy,
           icon: Icons.info_rounded);
     }
+  }
+
+  /// El aviso en grande: punto, qué debe verse, quién lo pide y cuánto queda.
+  /// "Después" (o atrás) lo deja como tarjeta en la pantalla de inicio, con el tiempo corriendo.
+  Future<bool?> _showTask(Map<String, dynamic> t) {
+    final request = t['kind'] == 'request';
+    final point = t['point'] as String? ?? 'Punto';
+    final instructions = (t['instructions'] as String?)?.trim() ?? '';
+    final note = (t['note'] as String?)?.trim() ?? '';
+    final by = t['requested_by'] as String?;
+    final left = _minutesLeft(t);
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        Dialog(
+          insetPadding: const EdgeInsets.all(16),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.photo_camera_rounded, color: gOrange, size: 56),
+                const SizedBox(height: 8),
+                Text(request ? 'Piden una foto' : 'Toca reporte con foto',
+                    textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, color: gSoft)),
+                Text(point,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: gInk)),
+                const SizedBox(height: 10),
+                if (request && by != null)
+                  Text('Lo pide: $by', textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                if (note.isNotEmpty)
+                  Text('“$note”', textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                if (instructions.isNotEmpty)
+                  Text(instructions, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, color: gSoft)),
+                const SizedBox(height: 10),
+                Text(left <= 0 ? 'Ya pasó el tiempo. Tómela ya.' : (left == 1 ? 'Queda 1 minuto' : 'Quedan $left minutos'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: left <= 0 ? gRed : gOrange)),
+                const SizedBox(height: 16),
+                GuardMainButton(label: 'Tomar la foto', onTap: () => Navigator.of(ctx).pop(true)),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Después (queda en la pantalla de inicio)',
+                      textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _ring() {
