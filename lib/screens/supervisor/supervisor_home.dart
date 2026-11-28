@@ -6,6 +6,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
+import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
@@ -96,7 +97,11 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       if (!mounted) return;
       if (r is Map && r['ok'] == true) {
         await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => MonitorHome(profile: widget.profile, covering: true),
+          builder: (_) => PanicHost(
+            profile: widget.profile,
+            showButton: false,
+            child: MonitorHome(profile: widget.profile, covering: true),
+          ),
         ));
       } else {
         final blocked = r is Map && r['reason'] == 'bloqueado';
