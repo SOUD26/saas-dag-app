@@ -561,9 +561,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             child: Breathe(
               color: gGreen,
               enabled: s.pendingReport == null,
+              // La letra va aparte, en la capa de arriba: la respiración pasa por debajo y no la tapa.
+              front: const Text('Iniciar turno', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w900, letterSpacing: 0.3)),
               child: SizedBox(
                 height: 72,
-                child: GuardMainButton(label: 'Iniciar turno', color: gGreen, onTap: _startShift),
+                child: GuardMainButton(label: '', color: gGreen, onTap: _startShift),
               ),
             ),
           ),

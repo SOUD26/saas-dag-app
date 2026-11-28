@@ -523,8 +523,10 @@ class _BarPainter extends CustomPainter {
 /// Respiración suave alrededor de un botón (un halo de su color que crece y se encoge, 3.5 s).
 /// Para la acción que el usuario tiene que hacer ahora; nunca dos a la vez en la misma pantalla.
 class Breathe extends StatefulWidget {
-  const Breathe({super.key, required this.child, required this.color, this.enabled = true, this.radius = 16});
+  const Breathe({super.key, required this.child, required this.color, this.enabled = true, this.radius = 16, this.front});
   final Widget child;
+  /// Se dibuja ENCIMA de la animación (p. ej. la letra del botón), sin recibir toques.
+  final Widget? front;
   final Color color;
   final bool enabled;
   final double radius;
@@ -557,7 +559,9 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled || MediaQuery.of(context).disableAnimations) return widget.child;
+    if (!widget.enabled || MediaQuery.of(context).disableAnimations) {
+      return widget.front == null ? widget.child : Stack(children: [widget.child, Positioned.fill(child: IgnorePointer(child: Center(child: widget.front)))]);
+    }
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
@@ -601,6 +605,7 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
                   ),
                 ),
               ),
+              if (widget.front != null) Positioned.fill(child: IgnorePointer(child: Center(child: widget.front))),
             ],
           ),
         );
