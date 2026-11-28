@@ -52,7 +52,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
             : 'Quedas registrado cubriendo desde ahora hasta que un guarda reciba el puesto. El guarda saliente te lo entrega al llegar.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirmar')),
+          FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirmar')),
         ],
       ),
     );
@@ -122,10 +122,12 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
               child: Wrap(spacing: 8, runSpacing: 8, children: [
                 if (!decided && r['guard_name'] != null)
                   OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
                     onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'stay'),
                     child: const Text('Que siga el mismo guarda'),
                   ),
                 FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                   onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor'),
                   child: const Text('Voy a cubrir yo'),
                 ),

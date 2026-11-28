@@ -414,6 +414,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         Row(children: [
           Expanded(child: Text(n == null ? 'Cargando casas…' : '$n casas / apartamentos')),
           FilledButton.tonal(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
             onPressed: n == null ? null : () => _editUnits(s),
             child: const Text('Editar lista'),
           ),

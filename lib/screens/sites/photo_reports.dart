@@ -523,7 +523,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Enviar solicitud')),
+            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Enviar solicitud')),
           ],
         ),
       ),
@@ -623,6 +623,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           ],
       ],
       trailing: FilledButton.icon(
+        style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
         onPressed: _busy ? null : _request,
         icon: const Icon(Icons.add_a_photo_rounded),
         label: const Text('Pedir foto'),
@@ -740,7 +741,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
             label: const Text('Agregar punto'),
           ),
           const Spacer(),
-          FilledButton(onPressed: _busy ? null : _savePoints, child: const Text('Guardar puntos')),
+          FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : _savePoints, child: const Text('Guardar puntos')),
         ]),
       ],
     );
@@ -766,7 +767,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
         const SizedBox(height: 10),
         Align(
           alignment: Alignment.centerRight,
-          child: FilledButton(onPressed: _busy ? null : _saveRetention, child: const Text('Guardar plazo')),
+          child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : _saveRetention, child: const Text('Guardar plazo')),
         ),
       ] else
         Padding(
@@ -835,7 +836,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       const SizedBox(height: 14),
       Align(
         alignment: Alignment.centerRight,
-        child: FilledButton(onPressed: _busy ? null : _saveSettings, child: const Text('Guardar ajustes')),
+        child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: _busy ? null : _saveSettings, child: const Text('Guardar ajustes')),
       ),
     ]);
   }
