@@ -445,7 +445,9 @@ class _PanicHostState extends State<PanicHost> {
     return Stack(
       children: [
         widget.child,
-        Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
+        // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
+        // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
+        // llegando la alarma de abajo igual que antes.
         if (current != null)
           Positioned.fill(
             child: Material(

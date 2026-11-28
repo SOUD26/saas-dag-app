@@ -11,6 +11,7 @@ import '../../panic/emergency_calls.dart';
 import '../../panic/panic.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../supabase.dart';
+import '../../widgets/ds.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_incident.dart';
@@ -39,6 +40,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   Timer? _timer;
   String? _photoUrl;
   String? _photoFor;
+  int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
 
   @override
   void initState() {
@@ -456,17 +458,19 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
     final inside = s.visitorControl ? s.store.inside(site['site_id'] as String).length : 0;
 
-    return GuardPage(
+    final home = GuardPage(
       title: site['name'] as String? ?? 'Sitio',
+      kicker: duty != null ? duty['name'] as String? : null,
       actions: [
         IconButton(tooltip: 'Cerrar sesión', onPressed: _closeSession, icon: const Icon(Icons.logout_rounded, size: 30)),
       ],
       children: [
-        GuardCard(
-          child: Column(
+        _statusCard(
+          duty != null,
+          Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Hola, ${widget.profile.firstName}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+              Text('Hola, ${widget.profile.firstName}', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
               const SizedBox(height: 4),
               Text(
                 duty != null
@@ -474,7 +478,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                     : (shift != null
                         ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
                         : 'Aún no ha iniciado turno'),
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: duty != null ? gGreen : gSoft),
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: duty != null ? Colors.white : gSoft),
               ),
             ],
           ),
@@ -516,36 +520,41 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             height: 110,
             onTap: _startShift,
           ),
-        if (duty != null && s.visitorControl) ...[
-          GuardButton(
-            icon: Icons.add_circle_rounded,
-            label: 'Ingreso',
-            sub: 'Placa y documento con foto',
-            color: gBlue,
-            height: 104,
-            onTap: () async {
-              await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
-              _changed();
-            },
+        if (duty != null && s.visitorControl)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GuardTile(
+                    icon: Icons.login_rounded,
+                    label: 'Ingreso',
+                    color: gBlue,
+                    onTap: () async {
+                      await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
+                      _changed();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GuardTile(
+                    icon: Icons.logout_rounded,
+                    label: 'Salida',
+                    sub: inside == 1 ? '1 dentro' : '$inside dentro',
+                    color: gGreen,
+                    onTap: () => setState(() => _tab = 1),
+                  ),
+                ),
+              ],
+            ),
           ),
-          GuardButton(
-            icon: Icons.exit_to_app_rounded,
-            label: 'Salida',
-            sub: inside == 1 ? '1 está dentro' : '$inside están dentro',
-            color: gNavy,
-            height: 104,
-            onTap: () async {
-              await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardInsidePage(session: s)));
-              _changed();
-            },
-          ),
-        ],
         GuardButton(
           icon: Icons.menu_book_rounded,
-          label: 'Novedad',
-          sub: 'Anotar en la bitácora',
-          color: gAmber,
-          onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardLogPage(session: s))),
+          label: 'Anotar novedad',
+          sub: 'En la bitácora',
+          color: gBlue,
+          onTap: () => setState(() => _tab = 2),
         ),
         if (duty != null)
           GuardButton(
@@ -555,7 +564,21 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             color: gRed,
             onTap: _deliver,
           ),
-        if (sup != null) _supervisorCard(sup),
+        if (s.sites.length > 1 && duty == null)
+          TextButton(
+            onPressed: () => s.store.setSiteId(null).then((_) => _changed()),
+            child: const Text('Cambiar de sitio', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          ),
+      ],
+    );
+
+    final supervisorTab = GuardPage(
+      title: 'Supervisor',
+      children: [
+        if (sup != null)
+          _supervisorCard(sup)
+        else
+          const GuardCard(child: Text('No tiene supervisor asignado.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
         for (final d in s.docs)
           GuardCard(
             color: const Color(0xFFFFF4E5),
@@ -565,14 +588,45 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gAmber),
             ),
           ),
-        if (s.sites.length > 1 && duty == null)
-          TextButton(
-            onPressed: () => s.store.setSiteId(null).then((_) => _changed()),
-            child: const Text('Cambiar de sitio', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-          ),
       ],
     );
+
+    final pages = <Widget>[
+      home,
+      s.visitorControl
+          ? GuardInsidePage(session: s)
+          : const GuardPage(title: 'Dentro', children: [
+              GuardCard(child: Text('Este sitio no tiene control de visitas.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+            ]),
+      GuardLogPage(session: s),
+      supervisorTab,
+    ];
+    return guardFrame(
+      context,
+      Scaffold(
+        backgroundColor: gBg,
+        extendBody: true,
+        body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
+        bottomNavigationBar: DsNavBar(
+          items: const [
+            DsNavItem(Icons.home_rounded, 'Inicio'),
+            DsNavItem(Icons.groups_rounded, 'Dentro'),
+            DsNavItem(Icons.menu_book_rounded, 'Bitácora'),
+            DsNavItem(Icons.support_agent_rounded, 'Supervisor'),
+          ],
+          index: _tab,
+          onTap: (i) => setState(() => _tab = i),
+          center: const PanicButton(role: AppRole.guard, size: DsNavBar.centerSize),
+        ),
+      ),
+    );
   }
+
+  /// En turno: tarjeta verde con degradado. Sin turno: tarjeta blanca.
+  Widget _statusCard(bool onDuty, Widget child) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: onDuty ? StatusCard(kind: StatusKind.green, child: child) : GuardCard(child: child),
+      );
 
   Widget _syncCard(GuardSession s) {
     final pending = s.pending;
