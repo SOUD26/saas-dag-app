@@ -116,8 +116,8 @@ class _StatusCardState extends State<StatusCard> with TickerProviderStateMixin {
               stops: const [0, 0.55, 1],
             ),
             boxShadow: [
-              BoxShadow(color: g.mid.withValues(alpha: 0.25 + 0.2 * t), blurRadius: 20 + 8 * t, offset: const Offset(0, 8)),
-              if (t > 0) BoxShadow(color: g.light.withValues(alpha: 0.22 * t), spreadRadius: 9 * t),
+              BoxShadow(color: g.mid.withValues(alpha: 0.25 + 0.3 * t), blurRadius: 20 + 18 * t, offset: const Offset(0, 8)),
+              if (t > 0) BoxShadow(color: g.light.withValues(alpha: 0.12 + 0.33 * t), spreadRadius: 4 + 14 * t),
             ],
           ),
           child: ClipRRect(
@@ -563,15 +563,19 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
       child: widget.child,
       builder: (context, child) {
         final t = Curves.easeInOut.transform(_c.value);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.radius),
-            boxShadow: [
-              BoxShadow(color: widget.color.withValues(alpha: 0.18 + 0.22 * t), blurRadius: 12 + 14 * t, offset: const Offset(0, 6)),
-              BoxShadow(color: widget.color.withValues(alpha: 0.22 * t), spreadRadius: 8 * t),
-            ],
+        // Más notoria (Isaac, 2026-11-28): halo ancho y un leve crecimiento del botón.
+        return Transform.scale(
+          scale: 1 + 0.035 * t,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.radius),
+              boxShadow: [
+                BoxShadow(color: widget.color.withValues(alpha: 0.30 + 0.30 * t), blurRadius: 14 + 22 * t, offset: const Offset(0, 6)),
+                BoxShadow(color: widget.color.withValues(alpha: 0.10 + 0.35 * t), spreadRadius: 4 + 14 * t),
+              ],
+            ),
+            child: child,
           ),
-          child: child,
         );
       },
     );
