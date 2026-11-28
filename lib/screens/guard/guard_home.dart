@@ -570,28 +570,28 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             padding: const EdgeInsets.only(top: 2),
             child: Material(
               color: const Color(0xFF6B7280), // gris medio: más oscuro que el fondo, sin llegar a negro
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(18),
               elevation: 3,
               shadowColor: const Color(0x556B7280),
               child: InkWell(
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(18),
                 onTap: _deliver,
                 child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: Row(
                     children: [
-                      Icon(Icons.assignment_return_rounded, size: 34, color: Colors.white),
-                      SizedBox(width: 14),
+                      Icon(Icons.assignment_return_rounded, size: 28, color: Colors.white),
+                      SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Entregar puesto', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
-                            Text('Al terminar su turno', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xE6FFFFFF))),
+                            Text('Entregar puesto', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Colors.white)),
+                            Text('Al terminar su turno', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xE6FFFFFF))),
                           ],
                         ),
                       ),
-                      Icon(Icons.chevron_right_rounded, size: 32, color: Colors.white),
+                      Icon(Icons.chevron_right_rounded, size: 28, color: Colors.white),
                     ],
                   ),
                 ),
