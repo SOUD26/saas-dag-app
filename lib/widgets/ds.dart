@@ -510,8 +510,10 @@ class _BarPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
     var path = Path()..addRRect(RRect.fromLTRBR(0, top, w, h, Radius.circular((h - top) / 2)));
-    path = Path.combine(PathOperation.union, path, _bump(selCx, DsNavBar._selR, w));
     if (centerCx != null) path = Path.combine(PathOperation.union, path, _bump(centerCx!, DsNavBar._centerR, w));
+    // La opción elegida NO levanta la barra: la barra se hunde por debajo del círculo, con una separación mínima (Isaac).
+    path = Path.combine(PathOperation.difference, path,
+        Path()..addOval(Rect.fromCircle(center: Offset(selCx, top), radius: DsNavBar._dot / 2 + 5)));
     canvas.drawShadow(path, const Color(0x660F172A), 10, false);
     canvas.drawPath(path, Paint()..color = Colors.white);
   }
