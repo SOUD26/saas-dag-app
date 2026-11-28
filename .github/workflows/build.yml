@@ -3,7 +3,7 @@ name: build-app
 on:
   workflow_dispatch:
   push:
-    branches: [app-login, main]
+    branches: [app-login, main, front]
     paths-ignore:
       - 'supabase/**'
       - 'README.md'
@@ -59,7 +59,9 @@ jobs:
       - name: Compilar web
         run: flutter build web --release 2>&1 | tee ci-logs/03-build-web.txt
 
+      # Rama front = vista previa del diseño: solo web, nunca APK ni Releases.
       - name: Compilar APK
+        if: ${{ github.ref_name != 'front' }}
         run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
@@ -73,9 +75,10 @@ jobs:
             echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
             echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
           } > site/_redirects
-          ls -la build/app/outputs/flutter-apk/
+          ls -la build/app/outputs/flutter-apk/ || true
 
       - name: Publicar APK en GitHub Releases
+        if: ${{ github.ref_name != 'front' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -88,6 +91,7 @@ jobs:
           gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
 
       - uses: actions/upload-artifact@v4
+        if: ${{ github.ref_name != 'front' }}
         with:
           name: saas-dag-apk
           path: build/app/outputs/flutter-apk/*.apk
@@ -101,7 +105,9 @@ jobs:
         if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
           npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
-          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g' | tee ci-logs/05-deploy.txt
+          # front -> vista previa en https://front.saas-dag.pages.dev ; lo demás -> producción.
+          if [ "${GITHUB_REF_NAME}" = "front" ]; then CF_BRANCH=front; else CF_BRANCH=main; fi
+          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch "$CF_BRANCH" 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g' | tee ci-logs/05-deploy.txt
 
       - name: Guardar carpetas android/web generadas
         if: success()
@@ -127,4 +133,5 @@ jobs:
           mkdir -p logs && cp -r /tmp/logs/. logs/
           git add -f logs
           git commit -m "logs del build" --quiet
-          git push -f origin HEAD:ci-logs
+          if [ "${GITHUB_REF_NAME}" = "front" ]; then LOGS=ci-logs-front; else LOGS=ci-logs; fi
+          git push -f origin HEAD:$LOGS
