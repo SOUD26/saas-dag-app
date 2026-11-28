@@ -554,9 +554,14 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         _syncCard(s),
         if (duty == null) ...[
-          SizedBox(
-            height: 76,
-            child: GuardMainButton(label: 'Iniciar turno', color: gGreen, onTap: _startShift),
+          // Respira solo si no hay algo más urgente (p. ej. el parte del incidente): nunca dos a la vez.
+          Breathe(
+            color: gGreen,
+            enabled: s.pendingReport == null,
+            child: SizedBox(
+              height: 76,
+              child: GuardMainButton(label: 'Iniciar turno', color: gGreen, onTap: _startShift),
+            ),
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(4, 8, 4, 16),

@@ -519,3 +519,61 @@ class _BarPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BarPainter old) => old.selCx != selCx || old.centerCx != centerCx;
 }
+
+/// Respiración suave alrededor de un botón (un halo de su color que crece y se encoge, 3.5 s).
+/// Para la acción que el usuario tiene que hacer ahora; nunca dos a la vez en la misma pantalla.
+class Breathe extends StatefulWidget {
+  const Breathe({super.key, required this.child, required this.color, this.enabled = true, this.radius = 16});
+  final Widget child;
+  final Color color;
+  final bool enabled;
+  final double radius;
+
+  @override
+  State<Breathe> createState() => _BreatheState();
+}
+
+class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1750));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enabled) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant Breathe old) {
+    super.didUpdateWidget(old);
+    if (widget.enabled && !_c.isAnimating) _c.repeat(reverse: true);
+    if (!widget.enabled && _c.isAnimating) _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled || MediaQuery.of(context).disableAnimations) return widget.child;
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) {
+        final t = Curves.easeInOut.transform(_c.value);
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(widget.radius),
+            boxShadow: [
+              BoxShadow(color: widget.color.withValues(alpha: 0.18 + 0.22 * t), blurRadius: 12 + 14 * t, offset: const Offset(0, 6)),
+              BoxShadow(color: widget.color.withValues(alpha: 0.22 * t), spreadRadius: 8 * t),
+            ],
+          ),
+          child: child,
+        );
+      },
+    );
+  }
+}
