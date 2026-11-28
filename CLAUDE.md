@@ -44,7 +44,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
 - El CI usa bash con `pipefail`; el registro completo de cada build queda en la rama `ci-logs` (`git fetch origin ci-logs`, `git show FETCH_HEAD:logs/04-build-apk.txt`). Un plugin nativo nuevo puede romper solo el APK: reglas de R8 en `android/app/proguard-rules.pro` (las regenera `ci/patch_android.py`).
 - Desde la terminal no se llega a `*.supabase.co`: probar almacenamiento por SQL (insertar en `storage.objects` como cada rol).
-- Datos de demostración (empresa "Seguridad Demo", sitios `Demo · …`) deben borrarse antes del lanzamiento.
+- **Datos demo BORRADOS (2026-11-28, pedido de Isaac):** se eliminó la empresa "Seguridad Demo" con sus 14 usuarios (admin@dag.test, supervisor@dag.test, guardas, cuentas Gmail de prueba), sitios, turnos, visitas, alertas, bitácora y archivos. Solo queda el súper admin `dagcostarica@gmail.com`; Isaac crea todo desde cero. Ya no existen los usuarios de prueba que citan los planes viejos. Archivos sin dueño: Edge Function `storage-orphans` (`private.storage_orphans_tick()`, falta programarla a diario).
 
 ## Estado y pendientes
 - Módulo 1 (autenticación y roles): terminado y probado. Cara = módulo aparte.
