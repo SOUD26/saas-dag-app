@@ -5,6 +5,7 @@ import '../models/role_info.dart';
 import '../supabase.dart';
 import '../theme.dart';
 import 'admin/admin_home.dart';
+import 'supervisor/supervisor_home.dart';
 
 /// Pantalla vacía por rol. Sirve para comprobar que cada login cae donde toca.
 /// Si [previewRole] viene lleno es una vista previa (solo el súper admin).
@@ -213,11 +214,54 @@ class _ModuleGrid extends StatelessWidget {
   }
 }
 
-/// Abre la pantalla de cada rol sin cerrar sesión (solo súper admin).
+/// Abre la pantalla REAL de cada rol sin cerrar sesión (solo súper admin).
+/// Administrador y supervisor se ven con los datos reales (todas las empresas).
+/// Guarda y monitoreo trabajan con su propia identidad (turno, GPS, latido): no se pueden
+/// imitar sin entrar con un usuario de ese rol, así que se explica cómo.
 class RolePreviewPicker extends StatelessWidget {
   const RolePreviewPicker({super.key, required this.profile});
 
   final Profile profile;
+
+  void _open(BuildContext context, AppRole r) {
+    Widget? page;
+    if (r == AppRole.companyAdmin) page = AdminHome(profile: profile, preview: true);
+    if (r == AppRole.supervisor) {
+      page = Column(children: [
+        Container(
+          width: double.infinity,
+          color: AppColors.amber,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: const SafeArea(
+            bottom: false,
+            child: Text('Vista previa del supervisor con los sitios de todas las empresas',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.navy)),
+          ),
+        ),
+        Expanded(child: SupervisorHome(profile: profile)),
+      ]);
+    }
+    if (page != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Material(child: page!)));
+      return;
+    }
+    final who = r.label.toLowerCase();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Pantalla del $who'),
+        content: Text(
+          r == AppRole.guard || r == AppRole.monitoreo
+              ? 'La pantalla del $who funciona con su propia cuenta (turno, GPS, puesto), así que no se puede ver desde '
+                  'la tuya. Para verla: crea un usuario $who en tu empresa y entra con él en una ventana de incógnito '
+                  '(o en el APK para el guarda).'
+              : 'La pantalla del $who todavía no existe: es un módulo por construir.',
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Entendido'))],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -255,13 +299,7 @@ class RolePreviewPicker extends StatelessWidget {
                     color: AppColors.navy,
                     fontWeight: FontWeight.w700,
                   ),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => r == AppRole.companyAdmin
-                          ? AdminHome(profile: profile, preview: true)
-                          : RoleScreen(profile: profile, previewRole: r),
-                    ),
-                  ),
+                  onPressed: () => _open(context, r),
                 ),
             ],
           ),

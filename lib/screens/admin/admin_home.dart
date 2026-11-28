@@ -290,6 +290,10 @@ class _Dashboard extends StatelessWidget {
     final uncovered = d.sitesWithoutCheckToday;
     final docUrgent = d.docAlerts.where((a) => a.urgent).length;
     final docSoon = d.docAlerts.length - docUrgent;
+    // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
+    final live = d.sites.where((x) => x.active && x.status == 'approved').toList();
+    final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
+    final noSup = live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
 
     final reds = pending.where((a) => a.severity == 'red').length;
     final kpis = [
@@ -305,6 +309,22 @@ class _Dashboard extends StatelessWidget {
           label: 'Sitios por aprobar',
           value: '${toApprove.length}',
           icon: Icons.approval_rounded,
+          color: kOrange,
+          onTap: () => go(2),
+        ),
+      if (noGuards > 0)
+        Kpi(
+          label: 'Sitios sin guardas asignados',
+          value: '$noGuards',
+          icon: Icons.person_off_rounded,
+          color: AppColors.danger,
+          onTap: () => go(2),
+        ),
+      if (noSup > 0)
+        Kpi(
+          label: 'Sitios sin supervisor',
+          value: '$noSup',
+          icon: Icons.supervisor_account_rounded,
           color: kOrange,
           onTap: () => go(2),
         ),
