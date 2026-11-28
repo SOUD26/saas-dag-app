@@ -547,7 +547,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   child: GuardTile(
                     icon: Icons.logout_rounded,
                     label: 'Salida',
-                    sub: 'Al complejo\n$inside dentro',
+                    sub: 'Al complejo',
+                    badge: inside,
                     color: gGreen,
                     onTap: () => setState(() => _tab = 1),
                   ),

@@ -189,10 +189,11 @@ class GuardButton extends StatelessWidget {
 
 /// Dos botones grandes lado a lado (Ingreso / Salida): blancos, ícono de color arriba y palabra.
 class GuardTile extends StatelessWidget {
-  const GuardTile({super.key, required this.icon, required this.label, required this.color, required this.onTap, this.sub, this.height = 124});
+  const GuardTile({super.key, required this.icon, required this.label, required this.color, required this.onTap, this.sub, this.height = 124, this.badge = 0});
   final IconData icon;
   final String label;
   final String? sub;
+  final int badge; // número en la esquina de arriba a la derecha (0 = sin número)
   final Color color;
   final VoidCallback? onTap;
   final double height;
@@ -214,13 +215,32 @@ class GuardTile extends StatelessWidget {
           onTap: onTap,
           child: SizedBox(
             height: height,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: Stack(
               children: [
-                Icon(icon, size: 44, color: color),
-                const SizedBox(height: 8),
-                Text(label, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
-                if (sub != null) Text(sub!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, color: gSoft)),
+                Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 44, color: color),
+                      const SizedBox(height: 8),
+                      Text(label, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                      if (sub != null) Text(sub!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, color: gSoft)),
+                    ],
+                  ),
+                ),
+                if (badge > 0)
+                  Positioned(
+                    top: 10,
+                    right: 12,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 28),
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
+                      alignment: Alignment.center,
+                      child: Text(badge > 99 ? '99+' : '$badge', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white)),
+                    ),
+                  ),
               ],
             ),
           ),
