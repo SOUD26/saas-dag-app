@@ -57,7 +57,7 @@ jobs:
         run: flutter analyze --no-fatal-infos 2>&1 | tee ci-logs/02-analyze.txt
 
       - name: Compilar web
-        run: flutter build web --release 2>&1 | tee ci-logs/03-build-web.txt
+        run: flutter build web --release --pwa-strategy=none 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
         run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
@@ -73,6 +73,22 @@ jobs:
             echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
             echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
           } > site/_redirects
+          # Sin caché para los archivos de la app: cada publicación se ve al abrir la página
+          # (antes el service worker mostraba la versión vieja hasta recargar dos veces).
+          {
+            echo "/"
+            echo "  Cache-Control: no-cache"
+            echo "/index.html"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_bootstrap.js"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_service_worker.js"
+            echo "  Cache-Control: no-cache"
+            echo "/main.dart.js"
+            echo "  Cache-Control: no-cache"
+            echo "/version.json"
+            echo "  Cache-Control: no-cache"
+          } > site/_headers
           ls -la build/app/outputs/flutter-apk/
 
       - name: Publicar APK en GitHub Releases
