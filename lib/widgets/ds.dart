@@ -330,11 +330,13 @@ Widget _withBadge(Widget icon, int n) {
 /// que rodea por completo un círculo blanco con el ícono. [center] (p. ej. el pánico del guarda)
 /// va en el medio, más grande que la barra y con su propio semicírculo.
 class DsNavBar extends StatelessWidget {
-  const DsNavBar({super.key, required this.items, required this.index, required this.onTap, this.center});
+  const DsNavBar({super.key, required this.items, required this.index, required this.onTap, this.center, this.centerAt});
   final List<DsNavItem> items;
   final int index;
   final ValueChanged<int> onTap;
   final Widget? center;
+  /// Posición de `center` entre las opciones (0 = a la izquierda). Por defecto, en medio.
+  final int? centerAt;
 
   static const double height = 124;
   static const double _barTop = 46;
@@ -360,7 +362,7 @@ class DsNavBar extends StatelessWidget {
                 final hasCenter = center != null;
                 final cols = items.length + (hasCenter ? 1 : 0);
                 final colW = (w - _pad * 2) / cols;
-                final mid = items.length ~/ 2;
+                final mid = centerAt ?? items.length ~/ 2;
                 int colOf(int i) => hasCenter && i >= mid ? i + 1 : i;
                 double cxOf(int i) => _pad + (colOf(i) + 0.5) * colW;
                 final target = cxOf(index.clamp(0, items.length - 1));

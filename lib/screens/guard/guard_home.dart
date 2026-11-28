@@ -665,15 +665,18 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         extendBody: true,
         body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
         bottomNavigationBar: DsNavBar(
+          // Orden en pantalla (Isaac): SOS · Dentro · Inicio (al centro) · Bitácora · Supervisor.
+          // `_tab` conserva su numeración (0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor); aquí solo se traduce.
           items: [
-            const DsNavItem(Icons.home_rounded, 'Inicio'),
             const DsNavItem(Icons.groups_rounded, 'Dentro'),
+            const DsNavItem(Icons.home_rounded, 'Inicio'),
             const DsNavItem(Icons.menu_book_rounded, 'Bitácora'),
             DsNavItem(Icons.support_agent_rounded, 'Supervisor', badge: s.docs.length),
           ],
-          index: _tab,
-          onTap: (i) => setState(() => _tab = i),
+          index: const [1, 0, 2, 3][_tab],
+          onTap: (i) => setState(() => _tab = const [1, 0, 2, 3][i]),
           center: const PanicButton(role: AppRole.guard, asMenuItem: true),
+          centerAt: 0,
         ),
       ),
     );
