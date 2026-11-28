@@ -319,6 +319,11 @@ class _PanicHostState extends State<PanicHost> {
   Timer? _alarm;
   DateTime? _firstSeen;
   RealtimeChannel? _channel;
+  // Sin monitoreo (solo administración): hueco abierto con alerta roja y silencio local de 10 min.
+  bool _gap = false;
+  DateTime? _gapSnooze;
+
+  bool get _gapShown => _gap && (_gapSnooze == null || DateTime.now().isAfter(_gapSnooze!));
 
   @override
   void initState() {
@@ -369,6 +374,17 @@ class _PanicHostState extends State<PanicHost> {
             for (final e in List<Map<String, dynamic>>.from(rows as List))
               if (!admin || e['escalated_at'] != null) e,
           ]);
+      if (admin) {
+        try {
+          final g = await supabase
+              .from('monitor_gaps')
+              .select('id')
+              .isFilter('ended_at', null)
+              .not('alerted_at', 'is', null)
+              .limit(1);
+          if (mounted) setState(() => _gap = (g as List).isNotEmpty);
+        } catch (_) {}
+      }
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.
@@ -376,7 +392,7 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   void _syncAlarm() {
-    if (_open.isEmpty) {
+    if (_open.isEmpty && !_gapShown) {
       _alarm?.cancel();
       _alarm = null;
       _firstSeen = null;
@@ -393,7 +409,7 @@ class _PanicHostState extends State<PanicHost> {
 
     beep();
     _alarm = Timer.periodic(const Duration(seconds: 2), (t) {
-      if (_open.isEmpty) return;
+      if (_open.isEmpty && !_gapShown) return;
       beep();
       // Después de 2 minutos sin atender, más insistente.
       final waited = DateTime.now().difference(_firstSeen ?? DateTime.now());
@@ -445,6 +461,7 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   Widget build(BuildContext context) {
+    final showGap = _open.isEmpty && _mine.isEmpty && _gapShown;
     final showMine = _mine.isNotEmpty;
     final current = _open.isNotEmpty ? _open.first : (showMine ? _mine.values.first : null);
     final isMine = current != null && _mine.containsKey(current['id']);
@@ -452,6 +469,44 @@ class _PanicHostState extends State<PanicHost> {
       children: [
         widget.child,
         if (widget.showButton) Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
+        if (showGap)
+          Positioned.fill(
+            child: Material(
+              color: _red,
+              child: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.support_agent_rounded, color: Colors.white, size: 84),
+                        const Text('SIN MONITOREO',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 12),
+                        const Text('Nadie está de turno en la central. Los sitios están sin vigilancia remota.',
+                            textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 22)),
+                        const SizedBox(height: 22),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size(280, 66)),
+                          onPressed: () {
+                            setState(() => _gapSnooze = DateTime.now().add(const Duration(minutes: 10)));
+                            _syncAlarm();
+                          },
+                          child: const Text('ENTERADO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('Vuelve a sonar en 10 min si sigue sin monitoreo.',
+                            style: TextStyle(color: Colors.white70)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (current != null)
           Positioned.fill(
             child: Material(
