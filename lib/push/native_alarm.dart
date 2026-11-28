@@ -60,6 +60,18 @@ class NativeAlarm {
     } catch (_) {}
   }
 
+  /// Aviso de trabajo que se tocó para abrir la app (foto, relevo). Se entrega una sola vez.
+  static Future<Map<String, String>?> takeNotice() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<dynamic, dynamic>>('takeNotice');
+      if (m == null) return null;
+      return {for (final e in m.entries) '${e.key}': '${e.value ?? ''}'};
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Hace sonar la alarma en este mismo teléfono (pantalla roja + sirena), para comprobar que funciona.
   static Future<void> test() async {
     try {

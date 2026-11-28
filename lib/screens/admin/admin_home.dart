@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
+import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
@@ -43,7 +44,23 @@ class _AdminHomeState extends State<AdminHome> {
   void initState() {
     super.initState();
     _companyId = widget.initialCompanyId;
-    _load();
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_onNotice);
+    _load().then((_) => _onNotice());
+  }
+
+  @override
+  void dispose() {
+    NoticeRouter.instance.pending.removeListener(_onNotice);
+    super.dispose();
+  }
+
+  /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para decidir.
+  void _onNotice() {
+    if (!mounted || _data == null) return;
+    final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
+    if (m == null) return;
+    openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
   }
 
   Future<void> _load() async {

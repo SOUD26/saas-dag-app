@@ -18,6 +18,32 @@ import android.os.Build
  */
 object GuardNotice {
     const val CHANNEL = "avisos_trabajo"
+    const val EXTRA_KIND = "notice_kind"
+    const val EXTRA_TASK = "notice_task"
+    const val EXTRA_SITE = "notice_site"
+    const val EXTRA_POST = "notice_post"
+
+    /** Último aviso tocado, hasta que Flutter lo recoja con "takeNotice". */
+    @Volatile var pending: Map<String, String>? = null
+
+    fun capture(intent: Intent?) {
+        if (intent == null) return
+        val kind = intent.getStringExtra(EXTRA_KIND) ?: return
+        if (kind.isEmpty()) return
+        pending = mapOf(
+            "kind" to kind,
+            "task_id" to (intent.getStringExtra(EXTRA_TASK) ?: ""),
+            "site_id" to (intent.getStringExtra(EXTRA_SITE) ?: ""),
+            "post_id" to (intent.getStringExtra(EXTRA_POST) ?: ""),
+        )
+        intent.removeExtra(EXTRA_KIND)
+    }
+
+    fun take(): Map<String, String>? {
+        val p = pending
+        pending = null
+        return p
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -45,6 +71,11 @@ object GuardNotice {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val open = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // La app lee esto al abrirse y va directo a la cámara (foto) o a la ficha del sitio (relevo).
+            putExtra(EXTRA_KIND, data["kind"] ?: "")
+            data["task_id"]?.let { putExtra(EXTRA_TASK, it) }
+            data["site_id"]?.let { putExtra(EXTRA_SITE, it) }
+            data["post_id"]?.let { putExtra(EXTRA_POST, it) }
         }
         val key = data["key"] ?: data["title"] ?: "aviso"
         val pi = PendingIntent.getActivity(

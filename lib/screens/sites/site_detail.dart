@@ -820,6 +820,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       'incidente': 'Incidente',
       'mantenimiento': 'Mantenimiento',
       'visita_supervisor': 'Visita del supervisor',
+      'relevo': 'Relevo',
     };
     final d = widget.d;
     return _card('Bitácora de novedades', [

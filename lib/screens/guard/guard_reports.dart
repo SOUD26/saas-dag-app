@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import 'files.dart';
 import 'guard_session.dart';
@@ -41,6 +42,8 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_onNotice);
     _load();
     _poll = Timer.periodic(const Duration(seconds: 60), (_) => _load());
     _clock = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -66,6 +69,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    NoticeRouter.instance.pending.removeListener(_onNotice);
     _poll?.cancel();
     _clock?.cancel();
     super.dispose();
@@ -97,8 +101,35 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
         }
         if (_onHome) _ring();
       }
+      unawaited(_handleNotice());
     } catch (_) {
       // Sin señal: se queda con lo último que bajó.
+    }
+  }
+
+  /// Se tocó la notificación de un aviso de foto: se recarga y se abre la cámara de ese aviso.
+  void _onNotice() {
+    final m = NoticeRouter.instance.pending.value;
+    if (m != null && NoticeRouter.isPhoto(m)) _load();
+  }
+
+  Future<void> _handleNotice() async {
+    // Nunca encima de un ingreso o salida en curso: espera a que vuelva a la pantalla de inicio.
+    if (!mounted || _busy || !_onHome) return;
+    final m = NoticeRouter.instance.take(NoticeRouter.isPhoto);
+    if (m == null) return;
+    Map<String, dynamic>? task;
+    for (final t in _tasks) {
+      if (t['id'] == m['task_id'] && !_done.contains(t['id'])) task = t;
+    }
+    if (task != null) {
+      await _takePhoto(task);
+    } else {
+      await showDone(context,
+          title: 'Ese aviso ya no está pendiente',
+          sub: 'Ya se atendió o ya venció.',
+          color: gNavy,
+          icon: Icons.info_rounded);
     }
   }
 

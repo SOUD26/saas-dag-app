@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
+import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill;
@@ -26,7 +27,26 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   @override
   void initState() {
     super.initState();
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_onNotice);
+    _onNotice();
     _load();
+  }
+
+  @override
+  void dispose() {
+    NoticeRouter.instance.pending.removeListener(_onNotice);
+    super.dispose();
+  }
+
+  /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para responder.
+  void _onNotice() {
+    if (!mounted) return;
+    final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
+    if (m == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) openSiteDetail(context, siteId: m['site_id']!, asAdmin: false, reload: _load);
+    });
   }
 
   Future<void> _load() async {

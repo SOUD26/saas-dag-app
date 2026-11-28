@@ -16,6 +16,13 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         PanicAlarm.ensureChannels(this)
         GuardNotice.ensureChannel(this)
+        GuardNotice.capture(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        GuardNotice.capture(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -23,6 +30,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {
                 "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
+                "takeNotice" -> result.success(GuardNotice.take())
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
                 "canFullScreen" -> {
                     val nm = getSystemService(NotificationManager::class.java)

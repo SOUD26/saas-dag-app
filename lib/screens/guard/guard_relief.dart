@@ -90,7 +90,9 @@ class _ReliefBannerState extends State<ReliefBanner> with WidgetsBindingObserver
         color = gAmber;
       default:
         title = 'Su relevo no ha llegado';
-        sub = 'No deje el puesto. Su supervisor ya fue avisado.';
+        sub = st['acked'] == true
+            ? 'No deje el puesto. Su supervisor ya vio el aviso y está resolviendo.'
+            : 'No deje el puesto. Su supervisor ya fue avisado.';
         color = gRed;
     }
     return GuardCard(

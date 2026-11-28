@@ -42,6 +42,21 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     }
   }
 
+  Future<void> _ack(String postId) async {
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('relief_ack', params: {'p_post': postId});
+      if (mounted) toast(context, 'Anotado en la bitácora. El guarda ya sabe que lo viste.');
+      await _load();
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _decide(String postId, String mode) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -98,6 +113,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final cov = r['coverage'] is Map ? Map<String, dynamic>.from(r['coverage'] as Map) : null;
     final supervisorCovers = cov?['kind'] == 'supervisor';
     final decided = cov?['decided'] == true;
+    final acked = cov?['acked_name'] as String?;
     final String status;
     if (supervisorCovers) {
       status = '${cov?['covering_name'] ?? 'El supervisor'} cubre desde ${_hm(cov?['started_at'] as String?)}.';
@@ -116,10 +132,18 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
             Text('${r['missing_name'] ?? 'Nadie programado'} debía llegar el ${_hm(r['expected_at'] as String?)}.',
                 style: const TextStyle(color: AppColors.muted)),
           Text(status, style: TextStyle(color: decided || supervisorCovers ? AppColors.muted : AppColors.danger)),
+          if (acked != null)
+            Text('Visto por $acked (anotado en la bitácora).', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           if (!supervisorCovers)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
+                if (acked == null && !decided)
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: _busy ? null : () => _ack(r['post_id'] as String),
+                    child: const Text('Entendido'),
+                  ),
                 if (!decided && r['guard_name'] != null)
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
