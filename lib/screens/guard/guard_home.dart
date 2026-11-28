@@ -564,15 +564,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           color: gBlue,
           onTap: () => setState(() => _tab = 2),
         ),
-        // (Isaac) Más cerca de "Anotar novedad" y relleno de azul para que se note que es entregar el puesto.
+        // (Isaac) Más cerca de "Anotar novedad" y relleno gris para que se note que es entregar el puesto.
         if (duty != null)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Material(
-              color: gBlue,
+              color: const Color(0xFF6B7280), // gris medio: más oscuro que el fondo, sin llegar a negro
               borderRadius: BorderRadius.circular(22),
               elevation: 3,
-              shadowColor: const Color(0x661E4FD8),
+              shadowColor: const Color(0x556B7280),
               child: InkWell(
                 borderRadius: BorderRadius.circular(22),
                 onTap: _deliver,
