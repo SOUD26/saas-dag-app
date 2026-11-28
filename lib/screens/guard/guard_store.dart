@@ -217,6 +217,11 @@ class GuardStore {
     return merged;
   }
 
+  // ───── Partes del incidente ya enviados (para no volver a pedirlos antes de refrescar) ─────
+  List<String> get doneReports => _p.getStringList(_k('done_reports')) ?? const [];
+  Future<void> addDoneReport(String panicId) =>
+      _p.setStringList(_k('done_reports'), [...doneReports.where((x) => x != panicId).take(20), panicId]);
+
   // ───── Cola de envío ─────
   List<GuardOp> get outbox => [for (final j in _list('outbox')) GuardOp.fromJson(j)];
   Future<void> _saveOutbox(List<GuardOp> l) => _put('outbox', [for (final o in l) o.toJson()]);
@@ -350,6 +355,8 @@ class GuardStore {
         return supabase.rpc('trigger_panic', params: op.params);
       case 'photo':
         return _sendPhoto(op);
+      case 'incident':
+        return supabase.rpc('submit_incident_report', params: op.params);
       case 'gate_entry':
         return supabase.rpc('gate_register_entry', params: _rpcParams(op));
       case 'gate_exit':

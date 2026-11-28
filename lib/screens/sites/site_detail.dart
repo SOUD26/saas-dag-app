@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate;
+import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
@@ -638,6 +639,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!),
+      if (s.approved && s.id != null) SiteEmergencyCard(siteId: s.id!),
       _card('Datos', [
         _row('Cliente', _clientText(s)),
         if (s.address.trim().isNotEmpty) _row('Dirección', s.address),

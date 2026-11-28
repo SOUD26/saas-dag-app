@@ -69,6 +69,17 @@ class GuardSession extends ChangeNotifier {
           Map<String, dynamic>.from(d as Map),
       ];
 
+  /// Último pánico del guarda (24 h) que todavía no tiene parte del incidente. Se oculta si el parte
+  /// ya está en la cola esperando señal.
+  Map<String, dynamic>? get pendingReport {
+    final p = ctx?['pending_report'];
+    if (p is! Map) return null;
+    final id = p['panic_id'];
+    if (store.outbox.any((o) => o.kind == 'incident' && o.params['p_panic_id'] == id)) return null;
+    if (store.doneReports.contains(id)) return null;
+    return Map<String, dynamic>.from(p);
+  }
+
   /// Respuestas del supervisor a lo que reportó el guarda (últimas 12 h).
   List<Map<String, dynamic>> get responses => [
         for (final r in (ctx?['responses'] as List?) ?? const [])

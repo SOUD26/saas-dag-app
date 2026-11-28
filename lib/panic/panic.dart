@@ -6,6 +6,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'emergency_calls.dart';
+
 import '../models/profile.dart';
 import '../push/native_alarm.dart';
 import '../screens/guard/readers.dart' show newId;
@@ -17,7 +19,11 @@ const _darkRed = Color(0xFF8E0000);
 /// Enlace entre el botón y la pantalla del guarda: el guarda envía por su propia cola (funciona sin señal).
 /// Devuelve true si el pánico salió (o quedó en cola), false si no se pudo (por ejemplo, sin sitio elegido).
 class PanicContext {
-  static Future<bool> Function(String id, double? lat, double? lng)? guardSend;
+  /// Devuelve 'sent', 'queued' (sin señal, en la cola) o null si no se pudo.
+  static Future<String?> Function(String id, double? lat, double? lng)? guardSend;
+
+  /// Números del sitio y del supervisor para la pantalla de llamadas después del pánico.
+  static ({List<EmergencyNumber> local, String? supName, String? supPhone}) Function()? guardInfo;
 }
 
 Future<({double? lat, double? lng})> _quickPosition() async {
@@ -121,10 +127,17 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     if (!mounted) return;
     if (widget.role == AppRole.guard) {
       final send = PanicContext.guardSend;
-      final ok = send == null ? false : await send(id, pos.lat, pos.lng);
+      final status = send == null ? null : await send(id, pos.lat, pos.lng);
       if (!mounted) return;
-      if (ok) {
-        await _info('Pánico enviado', 'Si no hay señal, se envía solo apenas haya. Mantenga la calma y llame si puede.');
+      if (status != null) {
+        final info = PanicContext.guardInfo?.call();
+        await showEmergencyCalls(
+          context,
+          queued: status == 'queued',
+          local: info?.local ?? const [],
+          supervisorName: info?.supName,
+          supervisorPhone: info?.supPhone,
+        );
       } else {
         await _info('No se pudo enviar', 'Primero elija su sitio. Si es una emergencia, llame a su supervisor.', bad: true);
       }
@@ -379,6 +392,27 @@ class _PanicHostState extends State<PanicHost> {
     });
   }
 
+  final Map<String, List<EmergencyNumber>> _siteNums = {};
+
+  /// Números de emergencia del sitio del pánico (se cargan una vez).
+  List<EmergencyNumber> _numsFor(String? siteId) {
+    if (siteId == null) return const [];
+    final have = _siteNums[siteId];
+    if (have != null) return have;
+    _siteNums[siteId] = const [];
+    supabase
+        .from('site_emergency_numbers')
+        .select('kind, label, phone')
+        .eq('site_id', siteId)
+        .eq('active', true)
+        .order('sort_order')
+        .then((rows) {
+      if (!mounted) return;
+      setState(() => _siteNums[siteId] = [for (final r in rows) EmergencyNumber.fromMap(r)]);
+    }).catchError((_) {});
+    return const [];
+  }
+
   Future<void> _attend(Map<String, dynamic> e) async {
     unawaited(NativeAlarm.stopAll());
     try {
@@ -459,6 +493,7 @@ class _PanicHostState extends State<PanicHost> {
               if (!mine) btn('ATENDIENDO', () => _attend(e)),
               if (phone != null && phone.isNotEmpty) btn('LLAMAR A ${name.split(' ').first.toUpperCase()}', () => _call(phone), solid: mine),
               if (lat != null && lng != null) btn('VER UBICACIÓN', () => _openMap(lat, lng), solid: false),
+              for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
               if (mine) btn('CERRAR', () => setState(() => _mine.remove(e['id'])), solid: false),
             ],
           ),

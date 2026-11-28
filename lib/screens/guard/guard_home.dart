@@ -6,10 +6,12 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/profile.dart';
+import '../../panic/emergency_calls.dart';
 import '../../panic/panic.dart';
 import '../../supabase.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
+import 'guard_incident.dart';
 import 'guard_inside.dart';
 import 'guard_log.dart';
 import 'guard_relief.dart';
@@ -41,6 +43,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     PanicContext.guardSend = _sendPanic;
+    PanicContext.guardInfo = _panicInfo;
     _open();
   }
 
@@ -48,6 +51,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     PanicContext.guardSend = null;
+    PanicContext.guardInfo = null;
     _timer?.cancel();
     _s?.removeListener(_changed);
     _s?.dispose();
@@ -60,10 +64,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   }
 
   /// Pánico: se intenta enviar de una vez (no espera su turno en la cola); si no hay señal, queda en la cola.
-  Future<bool> _sendPanic(String id, double? lat, double? lng) async {
+  ({List<EmergencyNumber> local, String? supName, String? supPhone}) _panicInfo() {
+    final s = _s;
+    final sup = s == null || s.supervisors.isEmpty ? null : s.supervisors.first;
+    return (
+      local: [for (final n in (s?.site?['emergency'] as List?) ?? const []) if (n is Map) EmergencyNumber.fromMap(n)],
+      supName: sup?['name'] as String?,
+      supPhone: sup?['phone'] as String?,
+    );
+  }
+
+  Future<String?> _sendPanic(String id, double? lat, double? lng) async {
     final s = _s;
     final site = s?.site;
-    if (s == null || site == null) return false;
+    if (s == null || site == null) return null;
     final params = <String, dynamic>{
       'p_id': id,
       'p_site_id': site['site_id'],
@@ -74,13 +88,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     };
     try {
       await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
+      unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
+      return 'sent';
     } on PostgrestException {
-      return false; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
+      return null; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
     } catch (_) {
       await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
       unawaited(s.sync());
+      return 'queued';
     }
-    return true;
   }
 
   void _changed() {
@@ -411,14 +427,27 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ),
         _syncCard(s),
+        if (s.pendingReport != null)
+          GuardButton(
+            icon: Icons.assignment_late_rounded,
+            label: 'Llenar el parte del incidente',
+            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
+            color: gRed,
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
+              _changed();
+            },
+          ),
         for (final r in s.responses.take(2))
           GuardCard(
             color: const Color(0xFFE8F5E9),
             border: gGreen,
             child: Text(
-              '${r['kind'] == 'on_way' ? 'Su supervisor viene en camino' : 'Su supervisor vio su reporte'}'
+              '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
               '${r['name'] != null ? ' (${r['name']})' : ''}'
-              '\n${r['title'] ?? ''}${r['note'] != null ? ' · ${r['note']}' : ''}'
+              '${r['note'] != null ? '\n«${r['note']}»' : ''}'
+              '\n${r['title'] ?? ''}'
               '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
             ),

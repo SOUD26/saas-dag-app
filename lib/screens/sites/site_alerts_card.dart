@@ -19,6 +19,14 @@ String _hm(String? iso) {
   return '${d.day}/${d.month} $t';
 }
 
+const _respLabel = {
+  'ack': 'Entendido',
+  'calling': 'Lo llamo ahora',
+  'help': 'Envío apoyo / aviso a la PNC',
+  'on_way': 'Voy en camino',
+  'text': 'Mensaje',
+};
+
 class SiteAlertsCard extends StatefulWidget {
   /// [siteId] null = todos los sitios que ve el usuario (pantalla del supervisor).
   const SiteAlertsCard({super.key, this.siteId, this.title = 'Alertas recientes'});
@@ -44,7 +52,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     try {
       var q = supabase
           .from('alerts')
-          .select('id, site_id, severity, title, detail, created_at, response_kind, response_name, response_at, '
+          .select('id, site_id, severity, title, detail, created_at, response_kind, response_name, response_note, response_at, '
               'reviewed_at, sites(name)')
           .inFilter('severity', ['red', 'orange'])
           .gte('created_at', DateTime.now().toUtc().subtract(const Duration(hours: 48)).toIso8601String());
@@ -60,12 +68,39 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     }
   }
 
-  Future<void> _respond(Map<String, dynamic> a, String kind) async {
+  Future<void> _write(Map<String, dynamic> a) async {
+    final c = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Respuesta para el guarda'),
+        content: SizedBox(
+          width: 400,
+          child: TextField(
+            controller: c,
+            autofocus: true,
+            maxLines: 3,
+            maxLength: 300,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Ej. No salga de la garita, la PNC va en camino'),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty || !mounted) return;
+    await _respond(a, 'text', note: text);
+  }
+
+  Future<void> _respond(Map<String, dynamic> a, String kind, {String? note}) async {
     final id = a['id'] as String;
     setState(() => _busy.add(id));
     try {
-      await supabase.rpc('alert_respond', params: {'p_alert_id': id, 'p_kind': kind});
-      if (mounted) toast(context, kind == 'on_way' ? 'Se avisó al guarda: va en camino' : 'Se avisó al guarda: entendido');
+      await supabase.rpc('alert_respond', params: {'p_alert_id': id, 'p_kind': kind, 'p_note': note});
+      if (mounted) toast(context, 'Se avisó al guarda');
       await reload();
     } catch (e) {
       if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
@@ -107,26 +142,24 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
             Align(
               alignment: Alignment.centerLeft,
               child: Pill(
-                '${resp == 'on_way' ? 'Va en camino' : 'Entendido'} · ${a['response_name'] ?? ''} ${_hm(a['response_at'] as String?)}',
+                '${_respLabel[resp] ?? resp}${a['response_note'] != null ? ': ${a['response_note']}' : ''}'
+                ' · ${a['response_name'] ?? ''} ${_hm(a['response_at'] as String?)}',
                 kOk,
               ),
             ),
-          if (resp != 'on_way')
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 8, runSpacing: 8, children: [
-                if (resp == null)
-                  OutlinedButton(
-                    onPressed: busy ? null : () => _respond(a, 'ack'),
-                    child: const Text('Entendido'),
-                  ),
-                FilledButton.icon(
-                  onPressed: busy ? null : () => _respond(a, 'on_way'),
-                  icon: const Icon(Icons.directions_run_rounded),
-                  label: const Text('Voy en camino'),
-                ),
-              ]),
-            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final k in const ['ack', 'calling', 'help', 'on_way'])
+                if (resp != k)
+                  OutlinedButton(onPressed: busy ? null : () => _respond(a, k), child: Text(_respLabel[k]!)),
+              FilledButton.icon(
+                onPressed: busy ? null : () => _write(a),
+                icon: const Icon(Icons.edit_rounded),
+                label: const Text('Escribir respuesta'),
+              ),
+            ]),
+          ),
         ],
       ),
     );
