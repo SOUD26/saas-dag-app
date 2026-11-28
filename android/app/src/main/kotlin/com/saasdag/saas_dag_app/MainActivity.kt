@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PanicAlarm.ensureChannels(this)
+        GuardNotice.ensureChannel(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

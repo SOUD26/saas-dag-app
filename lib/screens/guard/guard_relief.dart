@@ -16,7 +16,7 @@ class ReliefBanner extends StatefulWidget {
   State<ReliefBanner> createState() => _ReliefBannerState();
 }
 
-class _ReliefBannerState extends State<ReliefBanner> {
+class _ReliefBannerState extends State<ReliefBanner> with WidgetsBindingObserver {
   Map<String, dynamic>? _st;
   String? _lastState;
   Timer? _poll;
@@ -24,6 +24,7 @@ class _ReliefBannerState extends State<ReliefBanner> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _poll = Timer.periodic(const Duration(seconds: 60), (_) => _load());
   }
@@ -35,7 +36,14 @@ class _ReliefBannerState extends State<ReliefBanner> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Al abrir la app desde la notificación, la tarjeta aparece de una vez.
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     super.dispose();
   }

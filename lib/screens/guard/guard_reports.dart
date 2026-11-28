@@ -25,7 +25,7 @@ class PhotoTasksPanel extends StatefulWidget {
   State<PhotoTasksPanel> createState() => _PhotoTasksPanelState();
 }
 
-class _PhotoTasksPanelState extends State<PhotoTasksPanel> {
+class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingObserver {
   final _picker = ImagePicker();
   List<Map<String, dynamic>> _tasks = [];
   final Set<String> _done = {}; // ya atendidos en este teléfono (esperando señal)
@@ -40,6 +40,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _poll = Timer.periodic(const Duration(seconds: 60), (_) => _load());
     _clock = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -57,7 +58,14 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Al abrir la app desde la notificación, la tarjeta aparece de una vez.
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _clock?.cancel();
     super.dispose();
