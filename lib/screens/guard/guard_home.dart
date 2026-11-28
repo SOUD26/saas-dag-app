@@ -463,6 +463,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       title: site['name'] as String? ?? 'Sitio',
       showHeader: false,
       children: [
+        // Avisos verdes del supervisor: una franja delgada arriba de todo con el más reciente (Isaac).
+        if (s.responses.isNotEmpty) _responseStrip(s.responses),
         const _GuardClock(), // encabezado: la hora siempre arriba
         // 1) Lo urgente primero: parte del incidente, relevo, fotos, respuesta del supervisor.
         if (s.pendingReport != null)
@@ -495,14 +497,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
-        for (final r in s.responses.take(2))
-          _ResponseTile(
-            title: '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}',
-            who: r['name'] as String?,
-            note: r['note'] as String?,
-            detail: '${r['title'] ?? ''}'
-                '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
-          ),
         // (Isaac) Sin tarjeta de "En turno desde…": la hora grande de arriba y el botón bastan.
         if (!s.online)
           const Padding(
@@ -664,6 +658,22 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
+  String _responseTitle(Map<String, dynamic> r) =>
+      const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ??
+      'Su supervisor vio su reporte';
+
+  Widget _responseStrip(List<Map<String, dynamic>> list) {
+    final r = list.first;
+    return _ResponseTile(
+      title: _responseTitle(r),
+      who: r['name'] as String?,
+      note: r['note'] as String?,
+      detail: '${r['title'] ?? ''}'
+          '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
+      others: [for (final o in list.skip(1)) _responseTitle(o)],
+    );
+  }
+
   Widget _syncCard(GuardSession s) {
     final pending = s.pending;
     final bad = s.rejectedCount;
@@ -787,11 +797,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
 /// Respuesta del supervisor: tarjeta verde compacta; la flecha de la derecha abre los detalles.
 class _ResponseTile extends StatefulWidget {
-  const _ResponseTile({required this.title, this.who, this.note, required this.detail});
+  const _ResponseTile({required this.title, this.who, this.note, required this.detail, this.others = const []});
   final String title;
   final String? who;
   final String? note;
   final String detail;
+  final List<String> others; // avisos anteriores: se ven al abrir
 
   @override
   State<_ResponseTile> createState() => _ResponseTileState();
@@ -802,7 +813,7 @@ class _ResponseTileState extends State<_ResponseTile> {
 
   @override
   Widget build(BuildContext context) {
-    final hasMore = widget.who != null || widget.note != null || widget.detail.trim().isNotEmpty;
+    final hasMore = widget.who != null || widget.note != null || widget.detail.trim().isNotEmpty || widget.others.isNotEmpty;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: StatusCard(
@@ -822,6 +833,11 @@ class _ResponseTileState extends State<_ResponseTile> {
                     Expanded(
                       child: Text(widget.title, maxLines: _open ? 3 : 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
                     ),
+                    if (widget.others.isNotEmpty && !_open)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: Text('+${widget.others.length} más', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xE6FFFFFF))),
+                      ),
                     if (hasMore)
                       Icon(_open ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded, size: 30, color: Colors.white),
                   ],
@@ -833,6 +849,8 @@ class _ResponseTileState extends State<_ResponseTile> {
                   Padding(padding: const EdgeInsets.only(top: 2), child: Text('«${widget.note}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
                 if (widget.detail.trim().isNotEmpty)
                   Padding(padding: const EdgeInsets.only(top: 2, bottom: 8), child: Text(widget.detail, style: const TextStyle(fontSize: 15, color: Color(0xE6FFFFFF)))),
+                for (final o in widget.others)
+                  Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Antes: $o', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
               ],
             ],
           ),
