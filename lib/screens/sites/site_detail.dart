@@ -12,6 +12,7 @@ import 'relief_card.dart';
 import 'site_alerts_card.dart';
 import 'site_data.dart';
 import 'site_form.dart';
+import 'site_survey_page.dart';
 import 'supervisors_card.dart';
 import 'visit_history.dart';
 import 'visitor_photos.dart';
@@ -713,12 +714,23 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         'Levantamiento de seguridad',
         [
           if (answered.isEmpty)
-            const Text('Aún sin responder.', style: TextStyle(color: AppColors.muted))
+            const Text('Aún sin responder. Tóquelo arriba en "Responder".', style: TextStyle(color: AppColors.muted))
           else
             for (final a in answered) _row(a.$1, a.$2),
         ],
-        trailing: Text('${answered.length} de ${surveyQuestions.length}',
-            style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('${answered.length} de ${surveyQuestions.length}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+          if (s.id != null)
+            TextButton.icon(
+              onPressed: () async {
+                final ok = await openSiteSurvey(context, siteId: s.id!, siteName: s.name, survey: s.survey);
+                if (ok == true) await _load();
+              },
+              icon: const Icon(Icons.edit_note_rounded),
+              label: Text(answered.isEmpty ? 'Responder' : 'Editar'),
+            ),
+        ]),
       ),
     ];
   }
