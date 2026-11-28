@@ -12,7 +12,9 @@ void keepAwake() {
     if (wl == null) return;
     if (_lock != null && (_lock!['released'] as JSBoolean?)?.toDart == false) return;
     final p = wl.callMethod<JSPromise<JSObject>>('request'.toJS, 'screen'.toJS);
-    p.toDart.then((s) => _lock = s, onError: (_) => null);
+    p.toDart.then<void>((s) {
+      _lock = s;
+    }).catchError((_) {});
   } catch (_) {}
 }
 
