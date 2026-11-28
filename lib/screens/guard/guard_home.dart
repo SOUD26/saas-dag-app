@@ -462,59 +462,104 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       title: site['name'] as String? ?? 'Sitio',
       showHeader: false,
       children: [
+        // 1) Lo urgente primero: parte del incidente, relevo, fotos, respuesta del supervisor.
+        if (s.pendingReport != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: StatusCard(
+              kind: StatusKind.red,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const StatusLabel('Parte del incidente', icon: Icons.assignment_late_rounded),
+                  const SizedBox(height: 8),
+                  const Text('Cuando ya esté a salvo: cuente qué pasó después del pánico.',
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, height: 1.3)),
+                  const SizedBox(height: 12),
+                  StatusButton(
+                    kind: StatusKind.red,
+                    label: 'Llenar el parte',
+                    height: 58,
+                    onPressed: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
+                      _changed();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
+        if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
+        for (final r in s.responses.take(2))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: StatusCard(
+              kind: StatusKind.green,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
+                    '${r['name'] != null ? ' (${r['name']})' : ''}',
+                    style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+                  ),
+                  if (r['note'] != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text('«${r['note']}»', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${r['title'] ?? ''}'
+                      '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
+                      style: const TextStyle(fontSize: 16, color: Color(0xE6FFFFFF)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        // 2) Estado del turno (con la señal) y registros sin enviar solo si los hay.
         _statusCard(
           duty != null,
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
                 duty != null
                     ? 'En turno en ${duty['name']}${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
                     : (shift != null
                         ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
                         : 'Aún no ha iniciado turno'),
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: duty != null ? Colors.white : gInk),
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: duty != null ? Colors.white : gInk),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(s.online ? Icons.wifi_rounded : Icons.wifi_off_rounded, size: 26, color: duty != null ? Colors.white : gSoft),
+                ],
               ),
+              Text(s.online ? 'Con señal' : 'Sin señal · lo que haga se envía después',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: duty != null ? const Color(0xE6FFFFFF) : gSoft)),
             ],
           ),
         ),
         _syncCard(s),
-        if (s.pendingReport != null)
-          GuardButton(
-            icon: Icons.assignment_late_rounded,
-            label: 'Llenar el parte del incidente',
-            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
-            color: gRed,
-            onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
-              _changed();
-            },
+        if (duty == null) ...[
+          SizedBox(
+            height: 76,
+            child: GuardMainButton(label: 'Iniciar turno', color: gGreen, onTap: _startShift),
           ),
-        for (final r in s.responses.take(2))
-          GuardCard(
-            color: const Color(0xFFE8F5E9),
-            border: gGreen,
-            child: Text(
-              '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
-              '${r['name'] != null ? ' (${r['name']})' : ''}'
-              '${r['note'] != null ? '\n«${r['note']}»' : ''}'
-              '\n${r['title'] ?? ''}'
-              '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
-            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 16),
+            child: Text('Recibir el puesto y revisar el equipo.', style: TextStyle(fontSize: 17, color: gSoft)),
           ),
-        if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
-        if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
-        if (duty == null)
-          GuardButton(
-            icon: Icons.login_rounded,
-            label: 'Iniciar turno',
-            sub: 'Recibir el puesto y revisar el equipo',
-            color: gGreen,
-            height: 110,
-            onTap: _startShift,
-          ),
+        ],
         if (duty != null && s.visitorControl)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -551,9 +596,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           color: gBlue,
           onTap: () => setState(() => _tab = 2),
         ),
+        if (duty != null) const SizedBox(height: 28), // lejos de Ingreso y Salida
         if (duty != null)
           GuardButton(
-            icon: Icons.logout_rounded,
+            icon: Icons.assignment_return_rounded,
             label: 'Entregar puesto',
             sub: 'Al terminar su turno',
             color: gRed,
@@ -605,11 +651,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         extendBody: true,
         body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
         bottomNavigationBar: DsNavBar(
-          items: const [
-            DsNavItem(Icons.home_rounded, 'Inicio'),
-            DsNavItem(Icons.groups_rounded, 'Dentro'),
-            DsNavItem(Icons.menu_book_rounded, 'Bitácora'),
-            DsNavItem(Icons.support_agent_rounded, 'Supervisor'),
+          items: [
+            const DsNavItem(Icons.home_rounded, 'Inicio'),
+            const DsNavItem(Icons.groups_rounded, 'Dentro'),
+            const DsNavItem(Icons.menu_book_rounded, 'Bitácora'),
+            DsNavItem(Icons.support_agent_rounded, 'Supervisor', badge: s.docs.length),
           ],
           index: _tab,
           onTap: (i) => setState(() => _tab = i),
@@ -660,20 +706,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ),
       );
     }
-    return GuardCard(
-      color: const Color(0xFFE8F5E9),
-      border: gGreen,
-      child: Row(
-        children: [
-          Icon(s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: gGreen, size: 30),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(s.online ? 'Todo enviado' : 'Sin señal · nada pendiente',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
-          ),
-        ],
-      ),
-    );
+    // Todo enviado: no se muestra nada (la señal ya se ve en la tarjeta del turno).
+    return const SizedBox.shrink();
   }
 
   Future<void> _showRejected() async {

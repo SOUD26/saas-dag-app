@@ -294,9 +294,37 @@ class AlertSoftTile extends StatelessWidget {
 
 /// Una opción de la barra flotante.
 class DsNavItem {
-  const DsNavItem(this.icon, this.label);
+  const DsNavItem(this.icon, this.label, {this.badge = 0});
   final IconData icon;
   final String label;
+  final int badge; // número rojo sobre el ícono (0 = sin número)
+}
+
+/// Número rojo sobre un ícono.
+Widget _withBadge(Widget icon, int n) {
+  if (n <= 0) return icon;
+  return Stack(
+    clipBehavior: Clip.none,
+    children: [
+      icon,
+      Positioned(
+        right: -10,
+        top: -6,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 20),
+          height: 20,
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          decoration: BoxDecoration(
+            color: AppColors.red,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white, width: 1.5),
+          ),
+          alignment: Alignment.center,
+          child: Text(n > 9 ? '9+' : '$n', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+        ),
+      ),
+    ],
+  );
 }
 
 /// Barra de menú flotante (píldora blanca). Al tocar una opción, la barra sube en un semicírculo
@@ -366,7 +394,7 @@ class DsNavBar extends StatelessWidget {
                                   AnimatedOpacity(
                                     opacity: on ? 0 : 1,
                                     duration: const Duration(milliseconds: 200),
-                                    child: Icon(it.icon, size: 24, color: AppColors.faint),
+                                    child: _withBadge(Icon(it.icon, size: 24, color: AppColors.faint), it.badge),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
@@ -413,7 +441,12 @@ class DsNavBar extends StatelessWidget {
                                 border: Border.all(color: AppColors.line, width: 1.5),
                                 boxShadow: const [BoxShadow(color: Color(0x2E0F172A), blurRadius: 16, offset: Offset(0, 6))],
                               ),
-                              child: Icon(items[index.clamp(0, items.length - 1)].icon, size: 30, color: const Color(0xFF0B1222)),
+                              child: Center(
+                                child: _withBadge(
+                                  Icon(items[index.clamp(0, items.length - 1)].icon, size: 30, color: const Color(0xFF0B1222)),
+                                  items[index.clamp(0, items.length - 1)].badge,
+                                ),
+                              ),
                             ),
                           ),
                         ),

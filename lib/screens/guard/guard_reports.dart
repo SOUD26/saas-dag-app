@@ -11,6 +11,7 @@ import '../../supabase.dart';
 import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
+import '../../widgets/ds.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
@@ -175,7 +176,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: left <= 0 ? gRed : gOrange)),
                 const SizedBox(height: 16),
-                GuardMainButton(label: 'Tomar la foto', onTap: () => Navigator.of(ctx).pop(true)),
+                GuardMainButton(label: 'Tomar la foto', color: gOrange, onTap: () => Navigator.of(ctx).pop(true)),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(false),
@@ -404,49 +405,41 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
     final instructions = (t['instructions'] as String?)?.trim() ?? '';
     final note = (t['note'] as String?)?.trim() ?? '';
     final by = t['requested_by'] as String?;
-    final color = late ? gRed : gOrange;
-    return GuardCard(
-      color: late ? const Color(0xFFFDECEA) : const Color(0xFFFFF4E5),
-      border: color,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.photo_camera_rounded, color: color, size: 34),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(request ? 'Piden foto: $point' : 'Foto: $point',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color)),
+    final kind = late ? StatusKind.red : StatusKind.orange;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: StatusCard(
+        kind: kind,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            StatusLabel(late ? 'Foto atrasada' : (left == 1 ? 'Foto · queda 1 min' : 'Foto · quedan $left min'),
+                icon: Icons.photo_camera_rounded),
+            const SizedBox(height: 8),
+            Text(request ? 'Piden foto: $point' : point, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+            if (request && by != null)
+              Text('Lo pide: $by', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            if (note.isNotEmpty) Text('“$note”', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            if (instructions.isNotEmpty) Text(instructions, style: const TextStyle(fontSize: 18, color: Color(0xE6FFFFFF))),
+            if (late)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Ya pasó el tiempo. Tómela ya.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          if (request && by != null)
-            Text('Lo pide: $by', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          if (note.isNotEmpty) Text('“$note”', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-          if (instructions.isNotEmpty) Text(instructions, style: const TextStyle(fontSize: 18, color: gSoft)),
-          const SizedBox(height: 6),
-          Text(
-            late ? 'Ya pasó el tiempo. Tómela ya.' : (left == 1 ? 'Queda 1 minuto' : 'Quedan $left minutos'),
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color),
-          ),
-          const SizedBox(height: 12),
-          GuardMainButton(label: 'Tomar la foto', busy: _busy, onTap: () => _takePhoto(t)),
-          const SizedBox(height: 8),
-          if (_postponesLeft > 0)
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 56)),
-              onPressed: _busy ? null : () => _postpone(t),
-              child: Text('Estoy atendiendo, posponer $_postponeMinutes min',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            StatusButton(kind: kind, label: 'Tomar la foto', icon: Icons.photo_camera_rounded, height: 58,
+                onPressed: _busy ? null : () => _takePhoto(t)),
+            const SizedBox(height: 8),
+            if (_postponesLeft > 0)
+              StatusButton(kind: kind, outlined: true, label: 'Estoy atendiendo, posponer $_postponeMinutes min',
+                  onPressed: _busy ? null : () => _postpone(t)),
+            TextButton(
+              onPressed: _busy ? null : () => _cannotLeave(t),
+              child: const Text('No puedo salir ahora (solo en garita)',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white, decoration: TextDecoration.underline, decorationColor: Colors.white)),
             ),
-          TextButton(
-            onPressed: _busy ? null : () => _cannotLeave(t),
-            child: const Text('No puedo salir ahora (solo en garita)',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gAmber)),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

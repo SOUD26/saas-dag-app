@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../supabase.dart';
+import '../../widgets/ds.dart';
 import 'guard_ui.dart';
 
 /// Aviso al guarda cuando su relevo no ha llegado a la hora de fin de su turno.
@@ -78,44 +79,44 @@ class _ReliefBannerState extends State<ReliefBanner> with WidgetsBindingObserver
     final state = st['state'] as String? ?? 'waiting';
     final String title;
     final String sub;
-    final Color color;
+    final StatusKind kind;
     switch (state) {
       case 'supervisor':
         title = 'Su supervisor viene a cubrir';
         sub = 'Espere a que llegue y entréguele el puesto con "Entregar puesto".';
-        color = gBlue;
+        kind = StatusKind.green;
       case 'stay':
         title = 'Siga en el puesto';
         sub = 'Su supervisor le pide quedarse hasta que llegue el relevo. Queda registrado el tiempo que cubre.';
-        color = gAmber;
+        kind = StatusKind.orange;
       default:
         title = 'Su relevo no ha llegado';
         sub = st['acked'] == true
             ? 'No deje el puesto. Su supervisor ya vio el aviso y está resolviendo.'
             : 'No deje el puesto. Su supervisor ya fue avisado.';
-        color = gRed;
+        kind = StatusKind.red;
     }
-    return GuardCard(
-      color: state == 'waiting' ? const Color(0xFFFDECEA) : const Color(0xFFFFF4E5),
-      border: color,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.people_alt_rounded, color: color, size: 34),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          if (expected != null)
-            Text('${who ?? 'El relevo'} debía llegar a las ${hhmm(expected)}.',
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-          Text(sub, style: const TextStyle(fontSize: 18, color: gSoft, height: 1.3)),
-        ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: StatusCard(
+        kind: kind,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.people_alt_rounded, size: 32),
+                const SizedBox(width: 10),
+                Expanded(child: Text(title, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900))),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (expected != null)
+              Text('${who ?? 'El relevo'} debía llegar a las ${hhmm(expected)}.',
+                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            Text(sub, style: const TextStyle(fontSize: 18, height: 1.3, color: Color(0xE6FFFFFF))),
+          ],
+        ),
       ),
     );
   }
