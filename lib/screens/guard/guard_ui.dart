@@ -55,9 +55,10 @@ class GuardNavScope extends InheritedWidget {
 /// Las pantallas de las pestañas llevan el pánico en la barra flotante; las que se abren encima
 /// (ingreso, salida…) lo llevan arriba a la derecha para que nunca falte.
 class GuardPage extends StatelessWidget {
-  const GuardPage({super.key, required this.title, required this.children, this.bottom, this.actions, this.showPanic = true, this.kicker});
+  const GuardPage({super.key, required this.title, required this.children, this.bottom, this.actions, this.showPanic = true, this.kicker, this.showHeader = true});
   final String title;
   final String? kicker; // línea chica arriba del título
+  final bool showHeader; // false: sin barra de arriba (inicio del guarda)
   final bool showPanic;
   final List<Widget> children;
   final Widget? bottom;
@@ -71,7 +72,9 @@ class GuardPage extends StatelessWidget {
       context,
       Scaffold(
         backgroundColor: gBg,
-        appBar: AppBar(
+        appBar: !showHeader
+            ? null
+            : AppBar(
           backgroundColor: gBg,
           foregroundColor: gInk,
           surfaceTintColor: Colors.transparent,
@@ -88,14 +91,18 @@ class GuardPage extends StatelessWidget {
           ),
           actions: [if (panic) ...[const PanicButton(role: AppRole.guard), const SizedBox(width: 6)], ...?actions],
         ),
-        body: LayoutBuilder(
-          builder: (context, c) {
-            final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
-            return ListView(
-              padding: EdgeInsets.fromLTRB(side, 8, side, inTabs ? 170 : 28),
-              children: children,
-            );
-          },
+        body: SafeArea(
+          bottom: false,
+          top: !showHeader,
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
+              return ListView(
+                padding: EdgeInsets.fromLTRB(side, showHeader ? 8 : 16, side, inTabs ? 170 : 28),
+                children: children,
+              );
+            },
+          ),
         ),
         bottomNavigationBar: bottom == null
             ? null

@@ -323,7 +323,10 @@ class DsNavBar extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        child: Center(
+        // heightFactor 1: la barra mide solo su alto (sin esto se iba a la mitad de la pantalla).
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: SizedBox(

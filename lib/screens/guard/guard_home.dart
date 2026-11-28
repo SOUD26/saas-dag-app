@@ -460,25 +460,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
     final home = GuardPage(
       title: site['name'] as String? ?? 'Sitio',
-      kicker: duty != null ? duty['name'] as String? : null,
-      actions: [
-        IconButton(tooltip: 'Cerrar sesión', onPressed: _closeSession, icon: const Icon(Icons.logout_rounded, size: 30)),
-      ],
+      showHeader: false,
       children: [
         _statusCard(
           duty != null,
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Hola, ${widget.profile.firstName}', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 4),
               Text(
                 duty != null
                     ? 'En turno en ${duty['name']}${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
                     : (shift != null
                         ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
                         : 'Aún no ha iniciado turno'),
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: duty != null ? Colors.white : gSoft),
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: duty != null ? Colors.white : gInk),
               ),
             ],
           ),
@@ -588,6 +583,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gAmber),
             ),
           ),
+        const SizedBox(height: 8),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _closeSession),
       ],
     );
 
