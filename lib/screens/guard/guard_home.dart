@@ -462,6 +462,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       title: site['name'] as String? ?? 'Sitio',
       showHeader: false,
       children: [
+        const _GuardClock(), // encabezado: la hora siempre arriba
         // 1) Lo urgente primero: parte del incidente, relevo, fotos, respuesta del supervisor.
         if (s.pendingReport != null)
           Padding(
@@ -523,7 +524,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             ),
           ),
         // 2) Hora grande, estado del turno con el sitio, y avisos de señal o envíos solo si hay problema.
-        const _GuardClock(),
         _statusCard(
           duty != null,
           Column(
