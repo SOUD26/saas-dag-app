@@ -15,9 +15,12 @@ import 'beep.dart';
 /// alertas de todos los sitios de la empresa y relevo por código.
 /// También la usa un supervisor que cubre monitoreo con un código ([covering]).
 class MonitorHome extends StatefulWidget {
-  const MonitorHome({super.key, required this.profile, this.covering = false});
+  const MonitorHome({super.key, required this.profile, this.covering = false, this.asAdmin = false});
   final Profile profile;
   final bool covering;
+
+  /// El administrador cubre con su propio usuario: al salir de esta pantalla se cierra el turno.
+  final bool asAdmin;
 
   @override
   State<MonitorHome> createState() => _MonitorHomeState();
@@ -63,6 +66,9 @@ class _MonitorHomeState extends State<MonitorHome> {
     _watch?.cancel();
     _refresh?.cancel();
     sirenStop();
+    if (widget.asAdmin && _onDuty) {
+      supabase.rpc('monitor_end').then((_) {}, onError: (_) {});
+    }
     super.dispose();
   }
 
@@ -225,7 +231,9 @@ class _MonitorHomeState extends State<MonitorHome> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Terminar el turno de monitoreo?'),
-        content: const Text('Si nadie más está de turno, la administración recibirá una alarma a los 5 minutos.'),
+        content: Text(widget.asAdmin
+            ? 'Si nadie más está de turno, la alarma de "Sin monitoreo" volverá a sonar a los 5 minutos.'
+            : 'Si nadie más está de turno, la administración recibirá una alarma a los 5 minutos.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Seguir de turno')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terminar')),
@@ -237,6 +245,10 @@ class _MonitorHomeState extends State<MonitorHome> {
     try {
       await supabase.rpc('monitor_end');
       _stopTimers();
+      if (widget.asAdmin) {
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
       await _load();
     } catch (e) {
       if (mounted) toast(context, 'No se pudo terminar. ${_err(e)}');
@@ -485,14 +497,14 @@ class _MonitorHomeState extends State<MonitorHome> {
         appBar: AppBar(
           backgroundColor: AppColors.navy,
           foregroundColor: Colors.white,
-          title: Text(widget.covering ? 'Cubriendo monitoreo' : 'Monitoreo'),
+          title: Text(widget.covering || widget.asAdmin ? 'Cubriendo monitoreo' : 'Monitoreo'),
           actions: [
             if (widget.covering)
               TextButton(
                 onPressed: _endCover,
                 child: const Text('Terminar relevo', style: TextStyle(color: Colors.white)),
               )
-            else
+            else if (!widget.asAdmin)
               IconButton(
                 tooltip: 'Cerrar sesión',
                 icon: const Icon(Icons.logout_rounded),

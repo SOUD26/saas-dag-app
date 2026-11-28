@@ -369,7 +369,15 @@ class _PanicHostState extends State<PanicHost> {
       if (!mounted) return;
       // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
       // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
-      final admin = widget.profile.role == AppRole.companyAdmin;
+      var admin = widget.profile.role == AppRole.companyAdmin;
+      // Si el administrador está cubriendo monitoreo, le suena en la primera ola como a cualquier operador.
+      if (admin) {
+        try {
+          final me = supabase.auth.currentUser?.id;
+          final sh = await supabase.from('monitor_shifts').select('id').eq('user_id', me ?? '').isFilter('ended_at', null).limit(1);
+          if ((sh as List).isNotEmpty) admin = false;
+        } catch (_) {}
+      }
       setState(() => _open = [
             for (final e in List<Map<String, dynamic>>.from(rows as List))
               if (!admin || e['escalated_at'] != null) e,
