@@ -69,6 +69,12 @@ class GuardSession extends ChangeNotifier {
           Map<String, dynamic>.from(d as Map),
       ];
 
+  /// Respuestas del supervisor a lo que reportó el guarda (últimas 12 h).
+  List<Map<String, dynamic>> get responses => [
+        for (final r in (ctx?['responses'] as List?) ?? const [])
+          if (r is Map) Map<String, dynamic>.from(r),
+      ];
+
   /// Turno de hoy en este sitio (el que está en curso o el próximo).
   Map<String, dynamic>? get shift {
     final now = DateTime.now();

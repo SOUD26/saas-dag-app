@@ -411,6 +411,18 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ),
         _syncCard(s),
+        for (final r in s.responses.take(2))
+          GuardCard(
+            color: const Color(0xFFE8F5E9),
+            border: gGreen,
+            child: Text(
+              '${r['kind'] == 'on_way' ? 'Su supervisor viene en camino' : 'Su supervisor vio su reporte'}'
+              '${r['name'] != null ? ' (${r['name']})' : ''}'
+              '\n${r['title'] ?? ''}${r['note'] != null ? ' · ${r['note']}' : ''}'
+              '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
+            ),
+          ),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty == null)

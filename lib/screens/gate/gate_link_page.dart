@@ -47,7 +47,8 @@ class _GateLinkPageState extends State<GateLinkPage> {
       if (token == null) throw const FormatException();
       if (current != null) await supabase.auth.signOut();
       await supabase.auth.setSession(token);
-      // AuthGate abre la garita al cambiar la sesión.
+      // AuthGate abre la garita al cambiar la sesión; se cierran las pantallas abiertas encima.
+      if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } on FunctionException catch (e) {
       final det = e.details;
       setState(() => _error = det is Map && det['error'] is String ? det['error'] as String : 'No se pudo vincular.');

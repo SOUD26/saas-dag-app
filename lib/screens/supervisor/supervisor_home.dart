@@ -6,6 +6,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill;
+import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
@@ -23,6 +24,7 @@ class SupervisorHome extends StatefulWidget {
 class _SupervisorHomeState extends State<SupervisorHome> {
   List<Map<String, dynamic>>? _sites;
   String? _error;
+  final _alerts = GlobalKey<SiteAlertsCardState>();
 
   @override
   void initState() {
@@ -50,6 +52,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   }
 
   Future<void> _load() async {
+    _alerts.currentState?.reload();
     try {
       final rows = await supabase
           .from('sites')
@@ -161,6 +164,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                         style: TextStyle(color: AppColors.muted),
                       ),
                       const SizedBox(height: 16),
+                      SiteAlertsCard(key: _alerts, title: 'Alertas de mis sitios'),
                       if (proposals.isNotEmpty) ...[
                         Text('Mis propuestas (${proposals.length})',
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),

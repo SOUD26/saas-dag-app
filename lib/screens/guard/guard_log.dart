@@ -13,6 +13,14 @@ const _cats = <String, (String, String, IconData, Color)>{
   'mantenimiento': ('Mantenimiento', 'Luz, portón, agua, cámaras…', Icons.build_rounded, gAmber),
 };
 
+/// Lo que no escribe el guarda pero aparece en la bitácora.
+const _otherLabels = {
+  'visita_supervisor': 'Visita del supervisor',
+  'relevo': 'Relevo',
+  'panico': 'Pánico',
+  'respuesta': 'Respuesta del supervisor',
+};
+
 /// Bitácora de novedades del sitio.
 class GuardLogPage extends StatefulWidget {
   const GuardLogPage({super.key, required this.session});
@@ -167,7 +175,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
           GuardCard(
             border: r['category'] == 'incidente' ? gRed : null,
             child: Text(
-              '${dayHhmm(DateTime.parse(r['happened_at'] as String))} · ${_cats[r['category']]?.$1 ?? r['category']}'
+              '${dayHhmm(DateTime.parse(r['happened_at'] as String))} · ${_cats[r['category']]?.$1 ?? _otherLabels[r['category']] ?? r['category']}'
               '${(r['body'] as String?)?.isNotEmpty == true ? '\n${r['body']}' : ''}',
               style: const TextStyle(fontSize: 18),
             ),

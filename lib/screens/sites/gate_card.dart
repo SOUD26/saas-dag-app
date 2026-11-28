@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -6,10 +7,14 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
+import '../gate/gate_link_page.dart';
 import 'site_data.dart' show kOrange;
 
-// Modo garita (plan en `plan-garita`): el admin vincula la computadora/tablet de la garita con un QR
-// de 10 min y maneja los porteros (nombre + PIN). El supervisor del sitio solo ve.
+// Modo garita (plan en `plan-garita`). Dos formas de vincular la computadora/tablet de la garita:
+// 1) en el mismo equipo: el supervisor (presente en el sitio) o el admin entra con su cuenta y toca
+//    "Usar este equipo como garita"; su sesión se cierra y el equipo queda como garita;
+// 2) a distancia: QR o código de 10 min.
+// Los porteros (nombre + PIN) los maneja el admin; el supervisor los ve.
 
 const _webUrl = 'https://saas-dag.pages.dev/';
 
@@ -131,6 +136,46 @@ class _GateSiteCardState extends State<GateSiteCard> {
     }
   }
 
+  Future<String?> _askLabel(String action) async {
+    final label = TextEditingController(text: _devices.where((d) => d['active'] == true).isEmpty ? 'Garita principal' : '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(action),
+        content: SizedBox(
+          width: 380,
+          child: TextField(
+            controller: label,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Nombre (p. ej. Garita principal, Garita trasera)'),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Seguir')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    return label.text.trim().isEmpty ? 'Garita' : label.text.trim();
+  }
+
+  /// Este mismo navegador queda como la garita del sitio (se cierra la sesión actual).
+  Future<void> _linkHere() async {
+    final label = await _askLabel('Usar este equipo como garita');
+    if (label == null || !mounted) return;
+    try {
+      final res = await supabase.rpc('gate_link_create', params: {'p_site_id': widget.siteId, 'p_label': label});
+      final code = (res as Map)['code'] as String;
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (ctx) => GateLinkPage(code: code, onCancel: () => Navigator.of(ctx).pop()),
+      ));
+    } catch (e) {
+      if (mounted) toast(context, 'No se pudo: ${_err(e)}');
+    }
+  }
+
   Future<void> _link() async {
     final label = TextEditingController(text: _devices.where((d) => d['active'] == true).isEmpty ? 'Garita principal' : '');
     final ok = await showDialog<bool>(
@@ -232,19 +277,24 @@ class _GateSiteCardState extends State<GateSiteCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(children: [
-              const Expanded(child: Text('Garita', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-              if (widget.asAdmin)
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-                  onPressed: _link,
-                  icon: const Icon(Icons.qr_code_2_rounded),
-                  label: const Text('Vincular'),
-                ),
-            ]),
+            const Text('Garita', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             const Text('Computadora o tablet del sitio que registra visitas sin guarda DAG. El portero entra con su PIN.',
                 style: TextStyle(color: AppColors.muted, fontSize: 13)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (kIsWeb)
+                FilledButton.icon(
+                  onPressed: _linkHere,
+                  icon: const Icon(Icons.desktop_windows_rounded),
+                  label: const Text('Usar este equipo como garita'),
+                ),
+              OutlinedButton.icon(
+                onPressed: _link,
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: const Text('Vincular otro equipo (QR)'),
+              ),
+            ]),
             const SizedBox(height: 10),
             if (!_loaded)
               const LinearProgressIndicator()

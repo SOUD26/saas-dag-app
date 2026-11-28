@@ -41,6 +41,7 @@ class NoticeRouter with WidgetsBindingObserver {
   static bool isPhoto(Map<String, String> m) =>
       (m['kind'] == 'photo' || m['kind'] == 'photo_request') && (m['task_id'] ?? '').isNotEmpty;
 
+  /// Relevo o alerta del sitio: se abre la ficha del sitio (supervisor o administrador).
   static bool isRelief(Map<String, String> m) =>
-      (m['kind'] ?? '').startsWith('relief') && (m['site_id'] ?? '').isNotEmpty;
+      ((m['kind'] ?? '').startsWith('relief') || m['kind'] == 'alert') && (m['site_id'] ?? '').isNotEmpty;
 }

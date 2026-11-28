@@ -8,6 +8,7 @@ import '../admin/staff_file.dart' show fmtDate;
 import 'gate_card.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
+import 'site_alerts_card.dart';
 import 'site_data.dart';
 import 'site_form.dart';
 import 'visit_history.dart';
@@ -636,6 +637,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           ),
         ),
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
+      if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!),
       _card('Datos', [
         _row('Cliente', _clientText(s)),
         if (s.address.trim().isNotEmpty) _row('Dirección', s.address),
@@ -823,6 +825,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       'mantenimiento': 'Mantenimiento',
       'visita_supervisor': 'Visita del supervisor',
       'relevo': 'Relevo',
+      'panico': 'Pánico',
+      'respuesta': 'Respuesta del supervisor',
     };
     final d = widget.d;
     return _card('Bitácora de novedades', [
@@ -836,8 +840,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             '${l['offline'] == true ? ' · sin señal' : ''}'
             '${(l['body'] as String?)?.isNotEmpty == true ? '\n${l['body']}' : ''}',
             style: TextStyle(
-              color: l['category'] == 'incidente' ? AppColors.danger : AppColors.ink,
-              fontWeight: l['category'] == 'incidente' ? FontWeight.w700 : FontWeight.w400,
+              color: l['category'] == 'incidente' || l['category'] == 'panico' ? AppColors.danger : AppColors.ink,
+              fontWeight: l['category'] == 'incidente' || l['category'] == 'panico' ? FontWeight.w700 : FontWeight.w400,
             ),
           ),
         ),

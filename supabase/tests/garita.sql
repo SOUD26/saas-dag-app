@@ -50,12 +50,16 @@ begin
   code := j ->> 'code';
   r := r || format('A3 código de %s letras; ', length(code));
 
-  -- ===== Supervisor no crea códigos; otra empresa tampoco =====
+  -- ===== El supervisor del sitio también vincula (está presente); otra empresa no =====
   perform set_config('request.jwt.claims', json_build_object('sub', u_sup, 'role', 'authenticated')::text, true);
   begin
     perform public.gate_link_create(s_site, 'X');
-    r := r || 'S1 FALLA: supervisor creó código; ';
-  exception when others then r := r || 'S1 ok bloqueado; '; end;
+    r := r || 'S1 supervisor del sitio genera código (esperado); ';
+  exception when others then r := r || 'S1 FALLÓ ' || sqlerrm || '; '; end;
+  begin
+    perform public.gatekeeper_save(s_site, null, 'Otro Portero', '7391', true);
+    r := r || 'S2 FALLA: el supervisor creó un portero; ';
+  exception when others then r := r || 'S2 ok el portero lo crea el admin; '; end;
   perform set_config('request.jwt.claims', json_build_object('sub', b_admin, 'role', 'authenticated')::text, true);
   begin
     perform public.gatekeepers_list(s_site);
