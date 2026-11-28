@@ -526,11 +526,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ],
         if (duty != null && s.visitorControl)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(6, 4, 6, 8),
-            child: Text('Visitas y vehículos del complejo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: gSoft)),
-          ),
-        if (duty != null && s.visitorControl)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Row(
@@ -539,7 +534,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   child: GuardTile(
                     icon: Icons.login_rounded,
                     label: 'Ingreso',
-                    sub: 'Entra al complejo',
+                    sub: 'Al complejo',
                     color: gBlue,
                     onTap: () async {
                       await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
@@ -552,7 +547,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   child: GuardTile(
                     icon: Icons.logout_rounded,
                     label: 'Salida',
-                    sub: 'Sale · $inside dentro',
+                    sub: 'Al complejo',
                     color: gGreen,
                     onTap: () => setState(() => _tab = 1),
                   ),
