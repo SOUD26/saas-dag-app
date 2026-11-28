@@ -394,7 +394,7 @@ class DsNavBar extends StatelessWidget {
                                   AnimatedOpacity(
                                     opacity: on ? 0 : 1,
                                     duration: const Duration(milliseconds: 200),
-                                    child: _withBadge(Icon(it.icon, size: 24, color: AppColors.faint), it.badge),
+                                    child: _withBadge(Icon(it.icon, size: 25, color: AppColors.muted), it.badge),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
@@ -402,9 +402,9 @@ class DsNavBar extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: on ? FontWeight.w800 : FontWeight.w600,
-                                      color: on ? const Color(0xFF0B1222) : AppColors.faint,
+                                      fontSize: 14,
+                                      fontWeight: on ? FontWeight.w800 : FontWeight.w700,
+                                      color: on ? const Color(0xFF0B1222) : AppColors.muted,
                                     ),
                                   ),
                                 ],

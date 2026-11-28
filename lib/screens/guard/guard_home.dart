@@ -522,33 +522,36 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ),
           ),
-        // 2) Estado del turno (con la señal) y registros sin enviar solo si los hay.
+        // 2) Hora grande, estado del turno con el sitio, y avisos de señal o envíos solo si hay problema.
+        const _GuardClock(),
         _statusCard(
           duty != null,
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
+              Text(
+                [site['name'] as String? ?? 'Sitio', if (duty != null) duty['name'] as String?].whereType<String>().join(' · '),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: duty != null ? const Color(0xE6FFFFFF) : gSoft),
+              ),
+              const SizedBox(height: 4),
+              Text(
                 duty != null
-                    ? 'En turno en ${duty['name']}${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
+                    ? (s.store.dutySince != null ? 'En turno desde las ${hhmm(s.store.dutySince!)}' : 'En turno')
                     : (shift != null
                         ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
                         : 'Aún no ha iniciado turno'),
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: duty != null ? Colors.white : gInk),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(s.online ? Icons.wifi_rounded : Icons.wifi_off_rounded, size: 26, color: duty != null ? Colors.white : gSoft),
-                ],
+                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: duty != null ? Colors.white : gInk),
               ),
-              Text(s.online ? 'Con señal' : 'Sin señal · lo que haga se envía después',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: duty != null ? const Color(0xE6FFFFFF) : gSoft)),
+              if (duty == null && shift != null)
+                const Text('Aún no ha iniciado', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: gSoft)),
             ],
           ),
         ),
+        if (!s.online)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: AlertSoftTile(severity: 'orange', title: 'Sin señal', subtitle: 'Lo que haga se guarda y se envía solo después'),
+          ),
         _syncCard(s),
         if (duty == null) ...[
           SizedBox(
@@ -805,6 +808,55 @@ class _OrdersPage extends StatelessWidget {
         GuardTitle('Consignas de $postName', sub: 'Léalas antes de recibir el puesto.'),
         GuardCard(child: Text(orders, style: const TextStyle(fontSize: 21, height: 1.45))),
       ],
+    );
+  }
+}
+
+/// Hora grande arriba del inicio del guarda (se actualiza sola).
+class _GuardClock extends StatefulWidget {
+  const _GuardClock();
+  @override
+  State<_GuardClock> createState() => _GuardClockState();
+}
+
+class _GuardClockState extends State<_GuardClock> {
+  static const _days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  static const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  late Timer _t;
+  DateTime _now = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _t.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = _now;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(hhmm(n),
+              style: const TextStyle(fontSize: 52, height: 1, fontWeight: FontWeight.w900, color: gInk, fontFeatures: [FontFeature.tabularFigures()])),
+          const SizedBox(width: 12),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('${_days[n.weekday - 1]} ${n.day} ${_months[n.month - 1]}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gSoft)),
+          ),
+        ],
+      ),
     );
   }
 }
