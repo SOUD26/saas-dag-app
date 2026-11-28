@@ -220,7 +220,7 @@ class GuardTile extends StatelessWidget {
                 Icon(icon, size: 44, color: color),
                 const SizedBox(height: 8),
                 Text(label, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
-                if (sub != null) Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft)),
+                if (sub != null) Text(sub!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, color: gSoft)),
               ],
             ),
           ),
