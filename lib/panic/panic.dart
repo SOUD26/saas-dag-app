@@ -359,7 +359,13 @@ class _PanicHostState extends State<PanicHost> {
           .gt('created_at', since)
           .order('created_at', ascending: false);
       if (!mounted) return;
-      setState(() => _open = List<Map<String, dynamic>>.from(rows as List));
+      // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
+      // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
+      final admin = widget.profile.role == AppRole.companyAdmin;
+      setState(() => _open = [
+            for (final e in List<Map<String, dynamic>>.from(rows as List))
+              if (!admin || e['escalated_at'] != null) e,
+          ]);
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.

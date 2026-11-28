@@ -26,7 +26,7 @@ for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
 # acceso a "No molestar" y vibración. El canal con sirena se crea en MainActivity.kt.
 for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE",
              "USE_FULL_SCREEN_INTENT", "WAKE_LOCK", "FOREGROUND_SERVICE",
-             "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "SYSTEM_ALERT_WINDOW"):
+             "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "SYSTEM_ALERT_WINDOW", "SEND_SMS"):
     if f"android.permission.{perm}" not in text:
         text = text.replace(
             "<application",

@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
 import '../../panic/panic.dart';
+import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../supabase.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
@@ -45,6 +47,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardSend = _sendPanic;
     PanicContext.guardInfo = _panicInfo;
     _open();
+    // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
+    if (NativeAlarm.available) Permission.sms.request();
   }
 
   @override
@@ -74,6 +78,48 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
+  /// SMS de respaldo desde la línea del teléfono (no necesita internet):
+  /// sin señal → a los 15 s, si el pánico sigue en cola; con señal → si nadie lo atiende en 2 min.
+  /// Va a los supervisores del sitio y a la administración (ver `sms_contacts` en guard_context).
+  Future<void> _panicBackup(String id, bool queued, double? lat, double? lng) async {
+    final s = _s;
+    final site = s?.site;
+    if (s == null || site == null || !NativeAlarm.available) return;
+    final numbers = <String>{
+      for (final c in (site['sms_contacts'] as List?) ?? const [])
+        if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
+    }.toList();
+    if (numbers.isEmpty) return;
+    final start = DateTime.now();
+    if (queued) {
+      await Future<void>.delayed(const Duration(seconds: 15));
+      if (!s.store.outbox.any((o) => o.id == id)) queued = false; // ya salió: se espera la atención
+    }
+    if (!queued) {
+      while (DateTime.now().difference(start) < const Duration(minutes: 2)) {
+        await Future<void>.delayed(const Duration(seconds: 20));
+        try {
+          final r = await supabase.from('panic_events').select('attended_at').eq('id', id).maybeSingle();
+          if (r != null && r['attended_at'] != null) return; // ya lo atendieron
+        } catch (_) {
+          // sin señal: sigue esperando hasta los 2 min
+        }
+      }
+    }
+    final me = s.ctx?['guard'] as Map?;
+    final text = 'PANICO SaaS-DAG: ${me?['name'] ?? 'Guarda'} en ${site['name'] ?? 'su sitio'}, ${hhmm(start)}.'
+        '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
+        '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
+        '${(me?['phone'] as String?)?.isNotEmpty == true ? ' Llame al guarda: ${me!['phone']}' : ''}';
+    final sent = await sendPanicSms(numbers, text);
+    if (!mounted || sent <= 0) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text('Se mandó SMS de respaldo a $sent ${sent == 1 ? 'persona' : 'personas'}', style: const TextStyle(fontSize: 18)),
+      backgroundColor: gRed,
+      duration: const Duration(seconds: 8),
+    ));
+  }
+
   Future<String?> _sendPanic(String id, double? lat, double? lng) async {
     final s = _s;
     final site = s?.site;
@@ -89,12 +135,14 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     try {
       await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
       unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
+      unawaited(_panicBackup(id, false, lat, lng));
       return 'sent';
     } on PostgrestException {
       return null; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
     } catch (_) {
       await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
       unawaited(s.sync());
+      unawaited(_panicBackup(id, true, lat, lng));
       return 'queued';
     }
   }

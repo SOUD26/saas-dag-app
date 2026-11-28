@@ -80,6 +80,16 @@ class NativeAlarm {
   }
 }
 
+/// SMS de respaldo del pánico desde la línea del teléfono. Devuelve cuántos salieron (-1 sin permiso).
+Future<int> sendPanicSms(List<String> numbers, String text) async {
+  if (!NativeAlarm.available || numbers.isEmpty) return 0;
+  try {
+    return await const MethodChannel('saasdag/alarm').invokeMethod<int>('sendSms', {'numbers': numbers, 'text': text}) ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 /// Botón de la barra (administrador y supervisor): hace sonar la alarma de pánico en este teléfono.
 class TestAlarmButton extends StatelessWidget {
   const TestAlarmButton({super.key});

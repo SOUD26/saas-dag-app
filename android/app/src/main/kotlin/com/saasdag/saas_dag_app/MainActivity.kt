@@ -1,12 +1,15 @@
 package com.saasdag.saas_dag_app
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.telephony.SmsManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -49,6 +52,11 @@ class MainActivity : FlutterActivity() {
                     if (!tryStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) openAppDetails()
                     result.success(true)
                 }
+                "sendSms" -> {
+                    val nums = call.argument<List<String>>("numbers") ?: emptyList()
+                    val text = call.argument<String>("text") ?: ""
+                    result.success(sendSms(nums, text))
+                }
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
                     result.success(true)
@@ -86,5 +94,26 @@ class MainActivity : FlutterActivity() {
         }
         openAppDetails()
         return false
+    }
+
+    /** SMS de respaldo del pánico (sin internet o sin atender). Devuelve cuántos se enviaron; -1 sin permiso. */
+    private fun sendSms(nums: List<String>, text: String): Int {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return -1
+        val sm: SmsManager = if (Build.VERSION.SDK_INT >= 31) {
+            getSystemService(SmsManager::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+        var n = 0
+        for (num in nums) {
+            try {
+                sm.sendMultipartTextMessage(num, null, sm.divideMessage(text), null, null)
+                n++
+            } catch (e: Exception) {
+                // número inválido o sin servicio: sigue con el siguiente
+            }
+        }
+        return n
     }
 }

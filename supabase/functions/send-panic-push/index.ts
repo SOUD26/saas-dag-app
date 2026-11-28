@@ -1,6 +1,7 @@
-// Envía la notificación de pánico (FCM) al supervisor del sitio y a los administradores de la empresa.
-// Lo llaman disparadores de la base (pg_net): al entrar un pánico (kind "panic") y cuando alguien lo atiende
-// (kind "attended", para callar la alarma en los demás teléfonos). verify_jwt activo: se llama con la llave pública.
+// Envía la notificación de pánico (FCM) en dos olas (Isaac, 2026-11-27):
+//   kind "panic"    → supervisores del sitio (y monitoreo, cuando exista). Sin supervisor con teléfono → también admins.
+//   kind "escalate" → administradores, si nadie lo atendió en 2 min (lo llama pg_cron: private.panic_admin_tick).
+//   kind "attended" → todos los que pudieron recibirlo, para callar la alarma. verify_jwt activo: se llama con la llave pública.
 // Envía solo lo necesario para la alarma: nombre de quien lo disparó, sitio y su teléfono (para LLAMAR). Las reglas de quién lo recibe viven aquí
 // y en la base; el súper admin NO lo recibe (decisión de Isaac).
 // Secreto necesario: FCM_SERVICE_ACCOUNT (el JSON de la cuenta de servicio de Firebase). Sin él, no hace nada.
@@ -50,7 +51,7 @@ Deno.serve(async (req: Request) => {
   try {
     const b = await req.json();
     eventId = String(b.event_id ?? "");
-    kind = b.kind === "attended" ? "attended" : "panic";
+    kind = b.kind === "attended" ? "attended" : b.kind === "escalate" ? "escalate" : "panic";
   } catch {
     return json({ error: "cuerpo inválido" }, 400);
   }
@@ -70,8 +71,9 @@ Deno.serve(async (req: Request) => {
   type Ev = {
     id: string; company_id: string; site_id: string; sender_id: string; sender_name: string | null;
     sender_phone: string | null; attended_by: string | null; attended_name: string | null;
+    escalated_at: string | null;
   };
-  const cols = "id, company_id, site_id, sender_id, sender_name, sender_phone, attended_by, attended_name";
+  const cols = "id, company_id, site_id, sender_id, sender_name, sender_phone, attended_by, attended_name, escalated_at";
   let ev: Ev | null = null;
   if (kind === "panic") {
     // Se reclama una sola vez: si la función se llama dos veces, la segunda no envía nada.
@@ -80,6 +82,13 @@ Deno.serve(async (req: Request) => {
       .eq("id", eventId).is("push_sent_at", null).select(cols).maybeSingle();
     ev = data as Ev | null;
     if (!ev) return json({ ok: true, sent: 0, reason: "ya enviado o no existe" });
+  } else if (kind === "escalate") {
+    // Sube a la administración una sola vez y solo si sigue sin atender.
+    const { data } = await db.from("panic_events")
+      .update({ escalated_at: new Date().toISOString() })
+      .eq("id", eventId).is("escalated_at", null).is("attended_at", null).select(cols).maybeSingle();
+    ev = data as Ev | null;
+    if (!ev) return json({ ok: true, sent: 0, reason: "ya escalado, atendido o no existe" });
   } else {
     const { data } = await db.from("panic_events").select(cols).eq("id", eventId).maybeSingle();
     ev = data as Ev | null;
@@ -90,10 +99,26 @@ Deno.serve(async (req: Request) => {
   const { data: sups } = await db.from("supervisor_sites").select("supervisor_id").eq("site_id", ev.site_id);
   const { data: admins } = await db
     .from("profiles").select("id").eq("role", "company_admin").eq("company_id", ev.company_id).eq("active", true);
-  const ids = new Set<string>([
-    ...(sups ?? []).map((r: { supervisor_id: string }) => r.supervisor_id),
-    ...(admins ?? []).map((r: { id: string }) => r.id),
-  ]);
+  const supIds = (sups ?? []).map((r: { supervisor_id: string }) => r.supervisor_id);
+  const adminIds = (admins ?? []).map((r: { id: string }) => r.id);
+  const ids = new Set<string>();
+  if (kind === "panic") {
+    // Primera ola: supervisores del sitio que tengan teléfono registrado. Si no hay, la administración ya.
+    const { data: supTok } = supIds.length === 0 ? { data: [] } :
+      await db.from("device_tokens").select("user_id").in("user_id", supIds);
+    const reachable = new Set((supTok ?? []).map((r: { user_id: string }) => r.user_id));
+    reachable.delete(ev.sender_id);
+    if (reachable.size > 0) {
+      for (const u of reachable) ids.add(u);
+    } else {
+      for (const u of [...supIds, ...adminIds]) ids.add(u);
+      await db.from("panic_events").update({ escalated_at: new Date().toISOString() }).eq("id", ev.id).is("escalated_at", null);
+    }
+  } else if (kind === "escalate") {
+    for (const u of adminIds) ids.add(u);
+  } else {
+    for (const u of [...supIds, ...(ev.escalated_at ? adminIds : [])]) ids.add(u);
+  }
   ids.delete(ev.sender_id);
   if (kind === "attended" && ev.attended_by) ids.delete(ev.attended_by);
   if (ids.size === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios" });
@@ -114,7 +139,7 @@ Deno.serve(async (req: Request) => {
 
   // Mensaje SOLO DE DATOS y prioridad alta: lo recibe el servicio nativo de la app aunque esté cerrada
   // y arma la alarma que suena sin parar. (Con "notification" Android lo mostraría como aviso normal.)
-  const data: Record<string, string> = kind === "panic"
+  const data: Record<string, string> = kind !== "attended"
     ? {
       type: "panic",
       event_id: ev.id,
@@ -132,7 +157,7 @@ Deno.serve(async (req: Request) => {
       method: "POST",
       headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: { token: t.token, data, android: { priority: "HIGH", ttl: kind === "panic" ? "900s" : "3600s" } },
+        message: { token: t.token, data, android: { priority: "HIGH", ttl: kind !== "attended" ? "900s" : "3600s" } },
       }),
     });
     if (res.ok) {
