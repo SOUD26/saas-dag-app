@@ -185,9 +185,10 @@ class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
 // ───────────────────────── Tarjeta en la ficha del sitio ─────────────────────────
 
 class PhotoReportsSiteCard extends StatefulWidget {
-  const PhotoReportsSiteCard({super.key, required this.siteId, required this.contacts});
+  const PhotoReportsSiteCard({super.key, required this.siteId, required this.contacts, this.asAdmin = false});
   final String siteId;
   final List<EditContact> contacts;
+  final bool asAdmin;
 
   @override
   State<PhotoReportsSiteCard> createState() => _PhotoReportsSiteCardState();
@@ -227,7 +228,7 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
       child: Panel(
         onTap: () async {
           await Navigator.of(context).push<void>(MaterialPageRoute(
-            builder: (_) => PhotoReportsPage(siteId: widget.siteId, contacts: widget.contacts),
+            builder: (_) => PhotoReportsPage(siteId: widget.siteId, contacts: widget.contacts, asAdmin: widget.asAdmin),
           ));
           await _load();
         },
@@ -273,9 +274,10 @@ class _Point {
 }
 
 class PhotoReportsPage extends StatefulWidget {
-  const PhotoReportsPage({super.key, required this.siteId, required this.contacts});
+  const PhotoReportsPage({super.key, required this.siteId, required this.contacts, this.asAdmin = false});
   final String siteId;
   final List<EditContact> contacts;
+  final bool asAdmin; // solo el admin cambia cuánto tiempo se guardan las fotos
 
   @override
   State<PhotoReportsPage> createState() => _PhotoReportsPageState();
@@ -290,6 +292,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
   List<Map<String, dynamic>> _tasks = [];
   final Map<String, String> _urls = {};
   final Map<String, TextEditingController> _num = {};
+  final _retention = TextEditingController(text: '180');
 
   static const _numFields = [
     ('min_gap_minutes', 'Aviso como mínimo cada (min)', 150),
@@ -316,12 +319,14 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     for (final c in _num.values) {
       c.dispose();
     }
+    _retention.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     try {
       final cfg = await supabase.from('photo_settings').select().eq('site_id', widget.siteId).maybeSingle();
+      final site = await supabase.from('sites').select('photo_retention_days').eq('id', widget.siteId).maybeSingle();
       final pts = await supabase
           .from('photo_points')
           .select('id, name, instructions, active, sort_order')
@@ -356,6 +361,8 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       if (!mounted) return;
       setState(() {
         _cfg = cfg == null ? {} : Map<String, dynamic>.from(cfg);
+        final ret = site?['photo_retention_days'];
+        if (ret != null) _retention.text = '$ret';
         for (final f in _numFields) {
           final v = _cfg[f.$1];
           if (v != null) _num[f.$1]!.text = '$v';
@@ -424,6 +431,16 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       return;
     }
     await _do(() => supabase.rpc('save_photo_settings', params: {'p_site': widget.siteId, 'p_data': data}), 'Ajustes guardados');
+  }
+
+  Future<void> _saveRetention() async {
+    final n = int.tryParse(_retention.text.trim());
+    if (n == null || n < 7 || n > 365) {
+      toast(context, 'El plazo debe estar entre 7 y 365 días.');
+      return;
+    }
+    await _do(() => supabase.rpc('set_site_photo_retention', params: {'p_site': widget.siteId, 'p_days': n}),
+        'Plazo guardado');
   }
 
   Future<void> _savePoints() async {
@@ -561,7 +578,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
                           constraints: const BoxConstraints(maxWidth: 760),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [_timeline(), _pointsCard(), _settingsCard()],
+                            children: [_timeline(), _pointsCard(), _settingsCard(), _retentionCard()],
                           ),
                         ),
                       ),
@@ -631,7 +648,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       if (t['offline'] == true) 'enviada sin señal',
       if ((t['photo_distance_m'] as num?) != null) 'a ${(t['photo_distance_m'] as num).round()} m del sitio',
       if ((t['response_note'] as String?)?.isNotEmpty ?? false) 'Guarda: ${t['response_note']}',
-      if (t['photo_deleted_at'] != null) 'foto borrada (30 días)',
+      if (t['photo_deleted_at'] != null) 'foto borrada (plazo vencido)',
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -727,6 +744,37 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
         ]),
       ],
     );
+  }
+
+  Widget _retentionCard() {
+    return _section('Cuánto tiempo se guardan las fotos', [
+      const Text(
+        'Aplica a todas las fotos de este sitio: reportes de punto y documento de visitantes. '
+        'Al vencer, el servidor las borra solo (como una cámara de vigilancia). El guarda no puede borrarlas. '
+        'Las fotos ligadas a una novedad se conservan.',
+        style: TextStyle(color: AppColors.muted, fontSize: 13),
+      ),
+      if (widget.asAdmin) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: TextField(
+            controller: _retention,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Días (180 = 6 meses)'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(onPressed: _busy ? null : _saveRetention, child: const Text('Guardar plazo')),
+        ),
+      ] else
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text('${_retention.text} días. Solo el administrador lo cambia.',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ),
+    ]);
   }
 
   Widget _settingsCard() {

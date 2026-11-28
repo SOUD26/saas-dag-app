@@ -12,6 +12,7 @@ import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_inside.dart';
 import 'guard_log.dart';
+import 'guard_relief.dart';
 import 'guard_reports.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -410,6 +411,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ),
         _syncCard(s),
+        if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty == null)
           GuardButton(

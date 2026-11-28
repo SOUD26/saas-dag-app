@@ -1,42 +1,41 @@
-// Borra las fotos de reporte de punto con más de 30 días (salvo las ligadas a una novedad: keep = true).
+// Borra las fotos cuyo plazo de conservación venció (sites.photo_retention_days, 180 días por defecto):
+// fotos de reporte de punto (salvo las ligadas a una novedad: keep = true) y fotos del documento del visitante.
 // La despierta pg_cron una vez al día (private.photo_cleanup_tick). Supabase no deja borrar archivos
-// desde SQL, por eso se hace aquí con la API de Storage. Idempotente: marca photo_deleted_at al borrar.
+// desde SQL, por eso se hace aquí con la API de Storage. Qué borrar lo decide la base
+// (photo_cleanup_batch); al terminar se marca con photo_cleanup_done (queda en audit_log).
 // No recibe datos del llamador: cualquier llamada solo borra lo que ya venció.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const BATCH = 100;
-const MAX_BATCHES = 20;
+const BATCH = 200;
+const MAX_ROUNDS = 10;
+
+type Row = { kind: "report" | "visitor_doc"; id: string; bucket: string; path: string };
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "método no permitido" }, 405);
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const cutoff = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
   let deleted = 0;
 
-  for (let i = 0; i < MAX_BATCHES; i++) {
-    const { data: rows, error } = await db.from("photo_tasks")
-      .select("id, photo_path")
-      .not("photo_path", "is", null)
-      .is("photo_deleted_at", null)
-      .eq("keep", false)
-      .lt("closed_at", cutoff)
-      .order("closed_at")
-      .limit(BATCH);
+  for (let i = 0; i < MAX_ROUNDS; i++) {
+    const { data, error } = await db.rpc("photo_cleanup_batch", { p_limit: BATCH });
     if (error) return json({ ok: false, deleted, error: error.message }, 500);
-    if (!rows || rows.length === 0) break;
+    const rows = (data ?? []) as Row[];
+    if (rows.length === 0) break;
 
-    const paths = rows.map((r: { photo_path: string }) => r.photo_path);
-    const { error: rmErr } = await db.storage.from("photo_reports").remove(paths);
-    if (rmErr) return json({ ok: false, deleted, error: rmErr.message }, 500);
-
-    const ids = rows.map((r: { id: string }) => r.id);
-    const { error: upErr } = await db.from("photo_tasks")
-      .update({ photo_deleted_at: new Date().toISOString() })
-      .in("id", ids);
-    if (upErr) return json({ ok: false, deleted, error: upErr.message }, 500);
+    const reports: string[] = [];
+    const entries: string[] = [];
+    for (const bucket of ["photo_reports", "visitor_docs"]) {
+      const mine = rows.filter((r) => r.bucket === bucket);
+      if (mine.length === 0) continue;
+      const { error: rmErr } = await db.storage.from(bucket).remove(mine.map((r) => r.path));
+      if (rmErr) return json({ ok: false, deleted, error: rmErr.message }, 500);
+      for (const r of mine) (r.kind === "report" ? reports : entries).push(r.id);
+    }
+    const { error: doneErr } = await db.rpc("photo_cleanup_done", { p_reports: reports, p_entries: entries });
+    if (doneErr) return json({ ok: false, deleted, error: doneErr.message }, 500);
     deleted += rows.length;
     if (rows.length < BATCH) break;
   }

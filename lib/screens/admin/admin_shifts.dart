@@ -4,6 +4,7 @@ import '../../theme.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'coverage_page.dart';
 
 String shiftStatusLabel(AShift x) {
   switch (x.status) {
@@ -107,6 +108,11 @@ class _ShiftsViewState extends State<ShiftsView> {
               label: const Text('Historial'),
               selected: !_upcoming,
               onSelected: (_) => setState(() => _upcoming = false),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.people_alt_rounded, size: 18),
+              label: const Text('Relevos cubiertos'),
+              onPressed: () => openCoveragePage(context, d),
             ),
           ],
         ),
