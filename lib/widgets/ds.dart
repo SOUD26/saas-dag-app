@@ -116,8 +116,8 @@ class _StatusCardState extends State<StatusCard> with TickerProviderStateMixin {
               stops: const [0, 0.55, 1],
             ),
             boxShadow: [
-              BoxShadow(color: g.mid.withValues(alpha: 0.25 + 0.3 * t), blurRadius: 20 + 18 * t, offset: const Offset(0, 8)),
-              if (t > 0) BoxShadow(color: g.light.withValues(alpha: 0.12 + 0.33 * t), spreadRadius: 4 + 14 * t),
+              BoxShadow(color: g.mid.withValues(alpha: 0.25 + 0.2 * t), blurRadius: 20 + 8 * t, offset: const Offset(0, 8)),
+              if (t > 0) BoxShadow(color: g.light.withValues(alpha: 0.22 * t), spreadRadius: 9 * t),
             ],
           ),
           child: ClipRRect(
@@ -563,18 +563,40 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
       child: widget.child,
       builder: (context, child) {
         final t = Curves.easeInOut.transform(_c.value);
-        // Más notoria (Isaac, 2026-11-28): halo ancho y un leve crecimiento del botón.
-        return Transform.scale(
-          scale: 1 + 0.035 * t,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.radius),
-              boxShadow: [
-                BoxShadow(color: widget.color.withValues(alpha: 0.30 + 0.30 * t), blurRadius: 14 + 22 * t, offset: const Offset(0, 6)),
-                BoxShadow(color: widget.color.withValues(alpha: 0.10 + 0.35 * t), spreadRadius: 4 + 14 * t),
-              ],
-            ),
-            child: child,
+        // Igual que la alerta roja (Isaac, 2026-11-28), en el color del botón: halo que crece y orillas que se aclaran.
+        final r = BorderRadius.circular(widget.radius);
+        final light = Color.lerp(widget.color, Colors.white, 0.25)!;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: r,
+            boxShadow: [
+              BoxShadow(color: widget.color.withValues(alpha: 0.25 + 0.2 * t), blurRadius: 20 + 8 * t, offset: const Offset(0, 8)),
+              BoxShadow(color: light.withValues(alpha: 0.22 * t), spreadRadius: 9 * t),
+            ],
+          ),
+          child: Stack(
+            children: [
+              child!,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ClipRRect(
+                    borderRadius: r,
+                    child: Opacity(
+                      opacity: t,
+                      child: const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            radius: 0.85,
+                            colors: [Color(0x00FFFFFF), Color(0x26FFFFFF), Color(0x66FFFFFF)],
+                            stops: [0, 0.55, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
