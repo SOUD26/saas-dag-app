@@ -8,6 +8,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
+import 'monitor_settings_card.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
 import '../sites/photo_reports.dart' show PhotoOverviewCard;
 import '../sites/site_detail.dart';
@@ -389,6 +390,7 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
+        MonitorSettingsCard(key: ObjectKey(d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
           key: ObjectKey(d),
           companyId: d.companyId,
