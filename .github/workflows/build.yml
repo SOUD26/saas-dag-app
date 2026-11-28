@@ -59,9 +59,8 @@ jobs:
       - name: Compilar web
         run: flutter build web --release 2>&1 | tee ci-logs/03-build-web.txt
 
-      # Rama front = vista previa del diseño: solo web, nunca APK ni Releases.
+      # Rama front: el APK de prueba va a su propia etiqueta `apk-front`; la etiqueta `apk` (la de producción) no se toca.
       - name: Compilar APK
-        if: ${{ github.ref_name != 'front' }}
         run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
@@ -70,7 +69,8 @@ jobs:
         run: |
           mkdir -p site
           cp -r build/web/. site/
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/apk"
+          if [ "${GITHUB_REF_NAME}" = "front" ]; then TAG=apk-front; else TAG=apk; fi
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           {
             echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
             echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
@@ -78,20 +78,19 @@ jobs:
           ls -la build/app/outputs/flutter-apk/ || true
 
       - name: Publicar APK en GitHub Releases
-        if: ${{ github.ref_name != 'front' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /tmp/saas-dag.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk /tmp/saas-dag-32bits.apk
-          if ! gh release view apk >/dev/null 2>&1; then
-            gh release create apk --title "App Android (última versión)" \
+          if [ "${GITHUB_REF_NAME}" = "front" ]; then TAG=apk-front; EXTRA="--prerelease"; else TAG=apk; EXTRA=""; fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" $EXTRA --title "App Android (${TAG})" \
               --notes "Se actualiza sola con cada compilación. Teléfonos normales: saas-dag.apk. Teléfonos viejos o de 32 bits: saas-dag-32bits.apk."
           fi
-          gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
+          gh release upload "$TAG" /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
 
       - uses: actions/upload-artifact@v4
-        if: ${{ github.ref_name != 'front' }}
         with:
           name: saas-dag-apk
           path: build/app/outputs/flutter-apk/*.apk
