@@ -66,12 +66,19 @@ Deno.serve(async (req) => {
     const { data: who, error: authErr } = await admin.auth.getUser(token);
     if (authErr || !who?.user) throw new HttpError(401, "No autenticado");
 
-    const prof = await admin.from("profiles").select("role, company_id, active").eq("id", who.user.id).single();
-    if (prof.error || !prof.data) throw new HttpError(403, "Sin perfil");
-    const p = prof.data as { role: string; company_id: string | null; active: boolean };
-    if (!p.active || !ROLES.includes(p.role)) throw new HttpError(403, "Sin permiso para usar el lector");
-
-    const company = p.role === "super_admin" ? (p.company_id ?? DEMO_COMPANY) : p.company_id;
+    let company: string | null = null;
+    const prof = await admin.from("profiles").select("role, company_id, active").eq("id", who.user.id).maybeSingle();
+    if (prof.data) {
+      const p = prof.data as { role: string; company_id: string | null; active: boolean };
+      if (!p.active || !ROLES.includes(p.role)) throw new HttpError(403, "Sin permiso para usar el lector");
+      company = p.role === "super_admin" ? (p.company_id ?? DEMO_COMPANY) : p.company_id;
+    } else {
+      // Garita vinculada con QR (usuario sin perfil)
+      const dev = await admin.from("devices").select("company_id").eq("auth_user_id", who.user.id)
+        .eq("kind", "gate").eq("active", true).maybeSingle();
+      if (!dev.data) throw new HttpError(403, "Sin perfil");
+      company = (dev.data as { company_id: string }).company_id;
+    }
     if (!company) throw new HttpError(403, "Sin empresa");
 
     const co = await admin.from("companies").select("active").eq("id", company).single();
