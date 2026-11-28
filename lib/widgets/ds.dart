@@ -566,6 +566,7 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
         // Igual que la alerta roja (Isaac, 2026-11-28), en el color del botón: halo que crece y orillas que se aclaran.
         final r = BorderRadius.circular(widget.radius);
         final light = Color.lerp(widget.color, Colors.white, 0.25)!;
+        final vivid = HSLColor.fromColor(widget.color).withLightness((HSLColor.fromColor(widget.color).lightness + 0.12).clamp(0, 1)).toColor();
         return DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: r,
@@ -584,14 +585,15 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
                 child: IgnorePointer(
                   child: ClipRRect(
                     borderRadius: r,
+                    // Las orillas se aclaran en un verde más vivo, no en blanco, para no perder el color.
                     child: Opacity(
                       opacity: t,
-                      child: const DecoratedBox(
+                      child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: RadialGradient(
                             radius: 0.85,
-                            colors: [Color(0x00FFFFFF), Color(0x26FFFFFF), Color(0x66FFFFFF)],
-                            stops: [0, 0.55, 1],
+                            colors: [vivid.withValues(alpha: 0), vivid.withValues(alpha: 0.35), vivid.withValues(alpha: 0.7)],
+                            stops: const [0, 0.55, 1],
                           ),
                         ),
                       ),
