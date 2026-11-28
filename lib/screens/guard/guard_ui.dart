@@ -11,12 +11,12 @@ import '../../panic/panic.dart';
 const gNavy = Color(0xFF0B2545);
 const gGreen = Color(0xFF1B7F3B);
 const gRed = Color(0xFFB3261E);
-const gOrange = Color(0xFFC25100);
-const gBlue = Color(0xFF1555A8);
+const gOrange = Color(0xFFB54A00);
+const gBlue = Color(0xFF1E4FD8);
 const gAmber = Color(0xFF8A5A00);
-const gInk = Color(0xFF1A1A1A);
+const gInk = Color(0xFF111827);
 const gSoft = Color(0xFF444444); // gris oscuro: nunca gris claro para el texto
-const gBg = Color(0xFFF3F5F8);
+const gBg = Color(0xFFF0EEE6); // mismo gris de toda la app
 
 /// Envuelve cada pantalla del guarda: letra al menos 20 % más grande y tema de alto contraste.
 Widget guardFrame(BuildContext context, Widget child) {
