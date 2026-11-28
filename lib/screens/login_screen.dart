@@ -120,8 +120,9 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await supabase.auth.signInWithOAuth(
         OAuthProvider.google,
-        // En la web vuelve a la misma dirección (producción o vista previa).
-        redirectTo: kIsWeb ? Uri.base.origin : AppConfig.mobileRedirect,
+        // En la web vuelve a la misma dirección (saas-dag o front.saas-dag); debe estar en
+        // Supabase → Authentication → URL Configuration → Redirect URLs.
+        redirectTo: kIsWeb ? '${Uri.base.origin}/' : AppConfig.mobileRedirect,
       );
     } catch (_) {
       if (mounted) setState(() => _error = 'No se pudo abrir el acceso con Google.');
