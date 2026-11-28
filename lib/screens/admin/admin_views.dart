@@ -48,7 +48,7 @@ class SitesView extends StatelessWidget {
                   Text(s.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                   Text(
                     s.approved
-                        ? '${d.clientName(s.clientId)} · ${d.guardsAt(s.id).length} guardas · ${s.radius} m'
+                        ? '${d.clientName(s.clientId)} · ${d.guardsAt(s.id).isEmpty ? 'SIN GUARDAS' : '${d.guardsAt(s.id).length} guardas'} · ${s.radius} m'
                         : (s.status == 'returned' && (s.reviewNote ?? '').isNotEmpty
                             ? 'Devuelto: ${s.reviewNote}'
                             : 'Propuesta del supervisor'),
