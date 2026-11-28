@@ -668,7 +668,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           // Orden en pantalla (Isaac): SOS · Dentro · Inicio (al centro) · Bitácora · Supervisor.
           // `_tab` conserva su numeración (0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor); aquí solo se traduce.
           items: [
-            DsNavItem(Icons.groups_rounded, 'Dentro', badge: inside, badgeColor: AppColors.blue),
+            DsNavItem(Icons.groups_rounded, 'Dentro', badge: inside, badgeColor: gBlue),
             const DsNavItem(Icons.home_rounded, 'Inicio'),
             const DsNavItem(Icons.menu_book_rounded, 'Bitácora'),
             DsNavItem(Icons.support_agent_rounded, 'Supervisor', badge: s.docs.length),
