@@ -569,9 +569,12 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
         return DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: r,
+            // Tres halos (Isaac): anillos que se abren juntos, cada uno más ancho y más tenue.
             boxShadow: [
-              BoxShadow(color: widget.color.withValues(alpha: 0.25 + 0.2 * t), blurRadius: 20 + 8 * t, offset: const Offset(0, 8)),
-              BoxShadow(color: light.withValues(alpha: 0.22 * t), spreadRadius: 9 * t),
+              BoxShadow(color: light.withValues(alpha: 0.10 * t), blurRadius: 3, spreadRadius: 18 * t),
+              BoxShadow(color: light.withValues(alpha: 0.16 * t), blurRadius: 3, spreadRadius: 12 * t),
+              BoxShadow(color: light.withValues(alpha: 0.26 * t), blurRadius: 3, spreadRadius: 6 * t),
+              BoxShadow(color: widget.color.withValues(alpha: 0.25 + 0.15 * t), blurRadius: 18, offset: const Offset(0, 8)),
             ],
           ),
           child: Stack(
