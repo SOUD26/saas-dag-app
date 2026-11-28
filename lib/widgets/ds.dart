@@ -293,14 +293,15 @@ class AlertSoftTile extends StatelessWidget {
 
 /// Una opción de la barra flotante.
 class DsNavItem {
-  const DsNavItem(this.icon, this.label, {this.badge = 0});
+  const DsNavItem(this.icon, this.label, {this.badge = 0, this.badgeColor});
   final IconData icon;
   final String label;
-  final int badge; // número rojo sobre el ícono (0 = sin número)
+  final int badge; // número sobre el ícono (0 = sin número)
+  final Color? badgeColor; // por defecto rojo (avisos); azul para conteos que no son alerta
 }
 
 /// Número rojo sobre un ícono.
-Widget _withBadge(Widget icon, int n) {
+Widget _withBadge(Widget icon, int n, [Color? color]) {
   if (n <= 0) return icon;
   return Stack(
     clipBehavior: Clip.none,
@@ -314,12 +315,12 @@ Widget _withBadge(Widget icon, int n) {
           height: 20,
           padding: const EdgeInsets.symmetric(horizontal: 5),
           decoration: BoxDecoration(
-            color: AppColors.red,
+            color: color ?? AppColors.red,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: Colors.white, width: 1.5),
           ),
           alignment: Alignment.center,
-          child: Text(n > 9 ? '9+' : '$n', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+          child: Text(n > 99 ? '99+' : '$n', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
         ),
       ),
     ],
@@ -392,7 +393,7 @@ class DsNavBar extends StatelessWidget {
                                   AnimatedOpacity(
                                     opacity: on ? 0 : 1,
                                     duration: const Duration(milliseconds: 200),
-                                    child: _withBadge(Icon(it.icon, size: 25, color: AppColors.muted), it.badge),
+                                    child: _withBadge(Icon(it.icon, size: 25, color: AppColors.muted), it.badge, it.badgeColor),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
@@ -443,6 +444,7 @@ class DsNavBar extends StatelessWidget {
                                 child: _withBadge(
                                   Icon(items[index.clamp(0, items.length - 1)].icon, size: 30, color: const Color(0xFF0B1222)),
                                   items[index.clamp(0, items.length - 1)].badge,
+                                  items[index.clamp(0, items.length - 1)].badgeColor,
                                 ),
                               ),
                             ),
