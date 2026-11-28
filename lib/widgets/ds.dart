@@ -340,7 +340,6 @@ class DsNavBar extends StatelessWidget {
   static const double height = 124;
   static const double _barTop = 46;
   static const double _pad = 12;
-  static const double _selR = 36; // semicírculo de la opción elegida
   static const double _dot = 56; // círculo blanco con el ícono
   static const double _centerR = 50; // semicírculo del centro
   static const double centerSize = 88;
