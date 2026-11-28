@@ -493,34 +493,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         for (final r in s.responses.take(2))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: StatusCard(
-              kind: StatusKind.green,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
-                    '${r['name'] != null ? ' (${r['name']})' : ''}',
-                    style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-                  ),
-                  if (r['note'] != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text('«${r['note']}»', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      '${r['title'] ?? ''}'
-                      '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
-                      style: const TextStyle(fontSize: 16, color: Color(0xE6FFFFFF)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _ResponseTile(
+            title: '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}',
+            who: r['name'] as String?,
+            note: r['note'] as String?,
+            detail: '${r['title'] ?? ''}'
+                '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
           ),
         // (Isaac) Sin tarjeta de "En turno desde…": la hora grande de arriba y el botón bastan.
         if (!s.online)
@@ -774,6 +752,63 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             const Text('Su supervisor no tiene teléfono registrado. Pídale a su administrador que lo agregue.',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
         ],
+      ),
+    );
+  }
+}
+
+/// Respuesta del supervisor: tarjeta verde compacta; la flecha de la derecha abre los detalles.
+class _ResponseTile extends StatefulWidget {
+  const _ResponseTile({required this.title, this.who, this.note, required this.detail});
+  final String title;
+  final String? who;
+  final String? note;
+  final String detail;
+
+  @override
+  State<_ResponseTile> createState() => _ResponseTileState();
+}
+
+class _ResponseTileState extends State<_ResponseTile> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasMore = widget.who != null || widget.note != null || widget.detail.trim().isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: StatusCard(
+        kind: StatusKind.green,
+        padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+        onTap: hasMore ? () => setState(() => _open = !_open) : null,
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(widget.title, maxLines: _open ? 3 : 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                    ),
+                    if (hasMore)
+                      Icon(_open ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded, size: 30, color: Colors.white),
+                  ],
+                ),
+              ),
+              if (_open) ...[
+                if (widget.who != null) Text(widget.who!, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                if (widget.note != null)
+                  Padding(padding: const EdgeInsets.only(top: 2), child: Text('«${widget.note}»', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                if (widget.detail.trim().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: 2, bottom: 8), child: Text(widget.detail, style: const TextStyle(fontSize: 15, color: Color(0xE6FFFFFF)))),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
