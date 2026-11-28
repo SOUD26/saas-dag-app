@@ -11,6 +11,7 @@ import '../screens/gate/gate_home.dart';
 import '../screens/gate/gate_link_page.dart';
 import '../screens/guard/guard_home.dart';
 import '../screens/login_screen.dart';
+import '../screens/monitor/monitor_home.dart';
 import '../screens/no_access_screen.dart';
 import '../screens/role_screen.dart';
 import '../screens/super/super_home.dart';
@@ -113,6 +114,9 @@ class _AuthGateState extends State<AuthGate> {
         if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
         if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
         if (profile.role == AppRole.supervisor) return PushGate(child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
+        if (profile.role == AppRole.monitoreo) {
+          return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
+        }
         if (profile.role == AppRole.guard) return PushGate(child: GuardHome(profile: profile));
         return RoleScreen(profile: profile);
       },

@@ -10,6 +10,7 @@ import 'emergency_calls.dart';
 
 import '../models/profile.dart';
 import '../push/native_alarm.dart';
+import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
 
@@ -302,9 +303,10 @@ class _CountdownDialogState extends State<_CountdownDialog> {
 /// Envuelve la pantalla del supervisor y del administrador: escucha los pánicos de su sitio/empresa,
 /// muestra la alerta a pantalla completa con sonido y vibración, y ofrece el botón SOS.
 class PanicHost extends StatefulWidget {
-  const PanicHost({super.key, required this.profile, required this.child});
+  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true});
   final Profile profile;
   final Widget child;
+  final bool showButton;
 
   @override
   State<PanicHost> createState() => _PanicHostState();
@@ -342,6 +344,7 @@ class _PanicHostState extends State<PanicHost> {
   void dispose() {
     _poll?.cancel();
     _alarm?.cancel();
+    sirenStop();
     try {
       final c = _channel;
       if (c != null) supabase.removeChannel(c);
@@ -377,9 +380,11 @@ class _PanicHostState extends State<PanicHost> {
       _alarm?.cancel();
       _alarm = null;
       _firstSeen = null;
+      sirenStop();
       return;
     }
     _firstSeen ??= DateTime.now();
+    sirenStart();
     if (_alarm != null) return;
     void beep() {
       SystemSound.play(SystemSoundType.alert);
@@ -421,6 +426,7 @@ class _PanicHostState extends State<PanicHost> {
 
   Future<void> _attend(Map<String, dynamic> e) async {
     unawaited(NativeAlarm.stopAll());
+    sirenStop();
     try {
       final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}) as bool;
       if (first) {
@@ -445,7 +451,7 @@ class _PanicHostState extends State<PanicHost> {
     return Stack(
       children: [
         widget.child,
-        Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
+        if (widget.showButton) Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
         if (current != null)
           Positioned.fill(
             child: Material(

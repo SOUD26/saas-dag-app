@@ -5,7 +5,8 @@ import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
-import '../admin/admin_ui.dart' show EmptyState, Panel, Pill;
+import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
+import '../monitor/monitor_home.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
@@ -69,6 +70,43 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     }
   }
 
+  /// Cubrir monitoreo con el código que genera el administrador o el operador de turno.
+  Future<void> _cover() async {
+    final c = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cubrir monitoreo'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLength: 8,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Código de 8 caracteres'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Entrar')),
+        ],
+      ),
+    );
+    if (code == null || code.isEmpty || !mounted) return;
+    try {
+      final r = await supabase.rpc('monitor_code_redeem', params: {'p_code': code});
+      if (!mounted) return;
+      if (r is Map && r['ok'] == true) {
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => MonitorHome(profile: widget.profile, covering: true),
+        ));
+      } else {
+        final blocked = r is Map && r['reason'] == 'bloqueado';
+        toast(context, blocked ? 'Demasiados intentos. Espera 15 minutos.' : 'Código inválido o vencido.');
+      }
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo usar el código. Revisa tu conexión.');
+    }
+  }
+
   Future<void> _propose() async {
     final saved = await openSiteForm(context, asAdmin: false);
     if (saved == true) await _load();
@@ -127,7 +165,12 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         foregroundColor: Colors.white,
         title: const Text('Supervisión y monitoreo'),
         actions: [
-              const TestAlarmButton(),
+          IconButton(
+            tooltip: 'Cubrir monitoreo',
+            icon: const Icon(Icons.support_agent_rounded),
+            onPressed: _cover,
+          ),
+          const TestAlarmButton(),
           IconButton(
             tooltip: 'Cerrar sesión',
             icon: const Icon(Icons.logout_rounded),

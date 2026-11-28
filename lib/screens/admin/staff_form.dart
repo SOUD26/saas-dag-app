@@ -15,6 +15,7 @@ const _newRoles = <(String, String)>[
   ('guard', 'Guarda'),
   ('supervisor', 'Supervisor'),
   ('company_admin', 'Administrador'),
+  ('monitoreo', 'Monitoreo (central 24/7)'),
   ('client', 'Cliente (condominio u oficina)'),
   ('resident', 'Usuario (condómino o residente)'),
 ];
@@ -281,8 +282,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
         if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(_email.text.trim())) {
           _errs['email'] = 'Correo inválido.';
         }
-        if (_role == 'supervisor' && _pass.text.length < 8) {
-          _errs['pass'] = 'El supervisor entra con contraseña: mínimo 8 caracteres.';
+        if ((_role == 'supervisor' || _role == 'monitoreo') && _pass.text.length < 8) {
+          _errs['pass'] = 'Esta persona entra con contraseña: mínimo 8 caracteres.';
         } else if (_pass.text.isNotEmpty && _pass.text.length < 8) {
           _errs['pass'] = 'Mínimo 8 caracteres (o déjala vacía para entrar con Google).';
         }
@@ -648,9 +649,9 @@ class _StaffFormPageState extends State<StaffFormPage> {
           _text(_email, 'Correo *', 'email', keyboard: TextInputType.emailAddress),
         _text(
           _pass,
-          _role == 'guard' || _role == 'supervisor' ? 'Contraseña *' : 'Contraseña (opcional)',
+          _role == 'guard' || _role == 'supervisor' || _role == 'monitoreo' ? 'Contraseña *' : 'Contraseña (opcional)',
           'pass',
-          help: _role == 'guard' || _role == 'supervisor'
+          help: _role == 'guard' || _role == 'supervisor' || _role == 'monitoreo'
               ? 'Mínimo 8 caracteres. Entrégasela a la persona.'
               : 'Mínimo 8. Si la dejas vacía, entra con Google.',
         ),
