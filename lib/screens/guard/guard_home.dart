@@ -557,7 +557,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           // Respira solo si no hay algo más urgente (p. ej. el parte del incidente): nunca dos a la vez.
           // Más angosto que la pantalla: los halos tienen espacio y no tocan los bordes.
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 14, 28, 6),
+            padding: const EdgeInsets.fromLTRB(40, 20, 40, 14),
             child: Breathe(
               color: gGreen,
               enabled: s.pendingReport == null,

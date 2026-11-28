@@ -87,7 +87,7 @@ class _StatusCardState extends State<StatusCard> with TickerProviderStateMixin {
 
   void _sync() {
     if (widget.kind == StatusKind.red) {
-      _breath ??= AnimationController(vsync: this, duration: const Duration(milliseconds: 1750))..repeat(reverse: true);
+      _breath ??= AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..repeat(reverse: true);
     } else {
       _breath?.dispose();
       _breath = null;
@@ -498,7 +498,7 @@ class Breathe extends StatefulWidget {
 }
 
 class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1750));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
 
   @override
   void initState() {
@@ -533,14 +533,17 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
         final r = BorderRadius.circular(widget.radius);
         final light = Color.lerp(widget.color, Colors.white, 0.25)!;
         final vivid = HSLColor.fromColor(widget.color).withLightness((HSLColor.fromColor(widget.color).lightness + 0.12).clamp(0, 1)).toColor();
-        return DecoratedBox(
+        // Además de los halos, el botón crece un poco al respirar: así se nota aunque la persona no mire fijo.
+        return Transform.scale(
+          scale: 1 + 0.035 * t,
+          child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: r,
             // Tres halos (Isaac): anillos que se abren juntos, cada uno más ancho y más tenue.
             boxShadow: [
-              BoxShadow(color: light.withValues(alpha: 0.10 * t), blurRadius: 3, spreadRadius: 18 * t),
-              BoxShadow(color: light.withValues(alpha: 0.16 * t), blurRadius: 3, spreadRadius: 12 * t),
-              BoxShadow(color: light.withValues(alpha: 0.26 * t), blurRadius: 3, spreadRadius: 6 * t),
+              BoxShadow(color: light.withValues(alpha: 0.20 * t), blurRadius: 4, spreadRadius: 24 * t),
+              BoxShadow(color: light.withValues(alpha: 0.32 * t), blurRadius: 4, spreadRadius: 16 * t),
+              BoxShadow(color: light.withValues(alpha: 0.5 * t), blurRadius: 4, spreadRadius: 8 * t),
               BoxShadow(color: widget.color.withValues(alpha: 0.25 + 0.15 * t), blurRadius: 18, offset: const Offset(0, 8)),
             ],
           ),
@@ -569,6 +572,7 @@ class _BreatheState extends State<Breathe> with SingleTickerProviderStateMixin {
               ),
               if (widget.front != null) Positioned.fill(child: IgnorePointer(child: Center(child: widget.front))),
             ],
+          ),
           ),
         );
       },
