@@ -1,4 +1,4 @@
-enum AppRole { superAdmin, companyAdmin, supervisor, guard, client, resident }
+enum AppRole { superAdmin, companyAdmin, supervisor, guard, client, resident, monitoreo }
 
 AppRole? parseRole(String? value) {
   switch (value) {
@@ -14,6 +14,8 @@ AppRole? parseRole(String? value) {
       return AppRole.client;
     case 'resident':
       return AppRole.resident;
+    case 'monitoreo':
+      return AppRole.monitoreo;
     default:
       return null;
   }
@@ -34,6 +36,8 @@ extension AppRoleLabel on AppRole {
         return 'Cliente';
       case AppRole.resident:
         return 'Usuario';
+      case AppRole.monitoreo:
+        return 'Monitoreo';
     }
   }
 }

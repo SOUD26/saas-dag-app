@@ -1,5 +1,6 @@
 // Envía la notificación de pánico (FCM) en dos olas (Isaac, 2026-11-27):
-//   kind "panic"    → supervisores del sitio (y monitoreo, cuando exista). Sin supervisor con teléfono → también admins.
+//   kind "panic"    → supervisores del sitio y monitoreo (los de turno; si nadie, todos los operadores). Sin supervisor con teléfono ni monitoreo de turno → también admins.
+//                     Si la empresa exige monitoreo y nadie está de turno → también admins desde el primer segundo.
 //   kind "escalate" → administradores, si nadie lo atendió en 2 min (lo llama pg_cron: private.panic_admin_tick).
 //   kind "attended" → todos los que pudieron recibirlo, para callar la alarma. verify_jwt activo: se llama con la llave pública.
 // Envía solo lo necesario para la alarma: nombre de quien lo disparó, sitio y su teléfono (para LLAMAR). Las reglas de quién lo recibe viven aquí
@@ -101,23 +102,34 @@ Deno.serve(async (req: Request) => {
     .from("profiles").select("id").eq("role", "company_admin").eq("company_id", ev.company_id).eq("active", true);
   const supIds = (sups ?? []).map((r: { supervisor_id: string }) => r.supervisor_id);
   const adminIds = (admins ?? []).map((r: { id: string }) => r.id);
+  // Monitoreo: los de turno; si nadie lo está, todos los operadores activos (nunca silencio).
+  const { data: mons } = await db.rpc("panic_monitor_ids", { p_company: ev.company_id });
+  const monRows = (mons ?? []) as { user_id: string; on_duty: boolean }[];
+  const monAll = monRows.map((m) => m.user_id);
+  const monOnDuty = monRows.filter((m) => m.on_duty).length;
+  const { data: co } = await db.from("companies").select("monitoring_required").eq("id", ev.company_id).maybeSingle();
   const ids = new Set<string>();
   if (kind === "panic") {
-    // Primera ola: supervisores del sitio que tengan teléfono registrado. Si no hay, la administración ya.
+    // Primera ola: supervisores del sitio con teléfono registrado + monitoreo. Sin ninguno alcanzable, o si la
+    // empresa exige monitoreo y nadie está de turno, la administración también desde el primer segundo.
     const { data: supTok } = supIds.length === 0 ? { data: [] } :
       await db.from("device_tokens").select("user_id").in("user_id", supIds);
     const reachable = new Set((supTok ?? []).map((r: { user_id: string }) => r.user_id));
     reachable.delete(ev.sender_id);
-    if (reachable.size > 0) {
+    const noMonitor = co?.monitoring_required === true && monOnDuty === 0;
+    if ((reachable.size > 0 || monOnDuty > 0) && !noMonitor) {
       for (const u of reachable) ids.add(u);
+      for (const u of monAll) ids.add(u);
     } else {
-      for (const u of [...supIds, ...adminIds]) ids.add(u);
+      for (const u of [...supIds, ...adminIds, ...monAll]) ids.add(u);
       await db.from("panic_events").update({ escalated_at: new Date().toISOString() }).eq("id", ev.id).is("escalated_at", null);
     }
   } else if (kind === "escalate") {
     for (const u of adminIds) ids.add(u);
   } else {
-    for (const u of [...supIds, ...(ev.escalated_at ? adminIds : [])]) ids.add(u);
+    const { data: allMon } = await db.from("profiles").select("id")
+      .eq("role", "monitoreo").eq("company_id", ev.company_id).eq("active", true);
+    for (const u of [...supIds, ...(allMon ?? []).map((r: { id: string }) => r.id), ...(ev.escalated_at ? adminIds : [])]) ids.add(u);
   }
   ids.delete(ev.sender_id);
   if (kind === "attended" && ev.attended_by) ids.delete(ev.attended_by);

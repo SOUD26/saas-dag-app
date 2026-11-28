@@ -24,7 +24,7 @@ begin
   execute 'reset role';
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  begin perform public.monitor_start(); r := r || 'M1b FALLA admin inició; '; exception when others then r := r || 'M1b ok admin no; '; end;
+  begin perform public.monitor_start(); r := r || 'M1b ok admin puede cubrir (migración monitoreo_3); '; exception when others then r := r || 'M1b FALLA admin no pudo; '; end;
   execute 'reset role';
   perform set_config('request.jwt.claims', json_build_object('sub', u_mon, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';

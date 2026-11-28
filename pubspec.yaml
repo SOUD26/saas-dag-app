@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   supabase_flutter: ^2.8.0
   shared_preferences: ^2.3.0
   flutter_map: ^7.0.2

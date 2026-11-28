@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../supabase.dart';
 
 import '../../theme.dart';
 import 'admin_data.dart';
@@ -119,7 +122,9 @@ class _PersonnelViewState extends State<PersonnelView> {
                           Text(
                             x.role == 'guard'
                                 ? '${(d.assign[x.id] ?? const <String>{}).length} sitios · ${d.flagCount(x.id)} alertas en 7 días'
-                                : (x.login ?? roleLabels[x.role] ?? x.role),
+                                : x.role == 'supervisor'
+                                    ? '${(d.supAssign[x.id] ?? const <String>{}).isEmpty ? 'Sin sitios asignados' : '${d.supAssign[x.id]!.length} sitios'} · ${x.login ?? ''}'
+                                    : (x.login ?? roleLabels[x.role] ?? x.role),
                             style: const TextStyle(color: AppColors.muted, fontSize: 13),
                           ),
                         ],
@@ -185,6 +190,77 @@ class _AccessBodyState extends State<_AccessBody> {
   late bool _active = widget.s.active;
   late final Set<String> _perms = {...(widget.d.userPerms[widget.s.id] ?? const <String>{})};
   bool _busy = false;
+  late Set<String> _supSites = {...(widget.d.supAssign[widget.s.id] ?? const <String>{})};
+
+  /// El admin elige los sitios que ve este supervisor (alertas, pánico, relevos, bitácora).
+  Future<void> _pickSites() async {
+    final d = widget.d;
+    final options = d.sites
+        .where((x) => (x.active && x.status == 'approved') || _supSites.contains(x.id))
+        .toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    if (options.isEmpty) {
+      toast(context, 'La empresa aún no tiene sitios aprobados.');
+      return;
+    }
+    final sel = {..._supSites};
+    final res = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          title: const Text('Sitios que supervisa'),
+          content: SizedBox(
+            width: 480,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Le llegan las alertas, el pánico y los relevos de estos sitios, y puede ver su bitácora, '
+                    'consignas y números de emergencia.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 13),
+                  ),
+                ),
+                for (final x in options)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: sel.contains(x.id),
+                    title: Text(x.name),
+                    subtitle: Text([
+                      if (!x.active || x.status != 'approved') 'Inactivo o sin aprobar',
+                      '${d.guardsAt(x.id).length} guardas',
+                      '${d.supAssign.entries.where((e) => e.key != widget.s.id && e.value.contains(x.id)).length} otros supervisores',
+                    ].join(' · ')),
+                    onChanged: (v) => set(() => v == true ? sel.add(x.id) : sel.remove(x.id)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, sel), child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+    if (res == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('set_supervisor_sites', params: {'p_supervisor': widget.s.id, 'p_site_ids': res.toList()});
+      if (!mounted) return;
+      setState(() => _supSites = res);
+      toast(context, res.isEmpty ? 'Ya no supervisa ningún sitio.' : 'Supervisa ${res.length} sitio${res.length == 1 ? '' : 's'}.');
+      await widget.reload();
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   bool get _isSelf => widget.s.id == widget.d.myId;
 
@@ -278,6 +354,36 @@ class _AccessBodyState extends State<_AccessBody> {
                     if (mounted) setState(() => _active = v);
                   }),
         ),
+        if (s.role == 'supervisor') ...[
+          const Divider(),
+          Row(
+            children: [
+              const Expanded(child: Text('Sitios que supervisa', style: TextStyle(fontWeight: FontWeight.w700))),
+              TextButton.icon(
+                onPressed: (_busy || !_canManage || cid == null) ? null : _pickSites,
+                icon: const Icon(Icons.edit_location_alt_rounded),
+                label: const Text('Asignar'),
+              ),
+            ],
+          ),
+          if (_supSites.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Ninguno. Sin sitios no le llegan alertas ni pánicos, y su pantalla sale vacía.',
+                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [for (final id in _supSites) Chip(label: Text(d.siteName(id)))],
+              ),
+            ),
+        ],
         const Divider(),
         const Text('Funciones extra', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),

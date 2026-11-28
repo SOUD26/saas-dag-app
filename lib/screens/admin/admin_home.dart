@@ -15,6 +15,8 @@ import 'admin_access.dart';
 import 'alert_views.dart';
 import 'admin_sheets.dart';
 import 'admin_shifts.dart';
+import '../../panic/panic.dart' show PanicHost;
+import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
 import 'admin_views.dart';
 import 'staff_form.dart';
@@ -135,6 +137,18 @@ class _AdminHomeState extends State<AdminHome> {
                   )
                 : Text(widget.profile.companyName ?? 'Administración'),
             actions: [
+              if (!widget.preview)
+                IconButton(
+                  tooltip: 'Cubrir monitoreo',
+                  icon: const Icon(Icons.support_agent_rounded),
+                  onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => PanicHost(
+                      profile: widget.profile,
+                      showButton: false,
+                      child: MonitorHome(profile: widget.profile, asAdmin: true),
+                    ),
+                  )),
+                ),
               const TestAlarmButton(),
               IconButton(
                 tooltip: 'Actualizar',

@@ -255,7 +255,11 @@ class AdminData {
     this.avatarUrls = const {},
     this.docAlerts = const [],
     this.alerts = const [],
+    this.supAssign = const {},
   });
+
+  /// Sitios que ve cada supervisor (tabla `supervisor_sites`): supervisorId -> siteIds.
+  final Map<String, Set<String>> supAssign;
 
   /// Bandeja de alertas de los últimos 7 días (más recientes primero).
   final List<AAlert> alerts;
@@ -482,6 +486,16 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
   }
 
+  // Sitios de cada supervisor. Si falla, el panel sigue (se ve "sin sitios").
+  final supAssign = <String, Set<String>>{};
+  try {
+    final supRows = await supabase.from('supervisor_sites').select('supervisor_id, site_id');
+    for (final r in supRows) {
+      if (!siteIds.contains(r['site_id'])) continue;
+      (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
+    }
+  } catch (_) {}
+
   final staffRows = staffRowsAll.where(mine).toList();
   final avatarPaths = <String, String>{
     for (final r in staffRows)
@@ -498,6 +512,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   }
 
   return AdminData(
+    supAssign: supAssign,
     companyId: cid,
     myId: uid,
     avatarUrls: {

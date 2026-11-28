@@ -81,5 +81,13 @@ RoleInfo infoFor(AppRole role) {
         color: Color(0xFFAD3F5C),
         modules: ['Mis visitas', 'Autorizar un ingreso', 'Avisos'],
       );
+    case AppRole.monitoreo:
+      return const RoleInfo(
+        title: 'Monitoreo',
+        subtitle: 'Central 24/7',
+        icon: Icons.support_agent_rounded,
+        color: Color(0xFF8A2D2D),
+        modules: ['Turno de monitoreo', 'Alertas de todos los sitios', 'Pánico'],
+      );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../panic/emergency_calls.dart';
@@ -25,7 +26,16 @@ class _Row {
   String kind;
   final TextEditingController label;
   final TextEditingController phone;
+  String? error;
+
+  String get digits {
+    final raw = phone.text.replaceAll(RegExp(r'[^0-9+]'), '');
+    return raw.isEmpty ? '' : raw[0] + raw.substring(1).replaceAll('+', '');
+  }
 }
+
+/// Teléfono: solo dígitos, espacios, guiones y un "+" al inicio.
+final _phoneChars = FilteringTextInputFormatter.allow(RegExp(r'[0-9+\- ]'));
 
 class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
   List<EmergencyNumber> _nums = [];
@@ -55,59 +65,109 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
     }
   }
 
+  List<String> get _missing => [
+        if (!_nums.any((n) => n.kind == 'police')) 'Policía',
+        if (!_nums.any((n) => n.kind == 'fire')) 'Bomberos',
+      ];
+
   Future<void> _edit() async {
     final rows = [for (final n in _nums) _Row(n.kind, n.label, n.phone)];
-    if (rows.isEmpty) {
+    for (final k in const ['police', 'fire']) {
+      if (!rows.any((r) => r.kind == k)) {
+        rows.add(_Row(k, k == 'police' ? 'PNC subestación más cercana' : 'Bomberos del municipio', ''));
+      }
+    }
+    if (_nums.isEmpty) {
       rows.addAll([
-        _Row('police', 'PNC subestación más cercana', ''),
-        _Row('fire', 'Bomberos del municipio', ''),
         _Row('medical', 'Hospital más cercano', ''),
         _Row('client', 'Encargado del cliente', ''),
       ]);
     }
+    rows.sort((a, b) => _order(a.kind).compareTo(_order(b.kind)));
+
+    // Revisa en el teléfono antes de enviar: el error queda en la fila, no en un aviso suelto.
+    bool valid() {
+      var ok = true;
+      for (final r in rows) {
+        final d = r.digits;
+        r.error = null;
+        if (d.isEmpty) {
+          if (r.kind == 'police' || r.kind == 'fire') {
+            r.error = 'Obligatorio';
+            ok = false;
+          }
+        } else if (d.replaceAll('+', '').length < 3) {
+          r.error = 'Muy corto';
+          ok = false;
+        } else if (d.replaceAll('+', '').length > 15) {
+          r.error = 'Un solo número (para otro, "Agregar otro")';
+          ok = false;
+        }
+      }
+      return ok;
+    }
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
           title: const Text('Números de emergencia del sitio'),
           content: SizedBox(
             width: 520,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Los del lugar (no los nacionales: 110, 122, 123 y 125 ya salen siempre). '
-                      'Deje vacío el número para quitarlo.', style: TextStyle(color: AppColors.muted)),
-                  const SizedBox(height: 10),
+                  const Text(
+                      'Los del lugar. Policía y Bomberos son obligatorios. Un número por fila; '
+                      'los nacionales (110, 122, 123 y 125) ya salen siempre. Deje vacío un número para quitarlo.',
+                      style: TextStyle(color: AppColors.muted)),
+                  const SizedBox(height: 12),
                   for (final r in rows)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(children: [
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: r.error == null ? AppColors.muted.withValues(alpha: 0.3) : AppColors.danger),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         DropdownButton<String>(
                           value: r.kind,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
                           items: [
                             for (final k in const ['police', 'fire', 'medical', 'client', 'other'])
-                              DropdownMenuItem(value: k, child: Text(emergencyKindLabel(k))),
+                              DropdownMenuItem(
+                                value: k,
+                                child: Text(k == 'police' || k == 'fire' ? '${emergencyKindLabel(k)} (obligatorio)' : emergencyKindLabel(k)),
+                              ),
                           ],
                           onChanged: (v) => set(() => r.kind = v ?? 'other'),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(flex: 3, child: TextField(controller: r.label, decoration: const InputDecoration(labelText: 'Nombre'))),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: r.phone,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(labelText: 'Teléfono'),
-                          ),
+                        TextField(
+                          controller: r.label,
+                          maxLength: 80,
+                          decoration: const InputDecoration(labelText: 'Nombre (ej. PNC Zona 3)', counterText: ''),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: r.phone,
+                          keyboardType: TextInputType.phone,
+                          inputFormatters: [_phoneChars, LengthLimitingTextInputFormatter(20)],
+                          onChanged: (_) {
+                            if (r.error != null) set(() => r.error = null);
+                          },
+                          decoration: InputDecoration(labelText: 'Teléfono', hintText: '7761 1234', errorText: r.error),
                         ),
                       ]),
                     ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => set(() => rows.add(_Row('other', '', ''))),
+                      onPressed: rows.length >= 20 ? null : () => set(() => rows.add(_Row('other', '', ''))),
                       icon: const Icon(Icons.add_rounded),
                       label: const Text('Agregar otro'),
                     ),
@@ -118,7 +178,16 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar')),
+            FilledButton(
+              onPressed: () {
+                if (valid()) {
+                  Navigator.pop(ctx, true);
+                } else {
+                  set(() {});
+                }
+              },
+              child: const Text('Guardar'),
+            ),
           ],
         ),
       ),
@@ -126,17 +195,25 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
     if (ok != true || !mounted) return;
     final items = [
       for (final r in rows)
-        if (r.phone.text.replaceAll(RegExp(r'[^0-9+]'), '').length >= 3)
-          {'kind': r.kind, 'label': r.label.text.trim().isEmpty ? emergencyKindLabel(r.kind) : r.label.text.trim(), 'phone': r.phone.text},
+        if (r.digits.isNotEmpty)
+          {
+            'kind': r.kind,
+            'label': r.label.text.trim().length < 2 ? emergencyKindLabel(r.kind) : r.label.text.trim(),
+            'phone': r.digits,
+          },
     ];
     try {
       await supabase.rpc('save_site_emergency', params: {'p_site_id': widget.siteId, 'p_items': items});
       if (mounted) toast(context, 'Números guardados');
       await _load();
-    } catch (e) {
-      if (mounted) toast(context, 'No se guardó: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, 'No se guardó: ${e.message}');
+    } catch (_) {
+      if (mounted) toast(context, 'No se guardó: revisa tu conexión.');
     }
   }
+
+  static int _order(String k) => const ['police', 'fire', 'medical', 'client', 'other'].indexOf(k);
 
   @override
   Widget build(BuildContext context) {
@@ -155,10 +232,13 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
             const SizedBox(height: 8),
             if (!_loaded)
               const LinearProgressIndicator()
-            else if (_nums.isEmpty)
-              const Text('Sin números del lugar. Agregue al menos la PNC más cercana.',
-                  style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600))
-            else
+            else ...[
+              if (_missing.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text('Falta: ${_missing.join(' y ')} (obligatorio; mientras falte hay alerta roja).',
+                      style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+                ),
               for (final n in _nums)
                 ListTile(
                   dense: true,
@@ -168,6 +248,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
                   subtitle: Text(n.phone),
                   trailing: IconButton(tooltip: 'Llamar', onPressed: () => callNumber(n.phone), icon: const Icon(Icons.call_rounded)),
                 ),
+            ],
             const SizedBox(height: 4),
             Text('Nacionales: ${nationalEmergency.map((n) => '${n.label} ${n.phone}').join(' · ')}',
                 style: const TextStyle(color: AppColors.muted, fontSize: 12)),

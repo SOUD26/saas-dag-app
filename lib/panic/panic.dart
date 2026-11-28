@@ -10,6 +10,7 @@ import 'emergency_calls.dart';
 
 import '../models/profile.dart';
 import '../push/native_alarm.dart';
+import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
 
@@ -397,9 +398,10 @@ class _CountdownDialogState extends State<_CountdownDialog> {
 /// Envuelve la pantalla del supervisor y del administrador: escucha los pánicos de su sitio/empresa,
 /// muestra la alerta a pantalla completa con sonido y vibración, y ofrece el botón SOS.
 class PanicHost extends StatefulWidget {
-  const PanicHost({super.key, required this.profile, required this.child});
+  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true});
   final Profile profile;
   final Widget child;
+  final bool showButton;
 
   @override
   State<PanicHost> createState() => _PanicHostState();
@@ -412,6 +414,11 @@ class _PanicHostState extends State<PanicHost> {
   Timer? _alarm;
   DateTime? _firstSeen;
   RealtimeChannel? _channel;
+  // Sin monitoreo (solo administración): hueco abierto con alerta roja y silencio local de 10 min.
+  bool _gap = false;
+  DateTime? _gapSnooze;
+
+  bool get _gapShown => _gap && (_gapSnooze == null || DateTime.now().isAfter(_gapSnooze!));
 
   @override
   void initState() {
@@ -437,6 +444,7 @@ class _PanicHostState extends State<PanicHost> {
   void dispose() {
     _poll?.cancel();
     _alarm?.cancel();
+    sirenStop();
     try {
       final c = _channel;
       if (c != null) supabase.removeChannel(c);
@@ -456,11 +464,30 @@ class _PanicHostState extends State<PanicHost> {
       if (!mounted) return;
       // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
       // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
-      final admin = widget.profile.role == AppRole.companyAdmin;
+      var admin = widget.profile.role == AppRole.companyAdmin;
+      // Si el administrador está cubriendo monitoreo, le suena en la primera ola como a cualquier operador.
+      if (admin) {
+        try {
+          final me = supabase.auth.currentUser?.id;
+          final sh = await supabase.from('monitor_shifts').select('id').eq('user_id', me ?? '').isFilter('ended_at', null).limit(1);
+          if ((sh as List).isNotEmpty) admin = false;
+        } catch (_) {}
+      }
       setState(() => _open = [
             for (final e in List<Map<String, dynamic>>.from(rows as List))
               if (!admin || e['escalated_at'] != null) e,
           ]);
+      if (admin) {
+        try {
+          final g = await supabase
+              .from('monitor_gaps')
+              .select('id')
+              .isFilter('ended_at', null)
+              .not('alerted_at', 'is', null)
+              .limit(1);
+          if (mounted) setState(() => _gap = (g as List).isNotEmpty);
+        } catch (_) {}
+      }
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.
@@ -468,13 +495,15 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   void _syncAlarm() {
-    if (_open.isEmpty) {
+    if (_open.isEmpty && !_gapShown) {
       _alarm?.cancel();
       _alarm = null;
       _firstSeen = null;
+      sirenStop();
       return;
     }
     _firstSeen ??= DateTime.now();
+    sirenStart();
     if (_alarm != null) return;
     void beep() {
       SystemSound.play(SystemSoundType.alert);
@@ -483,7 +512,7 @@ class _PanicHostState extends State<PanicHost> {
 
     beep();
     _alarm = Timer.periodic(const Duration(seconds: 2), (t) {
-      if (_open.isEmpty) return;
+      if (_open.isEmpty && !_gapShown) return;
       beep();
       // Después de 2 minutos sin atender, más insistente.
       final waited = DateTime.now().difference(_firstSeen ?? DateTime.now());
@@ -516,6 +545,7 @@ class _PanicHostState extends State<PanicHost> {
 
   Future<void> _attend(Map<String, dynamic> e) async {
     unawaited(NativeAlarm.stopAll());
+    sirenStop();
     try {
       final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}) as bool;
       if (first) {
@@ -534,6 +564,7 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   Widget build(BuildContext context) {
+    final showGap = _open.isEmpty && _mine.isEmpty && _gapShown;
     final showMine = _mine.isNotEmpty;
     final current = _open.isNotEmpty ? _open.first : (showMine ? _mine.values.first : null);
     final isMine = current != null && _mine.containsKey(current['id']);
@@ -543,6 +574,44 @@ class _PanicHostState extends State<PanicHost> {
         // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
         // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
         // llegando la alarma de abajo igual que antes.
+        if (showGap)
+          Positioned.fill(
+            child: Material(
+              color: _red,
+              child: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.support_agent_rounded, color: Colors.white, size: 84),
+                        const Text('SIN MONITOREO',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 12),
+                        const Text('Nadie está de turno en la central. Los sitios están sin vigilancia remota.',
+                            textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 22)),
+                        const SizedBox(height: 22),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size(280, 66)),
+                          onPressed: () {
+                            setState(() => _gapSnooze = DateTime.now().add(const Duration(minutes: 10)));
+                            _syncAlarm();
+                          },
+                          child: const Text('ENTERADO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('Vuelve a sonar en 10 min si sigue sin monitoreo.',
+                            style: TextStyle(color: Colors.white70)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (current != null)
           Positioned.fill(
             child: Material(
