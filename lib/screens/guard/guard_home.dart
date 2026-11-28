@@ -85,11 +85,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null || !NativeAlarm.available) return;
-    final numbers = <String>{
-      for (final c in (site['sms_contacts'] as List?) ?? const [])
+    List<String> readNumbers() => <String>{
+      for (final c in (s.site?['sms_contacts'] as List?) ?? const [])
         if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
     }.toList();
-    if (numbers.isEmpty) return;
     final start = DateTime.now();
     if (queued) {
       await Future<void>.delayed(const Duration(seconds: 15));
@@ -106,6 +105,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         }
       }
     }
+    // Los contactos pueden haber cambiado (supervisor nuevo o reemplazado): con señal se piden de nuevo.
+    try {
+      await s.refresh().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    final numbers = readNumbers();
+    if (numbers.isEmpty) return;
     final me = s.ctx?['guard'] as Map?;
     final text = 'PANICO SaaS-DAG: ${me?['name'] ?? 'Guarda'} en ${site['name'] ?? 'su sitio'}, ${hhmm(start)}.'
         '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
