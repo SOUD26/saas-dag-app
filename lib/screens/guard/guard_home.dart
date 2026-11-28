@@ -673,7 +673,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ],
           index: _tab,
           onTap: (i) => setState(() => _tab = i),
-          center: const PanicButton(role: AppRole.guard, size: DsNavBar.centerSize),
+          center: const PanicButton(role: AppRole.guard, asMenuItem: true),
         ),
       ),
     );

@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -341,8 +340,6 @@ class DsNavBar extends StatelessWidget {
   static const double _barTop = 46;
   static const double _pad = 12;
   static const double _dot = 56; // círculo blanco con el ícono
-  static const double _centerR = 50; // semicírculo del centro
-  static const double centerSize = 88;
 
   @override
   Widget build(BuildContext context) {
@@ -374,7 +371,7 @@ class DsNavBar extends StatelessWidget {
                   builder: (context, cx, _) {
                     final cells = <Widget>[];
                     for (var i = 0; i < items.length; i++) {
-                      if (hasCenter && i == mid) cells.add(const Expanded(child: SizedBox()));
+                      if (hasCenter && i == mid) cells.add(Expanded(child: center!));
                       final on = i == index;
                       final it = items[i];
                       cells.add(Expanded(
@@ -417,7 +414,7 @@ class DsNavBar extends StatelessWidget {
                       clipBehavior: Clip.none,
                       children: [
                         Positioned.fill(
-                          child: CustomPaint(painter: _BarPainter(selCx: cx, centerCx: hasCenter ? w / 2 : null)),
+                          child: CustomPaint(painter: _BarPainter(selCx: cx)),
                         ),
                         Positioned(
                           left: _pad,
@@ -449,14 +446,6 @@ class DsNavBar extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (hasCenter)
-                          Positioned(
-                            left: w / 2 - centerSize / 2,
-                            top: _barTop - centerSize / 2,
-                            width: centerSize,
-                            height: centerSize,
-                            child: center!,
-                          ),
                       ],
                     );
                   },
@@ -471,45 +460,15 @@ class DsNavBar extends StatelessWidget {
 }
 
 class _BarPainter extends CustomPainter {
-  _BarPainter({required this.selCx, this.centerCx});
+  _BarPainter({required this.selCx});
   final double selCx;
-  final double? centerCx;
 
   static const top = DsNavBar._barTop;
-
-  Path _bump(double c, double r, double w) {
-    var p = Path()..addOval(Rect.fromCircle(center: Offset(c, top), radius: r));
-    // Esquinas suaves donde el semicírculo se une a la barra.
-    final ex = math.cos(math.pi / 6) * r, ey = top - r / 2;
-    const radius = (DsNavBar.height - top) / 2; // radio de las puntas de la píldora
-    if (c - r - 14 >= radius) {
-      p = Path.combine(
-          PathOperation.union,
-          p,
-          Path()
-            ..moveTo(c - r - 14, top)
-            ..cubicTo(c - r - 4, top, c - ex - 4, ey + 7, c - ex, ey)
-            ..lineTo(c - ex, top)
-            ..close());
-    }
-    if (c + r + 14 <= w - radius) {
-      p = Path.combine(
-          PathOperation.union,
-          p,
-          Path()
-            ..moveTo(c + r + 14, top)
-            ..cubicTo(c + r + 4, top, c + ex + 4, ey + 7, c + ex, ey)
-            ..lineTo(c + ex, top)
-            ..close());
-    }
-    return p;
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
     var path = Path()..addRRect(RRect.fromLTRBR(0, top, w, h, Radius.circular((h - top) / 2)));
-    if (centerCx != null) path = Path.combine(PathOperation.union, path, _bump(centerCx!, DsNavBar._centerR, w));
     // La opción elegida NO levanta la barra: la barra se hunde por debajo del círculo, con una separación mínima (Isaac).
     path = Path.combine(PathOperation.difference, path,
         Path()..addOval(Rect.fromCircle(center: Offset(selCx, top), radius: DsNavBar._dot / 2 + 5)));
@@ -518,7 +477,7 @@ class _BarPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _BarPainter old) => old.selCx != selCx || old.centerCx != centerCx;
+  bool shouldRepaint(covariant _BarPainter old) => old.selCx != selCx;
 }
 
 /// Respiración suave alrededor de un botón (un halo de su color que crece y se encoge, 3.5 s).

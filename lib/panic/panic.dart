@@ -60,9 +60,11 @@ Future<void> _openMap(double lat, double lng) async {
 // ───────────────────────── Botón (se mantiene presionado 2 segundos) ─────────────────────────
 
 class PanicButton extends StatefulWidget {
-  const PanicButton({super.key, required this.role, this.size = 52});
+  const PanicButton({super.key, required this.role, this.size = 52, this.asMenuItem = false});
   final AppRole role;
   final double size;
+  /// Se ve como una opción más del menú de abajo (ícono + etiqueta). Mismo gesto: mantener 2 s.
+  final bool asMenuItem;
 
   @override
   State<PanicButton> createState() => _PanicButtonState();
@@ -72,11 +74,40 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   late final AnimationController _hold = AnimationController(vsync: this, duration: const Duration(seconds: 2))
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) _fired();
+      if (s == AnimationStatus.dismissed) _removeCurtain();
     });
   bool _busy = false;
+  OverlayEntry? _curtain;
+  Offset _origin = Offset.zero;
+
+  // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
+  void _showCurtain() {
+    if (_curtain != null) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    _origin = box.localToGlobal(box.size.center(Offset.zero));
+    _curtain = OverlayEntry(
+      builder: (ctx) => IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _hold,
+          builder: (_, __) => CustomPaint(
+            size: MediaQuery.of(ctx).size,
+            painter: _CurtainPainter(origin: _origin, t: Curves.easeOut.transform(_hold.value)),
+          ),
+        ),
+      ),
+    );
+    Overlay.of(context, rootOverlay: true).insert(_curtain!);
+  }
+
+  void _removeCurtain() {
+    _curtain?.remove();
+    _curtain = null;
+  }
 
   @override
   void dispose() {
+    _removeCurtain();
     _hold.dispose();
     super.dispose();
   }
@@ -84,6 +115,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   void _down() {
     if (_busy) return;
     HapticFeedback.mediumImpact();
+    _showCurtain();
     _hold.forward(from: 0);
   }
 
@@ -197,7 +229,20 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         onPointerDown: (_) => _down(),
         onPointerUp: (_) => _up(),
         onPointerCancel: (_) => _up(),
-        child: AnimatedBuilder(
+        behavior: HitTestBehavior.opaque,
+        child: widget.asMenuItem
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    const Icon(Icons.sos_rounded, size: 25, color: _red),
+                    const SizedBox(height: 4),
+                    const Text('SOS', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _red)),
+                  ],
+                ),
+              )
+            : AnimatedBuilder(
           animation: _hold,
           builder: (context, _) => SizedBox(
             width: widget.size,
@@ -234,6 +279,30 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       ),
     );
   }
+}
+
+class _CurtainPainter extends CustomPainter {
+  _CurtainPainter({required this.origin, required this.t});
+  final Offset origin;
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0) return;
+    // Distancia a la esquina más lejana: ahí termina de cubrir la pantalla.
+    final far = [Offset.zero, Offset(size.width, 0), Offset(0, size.height), Offset(size.width, size.height)]
+        .map((c) => (c - origin).distance)
+        .reduce((a, b) => a > b ? a : b);
+    final r = far * 1.1 * t;
+    final shader = RadialGradient(
+      colors: [_red.withValues(alpha: 0.62), _red.withValues(alpha: 0.5), _red.withValues(alpha: 0)],
+      stops: const [0, 0.78, 1],
+    ).createShader(Rect.fromCircle(center: origin, radius: r));
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurtainPainter old) => old.t != t || old.origin != origin;
 }
 
 /// 5 segundos para arrepentirse antes de enviar.
