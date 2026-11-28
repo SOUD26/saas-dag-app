@@ -7,6 +7,8 @@ import '../models/profile.dart';
 import '../panic/panic.dart';
 import '../push/push.dart';
 import '../screens/admin/admin_home.dart';
+import '../screens/gate/gate_home.dart';
+import '../screens/gate/gate_link_page.dart';
 import '../screens/guard/guard_home.dart';
 import '../screens/login_screen.dart';
 import '../screens/no_access_screen.dart';
@@ -63,9 +65,20 @@ class _AuthGateState extends State<AuthGate> {
 
   void _retry() => setState(() => _profile = _load());
 
+  /// Código de garita en la dirección (?garita=ABCD2345): lo pone el QR del administrador.
+  String? _gateCode = Uri.base.queryParameters['garita'];
+
+  bool get _isGate => supabase.auth.currentUser?.appMetadata['kind'] == 'gate';
+
   @override
   Widget build(BuildContext context) {
+    final code = _gateCode;
+    if (code != null && !_isGate) {
+      return GateLinkPage(code: code, onCancel: () => setState(() => _gateCode = null));
+    }
     if (_userId == null) return const LoginScreen();
+    // La garita no tiene perfil: abre directo (también sin señal, con lo guardado).
+    if (_isGate) return GateHome(key: ValueKey(_userId));
 
     return FutureBuilder<Profile?>(
       future: _profile,

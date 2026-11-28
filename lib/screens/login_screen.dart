@@ -7,6 +7,7 @@ import '../config.dart';
 import '../supabase.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
+import 'gate/gate_link_page.dart';
 
 enum _Mode { staff, guard }
 
@@ -291,6 +292,15 @@ class _LoginScreenState extends State<LoginScreen> {
                 guard ? 'Volver al acceso general' : 'Soy guarda de seguridad',
               ),
             ),
+            if (!guard && kIsWeb)
+              TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (ctx) => GateLinkPage(onCancel: () => Navigator.of(ctx).pop()))),
+                icon: const Icon(Icons.meeting_room_outlined),
+                label: const Text('Es la computadora de la garita: vincular con código'),
+              ),
           ],
         ),
       ),

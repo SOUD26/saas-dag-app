@@ -54,10 +54,11 @@ Deno.serve(async (req) => {
     return json(400, { error: "Código inválido o vencido" });
   }
 
-  const anon = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+  // Cliente aparte solo para iniciar la sesión de la garita (no toca la del administrador).
+  const login = createClient(url, Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const signed = await anon.auth.signInWithPassword({ email, password });
+  const signed = await login.auth.signInWithPassword({ email, password });
   if (signed.error || !signed.data.session) {
     console.error("signIn", signed.error?.message);
     return json(500, { error: "No se pudo iniciar la garita" });

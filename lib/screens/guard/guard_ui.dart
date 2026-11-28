@@ -44,8 +44,9 @@ Widget guardFrame(BuildContext context, Widget child) {
 
 /// Estructura de cada pantalla del guarda.
 class GuardPage extends StatelessWidget {
-  const GuardPage({super.key, required this.title, required this.children, this.bottom, this.actions});
+  const GuardPage({super.key, required this.title, required this.children, this.bottom, this.actions, this.showPanic = true});
   final String title;
+  final bool showPanic;
   final List<Widget> children;
   final Widget? bottom;
   final List<Widget>? actions;
@@ -61,7 +62,7 @@ class GuardPage extends StatelessWidget {
           toolbarHeight: 68,
           titleTextStyle: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white),
           title: Text(title),
-          actions: [const PanicButton(role: AppRole.guard), const SizedBox(width: 6), ...?actions],
+          actions: [if (showPanic) ...[const PanicButton(role: AppRole.guard), const SizedBox(width: 6)], ...?actions],
         ),
         body: LayoutBuilder(
           builder: (context, c) {

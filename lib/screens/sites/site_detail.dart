@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate;
+import 'gate_card.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
 import 'site_data.dart';
@@ -676,6 +677,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
       if (s.visitorControl && widget.asAdmin) _modeCard(s),
       if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
+      if (s.approved && s.visitorControl && s.id != null) GateSiteCard(siteId: s.id!, asAdmin: widget.asAdmin),
       if (s.approved && s.visitorControl) _entriesCard(s),
       if (s.approved && s.id != null) PhotoReportsSiteCard(siteId: s.id!, contacts: s.contacts, asAdmin: widget.asAdmin),
       if (s.approved) _logCard(),

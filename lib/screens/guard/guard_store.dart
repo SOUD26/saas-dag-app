@@ -18,7 +18,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | handover | entry | exit | log | photo | panic | report | report_cannot
+  final String kind; // verification | handover | entry | exit | log | photo | panic | report | report_cannot | gate_entry | gate_exit
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -257,7 +257,7 @@ class GuardStore {
           q.removeAt(0);
           await _saveOutbox(q);
           sent++;
-          if (op.kind == 'entry') await _markSynced(op);
+          if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
           if (_isRejection(e)) {
             await _reject(q, op, e.message);
@@ -294,9 +294,9 @@ class GuardStore {
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
     if ((op.kind == 'photo' || op.kind == 'report') && local is String) await deletePhoto(local);
-    if (op.kind == 'entry') {
+    if (op.kind == 'entry' || op.kind == 'gate_entry') {
       // Un ingreso rechazado no se queda en "dentro" y su foto no se sube (quedaría huérfana).
-      final site = op.params['p_site_id'];
+      final site = op.params['p_site_id'] ?? op.params['_site'];
       if (site is String) await removeInside(site, op.id);
       final photos = q.where((o) => o.kind == 'photo' && o.params['entry_id'] == op.id).toList();
       if (photos.isNotEmpty) {
@@ -314,7 +314,7 @@ class GuardStore {
       const {'22023', '42501', 'P0001', '23505', '23503', '23514', '22P02'}.contains(e.code);
 
   Future<void> _markSynced(GuardOp op) async {
-    final site = op.params['p_site_id'] as String?;
+    final site = (op.params['p_site_id'] ?? op.params['_site']) as String?;
     if (site == null) return;
     final l = inside(site);
     final i = l.indexWhere((e) => e.id == op.id);
@@ -350,6 +350,10 @@ class GuardStore {
         return supabase.rpc('trigger_panic', params: op.params);
       case 'photo':
         return _sendPhoto(op);
+      case 'gate_entry':
+        return supabase.rpc('gate_register_entry', params: _rpcParams(op));
+      case 'gate_exit':
+        return supabase.rpc('gate_register_exit', params: _rpcParams(op));
       case 'report':
         return _sendReport(op);
       case 'report_cannot':
@@ -357,6 +361,10 @@ class GuardStore {
     }
     throw StateError('registro desconocido: ${op.kind}');
   }
+
+  /// Parámetros para el servidor: sin las claves locales (las que empiezan con "_").
+  Map<String, dynamic> _rpcParams(GuardOp op) =>
+      {for (final e in op.params.entries) if (!e.key.startsWith('_')) e.key: e.value};
 
   /// Sube la foto del documento y anota su ruta en el ingreso. Después la borra del teléfono.
   Future<bool> _sendPhoto(GuardOp op) async {
@@ -375,7 +383,8 @@ class GuardStore {
       final duplicate = e.statusCode == '409' || e.message.toLowerCase().contains('exists');
       if (!duplicate) rethrow;
     }
-    await supabase.rpc('set_entry_photo', params: {'p_entry_id': op.params['entry_id'], 'p_path': path});
+    await supabase.rpc((op.params['rpc'] as String?) ?? 'set_entry_photo',
+        params: {'p_entry_id': op.params['entry_id'], 'p_path': path});
     await deletePhoto(local);
     return true;
   }

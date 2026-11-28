@@ -124,7 +124,10 @@ class CompanyInfo {
     this.licenseNumber,
     this.licenseIssued,
     this.licenseExpires,
+    this.kind = 'security',
   });
+
+  final String kind; // security | condominium
 
   final String id;
   final String name;
@@ -170,6 +173,7 @@ Future<CompanyInfo> loadCompany(String id) async {
     name: (c['name'] as String?) ?? '',
     code: (c['code'] as String?) ?? '',
     active: (c['active'] as bool?) ?? true,
+    kind: (c['kind'] as String?) ?? 'security',
     legalName: c['legal_name'] as String?,
     nit: c['nit'] as String?,
     legalRep: c['legal_rep_name'] as String?,

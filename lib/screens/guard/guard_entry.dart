@@ -5,6 +5,7 @@ import '../../supabase.dart';
 
 import '../admin/staff_file.dart' show dpiLooksValid, fmtDpi, onlyDigits;
 import 'cloud_reader.dart';
+import 'entry_backend.dart';
 import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -14,8 +15,9 @@ import 'readers.dart';
 /// Ingreso en pocos toques: qué entra → placa (foto) → documento (foto) → de dónde viene → guardar.
 /// La fecha y la hora se ponen solas. Queda "dentro" hasta que se marque la salida.
 class GuardEntryPage extends StatefulWidget {
-  const GuardEntryPage({super.key, required this.session});
-  final GuardSession session;
+  GuardEntryPage({super.key, GuardSession? session, EntryBackend? backend})
+      : backend = backend ?? GuardEntryBackend(session!);
+  final EntryBackend backend;
 
   @override
   State<GuardEntryPage> createState() => _GuardEntryPageState();
@@ -49,7 +51,6 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   String? _repeatLast4;
   bool _busy = false;
   bool _saved = false;
-  final _picker = ImagePicker();
 
   @override
   void dispose() {
@@ -67,9 +68,10 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   String get _docClean =>
       _docKind == 'dpi' || _docKind == 'license' ? onlyDigits(_doc.text) : _doc.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
-  bool get _residential => widget.session.site?['site_mode'] == 'residential';
+  EntryBackend get _b => widget.backend;
+  bool get _residential => _b.site?['site_mode'] == 'residential';
   List<Map<String, dynamic>> get _units => [
-        for (final u in (widget.session.site?['units'] as List?) ?? const [])
+        for (final u in (_b.site?['units'] as List?) ?? const [])
           if (u is Map) Map<String, dynamic>.from(u),
       ];
   int get _lastStep => _residential ? 3 : 4;
@@ -77,7 +79,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   int get _stepNumber => _vehicle ? _step : (_step <= 1 ? 1 : _step - 1);
 
   /// Documento que exige el sitio para entrar en carro o moto: 'any', 'license' o 'dpi'. A pie: cualquiera.
-  String get _rule => _vehicle ? ((widget.session.site?['vehicle_doc_rule'] as String?) ?? 'any') : 'any';
+  String get _rule => _vehicle ? ((_b.site?['vehicle_doc_rule'] as String?) ?? 'any') : 'any';
   bool get _strict => _rule != 'any';
   bool get _needsRule => _strict && _excBy == null;
   String get _ruleDoc => _rule == 'license' ? 'licencia' : 'DPI';
@@ -87,9 +89,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         if (step == 2 && _needsRule && _doc.text.isEmpty) _docKind = _rule;
       });
 
-  Future<XFile?> _takePhoto({int quality = 85, double maxWidth = 1600}) async {
+  Future<XFile?> _takePhoto(String purpose, {int quality = 85, double maxWidth = 1600}) async {
     try {
-      return await _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
+      return await _b.capture(context, purpose, quality: quality, maxWidth: maxWidth);
     } catch (_) {
       if (mounted) {
         await showDone(context,
@@ -101,7 +103,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   /// Lector en la nube (Gemini). Sin señal, el guarda escribe los datos.
   Future<void> _photoPlate() async {
-    final x = await _takePhoto(maxWidth: 2000);
+    final x = await _takePhoto('plate', maxWidth: 2000);
     if (x == null || !mounted) return;
     setState(() => _reading = true);
     final cloud = await cloudRead(x, 'plate');
@@ -124,7 +126,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   }
 
   Future<void> _photoDoc(String kind) async {
-    final x = await _takePhoto(quality: 80);
+    final x = await _takePhoto('doc', quality: 80);
     if (x == null || !mounted) return;
     setState(() {
       _reading = true;
@@ -244,20 +246,11 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   /// Después de la placa: si ya vino a este sitio, ofrece "es el mismo" y salta al final.
   Future<void> _afterPlate() async {
-    final site = widget.session.siteId;
-    if (site == null || _plateClean.length < 4) {
+    if (_plateClean.length < 4) {
       _go(2);
       return;
     }
-    Map<String, dynamic>? r;
-    try {
-      final res = await supabase
-          .rpc('recognize_plate', params: {'p_site_id': site, 'p_plate': _plateClean})
-          .timeout(const Duration(seconds: 6));
-      if (res is Map) r = Map<String, dynamic>.from(res);
-    } catch (_) {
-      // Sin señal: flujo normal.
-    }
+    final r = await _b.recognizePlate(_plateClean);
     if (!mounted) return;
     if (r == null || r['entry_id'] == null) {
       _go(2);
@@ -405,13 +398,6 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   Future<void> _save() async {
     setState(() => _busy = true);
-    final s = widget.session;
-    final site = s.site;
-    if (site == null) {
-      setState(() => _busy = false);
-      return;
-    }
-    final siteId = site['site_id'] as String;
     final id = newId();
     final now = DateTime.now();
     final doc = _docClean;
@@ -432,58 +418,40 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       if (_excBy != null) 'exception_by': _excBy,
       if (_excReason != null) 'exception_reason': _excReason,
     };
-    await s.store.addInside(
-      siteId,
-      InsideEntry(
-        id: id,
-        kind: _kind,
-        enteredAt: now,
-        plate: plate,
-        personName: _name.text.trim().isEmpty ? null : _name.text.trim(),
-        docKind: doc.isEmpty ? null : _docKind,
-        docLast4: doc.length >= 4 ? doc.substring(doc.length - 4) : _repeatLast4,
-        companyName: company,
-        destination: _unitLabel ?? (_dest.text.trim().isEmpty ? null : _dest.text.trim()),
-        synced: false,
-      ),
-    );
-    await s.enqueue(GuardOp(
-      id: id,
-      kind: 'entry',
-      label: 'Ingreso ${plate != null ? fmtPlate(plate) : _name.text.trim()}',
-      at: now,
-      params: {
-        'p_id': id,
-        'p_site_id': siteId,
-        'p_post_id': s.dutyPost?['id'],
-        'p_data': data,
-        'p_happened_at': now.toUtc().toIso8601String(),
-        'p_device_id': null,
-      },
-    ));
     final photo = _photo;
-    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
-    if (photo != null && companyId != null) {
-      final kept = await keepPhoto(photo, id);
-      _photo = null;
-      if (kept != null) {
-        await s.enqueue(GuardOp(
-          id: newId(),
-          kind: 'photo',
-          label: 'Foto del documento',
-          at: now,
-          params: {'entry_id': id, 'local_path': kept, 'path': '$companyId/$siteId/$id.jpg'},
-        ));
-      }
+    _photo = null;
+    final int pending;
+    try {
+      pending = await _b.saveEntry(
+        id: id,
+        at: now,
+        data: data,
+        photoPath: photo,
+        inside: InsideEntry(
+          id: id,
+          kind: _kind,
+          enteredAt: now,
+          plate: plate,
+          personName: _name.text.trim().isEmpty ? null : _name.text.trim(),
+          docKind: doc.isEmpty ? null : _docKind,
+          docLast4: doc.length >= 4 ? doc.substring(doc.length - 4) : _repeatLast4,
+          companyName: company,
+          destination: _unitLabel ?? (_dest.text.trim().isEmpty ? null : _dest.text.trim()),
+          synced: false,
+        ),
+      );
+    } catch (_) {
+      _photo = photo;
+      if (mounted) setState(() => _busy = false);
+      return;
     }
     _saved = true;
-    await s.sync();
     if (!mounted) return;
     await showDone(
       context,
       title: 'Ingreso guardado',
       sub: '${hhmm(now)} · ${plate != null ? fmtPlate(plate) : _name.text.trim()}. Queda "dentro" hasta que marque la salida.'
-          '${s.pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
+          '${pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
     );
     if (mounted) Navigator.of(context).pop(true);
   }
@@ -630,7 +598,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   List<Widget> _companyStep() {
     final q = _search.text.trim().toLowerCase();
-    final list = widget.session.store.visitorCompanies
+    final list = _b.visitorCompanies
         .where((c) => q.isEmpty || (c['name'] as String? ?? '').toLowerCase().contains(q))
         .toList();
     Widget option(String label, bool selected, VoidCallback onTap) => Padding(
@@ -664,7 +632,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         );
     return [
       _stepHeader('¿De dónde viene?'),
-      if (widget.session.store.visitorCompanies.length > 6) ...[
+      if (_b.visitorCompanies.length > 6) ...[
         TextField(
           controller: _search,
           style: const TextStyle(fontSize: 20),
@@ -786,6 +754,85 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       default:
         body = _reviewStep();
     }
-    return GuardPage(title: 'Ingreso', bottom: _bottom(), children: body);
+    return GuardPage(title: 'Ingreso', bottom: _bottom(), showPanic: _b.showPanic, children: body);
+  }
+}
+
+/// El guarda: cola del teléfono (funciona sin señal) y cámara del teléfono.
+class GuardEntryBackend implements EntryBackend {
+  GuardEntryBackend(this.session);
+  final GuardSession session;
+  final _picker = ImagePicker();
+
+  @override
+  Map<String, dynamic>? get site => session.site;
+
+  @override
+  List<Map<String, dynamic>> get visitorCompanies => session.store.visitorCompanies;
+
+  @override
+  bool get showPanic => true;
+
+  @override
+  Future<Map<String, dynamic>?> recognizePlate(String plate) async {
+    final site = session.siteId;
+    if (site == null) return null;
+    try {
+      final res = await supabase
+          .rpc('recognize_plate', params: {'p_site_id': site, 'p_plate': plate})
+          .timeout(const Duration(seconds: 6));
+      if (res is Map) return Map<String, dynamic>.from(res);
+    } catch (_) {
+      // Sin señal: flujo normal.
+    }
+    return null;
+  }
+
+  @override
+  Future<XFile?> capture(BuildContext context, String purpose, {int quality = 85, double maxWidth = 1600}) =>
+      _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
+
+  @override
+  Future<int> saveEntry({
+    required String id,
+    required DateTime at,
+    required Map<String, dynamic> data,
+    required InsideEntry inside,
+    String? photoPath,
+  }) async {
+    final s = session;
+    final site = s.site;
+    if (site == null) throw StateError('sin sitio');
+    final siteId = site['site_id'] as String;
+    await s.store.addInside(siteId, inside);
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'entry',
+      label: 'Ingreso ${inside.plate != null ? fmtPlate(inside.plate) : (inside.personName ?? '')}',
+      at: at,
+      params: {
+        'p_id': id,
+        'p_site_id': siteId,
+        'p_post_id': s.dutyPost?['id'],
+        'p_data': data,
+        'p_happened_at': at.toUtc().toIso8601String(),
+        'p_device_id': null,
+      },
+    ));
+    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+    if (photoPath != null && companyId != null) {
+      final kept = await keepPhoto(photoPath, id);
+      if (kept != null) {
+        await s.enqueue(GuardOp(
+          id: newId(),
+          kind: 'photo',
+          label: 'Foto del documento',
+          at: at,
+          params: {'entry_id': id, 'local_path': kept, 'path': '$companyId/$siteId/$id.jpg'},
+        ));
+      }
+    }
+    await s.sync();
+    return s.pending;
   }
 }

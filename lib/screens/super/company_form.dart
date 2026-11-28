@@ -41,6 +41,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   bool _licRenew = false;
 
   late String _status = c?.subStatus ?? 'trial';
+  late String _kind = c?.kind ?? 'security';
   late final _plan = TextEditingController(text: c?.plan ?? '');
   late final _fee = TextEditingController(text: c?.fee == null ? '' : c!.fee!.toStringAsFixed(2));
   late final _billingDay = TextEditingController(text: c?.billingDay?.toString() ?? '');
@@ -130,6 +131,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
         id: c?.id,
         company: {
           'name': _name.text.trim(),
+          'kind': _kind,
           'legal_name': _t(_legal),
           'nit': _t(_nit),
           'legal_rep_name': _t(_rep),
@@ -190,6 +192,17 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
               FormCard(
                 title: 'Datos de la empresa',
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'security', label: Text('Empresa de seguridad'), icon: Icon(Icons.shield_outlined)),
+                        ButtonSegment(value: 'condominium', label: Text('Condominio o residencial'), icon: Icon(Icons.apartment_rounded)),
+                      ],
+                      selected: {_kind},
+                      onSelectionChanged: _busy ? null : (v) => setState(() => _kind = v.first),
+                    ),
+                  ),
                   _text(_name, 'Nombre comercial *', 'name', caps: true),
                   _text(_legal, 'Razón social', 'legal', caps: true, hint: 'Ej. Seguridad Ejemplo, S.A.'),
                   Padding(
