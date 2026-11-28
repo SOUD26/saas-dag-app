@@ -10,6 +10,9 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_alerts_card.dart';
 import 'beep.dart';
+import '../sites/site_detail.dart' show openSiteDetail;
+import '../supervisor/site_board.dart';
+import 'wake.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
 /// alertas de todos los sitios de la empresa y relevo por código.
@@ -44,6 +47,7 @@ class _MonitorHomeState extends State<MonitorHome> {
   Timer? _beat;
   Timer? _watch;
   Timer? _refresh;
+  List<Map<String, dynamic>>? _sites;
   final _alerts = GlobalKey<SiteAlertsCardState>();
 
   int get _presMin => (_status?['presence_minutes'] as num?)?.toInt() ?? 20;
@@ -53,9 +57,12 @@ class _MonitorHomeState extends State<MonitorHome> {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
     _load();
+    _loadSites();
     _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
       _load();
+      _loadSites();
       _alerts.currentState?.reload();
+      if (_beat != null) keepAwake();
     });
   }
 
@@ -114,12 +121,38 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
+  /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
+  Future<void> _loadSites() async {
+    try {
+      final r = await supabase.rpc('supervisor_overview');
+      if (!mounted) return;
+      final list = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)]
+        ..removeWhere((x) => x['status'] != 'approved')
+        ..sort((a, b) => SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a)));
+      setState(() => _sites = list);
+    } catch (_) {
+      // Sin la lista, el tablero de alertas sigue funcionando.
+    }
+  }
+
+  void _openSite(String id) {
+    // El operador de monitoreo no ve la ficha completa (consignas, personal, visitas);
+    // el supervisor o el administrador que cubren sí.
+    if (widget.profile.role.name == 'monitoreo') {
+      toast(context, 'La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.');
+      return;
+    }
+    openSiteDetail(context, siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
+  }
+
   void _startTimers() {
+    keepAwake();
     _beat ??= Timer.periodic(const Duration(seconds: 45), (_) => _sendBeat());
     _watch ??= Timer.periodic(const Duration(seconds: 1), (_) => _tickWatch());
   }
 
   void _stopTimers() {
+    releaseAwake();
     _beat?.cancel();
     _beat = null;
     _watch?.cancel();
@@ -483,6 +516,18 @@ class _MonitorHomeState extends State<MonitorHome> {
                   _dutyCard(),
                   const SizedBox(height: 16),
                   SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
+                  if (_sites != null) ...[
+                    Text('Sitios (${_sites!.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                    const SizedBox(height: 4),
+                    const Text('Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    if (_sites!.isEmpty)
+                      const Text('No hay sitios activos.', style: TextStyle(color: AppColors.muted))
+                    else
+                      for (final s in _sites!) SiteBoardTile(site: s, onOpen: _openSite),
+                  ],
                 ],
               );
             },

@@ -1,0 +1,280 @@
+import 'package:flutter/material.dart';
+
+import '../../panic/emergency_calls.dart' show callNumber;
+import '../../theme.dart';
+import '../admin/admin_ui.dart' show Panel, Pill, kOk;
+import '../sites/site_data.dart' show kOrange;
+
+/// Tarjeta de estado de un sitio (de `supervisor_overview`): quién está de turno, si llegó a
+/// tiempo, próximo turno, alertas, números de emergencia, reportes con foto y visitas dentro.
+/// Tocar al guarda abre su detalle (llegada, horas en el puesto, fin de turno, relevo).
+/// La usan la pantalla del supervisor y la central de monitoreo.
+class SiteBoardTile extends StatefulWidget {
+  const SiteBoardTile({super.key, required this.site, required this.onOpen});
+  final Map<String, dynamic> site;
+  final void Function(String siteId) onOpen;
+
+  /// Para ordenar: los sitios con problemas primero.
+  static int trouble(Map<String, dynamic> s) => _SiteBoardTileState.trouble(s);
+
+  @override
+  State<SiteBoardTile> createState() => _SiteBoardTileState();
+}
+
+class _SiteBoardTileState extends State<SiteBoardTile> {
+  @override
+  Widget build(BuildContext context) => _siteTile(widget.site);
+
+  static String _hm(String? iso) {
+    final d = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (d == null) return '';
+    final t = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    if (d.year == now.year && d.month == now.month && d.day == now.day) return t;
+    return '${d.day}/${d.month} $t';
+  }
+
+  /// Algo que el supervisor debe mirar: alertas, sin guarda o sin números de emergencia.
+  static int trouble(Map<String, dynamic> s) {
+    var n = 0;
+    if (((s['pending_red'] as num?) ?? 0) > 0) n += 100;
+    if (((s['pending_alerts'] as num?) ?? 0) > 0) n += 10;
+    if ((s['on_duty'] as List? ?? const []).isEmpty && ((s['posts'] as num?) ?? 0) > 0) n += 5;
+    final ps = (s['punctuality'] as Map?)?['status'];
+    if (ps == 'missing') n += 50;
+    if (ps == 'late') n += 3;
+    if (s['missing_emergency'] != null) n += 1;
+    return n;
+  }
+
+  Widget _punctLine(Map p) {
+    final who = (p['name'] as String?) ?? 'Guarda';
+    final at = _hm(p['scheduled'] as String?);
+    final late = (p['late_min'] as num?)?.toInt() ?? 0;
+    final (IconData icon, Color color, String text) = switch (p['status']) {
+      'on_time' => (Icons.schedule_rounded, kOk, '$who llegó a tiempo (turno de las $at)'),
+      'late' => (Icons.running_with_errors_rounded, kOrange, '$who llegó $late min tarde (turno de las $at)'),
+      'missing' => (Icons.error_rounded, AppColors.danger, '$who no ha iniciado su turno de las $at'),
+      _ => (Icons.hourglass_top_rounded, AppColors.muted, 'Turno de $who a las $at: en tolerancia'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text,
+              style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis),
+        ),
+      ]),
+    );
+  }
+
+  static String _dayHm(String? iso) {
+    final d = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (d == null) return '';
+    const days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    final now = DateTime.now();
+    final t = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final diff = DateTime(d.year, d.month, d.day).difference(DateTime(now.year, now.month, now.day)).inDays;
+    if (diff == 0) return 'hoy a las $t';
+    if (diff == 1) return 'mañana a las $t';
+    if (diff == -1) return 'ayer a las $t';
+    return '${days[d.weekday - 1]} ${d.day}/${d.month} a las $t';
+  }
+
+  static String _dur(Duration d) {
+    if (d.isNegative) return '0 min';
+    final h = d.inHours, m = d.inMinutes % 60;
+    if (h >= 24) return '${h ~/ 24} d ${h % 24} h';
+    return h > 0 ? '$h h $m min' : '$m min';
+  }
+
+  /// Detalle del guarda de turno: llegada, horas en el puesto, fin del turno y del bloque, relevo.
+  void _guardSheet(Map<String, dynamic> g, String siteName) {
+    final duty = (g['duty'] as Map?) ?? const {};
+    final shift = duty['shift'] as Map?;
+    final relief = duty['relief'] as Map?;
+    final since = DateTime.tryParse((g['since'] as String?) ?? '')?.toLocal();
+    Widget row(IconData i, String label, String value, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(i, color: color ?? AppColors.navy, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: color)),
+              ]),
+            ),
+          ]),
+        );
+    String? arrival;
+    Color? arrivalColor;
+    if (shift != null) {
+      final diff = (shift['diff_min'] as num?)?.toInt();
+      final grace = (shift['grace'] as num?)?.toInt() ?? 0;
+      if (shift['started_at'] == null) {
+        arrival = 'No ha iniciado turno en la app (le tocaba ${_dayHm(shift['starts_at'] as String?)})';
+        arrivalColor = AppColors.danger;
+      } else if (diff! <= 0) {
+        arrival = diff == 0 ? 'Llegó puntual' : 'Llegó ${-diff} min antes';
+        arrivalColor = kOk;
+      } else if (diff <= grace) {
+        arrival = 'Llegó $diff min después (dentro de la tolerancia de $grace min)';
+        arrivalColor = kOk;
+      } else {
+        arrival = 'Llegó $diff min tarde';
+        arrivalColor = kOrange;
+      }
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text((g['name'] as String?) ?? 'Guarda', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            Text('$siteName · ${g['post'] ?? ''}', style: const TextStyle(color: AppColors.muted)),
+            const SizedBox(height: 8),
+            if (since != null)
+              row(Icons.timer_outlined, 'En el puesto desde', '${_dayHm(g['since'] as String?)} · lleva ${_dur(DateTime.now().difference(since))}'),
+            if (shift == null)
+              row(Icons.event_busy_rounded, 'Turno programado',
+                  'Sin turno cargado. Cárguelo en Turnos para saber si llegó a tiempo, cuándo termina y quién lo releva.',
+                  color: kOrange)
+            else ...[
+              row(Icons.schedule_rounded, 'Llegada', arrival!, color: arrivalColor),
+              row(Icons.event_rounded, 'Turno de hoy',
+                  '${_dayHm(shift['starts_at'] as String?)} → ${_dayHm(shift['ends_at'] as String?)}'),
+              if (((shift['block_days'] as num?) ?? 1) > 1)
+                row(Icons.date_range_rounded, 'Termina su semana (${shift['block_days']} turnos seguidos)',
+                    _dayHm(shift['block_end'] as String?)),
+              if (relief != null)
+                row(Icons.swap_horiz_rounded, 'Lo releva',
+                    '${relief['name'] ?? 'Guarda'} · ${_dayHm(relief['starts_at'] as String?)}')
+              else
+                row(Icons.swap_horiz_rounded, 'Lo releva', 'Nadie programado todavía en Turnos', color: kOrange),
+            ],
+            const SizedBox(height: 12),
+            Row(children: [
+              if (g['phone'] != null)
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => callNumber(g['phone'] as String),
+                    icon: const Icon(Icons.call_rounded),
+                    label: const Text('Llamar al guarda'),
+                  ),
+                ),
+              if (g['phone'] != null && relief?['phone'] != null) const SizedBox(width: 8),
+              if (relief?['phone'] != null)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => callNumber(relief!['phone'] as String),
+                    icon: const Icon(Icons.call_rounded),
+                    label: const Text('Llamar al relevo'),
+                  ),
+                ),
+            ]),
+            if (g['phone'] == null)
+              const Text('Este guarda no tiene teléfono registrado.', style: TextStyle(color: AppColors.muted)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _siteTile(Map<String, dynamic> s) {
+    final duty = [for (final x in (s['on_duty'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+    final posts = (s['posts'] as num?)?.toInt() ?? 0;
+    final pend = (s['pending_alerts'] as num?)?.toInt() ?? 0;
+    final red = (s['pending_red'] as num?)?.toInt() ?? 0;
+    final missing = s['missing_emergency'] as String?;
+    final inside = (s['inside'] as num?)?.toInt();
+    final next = s['next_shift'] as Map?;
+    final active = (s['active'] as bool?) ?? true;
+    final punct = s['punctuality'] as Map?;
+    final photos = s['photo_24h'] as Map?;
+    final pDone = (photos?['done'] as num?)?.toInt() ?? 0;
+    final pMiss = (photos?['missed'] as num?)?.toInt() ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Panel(
+        onTap: () => widget.onOpen(s['id'] as String),
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(Icons.place_rounded, color: red > 0 ? AppColors.danger : AppColors.navy),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text((s['name'] as String?) ?? 'Sitio',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+            if (!active) const Pill('Inactivo', AppColors.muted),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+          ]),
+          const SizedBox(height: 6),
+          // Quién está de turno ahora, con llamada directa.
+          if (posts == 0)
+            const Text('Sin puestos configurados.', style: TextStyle(color: AppColors.muted))
+          else if (duty.isEmpty)
+            const Row(children: [
+              Icon(Icons.person_off_rounded, color: kOrange, size: 20),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text('Sin guarda de turno registrado',
+                    style: TextStyle(color: kOrange, fontWeight: FontWeight.w700)),
+              ),
+            ])
+          else
+            for (final g in duty)
+              InkWell(
+               borderRadius: BorderRadius.circular(8),
+               onTap: () => _guardSheet(g, (s['name'] as String?) ?? 'Sitio'),
+               child: Row(children: [
+                const Icon(Icons.shield_rounded, color: kOk, size: 20),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''} · desde ${_hm(g['since'] as String?)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (g['phone'] != null)
+                  IconButton(
+                    tooltip: 'Llamar al guarda',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.call_rounded, color: kOk),
+                    onPressed: () => callNumber(g['phone'] as String),
+                  ),
+                const Icon(Icons.info_outline_rounded, color: AppColors.muted, size: 18),
+              ]),
+              ),
+          if (punct != null) _punctLine(punct),
+          if (next != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text('Próximo turno: ${next['name'] ?? 'Guarda'} a las ${_hm(next['starts_at'] as String?)}',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+            ),
+          if (pend > 0 || missing != null || (inside ?? 0) > 0 || pDone + pMiss > 0) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              if (pend > 0) Pill('$pend alerta${pend == 1 ? '' : 's'} por atender', red > 0 ? AppColors.danger : kOrange),
+              if (missing != null) Pill('Falta $missing', AppColors.danger),
+              if (pDone + pMiss > 0)
+                Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}', pMiss > 0 ? kOrange : kOk),
+              if ((inside ?? 0) > 0) Pill('$inside visita${inside == 1 ? '' : 's'} dentro', AppColors.navy),
+            ]),
+          ],
+        ]),
+      ),
+    );
+  }
+
+}
