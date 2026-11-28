@@ -563,7 +563,13 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Reportes con foto')),
+      appBar: AppBar(title: const Text('Reportes con foto'), actions: [
+        IconButton(
+          tooltip: '¿Cómo funciona?',
+          icon: const Icon(Icons.info_outline_rounded),
+          onPressed: () => showPhotoReportsHelp(context),
+        ),
+      ]),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : (_error != null
@@ -786,6 +792,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
         child: TextField(
           controller: _num[key],
           keyboardType: TextInputType.number,
+          onChanged: (_) => setState(() {}),
           decoration: InputDecoration(labelText: f.$2),
         ),
       );
@@ -801,7 +808,17 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       ),
       numField('min_gap_minutes'),
       numField('max_gap_minutes'),
-      const Text('Con 150–240 min salen 3 o 4 avisos cada 12 h.', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+      Builder(builder: (_) {
+        final lo = int.tryParse(_num['min_gap_minutes']?.text.trim() ?? '') ?? 0;
+        final hi = int.tryParse(_num['max_gap_minutes']?.text.trim() ?? '') ?? 0;
+        final ok = lo > 0 && hi >= lo;
+        return Text(
+          ok
+              ? 'Con $lo–$hi min salen unos ${(720 / ((lo + hi) / 2)).round()} avisos cada 12 h.'
+              : 'El máximo debe ser igual o mayor que el mínimo.',
+          style: TextStyle(color: ok ? AppColors.muted : AppColors.danger, fontSize: 12),
+        );
+      }),
       numField('response_minutes'),
       numField('postpones_per_12h'),
       numField('postpone_minutes'),
@@ -840,4 +857,46 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       ),
     ]);
   }
+}
+
+
+/// Explicación corta de los reportes con foto (botón ⓘ).
+void showPhotoReportsHelp(BuildContext context) {
+  Widget p(String t, String d) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(t, style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 2),
+          Text(d),
+        ]),
+      );
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('¿Cómo funcionan los reportes con foto?',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          p('Para qué sirven',
+              'Reemplazan el "sin novedad" con foto por WhatsApp: prueban que el guarda está despierto, en el sitio y revisando los puntos.'),
+          p('1. Puntos', 'Agregue los lugares que el guarda debe fotografiar (entrada, parqueo, portón trasero…).'),
+          p('2. Cada cuánto',
+              'La app elige al azar un momento entre el mínimo y el máximo de minutos, así el guarda no sabe cuándo llega el siguiente aviso. Cada aviso pide un punto: el que lleva más tiempo sin foto.'),
+          p('3. El guarda',
+              'Le suena un aviso en el teléfono (aunque esté bloqueado). Tiene los "minutos para responder" para tomar la foto y marcar "Todo en orden" o "Hay una novedad". Puede posponer las veces que usted permita.'),
+          p('4. Si no responde', 'Queda alerta naranja y les llega a usted y al supervisor. Si el sitio pasa mucho tiempo sin fotos, sube a roja.'),
+          p('5. Solicitudes del cliente',
+              'El supervisor o el administrador pueden pedir una foto en ese momento, a nombre de un contacto del cliente.'),
+          p('Horas de descanso',
+              'Para turnos de un solo guarda 24 h (7×7): en ese horario los avisos se espacian, no se apagan.'),
+          p('Dónde se ve',
+              'En esta pantalla, la línea de tiempo de cada punto con sus fotos, y en el tablero del supervisor: "Reportes con foto 24 h: X de Y".'),
+        ]),
+      ),
+    ),
+  );
 }

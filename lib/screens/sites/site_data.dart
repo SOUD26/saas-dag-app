@@ -616,9 +616,10 @@ const surveyQuestions = [
   SurveyQ('incidentes', 'Incidentes del último año',
       options: ['Ninguno', 'Robo', 'Intrusión', 'Asalto', 'Otro'], multi: true),
   SurveyQ('proveedores', 'Ingreso de proveedores o mensajeros', options: ['A diario', 'A veces', 'Nunca']),
-  SurveyQ('pnc', 'PNC más cercana (dirección y teléfono)'),
-  SurveyQ('emergencias', 'Bomberos y hospital más cercanos'),
+  // PNC, bomberos y hospital ya no van aquí: se cargan en "Números de emergencia" del sitio
+  // (un número por fila, y el guarda los marca con un toque). Respuestas viejas quedan guardadas.
   SurveyQ('horario', 'Horario de operación del cliente'),
+  SurveyQ('direcciones', 'Dirección de la PNC, bomberos y hospital más cercanos (los teléfonos van en Números de emergencia)'),
   SurveyQ('observaciones', 'Observaciones'),
 ];
 
