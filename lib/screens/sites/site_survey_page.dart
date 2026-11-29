@@ -63,6 +63,79 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
     }
   }
 
+  static final _hoursRe = RegExp(r'^(\d{2}:\d{2}) a (\d{2}:\d{2})$');
+
+  String _two(int n) => n.toString().padLeft(2, '0');
+
+  Future<void> _pickHour(bool from) async {
+    final cur = _hoursRe.firstMatch((_a['horario'] as String?) ?? '');
+    final txt = cur == null ? (from ? '07:00' : '18:00') : cur.group(from ? 1 : 2)!;
+    final parts = txt.split(':');
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
+      helpText: from ? 'Abre a las' : 'Cierra a las',
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (t == null) return;
+    final v = '${_two(t.hour)}:${_two(t.minute)}';
+    setState(() {
+      final a = cur?.group(1) ?? '07:00';
+      final b = cur?.group(2) ?? '18:00';
+      _a['horario'] = from ? '$v a $b' : '$a a $v';
+    });
+  }
+
+  /// Horario del cliente: "24 horas" o "07:00 a 18:00" (con selector de hora).
+  Widget _hoursField() {
+    final v = (_a['horario'] as String?) ?? '';
+    final m = _hoursRe.firstMatch(v);
+    final legacy = v.isNotEmpty && v != '24 horas' && m == null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        ChoiceChip(
+          label: const Text('24 horas'),
+          selected: v == '24 horas',
+          onSelected: (on) => setState(() => on ? _a['horario'] = '24 horas' : _a.remove('horario')),
+        ),
+        ChoiceChip(
+          label: const Text('Horario fijo'),
+          selected: m != null,
+          onSelected: (on) => setState(() => on ? _a['horario'] = '07:00 a 18:00' : _a.remove('horario')),
+        ),
+      ]),
+      if (m != null) ...[
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _pickHour(true),
+              icon: const Icon(Icons.schedule_rounded),
+              label: Text('Abre ${m.group(1)}'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _pickHour(false),
+              icon: const Icon(Icons.schedule_rounded),
+              label: Text('Cierra ${m.group(2)}'),
+            ),
+          ),
+        ]),
+      ],
+      if (legacy)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('Respuesta anterior: "$v". Elija una opción para reemplazarla.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final n = surveyAnswered(_a);
@@ -95,7 +168,9 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(q.label, style: const TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
-                if (q.isText)
+                if (q.key == 'horario')
+                  _hoursField()
+                else if (q.isText)
                   TextField(
                     controller: _c(q.key),
                     textCapitalization: TextCapitalization.sentences,

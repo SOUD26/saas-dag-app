@@ -10,6 +10,7 @@ import '../sites/visit_history.dart';
 import '../sites/visitor_photos.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart';
+import 'client_form.dart';
 import 'admin_ui.dart';
 
 // ───────────────────────── Sitios ─────────────────────────
@@ -189,7 +190,7 @@ class ClientsView extends StatelessWidget {
                 toast(context, 'Esta cuenta no tiene empresa asignada.');
                 return;
               }
-              showNewClientDialog(context, cid, reload);
+              openClientForm(context, d: d, companyId: cid, reload: reload);
             },
             icon: const Icon(Icons.add_rounded),
             label: const Text('Nuevo cliente'),
@@ -204,7 +205,12 @@ class ClientsView extends StatelessWidget {
           for (final c in d.clients)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Panel(
+              child: InkWell(
+               borderRadius: BorderRadius.circular(12),
+               onTap: d.companyId == null
+                   ? null
+                   : () => openClientForm(context, d: d, companyId: d.companyId!, reload: reload, clientId: c.id),
+               child: Panel(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 child: Row(
                   children: [
@@ -223,8 +229,10 @@ class ClientsView extends StatelessWidget {
                       ),
                     ),
                     if (!c.active) const Pill('Inactivo', AppColors.muted),
+                    const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
                   ],
                 ),
+               ),
               ),
             ),
       ],

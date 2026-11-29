@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 
 import '../../theme.dart';
+import '../sites/guard_assign.dart' show editGuardSites;
 import 'admin_data.dart';
 import 'admin_sheets.dart';
 import 'admin_ui.dart';
@@ -191,6 +192,7 @@ class _AccessBodyState extends State<_AccessBody> {
   late final Set<String> _perms = {...(widget.d.userPerms[widget.s.id] ?? const <String>{})};
   bool _busy = false;
   late Set<String> _supSites = {...(widget.d.supAssign[widget.s.id] ?? const <String>{})};
+  late Set<String> _guardSites = {...(widget.d.assign[widget.s.id] ?? const <String>{})};
 
   /// El admin elige los sitios que ve este supervisor (alertas, pánico, relevos, bitácora).
   Future<void> _pickSites() async {
@@ -354,6 +356,48 @@ class _AccessBodyState extends State<_AccessBody> {
                     if (mounted) setState(() => _active = v);
                   }),
         ),
+        if (s.role == 'guard') ...[
+          const Divider(),
+          Row(
+            children: [
+              const Expanded(child: Text('Sitios y puesto', style: TextStyle(fontWeight: FontWeight.w700))),
+              TextButton.icon(
+                onPressed: (_busy || cid == null)
+                    ? null
+                    : () async {
+                        final opts = [
+                          for (final x in d.sites)
+                            if ((x.active && x.status == 'approved') || _guardSites.contains(x.id))
+                              (x.id, x.name),
+                        ]..sort((a, b) => a.$2.compareTo(b.$2));
+                        final res = await editGuardSites(context, guardId: s.id, sites: opts);
+                        if (res == null || !mounted) return;
+                        setState(() => _guardSites = res);
+                        await widget.reload();
+                      },
+                icon: const Icon(Icons.edit_location_alt_rounded),
+                label: const Text('Asignar'),
+              ),
+            ],
+          ),
+          if (_guardSites.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Ninguno. Sin sitio no puede iniciar turno ni aparece en Turnos.',
+                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [for (final id in _guardSites) Chip(label: Text(d.siteName(id)))],
+              ),
+            ),
+        ],
         if (s.role == 'supervisor') ...[
           const Divider(),
           Row(

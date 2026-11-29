@@ -78,6 +78,7 @@ class StaffFormPage extends StatefulWidget {
     required this.reload,
     this.person,
     this.initialRole,
+    this.initialClientId,
   });
 
   final AdminData d;
@@ -87,6 +88,9 @@ class StaffFormPage extends StatefulWidget {
 
   /// Alta: rol con el que abre el formulario (p. ej. 'company_admin').
   final String? initialRole;
+
+  /// Alta desde la ficha del cliente: cliente ya elegido.
+  final String? initialClientId;
 
   @override
   State<StaffFormPage> createState() => _StaffFormPageState();
@@ -98,7 +102,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
   final _email = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
-  String? _clientId;
+  late String? _clientId = widget.initialClientId;
 
   // Ficha
   final _fullName = TextEditingController(); // cliente / usuario

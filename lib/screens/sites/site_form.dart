@@ -448,7 +448,9 @@ class _SiteFormPageState extends State<SiteFormPage> {
             textCapitalization: TextCapitalization.words,
             decoration: InputDecoration(
               labelText: 'Nombre del cliente nuevo *',
-              helperText: widget.asAdmin ? null : 'El administrador lo crea al aprobar el sitio.',
+              helperText: widget.asAdmin
+                  ? 'Se crea al guardar. Complete sus datos después en la pestaña Clientes.'
+                  : 'El administrador lo crea al aprobar el sitio.',
             ),
           ),
         ],
@@ -904,8 +906,9 @@ class _SiteFormPageState extends State<SiteFormPage> {
           contentPadding: EdgeInsets.zero,
           value: _s.roundsRequired,
           onChanged: (v) => setState(() => _s.roundsRequired = v),
-          title: const Text('Rondas con QR'),
-          subtitle: const Text('Los puntos de control se registran en el módulo de rondas.'),
+          title: const Text('Rondas con QR (próximamente)'),
+          subtitle: const Text('El módulo de rondas aún no existe: esto solo anota lo que pide el cliente. '
+              'Mientras tanto, use Reportes con foto en la ficha del sitio.'),
         ),
         if (_s.roundsRequired)
           DropdownButtonFormField<int>(
