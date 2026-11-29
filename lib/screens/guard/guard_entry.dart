@@ -51,13 +51,139 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   String? _repeatLast4;
   bool _busy = false;
   bool _saved = false;
+  // Pase que dio el condómino (visita anunciada, trabajador, obra) y ficha del documento retenido.
+  List<Map<String, dynamic>> _passes = const [];
+  Map<String, dynamic>? _pass;
+  final _ticket = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _b.passesNow().then((p) {
+      if (mounted) setState(() => _passes = p);
+    });
+  }
+
+  static const _passKinds = {
+    'visit': 'Visita',
+    'frequent': 'Frecuente',
+    'delivery': 'Delivery',
+    'worker': 'Trabajador',
+    'works': 'Obra',
+  };
+
+  String _t(Object? v) => v is String && v.length >= 5 ? v.substring(0, 5) : '';
+
+  Future<void> _pickPass() async {
+    final q = TextEditingController();
+    final res = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final s = q.text.trim().toLowerCase();
+          final list = _passes
+              .where((p) => s.isEmpty ||
+                  '${p['person_name']} ${p['unit']} ${p['plate'] ?? ''}'.toLowerCase().contains(s))
+              .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('Anunciados para hoy', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: q,
+                  style: const TextStyle(fontSize: 20),
+                  decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Nombre, casa o placa'),
+                  onChanged: (_) => set(() {}),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView(shrinkWrap: true, children: [
+                    for (final p in list)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${p['person_name']}', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                        subtitle: Text([
+                          '${p['unit']}',
+                          _passKinds[p['kind']] ?? '',
+                          if (p['plate'] != null) fmtPlate(p['plate'] as String),
+                          if (p['exit_by'] != null) 'sale a las ${_t(p['exit_by'])}',
+                          if (p['inside'] == true) 'YA ESTÁ DENTRO',
+                        ].join(' · '), style: const TextStyle(fontSize: 17)),
+                        onTap: () => Navigator.pop(ctx, p),
+                      ),
+                    if (list.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Nadie con ese dato. Registre el ingreso normal y llame a la casa.',
+                            style: TextStyle(fontSize: 18, color: gSoft)),
+                      ),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+    q.dispose();
+    if (res == null || !mounted) return;
+    setState(() {
+      _pass = res;
+      _name.text = (res['person_name'] as String?) ?? '';
+      _unitId = res['unit_id'] as String?;
+      _unitLabel = res['unit'] as String?;
+      final k = res['kind'] as String?;
+      _visitType = k == 'delivery' ? 'delivery' : 'visit';
+      final plate = res['plate'] as String?;
+      if (plate != null && plate.isNotEmpty) {
+        _kind = 'vehicle';
+        _plate.text = fmtPlate(plate);
+        _step = 1;
+      } else {
+        _kind = 'pedestrian';
+        _step = 2;
+      }
+    });
+  }
+
+  Widget _passCard() {
+    final p = _pass;
+    if (p == null) return const SizedBox.shrink();
+    return GuardCard(
+      color: const Color(0xFFE8F5E9),
+      border: gGreen,
+      child: Text(
+        'Anunciado por ${p['unit']} · ${_passKinds[p['kind']] ?? ''}'
+        '${p['exit_by'] != null ? '\nDebe salir a las ${_t(p['exit_by'])}' : ''}'
+        '\nIgual revise el documento.',
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen),
+      ),
+    );
+  }
+
+  Widget _ticketField() => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: TextField(
+          controller: _ticket,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          decoration: const InputDecoration(
+            labelText: 'Ficha N.º (si deja su documento en garita)',
+            helperText: 'Al salir, busque esta ficha para devolverle el documento.',
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+      );
 
   @override
   void dispose() {
     // Si no se guardó, la foto del documento no se queda en el teléfono.
     final p = _photo;
     if (!_saved && p != null) deletePhoto(p);
-    for (final c in [_plate, _name, _doc, _dest, _other, _search, _unitSearch]) {
+    for (final c in [_plate, _name, _doc, _dest, _other, _search, _unitSearch, _ticket]) {
       c.dispose();
     }
     super.dispose();
@@ -336,6 +462,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
     return [
       _stepHeader('¿A dónde va?'),
+      _passCard(),
       GuardCard(
         child: Text(
           [
@@ -393,6 +520,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
             child: Text('Escriba para buscar la casa.', style: TextStyle(fontSize: 17, color: gSoft)),
           ),
       ],
+      _ticketField(),
     ];
   }
 
@@ -417,6 +545,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       if (_repeatOf != null) 'repeat_of': _repeatOf,
       if (_excBy != null) 'exception_by': _excBy,
       if (_excReason != null) 'exception_reason': _excReason,
+      if (_pass != null) 'pass_id': _pass!['id'],
+      if (_ticket.text.trim().isNotEmpty) 'ticket_no': _ticket.text.trim(),
+      if (_ticket.text.trim().isNotEmpty) 'doc_retained': true,
     };
     final photo = _photo;
     _photo = null;
@@ -436,7 +567,13 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           docKind: doc.isEmpty ? null : _docKind,
           docLast4: doc.length >= 4 ? doc.substring(doc.length - 4) : _repeatLast4,
           companyName: company,
-          destination: _unitLabel ?? (_dest.text.trim().isEmpty ? null : _dest.text.trim()),
+          destination: () {
+            final d = [
+              _unitLabel ?? (_dest.text.trim().isEmpty ? null : _dest.text.trim()),
+              if (_ticket.text.trim().isNotEmpty) 'ficha ${_ticket.text.trim()}',
+            ].whereType<String>().join(' · ');
+            return d.isEmpty ? null : d;
+          }(),
           synced: false,
         ),
       );
@@ -467,6 +604,13 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   List<Widget> _kindStep() => [
         _stepHeader('¿Qué entra?'),
+        if (_passes.isNotEmpty)
+          GuardButton(
+            icon: Icons.verified_user_rounded,
+            label: 'Anunciado por un condómino (${_passes.length})',
+            color: gGreen,
+            onTap: _pickPass,
+          ),
         GuardButton(
           icon: Icons.directions_car_rounded,
           label: 'Carro o camión',
@@ -519,6 +663,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final clean = _docClean;
     final suspicious = digits && clean.length == 13 && !dpiLooksValid(clean);
     return [
+      _passCard(),
       _stepHeader(_vehicle ? 'Documento del conductor' : 'Documento de la persona',
           sub: _rule == 'license'
               ? 'Este sitio solo permite entrar con LICENCIA. Tome la foto de frente.'
@@ -697,6 +842,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           ],
         ),
       ),
+      _ticketField(),
     ];
   }
 
@@ -786,6 +932,16 @@ class GuardEntryBackend implements EntryBackend {
       // Sin señal: flujo normal.
     }
     return null;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> passesNow() async {
+    try {
+      final res = await (session.siteId == null ? Future<dynamic>.value(const []) : supabase.rpc('site_passes_now', params: {'p_site': session.siteId})).timeout(const Duration(seconds: 6));
+      return [for (final x in (res as List? ?? const [])) if (x is Map) Map<String, dynamic>.from(x)];
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override

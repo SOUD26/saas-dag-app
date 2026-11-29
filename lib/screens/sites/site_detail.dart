@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate;
+import '../condo/residents_page.dart' show openResidents;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
@@ -646,6 +647,24 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.approved && s.id != null && widget.asAdmin && s.companyId != null)
         SiteGuardsCard(siteId: s.id!, companyId: s.companyId!),
       if (s.approved && s.id != null) SiteEmergencyCard(siteId: s.id!),
+      if (s.approved && s.id != null && widget.asAdmin)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Panel(
+            child: Row(children: [
+              const Icon(Icons.home_work_rounded, color: AppColors.navy),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text('Condóminos\nFases, casas, invitaciones, obras y avisos.',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+              FilledButton(
+                onPressed: () => openResidents(context, siteId: s.id!, siteName: s.name),
+                child: const Text('Abrir'),
+              ),
+            ]),
+          ),
+        ),
       _card('Datos', [
         _row('Cliente', _clientText(s)),
         if (s.address.trim().isNotEmpty) _row('Dirección', s.address),
