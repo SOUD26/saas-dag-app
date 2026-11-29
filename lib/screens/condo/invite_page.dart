@@ -2,12 +2,16 @@
 // Alta solo por invitación: sin este enlace no se puede crear una cuenta de condómino.
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../config.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'condo_data.dart';
+
+/// Clave donde se guarda la invitación mientras la persona entra con Google.
+const kPendingInvite = 'pending_invite';
 
 class InvitePage extends StatefulWidget {
   const InvitePage({super.key, required this.token, required this.onDone});
@@ -94,6 +98,10 @@ class _InvitePageState extends State<InvitePage> {
   Future<void> _google() async {
     setState(() => _busy = true);
     try {
+      try {
+        final p = await SharedPreferences.getInstance();
+        await p.setString(kPendingInvite, widget.token);
+      } catch (_) {}
       await supabase.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: kIsWeb ? '${Uri.base.origin}/?invitacion=${widget.token}' : AppConfig.mobileRedirect,
