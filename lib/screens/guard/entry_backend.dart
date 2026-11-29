@@ -18,6 +18,10 @@ abstract class EntryBackend {
   /// Si la placa ya vino a este sitio: nombre, documento (últimos 4), casa, visitas. null si no o sin señal.
   Future<Map<String, dynamic>?> recognizePlate(String plate);
 
+  /// Pases vigentes hoy que dieron los condóminos (visitas anunciadas, frecuentes, trabajadores, obra).
+  /// Lista vacía si no hay señal.
+  Future<List<Map<String, dynamic>>> passesNow();
+
   /// Toma la foto. [purpose] es 'plate' o 'doc'. null si se canceló o no hay cámara.
   Future<XFile?> capture(BuildContext context, String purpose, {int quality = 85, double maxWidth = 1600});
 

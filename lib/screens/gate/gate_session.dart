@@ -178,6 +178,16 @@ class GateEntryBackend implements EntryBackend {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> passesNow() async {
+    try {
+      final res = await supabase.rpc('gate_passes_now').timeout(const Duration(seconds: 6));
+      return [for (final x in (res as List? ?? const [])) if (x is Map) Map<String, dynamic>.from(x)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
   Future<XFile?> capture(BuildContext context, String purpose, {int quality = 85, double maxWidth = 1600}) async {
     final cam = g.camFor(purpose);
     if (webcamSupported && cam.isNotEmpty) {

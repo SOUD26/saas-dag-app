@@ -7,6 +7,9 @@ import '../models/profile.dart';
 import '../panic/panic.dart';
 import '../push/push.dart';
 import '../screens/admin/admin_home.dart';
+import '../screens/condo/client_home.dart';
+import '../screens/condo/invite_page.dart';
+import '../screens/condo/resident_home.dart';
 import '../screens/gate/gate_home.dart';
 import '../screens/gate/gate_link_page.dart';
 import '../screens/guard/guard_home.dart';
@@ -71,11 +74,25 @@ class _AuthGateState extends State<AuthGate> {
 
   bool get _isGate => supabase.auth.currentUser?.appMetadata['kind'] == 'gate';
 
+  /// Enlace de invitación de un condómino (?invitacion=CÓDIGO).
+  String? _invite = Uri.base.queryParameters['invitacion'];
+
   @override
   Widget build(BuildContext context) {
     final code = _gateCode;
     if (code != null && !_isGate) {
       return GateLinkPage(code: code, onCancel: () => setState(() => _gateCode = null));
+    }
+    final invite = _invite;
+    if (invite != null && !_isGate) {
+      return InvitePage(
+        token: invite,
+        onDone: () => setState(() {
+          _invite = null;
+          _userId = supabase.auth.currentUser?.id;
+          _profile = _load();
+        }),
+      );
     }
     if (_userId == null) return const LoginScreen();
     // La garita no tiene perfil: abre directo (también sin señal, con lo guardado).
@@ -118,6 +135,8 @@ class _AuthGateState extends State<AuthGate> {
           return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
         }
         if (profile.role == AppRole.guard) return PushGate(child: GuardHome(profile: profile));
+        if (profile.role == AppRole.client) return ClientHome(profile: profile);
+        if (profile.role == AppRole.resident) return ResidentHome(profile: profile);
         return RoleScreen(profile: profile);
       },
     );
