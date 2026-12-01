@@ -75,6 +75,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | Números de emergencia | `emergency_card.dart` | PNC, bomberos, hospital, encargado del cliente | RPC `save_site_emergency`; tabla `site_emergency_numbers` |
 | Garita | `gate_card.dart` | Porteros con PIN, dispositivos vinculados, código/QR de vinculación | RPC `gatekeepers_list`, `gatekeeper_save`, `gate_devices_list`, `gate_link_create`, `gate_device_revoke` |
 | Reportes con foto | `photo_reports.dart` | Puntos de foto, horarios, retención, solicitar una foto, ver fotos y "último reporte hace X" | RPC `photo_overview`, `save_photo_settings`, `save_photo_points`, `set_site_photo_retention`, `photo_request`; tablas `photo_*`; bucket `photo_reports` |
+| Rondas con QR (admin y supervisor) | `patrol.dart`, `patrol_print*.dart` | Puntos de ronda con código automático (crear, renombrar, desactivar, cambiar código), ver e imprimir QR, horario de rondas, últimas rondas | RPC `save_patrol_points`, `patrol_regenerate_code`, `save_patrol_settings`, `patrol_status`; tablas `patrol_*` (lectura) |
 | Historial de visitas | `visit_history.dart` | Buscador único por placa, DPI, nombre o empresa | RPC `search_visits` |
 | Empresas que visitan | `visitor_companies.dart` | Lista que el guarda elige al registrar un ingreso | tabla `visitor_companies` |
 | Fotos de documentos | `visitor_photos.dart` | Ver y borrar fotos de DPI/licencia (solo administrador y súper admin) | RPC `clear_entry_photos`; tabla `access_entries`; bucket `visitor_docs` |
@@ -93,6 +94,7 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 | Relevo | `guard_checklist.dart` | El que entra recibe y el que sale entrega, a ciegas | RPC `post_checklist`, `record_handover` |
 | Parte del incidente | `guard_incident.dart` | Se llena después del pánico, ya a salvo | RPC `submit_incident_report` |
 | Reportes con foto | `guard_reports.dart` | Avisos de foto de punto: tomar, posponer, "no puedo salir" | RPC `photo_guard_tasks`, `photo_submit`, `photo_postpone`, `photo_cannot_leave` |
+| Ronda con QR | `guard_patrol.dart`, `patrol_code.dart` | Tarjeta "Toca la ronda" con los puntos, escanear con la cámara (valida sin señal con md5), cola sin señal | RPC `patrol_guard_state`, `patrol_scan` (cola `patrol_scan`) |
 | Relevo atrasado | `guard_relief.dart` | Aviso si el relevo no llegó a la hora | RPC `guard_relief_status` |
 
 ## 7. Garita (computadora o teléfono del sitio, sin perfil) — `lib/screens/gate/`
