@@ -50,7 +50,7 @@ Valen para Claude y para cualquiera que toque el código.
 - Flutter 3.50.1 se puede instalar en el entorno de trabajo (descarga desde storage.googleapis.com) para correr `flutter analyze` y `flutter test` ahí; compilar el APK y la web sigue siendo cosa del CI. Desde el entorno no se ve la app funcionando ni se llega a Supabase.
 - Si Flutter no se puede instalar, compilar vía GitHub Actions y leer el resultado con `gh run list --branch <rama>` y `gh run view <id> --log | grep "error •"`.
 - Mapa de pantallas (qué hace cada una y qué datos usa): `docs/mapa-de-pantallas.md`. Si se cambia una pantalla, se actualiza su fila en el mismo PR.
-- Cada migración SQL se aplica en Supabase y se guarda también en `supabase/migrations`.
+- Cada migración SQL se aplica en Supabase y se guarda también en `supabase/migrations`, **con la misma versión (fecha) que quedó en la base** (`list_migrations` o `select version, name from supabase_migrations.schema_migrations`). Si el archivo lleva otra fecha, `supabase db push` intentaría aplicarla otra vez (pasó con 19 archivos, corregido el 2026-12-01).
 - Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
 - El CI usa bash con `pipefail`; el registro completo de cada build queda en la rama `ci-logs` (`git fetch origin ci-logs`, `git show FETCH_HEAD:logs/04-build-apk.txt`). Un plugin nativo nuevo puede romper solo el APK: reglas de R8 en `android/app/proguard-rules.pro` (las regenera `ci/patch_android.py`).
 - Desde la terminal no se llega a `*.supabase.co`: probar almacenamiento por SQL (insertar en `storage.objects` como cada rol).
