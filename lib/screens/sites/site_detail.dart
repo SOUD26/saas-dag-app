@@ -659,6 +659,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     style: TextStyle(fontWeight: FontWeight.w700)),
               ),
               FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                 onPressed: () => openResidents(context, siteId: s.id!, siteName: s.name),
                 child: const Text('Abrir'),
               ),
