@@ -27,7 +27,7 @@ class _AlertThreadState extends State<AlertThread> {
     try {
       final rows = await supabase
           .from('alert_messages')
-          .select('author_name, author_role, body, created_at')
+          .select('author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
           .order('created_at');
       if (mounted) setState(() => _rows = [for (final r in rows) Map<String, dynamic>.from(r)]);
@@ -64,7 +64,9 @@ class _AlertThreadState extends State<AlertThread> {
             margin: const EdgeInsets.only(bottom: 6),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: r['author_role'] == 'guard' ? const Color(0xFFFFF3E0) : const Color(0xFFE8F5E9),
+              color: r['author_role'] == 'guard'
+                  ? const Color(0xFFFFF3E0)
+                  : (r['kind'] == 'resolved' ? const Color(0xFFC8E6C9) : const Color(0xFFE8F5E9)),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
