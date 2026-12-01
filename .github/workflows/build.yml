@@ -7,6 +7,12 @@ on:
     paths-ignore:
       - 'supabase/**'
       - 'README.md'
+  # Revisión rápida de cada pull request (no compila ni publica nada).
+  pull_request:
+    branches: [app-login, main]
+    paths-ignore:
+      - 'supabase/**'
+      - 'README.md'
 
 permissions:
   contents: write
@@ -31,6 +37,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Versión fija: así un Flutter nuevo no rompe el build sin que nadie toque el código.
+          flutter-version: 3.50.1
           cache: true
 
       - name: Llave de firma estable (para que el APK se actualice sin desinstalar)
@@ -56,15 +64,53 @@ jobs:
       - name: Analizar
         run: flutter analyze --no-fatal-infos 2>&1 | tee ci-logs/02-analyze.txt
 
+      - name: Pruebas
+        run: |
+          # Si todavía no hay pruebas, no falla: lo dice y sigue.
+          if [ -d test ] && [ -n "$(find test -name '*_test.dart' -print -quit)" ]; then
+            flutter test 2>&1 | tee ci-logs/02b-test.txt
+          else
+            echo "Sin pruebas todavía (no hay archivos *_test.dart en test/)" | tee ci-logs/02b-test.txt
+          fi
+
+      # Solo si algo falló: muestra el error exacto (archivo y línea) en la página del PR/build.
+      - name: Mostrar el error exacto
+        if: failure()
+        run: |
+          {
+            echo "## Falló la revisión"
+            echo
+            echo "Errores y avisos del analizador (archivo:línea):"
+            echo '```'
+            grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || echo "(ninguno en el analizador)"
+            echo '```'
+            echo "Pruebas que fallaron:"
+            echo '```'
+            grep -hE "\[E\]|Some tests failed|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Marca cada error en su archivo y línea dentro del PR.
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null | awk -F ' • ' '{
+            split($3, loc, ":");
+            sub(/^[ \t]+/, "", $1);
+            printf "::%s file=%s,line=%s,col=%s::%s\n", ($1=="error" ? "error" : "warning"), loc[1], loc[2], loc[3], $2
+          }' || true
+          echo "--- Detalle completo ---"
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || true
+          grep -hE "\[E\]|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+
       - name: Compilar web
+        if: ${{ github.event_name != 'pull_request' }}
         run: flutter build web --release --pwa-strategy=none 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
+        if: ${{ github.event_name != 'pull_request' }}
         run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
       # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
       - name: Armar sitio (web + enlaces al APK)
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           mkdir -p site
           cp -r build/web/. site/
@@ -92,6 +138,7 @@ jobs:
           ls -la build/app/outputs/flutter-apk/
 
       - name: Publicar APK en GitHub Releases
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -104,23 +151,25 @@ jobs:
           gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
 
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
         with:
           name: saas-dag-apk
           path: build/app/outputs/flutter-apk/*.apk
 
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
         with:
           name: saas-dag-web
           path: build/web
 
       - name: Publicar en Cloudflare Pages
-        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        if: ${{ github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
           npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
           npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g' | tee ci-logs/05-deploy.txt
 
       - name: Guardar carpetas android/web generadas
-        if: success()
+        if: ${{ success() && github.event_name != 'pull_request' }}
         run: |
           if [ -n "$(git status --porcelain android web)" ]; then
             git config user.name "github-actions[bot]"
@@ -132,6 +181,8 @@ jobs:
 
       - name: Publicar registro en la rama ci-logs
         if: always()
+        env:
+          LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}
         run: |
           mkdir -p /tmp/logs
           cp -r ci-logs/. /tmp/logs/ 2>/dev/null || true
@@ -143,4 +194,4 @@ jobs:
           mkdir -p logs && cp -r /tmp/logs/. logs/
           git add -f logs
           git commit -m "logs del build" --quiet
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:"$LOGS_BRANCH"

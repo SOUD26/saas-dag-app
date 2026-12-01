@@ -1,0 +1,122 @@
+# Mapa de pantallas
+
+Qué pantallas tiene la app, qué hace cada una y de dónde saca sus datos. Sale de leer el código en `lib/` (2026-12-01); **no** de verlas funcionando. Las decisiones y reglas del producto están en `CLAUDE.md`: aquí no se repiten.
+
+Cómo leerlo: "RPC" = función de la base de datos que la pantalla llama; "tabla" = consulta directa; "Edge" = función de servidor. Si una pantalla cambia, se actualiza su fila en el mismo PR.
+
+## 1. Cómo se decide qué pantalla ve cada quien
+
+Lo decide `lib/auth/auth_gate.dart`, en este orden:
+
+| Si… | Se ve | Datos |
+|---|---|---|
+| La dirección trae `?garita=CÓDIGO` | `GateLinkPage`: vincula este navegador como garita de un sitio | Edge `gate-link` |
+| La dirección trae `?invitacion=CÓDIGO` | `InvitePage`: alta del condómino por invitación | RPC `member_invite_info`, Edge `resident-invite` |
+| No hay sesión | `LoginScreen`: Google o correo/usuario + contraseña | Supabase Auth |
+| La sesión es de garita (`app_metadata.kind = gate`, sin perfil) | `GateHome` | RPC `gate_*` |
+| El perfil no existe, está inactivo o falla la carga | `NoAccessScreen` | tabla `profiles` |
+| Rol `super_admin` | `SuperHome` | — |
+| Rol `company_admin` | `AdminHome` (con `PushGate` + `PanicHost`) | — |
+| Rol `supervisor` | `SupervisorHome` (con `PushGate` + `PanicHost`) | — |
+| Rol `monitoreo` | `MonitorHome` (con `PushGate` + `PanicHost` sin botón) | — |
+| Rol `guard` | `GuardHome` (con `PushGate`) | — |
+| Rol `client` | `ClientHome` | — |
+| Rol `resident` | `ResidentHome` | — |
+
+`RoleScreen` (pantalla vacía por rol) ya no se alcanza desde `AuthGate` porque los 7 roles tienen pantalla; solo se usa como selector de vista previa del súper admin (`RolePreviewPicker`).
+
+## 2. Súper admin ("Nosotros") — `lib/screens/super/`
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Inicio | `super_home.dart` | Lista de todas las empresas de seguridad, con su estado y avisos de documentos | vista `company_summary`; RPC `document_alerts` (vía `super_data.dart`) |
+| Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa | Edge `admin-users`; abre `AdminHome` |
+| Alta/edición de empresa | `company_form.dart` | Datos, NIT, licencia DIGESSP, suscripción; activar/suspender | tablas `companies`, `company_subscriptions`, `documents`, `document_types` |
+| Vista previa por rol | `role_screen.dart` | Abre la pantalla real del administrador o del supervisor sin cerrar sesión | — |
+
+## 3. Administrador de empresa — `lib/screens/admin/`
+
+`AdminHome` es el centro de mando; abajo (o al lado, en pantalla ancha) tiene 6 secciones: **Panel, Alertas, Sitios, Personal, Turnos, Clientes**. Todas las consultas del panel están en `admin_data.dart`.
+
+| Sección / pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Panel | `admin_home.dart` | Indicadores del día y lista "por revisar": alertas, sitios por aprobar, sitios sin guarda o sin supervisor, guardas verificados hoy, documentos por vencer | tablas `alerts`, `shift_verifications`, `shift_log`, `sites`, `guard_sites`, `supervisor_sites` |
+| Alertas | `alert_views.dart`, `admin_sheets.dart` | Bandeja de las 3 niveles; revisar, reabrir, ver detalle | RPC `review_alert`, `reopen_alert`, `review_verification`, `reopen_verification` |
+| Sitios | `admin_views.dart` | Lista de sitios con estado; abre la ficha del sitio (sección 5) | tabla `sites` |
+| Personal | `admin_access.dart` | Lista de personal, activar/desactivar, funciones extra (permisos), cambiar contraseña, "Sitios que supervisa" | tablas `profiles`, `permissions`, `user_permissions`; RPC `set_supervisor_sites`; Edge `admin-users` |
+| Alta/ficha de persona | `staff_form.dart`, `staff_file.dart` | Cuenta + foto + ficha de RR. HH. + documentos con vencimiento | RPC `staff_precheck`, `save_staff_file`, `document_alerts`; tablas `profiles`, `staff_records`, `documents`; bucket `avatars` |
+| Alertas de documentos | `staff_form.dart` (`DocAlertsPage`) | Documentos vencidos o por vencer de todo el personal | RPC `document_alerts` |
+| Turnos | `admin_shifts.dart` | Programar turnos y ver la bitácora de llegada de cada guarda | tablas `shifts`, `shift_log` |
+| Relevos cubiertos | `coverage_page.dart` | Quién cubrió un puesto porque el relevo no llegó y cuánto tiempo | tabla `shift_coverages` |
+| Clientes | `admin_views.dart` | Lista de clientes (condominios, residenciales, ofibodegas) | tabla `clients` |
+| Ficha del cliente | `client_form.dart` | Datos completos del cliente y sus sitios | RPC `save_client`, `set_client_sites` |
+| Tarjeta de monitoreo | `monitor_settings_card.dart` | Exigir monitoreo 24/7 y cada cuántos minutos se pregunta si sigue presente | RPC `monitor_status`, `set_monitoring`; tabla `companies` |
+| Cubrir monitoreo | `admin_home.dart` | Ícono que abre `MonitorHome` con el usuario del administrador | — |
+
+## 4. Supervisor y monitoreo
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Inicio del supervisor | `supervisor/supervisor_home.dart` | Lo que hay que atender y el estado de cada sitio; "Cubrir monitoreo" con un código | RPC `supervisor_overview`, `monitor_code_redeem` |
+| Tarjeta de sitio | `supervisor/site_board.dart` | De turno, puntualidad, próximo relevo, reportes con foto, números de emergencia, visitas dentro. La comparten supervisor y monitoreo | datos de `supervisor_overview` |
+| Central de monitoreo | `monitor/monitor_home.dart` | Turno con latido y pregunta de presencia, tablero de alertas de todos los sitios, código de relevo; sirena en la web y pantalla encendida | RPC `monitor_start`, `monitor_beat`, `monitor_end`, `monitor_status`, `monitor_code_create`, `monitor_cover_end`, `supervisor_overview`; tabla `monitor_shifts` |
+
+## 5. Sitios (lo usan administrador y supervisor) — `lib/screens/sites/`
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Ficha del sitio | `site_detail.dart` | Todo lo de un sitio en una pantalla, con tarjetas; el supervisor propone, el administrador aprueba o devuelve | RPC `site_inside`, `approve_site`, `return_site`; tablas `access_entries`, `site_log` |
+| Formulario del sitio | `site_form.dart` | Datos, mapa y perímetro, puestos, consignas, implementos, casas | RPC `save_site`, `save_site_units`, `set_site_mode`, `set_site_vehicle_doc_rule` (vía `site_data.dart`) |
+| Levantamiento de seguridad | `site_survey_page.dart` | Cuestionario del sitio, llenado por supervisor o administrador | RPC `save_site_survey` |
+| Alertas del sitio | `site_alerts_card.dart` | Alertas rojas y naranjas; "Entendido" / "Voy en camino" | tabla `alerts`; RPC `alert_respond` |
+| Relevo no llegó | `relief_card.dart` | Aparece solo si un puesto espera relevo; decidir que el guarda siga o lo cubra el supervisor | RPC `relief_status`, `relief_ack`, `relief_decide` |
+| Guardas del sitio | `guard_assign.dart` | Asignar guardas a puestos | RPC `set_site_guards`, `set_guard_sites`; tablas `guard_sites`, `site_posts`, `profiles` |
+| Supervisores del sitio | `supervisors_card.dart` | Asignar supervisores (sin supervisor, las alertas van al administrador) | RPC `site_supervisors`, `set_site_supervisors` |
+| Números de emergencia | `emergency_card.dart` | PNC, bomberos, hospital, encargado del cliente | RPC `save_site_emergency`; tabla `site_emergency_numbers` |
+| Garita | `gate_card.dart` | Porteros con PIN, dispositivos vinculados, código/QR de vinculación | RPC `gatekeepers_list`, `gatekeeper_save`, `gate_devices_list`, `gate_link_create`, `gate_device_revoke` |
+| Reportes con foto | `photo_reports.dart` | Puntos de foto, horarios, retención, solicitar una foto, ver fotos y "último reporte hace X" | RPC `photo_overview`, `save_photo_settings`, `save_photo_points`, `set_site_photo_retention`, `photo_request`; tablas `photo_*`; bucket `photo_reports` |
+| Historial de visitas | `visit_history.dart` | Buscador único por placa, DPI, nombre o empresa | RPC `search_visits` |
+| Empresas que visitan | `visitor_companies.dart` | Lista que el guarda elige al registrar un ingreso | tabla `visitor_companies` |
+| Fotos de documentos | `visitor_photos.dart` | Ver y borrar fotos de DPI/licencia (solo administrador y súper admin) | RPC `clear_entry_photos`; tabla `access_entries`; bucket `visitor_docs` |
+| Catálogo de implementos | `implement_catalog.dart` | Tipos de implemento y su nivel de alerta | tabla `implement_types` |
+
+## 6. Guarda (APK, funciona sin señal) — `lib/screens/guard/`
+
+Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`, cola con id y hora) y se envía solo cuando hay señal.
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Inicio | `guard_home.dart` | Turno con GPS, consignas, cambiar de sitio, supervisor con foto y llamada, botón de pánico | RPC `guard_context` (vía `guard_session.dart`), `record_verification`; tabla `panic_events`; bucket `avatars` |
+| Ingreso | `guard_entry.dart` | Qué entra → placa (foto) → documento (foto) → de dónde viene → guardar; también lo usa la garita | RPC `register_entry`, `recognize_plate`, `site_passes_now`; Edge `ocr-reader` (vía `cloud_reader.dart`); bucket `visitor_docs` (al subir, vía `guard_store.dart`) |
+| Quién está dentro | `guard_inside.dart` | Lista de dentro, un toque en "Salió" | RPC `register_exit`, `site_inside` |
+| Bitácora | `guard_log.dart` | Novedades del sitio | RPC `add_log_entry`; tabla `site_log` |
+| Relevo | `guard_checklist.dart` | El que entra recibe y el que sale entrega, a ciegas | RPC `post_checklist`, `record_handover` |
+| Parte del incidente | `guard_incident.dart` | Se llena después del pánico, ya a salvo | RPC `submit_incident_report` |
+| Reportes con foto | `guard_reports.dart` | Avisos de foto de punto: tomar, posponer, "no puedo salir" | RPC `photo_guard_tasks`, `photo_submit`, `photo_postpone`, `photo_cannot_leave` |
+| Relevo atrasado | `guard_relief.dart` | Aviso si el relevo no llegó a la hora | RPC `guard_relief_status` |
+
+## 7. Garita (computadora o teléfono del sitio, sin perfil) — `lib/screens/gate/`
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Vincular | `gate_link_page.dart` | Vincula el navegador con el código del administrador (10 min, un solo uso) | Edge `gate-link` |
+| Garita | `gate_home.dart` | Portero elige su nombre y pone su PIN; registra ingresos y salidas, ve quién está dentro y las cámaras USB | RPC `gate_context`, `gate_start`, `gate_end`, `gate_inside`, `gate_register_entry`, `gate_register_exit`, `gate_recognize_plate`, `gate_passes_now` (vía `gate_session.dart`) |
+
+## 8. Condominios — `lib/screens/condo/`
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Inicio del cliente | `client_home.dart` | Administración del condominio (rol `client`): sus sitios; entra a la administración | RPC `my_client_sites` |
+| Administración del condominio | `residents_page.dart` | Pestañas **Casas** (fases/torres, casas, titulares, invitaciones por WhatsApp), **Obras** (aprobar permisos, hora de cierre de trabajadores), **Avisos** (publicar y retirar) | RPC `residents_overview`, `save_site_area`, `save_area_units`, `save_unit_member`, `create_member_invite`, `review_works_permit`, `set_workers_curfew`, `publish_notice`, `retract_notice` |
+| App del condómino | `resident_home.dart` | Anunciar visitas y trabajadores, quién está dentro de su casa, responder si alguien no ha salido, avisos, familia, permisos de obra | RPC `my_homes`, `my_unit_activity`, `my_notices`, `save_visit_pass`, `cancel_visit_pass`, `entry_resident_reply`, `request_works_permit`, `mark_notice_read`, `save_unit_member` |
+| Invitación | `invite_page.dart` | Alta del condómino con el enlace de un solo uso | RPC `member_invite_info`; Edge `resident-invite` |
+
+## 9. Transversales
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Botón y alarma de pánico | `panic/panic.dart` | Cuenta atrás de 5 s y envío; alarma a supervisor/administrador/monitoreo; llamadas de emergencia (`emergency_calls.dart`). RPC `trigger_panic`, `attend_panic` |
+| Permisos y avisos del teléfono | `push/push.dart`, `native_alarm.dart`, `notice_router.dart` | Puerta de permisos (notificaciones, alarma), registro del teléfono (`register_device_token`), alarma de prueba, abrir el aviso tocado |
+| Inicio de sesión | `login_screen.dart` | Google o correo/usuario + contraseña |
+| Sin acceso | `no_access_screen.dart` | Cuenta sin perfil, desactivada o con error de carga |
+| Piezas comunes | `lib/widgets/`, `theme.dart` | Campo de fecha en español, formatos, marca, colores |
