@@ -330,6 +330,43 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Entregar y salir ─────────────────────────
 
+  /// El guarda contesta el mensaje de su supervisor. Sin señal queda en cola y sale solo.
+  Future<void> _replyToAlert(GuardSession s, String alertId, String title) async {
+    final c = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Su respuesta'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 4,
+          maxLength: 600,
+          decoration: const InputDecoration(hintText: 'Ej. Estoy en mi puesto, todo en orden'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty || !mounted) return;
+    final id = newId();
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'alert_reply',
+      label: 'Respuesta al supervisor',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': alertId, 'p_body': text},
+    ));
+    await s.sync();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(s.pending > 0 ? 'Sin señal: se enviará sola.' : 'Respuesta enviada.',
+            style: const TextStyle(fontSize: 18))));
+    _changed();
+  }
+
   Future<void> _deliver() async {
     final s = _s;
     final post = s?.dutyPost;
@@ -510,14 +547,26 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           GuardCard(
             color: const Color(0xFFE8F5E9),
             border: gGreen,
-            child: Text(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(
               '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
               '${r['name'] != null ? ' (${r['name']})' : ''}'
               '${r['note'] != null ? '\n«${r['note']}»' : ''}'
               '\n${r['title'] ?? ''}'
               '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
-            ),
+              ),
+              if (r['alert_id'] != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _replyToAlert(s, r['alert_id'] as String, r['title'] as String? ?? 'Alerta'),
+                    icon: const Icon(Icons.reply_rounded),
+                    label: const Text('Responderle a mi supervisor', style: TextStyle(fontSize: 17)),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  ),
+                ),
+            ]),
           ),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
