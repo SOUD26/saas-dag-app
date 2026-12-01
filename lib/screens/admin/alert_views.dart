@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../sites/alert_thread.dart';
 import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
@@ -271,6 +272,10 @@ class _AlertSheetState extends State<_AlertSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Text('• $l'),
               ),
+          ],
+          if (a.guardId != null) ...[
+            const SizedBox(height: 14),
+            AlertThread(alertId: a.id),
           ],
           if (a.source == 'handover') ...[
             const SizedBox(height: 10),

@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
+import 'alert_thread.dart';
 import 'site_data.dart' show kOrange;
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
@@ -65,7 +66,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     reload();
   }
 
-  static bool _pending(Map<String, dynamic> a) => a['response_kind'] == null && a['reviewed_at'] == null;
+  /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
+  /// o con una contestación del guarda más nueva que la última respuesta.
+  static bool _pending(Map<String, dynamic> a) {
+    if (a['reviewed_at'] != null) return false;
+    final kind = a['response_kind'];
+    if (kind == null || kind == 'text') return true;
+    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
+    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
+    return reply != null && (at == null || reply.isAfter(at));
+  }
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
@@ -77,7 +87,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       var q = supabase
           .from('alerts')
           .select('id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
-              'response_note, response_at, reviewed_at, review_note, sites(name)')
+              'response_note, response_at, guard_reply_at, reviewed_at, review_note, sites(name)')
           .inFilter('severity', ['red', 'orange'])
           .gte('created_at', DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String());
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
@@ -176,7 +186,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 const SizedBox(height: 10),
                 Text(a['detail'] as String, style: const TextStyle(fontSize: 15)),
               ],
-              if (resp != null) ...[
+              if (guard) ...[
+                const SizedBox(height: 10),
+                AlertThread(alertId: a['id'] as String),
+              ] else if (resp != null) ...[
                 const SizedBox(height: 10),
                 Align(alignment: Alignment.centerLeft, child: _respPill(a)),
               ],

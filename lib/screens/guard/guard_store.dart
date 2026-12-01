@@ -365,6 +365,8 @@ class GuardStore {
         return _sendReport(op);
       case 'report_cannot':
         return supabase.rpc('photo_cannot_leave', params: op.params);
+      case 'alert_reply':
+        return supabase.rpc('alert_reply', params: op.params);
     }
     throw StateError('registro desconocido: ${op.kind}');
   }
