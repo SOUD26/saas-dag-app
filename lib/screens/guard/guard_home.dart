@@ -334,6 +334,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = _s;
     final post = s?.dutyPost;
     if (s == null || post == null) return;
+    // Entregar antes de la hora de salida deja el puesto solo: se pide confirmar y se avisa al supervisor.
+    final now = DateTime.now();
+    for (final raw in (s.ctx?['shifts'] as List<dynamic>? ?? const [])) {
+      final sh = Map<String, dynamic>.from(raw as Map);
+      if (sh['site_id'] != s.siteId) continue;
+      final st = DateTime.tryParse(sh['starts_at'] as String? ?? '');
+      final en = DateTime.tryParse(sh['ends_at'] as String? ?? '');
+      if (st == null || en == null || st.isAfter(now) || !en.isAfter(now.add(const Duration(minutes: 15)))) continue;
+      final go = await askYesNo(context, 'Su turno termina a las ${hhmm(en.toLocal())}',
+          sub: 'Si entrega ahora, el puesto queda sin guarda y su supervisor recibe un aviso. ¿Entregar de todos modos?',
+          yes: 'Entregar', no: 'Seguir en el puesto', color: gRed);
+      if (!go || !mounted) return;
+      break;
+    }
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => GuardChecklistPage(session: s, post: post, kind: 'delivery')),
     );
