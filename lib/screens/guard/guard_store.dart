@@ -222,6 +222,14 @@ class GuardStore {
   Future<void> addDoneReport(String panicId) =>
       _p.setStringList(_k('done_reports'), [...doneReports.where((x) => x != panicId).take(20), panicId]);
 
+  // ───── Rondas con QR (lo último que bajó el teléfono y lo que ya escaneó sin señal) ─────
+  Map<String, dynamic>? patrolState(String siteId) => _map('patrol:$siteId');
+  Future<void> setPatrolState(String siteId, Map<String, dynamic> m) => _put('patrol:$siteId', m);
+  Set<String> patrolLocalDone(String roundId) =>
+      {for (final x in (_map('pdone:$roundId')?['ids'] as List<dynamic>? ?? const [])) x as String};
+  Future<void> addPatrolLocalDone(String roundId, String pointId) =>
+      _put('pdone:$roundId', {'ids': {...patrolLocalDone(roundId), pointId}.toList()});
+
   // ───── Cola de envío ─────
   List<GuardOp> get outbox => [for (final j in _list('outbox')) GuardOp.fromJson(j)];
   Future<void> _saveOutbox(List<GuardOp> l) => _put('outbox', [for (final o in l) o.toJson()]);
@@ -367,6 +375,8 @@ class GuardStore {
         return supabase.rpc('photo_cannot_leave', params: op.params);
       case 'alert_reply':
         return supabase.rpc('alert_reply', params: op.params);
+      case 'patrol_scan':
+        return supabase.rpc('patrol_scan', params: op.params);
     }
     throw StateError('registro desconocido: ${op.kind}');
   }

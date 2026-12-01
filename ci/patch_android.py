@@ -14,7 +14,7 @@ if "android.permission.INTERNET" not in text:
     )
 
 # Ubicación: el supervisor marca el sitio con "Usar mi ubicación" y el guarda inicia turno con GPS.
-for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
+for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "CAMERA"):
     if f"android.permission.{perm}" not in text:
         text = text.replace(
             "<application",

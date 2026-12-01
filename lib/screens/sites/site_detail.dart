@@ -9,6 +9,7 @@ import '../condo/residents_page.dart' show openResidents;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
+import 'patrol.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
 import 'site_alerts_card.dart';
@@ -710,6 +711,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.approved && s.visitorControl && s.id != null) GateSiteCard(siteId: s.id!, asAdmin: widget.asAdmin),
       if (s.approved && s.visitorControl) _entriesCard(s),
       if (s.approved && s.id != null) PhotoReportsSiteCard(siteId: s.id!, contacts: s.contacts, asAdmin: widget.asAdmin),
+      if (s.approved && s.id != null) PatrolSiteCard(siteId: s.id!, siteName: s.name),
       if (s.approved) _logCard(),
       _card('Administradores y contactos del cliente', [
         if (s.contacts.isEmpty) const Text('Sin contactos registrados.', style: TextStyle(color: AppColors.muted)),
