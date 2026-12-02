@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/breathing.dart';
 import 'admin_data.dart';
 
 // "Bien" ya no es verde: el color es de las alertas. kWarn es el naranja de alerta.
@@ -26,28 +27,33 @@ class Panel extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.onTap,
+    this.breathing = false,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final VoidCallback? onTap;
 
+  /// Alerta roja: la tarjeta respira por dentro (widgets/breathing.dart).
+  final bool breathing;
+
   @override
   Widget build(BuildContext context) {
+    final card = Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: AppColors.line),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(padding: padding, child: child),
+      ),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), boxShadow: kCardShadow),
-      child: Material(
-        color: Colors.white,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: AppColors.line),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(padding: padding, child: child),
-        ),
-      ),
+      child: breathing ? BreathingSurface(child: card) : card,
     );
   }
 }
@@ -95,6 +101,7 @@ class Kpi extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Panel(
+      breathing: color == AppColors.danger, // un contador en rojo es una alerta roja
       onTap: onTap,
       child: Row(
         children: [

@@ -204,6 +204,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Panel(
+        breathing: red > 0, // alerta roja pendiente: la tarjeta respira
         onTap: () => widget.onOpen(s['id'] as String),
         padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
