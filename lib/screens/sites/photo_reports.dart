@@ -337,7 +337,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       final tasks = await supabase
           .from('photo_tasks')
           .select('id, point_id, kind, status, notify_at, expires_at, done_at, postponed_count, entry_paused, '
-              'in_rest, note, response_note, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
+              'in_rest, note, asker_label, response_note, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
               'done:profiles!photo_tasks_done_by_fkey(full_name), contact:site_contacts(full_name), '
               'point:photo_points(name), requester:profiles!photo_tasks_requested_by_fkey(full_name, role)')
           .eq('site_id', widget.siteId)
@@ -686,6 +686,8 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
 
   /// "Solicitud de María (supervisor)": quién pidió la foto.
   String _askedBy(Map<String, dynamic> t, String? contact) {
+    final label = t['asker_label'] as String?;
+    if (label != null && label.isNotEmpty) return label[0].toUpperCase() + label.substring(1);
     if (contact != null) return 'Solicitud de $contact (cliente)';
     final r = t['requester'];
     if (r is Map && r['full_name'] != null) {
