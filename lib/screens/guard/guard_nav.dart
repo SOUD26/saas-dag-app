@@ -72,6 +72,7 @@ class GuardNavBar extends StatelessWidget {
                   children: [
                     const Expanded(flex: 10, child: _SosItem()),
                     Expanded(
+                        flex: 10,
                         child: _Item(
                             icon: Icons.groups_rounded,
                             label: 'Dentro',
@@ -83,12 +84,14 @@ class GuardNavBar extends StatelessWidget {
                         child: _HomeItem(
                             selected: tab == 0, onTap: () => onTab(0))),
                     Expanded(
+                        flex: 10,
                         child: _Item(
                             icon: Icons.menu_book_rounded,
                             label: 'Bitácora',
                             selected: tab == 2,
                             onTap: () => onTab(2))),
                     Expanded(
+                        flex: 10,
                         child: _Item(
                             icon: Icons.support_agent_rounded,
                             label: 'Supervisor',
@@ -133,7 +136,7 @@ class _Item extends StatelessWidget {
           height: GuardNavBar._dock,
           child: Center(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
               decoration: BoxDecoration(
                   color: selected ? gTile : Colors.transparent,
                   borderRadius: BorderRadius.circular(16)),
@@ -167,10 +170,16 @@ class _Item extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Text(label,
-                      maxLines: 1,
-                      style: TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w600, color: c)),
+                  // Si la palabra no cabe (letra grande, teléfono angosto), se encoge en vez de cortarse.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label,
+                        maxLines: 1,
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c)),
+                  ),
                 ],
               ),
             ),
