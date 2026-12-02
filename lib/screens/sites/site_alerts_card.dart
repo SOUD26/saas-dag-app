@@ -51,7 +51,12 @@ class SiteAlertsCard extends StatefulWidget {
     this.title = 'Alertas recientes',
     this.onOpenSite,
     this.onChanged,
+    this.includeEscalated = false,
   });
+
+  /// Administrador: lo que le pasaron cuenta como suyo (pendiente). Supervisor y monitoreo lo ven aparte,
+  /// como "En manos del administrador", y no lo cuentan como por atender.
+  final bool includeEscalated;
   final String? siteId;
   final String title;
   final void Function(String siteId)? onOpenSite;
@@ -92,8 +97,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
   /// o con una contestación del guarda más nueva que la última respuesta.
-  static bool _pending(Map<String, dynamic> a) {
+  bool _pending(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return false;
+    if (a['case_state'] == 'escalated') return widget.includeEscalated;
     // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (a['guard_id'] != null) return a['case_state'] != 'closed';
     final kind = a['response_kind'];
@@ -106,6 +112,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
 
+  /// Pasadas al administrador (para quien no es administrador): siguen abiertas, pero ya no son suyas.
+  bool _held(Map<String, dynamic> a) =>
+      !widget.includeEscalated &&
+      a['reviewed_at'] == null &&
+      a['case_state'] == 'escalated';
+
   int get pendingCount => _rows.where(_pending).length;
 
   Future<void> reload() async {
@@ -115,7 +127,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, closed_name, sites(name)')
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, sites(name)')
           .inFilter('severity', ['red', 'orange']).gte(
               'created_at',
               DateTime.now()
@@ -128,6 +140,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final list = <Map<String, dynamic>>[
         for (final r in rows)
           if (_pending(r) ||
+              r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
                   false))
@@ -333,7 +346,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                           a['case_state'] == 'closed'
                               ? '$sub · Cerrada${a['case_outcome'] == 'fault' ? ' · Falta: ${faultLabel(a['fault_type'] as String?)}' : ' · Justificada'} (${a['closed_name'] ?? ''})'
                               : a['case_state'] == 'escalated'
-                                  ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'}'
+                                  ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
                                       ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
@@ -411,7 +424,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   Widget build(BuildContext context) {
     final pending = _rows.where(_pending).toList();
-    final done = _rows.where((r) => !_pending(r)).toList();
+    final held = _rows.where(_held).toList();
+    final done = _rows.where((r) => !_pending(r) && !_held(r)).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -455,6 +469,18 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
+            ],
+            if (held.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('En manos del administrador (${held.length})',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, color: AppColors.muted)),
+              const SizedBox(height: 2),
+              const Text(
+                  'Ya las pasaron a administración: no cuentan como por atender, pero siguen abiertas hasta que las cierre.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in held) _tile(a, done: false),
             ],
             if (done.isNotEmpty)
               TextButton.icon(

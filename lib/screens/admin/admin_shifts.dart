@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
@@ -328,6 +329,21 @@ Future<void> showShiftSheet(
             row('Alertas', '${x.flags}'),
             if (x.notes != null && x.notes!.isNotEmpty) row('Notas', x.notes!),
             const SizedBox(height: 16),
+            if (x.status == 'ausente' || x.status == 'sin_llegada') ...[
+              FilledButton.icon(
+                style: smallBtn(),
+                onPressed: () async {
+                  final done = await _closeAbsence(sheetCtx, x);
+                  if (done == true) {
+                    await reload();
+                    if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                  }
+                },
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Cerrar falta (justificada o no)'),
+              ),
+              const SizedBox(height: 10),
+            ],
             Row(
               children: [
                 Expanded(
@@ -367,6 +383,71 @@ Future<void> showShiftSheet(
       ),
     ),
   );
+}
+
+/// Cierra la falta de un turno ausente: justificada o falta del guarda, con nota. Cierra el aviso
+/// "no ha iniciado su turno" y queda en el historial del guarda.
+Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
+  var outcome = 'justified';
+  final note = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: const Text('Cerrar falta del turno'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            value: 'justified',
+            groupValue: outcome,
+            onChanged: (v) => setS(() => outcome = v!),
+            title: const Text('Justificada'),
+            subtitle: const Text('Había una razón (enfermedad, permiso, cambio de turno…).'),
+          ),
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            value: 'fault',
+            groupValue: outcome,
+            onChanged: (v) => setS(() => outcome = v!),
+            title: const Text('Falta del guarda'),
+            subtitle: const Text('Queda en su historial de faltas.'),
+          ),
+          TextField(
+            controller: note,
+            maxLines: 3,
+            maxLength: 300,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Nota (obligatoria)'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (note.text.trim().length < 3) {
+                toast(ctx, 'Escribe la nota: por qué se cierra así.');
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Cerrar falta'),
+          ),
+        ],
+      ),
+    ),
+  );
+  final text = note.text.trim();
+  note.dispose();
+  if (ok != true) return null;
+  try {
+    await supabase.rpc('close_shift_absence',
+        params: {'p_shift': x.id, 'p_outcome': outcome, 'p_note': text});
+    if (context.mounted) toast(context, 'Falta cerrada. Quedó en el historial.');
+    return true;
+  } catch (_) {
+    if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revisa tu conexión.');
+    return null;
+  }
 }
 
 // ───────────────────────── Crear / editar turno ─────────────────────────

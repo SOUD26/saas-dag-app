@@ -352,9 +352,12 @@ class _ResidentHomeState extends State<ResidentHome> {
           child: ListTile(
             title: Text('${w['description']}'),
             subtitle: Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${hhmmOf(w['time_from'])}–${hhmmOf(w['time_to'])}\n'
-                '${[for (final x in asList(w['workers'])) x['person_name']].join(', ')}'),
+                '${[for (final x in asList(w['workers'])) x['person_name']].join(', ')}'
+                '${w['status'] == 'rejected' ? '\nMotivo: ${(w['review_note'] as String?)?.isNotEmpty == true ? w['review_note'] : 'la administración no dio motivo'}' : ''}'),
             isThreeLine: true,
-            trailing: Pill(w['status'] == 'approved' ? 'Aprobado' : 'Por aprobar', w['status'] == 'approved' ? kOk : kWarn),
+            trailing: Pill(
+                switch (w['status']) { 'approved' => 'Aprobado', 'rejected' => 'Rechazado', _ => 'Por aprobar' },
+                switch (w['status']) { 'approved' => kOk, 'rejected' => AppColors.danger, _ => kWarn }),
           ),
         ),
     ]);

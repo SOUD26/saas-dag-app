@@ -335,6 +335,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
               onOpen: _openSite,
               photos: _photos,
               canMarkSeen: true,
+              canMarkArrival: true,
               onChanged: _load),
       ]);
     } else if (_tab == 1) {

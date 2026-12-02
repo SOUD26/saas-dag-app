@@ -42,6 +42,7 @@ class AdminHome extends StatefulWidget {
 class _AdminHomeState extends State<AdminHome> {
   int _tab = 0;
   String _flagFilter = 'pending';
+  String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
   AdminData? _data;
   Object? _error;
   String? _companyId; // solo súper administrador: empresa elegida
@@ -96,7 +97,11 @@ class _AdminHomeState extends State<AdminHome> {
 
   void _go(int tab, {String? filter}) => setState(() {
         _tab = tab;
-        if (filter != null) _flagFilter = filter;
+        if (tab == 2) {
+          _siteFilter = filter; // desde el panel: solo los sitios con ese problema
+        } else if (filter != null) {
+          _flagFilter = filter;
+        }
       });
 
   @override
@@ -259,7 +264,11 @@ class _AdminHomeState extends State<AdminHome> {
           reload: _load,
         );
       case 2:
-        return SitesView(d: d, reload: _load);
+        return SitesView(
+            d: d,
+            reload: _load,
+            filter: _siteFilter,
+            onFilter: (f) => setState(() => _siteFilter = f));
       case 3:
         return PersonnelView(d: d, reload: _load);
       case 4:
@@ -311,7 +320,7 @@ class _Dashboard extends StatelessWidget {
     final reds = pending.where((a) => a.severity == 'red').length;
     final kpis = [
       Kpi(
-        label: reds > 0 ? 'Alertas por revisar ($reds rojas)' : 'Alertas por revisar',
+        label: reds > 0 ? 'Alertas pendientes ($reds rojas)' : 'Alertas pendientes',
         value: '${pending.length}',
         icon: Icons.flag_rounded,
         color: pending.isEmpty ? kOk : sevColor(worst),
@@ -331,7 +340,7 @@ class _Dashboard extends StatelessWidget {
           value: '$noGuards',
           icon: Icons.person_off_rounded,
           color: AppColors.danger,
-          onTap: () => go(2),
+          onTap: () => go(2, filter: 'noguards'),
         ),
       if (noSup > 0)
         Kpi(
@@ -339,7 +348,7 @@ class _Dashboard extends StatelessWidget {
           value: '$noSup',
           icon: Icons.supervisor_account_rounded,
           color: kOrange,
-          onTap: () => go(2),
+          onTap: () => go(2, filter: 'nosup'),
         ),
       Kpi(
         label: 'Guardas reincidentes',
@@ -360,7 +369,7 @@ class _Dashboard extends StatelessWidget {
         value: '${uncovered.length}',
         icon: Icons.location_off_rounded,
         color: uncovered.isEmpty ? kOk : kWarn,
-        onTap: () => go(2),
+        onTap: () => go(2, filter: 'noverif'),
       ),
       Kpi(
         label: docSoon > 0
