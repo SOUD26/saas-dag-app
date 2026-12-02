@@ -103,6 +103,19 @@ class GuardSession extends ChangeNotifier {
     }
   }
 
+  /// Historial de faltas del guarda (solo lectura): vigentes, anuladas y en revisión.
+  List<Map<String, dynamic>> faults = [];
+  int get activeFaults => faults.where((f) => f['status'] == 'active').length;
+
+  Future<void> _loadFaults() async {
+    try {
+      final rows = await supabase.rpc('guard_faults');
+      faults = [for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      // Sin señal: se quedan las que ya estaban.
+    }
+  }
+
   /// Marca la conversación como leída (al abrirla).
   Future<void> markThreadRead(String alertId) async {
     for (final t in alertThreads) {
@@ -153,6 +166,7 @@ class GuardSession extends ChangeNotifier {
       online = true;
       lastRefresh = DateTime.now();
       await _loadThreads();
+      await _loadFaults();
       final s = site;
       if (s != null) {
         // La lista del relevo de cada puesto del sitio.

@@ -375,6 +375,8 @@ class GuardStore {
         return supabase.rpc('photo_cannot_leave', params: op.params);
       case 'alert_reply':
         return supabase.rpc('alert_reply', params: op.params);
+      case 'fault_reply':
+        return supabase.rpc('fault_reply', params: op.params);
       case 'patrol_scan':
         return supabase.rpc('patrol_scan', params: op.params);
     }

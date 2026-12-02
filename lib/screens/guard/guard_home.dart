@@ -12,6 +12,7 @@ import '../../panic/panic.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../supabase.dart';
 import 'guard_alert_chat.dart';
+import 'guard_faults_page.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_incident.dart';
@@ -608,6 +609,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           if (phone != null && phone.isNotEmpty) GuardRow(icon: Icons.phone_rounded, label: 'Llamar a mi supervisor', onTap: () => _call(phone)),
           if (duty != null) GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', sub: 'Al terminar su turno', onTap: _deliver),
         ]),
+        if (s.faults.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: s))),
+              icon: Icon(Icons.gavel_rounded, color: s.activeFaults > 0 ? gRed : gSoft),
+              label: Text('Mis faltas (${s.activeFaults})',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 ? gRed : gSoft)),
+            ),
+          ),
         if (s.closedThreads.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,

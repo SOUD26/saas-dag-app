@@ -49,7 +49,7 @@ class Outcome {
       case falseAlarm:
         return 'Falsa alarma';
       case action:
-        return 'Requiere acción';
+        return 'Falta del guarda';
       default:
         return 'Pendiente';
     }
@@ -107,7 +107,24 @@ class AAlert {
     this.reviewedAt,
     this.outcome,
     this.note,
+    this.caseState = 'open',
+    this.caseOutcome,
+    this.faultType,
+    this.closedName,
+    this.closedRole,
+    this.reviewPending = false,
+    this.suggestedFault,
+    this.escalatedAuto = false,
   });
+  final String caseState; // open | escalated | closed
+  final String? caseOutcome; // justified | fault
+  final String? faultType;
+  final String? closedName;
+  final String? closedRole;
+  final bool reviewPending;
+  final String? suggestedFault;
+  final bool escalatedAuto;
+  bool get escalated => caseState == 'escalated';
   final String id;
   final String source; // verification | handover | round | panic | document | other
   final String? sourceId;
@@ -268,6 +285,8 @@ class AdminData {
   List<AAlert> get pendingAlerts {
     final l = alerts.where((a) => a.pending).toList();
     l.sort((a, b) {
+      // Lo que le pasaron al administrador va primero.
+      if (a.escalated != b.escalated) return a.escalated ? -1 : 1;
       final r = b.rank.compareTo(a.rank);
       return r != 0 ? r : b.createdAt.compareTo(a.createdAt);
     });
@@ -463,7 +482,8 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final alertRows = await supabase
       .from('alerts')
       .select(
-          'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note')
+          'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
+          'review_pending, suggested_fault, escalated_auto')
       .gte('created_at', since.toIso8601String())
       .order('created_at', ascending: false)
       .limit(1000);
@@ -592,6 +612,14 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           reviewedAt: r['reviewed_at'] == null ? null : DateTime.parse(r['reviewed_at'] as String),
           outcome: r['review_outcome'] as String?,
           note: r['review_note'] as String?,
+          caseState: (r['case_state'] as String?) ?? 'open',
+          caseOutcome: r['case_outcome'] as String?,
+          faultType: r['fault_type'] as String?,
+          closedName: r['closed_name'] as String?,
+          closedRole: r['closed_role'] as String?,
+          reviewPending: r['review_pending'] == true,
+          suggestedFault: r['suggested_fault'] as String?,
+          escalatedAuto: r['escalated_auto'] == true,
         ),
     ],
     guards: [
