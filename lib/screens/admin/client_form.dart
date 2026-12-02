@@ -225,8 +225,6 @@ class _ClientFormPageState extends State<ClientFormPage> {
     final accounts = _id == null ? const <AStaff>[] : d.staff.where((p) => p.clientId == _id).toList();
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(_id == null ? 'Nuevo cliente' : (_f['name']!.text.isEmpty ? 'Cliente' : _f['name']!.text)),
       ),
       body: _loading

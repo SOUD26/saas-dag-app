@@ -52,8 +52,6 @@ class _ClientHomeState extends State<ClientHome> {
     final sites = _sites;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(widget.profile.clientName ?? 'Administración'),
         actions: [
           IconButton(tooltip: 'Cerrar sesión', onPressed: () => supabase.auth.signOut(), icon: const Icon(Icons.logout_rounded)),
@@ -64,9 +62,11 @@ class _ClientHomeState extends State<ClientHome> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text('Hola, ${widget.profile.firstName}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+            const Text('Hola,', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: AppColors.muted)),
+            Text(widget.profile.firstName, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, height: 1.1)),
+            const SizedBox(height: 4),
             const Text('Casas, condóminos, permisos de obra y avisos.', style: TextStyle(color: AppColors.muted)),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
             if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.danger)),
             if (sites == null && _error == null) const Center(child: CircularProgressIndicator()),
             if (sites != null && sites.isEmpty)
@@ -76,18 +76,23 @@ class _ClientHomeState extends State<ClientHome> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(18),
                   onTap: () async {
                     await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}');
                     await _load();
                   },
                   child: Panel(
                     child: Row(children: [
-                      const Icon(Icons.apartment_rounded, color: AppColors.navy),
-                      const SizedBox(width: 12),
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(color: AppColors.tile, borderRadius: BorderRadius.circular(13)),
+                        child: const Icon(Icons.apartment_rounded, color: AppColors.ink, size: 24),
+                      ),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('${s['name']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                          Text('${s['name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
                           Text('${s['units']} casas', style: const TextStyle(color: AppColors.muted)),
                         ]),
                       ),

@@ -30,7 +30,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
 | Inicio | `super_home.dart` | Lista de todas las empresas de seguridad, con su estado y avisos de documentos | vista `company_summary`; RPC `document_alerts` (vía `super_data.dart`) |
-| Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa | Edge `admin-users`; abre `AdminHome` |
+| Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa; interruptores de empresa activa y del **módulo de control de visitas** (sin él el administrador no puede encender "Control de visitas" en un sitio) | Edge `admin-users`; tabla `company_modules` (módulo `ingresos`, solo escribe el súper admin); abre `AdminHome` |
 | Alta/edición de empresa | `company_form.dart` | Datos, NIT, licencia DIGESSP, suscripción; activar/suspender | tablas `companies`, `company_subscriptions`, `documents`, `document_types` |
 | Vista previa por rol | `role_screen.dart` | Abre la pantalla real del administrador o del supervisor sin cerrar sesión | — |
 
@@ -57,7 +57,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Inicio del supervisor | `supervisor/supervisor_home.dart` | Lo que hay que atender y el estado de cada sitio; "Cubrir monitoreo" con un código | RPC `supervisor_overview`, `monitor_code_redeem` |
+| Inicio del supervisor | `supervisor/supervisor_home.dart` | Barra flotante de 2 opciones: **Inicio** (sus sitios en tarjetas del mismo tamaño, dos por fila, el más grave primero y con el color de su problema más grave; fotos de los guardas de turno con anillo; al tocar, el detalle se abre debajo de la fila) y **Más** (proponer sitio, historial de visitas, cubrir monitoreo con un código, propuestas, cerrar sesión) | RPC `supervisor_overview`, `monitor_code_redeem`; tabla `profiles` (foto) y bucket `avatars` |
 | Tarjeta de sitio | `supervisor/site_board.dart` | De turno, puntualidad, próximo relevo, reportes con foto, números de emergencia, visitas dentro. La comparten supervisor y monitoreo | datos de `supervisor_overview` |
 | Central de monitoreo | `monitor/monitor_home.dart` | Turno con latido y pregunta de presencia, tablero de alertas de todos los sitios, código de relevo; sirena en la web y pantalla encendida | RPC `monitor_start`, `monitor_beat`, `monitor_end`, `monitor_status`, `monitor_code_create`, `monitor_cover_end`, `supervisor_overview`; tabla `monitor_shifts` |
 
@@ -65,7 +65,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Ficha del sitio | `site_detail.dart` | Todo lo de un sitio en una pantalla, con tarjetas; el supervisor propone, el administrador aprueba o devuelve | RPC `site_inside`, `approve_site`, `return_site`; tablas `access_entries`, `site_log` |
+| Ficha del sitio | `site_detail.dart` | Sitio aprobado: bloque "Ahora" (alertas y guardas de turno con llamada) y "Revisar" (filas Puestos, Reportes con foto, Visitas, Bitácora, Rondas, Garita; la fila con problema se tiñe del color de su alerta y junto a "Revisar" va un círculo con número por nivel); cada fila abre su pantalla. El botón "Editar" abre Personas, Números de emergencia, Datos y reglas, Levantamiento y Activar/Desactivar. Sitio pendiente o devuelto: lista completa con Aprobar/Devolver | RPC `supervisor_overview`, `site_inside`, `approve_site`, `return_site`; tablas `access_entries`, `site_log` |
 | Formulario del sitio | `site_form.dart` | Datos, mapa y perímetro, puestos, consignas, implementos, casas | RPC `save_site`, `save_site_units`, `set_site_mode`, `set_site_vehicle_doc_rule` (vía `site_data.dart`) |
 | Levantamiento de seguridad | `site_survey_page.dart` | Cuestionario del sitio, llenado por supervisor o administrador | RPC `save_site_survey` |
 | Alertas del sitio | `site_alerts_card.dart` | Alertas rojas y naranjas; "Entendido" / "Voy en camino" | tabla `alerts`; RPC `alert_respond` |
@@ -108,9 +108,9 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Inicio del cliente | `client_home.dart` | Administración del condominio (rol `client`): sus sitios; entra a la administración | RPC `my_client_sites` |
+| Inicio del cliente | `client_home.dart` | Administración del condominio (rol `client`): saludo y sus sitios en tarjetas; entra a la administración | RPC `my_client_sites` |
 | Administración del condominio | `residents_page.dart` | Pestañas **Casas** (fases/torres, casas, titulares, invitaciones por WhatsApp), **Obras** (aprobar permisos, hora de cierre de trabajadores), **Avisos** (publicar y retirar) | RPC `residents_overview`, `save_site_area`, `save_area_units`, `save_unit_member`, `create_member_invite`, `review_works_permit`, `set_workers_curfew`, `publish_notice`, `retract_notice` |
-| App del condómino | `resident_home.dart` | Anunciar visitas y trabajadores, quién está dentro de su casa, responder si alguien no ha salido, avisos, familia, permisos de obra | RPC `my_homes`, `my_unit_activity`, `my_notices`, `save_visit_pass`, `cancel_visit_pass`, `entry_resident_reply`, `request_works_permit`, `mark_notice_read`, `save_unit_member` |
+| App del condómino | `resident_home.dart` | Barra flotante de 3 opciones (Visitas, Avisos, Mi casa; `widgets/app_nav.dart`). Anunciar visitas y trabajadores, quién está dentro de su casa, responder si alguien no ha salido, avisos, familia, permisos de obra | RPC `my_homes`, `my_unit_activity`, `my_notices`, `save_visit_pass`, `cancel_visit_pass`, `entry_resident_reply`, `request_works_permit`, `mark_notice_read`, `save_unit_member` |
 | Invitación | `invite_page.dart` | Alta del condómino con el enlace de un solo uso | RPC `member_invite_info`; Edge `resident-invite` |
 
 ## 9. Transversales

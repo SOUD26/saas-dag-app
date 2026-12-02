@@ -152,8 +152,6 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
     final rows = _rows;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(widget.title ?? 'Fotos de documentos'),
       ),
       body: rows == null

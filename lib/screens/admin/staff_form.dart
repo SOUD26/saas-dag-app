@@ -504,8 +504,6 @@ class _StaffFormPageState extends State<StaffFormPage> {
     final title = _isNew ? 'Nuevo usuario' : (widget.person?.name ?? 'Ficha');
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(title),
       ),
       body: _loading
@@ -953,8 +951,6 @@ class _DocAlertsPageState extends State<DocAlertsPage> {
     final a = _alerts;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Documentos'),
       ),
       body: a == null

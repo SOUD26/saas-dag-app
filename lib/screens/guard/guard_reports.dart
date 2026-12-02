@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import 'files.dart';
+import 'guard_progress.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
@@ -91,6 +92,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       final fresh = tasks.where((t) => !_rang.contains(t['id']) && !_done.contains(t['id'])).toList();
       setState(() {
         _tasks = tasks;
+        GuardProgress.setPending(tasks.where((x) => !_done.contains(x['id'])).length);
         _postponesLeft = (m['postpones_left'] as num?)?.toInt() ?? 0;
         _postponeMinutes = (m['postpone_minutes'] as num?)?.toInt() ?? 10;
         if (server != null) _skew = server.difference(DateTime.now().toUtc());
@@ -329,6 +331,10 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
         },
       ));
       setState(() => _done.add(id));
+    GuardProgress.markDone(id);
+    GuardProgress.setPending(_tasks.where((x) => !_done.contains(x['id'])).length);
+      GuardProgress.markDone(id);
+      GuardProgress.setPending(_tasks.where((x) => !_done.contains(x['id'])).length);
       unawaited(s.sync());
       if (mounted) {
         await showDone(context,

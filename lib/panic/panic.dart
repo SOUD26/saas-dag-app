@@ -13,6 +13,7 @@ import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
+import '../widgets/line_icons.dart';
 
 const _red = Color(0xFFC62828);
 const _darkRed = Color(0xFF8E0000);
@@ -61,9 +62,11 @@ Future<void> _openMap(double lat, double lng) async {
 // ───────────────────────── Botón (se mantiene presionado 2 segundos) ─────────────────────────
 
 class PanicButton extends StatefulWidget {
-  const PanicButton({super.key, required this.role, this.size = 52});
+  const PanicButton({super.key, required this.role, this.size = 52, this.asMenuItem = false});
   final AppRole role;
   final double size;
+  /// Se ve como una opción más del menú de abajo (ícono + etiqueta). Mismo gesto: mantener 2 s.
+  final bool asMenuItem;
 
   @override
   State<PanicButton> createState() => _PanicButtonState();
@@ -73,11 +76,33 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   late final AnimationController _hold = AnimationController(vsync: this, duration: const Duration(seconds: 2))
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) _fired();
+      if (s == AnimationStatus.dismissed) _removeCurtain();
     });
   bool _busy = false;
+  Offset _origin = Offset.zero;
+
+  // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
+  // Se dibuja DETRÁS del contenido (PanicCurtainLayer), no encima, para no tapar las letras.
+  void _showCurtain() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    _origin = box.localToGlobal(box.size.center(Offset.zero));
+    _hold.addListener(_pushCurtain);
+  }
+
+  void _pushCurtain() {
+    final t = Curves.easeOut.transform(_hold.value);
+    PanicCurtain.state.value = t <= 0 ? null : CurtainState(_origin, t);
+  }
+
+  void _removeCurtain() {
+    _hold.removeListener(_pushCurtain);
+    PanicCurtain.state.value = null;
+  }
 
   @override
   void dispose() {
+    _removeCurtain();
     _hold.dispose();
     super.dispose();
   }
@@ -85,6 +110,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   void _down() {
     if (_busy) return;
     HapticFeedback.mediumImpact();
+    _showCurtain();
     _hold.forward(from: 0);
   }
 
@@ -100,6 +126,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       final go = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
+        barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
         useRootNavigator: true,
         builder: (_) => const _CountdownDialog(),
       );
@@ -198,7 +225,26 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         onPointerDown: (_) => _down(),
         onPointerUp: (_) => _up(),
         onPointerCancel: (_) => _up(),
-        child: AnimatedBuilder(
+        behavior: HitTestBehavior.opaque,
+        child: widget.asMenuItem
+            ? Padding(
+                // Posiciones de la maqueta: ícono a 17 px del borde de la barra, palabra a 46 y aviso a 62.
+                padding: const EdgeInsets.only(top: 17),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LineIcon(LineIcons.sos, size: 25, color: _red),
+                    const SizedBox(height: 4),
+                    const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
+                    // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('mantener 2 s', maxLines: 1, style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+                    ),
+                  ],
+                ),
+              )
+            : AnimatedBuilder(
           animation: _hold,
           builder: (context, _) => SizedBox(
             width: widget.size,
@@ -235,6 +281,62 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       ),
     );
   }
+}
+
+class CurtainState {
+  const CurtainState(this.origin, this.t);
+  final Offset origin; // en coordenadas de pantalla
+  final double t; // 0..1
+}
+
+class PanicCurtain {
+  static final ValueNotifier<CurtainState?> state = ValueNotifier(null);
+}
+
+/// Fondo de luz roja del pánico. Va como primera capa del cuerpo de la pantalla, debajo de las tarjetas y las letras.
+class PanicCurtainLayer extends StatelessWidget {
+  const PanicCurtainLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<CurtainState?>(
+          valueListenable: PanicCurtain.state,
+          builder: (ctx, st, _) {
+            if (st == null) return const SizedBox.shrink();
+            final box = ctx.findRenderObject() as RenderBox?;
+            final origin = box != null && box.hasSize ? box.globalToLocal(st.origin) : st.origin;
+            return CustomPaint(painter: _CurtainPainter(origin: origin, t: st.t));
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _CurtainPainter extends CustomPainter {
+  _CurtainPainter({required this.origin, required this.t});
+  final Offset origin;
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0) return;
+    // Distancia a la esquina más lejana: ahí termina de cubrir la pantalla.
+    final far = [Offset.zero, Offset(size.width, 0), Offset(0, size.height), Offset(size.width, size.height)]
+        .map((c) => (c - origin).distance)
+        .reduce((a, b) => a > b ? a : b);
+    final r = far * 1.1 * t;
+    final shader = RadialGradient(
+      colors: [_red.withValues(alpha: 0.62), _red.withValues(alpha: 0.5), _red.withValues(alpha: 0)],
+      stops: const [0, 0.78, 1],
+    ).createShader(Rect.fromCircle(center: origin, radius: r));
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurtainPainter old) => old.t != t || old.origin != origin;
 }
 
 /// 5 segundos para arrepentirse antes de enviar.
@@ -476,7 +578,9 @@ class _PanicHostState extends State<PanicHost> {
     return Stack(
       children: [
         widget.child,
-        if (widget.showButton) Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
+        // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
+        // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
+        // llegando la alarma de abajo igual que antes.
         if (showGap)
           Positioned.fill(
             child: Material(
