@@ -89,7 +89,10 @@ class _EscalationCardState extends State<EscalationCard> {
             ]),
           ),
           const SizedBox(width: 8),
-          OutlinedButton(onPressed: _edit, child: Text('$_minutes min')),
+          OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: _edit,
+              child: Text('$_minutes min')),
         ]),
       ),
     );

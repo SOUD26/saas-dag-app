@@ -20,6 +20,7 @@ import 'relief_card.dart';
 import 'site_alerts_card.dart';
 import 'site_data.dart';
 import 'site_form.dart';
+import 'site_location.dart';
 import 'site_survey_page.dart';
 import 'supervisors_card.dart';
 import 'visit_history.dart';
@@ -776,6 +777,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ],
       ),
       const SizedBox(height: 12),
+      SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
       if (s.status == 'returned' && (s.reviewNote ?? '').isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -1135,7 +1137,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _hubRow(
           icon: Icons.photo_camera_outlined,
           title: 'Reportes con foto',
-          small: o == null ? null : '$done hechos hoy',
+          small: o == null
+              ? null
+              : (photos?['enabled'] == false ? 'Apagado (opcional)' : '$done hechos hoy'),
           level: photoLevel,
           tag: missed > 0 ? '$missed sin hacer' : null,
           onTap: () => _sub(
@@ -1187,12 +1191,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     ];
 
     return [
-      if (s.address.trim().isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-          child: Text(s.address,
-              style: const TextStyle(color: AppColors.muted, fontSize: 14)),
-        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
         child: Row(children: [
@@ -1218,12 +1216,14 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
             onPressed: _busy ? null : () => _openEdit(s),
-            icon: const Icon(Icons.edit_outlined, size: 19),
-            label: const Text('Editar'),
+            icon: Icon(_canEdit ? Icons.edit_outlined : Icons.info_outline_rounded, size: 19),
+            label: Text(_canEdit ? 'Información y editar' : 'Información del sitio'),
           ),
         ),
       ]),
-      const SizedBox(height: 6),
+      const SizedBox(height: 10),
+      SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
+      const SizedBox(height: 2),
       _caption('Ahora'),
       if (o != null && _duty.isNotEmpty)
         Padding(
@@ -1295,7 +1295,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
 
   /// "Editar": todo lo que se configura del sitio, fuera de la pantalla principal.
   Future<void> _openEdit(SiteFull first) {
-    return _sub('Editar sitio', (s) {
+    return _sub('Información del sitio', (s) {
       final missing = _ov?['missing_emergency'] as String?;
       final answered = surveyQuestions
           .where((q) => surveyValueText(s.survey[q.key]).trim().isNotEmpty)

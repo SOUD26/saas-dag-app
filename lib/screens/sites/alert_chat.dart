@@ -9,6 +9,7 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'case_panel.dart';
 import 'site_data.dart' show kOrange;
+import 'site_location.dart' show SiteMapButtons;
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
 /// la administración y monitoreo (y es el mismo modelo que ve el guarda): burbujas grandes por
@@ -309,7 +310,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -391,6 +392,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
             alertStatusPill(a, _msgs),
           ]),
           if (site != null) Text(site, style: const TextStyle(fontSize: 15, color: AppColors.muted)),
+          if (a?['site_id'] is String) SiteMapButtons(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
           CasePanel(alertId: widget.alertId, onChanged: _changed),
           if (_msgs.isEmpty)
