@@ -528,7 +528,13 @@ class _MonitorHomeState extends State<MonitorHome> {
                     if (_sites!.isEmpty)
                       const Text('No hay sitios activos.', style: TextStyle(color: AppColors.muted))
                     else
-                      for (final s in _sites!) SiteBoardTile(site: s, onOpen: _openSite),
+                      for (final s in _sites!)
+                        SiteBoardTile(
+                            site: s,
+                            onOpen: _openSite,
+                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
+                            canMarkSeen: widget.profile.role.name != 'monitoreo',
+                            onChanged: _loadSites),
                   ],
                 ],
               );

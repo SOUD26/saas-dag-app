@@ -330,7 +330,12 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                 'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
           )
         else
-          SiteGrid(sites: mine, onOpen: _openSite, photos: _photos),
+          SiteGrid(
+              sites: mine,
+              onOpen: _openSite,
+              photos: _photos,
+              canMarkSeen: true,
+              onChanged: _load),
       ]);
     } else if (_tab == 1) {
       body = page([

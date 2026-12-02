@@ -9,7 +9,7 @@ import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
-import '../supervisor/site_board.dart' show SiteLevel, SiteLevels;
+import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
@@ -1211,6 +1211,14 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           if (!s.active) const Pill('Inactivo', AppColors.muted),
         ]),
       ),
+      if (o?['punctuality'] is Map &&
+          ((o!['punctuality'] as Map)['status'] == 'late' ||
+              (o['punctuality'] as Map)['status'] == 'late_seen'))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: PunctualityLine(
+              p: o['punctuality'] as Map, canMark: true, onChanged: _afterChange),
+        ),
       Row(children: [
         Expanded(
           child: OutlinedButton.icon(
