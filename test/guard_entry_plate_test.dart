@@ -6,9 +6,12 @@ import 'package:saas_dag_app/screens/guard/guard_entry.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 
 class _Fake implements EntryBackend {
+  _Fake([this.mode = 'vehicles']);
+  final String mode;
   @override
   Map<String, dynamic>? get site => {
         'site_mode': 'standard',
+        'entry_mode': mode,
         'plate_rules': {
           'prefixes': {
             'M': {'kind': 'motorcycle', 'label': 'Moto'},
@@ -38,14 +41,16 @@ class _Fake implements EntryBackend {
 }
 
 void main() {
-  Future<void> toPlate(WidgetTester t) async {
+  Future<void> open(WidgetTester t, String mode) async {
     t.view.physicalSize = const Size(420, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(MaterialApp(home: GuardEntryPage(backend: _Fake())));
-    await t.tap(find.text('En vehículo'));
+    await t.pumpWidget(MaterialApp(home: GuardEntryPage(backend: _Fake(mode))));
     await t.pumpAndSettle();
   }
+
+  // Solo vehículos: abre directo en la placa, sin preguntar qué entra.
+  Future<void> toPlate(WidgetTester t) => open(t, 'vehicles');
 
   bool nextEnabled(WidgetTester t) {
     final b = t.widget<FilledButton>(find.ancestor(of: find.text('Siguiente'), matching: find.byType(FilledButton)).first);
@@ -81,5 +86,35 @@ void main() {
     await t.enterText(find.byType(TextField), 'M123ABD');
     await t.pump();
     expect(find.text('Marcado por usted.'), findsOneWidget);
+  });
+
+  testWidgets('solo vehículos abre directo en la placa, sin preguntar el tipo de ingreso', (t) async {
+    await open(t, 'vehicles');
+    expect(find.text('Placa'), findsWidgets);
+    expect(find.text('En vehículo'), findsNothing);
+    expect(find.text('A pie'), findsNothing);
+    expect(find.text('Atrás'), findsNothing);
+  });
+
+  testWidgets('solo peatones abre directo en el documento', (t) async {
+    await open(t, 'pedestrians');
+    expect(find.text('Documento de la persona'), findsOneWidget);
+    expect(find.text('Es un vehículo'), findsNothing);
+    expect(find.text('Atrás'), findsNothing);
+  });
+
+  testWidgets('mixta: una sola foto; se corrige con un toque en cualquier sentido', (t) async {
+    await open(t, 'mixed');
+    expect(find.text('Tomar foto'), findsOneWidget);
+    expect(find.text('Carro o camión'), findsNothing);
+    await t.tap(find.text('Entra a pie'));
+    await t.pumpAndSettle();
+    expect(find.text('Documento de la persona'), findsOneWidget);
+    await t.tap(find.text('Es un vehículo'));
+    await t.pumpAndSettle();
+    expect(find.text('Carro o camión'), findsOneWidget);
+    await t.tap(find.text('No es vehículo: entra a pie'));
+    await t.pumpAndSettle();
+    expect(find.text('Documento de la persona'), findsOneWidget);
   });
 }

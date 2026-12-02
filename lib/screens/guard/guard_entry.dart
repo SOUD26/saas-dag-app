@@ -63,6 +63,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   @override
   void initState() {
     super.initState();
+    // El guarda nunca elige el tipo de ingreso: el modo del sitio decide por dónde se empieza.
+    _step = _firstStep;
+    if (_mode == 'pedestrians') _kind = 'pedestrian';
     _b.passesNow().then((p) {
       if (mounted) setState(() => _passes = p);
     });
@@ -198,6 +201,14 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
 
   bool get _vehicle => _kind != 'pedestrian';
 
+  /// Punto de acceso: 'mixed' (una foto decide), 'vehicles' (abre en la placa) o 'pedestrians' (abre en el documento).
+  String get _mode {
+    final m = _b.site?['entry_mode'];
+    return m == 'vehicles' || m == 'pedestrians' ? m as String : 'mixed';
+  }
+
+  int get _firstStep => _mode == 'vehicles' ? 1 : (_mode == 'pedestrians' ? 2 : 0);
+
   /// Reglas de placa del país de la empresa (viajan con el contexto del guarda o de la garita).
   Map<String, dynamic>? get _plateRules => (_b.site?['plate_rules'] as Map?)?.cast<String, dynamic>();
 
@@ -294,6 +305,11 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   Future<void> _photoDoc(String kind) async {
     final x = await _takePhoto('doc', quality: 80);
     if (x == null || !mounted) return;
+    await _processDoc(x, kind);
+  }
+
+  /// Guarda la foto del documento y la lee. También se usa con la foto única del modo mixto cuando no hay placa.
+  Future<void> _processDoc(XFile x, String kind) async {
     setState(() {
       _reading = true;
       _docKind = kind;
@@ -642,39 +658,117 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     );
   }
 
-  List<Widget> _kindStep() => [
-        _stepHeader('¿Qué entra?'),
-        if (_passes.isNotEmpty)
-          GuardButton(
-            icon: Icons.verified_user_rounded,
-            label: 'Anunciado por un condómino (${_passes.length})',
-            color: gGreen,
-            onTap: _pickPass,
+  Widget _passButton() => _passes.isEmpty
+      ? const SizedBox.shrink()
+      : GuardButton(
+          icon: Icons.verified_user_rounded,
+          label: 'Anunciado por un condómino (${_passes.length})',
+          color: gGreen,
+          onTap: _pickPass,
+        );
+
+  /// Modo mixto: una sola foto. Si se lee una placa es vehículo; si no, es a pie y la misma foto sirve de documento.
+  Future<void> _photoDecide() async {
+    final x = await _takePhoto('plate', maxWidth: 2000);
+    if (x == null || !mounted) return;
+    setState(() => _reading = true);
+    final cloud = await cloudRead(x, 'plate');
+    if (!mounted) return;
+    final plate = cloud.plate;
+    if (plate != null) {
+      await deletePhoto(x.path); // la foto de la placa no se guarda
+      if (!mounted) return;
+      setState(() {
+        _reading = false;
+        _kind = 'unset';
+        _kindAuto = null;
+        _kindManualFor = null;
+        _plate.text = fmtPlate(plate);
+        _deduceKind();
+        _step = 1;
+      });
+      return;
+    }
+    if (cloud.error != null) {
+      // Sin señal no se puede decidir con la foto: se pregunta una sola vez.
+      setState(() => _reading = false);
+      final veh = await askYesNo(context, '¿Entra un vehículo?',
+          sub: 'No se pudo leer la foto.', yes: 'Vehículo', no: 'A pie', color: gBlue);
+      if (!mounted) return;
+      if (veh) {
+        await deletePhoto(x.path);
+        if (!mounted) return;
+        setState(() {
+          _kind = 'unset';
+          _kindAuto = null;
+          _kindManualFor = null;
+          _step = 1;
+        });
+      } else {
+        final old = _photo;
+        if (old != null) await deletePhoto(old);
+        if (!mounted) return;
+        setState(() {
+          _photo = x.path;
+          _kind = 'pedestrian';
+          _step = 2;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _kind = 'pedestrian';
+      _step = 2;
+    });
+    await _processDoc(x, 'dpi');
+  }
+
+  void _toPedestrian() => setState(() {
+        _kind = 'pedestrian';
+        _kindAuto = null;
+        _kindManualFor = null;
+        _plate.clear();
+        _step = 2;
+      });
+
+  Future<void> _toVehicle() async {
+    final old = _photo;
+    _photo = null;
+    if (old != null) await deletePhoto(old);
+    if (!mounted) return;
+    setState(() {
+      _kind = 'unset';
+      _kindAuto = null;
+      _kindManualFor = null;
+      _doc.clear();
+      _name.clear();
+      _step = 1;
+    });
+  }
+
+  List<Widget> _decideStep() => [
+        _stepHeader('Ingreso', sub: 'Una sola foto: la placa si viene en vehículo, o el documento si viene a pie.'),
+        _passButton(),
+        GuardButton(
+          icon: Icons.photo_camera_rounded,
+          label: _reading ? 'Leyendo…' : 'Tomar foto',
+          color: gNavy,
+          onTap: _reading ? null : _photoDecide,
+        ),
+        Wrap(alignment: WrapAlignment.center, children: [
+          TextButton(
+            onPressed: _reading ? null : _toVehicle,
+            child: const Text('Escribir la placa', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           ),
-        GuardButton(
-          icon: Icons.directions_car_rounded,
-          label: 'En vehículo',
-          sub: 'Carro, camión o moto: se marca solo con la placa',
-          color: gBlue,
-          onTap: () => setState(() {
-            _kind = 'unset';
-            _kindAuto = null;
-            _kindManualFor = null;
-            _step = 1;
-          }),
-        ),
-        GuardButton(
-          icon: Icons.directions_walk_rounded,
-          label: 'A pie',
-          color: gBlue,
-          onTap: () => setState(() {
-            _kind = 'pedestrian';
-            _step = 2;
-          }),
-        ),
+          TextButton(
+            onPressed: _reading ? null : _toPedestrian,
+            child: const Text('Entra a pie', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+        ]),
       ];
 
   List<Widget> _plateStep() => [
+        if (_firstStep == 1) _passButton(),
         _stepHeader('Placa', sub: 'Tome la foto de frente y de cerca.'),
         GuardButton(
             icon: Icons.photo_camera_rounded,
@@ -692,6 +786,14 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         ),
         const SizedBox(height: 12),
         _kindChips(),
+        // Corrección discreta si la app se equivocó (solo en modo mixto).
+        if (_mode == 'mixed')
+          Align(
+            child: TextButton(
+              onPressed: _toPedestrian,
+              child: const Text('No es vehículo: entra a pie', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+          ),
       ];
 
   void _pickKind(String k) => setState(() {
@@ -756,6 +858,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final clean = _docClean;
     final suspicious = digits && clean.length == 13 && !dpiLooksValid(clean);
     return [
+      if (_firstStep == 2) _passButton(),
       _passCard(),
       _stepHeader(_vehicle ? 'Documento del conductor' : 'Documento de la persona',
           sub: _rule == 'license'
@@ -830,6 +933,14 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           padding: EdgeInsets.only(top: 6),
           child: Text('Revise el número: no parece un DPI válido.',
               style: TextStyle(fontSize: 17, color: gOrange, fontWeight: FontWeight.w700)),
+        ),
+      // Corrección discreta si la app creyó que era a pie y era un vehículo (solo en modo mixto).
+      if (_mode == 'mixed' && !_vehicle)
+        Align(
+          child: TextButton(
+            onPressed: _reading ? null : _toVehicle,
+            child: const Text('Es un vehículo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
         ),
     ];
   }
@@ -966,10 +1077,11 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           busy: _busy,
           onTap: _canNext ? (last ? _save : (_step == 1 ? _afterPlate : () => _go(_step + 1))) : null,
         ),
-        TextButton(
-          onPressed: _busy ? null : () => _go(_step == 2 && !_vehicle ? 0 : (_step == 3 && _repeatOf != null ? 1 : _step - 1)),
-          child: const Text('Atrás', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-        ),
+        if (_step != _firstStep)
+          TextButton(
+            onPressed: _busy ? null : () => _go(_step == 2 && !_vehicle && _mode == 'mixed' ? 0 : (_step == 3 && _repeatOf != null ? 1 : _step - 1)),
+            child: const Text('Atrás', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          ),
       ],
     );
   }
@@ -979,7 +1091,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     final List<Widget> body;
     switch (_step) {
       case 0:
-        body = _kindStep();
+        body = _decideStep();
         break;
       case 1:
         body = _plateStep();

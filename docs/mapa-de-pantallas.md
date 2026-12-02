@@ -88,7 +88,7 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
 | Inicio | `guard_home.dart` | Turno con GPS, consignas, cambiar de sitio, supervisor con foto y llamada, botón de pánico | RPC `guard_context` (vía `guard_session.dart`), `record_verification`; tabla `panic_events`; bucket `avatars` |
-| Ingreso | `guard_entry.dart` | En vehículo o a pie → placa (foto o teclado; marca solo carro o moto según el prefijo y el país de la empresa, el guarda corrige con un toque) → documento (foto) → de dónde viene → guardar; también lo usa la garita | RPC `my_country`, `register_entry`, `recognize_plate`, `site_passes_now`; Edge `ocr-reader` (vía `cloud_reader.dart`); bucket `visitor_docs` (al subir, vía `guard_store.dart`) |
+| Ingreso | `guard_entry.dart` | El guarda no elige el tipo: según el modo del sitio (`entry_mode`) abre en la placa (solo vehículos), en el documento (solo peatones) o, en mixta, con una foto que decide (placa = vehículo, si no = a pie; corrección con un toque). Placa (foto o teclado; marca solo carro o moto según el prefijo y el país de la empresa) → documento (foto) → de dónde viene → guardar; también lo usa la garita | RPC `my_country`, `register_entry`, `recognize_plate`, `site_passes_now`; Edge `ocr-reader` (vía `cloud_reader.dart`); bucket `visitor_docs` (al subir, vía `guard_store.dart`) |
 | Quién está dentro | `guard_inside.dart` | Lista de dentro, un toque en "Salió" | RPC `register_exit`, `site_inside` |
 | Bitácora | `guard_log.dart` | Novedades del sitio | RPC `add_log_entry`; tabla `site_log` |
 | Relevo | `guard_checklist.dart` | El que entra recibe y el que sale entrega, a ciegas | RPC `post_checklist`, `record_handover` |
