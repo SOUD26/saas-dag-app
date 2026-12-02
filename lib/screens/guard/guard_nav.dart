@@ -183,7 +183,9 @@ class _Item extends StatelessWidget {
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             colors: [gBlue, gInk]),
-                        border: Border.all(color: Colors.white, width: 5),
+                        border: Border.all(
+                            color: gBgBottom,
+                            width: 5), // aro gris como el fondo (maqueta)
                         boxShadow: const [
                           BoxShadow(
                               color: Color(0x5914161A),
