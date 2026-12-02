@@ -252,6 +252,7 @@ class CasePanel extends StatefulWidget {
 class _CasePanelState extends State<CasePanel> {
   Map<String, dynamic>? _a;
   List<Map<String, dynamic>> _events = [];
+  String? _guardName;
   String _role = 'other';
   bool _loaded = false;
   bool _busy = false;
@@ -278,9 +279,17 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
-              'change_reason, reopen_count, resolved_at')
+              'change_reason, reopen_count, resolved_at, source, title, detail, created_at')
           .eq('id', widget.alertId)
           .maybeSingle();
+      String? guardName;
+      final gid = a?['guard_id'] as String?;
+      if (gid != null) {
+        try {
+          final g = await supabase.from('profiles').select('full_name').eq('id', gid).maybeSingle();
+          guardName = g?['full_name'] as String?;
+        } catch (_) {}
+      }
       final ev = await supabase
           .from('alert_case_events')
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
@@ -290,6 +299,7 @@ class _CasePanelState extends State<CasePanel> {
       setState(() {
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
+        _guardName = guardName;
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
         _loaded = true;
       });
@@ -332,6 +342,26 @@ class _CasePanelState extends State<CasePanel> {
     return '$who$note';
   }
 
+  /// Lo que reportó el guarda (o el detalle de la alerta): siempre arriba del caso, para cualquier rol.
+  Widget _report(Map<String, dynamic> a) {
+    final detail = (a['detail'] as String?)?.trim() ?? '';
+    if (detail.isEmpty) return const SizedBox.shrink();
+    final byGuard = _guardName != null && (a['source'] == 'other' || a['source'] == 'panic');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFD0D5DD))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(byGuard ? 'Lo que reportó $_guardName' : 'Detalle de la alerta',
+            style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w800, fontSize: 13)),
+        const SizedBox(height: 4),
+        Text(detail, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(chatTime(a['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final a = _a;
@@ -363,6 +393,7 @@ class _CasePanelState extends State<CasePanel> {
         border: Border.all(color: st.$2, width: 2),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _report(a),
         Row(children: [
           Icon(st.$3, color: st.$2),
           const SizedBox(width: 8),
