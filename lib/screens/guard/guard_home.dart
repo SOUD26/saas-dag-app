@@ -533,12 +533,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Hola,', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: gSoft)),
-                    Text(widget.profile.firstName, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, height: 1.1)),
+                    const Text('Hola,', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: gSoft)),
+                    Text(widget.profile.firstName, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, height: 1.1)),
                     const SizedBox(height: 4),
                     Text('${site['name'] ?? 'Sitio'}${duty != null ? ' · ${duty['name']}' : ''}',
-                        style: const TextStyle(fontSize: 16, color: gSoft)),
-                    Text(shiftText, style: const TextStyle(fontSize: 16, color: gSoft)),
+                        style: const TextStyle(fontSize: 15, color: gSoft)),
+                    Text(shiftText, style: const TextStyle(fontSize: 15, color: gSoft)),
                   ],
                 ),
               ),

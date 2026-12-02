@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../models/profile.dart' show AppRole;
@@ -9,6 +7,9 @@ import '../../panic/panic.dart';
 // (rojo = actuar ya, naranja = revisar hoy, amarillo = revisar cuando se pueda), para que
 // resalten (Isaac, 2026-12-02). Letra grande, botones claros con ícono y palabra, y una sola
 // cosa por pantalla: pensado para guardas mayores o con poca vista.
+
+/// Letra de las pantallas del guarda.
+const gFont = 'InstrumentSans';
 
 // Neutros. Los nombres viejos (gNavy, gGreen, gBlue) se quedan para no tocar cada pantalla,
 // pero ya no son de color: son el negro de los botones principales y un gris oscuro.
@@ -34,14 +35,15 @@ const gYellowFill = Color(0xFFF2C94C);
 Widget guardFrame(BuildContext context, Widget child) {
   final mq = MediaQuery.of(context);
   final base = Theme.of(context);
-  final scale = math.max(mq.textScaler.scale(1), 1.2);
+  // Respeta el tamaño de letra del teléfono (entre 1 y 1,5 veces); ya no se fuerza 20 % más grande.
+  final scale = mq.textScaler.scale(1).clamp(1.0, 1.5);
   return MediaQuery(
     data: mq.copyWith(textScaler: TextScaler.linear(scale)),
     child: Theme(
       data: base.copyWith(
         scaffoldBackgroundColor: gBg,
         colorScheme: base.colorScheme.copyWith(primary: gInk),
-        textTheme: base.textTheme.apply(bodyColor: gInk, displayColor: gInk),
+        textTheme: base.textTheme.apply(fontFamily: gFont, bodyColor: gInk, displayColor: gInk),
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -231,13 +233,13 @@ class GuardButton extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(label,
-                              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: enabled ? gInk : gSoft)),
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: enabled ? gInk : gSoft)),
                           if (sub != null)
-                            Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft, height: 1.25)),
+                            Text(sub!, style: const TextStyle(fontSize: 14, color: gSoft, height: 1.25)),
                         ],
                       ),
                     ),
-                    const Icon(Icons.chevron_right_rounded, size: 28, color: gSoft),
+                    const Icon(Icons.chevron_right_rounded, size: 26, color: gSoft),
                   ],
                 ),
               ),
@@ -263,9 +265,9 @@ class GuardMainButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         backgroundColor: color,
         foregroundColor: Colors.white,
-        minimumSize: const Size(double.infinity, 62),
+        minimumSize: const Size(double.infinity, 60),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        textStyle: const TextStyle(fontFamily: gFont, fontSize: 18, fontWeight: FontWeight.w700),
       ),
       onPressed: busy ? null : onTap,
       child: busy
@@ -334,8 +336,8 @@ class GuardAlertBanner extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg, height: 1.25)),
-                      if (sub != null) Text(sub!, style: TextStyle(fontSize: 15, color: fg, height: 1.25)),
+                      Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: fg, height: 1.25)),
+                      if (sub != null) Text(sub!, style: TextStyle(fontSize: 13.5, color: fg, height: 1.25)),
                     ],
                   ),
                 ),
@@ -432,7 +434,7 @@ Future<bool> askYesNo(BuildContext context, String title, {String? sub, String y
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(double.infinity, 58),
-                  textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  textStyle: const TextStyle(fontFamily: gFont, fontSize: 18, fontWeight: FontWeight.w600),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 ),
                 onPressed: () => Navigator.of(ctx).pop(false),
@@ -497,9 +499,9 @@ class GuardGoButton extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 58, color: Colors.white),
+                Icon(icon, size: 54, color: Colors.white),
                 const SizedBox(height: 8),
-                Text(label.toUpperCase(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 1.4, color: Colors.white)),
+                Text(label.toUpperCase(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: Colors.white)),
               ],
             ),
           ),
@@ -556,8 +558,8 @@ class GuardRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gInk)),
-                    if (sub != null) Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft, height: 1.25)),
+                    Text(label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: gInk)),
+                    if (sub != null) Text(sub!, style: const TextStyle(fontSize: 14, color: gSoft, height: 1.25)),
                   ],
                 ),
               ),
@@ -587,7 +589,7 @@ class GuardChip extends StatelessWidget {
         children: [
           Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
           const SizedBox(width: 7),
-          Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c)),
+          Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c)),
         ],
       ),
     );
