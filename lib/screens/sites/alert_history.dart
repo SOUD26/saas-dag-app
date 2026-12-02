@@ -71,8 +71,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     final site = (a['sites'] as Map?)?['name'] as String?;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: ExpansionTile(
-        shape: const Border(),
+      child: ListTile(
         title: Text(a['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
         subtitle: Text(
           [
@@ -83,15 +82,11 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
           ].join(' · '),
           style: TextStyle(color: st.$2, fontWeight: FontWeight.w600),
         ),
-        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-        children: [
-          if ((a['detail'] as String?)?.isNotEmpty == true)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(a['detail'] as String, style: const TextStyle(color: AppColors.muted)),
-            ),
-          AlertChat(alertId: a['id'] as String, canAct: !resolved, onChanged: _load),
-        ],
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () async {
+          await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: _load);
+          _load();
+        },
       ),
     );
   }
