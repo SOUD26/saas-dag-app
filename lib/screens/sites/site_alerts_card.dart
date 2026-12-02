@@ -8,6 +8,7 @@ import '../../widgets/breathing.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_chat.dart';
 import 'alert_history.dart';
+import 'case_panel.dart' show faultLabel;
 import 'site_data.dart' show kOrange;
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
@@ -93,8 +94,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// o con una contestación del guarda más nueva que la última respuesta.
   static bool _pending(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return false;
-    // Alerta de un guarda: solo "Marcar resuelta" la cierra; las respuestas rápidas la dejan en atención.
-    if (a['guard_id'] != null) return a['resolved_at'] == null;
+    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
+    if (a['guard_id'] != null) return a['case_state'] != 'closed';
     final kind = a['response_kind'];
     if (kind == null || kind == 'text') return true;
     final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
@@ -113,7 +114,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .from('alerts')
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
-              'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, sites(name)')
+              'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, closed_name, sites(name)')
           .inFilter('severity', ['red', 'orange']).gte(
               'created_at',
               DateTime.now()
@@ -328,8 +330,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                             style:
                                 const TextStyle(fontWeight: FontWeight.w800)),
                         Text(
-                          done && a['resolved_at'] != null
-                              ? '$sub · Resuelta (${a['resolved_name'] ?? ''})'
+                          a['case_state'] == 'closed'
+                              ? '$sub · Cerrada${a['case_outcome'] == 'fault' ? ' · Falta: ${faultLabel(a['fault_type'] as String?)}' : ' · Justificada'} (${a['closed_name'] ?? ''})'
+                              : a['case_state'] == 'escalated'
+                                  ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'}'
+                                  : a['review_pending'] == true
+                                      ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done

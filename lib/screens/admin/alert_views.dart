@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../alerts/alert_live.dart';
 import '../../theme.dart';
 import '../sites/alert_chat.dart';
+import '../sites/alert_history.dart';
+import '../sites/case_panel.dart';
 import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
@@ -98,7 +100,18 @@ class AlertTile extends StatelessWidget {
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
                         ]),
                       ),
-                    a.pending ? Pill(sevLabel(a.severity), color) : Pill(Outcome.label(a.outcome), outcomeColor(a.outcome)),
+                    if (a.pending) ...[
+                      Pill(sevLabel(a.severity), color),
+                      if (a.escalated) ...[
+                        const SizedBox(height: 6),
+                        Pill(a.escalatedAuto ? 'Escalada sola' : 'Pasada a ti', AppColors.danger),
+                      ] else if (a.reviewPending) ...[
+                        const SizedBox(height: 6),
+                        Pill('Por revisar', AppColors.warn),
+                      ],
+                    ] else
+                      Pill(a.caseOutcome == 'fault' ? 'Falta del guarda' : 'Justificada',
+                          a.caseOutcome == 'fault' ? AppColors.danger : AppColors.muted),
                     if (repeat) ...[
                       const SizedBox(height: 6),
                       const Pill('Reincidente', AppColors.danger),
@@ -125,7 +138,7 @@ class AlertsView extends StatelessWidget {
   });
 
   final AdminData d;
-  final String filter; // pending | red | orange | yellow | repeat | reviewed | all
+  final String filter; // pending | escalated | review | red | orange | yellow | repeat | audit | reviewed | all
   final ValueChanged<String> onFilter;
   final Reload reload;
 
@@ -135,9 +148,21 @@ class AlertsView extends StatelessWidget {
     final pending = d.pendingAlerts;
     int count(String s) => pending.where((a) => a.severity == s).length;
     final List<AAlert> list;
+    final escalated = pending.where((a) => a.escalated).toList();
+    final review = pending.where((a) => a.reviewPending).toList();
+    final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
     switch (filter) {
       case 'pending':
         list = pending;
+        break;
+      case 'escalated':
+        list = escalated;
+        break;
+      case 'review':
+        list = review;
+        break;
+      case 'audit':
+        list = audit;
         break;
       case 'red':
       case 'orange':
@@ -156,11 +181,14 @@ class AlertsView extends StatelessWidget {
 
     final options = <String, String>{
       'pending': 'Pendientes (${pending.length})',
+      'escalated': 'Pasados a ti (${escalated.length})',
+      'review': 'Por revisar (${review.length})',
       'red': 'Rojas (${count('red')})',
       'orange': 'Naranjas (${count('orange')})',
       'yellow': 'Amarillas (${count('yellow')})',
       'repeat': 'Reincidentes',
-      'reviewed': 'Revisadas',
+      'audit': 'Cerrados por supervisor o monitoreo (${audit.length})',
+      'reviewed': 'Cerradas',
       'all': 'Todas (${d.alerts.length})',
     };
 
@@ -171,6 +199,13 @@ class AlertsView extends StatelessWidget {
         const Text(
           'Roja: actuar ya · Naranja: revisar hoy · Amarilla: revisar cuando se pueda.',
           style: TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          style: smallOutline(),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertHistoryPage(title: 'Expedientes'))),
+          icon: const Icon(Icons.folder_copy_rounded),
+          label: const Text('Expedientes: todos los casos, con filtros'),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -189,7 +224,7 @@ class AlertsView extends StatelessWidget {
         if (list.isEmpty)
           EmptyState(
             filter == 'pending' ? Icons.verified_rounded : Icons.flag_outlined,
-            filter == 'pending' ? 'Nada pendiente. Todo revisado.' : 'No hay alertas con este filtro.',
+            filter == 'pending' ? 'Nada pendiente. Todo cerrado.' : 'No hay alertas con este filtro.',
           )
         else
           for (final a in list) AlertTile(d: d, a: a, reload: reload),
@@ -221,21 +256,6 @@ class _AlertSheet extends StatefulWidget {
 }
 
 class _AlertSheetState extends State<_AlertSheet> {
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function() job) async {
-    setState(() => _busy = true);
-    try {
-      await job();
-      await widget.reload();
-      if (mounted) Navigator.of(context).pop();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      toast(context, 'No se pudo guardar la revisión.');
-    }
-  }
-
   Widget _row(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -319,36 +339,8 @@ class _AlertSheetState extends State<_AlertSheet> {
               style: TextStyle(color: AppColors.muted, fontSize: 13),
             ),
           ],
-          const SizedBox(height: 18),
-          if (!a.pending) ...[
-            _row('Revisión', Outcome.label(a.outcome)),
-            if ((a.note ?? '').isNotEmpty) _row('Nota', a.note!),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              style: smallOutline(),
-              onPressed: _busy ? null : () => _run(() => reopenAlert(a.id)),
-              icon: const Icon(Icons.undo_rounded),
-              label: const Text('Reabrir'),
-            ),
-          ] else ...[
-            const Text('¿Cómo la clasificas?', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final o in Outcome.all)
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: outcomeColor(o),
-                      minimumSize: const Size(0, 44),
-                    ),
-                    onPressed: _busy ? null : () => _run(() => reviewAlert(a.id, o)),
-                    child: Text(Outcome.label(o)),
-                  ),
-              ],
-            ),
-          ],
+          const SizedBox(height: 14),
+          CasePanel(alertId: a.id, onChanged: () => widget.reload()),
         ],
       ),
     );

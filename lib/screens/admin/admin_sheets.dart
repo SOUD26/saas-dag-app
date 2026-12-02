@@ -4,6 +4,7 @@ import '../../theme.dart';
 import 'admin_data.dart';
 import 'admin_access.dart';
 import 'admin_shifts.dart';
+import 'alert_views.dart' show showAlertSheet;
 import 'admin_ui.dart';
 import 'staff_form.dart';
 
@@ -43,118 +44,37 @@ Widget _row(String k, String v) => Padding(
 
 // ───────────────────────── Bandera ─────────────────────────
 
+/// Una alerta de verificación se revisa en un solo lugar: su expediente en la bandeja de alertas.
 Future<void> showFlagSheet(
   BuildContext context,
   AdminData d,
   AVerif v,
   Reload reload,
-) =>
-    _sheet(context, _FlagBody(d: d, v: v, reload: reload));
-
-class _FlagBody extends StatefulWidget {
-  const _FlagBody({required this.d, required this.v, required this.reload});
-  final AdminData d;
-  final AVerif v;
-  final Reload reload;
-
-  @override
-  State<_FlagBody> createState() => _FlagBodyState();
-}
-
-class _FlagBodyState extends State<_FlagBody> {
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      await widget.reload();
-      if (mounted) Navigator.of(context).pop();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      toast(context, 'No se pudo guardar. Intenta de nuevo.');
+) {
+  for (final a in d.alerts) {
+    if (a.source == 'verification' && a.sourceId == v.id) {
+      return showAlertSheet(context, d, a, reload);
     }
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.d;
-    final v = widget.v;
-    final repeat = v.guardId != null && d.repeatGuards.contains(v.guardId);
-    return Column(
+  // Más vieja que la bandeja (7 días): solo lectura.
+  return _sheet(
+    context,
+    Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            const Icon(Icons.flag_rounded, color: AppColors.danger),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text('Alerta',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            ),
-            Pill(Outcome.label(v.outcome), outcomeColor(v.outcome)),
-          ],
-        ),
+        const Text('Alerta', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
         const SizedBox(height: 14),
         _row('Guarda', d.guardName(v.guardId)),
         _row('Sitio', d.siteName(v.siteId)),
         _row('Cuándo', fmtWhen(v.createdAt)),
         _row('Motivo', v.reason ?? 'Sin motivo registrado'),
         if (v.distance != null) _row('Distancia', '${v.distance!.round()} m del centro'),
-        if (v.score != null) _row('Coincidencia', v.score!.toStringAsFixed(2)),
-        if (repeat) ...[
-          const SizedBox(height: 8),
-          Pill('Reincidente · ${d.flagCount(v.guardId!)} alertas en 7 días', AppColors.danger),
-        ],
-        const SizedBox(height: 18),
-        if (v.reviewed) ...[
-          Text(
-            'Revisada el ${fmtWhen(v.reviewedAt!)}',
-            style: const TextStyle(color: AppColors.muted),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            style: smallOutline(),
-            onPressed: _busy ? null : () => _run(() => reopenVerif(v.id)),
-            icon: const Icon(Icons.undo_rounded),
-            label: const Text('Reabrir'),
-          ),
-        ] else ...[
-          const Text('¿Cómo la resuelves?',
-              style: TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final o in Outcome.all)
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                    backgroundColor: outcomeColor(o),
-                  ),
-                  onPressed: _busy ? null : () => _run(() => reviewVerif(v.id, o)),
-                  child: Text(Outcome.label(o)),
-                ),
-            ],
-          ),
-        ],
-        if (v.guardId != null) ...[
-          const SizedBox(height: 14),
-          TextButton.icon(
-            onPressed: () {
-              final g = d.guard(v.guardId);
-              if (g != null) showGuardSheet(context, d, g, widget.reload);
-            },
-            icon: const Icon(Icons.person_search_rounded),
-            label: const Text('Ver historial del guarda'),
-          ),
-        ],
+        const SizedBox(height: 10),
+        const Text('Su expediente está en Alertas → Expedientes.', style: TextStyle(color: AppColors.muted)),
       ],
-    );
-  }
+    ),
+  );
 }
 
 // ───────────────────────── Sitio ─────────────────────────

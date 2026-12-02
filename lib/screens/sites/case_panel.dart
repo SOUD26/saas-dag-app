@@ -1,0 +1,473 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../alerts/alert_live.dart';
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../admin/admin_ui.dart' show toast, kOk;
+import 'alert_chat.dart' show chatTime;
+import 'site_data.dart' show kOrange;
+
+/// Expediente de una alerta: estado del caso, resultado, registro de cambios y las acciones que
+/// le tocan a cada rol (cerrar con resultado, pasar al administrador, reabrir, cambiar resultado).
+/// Es la misma pieza en todas las entradas: la conversación del supervisor, de monitoreo y del
+/// administrador, y la hoja de la bandeja del administrador.
+
+const faultTypes = <String, String>{
+  'late': 'Llegada tarde',
+  'unauthorized_break': 'Descanso no autorizado',
+  'photo_missing': 'Foto no tomada',
+  'round_missed': 'Ronda no hecha',
+  'off_site': 'Fuera del sitio',
+  'other': 'Otro',
+};
+
+String faultLabel(String? t) => faultTypes[t] ?? (t ?? '');
+
+String roleLabel(String? r) {
+  switch (r) {
+    case 'supervisor':
+      return 'Supervisor';
+    case 'monitor':
+      return 'Monitoreo';
+    case 'admin':
+      return 'Administración';
+    case 'guard':
+      return 'Guarda';
+    case 'system':
+      return 'Sistema';
+    case 'staff':
+      return 'Supervisión';
+    default:
+      return 'Anterior';
+  }
+}
+
+String? _myRole;
+
+/// Rol de quien usa la app: 'admin' | 'supervisor' | 'monitor' | otro.
+Future<String> currentCaseRole() async {
+  if (_myRole != null) return _myRole!;
+  try {
+    final me = supabase.auth.currentUser?.id;
+    if (me == null) return 'other';
+    final r = await supabase.from('profiles').select('role').eq('id', me).maybeSingle();
+    final v = r?['role'] as String?;
+    _myRole = v == 'company_admin' || v == 'super_admin'
+        ? 'admin'
+        : v == 'supervisor'
+            ? 'supervisor'
+            : v == 'monitoreo'
+                ? 'monitor'
+                : 'other';
+  } catch (_) {
+    return 'other';
+  }
+  return _myRole!;
+}
+
+String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
+
+/// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
+class _CloseResult {
+  _CloseResult(this.outcome, this.fault, this.note);
+  final String outcome; // justified | fault
+  final String? fault;
+  final String note;
+}
+
+Future<_CloseResult?> _closeDialog(BuildContext context,
+    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? reasonLabel, String? initialOutcome, String? initialFault}) {
+  final note = TextEditingController();
+  String? outcome = initialOutcome ?? (suggested != null && hasGuard ? 'fault' : null);
+  String? fault = initialFault ?? suggested;
+  String? error;
+  return showDialog<_CloseResult>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (suggested != null && hasGuard)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(10)),
+                child: Text('La app detectó sola: ${faultLabel(suggested)}. Confírmala como falta o justifícala.',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            RadioListTile<String>(
+              contentPadding: EdgeInsets.zero,
+              value: 'justified',
+              groupValue: outcome,
+              onChanged: (v) => setS(() => outcome = v),
+              title: const Text('Justificada', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Había una razón válida o fue una falsa alarma.'),
+            ),
+            RadioListTile<String>(
+              contentPadding: EdgeInsets.zero,
+              value: 'fault',
+              groupValue: outcome,
+              onChanged: hasGuard ? (v) => setS(() => outcome = v) : null,
+              title: const Text('Falta del guarda', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(hasGuard
+                  ? 'Queda en el historial del guarda de turno.'
+                  : 'No disponible: esta alerta no es de un guarda.'),
+            ),
+            if (outcome == 'fault')
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 4),
+                child: DropdownButtonFormField<String>(
+                  initialValue: fault,
+                  decoration: const InputDecoration(labelText: 'Tipo de falta'),
+                  items: [for (final e in faultTypes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                  onChanged: (v) => setS(() => fault = v),
+                ),
+              ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: note,
+              maxLines: 3,
+              maxLength: 300,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(labelText: reasonLabel ?? 'Nota (obligatoria): qué pasó y por qué se cierra así'),
+            ),
+            if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (outcome == null) return setS(() => error = 'Elige un resultado.');
+              if (outcome == 'fault' && fault == null) return setS(() => error = 'Elige el tipo de falta.');
+              if (note.text.trim().length < 3) return setS(() => error = 'Escribe la nota.');
+              Navigator.pop(ctx, _CloseResult(outcome!, outcome == 'fault' ? fault : null, note.text.trim()));
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(note.dispose);
+}
+
+Future<String?> _reasonDialog(BuildContext context, String title, String label) {
+  final c = TextEditingController();
+  String? error;
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text(title),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: c,
+            autofocus: true,
+            maxLines: 3,
+            maxLength: 300,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(labelText: label),
+          ),
+          if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (c.text.trim().length < 3) return setS(() => error = 'Escribe el motivo.');
+              Navigator.pop(ctx, c.text.trim());
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(c.dispose);
+}
+
+Future<bool> _call(BuildContext context, String fn, Map<String, dynamic> params, String ok) async {
+  try {
+    await supabase.rpc(fn, params: params);
+    if (context.mounted) toast(context, ok);
+    return true;
+  } catch (e) {
+    if (context.mounted) toast(context, 'No se guardó: ${_err(e)}');
+    return false;
+  }
+}
+
+/// Cerrar el caso con resultado. Devuelve true si quedó cerrado.
+Future<bool> closeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? suggested}) async {
+  final r = await _closeDialog(context, hasGuard: hasGuard, suggested: suggested);
+  if (r == null || !context.mounted) return false;
+  return _call(context, 'case_close',
+      {'p_alert_id': alertId, 'p_outcome': r.outcome, 'p_fault_type': r.fault, 'p_note': r.note},
+      r.outcome == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Caso cerrado como justificado.');
+}
+
+Future<bool> escalateCaseFlow(BuildContext context, String alertId) async {
+  final note = await _reasonDialog(context, 'Pasar al administrador', 'Nota para el administrador (obligatoria)');
+  if (note == null || !context.mounted) return false;
+  return _call(context, 'case_escalate', {'p_alert_id': alertId, 'p_note': note}, 'Pasó al administrador. Ya le avisamos.');
+}
+
+Future<bool> reopenCaseFlow(BuildContext context, String alertId) async {
+  final reason = await _reasonDialog(context, 'Reabrir el caso', 'Por qué lo reabres (queda registrado)');
+  if (reason == null || !context.mounted) return false;
+  return _call(context, 'case_reopen', {'p_alert_id': alertId, 'p_reason': reason}, 'Caso reabierto. Queda registrado.');
+}
+
+Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? outcome, String? fault}) async {
+  final r = await _closeDialog(context,
+      hasGuard: hasGuard,
+      title: 'Cambiar el resultado',
+      reasonLabel: 'Por qué lo cambias (obligatorio, queda registrado)',
+      initialOutcome: outcome,
+      initialFault: fault);
+  if (r == null || !context.mounted) return false;
+  return _call(
+      context,
+      'case_change',
+      {
+        'p_alert_id': alertId,
+        'p_outcome': r.outcome,
+        'p_fault_type': r.fault,
+        'p_note': null,
+        'p_reason': r.note,
+      },
+      'Resultado cambiado. Queda registrado quién y por qué.');
+}
+
+class CasePanel extends StatefulWidget {
+  const CasePanel({super.key, required this.alertId, this.onChanged});
+  final String alertId;
+  final VoidCallback? onChanged;
+
+  @override
+  State<CasePanel> createState() => _CasePanelState();
+}
+
+class _CasePanelState extends State<CasePanel> {
+  Map<String, dynamic>? _a;
+  List<Map<String, dynamic>> _events = [];
+  String _role = 'other';
+  bool _loaded = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    AlertLive.instance.tick.removeListener(_load);
+    AlertLive.instance.stop();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final role = await currentCaseRole();
+      final a = await supabase
+          .from('alerts')
+          .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
+              'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
+              'change_reason, reopen_count, resolved_at')
+          .eq('id', widget.alertId)
+          .maybeSingle();
+      final ev = await supabase
+          .from('alert_case_events')
+          .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
+          .eq('alert_id', widget.alertId)
+          .order('created_at', ascending: true);
+      if (!mounted) return;
+      setState(() {
+        _role = role;
+        _a = a == null ? null : Map<String, dynamic>.from(a);
+        _events = [for (final e in ev) Map<String, dynamic>.from(e)];
+        _loaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loaded = true);
+    }
+  }
+
+  Future<void> _act(Future<bool> Function() f) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final ok = await f();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) {
+      await _load();
+      widget.onChanged?.call();
+    }
+  }
+
+  String _outcomeText(String? o, String? f) => o == 'fault' ? 'Falta: ${faultLabel(f)}' : 'Justificada';
+
+  String _eventText(Map<String, dynamic> e) {
+    final who = '${roleLabel(e['actor_role'] as String?)}${e['actor_name'] != null && e['actor_role'] != 'system' ? ' ${e['actor_name']}' : ''}';
+    final note = (e['note'] as String?)?.isNotEmpty == true ? ' · "${e['note']}"' : '';
+    switch (e['kind']) {
+      case 'closed':
+        return '$who cerró: ${_outcomeText(e['outcome'] as String?, e['fault_type'] as String?)}$note';
+      case 'escalated':
+        return '$who lo pasó al administrador$note';
+      case 'auto_escalated':
+        return 'Sistema: pasó solo al administrador y a monitoreo$note';
+      case 'reopened':
+        return '$who reabrió el caso (estaba: ${_outcomeText(e['prev_outcome'] as String?, e['prev_fault_type'] as String?)})$note';
+      case 'changed':
+        return '$who cambió ${_outcomeText(e['prev_outcome'] as String?, e['prev_fault_type'] as String?)} → ${_outcomeText(e['outcome'] as String?, e['fault_type'] as String?)}$note';
+      case 'auto_closed':
+        return 'Sistema: cerrado solo$note';
+    }
+    return '$who$note';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = _a;
+    if (!_loaded || a == null) return const SizedBox.shrink();
+    final state = (a['case_state'] as String?) ?? 'open';
+    final hasGuard = a['guard_id'] != null;
+    final suggested = a['suggested_fault'] as String?;
+    final pending = a['review_pending'] == true && state == 'open';
+    final isAdmin = _role == 'admin';
+    final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
+    final auto = a['escalated_auto'] == true;
+    final fault = a['case_outcome'] == 'fault';
+
+    final (String, Color, IconData) st = switch (state) {
+      'closed' => (fault ? 'Cerrado · Falta del guarda' : 'Cerrado · Justificada', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
+      'escalated' => (auto ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
+    };
+
+    final canClose = canAct && (state == 'open' || (state == 'escalated' && (isAdmin || auto)));
+    final canEscalate = state == 'open' && (_role == 'supervisor' || _role == 'monitor');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: st.$2.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: st.$2, width: 2),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(st.$3, color: st.$2),
+          const SizedBox(width: 8),
+          Expanded(child: Text('Expediente · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w900, fontSize: 16))),
+        ]),
+        if (pending && suggested != null && hasGuard) ...[
+          const SizedBox(height: 6),
+          Text('La app detectó sola: ${faultLabel(suggested)}. Falta confirmarla o justificarla.',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
+        if (state == 'escalated') ...[
+          const SizedBox(height: 4),
+          Text(
+              auto
+                  ? 'Nadie la atendió a tiempo y pasó sola al administrador y a monitoreo.'
+                  : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}. Lo cierra el administrador.',
+              style: const TextStyle(fontSize: 14)),
+        ],
+        if (state == 'closed') ...[
+          const SizedBox(height: 4),
+          Text('${roleLabel(a['closed_role'] as String?)}${a['closed_name'] != null && a['closed_role'] != 'system' ? ' ${a['closed_name']}' : ''} · ${chatTime(a['closed_at'] as String?)}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+          if (fault) Text('Tipo: ${faultLabel(a['fault_type'] as String?)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          if ((a['case_note'] as String?)?.isNotEmpty == true)
+            Padding(padding: const EdgeInsets.only(top: 2), child: Text('"${a['case_note']}"', style: const TextStyle(fontSize: 15))),
+          if (a['changed_at'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                  'Corregido por ${a['changed_name'] ?? 'Administración'} · ${chatTime(a['changed_at'] as String?)} · Motivo: ${a['change_reason'] ?? ''}',
+                  style: const TextStyle(color: kOrange, fontWeight: FontWeight.w700, fontSize: 13)),
+            ),
+        ],
+        if (_events.isNotEmpty)
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text('Registro del caso (${_events.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              children: [
+                for (final e in _events)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('${chatTime(e['created_at'] as String?)} · ${_eventText(e)}', style: const TextStyle(fontSize: 13)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (canClose || canEscalate || (state == 'closed' && isAdmin)) const SizedBox(height: 8),
+        if (canClose)
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: pending ? kOrange : null),
+            onPressed: _busy
+                ? null
+                : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, suggested: pending ? suggested : null)),
+            icon: const Icon(Icons.task_alt_rounded),
+            label: Text(pending ? 'Confirmar falta o justificar' : 'Cerrar el caso con resultado'),
+          ),
+        if (canEscalate) ...[
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+            onPressed: _busy ? null : () => _act(() => escalateCaseFlow(context, widget.alertId)),
+            icon: const Icon(Icons.north_east_rounded),
+            label: const Text('Pasar al administrador'),
+          ),
+        ],
+        if (state == 'closed' && isAdmin) ...[
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+                onPressed: _busy ? null : () => _act(() => reopenCaseFlow(context, widget.alertId)),
+                icon: const Icon(Icons.undo_rounded),
+                label: const Text('Reabrir'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+                onPressed: _busy
+                    ? null
+                    : () => _act(() => changeCaseFlow(context, widget.alertId,
+                        hasGuard: hasGuard,
+                        outcome: fault ? 'justified' : (hasGuard ? 'fault' : null),
+                        fault: a['fault_type'] as String?)),
+                icon: const Icon(Icons.edit_note_rounded),
+                label: const Text('Cambiar resultado'),
+              ),
+            ),
+          ]),
+        ],
+        if ((a['reopen_count'] as num? ?? 0) > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('Reabierto ${a['reopen_count']} ${(a['reopen_count'] as num) == 1 ? 'vez' : 'veces'} por administración',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+      ]),
+    );
+  }
+}

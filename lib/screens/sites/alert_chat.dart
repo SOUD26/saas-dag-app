@@ -7,6 +7,7 @@ import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
+import 'case_panel.dart';
 import 'site_data.dart' show kOrange;
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
@@ -110,13 +111,18 @@ Widget alertChatBubble(BuildContext context, Map<String, dynamic> m,
 }
 
 Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs) {
-  final resolved = alert?['resolved_at'] != null;
+  final state = alert?['case_state'] as String?;
+  final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   final attended = msgs.any((m) => m['author_role'] != 'guard');
   final (String, Color) s = resolved
-      ? ('Resuelta', kOk)
-      : attended
-          ? ('En atención', kOrange)
-          : ('Sin atender', AppColors.danger);
+      ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
+      : state == 'escalated'
+          ? ('Escalada', kOrange)
+          : alert?['review_pending'] == true
+              ? ('Por revisar', kOrange)
+              : attended
+              ? ('En atención', kOrange)
+              : ('Sin atender', AppColors.danger);
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(color: s.$2.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
@@ -161,7 +167,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -303,7 +309,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -348,39 +354,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
     }
   }
 
-  Future<void> _resolve() async {
-    final c = TextEditingController();
-    final note = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Marcar como resuelta'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 3,
-          maxLength: 300,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(hintText: 'Cómo se resolvió (opcional)'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Resuelta')),
-        ],
-      ),
-    );
-    c.dispose();
-    if (note == null || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await supabase.rpc('alert_resolve', params: {'p_alert_id': widget.alertId, 'p_note': note.isEmpty ? null : note});
-      await _load();
-      widget.onChanged?.call();
-      if (mounted) toast(context, 'Caso resuelto. Queda en la conversación y en la bitácora.');
-    } catch (e) {
-      if (mounted) toast(context, 'No se guardó: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  void _changed() {
+    _load();
+    widget.onChanged?.call();
   }
 
   bool _isNew(Map<String, dynamic> m, String? me) {
@@ -395,7 +371,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
     final a = _alert;
     final site = widget.site ?? (a?['sites'] as Map?)?['name'] as String?;
     final title = widget.title ?? (a?['title'] as String?) ?? 'Alerta';
-    final resolved = a?['resolved_at'] != null;
+    final resolved = a?['case_state'] == 'closed' || a?['resolved_at'] != null;
     final me = supabase.auth.currentUser?.id;
     Widget body;
     if (_failed) {
@@ -416,6 +392,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           ]),
           if (site != null) Text(site, style: const TextStyle(fontSize: 15, color: AppColors.muted)),
           const SizedBox(height: 8),
+          CasePanel(alertId: widget.alertId, onChanged: _changed),
           if (_msgs.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -441,7 +418,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           if (resolved)
             const Padding(
               padding: EdgeInsets.only(top: 8),
-              child: Text('Este caso está resuelto. Si el guarda escribe de nuevo, se reabre.',
+              child: Text('Este caso está cerrado. Un caso cerrado solo se cambia reabriéndolo desde administración.',
                   style: TextStyle(color: AppColors.muted)),
             ),
         ],
@@ -500,14 +477,21 @@ class _AlertChatPageState extends State<AlertChatPage> {
                     icon: const Icon(Icons.send_rounded),
                   ),
                 ]),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 46), foregroundColor: kOk, side: const BorderSide(color: kOk)),
-                  onPressed: _busy ? null : _resolve,
-                  icon: const Icon(Icons.check_circle_rounded),
-                  label: const Text('Marcar resuelta'),
-                ),
+                if (a?['case_state'] == 'open') ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 46), foregroundColor: kOk, side: const BorderSide(color: kOk)),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final ok = await closeCaseFlow(context, widget.alertId, hasGuard: true);
+                            if (ok) _changed();
+                          },
+                    icon: const Icon(Icons.task_alt_rounded),
+                    label: const Text('Cerrar el caso con resultado'),
+                  ),
+                ],
               ]),
             ),
         ]),

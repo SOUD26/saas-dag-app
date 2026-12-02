@@ -4,12 +4,15 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show kOk;
 import 'alert_chat.dart';
+import 'case_panel.dart' show faultLabel, faultTypes, roleLabel;
 import 'site_data.dart' show kOrange;
 
-/// Bitácora de casos: cada alerta de un guarda con su estado y, al abrirla, la conversación
-/// completa (quién dijo qué, quién la resolvió y cómo). Últimos 30 días.
+/// Expedientes: todos los casos (alertas) con su estado, resultado y quién los atendió.
+/// Lo usan monitoreo, supervisor (solo sus sitios) y administración, con los mismos filtros:
+/// sitio, quién atendió, guarda, estado, resultado, tipo de falta y fechas.
+/// Nada se borra: el historial no se limpia, las fechas filtran.
 class AlertHistoryPage extends StatefulWidget {
-  const AlertHistoryPage({super.key, this.siteId, this.title = 'Historial de casos'});
+  const AlertHistoryPage({super.key, this.siteId, this.title = 'Expedientes'});
   final String? siteId;
   final String title;
 
@@ -21,67 +24,199 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   List<Map<String, dynamic>>? _rows;
   bool _failed = false;
 
+  late DateTimeRange _range;
+  String? _site;
+  String? _who; // quien atendió o cerró
+  String? _guard;
+  String? _state; // open | escalated | closed
+  String? _outcome; // justified | fault | none
+  String? _fault;
+  bool _reviewOnly = false;
+
   @override
   void initState() {
     super.initState();
+    final now = DateTime.now();
+    _range = DateTimeRange(start: DateTime(now.year, now.month, now.day).subtract(const Duration(days: 30)), end: now);
     _load();
   }
 
   Future<void> _load() async {
     try {
-      var q = supabase
-          .from('alerts')
-          .select('id, title, detail, severity, created_at, response_kind, resolved_at, resolved_name, resolved_note, sites(name)')
-          .not('guard_id', 'is', null)
-          .gte('created_at', DateTime.now().toUtc().subtract(const Duration(days: 30)).toIso8601String());
-      if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
-      final rows = await q.order('created_at', ascending: false).limit(100);
-      if (mounted) setState(() => _rows = [for (final r in rows) Map<String, dynamic>.from(r)]);
+      final res = await supabase.rpc('case_files', params: {
+        'p_from': _range.start.toUtc().toIso8601String(),
+        'p_to': DateTime(_range.end.year, _range.end.month, _range.end.day, 23, 59, 59).toUtc().toIso8601String(),
+        'p_limit': 1500,
+      });
+      final list = [for (final r in (res as List)) Map<String, dynamic>.from(r as Map)];
+      if (mounted) {
+        setState(() {
+          _rows = list;
+          _failed = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
   }
 
+  Future<void> _pickRange() async {
+    final r = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2026, 1, 1),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDateRange: _range,
+      helpText: 'Fechas de los casos',
+      saveText: 'Aplicar',
+    );
+    if (r != null) {
+      setState(() {
+        _range = r;
+        _rows = null;
+      });
+      _load();
+    }
+  }
+
+  List<Map<String, dynamic>> get _filtered {
+    final rows = _rows ?? const <Map<String, dynamic>>[];
+    return [
+      for (final r in rows)
+        if ((widget.siteId == null || r['site_id'] == widget.siteId) &&
+            (_site == null || r['site_name'] == _site) &&
+            (_guard == null || r['guard_name'] == _guard) &&
+            (_who == null || r['first_response_name'] == _who || r['closed_name'] == _who) &&
+            (_state == null || r['case_state'] == _state) &&
+            (_outcome == null ||
+                (_outcome == 'none' ? r['case_outcome'] == null : r['case_outcome'] == _outcome)) &&
+            (_fault == null || r['fault_type'] == _fault) &&
+            (!_reviewOnly || r['review_pending'] == true))
+          r,
+    ];
+  }
+
+  List<String> _opts(String key, {bool Function(Map<String, dynamic>)? where, List<String> alt = const []}) {
+    final s = <String>{};
+    for (final r in _rows ?? const <Map<String, dynamic>>[]) {
+      if (where != null && !where(r)) continue;
+      for (final k in [key, ...alt]) {
+        final v = r[k];
+        if (v is String && v.isNotEmpty) s.add(v);
+      }
+    }
+    return s.toList()..sort();
+  }
+
+  Widget _dd(String label, String? value, Map<String, String> options, ValueChanged<String?> on) {
+    return SizedBox(
+      width: 190,
+      child: DropdownButtonFormField<String?>(
+        isExpanded: true,
+        initialValue: value,
+        decoration: InputDecoration(labelText: label, isDense: true),
+        items: [
+          const DropdownMenuItem<String?>(value: null, child: Text('Todos')),
+          for (final e in options.entries) DropdownMenuItem<String?>(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+        ],
+        onChanged: (v) => setState(() => on(v)),
+      ),
+    );
+  }
+
+  String _d(DateTime t) => '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')}/${t.year}';
+
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
+    final list = _filtered;
+    final people = _opts('first_response_name',
+        where: (r) => r['first_response_role'] == 'supervisor' || r['first_response_role'] == 'monitor' || r['first_response_role'] == 'admin',
+        alt: const []);
+    for (final r in rows ?? const <Map<String, dynamic>>[]) {
+      final n = r['closed_name'];
+      if (n is String && n.isNotEmpty && r['closed_role'] != 'system' && !people.contains(n)) people.add(n);
+    }
+    people.sort();
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: _failed
           ? const Center(child: Text('No se pudo cargar. Revisa tu conexión.'))
           : rows == null
               ? const Center(child: CircularProgressIndicator())
-              : rows.isEmpty
-                  ? const Center(child: Text('Sin casos en los últimos 30 días.'))
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [for (final r in rows) _tile(r)],
-                    ),
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Wrap(spacing: 8, runSpacing: 10, children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(190, 48)),
+                          onPressed: _pickRange,
+                          icon: const Icon(Icons.date_range_rounded),
+                          label: Text('${_d(_range.start)} – ${_d(_range.end)}'),
+                        ),
+                        if (widget.siteId == null)
+                          _dd('Sitio', _site, {for (final s in _opts('site_name')) s: s}, (v) => _site = v),
+                        _dd('Atendió / cerró', _who, {for (final s in people) s: s}, (v) => _who = v),
+                        _dd('Guarda', _guard, {for (final s in _opts('guard_name')) s: s}, (v) => _guard = v),
+                        _dd('Estado', _state, const {'open': 'Abierto', 'escalated': 'Escalado', 'closed': 'Cerrado'}, (v) => _state = v),
+                        _dd('Resultado', _outcome, const {'justified': 'Justificada', 'fault': 'Falta del guarda', 'none': 'Sin resultado'},
+                            (v) => _outcome = v),
+                        _dd('Tipo de falta', _fault, faultTypes, (v) => _fault = v),
+                        FilterChip(
+                          label: const Text('Solo por revisar'),
+                          selected: _reviewOnly,
+                          onSelected: (v) => setState(() => _reviewOnly = v),
+                        ),
+                      ]),
+                      const SizedBox(height: 10),
+                      Text('${list.length} caso${list.length == 1 ? '' : 's'}${rows.length != list.length ? ' de ${rows.length}' : ''}',
+                          style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      if (list.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 30),
+                          child: Center(child: Text('No hay casos con estos filtros.')),
+                        ),
+                      for (final r in list) _tile(r),
+                    ],
+                  ),
+                ),
     );
   }
 
   Widget _tile(Map<String, dynamic> a) {
-    final resolved = a['resolved_at'] != null;
-    final attended = a['response_kind'] != null;
-    final (String, Color) st = resolved
-        ? ('Resuelta', kOk)
-        : attended
-            ? ('En atención', kOrange)
-            : ('Sin atender', AppColors.danger);
-    final site = (a['sites'] as Map?)?['name'] as String?;
+    final state = a['case_state'] as String? ?? 'open';
+    final fault = a['case_outcome'] == 'fault';
+    final (String, Color) st = switch (state) {
+      'closed' => (fault ? 'Cerrado · Falta: ${faultLabel(a['fault_type'] as String?)}' : 'Cerrado · Justificada', fault ? AppColors.danger : kOk),
+      'escalated' => (a['escalated_auto'] == true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
+      _ => (a['review_pending'] == true ? 'Por revisar · ${faultLabel(a['suggested_fault'] as String?)}' : 'Abierto', a['review_pending'] == true ? kOrange : AppColors.navy),
+    };
+    final created = DateTime.tryParse(a['created_at'] as String? ?? '');
+    final first = DateTime.tryParse(a['first_response_at'] as String? ?? '');
+    String resp = 'Sin atender';
+    if (first != null && created != null) {
+      final m = first.difference(created).inMinutes;
+      resp = 'Atendida en ${m < 1 ? 'menos de 1 min' : '$m min'} por ${roleLabel(a['first_response_role'] as String?)} ${a['first_response_name'] ?? ''}';
+    }
+    final site = a['site_name'] as String?;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
+        isThreeLine: true,
         title: Text(a['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: Text(
-          [
-            if (widget.siteId == null && site != null) site,
+        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text([
+            if (site != null) site,
+            if (a['guard_name'] != null) a['guard_name'],
             chatTime(a['created_at'] as String?),
-            st.$1,
-            if (resolved && a['resolved_name'] != null) 'por ${a['resolved_name']}',
-          ].join(' · '),
-          style: TextStyle(color: st.$2, fontWeight: FontWeight.w600),
-        ),
+          ].join(' · ')),
+          Text(st.$1, style: TextStyle(color: st.$2, fontWeight: FontWeight.w800)),
+          Text(
+              '$resp${(a['reopen_count'] as num? ?? 0) > 0 ? ' · Reabierto ${a['reopen_count']}×' : ''}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        ]),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () async {
           await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: _load);

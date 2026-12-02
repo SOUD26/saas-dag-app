@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'guard_faults_page.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
@@ -40,7 +41,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
   bool _sending = false;
 
   String get _alertId => widget.thread['alert_id'] as String;
-  bool get _closed => widget.thread['resolved_at'] != null;
+  bool get _closed => widget.thread['resolved_at'] != null || widget.thread['case_state'] == 'closed';
 
   @override
   void initState() {
@@ -133,6 +134,17 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
           const Padding(
             padding: EdgeInsets.only(top: 8),
             child: Text('Este caso ya está cerrado.', style: TextStyle(fontSize: 18, color: gSoft)),
+          ),
+        if (widget.thread['case_outcome'] == 'fault')
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: gRed, minimumSize: const Size(0, 58)),
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: widget.session))),
+              icon: const Icon(Icons.gavel_rounded),
+              label: const Text('Se registró una falta. Ver y dar mi versión', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
           ),
       ],
       bottom: _closed
