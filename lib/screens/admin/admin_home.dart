@@ -403,10 +403,11 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
-        MonitorSettingsCard(key: ObjectKey(d.companyId), companyId: d.companyId),
-        EscalationCard(key: ObjectKey(d.companyId), companyId: d.companyId),
+        MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
-          key: ObjectKey(d),
+          key: ValueKey(d.companyId),
+          refresh: d,
           companyId: d.companyId,
           onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
         ),
