@@ -51,7 +51,25 @@ Widget guardFrame(BuildContext context, Widget child) {
           contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         ),
       ),
-      child: child,
+      // En una pantalla ancha (la web en computadora) la app del guarda se muestra como en el
+      // teléfono: una columna angosta al centro. En el teléfono no cambia nada.
+      child: LayoutBuilder(
+        builder: (context, c) {
+          if (c.maxWidth <= 560) return child;
+          return ColoredBox(
+            color: const Color(0xFFD8DADE),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 30)]),
+                  child: child,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     ),
   );
 }

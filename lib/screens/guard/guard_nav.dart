@@ -42,6 +42,7 @@ class GuardNavBar extends StatelessWidget {
         child: SizedBox(
           height: _dock + _lift,
           child: Stack(
+            clipBehavior: Clip.none, // la sombra de la barra no se corta
             children: [
               Positioned(
                 left: 0,
