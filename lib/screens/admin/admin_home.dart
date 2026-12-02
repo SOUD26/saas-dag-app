@@ -113,8 +113,6 @@ class _AdminHomeState extends State<AdminHome> {
         final wide = c.maxWidth >= 820;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: AppColors.navy,
-            foregroundColor: Colors.white,
             title: (d != null && d.isSuper && d.companies.isNotEmpty)
                 ? DropdownButtonHideUnderline(
                     child: DropdownButton<String>(

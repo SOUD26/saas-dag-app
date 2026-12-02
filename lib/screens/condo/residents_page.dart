@@ -22,8 +22,6 @@ class ResidentsPage extends StatelessWidget {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          backgroundColor: AppColors.navy,
-          foregroundColor: Colors.white,
           title: Text(siteName),
           bottom: const TabBar(
             labelColor: Colors.white,

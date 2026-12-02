@@ -67,8 +67,6 @@ class _SuperHomeState extends State<SuperHome> {
     final list = _companies;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Panel general'),
         actions: [
           IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh_rounded), onPressed: _load),
