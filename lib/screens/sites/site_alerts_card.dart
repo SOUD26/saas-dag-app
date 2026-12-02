@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/breathing.dart';
@@ -70,7 +71,22 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   void initState() {
     super.initState();
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(reload);
+    AlertLive.instance.unread.addListener(_onUnread);
     reload();
+  }
+
+  @override
+  void dispose() {
+    AlertLive.instance.tick.removeListener(reload);
+    AlertLive.instance.unread.removeListener(_onUnread);
+    AlertLive.instance.stop();
+    super.dispose();
+  }
+
+  void _onUnread() {
+    if (mounted) setState(() {});
   }
 
   /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
@@ -117,6 +133,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       ];
       // Rojas primero, luego naranjas; dentro, la más nueva arriba.
       list.sort((a, b) {
+        final ua = AlertLive.instance.unreadOf(a['id'] as String) > 0 ? 0 : 1;
+        final ub = AlertLive.instance.unreadOf(b['id'] as String) > 0 ? 0 : 1;
+        if (ua != ub) return ua.compareTo(ub);
         final s = (a['severity'] == 'red' ? 0 : 1)
             .compareTo(b['severity'] == 'red' ? 0 : 1);
         return s != 0
@@ -161,6 +180,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
     final guard = _aboutGuard(a);
+    if (guard) {
+      await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: widget.onChanged);
+      if (mounted) await reload();
+      widget.onChanged?.call();
+      return;
+    }
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -266,6 +291,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       _hm(a['created_at'] as String?),
     ].join(' · ');
     final resp = a['response_kind'] as String?;
+    final unread = done ? 0 : AlertLive.instance.unreadOf(id);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       // Alerta roja pendiente: respira por dentro de su tarjeta.
@@ -308,9 +334,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done
                                       ? '$sub · Cerrada'
-                                      : (a['guard_id'] != null && resp != null
-                                          ? '$sub · En atención'
-                                          : sub),
+                                      : (unread > 0
+                                          ? '$sub · El guarda respondió'
+                                          : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -318,6 +344,18 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                         ),
                       ]),
                 ),
+                if (unread > 0)
+                  Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(12)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
+                      const SizedBox(width: 4),
+                      Text(unread == 1 ? 'Nuevo' : '$unread nuevos',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                    ]),
+                  ),
                 if (_busy.contains(id))
                   const SizedBox(
                       width: 20,
@@ -381,6 +419,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                           fontSize: 16, fontWeight: FontWeight.w800))),
               if (pending.isNotEmpty)
                 Pill('${pending.length} por atender', AppColors.danger),
+              if (pending.any((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0))
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Pill(
+                      '${pending.where((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0).length} con mensaje nuevo',
+                      AppColors.danger),
+                ),
               IconButton(
                   tooltip: 'Actualizar',
                   onPressed: reload,

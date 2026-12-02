@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../alerts/alert_live.dart';
+import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
@@ -49,11 +51,21 @@ class _AdminHomeState extends State<AdminHome> {
     _companyId = widget.initialCompanyId;
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_onNotice);
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_load);
+    AlertLive.instance.unread.addListener(_onUnread);
     _load().then((_) => _onNotice());
+  }
+
+  void _onUnread() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    AlertLive.instance.tick.removeListener(_load);
+    AlertLive.instance.unread.removeListener(_onUnread);
+    AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
     super.dispose();
   }
@@ -103,7 +115,8 @@ class _AdminHomeState extends State<AdminHome> {
     Widget icon(int i) {
       final base = Icon(dests[i].$1);
       if (i == 1 && pendingCount > 0) {
-        return Badge(label: Text('$pendingCount'), child: base);
+        final n = AlertLive.instance.total;
+        return Badge(label: Text(n > 0 ? '$pendingCount · $n💬' : '$pendingCount'), child: base);
       }
       return base;
     }
@@ -376,6 +389,7 @@ class _Dashboard extends StatelessWidget {
           style: TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 16),
+        const UnreadAlertsBanner(),
         LayoutBuilder(
           builder: (context, c) {
             const gap = 12.0;

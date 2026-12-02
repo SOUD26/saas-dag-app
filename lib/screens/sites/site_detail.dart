@@ -118,7 +118,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           log = await supabase
               .from('site_log')
               .select(
-                  'id, category, body, happened_at, offline, author_id, profiles(full_name)')
+                  'id, category, body, happened_at, offline, author_id, author_name, author_label, profiles(full_name)')
               .eq('site_id', widget.siteId)
               .order('happened_at', ascending: false)
               .limit(20);
@@ -1480,6 +1480,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 
   String _author(Map<String, dynamic> l, AdminData? d) {
+    // Atención de alerta: rol y nombre de quien escribió (guardado en la anotación).
+    final role = l['author_label'] as String?;
+    final saved = l['author_name'] as String?;
+    if (role != null) return ' · $role${saved != null ? ' · $saved' : ''}';
     final name = (l['profiles'] as Map?)?['full_name'] as String?;
     if (name != null && name.isNotEmpty) return ' · $name';
     final id = l['author_id'] as String?;

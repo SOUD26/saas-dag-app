@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -515,6 +516,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                   if (_lost) _lostBanner(),
                   _dutyCard(),
                   const SizedBox(height: 16),
+                  const UnreadAlertsBanner(),
                   SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
                   if (_sites != null) ...[
                     Text('Sitios (${_sites!.length})',
