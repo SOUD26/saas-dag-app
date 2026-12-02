@@ -30,7 +30,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
 | Inicio | `super_home.dart` | Lista de todas las empresas de seguridad, con su estado y avisos de documentos | vista `company_summary`; RPC `document_alerts` (vía `super_data.dart`) |
-| Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa | Edge `admin-users`; abre `AdminHome` |
+| Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa; interruptores de empresa activa y del **módulo de control de visitas** (sin él el administrador no puede encender "Control de visitas" en un sitio) | Edge `admin-users`; tabla `company_modules` (módulo `ingresos`, solo escribe el súper admin); abre `AdminHome` |
 | Alta/edición de empresa | `company_form.dart` | Datos, NIT, licencia DIGESSP, suscripción; activar/suspender | tablas `companies`, `company_subscriptions`, `documents`, `document_types` |
 | Vista previa por rol | `role_screen.dart` | Abre la pantalla real del administrador o del supervisor sin cerrar sesión | — |
 

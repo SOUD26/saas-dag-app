@@ -30,6 +30,7 @@ class CompanyPage extends StatefulWidget {
 class _CompanyPageState extends State<CompanyPage> {
   CompanyInfo? _info;
   AdminData? _d;
+  bool _visits = false; // módulo de pago de control de visitas
   bool _failed = false;
   bool _busy = false;
 
@@ -43,10 +44,12 @@ class _CompanyPageState extends State<CompanyPage> {
     try {
       final info = await loadCompany(widget.companyId);
       final d = await loadAdminData(selectedCompanyId: widget.companyId);
+      final visits = await loadVisitsModule(widget.companyId);
       if (!mounted) return;
       setState(() {
         _info = info;
         _d = d;
+        _visits = visits;
         _failed = false;
       });
     } catch (_) {
@@ -87,6 +90,23 @@ class _CompanyPageState extends State<CompanyPage> {
       if (mounted) toast(context, e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se pudo cambiar el estado.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setVisits(bool v) async {
+    setState(() => _busy = true);
+    try {
+      await setVisitsModule(widget.companyId, v);
+      await _load();
+      if (mounted) {
+        toast(context, v ? 'Módulo de visitas activado. El administrador ya puede encenderlo en sus sitios.' : 'Módulo de visitas apagado.');
+      }
+    } on CompanyError catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo cambiar el módulo.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -193,6 +213,16 @@ class _CompanyPageState extends State<CompanyPage> {
                   : 'Suspendida: nadie de esta empresa puede entrar.'),
               value: info.active,
               onChanged: _busy ? null : _setActive,
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Módulo de control de visitas'),
+              subtitle: Text(_visits
+                  ? 'Activo: el administrador puede encender "Control de visitas" en sus sitios y el guarda verá Ingreso y Salida. '
+                      'Si lo apagas, los sitios que ya lo tienen siguen igual.'
+                  : 'Apagado: el administrador no puede encender el control de visitas en los sitios de esta empresa. Es un módulo de pago aparte.'),
+              value: _visits,
+              onChanged: _busy ? null : _setVisits,
             ),
             const SizedBox(height: 4),
             Wrap(
