@@ -18,7 +18,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | handover | entry | exit | log | photo | panic | report | report_cannot | gate_entry | gate_exit
+  final String kind; // verification | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -306,7 +306,19 @@ class GuardStore {
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
-    if ((op.kind == 'photo' || op.kind == 'report') && local is String) await deletePhoto(local);
+    if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo') && local is String) await deletePhoto(local);
+    if (op.kind == 'log') {
+      // Si el reporte se rechaza, su foto no se sube (quedaría huérfana).
+      final photos = q.where((o) => o.kind == 'log_photo' && o.params['p_log_id'] == op.id).toList();
+      if (photos.isNotEmpty) {
+        q.removeWhere((o) => o.kind == 'log_photo' && o.params['p_log_id'] == op.id);
+        await _saveOutbox(q);
+        for (final ph in photos) {
+          final path = ph.params['local_path'];
+          if (path is String) await deletePhoto(path);
+        }
+      }
+    }
     if (op.kind == 'entry' || op.kind == 'gate_entry') {
       // Un ingreso rechazado no se queda en "dentro" y su foto no se sube (quedaría huérfana).
       final site = op.params['p_site_id'] ?? op.params['_site'];
@@ -363,6 +375,8 @@ class GuardStore {
         return supabase.rpc('trigger_panic', params: op.params);
       case 'photo':
         return _sendPhoto(op);
+      case 'log_photo':
+        return _sendLogPhoto(op);
       case 'incident':
         return supabase.rpc('submit_incident_report', params: op.params);
       case 'gate_entry':
@@ -406,6 +420,28 @@ class GuardStore {
     }
     await supabase.rpc((op.params['rpc'] as String?) ?? 'set_entry_photo',
         params: {'p_entry_id': op.params['entry_id'], 'p_path': path});
+    await deletePhoto(local);
+    return true;
+  }
+
+  /// Foto de un incidente de la bitácora: sube la foto y la liga al reporte (set_log_photo).
+  Future<bool> _sendLogPhoto(GuardOp op) async {
+    final local = op.params['local_path'] as String;
+    final path = op.params['path'] as String;
+    final bytes = await readPhoto(local);
+    if (bytes == null) throw const _PhotoGone();
+    try {
+      await supabase.storage.from('incident_photos').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+          );
+    } on StorageException catch (e) {
+      // Ya estaba arriba (se cortó la señal justo después de subirla): sigue normal.
+      final duplicate = e.statusCode == '409' || e.message.toLowerCase().contains('exists');
+      if (!duplicate) rethrow;
+    }
+    await supabase.rpc('set_log_photo', params: {'p_log_id': op.params['p_log_id'], 'p_path': path});
     await deletePhoto(local);
     return true;
   }

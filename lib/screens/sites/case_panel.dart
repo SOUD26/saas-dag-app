@@ -253,6 +253,7 @@ class _CasePanelState extends State<CasePanel> {
   Map<String, dynamic>? _a;
   List<Map<String, dynamic>> _events = [];
   String? _guardName;
+  String? _photoUrl;
   String _role = 'other';
   bool _loaded = false;
   bool _busy = false;
@@ -279,15 +280,22 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
-              'change_reason, reopen_count, resolved_at, source, title, detail, created_at')
+              'change_reason, reopen_count, resolved_at, source, title, detail, created_at, photo_path')
           .eq('id', widget.alertId)
           .maybeSingle();
       String? guardName;
-      final gid = a?['guard_id'] as String?;
-      if (gid != null) {
+      if (a?['guard_id'] != null) {
         try {
-          final g = await supabase.from('profiles').select('full_name').eq('id', gid).maybeSingle();
-          guardName = g?['full_name'] as String?;
+          // Función del servidor: devuelve solo el nombre, y solo a quien ya puede ver la alerta
+          // (monitoreo no abre perfiles).
+          guardName = await supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId}) as String?;
+        } catch (_) {}
+      }
+      String? photoUrl;
+      final pp = a?['photo_path'] as String?;
+      if (pp != null) {
+        try {
+          photoUrl = await supabase.storage.from('incident_photos').createSignedUrl(pp, 3600);
         } catch (_) {}
       }
       final ev = await supabase
@@ -300,6 +308,7 @@ class _CasePanelState extends State<CasePanel> {
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
         _guardName = guardName;
+        _photoUrl = photoUrl;
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
         _loaded = true;
       });
@@ -345,7 +354,8 @@ class _CasePanelState extends State<CasePanel> {
   /// Lo que reportó el guarda (o el detalle de la alerta): siempre arriba del caso, para cualquier rol.
   Widget _report(Map<String, dynamic> a) {
     final detail = (a['detail'] as String?)?.trim() ?? '';
-    if (detail.isEmpty) return const SizedBox.shrink();
+    final hasPhoto = a['photo_path'] != null;
+    if (detail.isEmpty && !hasPhoto) return const SizedBox.shrink();
     final byGuard = _guardName != null && (a['source'] == 'other' || a['source'] == 'panic');
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -355,7 +365,37 @@ class _CasePanelState extends State<CasePanel> {
         Text(byGuard ? 'Lo que reportó $_guardName' : 'Detalle de la alerta',
             style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w800, fontSize: 13)),
         const SizedBox(height: 4),
-        Text(detail, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        if (detail.isNotEmpty) Text(detail, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        if (hasPhoto) ...[
+          const SizedBox(height: 8),
+          if (_photoUrl != null)
+            GestureDetector(
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (ctx) => Dialog(
+                  insetPadding: const EdgeInsets.all(12),
+                  child: Stack(children: [
+                    InteractiveViewer(child: Image.network(_photoUrl!, fit: BoxFit.contain)),
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: IconButton.filled(onPressed: () => Navigator.of(ctx).pop(), icon: const Icon(Icons.close_rounded)),
+                    ),
+                  ]),
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(_photoUrl!,
+                    height: 200,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Text('No se pudo cargar la foto.', style: TextStyle(color: AppColors.muted))),
+              ),
+            )
+          else
+            const Text('Foto adjunta (no se pudo cargar ahora).', style: TextStyle(color: AppColors.muted)),
+        ],
         const SizedBox(height: 4),
         Text(chatTime(a['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
       ]),

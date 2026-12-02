@@ -278,7 +278,6 @@ class _AlertSheetState extends State<_AlertSheet> {
         if (v.id == a.sourceId) verif = v;
       }
     }
-    final lines = (a.detail ?? '').split('\n').where((x) => x.trim().isNotEmpty).toList();
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: Column(
@@ -305,16 +304,6 @@ class _AlertSheetState extends State<_AlertSheet> {
           _row('Cuándo', fmtWhen(a.createdAt)),
           if (verif?.distance != null) _row('Distancia', '${verif!.distance!.round()} m del sitio'),
           if (verif?.score != null) _row('Parecido', '${(verif!.score! * 100).round()} %'),
-          if (lines.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            const Text('Detalle', style: TextStyle(color: AppColors.muted, fontSize: 13)),
-            const SizedBox(height: 4),
-            for (final l in lines)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Text('• $l'),
-              ),
-          ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
             Builder(builder: (ctx) {
