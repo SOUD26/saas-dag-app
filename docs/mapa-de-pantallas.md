@@ -57,7 +57,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Inicio del supervisor | `supervisor/supervisor_home.dart` | Barra flotante de 3 opciones: **Inicio** (sus sitios en tarjetas del mismo tamaño, dos por fila, el más grave primero y con el color de su problema más grave; fotos de los guardas de turno con anillo; al tocar, el detalle se abre debajo de la fila), **Alertas** (por atender) y **Más** (proponer sitio, historial de visitas, cubrir monitoreo con un código, propuestas, cerrar sesión) | RPC `supervisor_overview`, `monitor_code_redeem`; tabla `profiles` (foto) y bucket `avatars` |
+| Inicio del supervisor | `supervisor/supervisor_home.dart` | Barra flotante de 2 opciones: **Inicio** (sus sitios en tarjetas del mismo tamaño, dos por fila, el más grave primero y con el color de su problema más grave; fotos de los guardas de turno con anillo; al tocar, el detalle se abre debajo de la fila) y **Más** (proponer sitio, historial de visitas, cubrir monitoreo con un código, propuestas, cerrar sesión) | RPC `supervisor_overview`, `monitor_code_redeem`; tabla `profiles` (foto) y bucket `avatars` |
 | Tarjeta de sitio | `supervisor/site_board.dart` | De turno, puntualidad, próximo relevo, reportes con foto, números de emergencia, visitas dentro. La comparten supervisor y monitoreo | datos de `supervisor_overview` |
 | Central de monitoreo | `monitor/monitor_home.dart` | Turno con latido y pregunta de presencia, tablero de alertas de todos los sitios, código de relevo; sirena en la web y pantalla encendida | RPC `monitor_start`, `monitor_beat`, `monitor_end`, `monitor_status`, `monitor_code_create`, `monitor_cover_end`, `supervisor_overview`; tabla `monitor_shifts` |
 

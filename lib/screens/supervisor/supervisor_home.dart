@@ -10,7 +10,6 @@ import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
-import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
@@ -31,8 +30,7 @@ class SupervisorHome extends StatefulWidget {
 class _SupervisorHomeState extends State<SupervisorHome> {
   List<Map<String, dynamic>>? _sites;
   String? _error;
-  final _alerts = GlobalKey<SiteAlertsCardState>();
-  int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
+  int _tab = 0; // 0 Inicio (sitios), 1 Más
   Map<String, String> _photos = const {}; // id del guarda → foto firmada
 
   @override
@@ -63,7 +61,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   }
 
   Future<void> _load() async {
-    _alerts.currentState?.reload();
     try {
       final r = await supabase.rpc('supervisor_overview');
       if (!mounted) return;
@@ -280,8 +277,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     final onDuty = mine
         .where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty)
         .length;
-    final pendingTotal = mine.fold<int>(
-        0, (n, s) => n + (((s['pending_alerts'] as num?) ?? 0).toInt()));
     final returned = proposals.where((s) => s['status'] == 'returned').length;
 
     Widget page(List<Widget> children) => LayoutBuilder(builder: (context, c) {
@@ -320,20 +315,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           )
         else
           SiteGrid(sites: mine, onOpen: _openSite, photos: _photos),
-      ]);
-    } else if (_tab == 1) {
-      body = page([
-        _header(
-            'Atención',
-            'Alertas',
-            pendingTotal == 0
-                ? 'Nada por atender.'
-                : '$pendingTotal por atender'),
-        SiteAlertsCard(
-            key: _alerts,
-            title: 'Por atender',
-            onOpenSite: _openSite,
-            onChanged: _load),
       ]);
     } else {
       body = page([
@@ -387,12 +368,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         items: [
           const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio'),
           AppNavItem(
-              id: 1,
-              icon: LineIcons.bell,
-              label: 'Alertas',
-              badge: pendingTotal),
-          AppNavItem(
-              id: 2, icon: LineIcons.more, label: 'Más', badge: returned),
+              id: 1, icon: LineIcons.more, label: 'Más', badge: returned),
         ],
       ),
     );
