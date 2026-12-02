@@ -67,38 +67,44 @@ class GuardNavBar extends StatelessWidget {
                 ),
               ),
               Positioned.fill(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Expanded(flex: 10, child: _SosItem()),
-                    Expanded(
-                        flex: 10,
-                        child: _Item(
-                            icon: Icons.groups_rounded,
-                            label: 'Dentro',
-                            selected: tab == 1,
-                            badge: inside,
-                            onTap: () => onTab(1))),
-                    Expanded(
-                        flex: 12,
-                        child: _HomeItem(
-                            selected: tab == 0, onTap: () => onTab(0))),
-                    Expanded(
-                        flex: 10,
-                        child: _Item(
-                            icon: Icons.menu_book_rounded,
-                            label: 'Bitácora',
-                            selected: tab == 2,
-                            onTap: () => onTab(2))),
-                    Expanded(
-                        flex: 10,
-                        child: _Item(
-                            icon: Icons.support_agent_rounded,
-                            label: 'Supervisor',
-                            selected: tab == 3,
-                            badge: docs,
-                            onTap: () => onTab(3))),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Expanded(flex: 10, child: _SosItem()),
+                      Expanded(
+                          flex: 10,
+                          child: _Item(
+                              icon: Icons.groups_rounded,
+                              label: 'Dentro',
+                              selected: tab == 1,
+                              badge: inside,
+                              onTap: () => onTab(1))),
+                      Expanded(
+                          flex: 12,
+                          child: _Item(
+                              icon: Icons.home_rounded,
+                              label: 'Inicio',
+                              selected: tab == 0,
+                              onTap: () => onTab(0))),
+                      Expanded(
+                          flex: 10,
+                          child: _Item(
+                              icon: Icons.menu_book_rounded,
+                              label: 'Bitácora',
+                              selected: tab == 2,
+                              onTap: () => onTab(2))),
+                      Expanded(
+                          flex: 10,
+                          child: _Item(
+                              icon: Icons.support_agent_rounded,
+                              label: 'Supervisor',
+                              selected: tab == 3,
+                              badge: docs,
+                              onTap: () => onTab(3))),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -109,6 +115,8 @@ class GuardNavBar extends StatelessWidget {
   }
 }
 
+/// Una opción de la barra. La que está elegida se ve como un círculo negro que sobresale de la
+/// barra, con su palabra debajo; las demás son un ícono con su palabra dentro de la barra.
 class _Item extends StatelessWidget {
   const _Item(
       {required this.icon,
@@ -122,126 +130,111 @@ class _Item extends StatelessWidget {
   final int badge;
   final VoidCallback onTap;
 
+  Widget _badge() => Container(
+        constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: gInk,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: Colors.white, width: 1.5),
+        ),
+        alignment: Alignment.center,
+        child: Text('$badge',
+            style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+                height: 1.1)),
+      );
+
+  Widget _label(Color c, FontWeight w) => FittedBox(
+        // Si la palabra no cabe (letra grande, teléfono angosto), se encoge en vez de cortarse.
+        fit: BoxFit.scaleDown,
+        child: Text(label,
+            maxLines: 1,
+            style: TextStyle(fontSize: 12, fontWeight: w, color: c)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final c = selected ? gInk : gSoft;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: SizedBox(
-          height: GuardNavBar._dock,
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
-              decoration: BoxDecoration(
-                  color: selected ? gTile : Colors.transparent,
-                  borderRadius: BorderRadius.circular(16)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Icon(icon, size: 25, color: c),
-                      if (badge > 0)
-                        Positioned(
-                          top: -5,
-                          right: -10,
-                          child: Container(
-                            constraints: const BoxConstraints(
-                                minWidth: 18, minHeight: 18),
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            decoration: BoxDecoration(
-                                color: gInk,
-                                borderRadius: BorderRadius.circular(9)),
-                            alignment: Alignment.center,
-                            child: Text('$badge',
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                    height: 1.1)),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  // Si la palabra no cabe (letra grande, teléfono angosto), se encoge en vez de cortarse.
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(label,
-                        maxLines: 1,
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: c)),
-                  ),
-                ],
-              ),
+    if (selected) {
+      return Semantics(
+        button: true,
+        selected: true,
+        label: label,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(40),
+          onTap: onTap,
+          child: SizedBox(
+            height: GuardNavBar._dock + GuardNavBar._lift,
+            child: Column(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [gBlue, gInk]),
+                        border: Border.all(color: Colors.white, width: 5),
+                        boxShadow: const [
+                          BoxShadow(
+                              color: Color(0x5914161A),
+                              blurRadius: 14,
+                              offset: Offset(0, 6))
+                        ],
+                      ),
+                      child: Icon(icon, size: 29, color: Colors.white),
+                    ),
+                    if (badge > 0)
+                      Positioned(top: -2, right: -6, child: _badge()),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                _label(c, FontWeight.w800),
+              ],
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Inicio: círculo negro que sobresale de la barra.
-class _HomeItem extends StatelessWidget {
-  const _HomeItem({required this.selected, required this.onTap});
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: 'Inicio',
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          height: GuardNavBar._dock + GuardNavBar._lift,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.start,
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [gBlue, gInk]),
-                  border: Border.all(color: Colors.white, width: 5),
-                  boxShadow: const [
-                    BoxShadow(
-                        color: Color(0x5914161A),
-                        blurRadius: 14,
-                        offset: Offset(0, 6))
+      );
+    }
+    // Sin elegir: solo la parte de adentro de la barra recibe el toque (arriba no hay nada que tocar).
+    return SizedBox(
+      height: GuardNavBar._dock + GuardNavBar._lift,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Semantics(
+          button: true,
+          label: label,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: SizedBox(
+              height: GuardNavBar._dock,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(icon, size: 25, color: c),
+                        if (badge > 0)
+                          Positioned(top: -6, right: -11, child: _badge()),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    _label(c, FontWeight.w600),
                   ],
                 ),
-                child: const Icon(Icons.home_rounded,
-                    size: 29, color: Colors.white),
               ),
-              const SizedBox(height: 2),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('Inicio',
-                    maxLines: 1,
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight:
-                            selected ? FontWeight.w800 : FontWeight.w700,
-                        color: gInk)),
-              ),
-            ],
+            ),
           ),
         ),
       ),
