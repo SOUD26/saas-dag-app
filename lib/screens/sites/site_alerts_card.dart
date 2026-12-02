@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/breathing.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_thread.dart';
 import 'site_data.dart' show kOrange;
@@ -342,7 +343,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final resp = a['response_kind'] as String?;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
+      // Alerta roja pendiente: respira por dentro de su tarjeta.
+      child: BreathingSurface(
+        active: red && !done,
+        radius: 12,
+        child: Material(
         color: color.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
@@ -384,6 +389,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
             ]),
           ),
+        ),
         ),
       ),
     );
