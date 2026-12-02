@@ -434,7 +434,7 @@ class GuardStore {
       await supabase.storage.from('incident_photos').uploadBinary(
             path,
             bytes,
-            fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
           );
     } on StorageException catch (e) {
       // Ya estaba arriba (se cortó la señal justo después de subirla): sigue normal.
