@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/app_nav.dart';
+import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show Pill, kWarn, toast;
 import 'condo_data.dart';
 
@@ -81,6 +83,7 @@ class _ResidentHomeState extends State<ResidentHome> {
       };
     }
     return Scaffold(
+      extendBody: true, // la barra de abajo flota sobre el contenido
       appBar: AppBar(
         title: Text(home == null ? 'Mi condominio' : '${home['unit']} · ${home['condo'] ?? home['site']}'),
         actions: [
@@ -106,16 +109,13 @@ class _ResidentHomeState extends State<ResidentHome> {
               label: const Text('Anunciar visita'),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [
-          const NavigationDestination(icon: Icon(Icons.door_front_door_rounded), label: 'Visitas'),
-          NavigationDestination(
-            icon: Badge(isLabelVisible: _unread > 0, label: Text('$_unread'), child: const Icon(Icons.campaign_rounded)),
-            label: 'Avisos',
-          ),
-          const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Mi casa'),
+      bottomNavigationBar: AppNavBar(
+        selected: _tab,
+        onSelect: (i) => setState(() => _tab = i),
+        items: [
+          const AppNavItem(id: 0, icon: LineIcons.door, label: 'Visitas'),
+          AppNavItem(id: 1, icon: LineIcons.bell, label: 'Avisos', badge: _unread),
+          const AppNavItem(id: 2, icon: LineIcons.home, label: 'Mi casa'),
         ],
       ),
     );
@@ -123,7 +123,7 @@ class _ResidentHomeState extends State<ResidentHome> {
 
   Widget _page(List<Widget> children) => LayoutBuilder(builder: (context, box) {
         final side = ((box.maxWidth - 640) / 2).clamp(14.0, double.infinity);
-        return ListView(padding: EdgeInsets.fromLTRB(side, 14, side, 96), children: children);
+        return ListView(padding: EdgeInsets.fromLTRB(side, 14, side, 150), children: children);
       });
 
   // ───────────────────────── Visitas ─────────────────────────

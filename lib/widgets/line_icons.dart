@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Íconos de línea de la barra del guarda (los de la maqueta de Isaac): trazo de 2 sobre una
+/// Íconos de línea de la barra de abajo (los de la maqueta de Isaac): trazo de 2 sobre una
 /// cuadrícula de 24, puntas y uniones redondas, sin relleno. Se dibujan a mano para no agregar
 /// ningún paquete.
-class GuardIconData {
-  const GuardIconData(
+class LineIconData {
+  const LineIconData(
       {this.paths = const [], this.circles = const [], this.rects = const []});
 
   /// Trazos en formato SVG (solo M, L, H, V, C, S, A y Z, en mayúscula o minúscula).
@@ -17,25 +17,27 @@ class GuardIconData {
   final List<(double, double, double, double, double)> rects;
 }
 
-class GuardIcons {
+class LineIcons {
   static const sos =
-      GuardIconData(paths: ['M12 3l10 18H2z', 'M12 10v5M12 18v.5']);
-  static const inside = GuardIconData(
+      LineIconData(paths: ['M12 3l10 18H2z', 'M12 10v5M12 18v.5']);
+  static const inside = LineIconData(
     paths: ['M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6', 'M16 14.2c3 .1 5 2.2 5 5.3'],
     circles: [(9, 8, 3.2), (17, 9, 2.4)],
   );
-  static const home = GuardIconData(paths: ['M4 11l8-7 8 7v9H4z']);
-  static const log = GuardIconData(
+  static const home = LineIconData(paths: ['M4 11l8-7 8 7v9H4z']);
+  static const log = LineIconData(
       paths: ['M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3z', 'M9 9h6M9 13h6']);
-  static const supervisor = GuardIconData(
+  static const door = LineIconData(paths: ['M6 21V4a1 1 0 011-1h10a1 1 0 011 1v17', 'M4 21h16', 'M14 12v.5']);
+  static const bell = LineIconData(paths: ['M6 16v-4.5a6 6 0 0112 0V16l1.5 2h-15z', 'M10 20.5a2 2 0 004 0']);
+  static const supervisor = LineIconData(
     paths: ['M4 14v-2a8 8 0 0116 0v2'],
     rects: [(3, 14, 4, 5, 1.5), (17, 14, 4, 5, 1.5)],
   );
 }
 
-class GuardIcon extends StatelessWidget {
-  const GuardIcon(this.data, {super.key, this.size = 25, required this.color});
-  final GuardIconData data;
+class LineIcon extends StatelessWidget {
+  const LineIcon(this.data, {super.key, this.size = 25, required this.color});
+  final LineIconData data;
   final double size;
   final Color color;
 
@@ -50,7 +52,7 @@ class GuardIcon extends StatelessWidget {
 
 class _IconPainter extends CustomPainter {
   _IconPainter(this.data, this.color);
-  final GuardIconData data;
+  final LineIconData data;
   final Color color;
 
   @override
