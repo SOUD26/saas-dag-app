@@ -1205,8 +1205,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       ]),
       const SizedBox(height: 6),
       _caption('Ahora'),
-      if (s.id != null) ReliefSiteCard(siteId: s.id!),
-      if (s.id != null) SiteAlertsCard(siteId: s.id!),
       if (o != null && _duty.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -1228,6 +1226,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               child: Text('Nadie de turno en este momento.',
                   style: TextStyle(color: AppColors.muted))),
         ),
+      if (s.id != null) ReliefSiteCard(siteId: s.id!),
+      if (s.id != null) SiteAlertsCard(siteId: s.id!),
       _caption('Revisar', extra: [
         for (final l in [SiteLevel.red, SiteLevel.orange, SiteLevel.yellow])
           if ((counts[l] ?? 0) > 0) _levelDot(l, counts[l]!),
