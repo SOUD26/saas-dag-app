@@ -13,6 +13,7 @@ import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
+import '../screens/guard/guard_icons.dart';
 
 const _red = Color(0xFFC62828);
 const _darkRed = Color(0xFF8E0000);
@@ -226,15 +227,20 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         onPointerCancel: (_) => _up(),
         behavior: HitTestBehavior.opaque,
         child: widget.asMenuItem
-            ? FittedBox(
-                fit: BoxFit.scaleDown, // con letra muy grande se encoge en vez de desbordar la barra
+            ? Padding(
+                // Posiciones de la maqueta: ícono a 17 px del borde de la barra, palabra a 46 y aviso a 62.
+                padding: const EdgeInsets.only(top: 17),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.warning_amber_rounded, size: 26, color: _red),
-                    const SizedBox(height: 2),
-                    const Text('SOS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _red, height: 1.1)),
-                    Text('mantener 2 s', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w500, color: Colors.grey.shade700, height: 1.1)),
+                    const GuardIcon(GuardIcons.sos, size: 25, color: _red),
+                    const SizedBox(height: 4),
+                    const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
+                    // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('mantener 2 s', maxLines: 1, style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+                    ),
                   ],
                 ),
               )
