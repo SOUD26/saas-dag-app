@@ -9,7 +9,7 @@ import 'site_data.dart' show EditContact, kOrange;
 // Reportes de punto con foto (fase 1). Diseño en `plan-reportes-foto`.
 // El servidor sortea los avisos, vence los que no se cumplen (pg_cron) y crea las alertas.
 // Aquí el admin o el supervisor del sitio configura puntos y horarios, ve la línea de tiempo y
-// crea solicitudes de foto en nombre de un contacto autorizado del cliente.
+// crea solicitudes de foto (administrador, supervisor o, si lo piden, un contacto del cliente).
 
 String agoText(int? minutes) {
   if (minutes == null) return '—';
@@ -331,13 +331,15 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           .from('photo_points')
           .select('id, name, instructions, active, sort_order')
           .eq('site_id', widget.siteId)
+          .eq('adhoc', false)
           .order('sort_order');
       final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
       final tasks = await supabase
           .from('photo_tasks')
           .select('id, point_id, kind, status, notify_at, expires_at, done_at, postponed_count, entry_paused, '
               'in_rest, note, response_note, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
-              'done:profiles!photo_tasks_done_by_fkey(full_name), contact:site_contacts(full_name)')
+              'done:profiles!photo_tasks_done_by_fkey(full_name), contact:site_contacts(full_name), '
+              'point:photo_points(name), requester:profiles!photo_tasks_requested_by_fkey(full_name, role)')
           .eq('site_id', widget.siteId)
           .neq('status', 'cancelled')
           .lte('notify_at', DateTime.now().toUtc().toIso8601String())
@@ -474,17 +476,14 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
   Future<void> _request() async {
     final points = _points.where((p) => p.id != null && p.active).toList();
     final contacts = widget.contacts.where((c) => c.id != null).toList();
-    if (points.isEmpty) {
-      toast(context, 'El sitio no tiene puntos de foto.');
-      return;
-    }
-    if (contacts.isEmpty) {
-      toast(context, 'Primero registra un contacto del cliente en la ficha del sitio.');
-      return;
-    }
-    String? point = points.first.id;
-    String? contact = contacts.first.id;
+    // Lugar: un punto existente o escrito libre. Cliente: opcional, solo si lo pide un contacto.
+    String? point = points.isEmpty ? null : points.first.id;
+    bool free = points.isEmpty;
+    bool byClient = false;
+    String? contact = contacts.isEmpty ? null : contacts.first.id;
+    final place = TextEditingController();
     final note = TextEditingController();
+    String? err;
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -493,26 +492,54 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButtonFormField<String>(
-                  value: contact,
-                  decoration: const InputDecoration(labelText: 'La pide (contacto autorizado)'),
-                  items: [for (final c in contacts) DropdownMenuItem(value: c.id, child: Text(c.name))],
-                  onChanged: (v) => set(() => contact = v),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: point,
-                  decoration: const InputDecoration(labelText: 'Punto'),
-                  items: [for (final p in points) DropdownMenuItem(value: p.id, child: Text(p.name))],
-                  onChanged: (v) => set(() => point = v),
-                ),
-                const SizedBox(height: 12),
+                const Text('La solicitud queda a tu nombre. Sirve en cualquier sitio, tenga o no rondas con foto.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                const SizedBox(height: 8),
+                if (points.isNotEmpty)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Escribir otro lugar'),
+                    value: free,
+                    onChanged: (v) => set(() => free = v),
+                  ),
+                if (free)
+                  TextField(
+                    controller: place,
+                    maxLength: 80,
+                    decoration: const InputDecoration(labelText: 'Lugar a fotografiar', hintText: 'Ej.: portón trasero'),
+                  )
+                else
+                  DropdownButtonFormField<String>(
+                    value: point,
+                    decoration: const InputDecoration(labelText: 'Punto'),
+                    items: [for (final p in points) DropdownMenuItem(value: p.id, child: Text(p.name))],
+                    onChanged: (v) => set(() => point = v),
+                  ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: note,
                   maxLength: 300,
                   decoration: const InputDecoration(labelText: 'Qué debe verse', hintText: 'Ej.: que se vea el candado'),
                 ),
+                if (contacts.isNotEmpty) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('La pide un contacto del cliente'),
+                    value: byClient,
+                    onChanged: (v) => set(() => byClient = v),
+                  ),
+                  if (byClient)
+                    DropdownButtonFormField<String>(
+                      value: contact,
+                      decoration: const InputDecoration(labelText: 'Contacto autorizado'),
+                      items: [for (final c in contacts) DropdownMenuItem(value: c.id, child: Text(c.name))],
+                      onChanged: (v) => set(() => contact = v),
+                    ),
+                ],
+                if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err!, style: const TextStyle(color: Colors.red))),
+                const SizedBox(height: 8),
                 const Text(
                   'El guarda tiene un plazo para responder y puede contestar "No puedo salir". '
                   'Ojo: pedir fotos de puntos lejanos puede usarse para sacarlo de la garita.',
@@ -523,17 +550,34 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
-            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Enviar solicitud')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () {
+                if (free && place.text.trim().length < 2) {
+                  set(() => err = 'Escribe el lugar a fotografiar.');
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Enviar solicitud'),
+            ),
           ],
         ),
       ),
     );
     final text = note.text;
+    final placeText = place.text.trim();
     note.dispose();
+    place.dispose();
     if (go != true || !mounted) return;
     await _do(
-      () => supabase.rpc('photo_request',
-          params: {'p_site': widget.siteId, 'p_point': point, 'p_contact': contact, 'p_note': text}),
+      () => supabase.rpc('photo_request', params: {
+        'p_site': widget.siteId,
+        'p_point': free ? null : point,
+        'p_place': free ? placeText : null,
+        'p_contact': byClient ? contact : null,
+        'p_note': text,
+      }),
       'Solicitud enviada al guarda',
     );
   }
@@ -613,20 +657,23 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
 
   Widget _timeline() {
     final byPoint = <String, List<Map<String, dynamic>>>{};
+    final names = <String, String>{};
     for (final t in _tasks) {
-      byPoint.putIfAbsent(t['point_id'] as String, () => []).add(t);
+      final id = t['point_id'] as String;
+      byPoint.putIfAbsent(id, () => []).add(t);
+      final pt = t['point'];
+      names[id] = pt is Map ? (pt['name'] as String? ?? 'Lugar') : 'Lugar';
     }
     return _section(
       'Línea de tiempo (7 días)',
       [
         if (_tasks.isEmpty) const Text('Aún no hay reportes.', style: TextStyle(color: AppColors.muted)),
-        for (final p in _points)
-          if (byPoint[p.id] != null) ...[
-            const SizedBox(height: 6),
-            Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
-            for (final t in byPoint[p.id]!) _taskRow(t, p.name),
-            const Divider(),
-          ],
+        for (final e in byPoint.entries) ...[
+          const SizedBox(height: 6),
+          Text(names[e.key]!, style: const TextStyle(fontWeight: FontWeight.w800)),
+          for (final t in e.value) _taskRow(t, names[e.key]!),
+          const Divider(),
+        ],
       ],
       trailing: FilledButton.icon(
         style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -635,6 +682,21 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
         label: const Text('Pedir foto'),
       ),
     );
+  }
+
+  /// "Solicitud de María (supervisor)": quién pidió la foto.
+  String _askedBy(Map<String, dynamic> t, String? contact) {
+    if (contact != null) return 'Solicitud de $contact (cliente)';
+    final r = t['requester'];
+    if (r is Map && r['full_name'] != null) {
+      final role = switch (r['role']) {
+        'supervisor' => 'supervisor',
+        'monitoreo' => 'monitoreo',
+        _ => 'administrador',
+      };
+      return 'Solicitud de ${r['full_name']} ($role)';
+    }
+    return 'Solicitud de la central';
   }
 
   Widget _taskRow(Map<String, dynamic> t, String pointName) {
@@ -646,7 +708,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     final late = t['done_at'] != null &&
         DateTime.parse(t['done_at'] as String).isAfter(DateTime.parse(t['expires_at'] as String));
     final extras = <String>[
-      if (t['kind'] == 'request') 'Solicitud${contact != null ? ' de $contact' : ''}',
+      if (t['kind'] == 'request') _askedBy(t, contact),
       if ((t['note'] as String?)?.isNotEmpty ?? false) '“${t['note']}”',
       if (((t['postponed_count'] as num?) ?? 0) > 0) 'pospuesta ${t['postponed_count']}',
       if (t['entry_paused'] == true) 'pospuesto por ingreso',
@@ -890,7 +952,7 @@ void showPhotoReportsHelp(BuildContext context) {
               'Le suena un aviso en el teléfono (aunque esté bloqueado). Tiene los "minutos para responder" para tomar la foto y marcar "Todo en orden" o "Hay una novedad". Puede posponer las veces que usted permita.'),
           p('4. Si no responde', 'Queda alerta naranja y les llega a usted y al supervisor. Si el sitio pasa mucho tiempo sin fotos, sube a roja.'),
           p('5. Solicitudes del cliente',
-              'El supervisor o el administrador pueden pedir una foto en ese momento, a nombre de un contacto del cliente.'),
+              'El supervisor o el administrador pueden pedir una foto en ese momento, de un punto de la lista o de cualquier lugar que escriban, aunque el sitio no tenga rondas con foto. Si la pide un contacto del cliente, se elige y queda anotado.'),
           p('Horas de descanso',
               'Para turnos de un solo guarda 24 h (7×7): en ese horario los avisos se espacian, no se apagan.'),
           p('Dónde se ve',
