@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
-import '../sites/alert_thread.dart';
+import '../sites/alert_chat.dart';
 import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
@@ -275,7 +275,7 @@ class _AlertSheetState extends State<_AlertSheet> {
           ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
-            AlertThread(alertId: a.id),
+            AlertChat(alertId: a.id, canAct: true, onChanged: () => widget.reload()),
           ],
           if (a.source == 'handover') ...[
             const SizedBox(height: 10),

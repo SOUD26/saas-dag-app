@@ -3,12 +3,13 @@ import 'package:flutter/material.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
-import '../admin/admin_ui.dart' show Panel, Pill, toast;
+import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
+import 'alert_history.dart';
 import 'patrol.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
@@ -867,25 +868,60 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       'visita_supervisor': 'Visita del supervisor',
       'relevo': 'Relevo',
       'panico': 'Pánico',
-      'respuesta': 'Respuesta del supervisor',
+      'respuesta': 'Atención de alerta',
+    };
+    const icons = {
+      'incidente': Icons.report_rounded,
+      'panico': Icons.sos_rounded,
+      'respuesta': Icons.forum_rounded,
+      'relevo': Icons.swap_horiz_rounded,
+      'sin_novedad': Icons.check_circle_outline_rounded,
+      'mantenimiento': Icons.build_rounded,
+      'visita_supervisor': Icons.badge_rounded,
     };
     final d = widget.d;
     return _card('Bitácora de novedades', [
       if (_log.isEmpty) const Text('Sin anotaciones recientes.', style: TextStyle(color: AppColors.muted)),
       for (final l in _log)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(
-            '${_hm(l['happened_at'] as String)} · ${labels[l['category']] ?? l['category']}'
-            '${_author(l, d)}'
-            '${l['offline'] == true ? ' · sin señal' : ''}'
-            '${(l['body'] as String?)?.isNotEmpty == true ? '\n${l['body']}' : ''}',
-            style: TextStyle(
-              color: l['category'] == 'incidente' || l['category'] == 'panico' ? AppColors.danger : AppColors.ink,
-              fontWeight: l['category'] == 'incidente' || l['category'] == 'panico' ? FontWeight.w700 : FontWeight.w400,
+        Builder(builder: (_) {
+          final cat = l['category'] as String? ?? '';
+          final hot = cat == 'incidente' || cat == 'panico';
+          final color = hot ? AppColors.danger : (cat == 'respuesta' ? AppColors.navy : AppColors.muted);
+          final body = (l['body'] as String?) ?? '';
+          final resolved = cat == 'respuesta' && body.contains('RESUELTA');
+          return Container(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            decoration: BoxDecoration(
+              color: (resolved ? kOk : color).withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border(left: BorderSide(color: resolved ? kOk : color, width: 4)),
             ),
-          ),
-        ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(icons[cat] ?? Icons.notes_rounded, size: 20, color: resolved ? kOk : color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    '${labels[cat] ?? cat}${_author(l, d)}${l['offline'] == true ? ' · sin señal' : ''}',
+                    style: TextStyle(color: resolved ? kOk : color, fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  if (body.isNotEmpty)
+                    Text(body, style: TextStyle(fontWeight: hot || resolved ? FontWeight.w700 : FontWeight.w400)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              Text(_hm(l['happened_at'] as String), style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+            ]),
+          );
+        }),
+      TextButton.icon(
+        style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: EdgeInsets.zero),
+        onPressed: () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => AlertHistoryPage(siteId: widget.siteId))),
+        icon: const Icon(Icons.forum_rounded),
+        label: const Text('Ver casos de alertas con su conversación'),
+      ),
     ]);
   }
 
