@@ -231,11 +231,16 @@ class _HomeItem extends StatelessWidget {
                     size: 29, color: Colors.white),
               ),
               const SizedBox(height: 2),
-              Text('Inicio',
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
-                      color: gInk)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Inicio',
+                    maxLines: 1,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w700,
+                        color: gInk)),
+              ),
             ],
           ),
         ),
