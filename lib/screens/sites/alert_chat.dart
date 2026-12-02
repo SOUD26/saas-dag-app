@@ -167,7 +167,7 @@ class _AlertChatState extends State<AlertChat> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at');
+          .order('created_at', ascending: true);
       if (!mounted) return;
       setState(() {
         _alert = a == null ? null : Map<String, dynamic>.from(a);
@@ -309,7 +309,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at');
+          .order('created_at', ascending: true);
       if (!mounted) return;
       final grew = rows.length != _msgs.length;
       setState(() {
