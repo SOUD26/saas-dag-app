@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
+import 'plates.dart' show loadMyCountry;
 
 /// Estado del guarda en el teléfono: lo que bajó del servidor, el sitio elegido y la cola de envío.
 /// Con señal se actualiza solo; sin señal trabaja con lo guardado.
@@ -24,10 +25,14 @@ class GuardSession extends ChangeNotifier {
   Map<String, dynamic>? get site {
     final all = sites;
     final id = store.siteId;
+    Map<String, dynamic>? found;
     for (final s in all) {
-      if (s['site_id'] == id) return s;
+      if (s['site_id'] == id) found = s;
     }
-    return all.length == 1 ? all.first : null;
+    found ??= all.length == 1 ? all.first : null;
+    if (found == null) return null;
+    // Reglas de placa del país de la empresa (para marcar carro o moto en el ingreso).
+    return {...found, 'plate_rules': (ctx?['country'] as Map?)?['plate_rules']};
   }
 
   String? get siteId => site?['site_id'] as String?;
@@ -142,7 +147,9 @@ class GuardSession extends ChangeNotifier {
   Future<void> refresh() async {
     try {
       final c = await supabase.rpc('guard_context');
-      await store.setContext(Map<String, dynamic>.from(c as Map));
+      final fresh = Map<String, dynamic>.from(c as Map);
+      fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
+      await store.setContext(fresh);
       online = true;
       lastRefresh = DateTime.now();
       await _loadThreads();

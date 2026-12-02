@@ -31,7 +31,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 |---|---|---|---|
 | Inicio | `super_home.dart` | Lista de todas las empresas de seguridad, con su estado y avisos de documentos | vista `company_summary`; RPC `document_alerts` (vía `super_data.dart`) |
 | Ficha de empresa | `company_page.dart` | Administradores de la empresa, crear usuarios, abrir el panel de esa empresa; interruptores de empresa activa y del **módulo de control de visitas** (sin él el administrador no puede encender "Control de visitas" en un sitio) | Edge `admin-users`; tabla `company_modules` (módulo `ingresos`, solo escribe el súper admin); abre `AdminHome` |
-| Alta/edición de empresa | `company_form.dart` | Datos, NIT, licencia DIGESSP, suscripción; activar/suspender | tablas `companies`, `company_subscriptions`, `documents`, `document_types` |
+| Alta/edición de empresa | `company_form.dart` | Datos, país (de él salen las reglas de placa), NIT, licencia DIGESSP, suscripción; activar/suspender | tablas `companies`, `countries`, `company_subscriptions`, `documents`, `document_types` |
 | Vista previa por rol | `role_screen.dart` | Abre la pantalla real del administrador o del supervisor sin cerrar sesión | — |
 
 ## 3. Administrador de empresa — `lib/screens/admin/`
@@ -88,7 +88,7 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
 | Inicio | `guard_home.dart` | Turno con GPS, consignas, cambiar de sitio, supervisor con foto y llamada, botón de pánico | RPC `guard_context` (vía `guard_session.dart`), `record_verification`; tabla `panic_events`; bucket `avatars` |
-| Ingreso | `guard_entry.dart` | Qué entra → placa (foto) → documento (foto) → de dónde viene → guardar; también lo usa la garita | RPC `register_entry`, `recognize_plate`, `site_passes_now`; Edge `ocr-reader` (vía `cloud_reader.dart`); bucket `visitor_docs` (al subir, vía `guard_store.dart`) |
+| Ingreso | `guard_entry.dart` | En vehículo o a pie → placa (foto o teclado; marca solo carro o moto según el prefijo y el país de la empresa, el guarda corrige con un toque) → documento (foto) → de dónde viene → guardar; también lo usa la garita | RPC `my_country`, `register_entry`, `recognize_plate`, `site_passes_now`; Edge `ocr-reader` (vía `cloud_reader.dart`); bucket `visitor_docs` (al subir, vía `guard_store.dart`) |
 | Quién está dentro | `guard_inside.dart` | Lista de dentro, un toque en "Salió" | RPC `register_exit`, `site_inside` |
 | Bitácora | `guard_log.dart` | Novedades del sitio | RPC `add_log_entry`; tabla `site_log` |
 | Relevo | `guard_checklist.dart` | El que entra recibe y el que sale entrega, a ciegas | RPC `post_checklist`, `record_handover` |

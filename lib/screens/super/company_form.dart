@@ -42,6 +42,8 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
 
   late String _status = c?.subStatus ?? 'trial';
   late String _kind = c?.kind ?? 'security';
+  late String _country = c?.countryCode ?? 'GT';
+  List<(String, String)> _countries = const [('GT', 'Guatemala')];
   late final _plan = TextEditingController(text: c?.plan ?? '');
   late final _fee = TextEditingController(text: c?.fee == null ? '' : c!.fee!.toStringAsFixed(2));
   late final _billingDay = TextEditingController(text: c?.billingDay?.toString() ?? '');
@@ -56,6 +58,14 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   String? _error;
 
   bool get _isNew => c == null;
+
+  @override
+  void initState() {
+    super.initState();
+    loadCountries().then((l) {
+      if (mounted && l.isNotEmpty) setState(() => _countries = l);
+    }).catchError((_) {}); // sin lista: queda Guatemala
+  }
 
   @override
   void dispose() {
@@ -132,6 +142,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
         company: {
           'name': _name.text.trim(),
           'kind': _kind,
+          'country_code': _country,
           'legal_name': _t(_legal),
           'nit': _t(_nit),
           'legal_rep_name': _t(_rep),
@@ -199,6 +210,21 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
                       ],
                       selected: {_kind},
                       onSelectionChanged: _busy ? null : (v) => setState(() => _kind = v.first),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: DropdownButtonFormField<String>(
+                      // ignore: deprecated_member_use
+                      value: _countries.any((x) => x.$1 == _country) ? _country : null,
+                      decoration: InputDecoration(
+                        labelText: 'País *',
+                        helperText: _isNew
+                            ? 'De aquí salen las reglas de la empresa (por ejemplo, el tipo de vehículo según la placa).'
+                            : 'Cambiarlo cambia las reglas de placa de esta empresa.',
+                      ),
+                      items: [for (final x in _countries) DropdownMenuItem(value: x.$1, child: Text(x.$2))],
+                      onChanged: _busy ? null : (v) => setState(() => _country = v ?? _country),
                     ),
                   ),
                   _text(_name, 'Nombre comercial *', 'name', caps: true),

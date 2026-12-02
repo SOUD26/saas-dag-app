@@ -10,6 +10,7 @@ import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
+import 'plates.dart';
 import 'readers.dart';
 
 /// Ingreso en pocos toques: qué entra → placa (foto) → documento (foto) → de dónde viene → guardar.
@@ -25,7 +26,10 @@ class GuardEntryPage extends StatefulWidget {
 
 class _GuardEntryPageState extends State<GuardEntryPage> {
   int _step = 0; // 0 qué entra · 1 placa · 2 documento · 3 de dónde viene · 4 revisar
-  String _kind = 'vehicle';
+  // 'unset' = entra en vehículo pero aún no se sabe si carro o moto (se deduce de la placa o lo marca el guarda).
+  String _kind = 'unset';
+  String? _kindAuto; // lo que dedujo la placa ("Particular", "Moto"…); null si lo marcó el guarda o no se reconoció
+  String? _kindManualFor; // letras de la placa para las que el guarda corrigió el tipo a mano
   String _docKind = 'dpi';
   final _plate = TextEditingController();
   final _name = TextEditingController();
@@ -139,8 +143,11 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       _visitType = k == 'delivery' ? 'delivery' : 'visit';
       final plate = res['plate'] as String?;
       if (plate != null && plate.isNotEmpty) {
-        _kind = 'vehicle';
+        _kind = 'unset';
+        _kindAuto = null;
+        _kindManualFor = null;
         _plate.text = fmtPlate(plate);
+        _deduceKind();
         _step = 1;
       } else {
         _kind = 'pedestrian';
@@ -190,6 +197,30 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   }
 
   bool get _vehicle => _kind != 'pedestrian';
+
+  /// Reglas de placa del país de la empresa (viajan con el contexto del guarda o de la garita).
+  Map<String, dynamic>? get _plateRules => (_b.site?['plate_rules'] as Map?)?.cast<String, dynamic>();
+
+  /// Marca carro o moto según el prefijo de la placa. Si el guarda ya lo corrigió para esas letras, se respeta.
+  /// Prefijo desconocido: queda sin marcar.
+  void _deduceKind() {
+    if (_kind == 'pedestrian') return;
+    final letters = plateLetters(_plate.text);
+    if (_kindManualFor != null) {
+      if (_kindManualFor!.isEmpty && letters != null) _kindManualFor = letters; // lo marcó antes de escribir la placa
+      if (letters == null || _kindManualFor == letters) return; // el guarda manda mientras no cambie el prefijo
+    }
+    final g = guessPlateKind(_plateRules, _plate.text);
+    if (g != null) {
+      _kind = g.kind;
+      _kindAuto = g.label;
+      _kindManualFor = null;
+    } else if (_kindAuto != null || _kindManualFor != null) {
+      _kind = 'unset';
+      _kindAuto = null;
+      _kindManualFor = null;
+    }
+  }
   String get _plateClean => _plate.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
   String get _docClean =>
       _docKind == 'dpi' || _docKind == 'license' ? onlyDigits(_doc.text) : _doc.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
@@ -238,10 +269,19 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     if (!mounted) return;
     setState(() {
       _reading = false;
-      if (plate != null) _plate.text = fmtPlate(plate);
+      if (plate != null) {
+        _plate.text = fmtPlate(plate);
+        _deduceKind();
+      }
     });
     if (plate != null) {
-      await _afterPlate();
+      // Se queda en este paso para ver el tipo ya marcado y corregirlo; "Siguiente" continúa.
+      if (_kind != 'unset') return;
+      await showDone(context,
+          title: 'Placa leída: ${fmtPlate(plate)}',
+          sub: 'No se reconoce el tipo por la placa. Marque si es carro o moto.',
+          color: gOrange,
+          icon: Icons.two_wheeler_rounded);
     } else {
       await showDone(context,
           title: 'No se leyó la placa',
@@ -613,19 +653,13 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           ),
         GuardButton(
           icon: Icons.directions_car_rounded,
-          label: 'Carro o camión',
+          label: 'En vehículo',
+          sub: 'Carro, camión o moto: se marca solo con la placa',
           color: gBlue,
           onTap: () => setState(() {
-            _kind = 'vehicle';
-            _step = 1;
-          }),
-        ),
-        GuardButton(
-          icon: Icons.two_wheeler_rounded,
-          label: 'Moto',
-          color: gBlue,
-          onTap: () => setState(() {
-            _kind = 'motorcycle';
+            _kind = 'unset';
+            _kindAuto = null;
+            _kindManualFor = null;
             _step = 1;
           }),
         ),
@@ -654,9 +688,68 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 2),
           textAlign: TextAlign.center,
           decoration: const InputDecoration(hintText: 'P-123ABC'),
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(_deduceKind),
         ),
+        const SizedBox(height: 12),
+        _kindChips(),
       ];
+
+  void _pickKind(String k) => setState(() {
+        _kind = k;
+        _kindAuto = null;
+        _kindManualFor = plateLetters(_plate.text) ?? '';
+      });
+
+  /// Carro o moto: lo marca la placa y el guarda lo corrige con un toque.
+  Widget _kindChips() {
+    Widget chip(String k, IconData icon, String label) {
+      final on = _kind == k;
+      return Expanded(
+        child: Material(
+          color: on ? gBlue : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _pickKind(k),
+            child: Container(
+              height: 64,
+              decoration: BoxDecoration(
+                border: Border.all(color: on ? gBlue : gSoft, width: 2),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon, color: on ? Colors.white : gBlue),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(label,
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: on ? Colors.white : gBlue)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        chip('vehicle', Icons.directions_car_rounded, 'Carro o camión'),
+        const SizedBox(width: 10),
+        chip('motorcycle', Icons.two_wheeler_rounded, 'Moto'),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          _kindAuto != null
+              ? 'Marcado por la placa: $_kindAuto. Toque el otro si no es.'
+              : _kind == 'unset'
+                  ? 'Marque si es carro o moto.'
+                  : 'Marcado por usted.',
+          style: TextStyle(fontSize: 16, color: _kind == 'unset' ? gOrange : gSoft, fontWeight: FontWeight.w600),
+        ),
+      ),
+    ]);
+  }
 
   List<Widget> _docStep() {
     final digits = _docKind == 'dpi' || _docKind == 'license';
@@ -849,7 +942,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
   bool get _canNext {
     switch (_step) {
       case 1:
-        return _plateClean.length >= 4;
+        return _plateClean.length >= 4 && _kind != 'unset';
       case 2:
         if (_needsRule) return _docKind == _rule && _docClean.isNotEmpty;
         if (_excBy != null) return _docClean.isNotEmpty || _name.text.trim().isNotEmpty;
