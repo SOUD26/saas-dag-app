@@ -52,8 +52,6 @@ class _ClientHomeState extends State<ClientHome> {
     final sites = _sites;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(widget.profile.clientName ?? 'Administración'),
         actions: [
           IconButton(tooltip: 'Cerrar sesión', onPressed: () => supabase.auth.signOut(), icon: const Icon(Icons.logout_rounded)),

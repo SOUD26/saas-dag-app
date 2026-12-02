@@ -103,8 +103,6 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
     final rows = _rows;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Empresas que visitan'),
       ),
       floatingActionButton: FloatingActionButton.extended(

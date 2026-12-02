@@ -140,8 +140,6 @@ class _CompanyPageState extends State<CompanyPage> {
     final d = _d;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(info?.name ?? 'Empresa'),
         actions: [
           IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh_rounded), onPressed: _load),

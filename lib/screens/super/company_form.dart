@@ -179,8 +179,6 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
     final lic = c?.licenseExpires;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(_isNew ? 'Nueva empresa' : c!.name),
       ),
       body: LayoutBuilder(

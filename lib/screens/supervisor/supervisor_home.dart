@@ -160,8 +160,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     final onDuty = mine.where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty).length;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Supervisión'),
         actions: [
           IconButton(

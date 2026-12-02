@@ -280,8 +280,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final s = _s;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(s?.name ?? 'Sitio'),
         actions: [
           if (_canEdit)

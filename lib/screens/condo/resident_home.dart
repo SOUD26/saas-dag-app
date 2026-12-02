@@ -82,8 +82,6 @@ class _ResidentHomeState extends State<ResidentHome> {
     }
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(home == null ? 'Mi condominio' : '${home['unit']} · ${home['condo'] ?? home['site']}'),
         actions: [
           if ((homes?.length ?? 0) > 1)

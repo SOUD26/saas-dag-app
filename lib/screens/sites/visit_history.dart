@@ -313,8 +313,6 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
     final q = _q.text.trim();
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(widget.title ?? 'Historial de visitas'),
       ),
       body: LayoutBuilder(

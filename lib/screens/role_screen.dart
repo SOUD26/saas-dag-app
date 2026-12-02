@@ -25,8 +25,6 @@ class RoleScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: Text(info.title),
         actions: [
           if (!_isPreview)
