@@ -65,7 +65,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Ficha del sitio | `site_detail.dart` | Todo lo de un sitio en una pantalla, con tarjetas; el supervisor propone, el administrador aprueba o devuelve | RPC `site_inside`, `approve_site`, `return_site`; tablas `access_entries`, `site_log` |
+| Ficha del sitio | `site_detail.dart` | Sitio aprobado: bloque "Ahora" (alertas y guardas de turno con llamada) y "Revisar" (filas Puestos, Reportes con foto, Visitas, Bitácora, Rondas, Garita; la fila con problema se tiñe del color de su alerta y junto a "Revisar" va un círculo con número por nivel); cada fila abre su pantalla. El botón "Editar" abre Personas, Números de emergencia, Datos y reglas, Levantamiento y Activar/Desactivar. Sitio pendiente o devuelto: lista completa con Aprobar/Devolver | RPC `supervisor_overview`, `site_inside`, `approve_site`, `return_site`; tablas `access_entries`, `site_log` |
 | Formulario del sitio | `site_form.dart` | Datos, mapa y perímetro, puestos, consignas, implementos, casas | RPC `save_site`, `save_site_units`, `set_site_mode`, `set_site_vehicle_doc_rule` (vía `site_data.dart`) |
 | Levantamiento de seguridad | `site_survey_page.dart` | Cuestionario del sitio, llenado por supervisor o administrador | RPC `save_site_survey` |
 | Alertas del sitio | `site_alerts_card.dart` | Alertas rojas y naranjas; "Entendido" / "Voy en camino" | tabla `alerts`; RPC `alert_respond` |
