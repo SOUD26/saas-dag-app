@@ -578,7 +578,7 @@ class _PanicHostState extends State<PanicHost> {
     return Stack(
       children: [
         widget.child,
-        if (widget.showButton) Positioned(right: 10, bottom: 92, child: PanicButton(role: widget.profile.role)),
+        if (widget.showButton) Positioned(right: 10, bottom: 128, child: PanicButton(role: widget.profile.role)),
         if (showGap)
           Positioned.fill(
             child: Material(
