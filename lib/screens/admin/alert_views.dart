@@ -39,6 +39,7 @@ class AlertTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
+        breathing: a.pending && a.severity == 'red',
         onTap: () => showAlertSheet(context, d, a, reload),
         padding: EdgeInsets.zero,
         child: IntrinsicHeight(

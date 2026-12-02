@@ -540,8 +540,6 @@ class _MonitorHomeState extends State<MonitorHome> {
       onPointerSignal: (_) => _touch(),
       child: Scaffold(
         appBar: AppBar(
-          backgroundColor: AppColors.navy,
-          foregroundColor: Colors.white,
           title: Text(widget.covering || widget.asAdmin ? 'Cubriendo monitoreo' : 'Monitoreo'),
           actions: [
             if (widget.covering)

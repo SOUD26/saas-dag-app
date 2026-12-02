@@ -204,7 +204,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     final late = left <= 0;
     final color = all ? gGreen : (late ? gRed : gBlue);
     return GuardCard(
-      color: all ? const Color(0xFFE8F5EC) : (late ? const Color(0xFFFDECEA) : const Color(0xFFEAF1FB)),
+      color: late && !all ? const Color(0xFFFDECEA) : Colors.white, // solo el atraso lleva color (alerta)
       border: color,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -214,15 +214,15 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
             const SizedBox(width: 10),
             Expanded(
               child: Text(all ? 'Ronda completa' : 'Toca la ronda',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color)),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color)),
             ),
-            Text('$done de ${points.length}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color)),
+            Text('$done de ${points.length}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color)),
           ]),
           const SizedBox(height: 6),
           if (!all)
             Text(
               late ? 'Ya pasó el tiempo. Termínela ya.' : (left == 1 ? 'Queda 1 minuto' : 'Quedan $left minutos'),
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: color),
             ),
           const SizedBox(height: 6),
           for (final p in points)
@@ -237,8 +237,8 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
                     [p['name'], if ((p['instructions'] as String?)?.trim().isNotEmpty ?? false) '· ${p['instructions']}']
                         .join(' '),
                     style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                         decoration: p['done'] == true ? TextDecoration.lineThrough : null),
                   ),
                 ),

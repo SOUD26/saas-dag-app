@@ -102,12 +102,13 @@ class _GuardInsidePageState extends State<GuardInsidePage> {
                           ? Icons.directions_walk_rounded
                           : (e.kind == 'motorcycle' ? Icons.two_wheeler_rounded : Icons.directions_car_rounded),
                       size: 34,
-                      color: gNavy,
+                      color: gBlue,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(_title(e),
-                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                          style: const TextStyle(
+                              fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()])),
                     ),
                     if (!e.synced)
                       const Icon(Icons.cloud_off_rounded, color: gAmber, size: 26),
@@ -126,7 +127,7 @@ class _GuardInsidePageState extends State<GuardInsidePage> {
                 Text('Entró ${dayHhmm(e.enteredAt)} · ${sinceText(e.enteredAt)}',
                     style: const TextStyle(fontSize: 17, color: gSoft)),
                 const SizedBox(height: 10),
-                GuardMainButton(label: 'Salió', color: gNavy, onTap: () => _exit(e)),
+                GuardMainButton(label: 'Salió', color: gGreen, onTap: () => _exit(e)),
               ],
             ),
           ),

@@ -141,46 +141,88 @@ class _GuardLogPageState extends State<GuardLogPage> {
     }
 
     final pending = widget.session.store.outbox.where((o) => o.kind == 'log').toList();
+    final report = ['novedad', 'incidente', 'mantenimiento'];
     return GuardPage(
       title: 'Bitácora',
       children: [
-        GuardTitle('Anotar en la bitácora', sub: 'Hoy ${hhmm(DateTime.now())}'),
-        for (final e in _cats.entries)
+        // 1) Un solo toque: todo en orden. Manda el mensaje "Sin novedad" con la hora; no hay que escribir.
+        SizedBox(
+          height: 76,
+          child: GuardMainButton(label: 'Sin novedad', color: gGreen, busy: _busy, onTap: _busy ? null : () => _save('sin_novedad')),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(4, 8, 4, 20),
+          child: Text('Un toque: queda anotado con la hora.', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
+        ),
+        // 2) Si hay algo que reportar, hay que escribir qué pasó.
+        const Padding(
+          padding: EdgeInsets.fromLTRB(6, 0, 6, 10),
+          child: Text('¿Pasó algo? Escriba qué fue', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gSoft)),
+        ),
+        for (final k in report)
           GuardButton(
-            icon: e.value.$3,
-            label: e.value.$1,
-            sub: e.value.$2,
-            color: e.value.$4,
-            onTap: _busy
-                ? null
-                : () {
-                    if (e.key == 'sin_novedad') {
-                      _save('sin_novedad');
-                    } else {
-                      setState(() => _cat = e.key);
-                    }
-                  },
+            icon: _cats[k]!.$3,
+            label: _cats[k]!.$1,
+            sub: _cats[k]!.$2,
+            color: _cats[k]!.$4,
+            onTap: _busy ? null : () => setState(() => _cat = k),
           ),
         if (pending.isNotEmpty || _recent.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          const Text('Últimas anotaciones', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(6, 0, 6, 10),
+            child: Text('Últimas anotaciones', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gSoft)),
+          ),
         ],
         for (final o in pending)
-          GuardCard(
-            child: Text('${hhmm(o.at)} · ${o.label} · sin enviar${o.params['p_body'] != null ? '\n${o.params['p_body']}' : ''}',
-                style: const TextStyle(fontSize: 18)),
-          ),
+          _entry(cat: o.params['p_category'] as String? ?? '', time: hhmm(o.at), body: o.params['p_body'] as String?, unsent: true),
         for (final r in _recent)
-          GuardCard(
-            border: r['category'] == 'incidente' ? gRed : null,
-            child: Text(
-              '${dayHhmm(DateTime.parse(r['happened_at'] as String))} · ${_cats[r['category']]?.$1 ?? _otherLabels[r['category']] ?? r['category']}'
-              '${(r['body'] as String?)?.isNotEmpty == true ? '\n${r['body']}' : ''}',
-              style: const TextStyle(fontSize: 18),
-            ),
+          _entry(
+            cat: r['category'] as String? ?? '',
+            time: dayHhmm(DateTime.parse(r['happened_at'] as String)),
+            body: r['body'] as String?,
           ),
       ],
+    );
+  }
+
+  /// Una anotación de la lista: círculo con el ícono de su tipo, nombre y hora arriba, el texto debajo.
+  Widget _entry({required String cat, required String time, String? body, bool unsent = false}) {
+    final known = _cats[cat];
+    final label = known?.$1 ?? _otherLabels[cat] ?? cat;
+    final color = known?.$4 ?? gSoft;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2DED3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(radius: 18, backgroundColor: color.withValues(alpha: 0.14), child: Icon(known?.$3 ?? Icons.notes_rounded, size: 20, color: color)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: gInk))),
+                    Text(time, style: const TextStyle(fontSize: 15, color: gSoft)),
+                  ],
+                ),
+                if (body != null && body.isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: 2), child: Text(body, style: const TextStyle(fontSize: 16, color: gInk))),
+                if (unsent)
+                  const Padding(padding: EdgeInsets.only(top: 2), child: Text('Sin enviar', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: gOrange))),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

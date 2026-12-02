@@ -141,8 +141,6 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
     final n = surveyAnswered(_a);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Levantamiento de seguridad'),
       ),
       bottomNavigationBar: SafeArea(

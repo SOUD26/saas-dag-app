@@ -56,8 +56,6 @@ class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
     final types = _types;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.navy,
-        foregroundColor: Colors.white,
         title: const Text('Implementos'),
       ),
       floatingActionButton: FloatingActionButton.extended(

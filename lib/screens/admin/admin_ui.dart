@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/breathing.dart';
 import 'admin_data.dart';
 
-const kOk = Color(0xFF2E7D32);
-const kWarn = Color(0xFFB36B00);
+// "Bien" ya no es verde: el color es de las alertas. kWarn es el naranja de alerta.
+const kOk = AppColors.ink;
+const kWarn = AppColors.warn;
 
 Color outcomeColor(String? o) {
   switch (o) {
@@ -25,25 +27,33 @@ class Panel extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.onTap,
+    this.breathing = false,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final VoidCallback? onTap;
 
+  /// Alerta roja: la tarjeta respira por dentro (widgets/breathing.dart).
+  final bool breathing;
+
   @override
   Widget build(BuildContext context) {
-    return Material(
+    final card = Material(
       color: Colors.white,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: const BorderSide(color: AppColors.line),
       ),
       child: InkWell(
         onTap: onTap,
         child: Padding(padding: padding, child: child),
       ),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), boxShadow: kCardShadow),
+      child: breathing ? BreathingSurface(child: card) : card,
     );
   }
 }
@@ -55,15 +65,18 @@ class Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Solo las alertas llevan color; lo demás es gris.
+    final alert = AppColors.isAlert(color);
+    final fg = alert ? color : AppColors.muted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: alert ? color.withValues(alpha: 0.12) : AppColors.tile,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         text,
-        style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+        style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 12),
       ),
     );
   }
@@ -88,6 +101,7 @@ class Kpi extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Panel(
+      breathing: color == AppColors.danger, // un contador en rojo es una alerta roja
       onTap: onTap,
       child: Row(
         children: [
@@ -95,10 +109,10 @@ class Kpi extends StatelessWidget {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
+              color: AppColors.isAlert(color) ? color.withValues(alpha: 0.12) : AppColors.tile,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: color),
+            child: Icon(icon, color: AppColors.isAlert(color) ? color : AppColors.ink),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -107,7 +121,7 @@ class Kpi extends StatelessWidget {
               children: [
                 Text(
                   value,
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
                 ),
                 Text(
                   label,
@@ -184,12 +198,17 @@ class AdminPage extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final side = ((c.maxWidth - 1100) / 2).clamp(16.0, double.infinity);
-        return RefreshIndicator(
-          onRefresh: onRefresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(side, 16, side, 32),
-            children: children,
+        return DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [AppColors.bg, AppColors.bgBottom]),
+          ),
+          child: RefreshIndicator(
+            onRefresh: onRefresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(side, 16, side, 32),
+              children: children,
+            ),
           ),
         );
       },
