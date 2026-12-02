@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_data.dart' show AdminData;
-import '../admin/admin_ui.dart' show Panel, Pill, toast;
+import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
 import 'emergency_card.dart';
