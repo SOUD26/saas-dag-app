@@ -8,8 +8,8 @@ import '../admin/staff_file.dart' show isoDate, parseIsoDate;
 // ───────────────────────── Niveles de alerta ─────────────────────────
 // red = actuar ya · orange = revisar hoy · yellow = revisar cuando se pueda.
 
-const kOrange = Color(0xFFE65100);
-const kYellow = Color(0xFFB58900);
+const kOrange = AppColors.orange;
+const kYellow = AppColors.yellow;
 
 Color sevColor(String? s) {
   switch (s) {
