@@ -27,6 +27,7 @@ const _roles = {
   'admin': _Role('Administración', Color(0xFF6A1B9A), Color(0xFFF3E5F5)),
   'monitor': _Role('Monitoreo', Color(0xFF00695C), Color(0xFFE0F2F1)),
   'guard': _Role('Guarda', Color(0xFF8A5A00), Color(0xFFFFF3E0)),
+  'system': _Role('Sistema', Color(0xFF455A64), Color(0xFFECEFF1)),
 };
 
 const _quick = {

@@ -22,6 +22,7 @@ const _roleNames = {
   'admin': 'Administración',
   'monitor': 'Monitoreo',
   'guard': 'Yo',
+  'system': 'Sistema',
 };
 
 const _roleColors = {
@@ -30,6 +31,7 @@ const _roleColors = {
   'admin': Color(0xFF6A1B9A),
   'monitor': Color(0xFF00695C),
   'guard': Color(0xFF8A5A00),
+  'system': Color(0xFF455A64),
 };
 
 class _GuardAlertChatPageState extends State<GuardAlertChatPage> {

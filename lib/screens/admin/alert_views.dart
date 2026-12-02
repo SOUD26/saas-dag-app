@@ -297,7 +297,19 @@ class _AlertSheetState extends State<_AlertSheet> {
           ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
-            AlertChat(alertId: a.id, canAct: true, title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
+            Builder(builder: (ctx) {
+              final unread = AlertLive.instance.unreadOf(a.id);
+              return FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 52), backgroundColor: unread > 0 ? AppColors.danger : null),
+                onPressed: () => openAlertChat(ctx, a.id,
+                    title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
+                icon: const Icon(Icons.forum_rounded),
+                label: Text(unread > 0
+                    ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'
+                    : 'Abrir la conversación con el guarda'),
+              );
+            }),
           ],
           if (a.source == 'handover') ...[
             const SizedBox(height: 10),
