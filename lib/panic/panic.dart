@@ -13,7 +13,7 @@ import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
-import '../screens/guard/guard_icons.dart';
+import '../widgets/line_icons.dart';
 
 const _red = Color(0xFFC62828);
 const _darkRed = Color(0xFF8E0000);
@@ -233,7 +233,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const GuardIcon(GuardIcons.sos, size: 25, color: _red),
+                    const LineIcon(LineIcons.sos, size: 25, color: _red),
                     const SizedBox(height: 4),
                     const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
                     // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.

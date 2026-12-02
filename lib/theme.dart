@@ -130,6 +130,13 @@ ThemeData buildTheme() {
       selectedLabelTextStyle: TextStyle(fontFamily: kFont, fontWeight: FontWeight.w700, color: AppColors.ink),
       unselectedLabelTextStyle: TextStyle(fontFamily: kFont, fontWeight: FontWeight.w600, color: AppColors.muted),
     ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: AppColors.navy,
+      foregroundColor: Colors.white,
+      elevation: 3,
+      extendedTextStyle: buttonText,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: AppColors.navy,

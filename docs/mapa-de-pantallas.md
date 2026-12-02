@@ -108,9 +108,9 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 
 | Pantalla | Archivo | Qué hace | Datos |
 |---|---|---|---|
-| Inicio del cliente | `client_home.dart` | Administración del condominio (rol `client`): sus sitios; entra a la administración | RPC `my_client_sites` |
+| Inicio del cliente | `client_home.dart` | Administración del condominio (rol `client`): saludo y sus sitios en tarjetas; entra a la administración | RPC `my_client_sites` |
 | Administración del condominio | `residents_page.dart` | Pestañas **Casas** (fases/torres, casas, titulares, invitaciones por WhatsApp), **Obras** (aprobar permisos, hora de cierre de trabajadores), **Avisos** (publicar y retirar) | RPC `residents_overview`, `save_site_area`, `save_area_units`, `save_unit_member`, `create_member_invite`, `review_works_permit`, `set_workers_curfew`, `publish_notice`, `retract_notice` |
-| App del condómino | `resident_home.dart` | Anunciar visitas y trabajadores, quién está dentro de su casa, responder si alguien no ha salido, avisos, familia, permisos de obra | RPC `my_homes`, `my_unit_activity`, `my_notices`, `save_visit_pass`, `cancel_visit_pass`, `entry_resident_reply`, `request_works_permit`, `mark_notice_read`, `save_unit_member` |
+| App del condómino | `resident_home.dart` | Barra flotante de 3 opciones (Visitas, Avisos, Mi casa; `widgets/app_nav.dart`). Anunciar visitas y trabajadores, quién está dentro de su casa, responder si alguien no ha salido, avisos, familia, permisos de obra | RPC `my_homes`, `my_unit_activity`, `my_notices`, `save_visit_pass`, `cancel_visit_pass`, `entry_resident_reply`, `request_works_permit`, `mark_notice_read`, `save_unit_member` |
 | Invitación | `invite_page.dart` | Alta del condómino con el enlace de un solo uso | RPC `member_invite_info`; Edge `resident-invite` |
 
 ## 9. Transversales
