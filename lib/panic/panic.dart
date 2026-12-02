@@ -61,9 +61,11 @@ Future<void> _openMap(double lat, double lng) async {
 // ───────────────────────── Botón (se mantiene presionado 2 segundos) ─────────────────────────
 
 class PanicButton extends StatefulWidget {
-  const PanicButton({super.key, required this.role, this.size = 52});
+  const PanicButton({super.key, required this.role, this.size = 52, this.asMenuItem = false});
   final AppRole role;
   final double size;
+  /// Se ve como una opción más del menú de abajo (ícono + etiqueta). Mismo gesto: mantener 2 s.
+  final bool asMenuItem;
 
   @override
   State<PanicButton> createState() => _PanicButtonState();
@@ -73,11 +75,33 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   late final AnimationController _hold = AnimationController(vsync: this, duration: const Duration(seconds: 2))
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) _fired();
+      if (s == AnimationStatus.dismissed) _removeCurtain();
     });
   bool _busy = false;
+  Offset _origin = Offset.zero;
+
+  // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
+  // Se dibuja DETRÁS del contenido (PanicCurtainLayer), no encima, para no tapar las letras.
+  void _showCurtain() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    _origin = box.localToGlobal(box.size.center(Offset.zero));
+    _hold.addListener(_pushCurtain);
+  }
+
+  void _pushCurtain() {
+    final t = Curves.easeOut.transform(_hold.value);
+    PanicCurtain.state.value = t <= 0 ? null : CurtainState(_origin, t);
+  }
+
+  void _removeCurtain() {
+    _hold.removeListener(_pushCurtain);
+    PanicCurtain.state.value = null;
+  }
 
   @override
   void dispose() {
+    _removeCurtain();
     _hold.dispose();
     super.dispose();
   }
@@ -85,6 +109,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   void _down() {
     if (_busy) return;
     HapticFeedback.mediumImpact();
+    _showCurtain();
     _hold.forward(from: 0);
   }
 
@@ -100,6 +125,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       final go = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
+        barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
         useRootNavigator: true,
         builder: (_) => const _CountdownDialog(),
       );
@@ -198,7 +224,21 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         onPointerDown: (_) => _down(),
         onPointerUp: (_) => _up(),
         onPointerCancel: (_) => _up(),
-        child: AnimatedBuilder(
+        behavior: HitTestBehavior.opaque,
+        child: widget.asMenuItem
+            ? FittedBox(
+                fit: BoxFit.scaleDown, // con letra muy grande se encoge en vez de desbordar la barra
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 26, color: _red),
+                    const SizedBox(height: 2),
+                    const Text('SOS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _red, height: 1.1)),
+                    Text('mantener 2 s', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.grey.shade700, height: 1.1)),
+                  ],
+                ),
+              )
+            : AnimatedBuilder(
           animation: _hold,
           builder: (context, _) => SizedBox(
             width: widget.size,
@@ -235,6 +275,62 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       ),
     );
   }
+}
+
+class CurtainState {
+  const CurtainState(this.origin, this.t);
+  final Offset origin; // en coordenadas de pantalla
+  final double t; // 0..1
+}
+
+class PanicCurtain {
+  static final ValueNotifier<CurtainState?> state = ValueNotifier(null);
+}
+
+/// Fondo de luz roja del pánico. Va como primera capa del cuerpo de la pantalla, debajo de las tarjetas y las letras.
+class PanicCurtainLayer extends StatelessWidget {
+  const PanicCurtainLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<CurtainState?>(
+          valueListenable: PanicCurtain.state,
+          builder: (ctx, st, _) {
+            if (st == null) return const SizedBox.shrink();
+            final box = ctx.findRenderObject() as RenderBox?;
+            final origin = box != null && box.hasSize ? box.globalToLocal(st.origin) : st.origin;
+            return CustomPaint(painter: _CurtainPainter(origin: origin, t: st.t));
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _CurtainPainter extends CustomPainter {
+  _CurtainPainter({required this.origin, required this.t});
+  final Offset origin;
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0) return;
+    // Distancia a la esquina más lejana: ahí termina de cubrir la pantalla.
+    final far = [Offset.zero, Offset(size.width, 0), Offset(0, size.height), Offset(size.width, size.height)]
+        .map((c) => (c - origin).distance)
+        .reduce((a, b) => a > b ? a : b);
+    final r = far * 1.1 * t;
+    final shader = RadialGradient(
+      colors: [_red.withValues(alpha: 0.62), _red.withValues(alpha: 0.5), _red.withValues(alpha: 0)],
+      stops: const [0, 0.78, 1],
+    ).createShader(Rect.fromCircle(center: origin, radius: r));
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurtainPainter old) => old.t != t || old.origin != origin;
 }
 
 /// 5 segundos para arrepentirse antes de enviar.

@@ -16,6 +16,8 @@ import 'guard_entry.dart';
 import 'guard_incident.dart';
 import 'guard_inside.dart';
 import 'guard_log.dart';
+import 'guard_nav.dart';
+import 'guard_progress.dart';
 import 'guard_relief.dart';
 import 'guard_patrol.dart';
 import 'guard_reports.dart';
@@ -38,6 +40,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _loading = true;
   bool _closing = false;
   Timer? _timer;
+  int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
   String? _photoFor;
 
@@ -507,37 +510,50 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final sup = s.supervisors.isEmpty ? null : s.supervisors.first;
     if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
     final inside = s.visitorControl ? s.store.inside(site['site_id'] as String).length : 0;
+    // El avance de tareas empieza en cero con cada turno.
+    if (duty == null) WidgetsBinding.instance.addPostFrameCallback((_) => GuardProgress.reset());
+    final orders = ((duty?['orders'] as String?) ?? '').trim();
+    final phone = sup?['phone'] as String?;
+    final shiftText = duty != null
+        ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
+        : (shift != null
+            ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
+            : 'Aún no ha iniciado turno');
 
-    return GuardPage(
-      title: site['name'] as String? ?? 'Sitio',
-      actions: [
-        IconButton(tooltip: 'Cerrar sesión', onPressed: _closeSession, icon: const Icon(Icons.logout_rounded, size: 30)),
-      ],
+    final home = GuardPage(
+      title: 'Inicio',
+      showHeader: false,
       children: [
-        GuardCard(
-          child: Column(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Hola, ${widget.profile.firstName}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 4),
-              Text(
-                duty != null
-                    ? 'En turno en ${duty['name']}${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
-                    : (shift != null
-                        ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
-                        : 'Aún no ha iniciado turno'),
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: duty != null ? gGreen : gSoft),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Hola,', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: gSoft)),
+                    Text(widget.profile.firstName, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, height: 1.1)),
+                    const SizedBox(height: 4),
+                    Text('${site['name'] ?? 'Sitio'}${duty != null ? ' · ${duty['name']}' : ''}',
+                        style: const TextStyle(fontSize: 16, color: gSoft)),
+                    Text(shiftText, style: const TextStyle(fontSize: 16, color: gSoft)),
+                  ],
+                ),
               ),
+              const SizedBox(width: 10),
+              GuardChip(text: duty != null ? 'En turno' : 'Sin iniciar', on: duty != null),
             ],
           ),
         ),
         _syncCard(s),
         if (s.pendingReport != null)
-          GuardButton(
+          GuardAlertBanner(
+            level: GuardAlertLevel.red,
             icon: Icons.assignment_late_rounded,
-            label: 'Llenar el parte del incidente',
+            title: 'Llenar el parte del incidente',
             sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
-            color: gRed,
             onTap: () async {
               await Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
@@ -546,8 +562,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         for (final r in s.responses.take(2))
           GuardCard(
-            color: const Color(0xFFE8F5E9),
-            border: gGreen,
+            border: gInk,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(
               '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
@@ -555,7 +570,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               '${r['note'] != null ? '\n«${r['note']}»' : ''}'
               '\n${r['title'] ?? ''}'
               '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: gInk),
               ),
               if (r['alert_id'] != null)
                 Padding(
@@ -569,73 +584,105 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 ),
             ]),
           ),
+        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null) PatrolPanel(session: s, siteId: site['site_id'] as String),
-        if (duty == null)
-          GuardButton(
-            icon: Icons.login_rounded,
-            label: 'Iniciar turno',
-            sub: 'Recibir el puesto y revisar el equipo',
-            color: gGreen,
-            height: 110,
-            onTap: _startShift,
-          ),
-        if (duty != null && s.visitorControl) ...[
-          GuardButton(
-            icon: Icons.add_circle_rounded,
-            label: 'Ingreso',
-            sub: 'Placa y documento con foto',
-            color: gBlue,
-            height: 104,
-            onTap: () async {
-              await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
-              _changed();
-            },
-          ),
-          GuardButton(
-            icon: Icons.exit_to_app_rounded,
-            label: 'Salida',
-            sub: inside == 1 ? '1 está dentro' : '$inside están dentro',
-            color: gNavy,
-            height: 104,
-            onTap: () async {
-              await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardInsidePage(session: s)));
-              _changed();
-            },
+        if (duty == null) ...[
+          GuardMainButton(label: 'Iniciar turno', onTap: _startShift),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
+            child: Text('Recibir el puesto y revisar el equipo', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
-        GuardButton(
-          icon: Icons.menu_book_rounded,
-          label: 'Novedad',
-          sub: 'Anotar en la bitácora',
-          color: gAmber,
-          onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardLogPage(session: s))),
-        ),
-        if (duty != null)
-          GuardButton(
-            icon: Icons.logout_rounded,
-            label: 'Entregar puesto',
-            sub: 'Al terminar su turno',
-            color: gRed,
-            onTap: _deliver,
-          ),
-        if (sup != null) _supervisorCard(sup),
-        for (final d in s.docs)
-          GuardCard(
-            color: const Color(0xFFFFF4E5),
-            border: gOrange,
-            child: Text(
-              '${d['name']}: ${d['status'] == 'missing' ? 'falta entregarlo' : (d['status'] == 'expired' ? 'vencido' : 'vence pronto')}. Avise a su supervisor.',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gAmber),
+        if (duty != null && s.visitorControl)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GuardGoButton(
+                    label: 'Ingreso',
+                    icon: Icons.arrow_forward_rounded,
+                    onTap: () async {
+                      await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
+                      _changed();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GuardGoButton(
+                    label: 'Salida',
+                    icon: Icons.arrow_back_rounded,
+                    onTap: () async {
+                      await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardInsidePage(session: s)));
+                      _changed();
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
+        GuardListCard(rows: [
+          GuardRow(icon: Icons.edit_note_rounded, label: 'Novedad', sub: 'Anotar en la bitácora', onTap: () => setState(() => _tab = 2)),
+          if (duty != null && orders.isNotEmpty)
+            GuardRow(
+              icon: Icons.shield_outlined,
+              label: 'Consignas',
+              sub: 'Instrucciones del puesto',
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => _OrdersPage(postName: duty['name'] as String? ?? 'Puesto', orders: orders, readOnly: true)),
+              ),
+            ),
+          if (phone != null && phone.isNotEmpty) GuardRow(icon: Icons.phone_rounded, label: 'Llamar a mi supervisor', onTap: () => _call(phone)),
+          if (duty != null) GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', sub: 'Al terminar su turno', onTap: _deliver),
+        ]),
         if (s.sites.length > 1 && duty == null)
           TextButton(
             onPressed: () => s.store.setSiteId(null).then((_) => _changed()),
-            child: const Text('Cambiar de sitio', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            child: const Text('Cambiar de sitio', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           ),
       ],
+    );
+
+    final supervisorTab = GuardPage(
+      title: 'Supervisor',
+      children: [
+        if (sup != null)
+          _supervisorCard(sup)
+        else
+          const GuardCard(child: Text('No tiene supervisor asignado.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+        for (final d in s.docs)
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: Icons.description_rounded,
+            title: '${d['name']}: ${d['status'] == 'missing' ? 'falta entregarlo' : (d['status'] == 'expired' ? 'vencido' : 'vence pronto')}',
+            sub: 'Avise a su supervisor.',
+          ),
+        const SizedBox(height: 8),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _closeSession),
+      ],
+    );
+
+    final pages = <Widget>[
+      home,
+      s.visitorControl
+          ? GuardInsidePage(session: s)
+          : const GuardPage(title: 'Dentro', children: [
+              GuardCard(child: Text('Este sitio no tiene control de visitas.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+            ]),
+      GuardLogPage(session: s),
+      supervisorTab,
+    ];
+    return guardFrame(
+      context,
+      Scaffold(
+        backgroundColor: gBg,
+        extendBody: true,
+        body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
+        bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+      ),
     );
   }
 
@@ -772,17 +819,19 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
 /// Consignas del puesto: el guarda las lee y las acepta antes de recibir.
 class _OrdersPage extends StatelessWidget {
-  const _OrdersPage({required this.postName, required this.orders});
+  const _OrdersPage({required this.postName, required this.orders, this.readOnly = false});
   final String postName;
   final String orders;
+  final bool readOnly; // solo para releerlas: se cierra sin "las cumpliré"
 
   @override
   Widget build(BuildContext context) {
     return GuardPage(
       title: 'Consignas',
-      bottom: GuardMainButton(label: 'Entendido, las cumpliré', onTap: () => Navigator.of(context).pop(true)),
+      bottom: GuardMainButton(
+          label: readOnly ? 'Cerrar' : 'Entendido, las cumpliré', onTap: () => Navigator.of(context).pop(true)),
       children: [
-        GuardTitle('Consignas de $postName', sub: 'Léalas antes de recibir el puesto.'),
+        GuardTitle('Consignas de $postName', sub: readOnly ? 'Instrucciones de su puesto.' : 'Léalas antes de recibir el puesto.'),
         GuardCard(child: Text(orders, style: const TextStyle(fontSize: 21, height: 1.45))),
       ],
     );
