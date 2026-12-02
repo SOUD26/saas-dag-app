@@ -234,7 +234,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
                     const Icon(Icons.warning_amber_rounded, size: 26, color: _red),
                     const SizedBox(height: 2),
                     const Text('SOS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _red, height: 1.1)),
-                    Text('mantener 2 s', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.grey.shade700, height: 1.1)),
+                    Text('mantener 2 s', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w500, color: Colors.grey.shade700, height: 1.1)),
                   ],
                 ),
               )
