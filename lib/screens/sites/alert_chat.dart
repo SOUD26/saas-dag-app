@@ -477,21 +477,6 @@ class _AlertChatPageState extends State<AlertChatPage> {
                     icon: const Icon(Icons.send_rounded),
                   ),
                 ]),
-                if (a?['case_state'] == 'open') ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 46), foregroundColor: kOk, side: const BorderSide(color: kOk)),
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            final ok = await closeCaseFlow(context, widget.alertId, hasGuard: true);
-                            if (ok) _changed();
-                          },
-                    icon: const Icon(Icons.task_alt_rounded),
-                    label: const Text('Cerrar el caso con resultado'),
-                  ),
-                ],
               ]),
             ),
         ]),
