@@ -1065,10 +1065,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final photos = o?['photo_24h'] as Map?;
     final missed = ((photos?['missed'] as num?) ?? 0).toInt();
     final done = ((photos?['done'] as num?) ?? 0).toInt();
-    final withPhone = [
-      for (final g in _duty)
-        if (g['phone'] != null) g
-    ];
 
     // Filas de "Revisar" y su nivel (cada fila con problema cuenta uno en su color).
     SiteLevel? postsLevel;
@@ -1154,7 +1150,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
     ];
 
-    final canCall = withPhone.length == 1;
     return [
       if (s.address.trim().isNotEmpty)
         Padding(
@@ -1183,17 +1178,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ]),
       ),
       Row(children: [
-        if (canCall) ...[
-          Expanded(
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
-              onPressed: () => callNumber(withPhone.first['phone'] as String),
-              icon: const Icon(Icons.call_rounded, size: 19),
-              label: const Text('Llamar al guarda'),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
         Expanded(
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
