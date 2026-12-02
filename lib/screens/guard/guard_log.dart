@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../supabase.dart';
+import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
@@ -35,6 +38,9 @@ class _GuardLogPageState extends State<GuardLogPage> {
   final _text = TextEditingController();
   bool _busy = false;
   List<Map<String, dynamic>> _recent = [];
+  final _picker = ImagePicker();
+  XFile? _photo; // foto opcional del incidente
+  Uint8List? _photoBytes;
 
   @override
   void initState() {
@@ -64,11 +70,43 @@ class _GuardLogPageState extends State<GuardLogPage> {
     }
   }
 
+  Future<void> _takePhoto() async {
+    try {
+      // Solo cámara (sin galería), comprimida: ~150 KB.
+      final x = await _picker.pickImage(
+          source: ImageSource.camera, maxWidth: 1280, imageQuality: 60, preferredCameraDevice: CameraDevice.rear);
+      if (x == null || !mounted) return;
+      final b = await x.readAsBytes();
+      if (mounted) setState(() {
+        _photo = x;
+        _photoBytes = b;
+      });
+    } catch (_) {
+      if (mounted) {
+        await showDone(context,
+            title: 'No se pudo abrir la cámara', sub: 'Puede enviar el reporte sin foto.', color: gOrange, icon: Icons.no_photography_rounded);
+      }
+    }
+  }
+
   Future<void> _save(String cat) async {
     setState(() => _busy = true);
     final s = widget.session;
     final id = newId();
     final now = DateTime.now();
+    // La foto se guarda en el teléfono primero: si no hay señal, espera junto con el reporte.
+    String? kept;
+    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+    if (cat == 'incidente' && _photo != null && companyId != null) {
+      kept = await keepPhoto(_photo!.path, 'incidente_$id');
+      if (kept == null) {
+        if (mounted) {
+          await showDone(context, title: 'No se pudo guardar la foto', sub: 'Tómela otra vez o envíe sin foto.', color: gRed, icon: Icons.error_rounded);
+          setState(() => _busy = false);
+        }
+        return;
+      }
+    }
     await s.enqueue(GuardOp(
       id: id,
       kind: 'log',
@@ -84,6 +122,20 @@ class _GuardLogPageState extends State<GuardLogPage> {
         'p_device_id': null,
       },
     ));
+    if (kept != null) {
+      // Va después del reporte (la cola envía en orden): sube la foto y la liga al incidente.
+      await s.enqueue(GuardOp(
+        id: newId(),
+        kind: 'log_photo',
+        label: 'Foto del incidente',
+        at: now,
+        params: {
+          'local_path': kept,
+          'path': '$companyId/${s.siteId}/$id.jpg',
+          'p_log_id': id,
+        },
+      ));
+    }
     await s.sync();
     if (!mounted) return;
     await showDone(
@@ -96,6 +148,8 @@ class _GuardLogPageState extends State<GuardLogPage> {
     setState(() {
       _busy = false;
       _cat = null;
+      _photo = null;
+      _photoBytes = null;
       _text.clear();
     });
     _loadRecent();
@@ -136,6 +190,26 @@ class _GuardLogPageState extends State<GuardLogPage> {
             decoration: const InputDecoration(hintText: 'Escriba aquí'),
             onChanged: (_) => setState(() {}),
           ),
+          if (cat == 'incidente') ...[
+            const SizedBox(height: 12),
+            if (_photoBytes != null) ...[
+              ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(_photoBytes!, height: 220, fit: BoxFit.cover)),
+              TextButton(
+                onPressed: _busy ? null : () => setState(() {
+                  _photo = null;
+                  _photoBytes = null;
+                }),
+                child: const Text('Quitar la foto', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+            ] else
+              GuardButton(
+                icon: Icons.photo_camera_rounded,
+                label: 'Agregar una foto',
+                sub: 'Opcional. Su supervisor la verá con el reporte.',
+                color: gBlue,
+                onTap: _busy ? null : _takePhoto,
+              ),
+          ],
         ],
       );
     }
