@@ -29,6 +29,7 @@ class LineIcons {
       paths: ['M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3z', 'M9 9h6M9 13h6']);
   static const door = LineIconData(paths: ['M6 21V4a1 1 0 011-1h10a1 1 0 011 1v17', 'M4 21h16', 'M14 12v.5']);
   static const bell = LineIconData(paths: ['M6 16v-4.5a6 6 0 0112 0V16l1.5 2h-15z', 'M10 20.5a2 2 0 004 0']);
+  static const more = LineIconData(circles: [(5, 12, 1.3), (12, 12, 1.3), (19, 12, 1.3)]);
   static const supervisor = LineIconData(
     paths: ['M4 14v-2a8 8 0 0116 0v2'],
     rects: [(3, 14, 4, 5, 1.5), (17, 14, 4, 5, 1.5)],
