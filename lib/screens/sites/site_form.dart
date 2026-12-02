@@ -906,9 +906,9 @@ class _SiteFormPageState extends State<SiteFormPage> {
           contentPadding: EdgeInsets.zero,
           value: _s.roundsRequired,
           onChanged: (v) => setState(() => _s.roundsRequired = v),
-          title: const Text('Rondas con QR (próximamente)'),
-          subtitle: const Text('El módulo de rondas aún no existe: esto solo anota lo que pide el cliente. '
-              'Mientras tanto, use Reportes con foto en la ficha del sitio.'),
+          title: const Text('Rondas con QR'),
+          subtitle: const Text('El cliente pide rondas en este sitio. Los puntos del recorrido y sus códigos QR '
+              'se configuran en la ficha del sitio, tarjeta "Rondas con QR", una vez aprobado.'),
         ),
         if (_s.roundsRequired)
           DropdownButtonFormField<int>(

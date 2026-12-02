@@ -80,6 +80,35 @@ class GuardSession extends ChangeNotifier {
     return Map<String, dynamic>.from(p);
   }
 
+  /// Conversaciones de las alertas del guarda (se bajan con cada actualización; sin señal quedan las últimas).
+  List<Map<String, dynamic>> alertThreads = [];
+
+  /// Casos abiertos: son los únicos que salen en la pantalla de inicio.
+  List<Map<String, dynamic>> get openThreads => [for (final t in alertThreads) if (t['resolved_at'] == null) t];
+
+  /// Casos cerrados: solo en el historial discreto.
+  List<Map<String, dynamic>> get closedThreads => [for (final t in alertThreads) if (t['resolved_at'] != null) t];
+
+  Future<void> _loadThreads() async {
+    try {
+      final rows = await supabase.rpc('guard_alert_threads');
+      alertThreads = [for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      // Sin señal: se quedan las que ya estaban.
+    }
+  }
+
+  /// Marca la conversación como leída (al abrirla).
+  Future<void> markThreadRead(String alertId) async {
+    for (final t in alertThreads) {
+      if (t['alert_id'] == alertId) t['unread'] = false;
+    }
+    notifyListeners();
+    try {
+      await supabase.rpc('alert_mark_read', params: {'p_alert_id': alertId});
+    } catch (_) {}
+  }
+
   /// Respuestas del supervisor a lo que reportó el guarda (últimas 12 h).
   List<Map<String, dynamic>> get responses => [
         for (final r in (ctx?['responses'] as List?) ?? const [])
@@ -116,6 +145,7 @@ class GuardSession extends ChangeNotifier {
       await store.setContext(Map<String, dynamic>.from(c as Map));
       online = true;
       lastRefresh = DateTime.now();
+      await _loadThreads();
       final s = site;
       if (s != null) {
         // La lista del relevo de cada puesto del sitio.

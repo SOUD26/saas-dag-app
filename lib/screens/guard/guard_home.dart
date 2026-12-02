@@ -11,6 +11,7 @@ import '../../panic/emergency_calls.dart';
 import '../../panic/panic.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../supabase.dart';
+import 'guard_alert_chat.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_incident.dart';
@@ -331,41 +332,33 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Entregar y salir ─────────────────────────
 
-  /// El guarda contesta el mensaje de su supervisor. Sin señal queda en cola y sale solo.
-  Future<void> _replyToAlert(GuardSession s, String alertId, String title) async {
-    final c = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Su respuesta'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 4,
-          maxLength: 600,
-          decoration: const InputDecoration(hintText: 'Ej. Estoy en mi puesto, todo en orden'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
-        ],
+  /// Un caso abierto con su supervisor: si hay mensaje nuevo se nota (borde y letrero), si no, discreto.
+  Widget _threadCard(GuardSession s, Map<String, dynamic> t) {
+    final unread = t['unread'] == true;
+    final msgs = (t['messages'] as List?) ?? const [];
+    final last = msgs.isEmpty ? null : Map<String, dynamic>.from(msgs.last as Map);
+    final who = last == null ? '' : (last['role'] == 'guard' ? 'Yo' : (last['name'] ?? 'Su supervisor')).toString();
+    return GuardCard(
+      color: unread ? const Color(0xFFFFF3C4) : Colors.white,
+      border: unread ? gOrange : gBlue,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: s, thread: t)));
+          _changed();
+        },
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (unread)
+            const Text('● MENSAJE NUEVO', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: gOrange)),
+          Text(t['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          if (last != null)
+            Text('$who: ${last['body']}',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 18, fontWeight: unread ? FontWeight.w800 : FontWeight.w500, color: gSoft)),
+          const Text('Toque para ver y responder', style: TextStyle(fontSize: 16, color: gBlue, fontWeight: FontWeight.w700)),
+        ]),
       ),
     );
-    if (text == null || text.isEmpty || !mounted) return;
-    final id = newId();
-    await s.enqueue(GuardOp(
-      id: id,
-      kind: 'alert_reply',
-      label: 'Respuesta al supervisor',
-      at: DateTime.now(),
-      params: {'p_id': id, 'p_alert_id': alertId, 'p_body': text},
-    ));
-    await s.sync();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(s.pending > 0 ? 'Sin señal: se enviará sola.' : 'Respuesta enviada.',
-            style: const TextStyle(fontSize: 18))));
-    _changed();
   }
 
   Future<void> _deliver() async {
@@ -544,31 +537,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               _changed();
             },
           ),
-        for (final r in s.responses.take(2))
-          GuardCard(
-            color: const Color(0xFFE8F5E9),
-            border: gGreen,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(
-              '${const {'on_way': 'Su supervisor viene en camino', 'calling': 'Su supervisor lo va a llamar', 'help': 'Su supervisor envía apoyo', 'text': 'Mensaje de su supervisor'}[r['kind']] ?? 'Su supervisor vio su reporte'}'
-              '${r['name'] != null ? ' (${r['name']})' : ''}'
-              '${r['note'] != null ? '\n«${r['note']}»' : ''}'
-              '\n${r['title'] ?? ''}'
-              '${DateTime.tryParse(r['at'] as String? ?? '') != null ? ' · ${hhmm(DateTime.parse(r['at'] as String).toLocal())}' : ''}',
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: gGreen),
-              ),
-              if (r['alert_id'] != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: OutlinedButton.icon(
-                    onPressed: () => _replyToAlert(s, r['alert_id'] as String, r['title'] as String? ?? 'Alerta'),
-                    icon: const Icon(Icons.reply_rounded),
-                    label: const Text('Responderle a mi supervisor', style: TextStyle(fontSize: 17)),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                  ),
-                ),
-            ]),
-          ),
+        for (final t in s.openThreads) _threadCard(s, t),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null) PatrolPanel(session: s, siteId: site['site_id'] as String),
@@ -621,6 +590,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             onTap: _deliver,
           ),
         if (sup != null) _supervisorCard(sup),
+        if (s.closedThreads.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => GuardClosedCasesPage(session: s))),
+              child: const Text('Casos anteriores', style: TextStyle(fontSize: 16, color: gSoft)),
+            ),
+          ),
         for (final d in s.docs)
           GuardCard(
             color: const Color(0xFFFFF4E5),
