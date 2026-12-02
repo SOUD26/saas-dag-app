@@ -8,6 +8,7 @@ import '../../supabase.dart';
 import '../guard/entry_backend.dart';
 import '../guard/files.dart';
 import '../guard/guard_store.dart';
+import '../guard/plates.dart' show loadMyCountry;
 import '../guard/readers.dart' show fmtPlate, newId;
 import 'webcam.dart';
 
@@ -34,6 +35,7 @@ class GateSession extends ChangeNotifier {
       : {
           ...Map<String, dynamic>.from(ctx!['site'] as Map),
           'units': ctx?['units'] ?? const [],
+          'plate_rules': (ctx?['country'] as Map?)?['plate_rules'],
         };
   String? get siteId => (ctx?['site'] as Map?)?['id'] as String?;
   String get siteName => ((ctx?['site'] as Map?)?['name'] as String?) ?? 'Garita';
@@ -71,7 +73,9 @@ class GateSession extends ChangeNotifier {
         revoked = true;
       } else {
         revoked = false;
-        await store.setContext(Map<String, dynamic>.from(c as Map));
+        final fresh = Map<String, dynamic>.from(c as Map);
+        fresh['country'] = await loadMyCountry() ?? ctx?['country'];
+        await store.setContext(fresh);
       }
     } catch (_) {
       online = false;

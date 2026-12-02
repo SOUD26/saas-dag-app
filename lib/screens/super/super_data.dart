@@ -125,9 +125,11 @@ class CompanyInfo {
     this.licenseIssued,
     this.licenseExpires,
     this.kind = 'security',
+    this.countryCode = 'GT',
   });
 
   final String kind; // security | condominium
+  final String countryCode; // país: de aquí salen las reglas (placas, etc.); tabla countries
 
   final String id;
   final String name;
@@ -174,6 +176,7 @@ Future<CompanyInfo> loadCompany(String id) async {
     code: (c['code'] as String?) ?? '',
     active: (c['active'] as bool?) ?? true,
     kind: (c['kind'] as String?) ?? 'security',
+    countryCode: (c['country_code'] as String?) ?? 'GT',
     legalName: c['legal_name'] as String?,
     nit: c['nit'] as String?,
     legalRep: c['legal_rep_name'] as String?,
@@ -308,4 +311,10 @@ bool nitLooksValid(String raw) {
   }
   final r = (11 - (sum % 11)) % 11;
   return check == (r == 10 ? 'K' : '$r');
+}
+
+/// Países disponibles para elegir al crear una empresa (solo los cargados y activos en la tabla `countries`).
+Future<List<(String, String)>> loadCountries() async {
+  final rows = await supabase.from('countries').select('code, name').eq('active', true).order('name');
+  return [for (final r in rows) (r['code'] as String, r['name'] as String)];
 }

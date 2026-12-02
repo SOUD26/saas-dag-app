@@ -640,6 +640,40 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     }
   }
 
+  /// Cómo entra la gente por este punto de acceso: el guarda ya no elige si es carro, moto o persona.
+  Widget _entryModeCard(SiteFull s) => _card('Cómo entra la gente', [
+        const Text(
+            'Solo vehículos: el guarda abre directo en la foto de la placa. Solo peatones: directo en el documento. '
+            'Mixta: una sola foto, y si trae placa es vehículo (moto o carro según la placa); si no, es a pie.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final e in entryModes.entries)
+              ChoiceChip(
+                label: Text(e.value),
+                selected: s.entryMode == e.key,
+                onSelected: _busy || s.entryMode == e.key
+                    ? null
+                    : (_) async {
+                        final old = s.entryMode;
+                        setState(() => s.entryMode = e.key);
+                        try {
+                          await setEntryMode(s.id!, e.key);
+                          if (mounted) toast(context, 'Guardado: ${e.value}');
+                        } catch (_) {
+                          if (!mounted) return;
+                          setState(() => s.entryMode = old);
+                          toast(context, 'No se pudo guardar. Revisa tu conexión.');
+                        }
+                      },
+              ),
+          ],
+        ),
+      ]);
+
   /// El cliente decide qué documento acepta para entrar en carro o moto; el admin lo configura.
   Widget _docRuleCard(SiteFull s) =>
       _card('Documento para entrar en carro o moto', [
@@ -769,6 +803,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       _datosCard(s),
       for (final p in s.posts) _postCard(p),
       if (s.visitorControl && widget.asAdmin) _modeCard(s),
+      if (s.visitorControl && widget.asAdmin) _entryModeCard(s),
       if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
       if (s.approved && s.visitorControl && s.id != null)
         GateSiteCard(siteId: s.id!, asAdmin: widget.asAdmin),
@@ -1309,6 +1344,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                 (s) => [
                       _datosCard(s),
                       if (s.visitorControl && widget.asAdmin) _modeCard(s),
+                      if (s.visitorControl && widget.asAdmin) _entryModeCard(s),
                       if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
                     ]),
           ),
