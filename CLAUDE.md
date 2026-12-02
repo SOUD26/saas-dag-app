@@ -36,11 +36,21 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - **El guarda trabaja con el teléfono de la empresa y el APK** (Isaac, 2026-11-27), no en la web; en última instancia con su propio teléfono y su propio usuario. Los avisos con pantalla bloqueada solo existen en el APK.
 - App del guarda: todo registro lleva id creado en el teléfono y su hora (`p_happened_at`); se envía por la cola de `guard_store.dart`. Una función nueva que use el guarda debe ser idempotente por ese id.
 
+## Reglas de trabajo (2026-12-01)
+Valen para Claude y para cualquiera que toque el código.
+1. **Nunca dejar un botón sin función.** Si la función no está lista, el botón no se muestra, o se muestra deshabilitado diciendo por qué ("Próximamente"). Prohibido `onPressed: () {}` o `onPressed: null` sin motivo. Un switch que no hace nada tampoco (misma lógica que las casillas del panel de accesos).
+2. **Correr `flutter analyze` antes de dar algo por terminado**, y `flutter test` si hay pruebas. Los *warnings* rompen el CI; los *infos* no.
+3. **"Hecho" = visto funcionando en pantalla.** Si solo se compiló o pasó el analizador, se dice textualmente: **"compila, sin ver en pantalla"**. Nada de "listo" a secas.
+4. **Avisar qué se asumió.** Toda suposición que no se pudo verificar (una regla del producto, el estado de la base, el comportamiento de un teléfono) va escrita en la respuesta, en una lista corta al final.
+
 ## Cómo trabajar
-- Rama de trabajo: `app-login`. Pendiente fusionar a `main`.
-- Antes de subir cambios: `flutter analyze`. Los *warnings* (imports/variables sin usar) rompen el CI; los *infos* no.
-- Si Flutter no se puede instalar en el entorno, compilar vía GitHub Actions y leer el resultado con `gh run list --branch app-login` y `gh run view <id> --log | grep "error •"`.
-- Cada migración SQL se aplica en Supabase y se guarda también en `supabase/migrations`.
+- **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
+- Pendiente fusionar `app-login` a `main`.
+- **CI** (`.github/workflows/build.yml`): en un pull request solo instala dependencias, corre `flutter analyze` y `flutter test` (sin compilar ni publicar); si falla, el error exacto (archivo y línea) sale en la página del PR y en el resumen del build. Al subir a `app-login` o `main` hace todo: compila web y APK y publica. Flutter está fijado en 3.50.1; para cambiarlo, hacerlo en su propio PR. El registro de los PR queda en la rama `ci-logs-pr`.
+- Flutter 3.50.1 se puede instalar en el entorno de trabajo (descarga desde storage.googleapis.com) para correr `flutter analyze` y `flutter test` ahí; compilar el APK y la web sigue siendo cosa del CI. Desde el entorno no se ve la app funcionando ni se llega a Supabase.
+- Si Flutter no se puede instalar, compilar vía GitHub Actions y leer el resultado con `gh run list --branch <rama>` y `gh run view <id> --log | grep "error •"`.
+- Mapa de pantallas (qué hace cada una y qué datos usa): `docs/mapa-de-pantallas.md`. Si se cambia una pantalla, se actualiza su fila en el mismo PR.
+- Cada migración SQL se aplica en Supabase y se guarda también en `supabase/migrations`, **con la misma versión (fecha) que quedó en la base** (`list_migrations` o `select version, name from supabase_migrations.schema_migrations`). Si el archivo lleva otra fecha, `supabase db push` intentaría aplicarla otra vez (pasó con 19 archivos, corregido el 2026-12-01).
 - Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
 - El CI usa bash con `pipefail`; el registro completo de cada build queda en la rama `ci-logs` (`git fetch origin ci-logs`, `git show FETCH_HEAD:logs/04-build-apk.txt`). Un plugin nativo nuevo puede romper solo el APK: reglas de R8 en `android/app/proguard-rules.pro` (las regenera `ci/patch_android.py`).
 - Desde la terminal no se llega a `*.supabase.co`: probar almacenamiento por SQL (insertar en `storage.objects` como cada rol).

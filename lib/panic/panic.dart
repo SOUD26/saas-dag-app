@@ -226,14 +226,15 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         onPointerCancel: (_) => _up(),
         behavior: HitTestBehavior.opaque,
         child: widget.asMenuItem
-            ? Padding(
-                padding: const EdgeInsets.only(bottom: 14),
+            ? FittedBox(
+                fit: BoxFit.scaleDown, // con letra muy grande se encoge en vez de desbordar la barra
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.sos_rounded, size: 25, color: _red),
-                    const SizedBox(height: 4),
-                    const Text('SOS', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _red)),
+                    const Icon(Icons.warning_amber_rounded, size: 26, color: _red),
+                    const SizedBox(height: 2),
+                    const Text('SOS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _red, height: 1.1)),
+                    Text('mantener 2 s', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.grey.shade700, height: 1.1)),
                   ],
                 ),
               )

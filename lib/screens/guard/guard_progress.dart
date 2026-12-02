@@ -62,7 +62,7 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFE2DED3)),
+              border: Border.all(color: gLine),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -72,10 +72,10 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                     Expanded(
                       child: Text(
                         full ? 'Al día, sin pendientes' : 'Tareas del turno: $done de $total',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: full ? gGreen : gInk),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: gInk),
                       ),
                     ),
-                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: full ? gGreen : gSoft)),
+                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: gInk)),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -83,7 +83,7 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
                     height: 7,
-                    color: const Color(0xFFE5E1D6),
+                    color: gLine,
                     alignment: Alignment.centerLeft,
                     child: TweenAnimationBuilder<double>(
                       tween: Tween(end: f),
@@ -93,7 +93,7 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                         widthFactor: v.clamp(0.0, 1.0),
                         child: const DecoratedBox(
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(colors: [Color(0xFF2FB36B), Color(0xFF1B7F3B)]),
+                            gradient: LinearGradient(colors: [gBlue, gInk]),
                           ),
                           child: SizedBox.expand(),
                         ),

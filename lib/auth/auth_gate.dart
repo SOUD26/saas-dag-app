@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/profile.dart';
@@ -39,6 +40,11 @@ class _AuthGateState extends State<AuthGate> {
   void initState() {
     super.initState();
     _profile = _load();
+    // Invitación pendiente: si entró con Google, la dirección de vuelta puede perder el código.
+    SharedPreferences.getInstance().then((p) {
+      final t = p.getString(kPendingInvite);
+      if (t != null && _invite == null && mounted) setState(() => _invite = t);
+    }).catchError((_) {});
     _sub = supabase.auth.onAuthStateChange.listen((data) {
       final newId = data.session?.user.id;
       if (newId == _userId) return;
@@ -88,6 +94,7 @@ class _AuthGateState extends State<AuthGate> {
       return InvitePage(
         token: invite,
         onDone: () => setState(() {
+          SharedPreferences.getInstance().then((p) => p.remove(kPendingInvite)).catchError((_) => false);
           _invite = null;
           _userId = supabase.auth.currentUser?.id;
           _profile = _load();

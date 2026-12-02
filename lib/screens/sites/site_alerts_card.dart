@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
+import 'alert_thread.dart';
 import 'site_data.dart' show kOrange;
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
@@ -65,7 +66,18 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     reload();
   }
 
-  static bool _pending(Map<String, dynamic> a) => a['response_kind'] == null && a['reviewed_at'] == null;
+  /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
+  /// o con una contestación del guarda más nueva que la última respuesta.
+  static bool _pending(Map<String, dynamic> a) {
+    if (a['reviewed_at'] != null) return false;
+    // Alerta de un guarda: solo "Marcar resuelta" la cierra; las respuestas rápidas la dejan en atención.
+    if (a['guard_id'] != null) return a['resolved_at'] == null;
+    final kind = a['response_kind'];
+    if (kind == null || kind == 'text') return true;
+    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
+    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
+    return reply != null && (at == null || reply.isAfter(at));
+  }
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
@@ -77,7 +89,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       var q = supabase
           .from('alerts')
           .select('id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
-              'response_note, response_at, reviewed_at, review_note, sites(name)')
+              'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, sites(name)')
           .inFilter('severity', ['red', 'orange'])
           .gte('created_at', DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String());
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
@@ -100,6 +112,47 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       });
     } catch (_) {
       if (mounted) setState(() => _loaded = true);
+    }
+  }
+
+  /// Nota opcional al cerrar el caso. Devuelve null si cancela.
+  Future<String?> _askResolveNote() async {
+    final c = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Marcar como resuelta'),
+        content: SizedBox(
+          width: 400,
+          child: TextField(
+            controller: c,
+            autofocus: true,
+            maxLines: 3,
+            maxLength: 300,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Cómo se resolvió (opcional)'),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Resuelta')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resolve(Map<String, dynamic> a, String note) async {
+    final id = a['id'] as String;
+    setState(() => _busy.add(id));
+    try {
+      await supabase.rpc('alert_resolve', params: {'p_alert_id': id, 'p_note': note.isEmpty ? null : note});
+      if (mounted) toast(context, 'Caso resuelto. Queda en la conversación y en la bitácora.');
+      await reload();
+      widget.onChanged?.call();
+    } catch (e) {
+      if (mounted) toast(context, 'No se guardó: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
     }
   }
 
@@ -176,7 +229,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 const SizedBox(height: 10),
                 Text(a['detail'] as String, style: const TextStyle(fontSize: 15)),
               ],
-              if (resp != null) ...[
+              if (guard) ...[
+                const SizedBox(height: 10),
+                AlertThread(alertId: a['id'] as String),
+              ] else if (resp != null) ...[
                 const SizedBox(height: 10),
                 Align(alignment: Alignment.centerLeft, child: _respPill(a)),
               ],
@@ -187,7 +243,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               ],
               const SizedBox(height: 16),
               if (guard) ...[
-                const Text('Responderle al guarda (le llega al celular):',
+                if (a['resolved_at'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Resuelta por ${a['resolved_name'] ?? 'supervisión'} · ${_hm(a['resolved_at'] as String?)}'
+                      '${a['resolved_note'] != null ? ': ${a['resolved_note']}' : ''}',
+                      style: const TextStyle(color: kOk, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                const Text('Responderle al guarda (le llega al celular; la alerta sigue abierta):',
                     style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 for (final k in const ['ack', 'calling', 'help', 'on_way'])
@@ -203,6 +268,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   icon: const Icon(Icons.edit_rounded),
                   label: const Text('Escribir respuesta'),
                 ),
+                if (a['resolved_at'] == null) ...[
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: kOk),
+                    onPressed: () => Navigator.pop(ctx, 'resolve'),
+                    icon: const Icon(Icons.check_circle_rounded),
+                    label: const Text('Marcar resuelta'),
+                  ),
+                ],
               ] else ...[
                 const Text('Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
                     style: TextStyle(color: AppColors.muted)),
@@ -230,6 +304,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (action == null || !mounted) return;
     if (action == 'open_site') {
       if (siteId != null) widget.onOpenSite?.call(siteId);
+      return;
+    }
+    if (action == 'resolve') {
+      final t = await _askResolveNote();
+      if (t == null || !mounted) return;
+      await _resolve(a, t);
       return;
     }
     if (action == 'text') {
@@ -285,11 +365,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800)),
                   Text(
-                    done && resp != null
-                        ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
-                        : done
-                            ? '$sub · Cerrada'
-                            : sub,
+                    done && a['resolved_at'] != null
+                        ? '$sub · Resuelta (${a['resolved_name'] ?? ''})'
+                        : done && resp != null
+                            ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
+                            : done
+                                ? '$sub · Cerrada'
+                                : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: AppColors.muted, fontSize: 13),

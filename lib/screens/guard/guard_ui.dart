@@ -4,20 +4,31 @@ import 'package:flutter/material.dart';
 
 import '../../models/profile.dart' show AppRole;
 import '../../panic/panic.dart';
-import '../../theme.dart';
 
-// Pantallas del guarda: letra grande, botones enormes con ícono y palabra, mucho contraste y una
-// sola cosa por pantalla. Pensado para guardas mayores o con poca vista.
+// Pantallas del guarda: la app es blanco, negro y gris; el color queda SOLO para las alertas
+// (rojo = actuar ya, naranja = revisar hoy, amarillo = revisar cuando se pueda), para que
+// resalten (Isaac, 2026-12-02). Letra grande, botones claros con ícono y palabra, y una sola
+// cosa por pantalla: pensado para guardas mayores o con poca vista.
 
-const gNavy = Color(0xFF0B2545);
-const gGreen = Color(0xFF1B7F3B);
-const gRed = Color(0xFFB3261E);
-const gOrange = Color(0xFFB54A00);
-const gBlue = Color(0xFF1E4FD8);
-const gAmber = Color(0xFF8A5A00);
-const gInk = Color(0xFF111827);
-const gSoft = Color(0xFF4B5563); // gris oscuro: nunca gris claro para el texto
-const gBg = Color(0xFFF0EEE6); // mismo gris de toda la app
+// Neutros. Los nombres viejos (gNavy, gGreen, gBlue) se quedan para no tocar cada pantalla,
+// pero ya no son de color: son el negro de los botones principales y un gris oscuro.
+const gInk = Color(0xFF14161A);
+const gNavy = gInk; // botón principal: negro
+const gGreen = gInk; // "listo" ya no es verde: el color es de las alertas
+const gBlue = Color(0xFF2B2F36); // gris oscuro
+const gSoft = Color(0xFF4F5663); // gris de texto: nunca más claro (contraste)
+const gLine = Color(0xFFE1E4E9);
+const gTile = Color(0xFFEEF0F3);
+const gBg = Color(0xFFF3F5F8);
+const gBgTop = Color(0xFFFAFAFB);
+const gBgBottom = Color(0xFFD3D6DB);
+
+// Alertas (únicos colores de la app).
+const gRed = Color(0xFFD62F32);
+const gOrange = Color(0xFFC25100); // texto naranja sobre fondo claro
+const gAmber = Color(0xFF8A5A00); // texto de aviso sobre fondo claro
+const gOrangeFill = Color(0xFFF28C28);
+const gYellowFill = Color(0xFFF2C94C);
 
 /// Envuelve cada pantalla del guarda: letra al menos 20 % más grande y tema de alto contraste.
 Widget guardFrame(BuildContext context, Widget child) {
@@ -29,18 +40,33 @@ Widget guardFrame(BuildContext context, Widget child) {
     child: Theme(
       data: base.copyWith(
         scaffoldBackgroundColor: gBg,
-        colorScheme: base.colorScheme.copyWith(primary: gBlue),
+        colorScheme: base.colorScheme.copyWith(primary: gInk),
         textTheme: base.textTheme.apply(bodyColor: gInk, displayColor: gInk),
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
-          border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(14))),
+          border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
           contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         ),
       ),
       child: child,
     ),
   );
+}
+
+/// Fondo de todas las pantallas del guarda: degradado suave de casi blanco a gris.
+class GuardBackground extends StatelessWidget {
+  const GuardBackground({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return const Positioned.fill(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [gBgTop, gBgBottom]),
+        ),
+      ),
+    );
+  }
 }
 
 /// Marca que la pantalla está dentro de las pestañas del guarda (deja lugar a la barra flotante).
@@ -51,11 +77,20 @@ class GuardNavScope extends InheritedWidget {
   bool updateShouldNotify(GuardNavScope oldWidget) => false;
 }
 
-/// Estructura de cada pantalla del guarda: título grande sobre el gris de la app.
-/// Las pantallas de las pestañas llevan el pánico en la barra flotante; las que se abren encima
-/// (ingreso, salida…) lo llevan arriba a la derecha para que nunca falte.
+/// Estructura de cada pantalla del guarda. Las pantallas de las pestañas llevan el pánico en la
+/// barra flotante; las que se abren encima (ingreso, salida…) lo llevan arriba a la derecha para
+/// que nunca falte.
 class GuardPage extends StatelessWidget {
-  const GuardPage({super.key, required this.title, required this.children, this.bottom, this.actions, this.showPanic = true, this.kicker, this.showHeader = true});
+  const GuardPage({
+    super.key,
+    required this.title,
+    required this.children,
+    this.bottom,
+    this.actions,
+    this.showPanic = true,
+    this.kicker,
+    this.showHeader = true,
+  });
   final String title;
   final String? kicker; // línea chica arriba del título
   final bool showHeader; // false: sin barra de arriba (inicio del guarda)
@@ -70,56 +105,83 @@ class GuardPage extends StatelessWidget {
     final panic = showPanic && !inTabs;
     return guardFrame(
       context,
-      // Fondo gris + luz roja del pánico DEBAJO de todo el contenido (Isaac): la cortina nunca tapa las letras.
+      // Fondo gris + luz roja del pánico DEBAJO de todo el contenido: la cortina nunca tapa las letras.
       Stack(children: [
-      const Positioned.fill(child: ColoredBox(color: gBg)),
-      const PanicCurtainLayer(),
-      Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: !showHeader
-            ? null
-            : AppBar(
+        const GuardBackground(),
+        const PanicCurtainLayer(),
+        Scaffold(
           backgroundColor: Colors.transparent,
-          foregroundColor: gInk,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          toolbarHeight: kicker == null ? 68 : 76,
-          titleSpacing: 16,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (kicker != null) Text(kicker!, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: gSoft)),
-              Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: gInk)),
-            ],
+          appBar: !showHeader
+              ? null
+              : AppBar(
+                  backgroundColor: Colors.transparent,
+                  foregroundColor: gInk,
+                  surfaceTintColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  toolbarHeight: kicker == null ? 68 : 76,
+                  titleSpacing: 16,
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (kicker != null) Text(kicker!, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: gSoft)),
+                      Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: gInk)),
+                    ],
+                  ),
+                  actions: [if (panic) ...[const PanicButton(role: AppRole.guard), const SizedBox(width: 6)], ...?actions],
+                ),
+          body: SafeArea(
+            bottom: false,
+            top: !showHeader,
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
+                return ListView(
+                  padding: EdgeInsets.fromLTRB(side, showHeader ? 8 : 16, side, inTabs ? 150 : 28),
+                  children: [...children, if (inTabs && bottom != null) Padding(padding: const EdgeInsets.only(top: 8), child: bottom)],
+                );
+              },
+            ),
           ),
-          actions: [if (panic) ...[const PanicButton(role: AppRole.guard), const SizedBox(width: 6)], ...?actions],
+          bottomNavigationBar: bottom == null || inTabs
+              ? null
+              : SafeArea(
+                  child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: bottom),
+                ),
         ),
-        body: SafeArea(
-          bottom: false,
-          top: !showHeader,
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
-              return ListView(
-                padding: EdgeInsets.fromLTRB(side, showHeader ? 8 : 16, side, inTabs ? 170 : 28),
-                children: children,
-              );
-            },
-          ),
-        ),
-        bottomNavigationBar: bottom == null
-            ? null
-            : SafeArea(
-                child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: bottom),
-              ),
-      ),
       ]),
     );
   }
 }
 
-/// Botón grande: blanco con el ícono de su color (como los botones del administrador).
+const _cardShadow = [
+  BoxShadow(color: Color(0x0F14161A), blurRadius: 2, offset: Offset(0, 1)),
+  BoxShadow(color: Color(0x1214161A), blurRadius: 18, offset: Offset(0, 6)),
+];
+
+/// Ficha de ícono: cuadro redondeado de gris con el ícono en gris oscuro. Si `color` es una alerta
+/// (rojo o naranja) la ficha se tiñe de ese color; así solo las alertas tienen color.
+class GuardIconTile extends StatelessWidget {
+  const GuardIconTile({super.key, required this.icon, this.color, this.size = 44});
+  final IconData icon;
+  final Color? color;
+  final double size;
+
+  bool get _alert => color == gRed || color == gOrange || color == gAmber;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _alert ? color! : gInk;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: _alert ? c.withValues(alpha: 0.12) : gTile, borderRadius: BorderRadius.circular(13)),
+      child: Icon(icon, size: size * 0.54, color: c),
+    );
+  }
+}
+
+/// Fila grande y blanca con ícono, palabra y, opcional, una línea de ayuda.
 class GuardButton extends StatelessWidget {
   const GuardButton({
     super.key,
@@ -128,7 +190,7 @@ class GuardButton extends StatelessWidget {
     required this.color,
     required this.onTap,
     this.sub,
-    this.height = 92,
+    this.height = 76,
   });
 
   final IconData icon;
@@ -141,41 +203,41 @@ class GuardButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
-    final c = enabled ? color : AppColors.faint;
-    final r = BorderRadius.circular(22);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: r,
-          border: Border.all(color: AppColors.lineStrong),
-          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 2))],
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: r,
-            onTap: onTap,
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: gLine),
+              boxShadow: _cardShadow,
+            ),
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: height),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Row(
                   children: [
-                    Icon(icon, size: 42, color: c),
-                    const SizedBox(width: 16),
+                    GuardIconTile(icon: icon, color: enabled ? color : gSoft),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: enabled ? gInk : AppColors.faint)),
-                          if (sub != null) Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft, height: 1.25)),
+                          Text(label,
+                              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: enabled ? gInk : gSoft)),
+                          if (sub != null)
+                            Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft, height: 1.25)),
                         ],
                       ),
                     ),
-                    Icon(Icons.chevron_right_rounded, size: 34, color: enabled ? gSoft : AppColors.faint),
+                    const Icon(Icons.chevron_right_rounded, size: 28, color: gSoft),
                   ],
                 ),
               ),
@@ -187,70 +249,7 @@ class GuardButton extends StatelessWidget {
   }
 }
 
-/// Dos botones grandes lado a lado (Ingreso / Salida): blancos, ícono de color arriba y palabra.
-class GuardTile extends StatelessWidget {
-  const GuardTile({super.key, required this.icon, required this.label, required this.color, required this.onTap, this.sub, this.height = 124, this.badge = 0});
-  final IconData icon;
-  final String label;
-  final String? sub;
-  final int badge; // número en la esquina de arriba a la derecha (0 = sin número)
-  final Color color;
-  final VoidCallback? onTap;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = BorderRadius.circular(22);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: r,
-        border: Border.all(color: AppColors.lineStrong),
-        boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 2))],
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: r,
-          onTap: onTap,
-          child: SizedBox(
-            height: height,
-            child: Stack(
-              children: [
-                Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(icon, size: 44, color: color),
-                      const SizedBox(height: 8),
-                      Text(label, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
-                      if (sub != null) Text(sub!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, color: gSoft)),
-                    ],
-                  ),
-                ),
-                if (badge > 0)
-                  Positioned(
-                    top: 10,
-                    right: 12,
-                    child: Container(
-                      constraints: const BoxConstraints(minWidth: 28),
-                      height: 28,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
-                      alignment: Alignment.center,
-                      child: Text(badge > 99 ? '99+' : '$badge', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white)),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Botón principal de abajo (Guardar, Siguiente…).
+/// Botón principal de abajo (Guardar, Siguiente…): negro, sin color.
 class GuardMainButton extends StatelessWidget {
   const GuardMainButton({super.key, required this.label, required this.onTap, this.color = gGreen, this.busy = false});
   final String label;
@@ -263,9 +262,10 @@ class GuardMainButton extends StatelessWidget {
     return FilledButton(
       style: FilledButton.styleFrom(
         backgroundColor: color,
-        minimumSize: const Size(double.infinity, 64),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        textStyle: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+        foregroundColor: Colors.white,
+        minimumSize: const Size(double.infinity, 62),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
       ),
       onPressed: busy ? null : onTap,
       child: busy
@@ -279,21 +279,72 @@ class GuardCard extends StatelessWidget {
   const GuardCard({super.key, required this.child, this.color = Colors.white, this.border});
   final Widget child;
   final Color color;
-  final Color? border; // se conserva por compatibilidad: el diseño ya no usa bordes de color
+  final Color? border;
 
   @override
   Widget build(BuildContext context) {
-    final plain = color == Colors.white;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(22),
-        border: plain ? Border.all(color: AppColors.line) : null,
-        boxShadow: plain ? const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 2))] : null,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border ?? gLine, width: border == null ? 1 : 2),
+        boxShadow: border == null ? _cardShadow : null,
       ),
       child: child,
+    );
+  }
+}
+
+/// Aviso de alerta del ancho de la pantalla. Tres niveles, los únicos colores de la app.
+enum GuardAlertLevel { red, orange, yellow }
+
+class GuardAlertBanner extends StatelessWidget {
+  const GuardAlertBanner({super.key, required this.level, required this.icon, required this.title, this.sub, this.onTap});
+  final GuardAlertLevel level;
+  final IconData icon;
+  final String title;
+  final String? sub;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = switch (level) {
+      GuardAlertLevel.red => gRed,
+      GuardAlertLevel.orange => gOrangeFill,
+      GuardAlertLevel.yellow => gYellowFill,
+    };
+    final fg = level == GuardAlertLevel.red ? Colors.white : const Color(0xFF1E1100);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Icon(icon, size: 28, color: fg),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg, height: 1.25)),
+                      if (sub != null) Text(sub!, style: TextStyle(fontSize: 15, color: fg, height: 1.25)),
+                    ],
+                  ),
+                ),
+                if (onTap != null) Icon(Icons.chevron_right_rounded, size: 28, color: fg),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -414,4 +465,131 @@ String sinceText(DateTime d) {
   if (m < 60) return 'hace $m min';
   final h = m ~/ 60;
   return h == 1 ? 'hace 1 hora' : 'hace $h horas';
+}
+
+
+/// Ingreso / Salida: los dos botones que más usa el guarda. Piezas oscuras con la flecha grande en
+/// blanco; se distinguen por la dirección de la flecha y la palabra, no por el color.
+class GuardGoButton extends StatelessWidget {
+  const GuardGoButton({super.key, required this.label, required this.icon, required this.onTap});
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Ink(
+            height: 136,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF0A0B0D)),
+              gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF2B2F36), Color(0xFF15171B)]),
+              boxShadow: _cardShadow,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 58, color: Colors.white),
+                const SizedBox(height: 8),
+                Text(label.toUpperCase(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 1.4, color: Colors.white)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lista de filas dentro de una sola tarjeta blanca (separadas por una línea fina).
+class GuardListCard extends StatelessWidget {
+  const GuardListCard({super.key, required this.rows});
+  final List<GuardRow> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: gLine), boxShadow: _cardShadow),
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const Divider(height: 1, thickness: 1, color: gLine),
+            rows[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class GuardRow extends StatelessWidget {
+  const GuardRow({super.key, required this.icon, required this.label, required this.onTap, this.sub});
+  final IconData icon;
+  final String label;
+  final String? sub;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 68),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              GuardIconTile(icon: icon),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: gInk)),
+                    if (sub != null) Text(sub!, style: const TextStyle(fontSize: 15, color: gSoft, height: 1.25)),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, size: 28, color: gSoft),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Etiqueta de estado (neutra): "En turno", "Sin iniciar".
+class GuardChip extends StatelessWidget {
+  const GuardChip({super.key, required this.text, this.on = true});
+  final String text;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = on ? gInk : gSoft;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(color: gTile, borderRadius: BorderRadius.circular(999)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 7),
+          Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c)),
+        ],
+      ),
+    );
+  }
 }
