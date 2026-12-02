@@ -72,10 +72,10 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                     Expanded(
                       child: Text(
                         full ? 'Al día, sin pendientes' : 'Tareas del turno: $done de $total',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: gInk),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: gInk),
                       ),
                     ),
-                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: gInk)),
+                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: gInk)),
                   ],
                 ),
                 const SizedBox(height: 6),
