@@ -635,29 +635,69 @@ class SiteDetailsPanel extends StatelessWidget {
               style: TextStyle(color: kOrange, fontWeight: FontWeight.w700))
         else
           for (final g in duty)
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _SiteBoardTileState._guardSheet(context, g, name),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
               child: Row(children: [
-                const Icon(Icons.shield_outlined,
-                    color: AppColors.ink, size: 20),
-                const SizedBox(width: 6),
+                // Botón que abre las opciones del guarda (llamar, relevo, etc.): se ve como botón.
                 Expanded(
-                  child: Text(
-                    '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''} · desde ${_SiteBoardTileState._hm(g['since'] as String?)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Material(
+                    color: const Color(0xFFF1F2F5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: AppColors.line),
+                    ),
+                    child: InkWell(
+                      customBorder: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                      onTap: () =>
+                          _SiteBoardTileState._guardSheet(context, g, name),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
+                        child: Row(children: [
+                          RingAvatar(
+                              name: (g['name'] as String?) ?? 'Guarda',
+                              color: _guardRing(site, g),
+                              size: 36),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    'desde ${_SiteBoardTileState._hm(g['since'] as String?)} · ver opciones',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: AppColors.muted, fontSize: 12.5),
+                                  ),
+                                ]),
+                          ),
+                          const Icon(Icons.chevron_right_rounded,
+                              color: AppColors.ink),
+                        ]),
+                      ),
+                    ),
                   ),
                 ),
-                if (g['phone'] != null)
-                  IconButton(
+                if (g['phone'] != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton.filled(
                     tooltip: 'Llamar al guarda',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.call_rounded, color: AppColors.ink),
+                    style: IconButton.styleFrom(
+                        backgroundColor: AppColors.ink,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(44, 44)),
+                    icon: const Icon(Icons.call_rounded, size: 20),
                     onPressed: () => callNumber(g['phone'] as String),
                   ),
-                const Icon(Icons.info_outline_rounded,
-                    color: AppColors.muted, size: 18),
+                ],
               ]),
             ),
         if (punct != null) _SiteBoardTileState._punctLine(punct),
