@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_live.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../supabase.dart';
 import '../../theme.dart';
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
@@ -170,7 +173,9 @@ class AlertsView extends StatelessWidget {
         list = pending.where((a) => a.severity == filter).toList();
         break;
       case 'repeat':
-        list = d.alerts.where((a) => a.guardId != null && repeat.contains(a.guardId)).toList();
+        list = d.alerts
+            .where((a) => a.guardId != null && (repeat.contains(a.guardId) || d.repeatInFollowUp.contains(a.guardId)))
+            .toList();
         break;
       case 'reviewed':
         list = d.alerts.where((a) => !a.pending).toList();
@@ -221,6 +226,7 @@ class AlertsView extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
+        if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: reload),
         if (list.isEmpty)
           EmptyState(
             filter == 'pending' ? Icons.verified_rounded : Icons.flag_outlined,
@@ -342,6 +348,103 @@ class _AlertSheetState extends State<_AlertSheet> {
           const SizedBox(height: 14),
           CasePanel(alertId: a.id, onChanged: () => widget.reload()),
         ],
+      ),
+    );
+  }
+}
+
+
+/// Guardas reincidentes con la acción que los cierra: "Revisado / plan de acción" (nota y fecha).
+/// Dejan de estar en rojo hasta que haya una falta nueva.
+class _RepeatGuardsCard extends StatelessWidget {
+  const _RepeatGuardsCard({required this.d, required this.reload});
+  final AdminData d;
+  final Reload reload;
+
+  Future<void> _review(BuildContext context, String guardId) async {
+    final ctl = TextEditingController();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Revisado · ${d.guardName(guardId)}'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Anote el plan de acción (llamado de atención, capacitación, cambio de puesto…). '
+              'Queda con su nombre y fecha. Vuelve a aparecer en rojo solo si hay una falta nueva.'),
+          const SizedBox(height: 10),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Plan de acción'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Guardar')),
+        ],
+      ),
+    );
+    final note = ctl.text.trim();
+    ctl.dispose();
+    if (go != true || !context.mounted) return;
+    if (note.length < 3) {
+      toast(context, 'Escriba el plan de acción (mínimo 3 letras).');
+      return;
+    }
+    try {
+      await supabase.rpc('review_repeat_guard', params: {'p_guard': guardId, 'p_note': note});
+      if (context.mounted) toast(context, 'Revisado. Queda en seguimiento.');
+      await reload();
+    } on PostgrestException catch (e) {
+      if (context.mounted) toast(context, e.message);
+    } catch (_) {
+      if (context.mounted) toast(context, 'No se guardó. Revise su conexión.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final open = d.repeatGuards.toList();
+    final follow = d.repeatInFollowUp.toList();
+    if (open.isEmpty && follow.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Guardas reincidentes', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 4),
+          const Text('Revise las alertas de abajo y anote qué se hará. Con eso deja de estar en rojo.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          for (final g in open) ...[
+            const Divider(height: 22),
+            Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(d.guardName(g), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                      d.repeatReviews.containsKey(g)
+                          ? '${d.flagsSinceReview(g)} falta(s) nueva(s) después de su revisión'
+                          : '${d.flagsSinceReview(g)} faltas en 7 días',
+                      style: const TextStyle(color: AppColors.danger, fontSize: 13)),
+                ]),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () => _review(context, g),
+                child: const Text('Revisado / plan'),
+              ),
+            ]),
+          ],
+          for (final g in follow) ...[
+            const Divider(height: 22),
+            Text('${d.guardName(g)} · en seguimiento', style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(
+                'Revisado ${fmtWhen(d.repeatReviews[g]!.at)}${d.repeatReviews[g]!.by == null ? '' : ' por ${d.repeatReviews[g]!.by}'}: ${d.repeatReviews[g]!.note}',
+                style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+          ],
+        ]),
       ),
     );
   }

@@ -12,6 +12,7 @@ import '../models/profile.dart';
 import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
+import '../screens/sites/site_location.dart' show MapButtons;
 import '../supabase.dart';
 import '../widgets/line_icons.dart';
 
@@ -50,12 +51,6 @@ String _hhmm(DateTime d) {
 Future<void> _call(String phone) async {
   try {
     await launchUrl(Uri(scheme: 'tel', path: phone));
-  } catch (_) {}
-}
-
-Future<void> _openMap(double lat, double lng) async {
-  try {
-    await launchUrl(Uri.parse('https://www.google.com/maps?q=$lat,$lng'), mode: LaunchMode.externalApplication);
   } catch (_) {}
 }
 
@@ -464,7 +459,7 @@ class _PanicHostState extends State<PanicHost> {
       final since = DateTime.now().toUtc().subtract(const Duration(hours: 12)).toIso8601String();
       final rows = await supabase
           .from('panic_events')
-          .select('*, sites(name)')
+          .select('*, sites(name, lat, lng)')
           .isFilter('attended_at', null)
           .gt('created_at', since)
           .order('created_at', ascending: false);
@@ -634,8 +629,11 @@ class _PanicHostState extends State<PanicHost> {
     final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String? ?? 'Sitio';
     final name = e['sender_name'] as String? ?? 'Alguien';
     final phone = e['sender_phone'] as String?;
-    final lat = (e['lat'] as num?)?.toDouble();
-    final lng = (e['lng'] as num?)?.toDouble();
+    // Primero donde está el guarda (GPS del pánico); si no hay, el sitio.
+    final site = e['sites'] is Map ? e['sites'] as Map : const {};
+    final hasGuardPos = e['lat'] != null && e['lng'] != null;
+    final lat = ((hasGuardPos ? e['lat'] : site['lat']) as num?)?.toDouble();
+    final lng = ((hasGuardPos ? e['lng'] : site['lng']) as num?)?.toDouble();
     final at = DateTime.tryParse(e['happened_at'] as String? ?? '');
     final more = _open.length > 1 ? _open.length - 1 : 0;
     Widget big(String t, double s, {FontWeight w = FontWeight.w900}) =>
@@ -671,7 +669,12 @@ class _PanicHostState extends State<PanicHost> {
               const SizedBox(height: 10),
               if (!mine) btn('ATENDIENDO', () => _attend(e)),
               if (phone != null && phone.isNotEmpty) btn('LLAMAR A ${name.split(' ').first.toUpperCase()}', () => _call(phone), solid: mine),
-              if (lat != null && lng != null) btn('VER UBICACIÓN', () => _openMap(lat, lng), solid: false),
+              if (lat != null && lng != null) ...[
+                const SizedBox(height: 14),
+                big(hasGuardPos ? 'Ubicación del guarda' : 'Ubicación del sitio', 16, w: FontWeight.w700),
+                const SizedBox(height: 6),
+                MapButtons(lat: lat, lng: lng, big: true, light: true),
+              ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
               if (mine) btn('CERRAR', () => setState(() => _mine.remove(e['id'])), solid: false),
             ],

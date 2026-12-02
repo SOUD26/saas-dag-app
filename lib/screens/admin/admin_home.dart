@@ -498,6 +498,7 @@ class _MapCard extends StatelessWidget {
             child: SizedBox(
               height: 340,
               child: FlutterMap(
+                key: const ValueKey('admin-sites-map'),
                 options: MapOptions(
                   initialCenter: LatLng(
                     sites.map((s) => s.lat!).reduce((a, b) => a + b) / sites.length,

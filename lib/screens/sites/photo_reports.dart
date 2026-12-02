@@ -337,7 +337,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       final tasks = await supabase
           .from('photo_tasks')
           .select('id, point_id, kind, status, notify_at, expires_at, done_at, postponed_count, entry_paused, '
-              'in_rest, note, response_note, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
+              'in_rest, note, response_note, reviewed_at, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
               'done:profiles!photo_tasks_done_by_fkey(full_name), contact:site_contacts(full_name), '
               'point:photo_points(name), requester:profiles!photo_tasks_requested_by_fkey(full_name, role)')
           .eq('site_id', widget.siteId)
@@ -628,13 +628,84 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
                           constraints: const BoxConstraints(maxWidth: 760),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [_timeline(), _pointsCard(), _settingsCard(), _retentionCard()],
+                            children: [_reviewBanner(), _timeline(), _pointsCard(), _settingsCard(), _retentionCard()],
                           ),
                         ),
                       ),
                     ],
                   ),
                 )),
+    );
+  }
+
+  /// Reportes que faltaron en las últimas 24 h y nadie ha revisado.
+  int get _unreviewedMisses {
+    final cut = DateTime.now().toUtc().subtract(const Duration(hours: 24));
+    return _tasks.where((t) {
+      final s = t['status'];
+      return (s == 'expired' || s == 'cannot_leave') &&
+          t['reviewed_at'] == null &&
+          DateTime.parse(t['notify_at'] as String).isAfter(cut);
+    }).length;
+  }
+
+  Future<void> _reviewMisses() async {
+    final note = TextEditingController();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Marcar como revisado'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Queda anotado en la bitácora con su nombre y la hora. El historial no se borra.'),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Qué pasó o qué se hizo (ej.: dejamos de usar rondas con foto)'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Marcar revisado')),
+        ],
+      ),
+    );
+    final text = note.text;
+    note.dispose();
+    if (go != true || !mounted) return;
+    await _do(() => supabase.rpc('review_photo_misses', params: {'p_site': widget.siteId, 'p_note': text}),
+        'Marcado como revisado');
+  }
+
+  Widget _reviewBanner() {
+    final n = _unreviewedMisses;
+    if (n == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Icon(Icons.warning_amber_rounded, color: kOrange),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('$n reporte${n == 1 ? '' : 's'} sin hacer en las últimas 24 h',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          const Text('Revíselos en la línea de tiempo. Cuando los haya visto, márquelos como revisados y dejan de aparecer como pendientes.',
+              style: TextStyle(color: AppColors.muted)),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: _busy ? null : _reviewMisses,
+            icon: const Icon(Icons.task_alt_rounded),
+            label: const Text('Marcar como revisado'),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -714,6 +785,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       if (t['entry_paused'] == true) 'pospuesto por ingreso',
       if (t['in_rest'] == true) 'en descanso',
       if (late) 'llegó tarde',
+      if (t['reviewed_at'] != null) 'revisado',
       if (t['offline'] == true) 'enviada sin señal',
       if ((t['photo_distance_m'] as num?) != null) 'a ${(t['photo_distance_m'] as num).round()} m del sitio',
       if ((t['response_note'] as String?)?.isNotEmpty ?? false) 'Guarda: ${t['response_note']}',
@@ -863,8 +935,10 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     return _section('Ajustes', [
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Avisos al guarda activados'),
-        subtitle: const Text('El servidor sortea el momento dentro del intervalo; si no responde a tiempo, alerta naranja.'),
+        title: const Text('Exigir reportes con foto en este sitio'),
+        subtitle: Text(_enabled
+            ? 'Opcional. El servidor sortea el momento dentro del intervalo; si el guarda no responde a tiempo, alerta naranja.'
+            : 'Apagado: este sitio no exige reportes con foto y no aparece nada pendiente. Aun así puede usar "Pedir foto" cuando quiera.'),
         value: _enabled,
         onChanged: (v) => setState(() => _cfg['enabled'] = v),
       ),

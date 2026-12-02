@@ -254,6 +254,13 @@ class AVerif {
   bool get pending => flagged && !reviewed;
 }
 
+class ARepeatReview {
+  const ARepeatReview({required this.at, required this.note, this.by});
+  final DateTime at;
+  final String note;
+  final String? by;
+}
+
 class AdminData {
   AdminData({
     required this.companyId,
@@ -273,6 +280,7 @@ class AdminData {
     this.docAlerts = const [],
     this.alerts = const [],
     this.supAssign = const {},
+    this.repeatReviews = const {},
   });
 
   /// Sitios que ve cada supervisor (tabla `supervisor_sites`): supervisorId -> siteIds.
@@ -351,17 +359,36 @@ class AdminData {
   List<AVerif> get flags => verifs.where((v) => v.flagged).toList();
   List<AVerif> get pending => verifs.where((v) => v.pending).toList();
 
-  /// Guardas con 2 o más banderas en los últimos 7 días.
+  /// Última revisión ("Revisado / plan de acción") de cada guarda: guardId -> revisión.
+  final Map<String, ARepeatReview> repeatReviews;
+
+  /// Faltas (banderas) del guarda desde su última revisión, o de los últimos 7 días si nunca se revisó.
+  int flagsSinceReview(String guardId) {
+    final since = repeatReviews[guardId]?.at;
+    return verifs
+        .where((v) => v.flagged && v.guardId == guardId && (since == null || v.createdAt.isAfter(since)))
+        .length;
+  }
+
+  /// Guardas reincidentes que necesitan acción: 2 o más banderas en 7 días; si ya se revisó
+  /// su caso, vuelve a aparecer apenas haya UNA falta nueva después de la revisión.
   Set<String> get repeatGuards {
-    final c = <String, int>{};
-    for (final v in verifs) {
-      if (v.flagged && v.guardId != null) {
-        c[v.guardId!] = (c[v.guardId!] ?? 0) + 1;
-      }
-    }
+    final ids = {
+      for (final v in verifs)
+        if (v.flagged && v.guardId != null) v.guardId!,
+    };
     return {
-      for (final e in c.entries)
-        if (e.value >= 2) e.key,
+      for (final g in ids)
+        if (flagsSinceReview(g) >= (repeatReviews.containsKey(g) ? 1 : 2)) g,
+    };
+  }
+
+  /// Guardas con 2 o más banderas en 7 días cuyo caso ya se revisó y siguen sin faltas nuevas.
+  Set<String> get repeatInFollowUp {
+    final open = repeatGuards;
+    return {
+      for (final e in repeatReviews.entries)
+        if (!open.contains(e.key) && verifs.where((v) => v.flagged && v.guardId == e.key).length >= 2) e.key,
     };
   }
 
@@ -531,7 +558,27 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     }
   }
 
+  // Revisiones de guardas reincidentes (solo administración). Si falla, todo sigue como antes.
+  final repeatReviews = <String, ARepeatReview>{};
+  try {
+    final rr = await supabase
+        .from('guard_repeat_reviews')
+        .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
+        .order('reviewed_at', ascending: false)
+        .limit(500);
+    for (final r in rr) {
+      final g = r['guard_id'] as String;
+      if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
+      repeatReviews[g] = ARepeatReview(
+        at: DateTime.parse(r['reviewed_at'] as String),
+        note: (r['note'] as String?) ?? '',
+        by: (r['reviewer'] as Map?)?['full_name'] as String?,
+      );
+    }
+  } catch (_) {}
+
   return AdminData(
+    repeatReviews: repeatReviews,
     supAssign: supAssign,
     companyId: cid,
     myId: uid,
