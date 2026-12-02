@@ -271,6 +271,30 @@ Future<void> setCompanyActive(String id, bool active) async {
   }
 }
 
+/// ¿Tiene la empresa activo el módulo de pago de control de visitas ("ingresos")?
+Future<bool> loadVisitsModule(String companyId) async {
+  final r = await supabase
+      .from('company_modules')
+      .select('enabled')
+      .eq('company_id', companyId)
+      .eq('module', 'ingresos')
+      .maybeSingle();
+  return (r?['enabled'] as bool?) ?? false;
+}
+
+/// Activa o apaga el módulo de visitas de la empresa. Solo el súper admin puede escribir aquí
+/// (lo hace cumplir la base de datos). Con el módulo activo, el administrador de la empresa ya puede
+/// encender "Control de visitas" en sus sitios, y el guarda ve Ingreso y Salida.
+Future<void> setVisitsModule(String companyId, bool enabled) async {
+  try {
+    await supabase
+        .from('company_modules')
+        .upsert({'company_id': companyId, 'module': 'ingresos', 'enabled': enabled}, onConflict: 'company_id,module');
+  } on PostgrestException catch (e) {
+    throw CompanyError(_friendly(e));
+  }
+}
+
 /// Revisa el dígito verificador del NIT (módulo 11; "K" vale 10). Solo para AVISAR.
 bool nitLooksValid(String raw) {
   final s = raw.toUpperCase().replaceAll(RegExp(r'[^0-9K]'), '');
