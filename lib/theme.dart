@@ -21,9 +21,12 @@ class AppColors {
   static const danger = Color(0xFFD62F32); // rojo: actuar ya
   static const warn = Color(0xFFB36B00); // naranja (texto sobre claro): revisar hoy
   static const amber = Color(0xFFF4A300); // amarillo/ámbar: revisar cuando se pueda
+  // Niveles de alerta de los sitios (sites/site_data.dart: sevColor): naranja y amarillo oscuros.
+  static const orange = Color(0xFFE65100);
+  static const yellow = Color(0xFFB58900);
 
   /// ¿Es un color de alerta? Los demás se muestran en gris.
-  static bool isAlert(Color c) => c == danger || c == warn || c == amber;
+  static bool isAlert(Color c) => c == danger || c == warn || c == amber || c == orange || c == yellow;
 }
 
 /// Sombra suave de tarjetas.
