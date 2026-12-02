@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_live.dart';
 import '../../theme.dart';
 import '../sites/alert_chat.dart';
 import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
@@ -33,13 +34,21 @@ class AlertTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Se vuelve a pintar sola cuando llega o se lee un mensaje del guarda.
+    return ValueListenableBuilder<List<UnreadChat>>(
+      valueListenable: AlertLive.instance.unread,
+      builder: (context, _, __) => _tile(context, AlertLive.instance.unreadOf(a.id)),
+    );
+  }
+
+  Widget _tile(BuildContext context, int unread) {
     final color = sevColor(a.severity);
     final repeat = a.guardId != null && d.repeatGuards.contains(a.guardId);
     final firstLine = (a.detail ?? '').split('\n').first;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
-        breathing: a.pending && a.severity == 'red',
+        breathing: a.pending && a.severity == 'red' && unread == 0,
         onTap: () => showAlertSheet(context, d, a, reload),
         padding: EdgeInsets.zero,
         child: IntrinsicHeight(
@@ -77,6 +86,18 @@ class AlertTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    if (unread > 0)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(12)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
+                          const SizedBox(width: 4),
+                          Text(unread == 1 ? 'Mensaje nuevo' : '$unread nuevos',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                        ]),
+                      ),
                     a.pending ? Pill(sevLabel(a.severity), color) : Pill(Outcome.label(a.outcome), outcomeColor(a.outcome)),
                     if (repeat) ...[
                       const SizedBox(height: 6),
@@ -276,7 +297,7 @@ class _AlertSheetState extends State<_AlertSheet> {
           ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
-            AlertChat(alertId: a.id, canAct: true, onChanged: () => widget.reload()),
+            AlertChat(alertId: a.id, canAct: true, title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
           ],
           if (a.source == 'handover') ...[
             const SizedBox(height: 10),

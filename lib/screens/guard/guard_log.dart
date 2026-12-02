@@ -18,7 +18,7 @@ const _otherLabels = {
   'visita_supervisor': 'Visita del supervisor',
   'relevo': 'Relevo',
   'panico': 'Pánico',
-  'respuesta': 'Respuesta del supervisor',
+  'respuesta': 'Atención de alerta',
 };
 
 /// Bitácora de novedades del sitio.
@@ -54,7 +54,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
     try {
       final rows = await supabase
           .from('site_log')
-          .select('id, category, body, happened_at')
+          .select('id, category, body, happened_at, author_name, author_label')
           .eq('site_id', id)
           .order('happened_at', ascending: false)
           .limit(15);
@@ -181,15 +181,25 @@ class _GuardLogPageState extends State<GuardLogPage> {
             cat: r['category'] as String? ?? '',
             time: dayHhmm(DateTime.parse(r['happened_at'] as String)),
             body: r['body'] as String?,
+            who: _who(r),
           ),
       ],
     );
   }
 
   /// Una anotación de la lista: círculo con el ícono de su tipo, nombre y hora arriba, el texto debajo.
-  Widget _entry({required String cat, required String time, String? body, bool unsent = false}) {
+  /// Quién escribió una atención de alerta: su rol y su nombre (nunca "supervisor" a secas).
+  String? _who(Map<String, dynamic> r) {
+    if (r['category'] != 'respuesta') return null;
+    final role = r['author_label'] as String?;
+    final name = r['author_name'] as String?;
+    if (role == null && name == null) return null;
+    return [if (role != null) role, if (name != null) name].join(' · ');
+  }
+
+  Widget _entry({required String cat, required String time, String? body, bool unsent = false, String? who}) {
     final known = _cats[cat];
-    final label = known?.$1 ?? _otherLabels[cat] ?? cat;
+    final label = who ?? known?.$1 ?? _otherLabels[cat] ?? cat;
     final color = known?.$4 ?? gSoft;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),

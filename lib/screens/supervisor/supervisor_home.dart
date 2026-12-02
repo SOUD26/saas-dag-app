@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_live.dart';
+import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
@@ -10,6 +12,7 @@ import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
+import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
@@ -30,7 +33,8 @@ class SupervisorHome extends StatefulWidget {
 class _SupervisorHomeState extends State<SupervisorHome> {
   List<Map<String, dynamic>>? _sites;
   String? _error;
-  int _tab = 0; // 0 Inicio (sitios), 1 Más
+  int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
+  final _alerts = GlobalKey<SiteAlertsCardState>();
   Map<String, String> _photos = const {}; // id del guarda → foto firmada
 
   @override
@@ -39,11 +43,21 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_onNotice);
     _onNotice();
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_load);
+    AlertLive.instance.unread.addListener(_onUnread);
     _load();
+  }
+
+  void _onUnread() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    AlertLive.instance.tick.removeListener(_load);
+    AlertLive.instance.unread.removeListener(_onUnread);
+    AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
     super.dispose();
   }
@@ -278,6 +292,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         .where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty)
         .length;
     final returned = proposals.where((s) => s['status'] == 'returned').length;
+    final pendingAlerts = mine.fold<int>(0, (a, s) => a + (((s['pending_alerts'] as num?) ?? 0).toInt()));
 
     Widget page(List<Widget> children) => LayoutBuilder(builder: (context, c) {
           final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
@@ -308,6 +323,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
             mine.isEmpty
                 ? 'Sin sitios asignados.'
                 : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
+        const UnreadAlertsBanner(),
         if (mine.isEmpty)
           const Panel(
             child: EmptyState(Icons.place_outlined,
@@ -315,6 +331,17 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           )
         else
           SiteGrid(sites: mine, onOpen: _openSite, photos: _photos),
+      ]);
+    } else if (_tab == 1) {
+      body = page([
+        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toca una para ver la conversación.'),
+        const UnreadAlertsBanner(),
+        SiteAlertsCard(
+          key: _alerts,
+          title: 'Alertas de mis sitios',
+          onOpenSite: _openSite,
+          onChanged: _load,
+        ),
       ]);
     } else {
       body = page([
@@ -368,7 +395,12 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         items: [
           const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio'),
           AppNavItem(
-              id: 1, icon: LineIcons.more, label: 'Más', badge: returned),
+              id: 1,
+              icon: LineIcons.bell,
+              label: 'Alertas',
+              badge: pendingAlerts),
+          AppNavItem(
+              id: 2, icon: LineIcons.more, label: 'Más', badge: returned),
         ],
       ),
     );
