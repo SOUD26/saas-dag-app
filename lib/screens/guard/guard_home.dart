@@ -737,8 +737,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             child: TextButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: s))),
               icon: Icon(Icons.gavel_rounded, color: s.activeFaults > 0 ? gRed : gSoft),
-              label: Text('Mis faltas (${s.activeFaults})',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 ? gRed : gSoft)),
+              label: Text('Mis faltas (${s.activeFaults})${s.toSign > 0 ? ' · ${s.toSign} por firmar' : ''}',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 || s.toSign > 0 ? gRed : gSoft)),
             ),
           ),
         if (s.closedThreads.isNotEmpty)

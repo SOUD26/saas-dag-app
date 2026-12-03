@@ -4,7 +4,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show kOk;
 import 'alert_chat.dart';
-import 'case_panel.dart' show faultLabel, faultTypes, roleLabel;
+import 'case_panel.dart' show faultLabel, faultTypes, roleLabel, consequenceLabel, consequenceStateLabel, consequenceStateColor;
 import 'site_data.dart' show kOrange;
 
 /// Expedientes: todos los casos (alertas) con su estado, resultado y quién los atendió.
@@ -32,6 +32,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   String? _outcome; // justified | fault | none
   String? _fault;
   bool _reviewOnly = false;
+  bool _consOnly = false;
 
   @override
   void initState() {
@@ -90,10 +91,14 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
             (_outcome == null ||
                 (_outcome == 'none' ? r['case_outcome'] == null : r['case_outcome'] == _outcome)) &&
             (_fault == null || r['fault_type'] == _fault) &&
-            (!_reviewOnly || r['review_pending'] == true))
+            (!_reviewOnly || r['review_pending'] == true) &&
+            (!_consOnly || _needsConsequence(r)))
           r,
     ];
   }
+
+  bool _needsConsequence(Map<String, dynamic> r) =>
+      r['case_state'] == 'closed' && r['case_outcome'] == 'fault' && r['guard_id'] != null && r['cons_state'] == null;
 
   List<String> _opts(String key, {bool Function(Map<String, dynamic>)? where, List<String> alt = const []}) {
     final s = <String>{};
@@ -168,6 +173,11 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                           selected: _reviewOnly,
                           onSelected: (v) => setState(() => _reviewOnly = v),
                         ),
+                        FilterChip(
+                          label: Text('Falta consecuencia (${rows.where(_needsConsequence).length})'),
+                          selected: _consOnly,
+                          onSelected: (v) => setState(() => _consOnly = v),
+                        ),
                       ]),
                       const SizedBox(height: 10),
                       Text('${list.length} caso${list.length == 1 ? '' : 's'}${rows.length != list.length ? ' de ${rows.length}' : ''}',
@@ -205,7 +215,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         isThreeLine: true,
-        title: Text(a['title'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
+        title: Text('${a['case_no'] != null ? '#${a['case_no']} · ' : ''}${a['title'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text([
             if (site != null) site,
@@ -213,6 +223,12 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
             chatTime(a['created_at'] as String?),
           ].join(' · ')),
           Text(st.$1, style: TextStyle(color: st.$2, fontWeight: FontWeight.w800)),
+          if (fault && a['guard_id'] != null)
+            Text(
+                a['cons_state'] == null
+                    ? 'Consecuencia: por decidir'
+                    : 'Consecuencia: ${consequenceLabel(a['cons_kind'] as String?)} · ${consequenceStateLabel(a['cons_state'] as String?)}',
+                style: TextStyle(color: consequenceStateColor(a['cons_state'] as String?), fontWeight: FontWeight.w700, fontSize: 13)),
           Text(
               '$resp${(a['reopen_count'] as num? ?? 0) > 0 ? ' · Reabierto ${a['reopen_count']}×' : ''}',
               style: const TextStyle(color: AppColors.muted, fontSize: 13)),

@@ -115,7 +115,9 @@ class AAlert {
     this.reviewPending = false,
     this.suggestedFault,
     this.escalatedAuto = false,
+    this.caseNo,
   });
+  final int? caseNo;
   final String caseState; // open | escalated | closed
   final String? caseOutcome; // justified | fault
   final String? faultType;
@@ -516,7 +518,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto')
+          'review_pending, suggested_fault, escalated_auto, case_no')
       .gte('created_at', since.toIso8601String())
       .order('created_at', ascending: false)
       .limit(1000);
@@ -673,6 +675,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           reviewPending: r['review_pending'] == true,
           suggestedFault: r['suggested_fault'] as String?,
           escalatedAuto: r['escalated_auto'] == true,
+          caseNo: r['case_no'] as int?,
         ),
     ],
     guards: [

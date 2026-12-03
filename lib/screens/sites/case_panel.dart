@@ -24,6 +24,48 @@ const faultTypes = <String, String>{
 
 String faultLabel(String? t) => faultTypes[t] ?? (t ?? '');
 
+/// Consecuencias de una falta cerrada. Solo son registro: los descuentos al salario son del futuro
+/// módulo de planilla.
+const consequenceKinds = <String, String>{
+  'none': 'Ninguna',
+  'verbal': 'Llamada de atención verbal',
+  'written': 'Amonestación escrita',
+  'damage': 'Daño a equipo registrado',
+  'other': 'Otra',
+};
+
+String consequenceLabel(String? k) => consequenceKinds[k] ?? (k ?? '');
+
+String consequenceStateLabel(String? s) {
+  switch (s) {
+    case 'notified':
+      return 'Notificada al guarda, falta su firma';
+    case 'signed':
+      return 'Firmada por el guarda';
+    case 'disagreed':
+      return 'El guarda no está de acuerdo';
+    case 'no_action':
+      return 'Sin consecuencia';
+    default:
+      return 'Por decidir';
+  }
+}
+
+Color consequenceStateColor(String? s) {
+  switch (s) {
+    case 'signed':
+      return kOk;
+    case 'disagreed':
+      return AppColors.danger;
+    case 'no_action':
+      return AppColors.muted;
+    default:
+      return kOrange;
+  }
+}
+
+String caseNoLabel(Object? n) => n == null ? '' : 'Caso #$n';
+
 String roleLabel(String? r) {
   switch (r) {
     case 'supervisor':
@@ -240,6 +282,120 @@ Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool
       'Resultado cambiado. Queda registrado quién y por qué.');
 }
 
+class _ConsResult {
+  _ConsResult(this.kind, this.note, this.desc, this.amount, this.minutes);
+  final String kind;
+  final String note;
+  final String? desc;
+  final num? amount;
+  final int? minutes;
+}
+
+Future<_ConsResult?> _consDialog(BuildContext context, {String? initialKind, String title = 'Consecuencia del caso'}) {
+  final note = TextEditingController();
+  final desc = TextEditingController();
+  final amount = TextEditingController();
+  final minutes = TextEditingController();
+  String? kind = initialKind;
+  String? error;
+  return showDialog<_ConsResult>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Solo se registra. El guarda la verá en su app y la firmará o dejará su versión. '
+                'No descuenta nada del salario.',
+                style: TextStyle(color: AppColors.muted, fontSize: 13)),
+            const SizedBox(height: 6),
+            for (final e in consequenceKinds.entries)
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: e.key,
+                groupValue: kind,
+                onChanged: (v) => setS(() => kind = v),
+                title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            if (kind == 'damage') ...[
+              TextField(
+                controller: desc,
+                maxLength: 300,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(labelText: 'Qué equipo y qué daño'),
+              ),
+              TextField(
+                controller: amount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Monto estimado (solo registro)'),
+              ),
+            ],
+            if (kind != null && kind != 'none')
+              TextField(
+                controller: minutes,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Minutos que faltó (opcional, para la planilla futura)'),
+              ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: note,
+              maxLines: 3,
+              maxLength: 400,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Nota (obligatoria): por qué esta consecuencia'),
+            ),
+            if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (kind == null) return setS(() => error = 'Elige la consecuencia.');
+              if (note.text.trim().length < 3) return setS(() => error = 'Escribe la nota.');
+              num? amt;
+              if (kind == 'damage') {
+                if (desc.text.trim().length < 3) return setS(() => error = 'Describe el equipo y el daño.');
+                amt = num.tryParse(amount.text.trim().replaceAll(',', '.'));
+                if (amt == null || amt < 0) return setS(() => error = 'Escribe el monto estimado.');
+              }
+              final mins = minutes.text.trim().isEmpty ? null : int.tryParse(minutes.text.trim());
+              if (minutes.text.trim().isNotEmpty && (mins == null || mins < 0)) {
+                return setS(() => error = 'Los minutos deben ser un número.');
+              }
+              Navigator.pop(ctx, _ConsResult(kind!, note.text.trim(), kind == 'damage' ? desc.text.trim() : null, amt, kind == 'none' ? null : mins));
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(() {
+    note.dispose();
+    desc.dispose();
+    amount.dispose();
+    minutes.dispose();
+  });
+}
+
+Future<bool> consequenceFlow(BuildContext context, String alertId, {String? initialKind, bool change = false}) async {
+  final r = await _consDialog(context, initialKind: initialKind, title: change ? 'Cambiar la consecuencia' : 'Consecuencia del caso');
+  if (r == null || !context.mounted) return false;
+  return _call(
+      context,
+      'case_consequence_set',
+      {
+        'p_alert_id': alertId,
+        'p_kind': r.kind,
+        'p_note': r.note,
+        'p_damage_description': r.desc,
+        'p_damage_amount': r.amount,
+        'p_missing_minutes': r.minutes,
+      },
+      r.kind == 'none' ? 'Registrado: sin consecuencia.' : 'Consecuencia registrada. Ya le avisamos al guarda.');
+}
+
 class CasePanel extends StatefulWidget {
   const CasePanel({super.key, required this.alertId, this.onChanged});
   final String alertId;
@@ -252,6 +408,8 @@ class CasePanel extends StatefulWidget {
 class _CasePanelState extends State<CasePanel> {
   Map<String, dynamic>? _a;
   List<Map<String, dynamic>> _events = [];
+  Map<String, dynamic>? _cons;
+  List<Map<String, dynamic>> _consEvents = [];
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
@@ -280,7 +438,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
-              'change_reason, reopen_count, resolved_at, source, title, detail, created_at, photo_path')
+              'change_reason, reopen_count, resolved_at, source, title, detail, created_at, photo_path, case_no')
           .eq('id', widget.alertId)
           .maybeSingle();
       String? guardName;
@@ -303,8 +461,29 @@ class _CasePanelState extends State<CasePanel> {
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
           .eq('alert_id', widget.alertId)
           .order('created_at', ascending: true);
+      Map<String, dynamic>? cons;
+      var consEv = <Map<String, dynamic>>[];
+      if (role == 'admin' || role == 'supervisor') {
+        try {
+          final c = await supabase
+              .from('case_consequences')
+              .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
+              .eq('alert_id', widget.alertId)
+              .neq('state', 'void')
+              .maybeSingle();
+          cons = c == null ? null : Map<String, dynamic>.from(c);
+          final ce = await supabase
+              .from('case_consequence_events')
+              .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
+              .eq('alert_id', widget.alertId)
+              .order('created_at', ascending: true);
+          consEv = [for (final e in ce) Map<String, dynamic>.from(e)];
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
+        _cons = cons;
+        _consEvents = consEv;
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
         _guardName = guardName;
@@ -402,6 +581,69 @@ class _CasePanelState extends State<CasePanel> {
     );
   }
 
+  Widget _consequence(Map<String, dynamic> a) {
+    final c = _cons;
+    final isAdmin = _role == 'admin';
+    final st = c?['state'] as String?;
+    final col = consequenceStateColor(st);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: col)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Consecuencia · ${c == null ? 'Por decidir' : consequenceStateLabel(st)}',
+            style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 15)),
+        if (c == null)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Falta decidir qué pasa con esta falta: llamada verbal, amonestación escrita, daño registrado u otra.',
+                style: TextStyle(fontSize: 13)),
+          )
+        else ...[
+          const SizedBox(height: 4),
+          Text(consequenceLabel(c['kind'] as String?), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          if ((c['damage_description'] as String?)?.isNotEmpty == true)
+            Text('Equipo: ${c['damage_description']} · monto estimado ${c['damage_amount']} (solo registro)'),
+          if (c['missing_minutes'] != null) Text('Minutos que faltó: ${c['missing_minutes']}'),
+          Text('"${c['note']}"'),
+          Text('${roleLabel(c['decided_role'] as String?)} ${c['decided_name'] ?? ''} · ${chatTime(c['decided_at'] as String?)}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+          if (st == 'signed') Text('Firmada ${chatTime(c['answered_at'] as String?)}', style: const TextStyle(color: kOk, fontWeight: FontWeight.w700)),
+          if (st == 'disagreed')
+            Text('Versión del guarda: "${c['guard_comment'] ?? ''}"', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+        ],
+        if (c == null || isAdmin) ...[
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: c == null ? kOrange : null),
+            onPressed: _busy
+                ? null
+                : () => _act(() => consequenceFlow(context, widget.alertId, initialKind: c?['kind'] as String?, change: c != null)),
+            icon: const Icon(Icons.rule_rounded),
+            label: Text(c == null ? 'Registrar la consecuencia' : 'Cambiar la consecuencia'),
+          ),
+        ],
+        if (_consEvents.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              [
+                for (final e in _consEvents)
+                  '${chatTime(e['created_at'] as String?)} · ${switch (e['kind']) {
+                    'decided' => '${roleLabel(e['actor_role'] as String?)} ${e['actor_name'] ?? ''} decidió: ${consequenceLabel(e['consequence_kind'] as String?)}',
+                    'changed' => '${roleLabel(e['actor_role'] as String?)} ${e['actor_name'] ?? ''} cambió a: ${consequenceLabel(e['consequence_kind'] as String?)}',
+                    'signed' => 'El guarda firmó',
+                    'disagreed' => 'El guarda dejó su desacuerdo',
+                    _ => 'Anulada: ${e['note'] ?? ''}',
+                  }}',
+              ].join('\n'),
+              style: const TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final a = _a;
@@ -437,7 +679,7 @@ class _CasePanelState extends State<CasePanel> {
         Row(children: [
           Icon(st.$3, color: st.$2),
           const SizedBox(width: 8),
-          Expanded(child: Text('Expediente · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w900, fontSize: 16))),
+          Expanded(child: Text('Expediente${a['case_no'] != null ? ' #${a['case_no']}' : ''} · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w900, fontSize: 16))),
         ]),
         if (pending && suggested != null && hasGuard) ...[
           const SizedBox(height: 6),
@@ -467,6 +709,7 @@ class _CasePanelState extends State<CasePanel> {
                   style: const TextStyle(color: kOrange, fontWeight: FontWeight.w700, fontSize: 13)),
             ),
         ],
+        if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
         if (_events.isNotEmpty)
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),

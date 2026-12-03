@@ -106,6 +106,7 @@ class GuardSession extends ChangeNotifier {
 
   /// Historial de faltas del guarda (solo lectura): vigentes, anuladas y en revisión.
   List<Map<String, dynamic>> faults = [];
+  int get toSign => faults.where((f) => f['consequence'] is Map && (f['consequence'] as Map)['state'] == 'notified').length;
   int get activeFaults => faults.where((f) => f['status'] == 'active').length;
 
   Future<void> _loadFaults() async {
