@@ -274,25 +274,39 @@ Future<void> setCompanyActive(String id, bool active) async {
   }
 }
 
-/// ¿Tiene la empresa activo el módulo de pago de control de visitas ("ingresos")?
-Future<bool> loadVisitsModule(String companyId) async {
-  final r = await supabase
-      .from('company_modules')
-      .select('enabled')
-      .eq('company_id', companyId)
-      .eq('module', 'ingresos')
-      .maybeSingle();
-  return (r?['enabled'] as bool?) ?? false;
+/// Un módulo del catálogo con su estado en una empresa.
+class CompanyModule {
+  CompanyModule(this.key, this.name, this.description, this.alwaysOn, this.enabled, this.expiresOn, this.expired);
+  final String key;
+  final String name;
+  final String description;
+  final bool alwaysOn;
+  final bool enabled;
+  final String? expiresOn;
+  final bool expired;
 }
 
-/// Activa o apaga el módulo de visitas de la empresa. Solo el súper admin puede escribir aquí
-/// (lo hace cumplir la base de datos). Con el módulo activo, el administrador de la empresa ya puede
-/// encender "Control de visitas" en sus sitios, y el guarda ve Ingreso y Salida.
-Future<void> setVisitsModule(String companyId, bool enabled) async {
+/// Catálogo de módulos con lo que tiene contratado la empresa (solo súper admin).
+Future<List<CompanyModule>> loadCompanyModules(String companyId) async {
+  final r = await supabase.rpc('company_modules_list', params: {'p_company': companyId});
+  return [
+    for (final x in (r as List<dynamic>))
+      CompanyModule(
+        x['key'] as String,
+        x['name'] as String,
+        x['description'] as String,
+        x['always_on'] as bool,
+        x['enabled'] as bool,
+        x['expires_on'] as String?,
+        (x['expired'] as bool?) ?? false,
+      )
+  ];
+}
+
+/// Prende o apaga un módulo de la empresa. Apagar no borra nada: se detienen sus avisos y tareas programadas.
+Future<void> setCompanyModule(String companyId, String module, bool enabled) async {
   try {
-    await supabase
-        .from('company_modules')
-        .upsert({'company_id': companyId, 'module': 'ingresos', 'enabled': enabled}, onConflict: 'company_id,module');
+    await supabase.rpc('set_company_module', params: {'p_company': companyId, 'p_module': module, 'p_enabled': enabled});
   } on PostgrestException catch (e) {
     throw CompanyError(_friendly(e));
   }

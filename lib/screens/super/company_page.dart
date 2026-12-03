@@ -30,7 +30,7 @@ class CompanyPage extends StatefulWidget {
 class _CompanyPageState extends State<CompanyPage> {
   CompanyInfo? _info;
   AdminData? _d;
-  bool _visits = false; // módulo de pago de control de visitas
+  List<CompanyModule> _modules = const [];
   bool _failed = false;
   bool _busy = false;
 
@@ -44,12 +44,12 @@ class _CompanyPageState extends State<CompanyPage> {
     try {
       final info = await loadCompany(widget.companyId);
       final d = await loadAdminData(selectedCompanyId: widget.companyId);
-      final visits = await loadVisitsModule(widget.companyId);
+      final modules = await loadCompanyModules(widget.companyId);
       if (!mounted) return;
       setState(() {
         _info = info;
         _d = d;
-        _visits = visits;
+        _modules = modules;
         _failed = false;
       });
     } catch (_) {
@@ -95,14 +95,34 @@ class _CompanyPageState extends State<CompanyPage> {
     }
   }
 
-  Future<void> _setVisits(bool v) async {
+  Future<void> _setModule(CompanyModule m, bool v) async {
+    if (!v) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('¿Apagar «${m.name}»?'),
+          content: const Text(
+            'No se borra nada: el historial se conserva. Pero dejan de generarse sus avisos y tareas, '
+            'los avisos abiertos de este módulo se cierran con la nota "Módulo desactivado" y la empresa deja de ver sus pantallas. '
+            'Si lo prende de nuevo, no se reabre nada viejo: solo cuentan los avisos nuevos.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Apagar'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     setState(() => _busy = true);
     try {
-      await setVisitsModule(widget.companyId, v);
+      await setCompanyModule(widget.companyId, m.key, v);
       await _load();
-      if (mounted) {
-        toast(context, v ? 'Módulo de visitas activado. El administrador ya puede encenderlo en sus sitios.' : 'Módulo de visitas apagado.');
-      }
+      if (mounted) toast(context, v ? '«${m.name}» activado.' : '«${m.name}» apagado.');
     } on CompanyError catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
@@ -212,16 +232,26 @@ class _CompanyPageState extends State<CompanyPage> {
               value: info.active,
               onChanged: _busy ? null : _setActive,
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Módulo de control de visitas'),
-              subtitle: Text(_visits
-                  ? 'Activo: el administrador puede encender "Control de visitas" en sus sitios y el guarda verá Ingreso y Salida. '
-                      'Si lo apagas, los sitios que ya lo tienen siguen igual.'
-                  : 'Apagado: el administrador no puede encender el control de visitas en los sitios de esta empresa. Es un módulo de pago aparte.'),
-              value: _visits,
-              onChanged: _busy ? null : _setVisits,
-            ),
+            const Divider(height: 24),
+            const Text('Módulos de la empresa', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            const SizedBox(height: 4),
+            for (final m in _modules)
+              if (m.alwaysOn)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  leading: const Icon(Icons.verified_user_outlined, color: AppColors.muted),
+                  title: Text(m.name),
+                  subtitle: const Text('Incluido siempre (mínimo de seguridad)'),
+                )
+              else
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(m.name),
+                  subtitle: Text(m.expired ? '${m.description}\nVencido el ${m.expiresOn}.' : m.description),
+                  value: m.enabled && !m.expired,
+                  onChanged: _busy ? null : (v) => _setModule(m, v),
+                ),
             const SizedBox(height: 4),
             Wrap(
               spacing: 8,

@@ -3,13 +3,19 @@
 // el administrador de la empresa de seguridad y el súper admin.
 import 'package:flutter/material.dart';
 
+import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
 import 'condo_data.dart';
 
-Future<void> openResidents(BuildContext context, {required String siteId, required String siteName}) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName)));
+Future<void> openResidents(BuildContext context, {required String siteId, required String siteName}) async {
+  if (!AppModules.on('condominos')) {
+    toast(context, 'Su empresa no tiene activo el módulo de condominios.');
+    return;
+  }
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName)));
+}
 
 class ResidentsPage extends StatelessWidget {
   const ResidentsPage({super.key, required this.siteId, required this.siteName});

@@ -21,6 +21,7 @@ import '../screens/role_screen.dart';
 import '../screens/super/super_home.dart';
 import '../screens/supervisor/supervisor_home.dart';
 import '../supabase.dart';
+import '../modules.dart';
 import '../theme.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
@@ -70,10 +71,18 @@ class _AuthGateState extends State<AuthGate> {
         .eq('id', user.id)
         .maybeSingle();
     if (row == null) return null;
-    return Profile.fromRow(row);
+    final prof = Profile.fromRow(row);
+    AppModules.clear();
+    if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
+    return prof;
   }
 
   void _retry() => setState(() => _profile = _load());
+
+  Widget _noModule(String name) => NoAccessScreen(
+        title: 'Módulo no activo',
+        message: 'Su empresa no tiene activo el módulo «$name». Pídalo a su proveedor.',
+      );
 
   /// Código de garita en la dirección (?garita=ABCD2345): lo pone el QR del administrador.
   String? _gateCode = Uri.base.queryParameters['garita'];
@@ -139,11 +148,15 @@ class _AuthGateState extends State<AuthGate> {
         if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
         if (profile.role == AppRole.supervisor) return PushGate(child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
         if (profile.role == AppRole.monitoreo) {
+          if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
           return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
         }
         if (profile.role == AppRole.guard) return PushGate(child: GuardHome(profile: profile));
         if (profile.role == AppRole.client) return ClientHome(profile: profile);
-        if (profile.role == AppRole.resident) return ResidentHome(profile: profile);
+        if (profile.role == AppRole.resident) {
+          if (!AppModules.on('condominos')) return _noModule('Condominios');
+          return ResidentHome(profile: profile);
+        }
         return RoleScreen(profile: profile);
       },
     );

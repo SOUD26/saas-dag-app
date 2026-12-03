@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../modules.dart';
 import '../../supabase.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../theme.dart';
@@ -810,10 +811,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.approved && s.visitorControl && s.id != null)
         GateSiteCard(siteId: s.id!, asAdmin: widget.asAdmin),
       if (s.approved && s.visitorControl) _entriesCard(s),
-      if (s.approved && s.id != null)
+      if (s.approved && s.id != null && AppModules.on('fotos'))
         PhotoReportsSiteCard(
             siteId: s.id!, contacts: s.contacts, asAdmin: widget.asAdmin),
-      if (s.approved && s.id != null)
+      if (s.approved && s.id != null && AppModules.on('rondas'))
         PatrolSiteCard(siteId: s.id!, siteName: s.name),
       if (s.approved) _logCard(),
       _contactsCard(s),
@@ -1133,7 +1134,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         onTap: () =>
             _sub('Puestos', (s) => [for (final p in s.posts) _postCard(p)]),
       ),
-      if (s.id != null)
+      if (s.id != null && AppModules.on('fotos'))
         _hubRow(
           icon: Icons.photo_camera_outlined,
           title: 'Reportes con foto',
@@ -1166,7 +1167,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             : 'última ${_hm(_log.first['happened_at'] as String)}',
         onTap: () => _sub('Bitácora', (s) => [_logCard()]),
       ),
-      if (s.id != null)
+      if (s.id != null && AppModules.on('rondas'))
         _hubRow(
           icon: Icons.qr_code_scanner_rounded,
           title: 'Rondas con QR',

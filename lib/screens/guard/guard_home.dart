@@ -21,6 +21,7 @@ import 'guard_log.dart';
 import 'guard_nav.dart';
 import 'guard_progress.dart';
 import 'guard_relief.dart';
+import '../../modules.dart';
 import 'guard_patrol.dart';
 import 'guard_reports.dart';
 import 'guard_session.dart';
@@ -580,8 +581,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
-        if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
-        if (duty != null) PatrolPanel(session: s, siteId: site['site_id'] as String),
+        if (duty != null && AppModules.on('fotos')) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
+        if (duty != null && AppModules.on('rondas')) PatrolPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null && s.visitorControl)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
