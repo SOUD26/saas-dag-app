@@ -9,7 +9,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_chat.dart';
 import 'alert_history.dart';
 import 'case_panel.dart' show faultLabel;
-import 'site_data.dart' show kOrange;
+import 'site_data.dart' show kOrange, kYellow;
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
 // - "Por atender": sin respuesta y sin revisar (7 días). Arriba, compactas; al tocar se abren
@@ -138,8 +138,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, sites(name)')
-          .inFilter('severity', ['red', 'orange']).gte(
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, sites(name)')
+          .or('severity.in.(red,orange),cover_state.in.(en_camino,tarde,cubierto)').gte(
               'created_at',
               DateTime.now()
                   .toUtc()
@@ -310,7 +310,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
     final red = a['severity'] == 'red';
-    final color = done ? AppColors.muted : (red ? AppColors.danger : kOrange);
+    final cover = a['cover_state'] as String?;
+    final color = done ? AppColors.muted : (red ? AppColors.danger : (a['severity'] == 'yellow' ? kYellow : kOrange));
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
@@ -357,6 +358,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                         Text(
                           a['case_state'] == 'closed'
                               ? '$sub · Cerrada${a['case_outcome'] == 'fault' ? ' · Falta: ${faultLabel(a['fault_type'] as String?)}' : ' · Justificada'} (${a['closed_name'] ?? ''})'
+                              : cover == 'en_camino'
+                                  ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}'
+                              : cover == 'cubierto'
+                                  ? '$sub · Cubierto: ${a['cover_name'] ?? ''} · lo decide el administrador'
+                              : cover == 'tarde'
+                                  ? '$sub · No llegó a la hora: ${a['cover_name'] ?? ''}'
                               : a['case_state'] == 'escalated'
                                   ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true

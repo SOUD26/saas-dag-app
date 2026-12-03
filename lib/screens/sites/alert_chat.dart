@@ -8,7 +8,8 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'case_panel.dart';
-import 'site_data.dart' show kOrange;
+import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
+import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show SiteMapButtons;
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
@@ -115,8 +116,15 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   final attended = msgs.any((m) => m['author_role'] != 'guard');
+  final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
+      : cover == 'en_camino'
+      ? ('En camino', kYellow)
+      : cover == 'cubierto'
+      ? ('Cubierto', kOk)
+      : cover == 'tarde'
+      ? ('No llegó a la hora', AppColors.danger)
       : state == 'escalated'
           ? ('Escalada', kOrange)
           : alert?['review_pending'] == true
@@ -128,6 +136,53 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(color: s.$2.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
     child: Text(s.$1, style: TextStyle(color: s.$2, fontWeight: FontWeight.w800, fontSize: 13)),
+  );
+}
+
+/// ¿Es una alerta que se resuelve poniendo a alguien en el puesto? (puesto sin guarda / guarda sin iniciar turno)
+bool alertNeedsCover(Map<String, dynamic>? a) =>
+    a != null &&
+    a['site_id'] is String &&
+    ((a['source'] == 'relief' && a['title'] == 'Puesto sin guarda') || a['source'] == 'late_start');
+
+String _hmLocal(String? iso) {
+  final d = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (d == null) return '';
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Tarjeta "quién va a cubrir y cuándo llega" de una alerta con cobertura. Con [onArrive], quien cubre
+/// ve el botón "Llegué al sitio".
+Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = false}) {
+  final st = a?['cover_state'] as String?;
+  if (st == null || a?['resolved_at'] != null) return const SizedBox.shrink();
+  final name = (a?['cover_name'] as String?) ?? 'Alguien';
+  final eta = _hmLocal(a?['cover_eta'] as String?);
+  final (IconData, Color, String) v = st == 'cubierto'
+      ? (Icons.verified_rounded, kOk, 'Cubierto: $name ya está en el sitio. La emergencia está resuelta; el administrador decide el resultado del caso.')
+      : st == 'tarde'
+          ? (Icons.warning_amber_rounded, AppColors.danger,
+              '$name dijo que iba a cubrir y no marcó "Llegué al sitio"${eta.isEmpty ? '' : ' a las $eta'}. El puesto puede estar sin guarda.')
+          : (Icons.directions_walk_rounded, kYellow, '$name va en camino a cubrir el puesto${eta.isEmpty ? '' : ' · llega a las $eta'}.');
+  return Container(
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: v.$2.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: v.$2),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(v.$1, color: v.$2),
+        const SizedBox(width: 10),
+        Expanded(child: Text(v.$3, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+      ]),
+      if (onArrive != null && st != 'cubierto') ...[
+        const SizedBox(height: 10),
+        FilledButton(onPressed: busy ? null : onArrive, child: const Text('Llegué al sitio')),
+      ],
+    ]),
   );
 }
 
@@ -168,7 +223,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -209,6 +264,7 @@ class _AlertChatState extends State<AlertChat> {
           alertStatusPill(_alert, _msgs),
         ]),
         const SizedBox(height: 8),
+        alertCoverCard(_alert),
         if (_msgs.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -261,11 +317,15 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Timer? _poll;
   final _text = TextEditingController();
   final _scroll = ScrollController();
+  String _role = 'other';
 
   @override
   void initState() {
     super.initState();
     _load();
+    currentCaseRole().then((r) {
+      if (mounted) setState(() => _role = r);
+    });
     _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
     try {
       _channel = supabase
@@ -310,7 +370,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -355,6 +415,33 @@ class _AlertChatPageState extends State<AlertChatPage> {
     }
   }
 
+  Future<void> _arrive(String shiftId) async {
+    setState(() => _busy = true);
+    try {
+      await coverArrive(context, shiftId);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
+    widget.onChanged?.call();
+  }
+
+  /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y "Llegué al sitio" con GPS).
+  Future<void> _cover() async {
+    final siteId = _alert?['site_id'] as String?;
+    if (siteId == null) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await showSiteCoverPicker(context, siteId);
+      if (ok) {
+        await _load();
+        widget.onChanged?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _changed() {
     _load();
     widget.onChanged?.call();
@@ -394,6 +481,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
           if (site != null) Text(site, style: const TextStyle(fontSize: 15, color: AppColors.muted)),
           if (a?['site_id'] is String) SiteMapButtons(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
+          alertCoverCard(a,
+              busy: _busy,
+              onArrive: a?['cover_by'] != null && a?['cover_by'] == me && a?['cover_shift'] is String
+                  ? () => _arrive(a!['cover_shift'] as String)
+                  : null),
           CasePanel(alertId: widget.alertId, onChanged: _changed),
           if (_msgs.isEmpty)
             const Padding(
@@ -443,7 +535,17 @@ class _AlertChatPageState extends State<AlertChatPage> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(children: [
+                    if (_role != 'monitor' && alertNeedsCover(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde'))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.directions_walk_rounded, size: 18),
+                          label: const Text('Voy a cubrir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : _cover,
+                        ),
+                      ),
                     for (final e in _quick.entries)
+                      if (e.key != 'on_way' || !alertNeedsCover(a) || _role == 'monitor')
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
