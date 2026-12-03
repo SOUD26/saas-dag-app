@@ -446,3 +446,41 @@ create or replace view public.shift_log with (security_invoker = true) as
      left join lateral ( select count(*) as n from public.alerts x
           where x.guard_id = s.guard_id and x.site_id = s.site_id
             and x.created_at >= s.starts_at and x.created_at <= s.ends_at) al on true;
+
+-- ---------- Quien cubre un turno aparece como "Cubriendo a X desde HH:MM" (nunca "sin turno cargado") ----------
+create or replace function private.guard_covering(p_guard uuid, p_site uuid default null)
+returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object('shift_id', sh.id, 'site_id', sh.site_id, 'site_name', st.name,
+                            'for_name', p.full_name, 'since', e.cover_from, 'ends_at', sh.ends_at)
+    from public.shift_events e
+    join public.shifts sh on sh.id = e.shift_id and not coalesce(sh.cancelled, false)
+    join public.sites st on st.id = sh.site_id
+    left join public.profiles p on p.id = sh.guard_id
+   where e.event = 'covered' and e.covered_by = p_guard
+     and (p_site is null or sh.site_id = p_site)
+     and now() between e.cover_from and sh.ends_at
+     and not exists (select 1 from public.shift_events e2
+                      where e2.event = 'covered' and e2.shift_id = e.shift_id and e2.happened_at > e.happened_at)
+   order by e.cover_from desc
+   limit 1
+$$;
+revoke all on function private.guard_covering(uuid, uuid) from public, anon, authenticated;
+
+do $mig$
+declare d text;
+begin
+  d := pg_get_functiondef('private.guard_duty(uuid,uuid,timestamptz)'::regprocedure);
+  if position('guard_covering' in d) = 0 then
+    if position('''on_post_since'', p_since,' in d) = 0 then raise exception 'guard_duty cambió: revisar a mano'; end if;
+    d := replace(d, '''on_post_since'', p_since,', '''on_post_since'', p_since, ''covering'', private.guard_covering(p_guard, p_site),');
+    execute d;
+  end if;
+  d := pg_get_functiondef('public.guard_context()'::regprocedure);
+  if position('guard_covering' in d) = 0 then
+    if position('''duty'', private.guard_duty_now(v_uid),' in d) = 0 then raise exception 'guard_context cambió: revisar a mano'; end if;
+    d := replace(d, '''duty'', private.guard_duty_now(v_uid),', '''duty'', private.guard_duty_now(v_uid), ''covering'', private.guard_covering(v_uid),');
+    execute d;
+  end if;
+end $mig$;

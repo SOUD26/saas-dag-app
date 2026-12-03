@@ -148,6 +148,15 @@ class GuardSession extends ChangeNotifier {
     return best;
   }
 
+  /// Si cubre el turno de otro guarda en este sitio: {for_name, since, ends_at, site_name}.
+  Map<String, dynamic>? get covering {
+    final c = ctx?['covering'];
+    if (c is! Map || c['site_id'] != siteId) return null;
+    final end = DateTime.tryParse('${c['ends_at']}');
+    if (end == null || end.isBefore(DateTime.now())) return null;
+    return Map<String, dynamic>.from(c);
+  }
+
   int get pending => store.outbox.length;
   int get rejectedCount => store.rejected.length;
 

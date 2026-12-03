@@ -444,9 +444,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// "Qué sigue" estando de turno: faltando 30 min o menos (o ya pasada la hora), entregar el puesto.
   /// Mientras tanto, una línea tranquila con la hora de salida; las fotos y rondas aparecen abajo cuando tocan.
   List<Widget> _nextWhenOnDuty(GuardSession s) {
-    final sh = s.shift;
-    final end = sh == null ? null : DateTime.tryParse(sh['ends_at'] as String? ?? '')?.toLocal();
-    final start = sh == null ? null : DateTime.tryParse(sh['starts_at'] as String? ?? '')?.toLocal();
+    final sh = s.shift ?? s.covering;
+    final end = sh == null ? null : DateTime.tryParse('${sh['ends_at']}')?.toLocal();
+    final start = sh == null ? null : DateTime.tryParse('${sh['starts_at'] ?? sh['since']}')?.toLocal();
     if (end == null || start == null || start.isAfter(DateTime.now())) return const [];
     final left = end.difference(DateTime.now());
     if (left <= const Duration(minutes: 30)) {
@@ -616,7 +616,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (duty == null) WidgetsBinding.instance.addPostFrameCallback((_) => GuardProgress.reset());
     final orders = ((duty?['orders'] as String?) ?? '').trim();
     final phone = sup?['phone'] as String?;
-    final shiftText = duty != null
+    final cov = s.covering;
+    final covSince = cov == null ? null : DateTime.tryParse('${cov['since']}')?.toLocal();
+    final coverText = cov == null || covSince == null ? null : 'Cubriendo a ${cov['for_name'] ?? 'otro guarda'} desde las ${hhmm(covSince)}';
+    final shiftText = coverText != null
+        ? coverText
+        : duty != null
         ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'

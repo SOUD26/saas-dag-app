@@ -173,7 +173,10 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
             if (since != null)
               row(Icons.timer_outlined, 'En el puesto desde',
                   '${_dayHm(g['since'] as String?)} · lleva ${_dur(DateTime.now().difference(since))}'),
-            if (shift == null)
+            if (shift == null && duty['covering'] is Map)
+              row(Icons.swap_horiz_rounded, 'Turno',
+                  'Cubriendo a ${(duty['covering'] as Map)['for_name'] ?? 'otro guarda'} desde ${_dayHm((duty['covering'] as Map)['since'] as String?)} · el turno termina ${_dayHm((duty['covering'] as Map)['ends_at'] as String?)}')
+            else if (shift == null)
               row(Icons.event_busy_rounded, 'Turno programado',
                   'Sin turno cargado. Cárguelo en Turnos para saber si llegó a tiempo, cuándo termina y quién lo releva.',
                   color: kOrange)
