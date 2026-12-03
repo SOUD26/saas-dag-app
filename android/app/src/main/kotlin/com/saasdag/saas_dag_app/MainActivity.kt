@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.telephony.SmsManager
 import io.flutter.embedding.android.FlutterActivity
@@ -56,6 +57,20 @@ class MainActivity : FlutterActivity() {
                     val nums = call.argument<List<String>>("numbers") ?: emptyList()
                     val text = call.argument<String>("text") ?: ""
                     result.success(sendSms(nums, text))
+                }
+                "startDuty" -> {
+                    DutyService.start(this, call.argument<String>("site") ?: "su sitio")
+                    result.success(true)
+                }
+                "stopDuty" -> { DutyService.stop(this); result.success(true) }
+                "batteryOk" -> {
+                    val pm = getSystemService(PowerManager::class.java)
+                    result.success(Build.VERSION.SDK_INT < 23 || (pm?.isIgnoringBatteryOptimizations(packageName) ?: true))
+                }
+                "requestBattery" -> {
+                    val ok = tryStart(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                    if (!ok) tryStart(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    result.success(true)
                 }
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))

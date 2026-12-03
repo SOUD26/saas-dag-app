@@ -26,7 +26,7 @@ for perm in ("ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "CAMERA"):
 # acceso a "No molestar" y vibración. El canal con sirena se crea en MainActivity.kt.
 for perm in ("POST_NOTIFICATIONS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "ACCESS_NOTIFICATION_POLICY", "VIBRATE",
              "USE_FULL_SCREEN_INTENT", "WAKE_LOCK", "FOREGROUND_SERVICE",
-             "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "SYSTEM_ALERT_WINDOW", "SEND_SMS"):
+             "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "FOREGROUND_SERVICE_SPECIAL_USE", "SYSTEM_ALERT_WINDOW", "SEND_SMS"):
     if f"android.permission.{perm}" not in text:
         text = text.replace(
             "<application",
@@ -64,6 +64,17 @@ if "PanicMessagingService" not in text:
         '    </application>'
     )
     text = text.replace("    </application>", block, 1)
+
+# Servicio de turno activo (notificación fija "Turno activo en Sitio X"). Ver DutyService.kt.
+if "DutyService" not in text:
+    text = text.replace(
+        '        <activity android:name=".PanicAlarmActivity"',
+        '        <service android:name=".DutyService" android:exported="false"\n'
+        '            android:foregroundServiceType="specialUse">\n'
+        '            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"\n'
+        '                android:value="Mantener activa la app del guarda durante su turno (envío de registros y alarma de pánico)"/>\n'
+        '        </service>\n'
+        '        <activity android:name=".PanicAlarmActivity"', 1)
 
 # Llamar al supervisor con un toque (Android 11+ exige declarar la intención de marcar).
 if "android.intent.action.DIAL" not in text:

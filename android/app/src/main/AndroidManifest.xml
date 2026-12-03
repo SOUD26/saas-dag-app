@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.SEND_SMS"/>
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -60,6 +61,11 @@
         </service>
         <service android:name=".PanicAlarmService" android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
+        <service android:name=".DutyService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Mantener activa la app del guarda durante su turno (envío de registros y alarma de pánico)"/>
+        </service>
         <activity android:name=".PanicAlarmActivity"
             android:exported="false"
             android:showWhenLocked="true"

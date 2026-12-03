@@ -164,6 +164,9 @@ class AShift {
     this.lateMinutes,
     this.flags = 0,
     this.notes,
+    this.coveredBy,
+    this.coveredFrom,
+    this.coverNote,
   });
   final String id;
   final String siteId;
@@ -177,6 +180,9 @@ class AShift {
   final int? lateMinutes;
   final int flags;
   final String? notes;
+  final String? coveredBy; // quién cubrió de verdad (si el turno quedó cubierto)
+  final DateTime? coveredFrom;
+  final String? coverNote;
 }
 
 /// Persona de la empresa (cualquier rol menos súper admin) para el panel de accesos.
@@ -519,7 +525,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final shiftRowsAll = await supabase
       .from('shift_log')
       .select(
-          'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status')
+          'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note')
       .gte('starts_at', nowUtc.subtract(const Duration(days: 30)).toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
@@ -695,6 +701,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           lateMinutes: (r['late_minutes'] as num?)?.toInt(),
           flags: (r['flags'] as num?)?.toInt() ?? 0,
           notes: r['notes'] as String?,
+          coveredBy: r['covered_by_name'] as String?,
+          coveredFrom: r['covered_from'] == null ? null : DateTime.parse(r['covered_from'] as String),
+          coverNote: r['cover_note'] as String?,
         ),
     ],
     verifs: [

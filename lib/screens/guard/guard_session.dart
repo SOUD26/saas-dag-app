@@ -4,6 +4,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
+import 'readers.dart' show newId;
 
 /// Estado del guarda en el teléfono: lo que bajó del servidor, el sitio elegido y la cola de envío.
 /// Con señal se actualiza solo; sin señal trabaja con lo guardado.
@@ -159,8 +160,11 @@ class GuardSession extends ChangeNotifier {
   /// Baja todo lo necesario para trabajar sin señal y envía lo pendiente.
   Future<void> refresh() async {
     try {
+      final t0 = DateTime.now();
       final c = await supabase.rpc('guard_context');
+      final t1 = DateTime.now();
       final fresh = Map<String, dynamic>.from(c as Map);
+      await _checkClock(fresh['server_time'], t0, t1);
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
       await store.setContext(fresh);
       online = true;
@@ -187,6 +191,30 @@ class GuardSession extends ChangeNotifier {
       online = false;
     }
     await sync();
+  }
+
+  /// Reloj: compara la hora del servidor con la del teléfono. Si la diferencia cambió de golpe (más de 3 min),
+  /// el reloj del teléfono se movió: se avisa al servidor para que las llegadas hechas desde la última vez
+  /// que estaba bien NO reciban puntualidad automática y un supervisor las revise.
+  /// (Una hora que simplemente llega tarde por falta de señal no cuenta: lo que se mide es el salto.)
+  Future<void> _checkClock(dynamic serverTime, DateTime t0, DateTime t1) async {
+    final server = DateTime.tryParse('$serverTime');
+    if (server == null) return;
+    final mid = t0.add(t1.difference(t0) ~/ 2);
+    final offset = server.difference(mid).inMilliseconds / 1000.0;
+    final last = store.clockOffsetS;
+    final since = store.clockGoodAt;
+    if (last != null && since != null && (offset - last).abs() > 180) {
+      final id = newId();
+      await store.enqueue(GuardOp(
+        id: id,
+        kind: 'clock_jump',
+        label: 'Aviso: la hora del teléfono cambió',
+        at: DateTime.now(),
+        params: {'p_id': id, 'p_since': since.toIso8601String(), 'p_offset_s': (offset - last).round()},
+      ));
+    }
+    await store.setClockOffset(offset, DateTime.now());
   }
 
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).

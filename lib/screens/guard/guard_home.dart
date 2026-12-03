@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -47,6 +48,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
   String? _photoFor;
+  bool _dutyOn = false; // el servicio de "turno activo" de Android está encendido
 
   @override
   void initState() {
@@ -65,6 +67,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardSend = null;
     PanicContext.guardInfo = null;
     _timer?.cancel();
+    if (_dutyOn) NativeAlarm.dutyStop();
     _s?.removeListener(_changed);
     _s?.dispose();
     super.dispose();
@@ -162,6 +165,43 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   void _changed() {
     if (mounted) setState(() {});
+    _syncDutyService();
+  }
+
+  /// Mientras está de turno, Android muestra "Turno activo en Sitio X" y no duerme la app (solo APK).
+  void _syncDutyService() {
+    final s = _s;
+    if (s == null || !NativeAlarm.available) return;
+    final on = s.onDuty;
+    if (on == _dutyOn) return;
+    _dutyOn = on;
+    if (on) {
+      NativeAlarm.dutyStart('${s.site?['name'] ?? 'su sitio'}');
+    } else {
+      NativeAlarm.dutyStop();
+    }
+  }
+
+  /// Pide que Android deje la app sin límite de batería (si no lo ha hecho). A lo más una vez cada 3 días.
+  Future<void> _askBattery() async {
+    if (!NativeAlarm.available || !mounted) return;
+    try {
+      if (await NativeAlarm.batteryOk()) return;
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'battery_asked:${widget.profile.id}';
+      final last = DateTime.tryParse(prefs.getString(key) ?? '');
+      if (last != null && DateTime.now().difference(last).inDays < 3) return;
+      await prefs.setString(key, DateTime.now().toIso8601String());
+      if (!mounted) return;
+      final go = await askYesNo(context, 'Deje trabajar a la app con la pantalla apagada',
+          sub: 'Para que el pánico y el envío de sus registros no se corten, el teléfono debe dejar esta app sin '
+              'límite de batería. Toque "Permitir" y acepte en la pantalla que se abre.',
+          yes: 'Permitir',
+          no: 'Ahora no');
+      if (go) await NativeAlarm.requestBattery();
+    } catch (_) {
+      // Si el teléfono no deja preguntarlo, el turno sigue normal.
+    }
   }
 
   Future<void> _open() async {
@@ -172,6 +212,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     await s.refresh();
     if (!mounted) return;
     setState(() => _loading = false);
+    _syncDutyService();
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
 
@@ -333,6 +374,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (received == true) {
       await s.store.setDuty(post['id'] as String);
       _changed();
+      await _askBattery();
     }
   }
 
@@ -365,6 +407,70 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ]),
       ),
     );
+  }
+
+  /// Un solo caso: su tarjeta. Varios: una tarjeta con el contador que se abre para ver todos.
+  List<Widget> _messages(GuardSession s) {
+    final list = s.openThreads;
+    if (list.isEmpty) return const [];
+    if (list.length == 1) return [_threadCard(s, list.first)];
+    final unread = list.where((t) => t['unread'] == true).length;
+    return [
+      GuardCard(
+        color: unread > 0 ? const Color(0xFFFFF3C4) : Colors.white,
+        border: unread > 0 ? gOrange : gBlue,
+        child: InkWell(
+          onTap: () => setState(() => _allThreads = !_allThreads),
+          child: Row(children: [
+            Icon(Icons.forum_rounded, color: unread > 0 ? gOrange : gBlue, size: 30),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${list.length} mensajes de su supervisor',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                Text(unread > 0 ? '$unread sin leer' : 'Todos leídos',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: unread > 0 ? gOrange : gSoft)),
+              ]),
+            ),
+            Icon(_allThreads ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: gSoft),
+          ]),
+        ),
+      ),
+      if (_allThreads) for (final t in list) _threadCard(s, t),
+      const SizedBox(height: 4),
+    ];
+  }
+
+  /// "Qué sigue" estando de turno: faltando 30 min o menos (o ya pasada la hora), entregar el puesto.
+  /// Mientras tanto, una línea tranquila con la hora de salida; las fotos y rondas aparecen abajo cuando tocan.
+  List<Widget> _nextWhenOnDuty(GuardSession s) {
+    final sh = s.shift;
+    final end = sh == null ? null : DateTime.tryParse(sh['ends_at'] as String? ?? '')?.toLocal();
+    final start = sh == null ? null : DateTime.tryParse(sh['starts_at'] as String? ?? '')?.toLocal();
+    if (end == null || start == null || start.isAfter(DateTime.now())) return const [];
+    final left = end.difference(DateTime.now());
+    if (left <= const Duration(minutes: 30)) {
+      return [
+        GuardMainButton(label: 'Entregar el puesto', color: gNavy, onTap: _deliver),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+          child: Text('Su turno termina a las ${hhmm(end)}. Llame a su relevo y entregue el puesto.',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: gSoft)),
+        ),
+      ];
+    }
+    return [
+      GuardCard(
+        child: Row(children: [
+          const Icon(Icons.verified_user_rounded, color: gGreen, size: 28),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('En su puesto · su turno termina a las ${hhmm(end)}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+        ]),
+      ),
+    ];
   }
 
   Future<void> _deliver() async {
@@ -569,16 +675,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
-        // Los mensajes en poco espacio: el primero y un botón para ver los demás.
-        for (final t in (_allThreads ? s.openThreads : s.openThreads.take(1))) _threadCard(s, t),
-        if (s.openThreads.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: TextButton(
-              onPressed: () => setState(() => _allThreads = !_allThreads),
-              child: Text(_allThreads ? 'Ver menos mensajes' : '${s.openThreads.length - 1} mensajes más'),
-            ),
-          ),
+        // Qué sigue: con el turno por terminar, la acción principal es entregar el puesto.
+        if (duty != null) ..._nextWhenOnDuty(s),
+        // Los mensajes juntos en una sola tarjeta con su contador.
+        ..._messages(s),
         if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null && AppModules.on('fotos')) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
