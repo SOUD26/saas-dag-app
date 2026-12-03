@@ -7,6 +7,17 @@ import 'alert_chat.dart';
 import 'case_panel.dart' show faultLabel, faultTypes, roleLabel, consequenceLabel, consequenceStateLabel, consequenceStateColor;
 import 'site_data.dart' show kOrange;
 
+/// Tipo de alerta a partir del título: sin la parte variable (nombre, hora).
+String alertTypeOfTitle(String title) {
+  var t = title;
+  for (final sep in [':', ' · ']) {
+    final i = t.indexOf(sep);
+    // Solo se corta si lo que queda es una frase ("Supervisor sin actividad"), no una palabra suelta.
+    if (i > 0 && t.substring(0, i).trim().contains(' ')) t = t.substring(0, i);
+  }
+  return t.trim();
+}
+
 /// Expedientes: todos los casos (alertas) con su estado, resultado y quién los atendió.
 /// Lo usan monitoreo, supervisor (solo sus sitios) y administración, con los mismos filtros:
 /// sitio, quién atendió, guarda, estado, resultado, tipo de falta y fechas.
@@ -31,6 +42,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   String? _state; // open | escalated | closed
   String? _outcome; // justified | fault | none
   String? _fault;
+  String? _type; // tipo de alerta
   bool _reviewOnly = false;
   bool _consOnly = false;
 
@@ -79,6 +91,21 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     }
   }
 
+  void _preset(int days, {bool month = false}) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = month
+        ? DateTime(now.year, now.month, 1)
+        : days == 7
+            ? today.subtract(Duration(days: today.weekday - 1))
+            : today;
+    setState(() {
+      _range = DateTimeRange(start: start, end: now);
+      _rows = null;
+    });
+    _load();
+  }
+
   List<Map<String, dynamic>> get _filtered {
     final rows = _rows ?? const <Map<String, dynamic>>[];
     return [
@@ -91,6 +118,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
             (_outcome == null ||
                 (_outcome == 'none' ? r['case_outcome'] == null : r['case_outcome'] == _outcome)) &&
             (_fault == null || r['fault_type'] == _fault) &&
+            (_type == null || alertTypeOfTitle((r['title'] as String?) ?? '') == _type) &&
             (!_reviewOnly || r['review_pending'] == true) &&
             (!_consOnly || _needsConsequence(r)))
           r,
@@ -153,6 +181,12 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        ActionChip(label: const Text('Hoy'), onPressed: () => _preset(1)),
+                        ActionChip(label: const Text('Esta semana'), onPressed: () => _preset(7)),
+                        ActionChip(label: const Text('Este mes'), onPressed: () => _preset(30, month: true)),
+                      ]),
+                      const SizedBox(height: 10),
                       Wrap(spacing: 8, runSpacing: 10, children: [
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(minimumSize: const Size(190, 48)),
@@ -167,6 +201,8 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                         _dd('Estado', _state, const {'open': 'Abierto', 'escalated': 'Escalado', 'closed': 'Cerrado'}, (v) => _state = v),
                         _dd('Resultado', _outcome, const {'justified': 'Justificada', 'fault': 'Falta del guarda', 'none': 'Sin resultado'},
                             (v) => _outcome = v),
+                        _dd('Tipo de alerta', _type, {for (final t in {for (final r in rows) alertTypeOfTitle((r['title'] as String?) ?? '')}.where((t) => t.isNotEmpty).toList()..sort()) t: t},
+                            (v) => _type = v),
                         _dd('Tipo de falta', _fault, faultTypes, (v) => _fault = v),
                         FilterChip(
                           label: const Text('Solo por revisar'),

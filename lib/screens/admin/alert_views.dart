@@ -139,8 +139,91 @@ class AlertTile extends StatelessWidget {
   }
 }
 
-/// Bandeja de alertas · últimos 7 días.
-class AlertsView extends StatelessWidget {
+/// Tipo de alerta para el filtro: el título sin la parte variable (nombre, hora).
+String alertType(AAlert a) => alertTypeOfTitle(a.title);
+
+String _ago(DateTime t) {
+  final m = DateTime.now().difference(t).inMinutes;
+  if (m < 1) return 'ahora';
+  if (m < 60) return 'hace $m min';
+  if (m < 60 * 24) return 'hace ${m ~/ 60} h';
+  return 'hace ${m ~/ (60 * 24)} d';
+}
+
+/// Fila compacta de la lista "Por atender": tipo, sitio y hace cuánto.
+class _AlertRow extends StatelessWidget {
+  const _AlertRow({required this.d, required this.a, required this.reload});
+  final AdminData d;
+  final AAlert a;
+  final Reload reload;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<UnreadChat>>(
+      valueListenable: AlertLive.instance.unread,
+      builder: (context, _, __) {
+        final unread = AlertLive.instance.unreadOf(a.id);
+        final color = a.pending ? sevColor(a.severity) : AppColors.muted;
+        final who = a.guardId != null || a.relatedGuardId != null ? d.guardName(a.guardId ?? a.relatedGuardId) : null;
+        final tag = !a.pending
+            ? (a.caseOutcome == 'fault' ? 'Falta' : 'Cerrada')
+            : a.escalated
+                ? (a.escalatedAuto ? 'Sin responder' : 'Pasada a ti')
+                : a.reviewPending
+                    ? 'Por revisar'
+                    : null;
+        return Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => showAlertSheet(context, d, a, reload),
+            child: IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Container(width: 5, color: color),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Icon(_sourceIcon(a.source), color: color, size: 22),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(
+                        [_ago(a.createdAt), if (a.siteId != null) d.siteName(a.siteId), if (who != null) who].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                      ),
+                    ]),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 8, 10, 8),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    if (unread > 0)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.chat_bubble_rounded, color: AppColors.danger, size: 14),
+                        const SizedBox(width: 3),
+                        Text('$unread', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w900, fontSize: 12)),
+                      ]),
+                    if (a.repeatCount > 0)
+                      Text('×${a.repeatCount + 1}', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w800, fontSize: 12)),
+                    if (tag != null) Text(tag, style: TextStyle(color: a.pending ? AppColors.danger : AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Alertas: solo lo que hay que atender, en lista. Fechas y casos cerrados viven en Expedientes.
+class AlertsView extends StatefulWidget {
   const AlertsView({
     super.key,
     required this.d,
@@ -150,108 +233,226 @@ class AlertsView extends StatelessWidget {
   });
 
   final AdminData d;
-  final String filter; // pending | escalated | review | red | orange | yellow | repeat | audit | reviewed | all
+  final String filter; // pending | escalated | review | red | orange | yellow | repeat | audit
   final ValueChanged<String> onFilter;
   final Reload reload;
 
   @override
+  State<AlertsView> createState() => _AlertsViewState();
+}
+
+class _AlertsViewState extends State<AlertsView> {
+  final _q = TextEditingController();
+  String? _type;
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickType(List<AAlert> base) async {
+    final counts = <String, int>{};
+    for (final a in base) {
+      counts[alertType(a)] = (counts[alertType(a)] ?? 0) + 1;
+    }
+    final names = counts.keys.toList()..sort((x, y) => counts[y]!.compareTo(counts[x]!));
+    final r = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(8), children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: Text('Tipo de alerta', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            if (names.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No hay alertas por atender.')),
+            ListTile(
+              title: const Text('Todos los tipos'),
+              trailing: Text('${base.length}', style: const TextStyle(fontWeight: FontWeight.w800)),
+              selected: _type == null,
+              onTap: () => Navigator.pop(context, ''),
+            ),
+            for (final n in names)
+              ListTile(
+                title: Text(n),
+                trailing: Text('${counts[n]}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                selected: _type == n,
+                onTap: () => Navigator.pop(context, n),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (r != null) setState(() => _type = r.isEmpty ? null : r);
+  }
+
+  Future<void> _pickScope(Map<String, String> options) async {
+    final r = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      constraints: const BoxConstraints(maxWidth: 640),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => SafeArea(
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(8), children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+            child: Text('Ver', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+          ),
+          for (final e in options.entries)
+            ListTile(title: Text(e.value), selected: widget.filter == e.key, onTap: () => Navigator.pop(context, e.key)),
+        ]),
+      ),
+    );
+    if (r != null) widget.onFilter(r);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final d = widget.d;
+    final filter = widget.filter;
     final repeat = d.repeatGuards;
     final pending = d.pendingAlerts;
     int count(String s) => pending.where((a) => a.severity == s).length;
-    final List<AAlert> list;
     final escalated = pending.where((a) => a.escalated).toList();
     final review = pending.where((a) => a.reviewPending).toList();
     final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
+    List<AAlert> base;
     switch (filter) {
-      case 'pending':
-        list = pending;
-        break;
       case 'escalated':
-        list = escalated;
+        base = escalated;
         break;
       case 'review':
-        list = review;
+        base = review;
         break;
       case 'audit':
-        list = audit;
+        base = audit;
         break;
       case 'red':
       case 'orange':
       case 'yellow':
-        list = pending.where((a) => a.severity == filter).toList();
+        base = pending.where((a) => a.severity == filter).toList();
         break;
       case 'repeat':
-        list = d.alerts
+        base = d.alerts
             .where((a) => a.guardId != null && (repeat.contains(a.guardId) || d.repeatInFollowUp.contains(a.guardId)))
             .toList();
         break;
-      case 'reviewed':
-        list = d.alerts.where((a) => !a.pending).toList();
-        break;
       default:
-        list = d.alerts;
+        base = List.of(pending);
+    }
+    // Por atender: lo que le pasaron al admin, luego rojas, naranjas, amarillas y, a igual nivel, la más vieja primero.
+    if (filter != 'repeat' && filter != 'audit') {
+      base.sort((a, b) {
+        if (a.escalated != b.escalated) return a.escalated ? -1 : 1;
+        final r = b.rank.compareTo(a.rank);
+        return r != 0 ? r : a.createdAt.compareTo(b.createdAt);
+      });
+    }
+    final q = _q.text.trim().toLowerCase();
+    bool matches(AAlert a) {
+      if (_type != null && alertType(a) != _type) return false;
+      if (q.isEmpty) return true;
+      final hay = [
+        a.title,
+        a.caseNo != null ? '#${a.caseNo}' : '',
+        if (a.siteId != null) d.siteName(a.siteId),
+        if (a.guardId != null || a.relatedGuardId != null) d.guardName(a.guardId ?? a.relatedGuardId),
+      ].join(' ').toLowerCase();
+      return hay.contains(q);
     }
 
-    final options = <String, String>{
-      'pending': 'Pendientes (${pending.length})',
+    final list = base.where(matches).toList();
+    final scopes = <String, String>{
+      'pending': 'Por atender (${pending.length})',
       'escalated': 'Pasados a ti (${escalated.length})',
       'review': 'Por revisar (${review.length})',
-      'red': 'Rojas (${count('red')})',
-      'orange': 'Naranjas (${count('orange')})',
-      'yellow': 'Amarillas (${count('yellow')})',
+      'red': 'Solo rojas (${count('red')})',
+      'orange': 'Solo naranjas (${count('orange')})',
+      'yellow': 'Solo amarillas (${count('yellow')})',
       'repeat': 'Reincidentes',
       'audit': 'Cerrados por supervisor o monitoreo (${audit.length})',
-      'reviewed': 'Cerradas',
-      'all': 'Todas (${d.alerts.length})',
     };
+    final scopeActive = filter != 'pending';
 
     return AdminPage(
-      onRefresh: reload,
+      onRefresh: widget.reload,
       children: [
-        const SectionHead('Alertas · últimos 7 días'),
-        const Text(
-          'Roja: actuar ya · Naranja: revisar hoy · Amarilla: revisar cuando se pueda.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          style: smallOutline(),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertHistoryPage(title: 'Expedientes'))),
-          icon: const Icon(Icons.folder_copy_rounded),
-          label: const Text('Expedientes: todos los casos, con filtros'),
-        ),
-        const SizedBox(height: 10),
-        // Una sola fila que se desliza de lado: antes los filtros ocupaban media pantalla.
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final e in options.entries)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    labelStyle: const TextStyle(fontSize: 13),
-                    label: Text(e.value),
-                    selected: filter == e.key,
-                    onSelected: (_) => onFilter(e.key),
-                  ),
-                ),
-            ],
+        Row(children: [
+          const Expanded(child: SectionHead('Por atender')),
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertHistoryPage(title: 'Expedientes'))),
+            icon: const Icon(Icons.folder_copy_rounded, size: 18),
+            label: const Text('Expedientes'),
           ),
-        ),
-        const SizedBox(height: 14),
-        if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: reload),
+        ]),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _q,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Buscar',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _q.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Borrar búsqueda',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => setState(_q.clear),
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: () => _pickType(base),
+            icon: const Icon(Icons.filter_list_rounded, size: 18),
+            label: const Text('Tipo'),
+          ),
+          IconButton(
+            tooltip: 'Ver otras listas',
+            onPressed: () => _pickScope(scopes),
+            icon: Icon(Icons.tune_rounded, color: scopeActive ? AppColors.navy : null),
+          ),
+        ]),
+        if (_type != null || scopeActive)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 6, runSpacing: 4, children: [
+              if (scopeActive)
+                InputChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(scopes[filter] ?? filter),
+                  onDeleted: () => widget.onFilter('pending'),
+                ),
+              if (_type != null)
+                InputChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(_type!),
+                  onDeleted: () => setState(() => _type = null),
+                ),
+            ]),
+          ),
+        const SizedBox(height: 10),
+        Text('${list.length} ${list.length == 1 ? 'alerta' : 'alertas'}${list.length != base.length ? ' de ${base.length}' : ''}',
+            style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700, fontSize: 13)),
+        const SizedBox(height: 6),
+        if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: widget.reload),
         if (list.isEmpty)
           EmptyState(
-            filter == 'pending' ? Icons.verified_rounded : Icons.flag_outlined,
-            filter == 'pending' ? 'Nada pendiente. Todo cerrado.' : 'No hay alertas con este filtro.',
+            base.isEmpty && filter == 'pending' ? Icons.verified_rounded : Icons.flag_outlined,
+            base.isEmpty && filter == 'pending' ? 'Nada por atender. Todo cerrado.' : 'No hay alertas con este filtro.',
           )
         else
-          for (final a in list) AlertTile(d: d, a: a, reload: reload),
+          for (final a in list) _AlertRow(d: d, a: a, reload: widget.reload),
       ],
     );
   }

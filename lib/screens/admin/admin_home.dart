@@ -146,9 +146,19 @@ class _AdminHomeState extends State<AdminHome> {
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
                       ),
+                      selectedItemBuilder: (_) => [
+                        for (final c in d.companies)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
+                          ),
+                      ],
                       items: [
                         for (final c in d.companies)
-                          DropdownMenuItem(value: c.$1, child: Text(c.$2)),
+                          DropdownMenuItem(
+                              value: c.$1,
+                              child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
+                            ),
                       ],
                       onChanged: (v) {
                         setState(() => _companyId = v);
