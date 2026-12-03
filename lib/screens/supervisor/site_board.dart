@@ -853,7 +853,9 @@ class _PunctualityLineState extends State<PunctualityLine> {
     final id = widget.p['shift_id'];
     if (id == null) return;
     final done = await showCoverDialog(context,
-        shiftId: '$id', guardName: (widget.p['name'] as String?) ?? 'el guarda');
+        shiftId: '$id',
+        guardName: (widget.p['name'] as String?) ?? 'el guarda',
+        startsAt: DateTime.tryParse('${widget.p['scheduled']}')?.toLocal());
     if (done) await widget.onChanged?.call();
   }
 

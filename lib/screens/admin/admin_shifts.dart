@@ -369,7 +369,8 @@ Future<void> showShiftSheet(
               OutlinedButton.icon(
                 style: smallOutline(),
                 onPressed: () async {
-                  final done = await showCoverDialog(sheetCtx, shiftId: x.id, guardName: d.guardName(x.guardId));
+                  final done = await showCoverDialog(sheetCtx,
+                      shiftId: x.id, guardName: d.guardName(x.guardId), startsAt: x.startsAt.toLocal());
                   if (done) {
                     await reload();
                     if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
