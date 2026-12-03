@@ -533,7 +533,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
           'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count')
-      .gte('created_at', since.toIso8601String())
+      .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000);
 
