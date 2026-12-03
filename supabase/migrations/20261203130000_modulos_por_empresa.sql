@@ -6,7 +6,7 @@
 -- * Las empresas que ya existen quedan con todo prendido (menos "ingresos", que sigue como estaba). Una empresa nueva
 --   nace sin módulos de pago: el súper admin los prende.
 -- * Apagar no borra nada: el historial queda; se detienen las tareas programadas y se cierran los avisos abiertos del
---   módulo con la nota "Módulo desactivado". Prenderlo de nuevo reactiva.
+--   módulo con la nota "Módulo desactivado". Prenderlo de nuevo NO reabre nada viejo: solo cuentan los eventos y tareas nuevos.
 -- Aditivo e idempotente.
 
 create table if not exists public.modules (

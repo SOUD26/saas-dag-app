@@ -103,7 +103,8 @@ class _CompanyPageState extends State<CompanyPage> {
           title: Text('¿Apagar «${m.name}»?'),
           content: const Text(
             'No se borra nada: el historial se conserva. Pero dejan de generarse sus avisos y tareas, '
-            'los avisos abiertos de este módulo se cierran con la nota "Módulo desactivado" y la empresa deja de ver sus pantallas.',
+            'los avisos abiertos de este módulo se cierran con la nota "Módulo desactivado" y la empresa deja de ver sus pantallas. '
+            'Si lo prende de nuevo, no se reabre nada viejo: solo cuentan los avisos nuevos.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
