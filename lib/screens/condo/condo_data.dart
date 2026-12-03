@@ -155,6 +155,7 @@ class TimeButton extends StatelessWidget {
         );
         if (t != null) onChanged('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
       },
+      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
       icon: const Icon(Icons.schedule_rounded),
       label: Text('$label ${value ?? '—'}'),
     );

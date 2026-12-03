@@ -84,14 +84,14 @@ as $f$
     'arrival_reason', v.reason,
     'late_min', case when v.started is not null
                      then greatest(0, floor(extract(epoch from (v.started - sh.starts_at)) / 60)::int - sh.grace_minutes) end,
-    'seen_by', coalesce(seen.seen_name, v.who),
-    'seen_at', coalesce(seen.seen_at, case when v.via = 'manual' then v.started end),
+    'seen_by', coalesce(seen.seen_name, lc.closed_name, v.who),
+    'seen_at', coalesce(seen.seen_at, lc.closed_at, case when v.via = 'manual' then v.started end),
     'status', case
       when v.started is null and now() > sh.starts_at + make_interval(mins => sh.grace_minutes) then 'missing'
       when v.started is null then 'waiting'
       when v.started > sh.starts_at + make_interval(mins => sh.grace_minutes) then
         -- Si alguien marcó la llegada a mano, ya la revisó: no hace falta otro "Visto".
-        case when seen.id is not null or v.via = 'manual' then 'late_seen' else 'late' end
+        case when seen.id is not null or lc.closed_at is not null or v.via = 'manual' then 'late_seen' else 'late' end
       else 'on_time' end)
   from public.shifts sh
   left join public.profiles p on p.id = sh.guard_id
@@ -111,6 +111,13 @@ as $f$
     ) x where x.started is not null order by x.pr limit 1
   ) v on true
   left join public.late_arrival_seen seen on seen.shift_id = sh.id
+  -- Si el caso "El guarda no ha iniciado su turno" ya se cerró (justificada o falta), el naranja también se apaga.
+  left join lateral (
+    select a.closed_name, a.closed_at from public.alerts a
+     where a.source = 'late_start' and a.source_id = md5(sh.id::text || '|late')::uuid and a.case_state = 'closed'
+       and a.closed_at is not null and a.closed_role is distinct from 'system'
+     limit 1
+  ) lc on true
   where sh.site_id = p_site and not coalesce(sh.cancelled, false)
     and sh.starts_at <= now() and sh.starts_at > now() - interval '24 hours'
   order by sh.starts_at desc
@@ -316,7 +323,7 @@ begin
   end if;
   d := replace(d, 'and a.response_kind is null and a.reviewed_at is null',
     'and a.reviewed_at is null and a.case_state <> ''escalated''
-           and (case when a.guard_id is not null then a.case_state = ''open''
+           and (case when a.guard_id is not null then a.case_state = ''open'' and not (a.review_pending and a.resolved_at is not null)
                      else (a.response_kind is null or a.response_kind = ''text''
                            or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))) end)');
   execute d;
@@ -444,3 +451,28 @@ revoke all on function private.works_rejected_notify() from public, anon, authen
 drop trigger if exists trg_works_rejected_notify on public.works_permits;
 create trigger trg_works_rejected_notify after update of status on public.works_permits
   for each row execute function private.works_rejected_notify();
+
+-- ---------- "El puesto sigue sin guarda (30 min)": al llegar el guarda, el sistema cierra el caso ----------
+-- La falta del guarda ya queda en el aviso naranja ("no ha iniciado su turno"); el rojo era solo la alarma.
+-- Antes quedaba rojo y "por atender" aunque el guarda ya estaba. Ahora cierra solo y deja constancia.
+do $mig$
+declare d text;
+begin
+  d := pg_get_functiondef('private.alert_case_sync()'::regprocedure);
+  if position('new.severity = ''orange'' then ''late''' in d) = 0 then
+    if position('when new.source = ''late_start'' then ''late''' in d) = 0 then
+      raise exception 'alert_case_sync cambió: revisar a mano';
+    end if;
+    d := replace(d, 'when new.source = ''late_start'' then ''late''',
+                    'when new.source = ''late_start'' and new.severity = ''orange'' then ''late''');
+    execute d;
+  end if;
+end $mig$;
+
+-- Los rojos que ya estaban resueltos por el sistema y seguían abiertos.
+update public.alerts
+   set case_state = 'closed', case_outcome = 'justified', review_pending = false, suggested_fault = null,
+       case_note = 'El guarda llegó; la llegada tarde queda en su aviso aparte',
+       closed_at = coalesce(resolved_at, now()), closed_name = 'Sistema', closed_role = 'system',
+       reviewed_at = coalesce(reviewed_at, resolved_at, now()), review_outcome = coalesce(review_outcome, 'justified')
+ where source = 'late_start' and severity = 'red' and resolved_at is not null and case_state <> 'closed';

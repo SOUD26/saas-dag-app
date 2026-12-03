@@ -101,7 +101,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (a['reviewed_at'] != null) return false;
     if (a['case_state'] == 'escalated') return widget.includeEscalated;
     // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
-    if (a['guard_id'] != null) return a['case_state'] != 'closed';
+    if (a['guard_id'] != null) {
+      // El guarda ya llegó y solo falta decidir si fue falta: sale de "por atender" (va en "Por decidir falta").
+      if (_toDecide(a)) return false;
+      return a['case_state'] != 'closed';
+    }
     final kind = a['response_kind'];
     if (kind == null || kind == 'text') return true;
     final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
@@ -111,6 +115,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
+
+  /// La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
+  static bool _toDecide(Map<String, dynamic> a) =>
+      a['review_pending'] == true &&
+      a['resolved_at'] != null &&
+      a['reviewed_at'] == null &&
+      a['case_state'] == 'open';
 
   /// Pasadas al administrador (para quien no es administrador): siguen abiertas, pero ya no son suyas.
   bool _held(Map<String, dynamic> a) =>
@@ -140,6 +151,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final list = <Map<String, dynamic>>[
         for (final r in rows)
           if (_pending(r) ||
+              _toDecide(r) ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
@@ -425,7 +437,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   Widget build(BuildContext context) {
     final pending = _rows.where(_pending).toList();
     final held = _rows.where(_held).toList();
-    final done = _rows.where((r) => !_pending(r) && !_held(r)).toList();
+    final decide = _rows.where(_toDecide).toList();
+    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r)).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -469,6 +482,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
+            ],
+            if (decide.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('Por decidir falta (${decide.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
+              const SizedBox(height: 2),
+              const Text('El guarda ya llegó. Decida si fue falta o justifíquela.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in decide) _tile(a, done: false),
             ],
             if (held.isNotEmpty) ...[
               const SizedBox(height: 4),
