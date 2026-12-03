@@ -11,6 +11,7 @@ import '../../widgets/app_nav.dart';
 import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
+import '../../modules.dart';
 import '../monitor/monitor_home.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
@@ -362,9 +363,11 @@ class _SupervisorHomeState extends State<SupervisorHome> {
               _moreRow(Icons.manage_search_rounded, 'Historial de visitas',
                   () => openVisitHistory(context, sites: withVisits)),
             ],
-            const Divider(height: 1),
-            _moreRow(Icons.support_agent_rounded, 'Cubrir monitoreo', _cover,
-                sub: 'Con el código del administrador'),
+            if (AppModules.on('monitoreo')) ...[
+              const Divider(height: 1),
+              _moreRow(Icons.support_agent_rounded, 'Cubrir monitoreo', _cover,
+                  sub: 'Con el código del administrador'),
+            ],
           ]),
         ),
         if (proposals.isNotEmpty) ...[

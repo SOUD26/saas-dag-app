@@ -11,6 +11,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'escalation_card.dart';
+import '../../modules.dart';
 import 'monitor_settings_card.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
 import '../sites/photo_reports.dart' show PhotoOverviewCard;
@@ -155,7 +156,7 @@ class _AdminHomeState extends State<AdminHome> {
                   )
                 : Text(widget.profile.companyName ?? 'Administración'),
             actions: [
-              if (!widget.preview)
+              if (!widget.preview && AppModules.on('monitoreo'))
                 IconButton(
                   tooltip: 'Cubrir monitoreo',
                   icon: const Icon(Icons.support_agent_rounded),
@@ -412,7 +413,7 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
-        MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
           key: ValueKey(d.companyId),

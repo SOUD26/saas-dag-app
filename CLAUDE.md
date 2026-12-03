@@ -79,3 +79,8 @@ Valen para Claude y para cualquiera que toque el código.
 - Antes del lanzamiento: decidir repo público/privado, llave de firma propia del APK, proveedor de mapas, plan Pro de Supabase, borrar datos demo.
 
 La fuente completa de decisiones está en el Project "Saas-DAG" de claude.ai (`decisiones-base`).
+
+## Módulos por empresa (2026-12-03)
+- Catálogo `modules` + `company_modules` (qué contrató cada empresa). Solo el súper admin los prende/apaga (`set_company_module`; pantalla en la ficha de la empresa). Turnos, alertas y pánico son piso mínimo: no se apagan.
+- **Todo módulo nuevo** nace con: fila en `modules`, `perform private.module_require('clave')` al empezar cada función suya, la tarea programada filtrada con `private.module_on(empresa,'clave')`, la pantalla escondida con `AppModules.on('clave')` (`lib/modules.dart`) y su limpieza al apagar en `set_company_module`. Apagar no borra historial.
+- Estado del turno: `private.shift_state()` es la única fuente; los hechos se anotan solo con `private.shift_apply()` (tabla `shift_events`). Ninguna pantalla ni función vuelve a calcular "¿llegó el guarda?".
