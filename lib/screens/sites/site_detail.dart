@@ -1245,7 +1245,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             padding: const EdgeInsets.only(bottom: 8),
             child: OutlinedButton.icon(
               onPressed: () async {
-                final ok = await showSiteCoverPicker(context, s.id);
+                final ok = await showSiteCoverPicker(context, s.id!);
                 if (ok) await _load();
               },
               icon: const Icon(Icons.swap_horiz_rounded, size: 19),
