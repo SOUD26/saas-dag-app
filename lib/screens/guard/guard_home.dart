@@ -40,6 +40,7 @@ class GuardHome extends StatefulWidget {
 class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   GuardSession? _s;
   bool _loading = true;
+  bool _allThreads = false;
   bool _closing = false;
   Timer? _timer;
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
@@ -554,18 +555,33 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               _changed();
             },
           ),
-        for (final t in s.openThreads) _threadCard(s, t),
+        // "Iniciar turno" siempre arriba: antes de los mensajes.
+        if (duty == null) ...[
+          GuardMainButton(label: 'Iniciar turno', onTap: _startShift),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+            child: Text(
+                s.staleReception
+                    ? 'Usted recibió el puesto hace tiempo y no lo entregó. Inicie su turno de hoy.'
+                    : 'Recibir el puesto y revisar el equipo',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, color: gSoft)),
+          ),
+        ],
+        // Los mensajes en poco espacio: el primero y un botón para ver los demás.
+        for (final t in (_allThreads ? s.openThreads : s.openThreads.take(1))) _threadCard(s, t),
+        if (s.openThreads.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextButton(
+              onPressed: () => setState(() => _allThreads = !_allThreads),
+              child: Text(_allThreads ? 'Ver menos mensajes' : '${s.openThreads.length - 1} mensajes más'),
+            ),
+          ),
         if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null) PatrolPanel(session: s, siteId: site['site_id'] as String),
-        if (duty == null) ...[
-          GuardMainButton(label: 'Iniciar turno', onTap: _startShift),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: Text('Recibir el puesto y revisar el equipo', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
-          ),
-        ],
         if (duty != null && s.visitorControl)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),

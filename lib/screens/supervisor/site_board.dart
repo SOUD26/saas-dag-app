@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../panic/emergency_calls.dart' show callNumber;
+import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
-import '../admin/admin_ui.dart' show Panel, Pill, kOk;
+import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_data.dart' show kOrange;
 
 /// Tarjeta de estado de un sitio (de `supervisor_overview`): quién está de turno, si llegó a
@@ -12,9 +13,22 @@ import '../sites/site_data.dart' show kOrange;
 /// Tocar al guarda abre su detalle (llegada, horas en el puesto, fin de turno, relevo).
 /// La usan la pantalla del supervisor y la central de monitoreo.
 class SiteBoardTile extends StatefulWidget {
-  const SiteBoardTile({super.key, required this.site, required this.onOpen});
+  const SiteBoardTile(
+      {super.key,
+      required this.site,
+      required this.onOpen,
+      this.canMarkSeen = false,
+      this.canMarkArrival = false,
+      this.onChanged});
   final Map<String, dynamic> site;
   final void Function(String siteId) onOpen;
+
+  /// Supervisor y administrador pueden marcar "Visto" la llegada tarde; monitoreo solo la ve.
+  final bool canMarkSeen;
+
+  /// Marcar la llegada a mano (supervisor, administrador y monitoreo), con motivo.
+  final bool canMarkArrival;
+  final Future<void> Function()? onChanged;
 
   /// Para ordenar: los sitios con problemas primero.
   static int trouble(Map<String, dynamic> s) => _SiteBoardTileState.trouble(s);
@@ -52,47 +66,12 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
     return n;
   }
 
-  static Widget _punctLine(Map p) {
-    final who = (p['name'] as String?) ?? 'Guarda';
-    final at = _hm(p['scheduled'] as String?);
-    final late = (p['late_min'] as num?)?.toInt() ?? 0;
-    final (IconData icon, Color color, String text) = switch (p['status']) {
-      'on_time' => (
-          Icons.schedule_rounded,
-          kOk,
-          '$who llegó a tiempo (turno de las $at)'
-        ),
-      'late' => (
-          Icons.running_with_errors_rounded,
-          kOrange,
-          '$who llegó $late min tarde (turno de las $at)'
-        ),
-      'missing' => (
-          Icons.error_rounded,
-          AppColors.danger,
-          '$who no ha iniciado su turno de las $at'
-        ),
-      _ => (
-          Icons.hourglass_top_rounded,
-          AppColors.muted,
-          'Turno de $who a las $at: en tolerancia'
-        ),
-    };
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(children: [
-        Icon(icon, color: color, size: 18),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(text,
-              style: TextStyle(
-                  color: color, fontSize: 13, fontWeight: FontWeight.w600),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis),
-        ),
-      ]),
-    );
-  }
+  static Widget _punctLine(Map p,
+          {bool canMark = false,
+          bool canArrive = false,
+          Future<void> Function()? onChanged}) =>
+      PunctualityLine(
+          p: p, canMark: canMark, canArrive: canArrive, onChanged: onChanged);
 
   static String _dayHm(String? iso) {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
@@ -323,7 +302,11 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
                       color: AppColors.muted, size: 18),
                 ]),
               ),
-          if (punct != null) _punctLine(punct),
+          if (punct != null)
+            _punctLine(punct,
+                canMark: widget.canMarkSeen,
+                canArrive: widget.canMarkArrival,
+                onChanged: widget.onChanged),
           if (next != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -595,9 +578,18 @@ class SiteStatusCard extends StatelessWidget {
 
 /// Detalle de un sitio: quién está de turno (con llamada), puntualidad, próximo turno y avisos.
 class SiteDetailsPanel extends StatelessWidget {
-  const SiteDetailsPanel({super.key, required this.site, required this.onOpen});
+  const SiteDetailsPanel(
+      {super.key,
+      required this.site,
+      required this.onOpen,
+      this.canMarkSeen = false,
+      this.canMarkArrival = false,
+      this.onChanged});
   final Map<String, dynamic> site;
   final void Function(String siteId) onOpen;
+  final bool canMarkSeen;
+  final bool canMarkArrival;
+  final Future<void> Function()? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -700,7 +692,11 @@ class SiteDetailsPanel extends StatelessWidget {
                 ],
               ]),
             ),
-        if (punct != null) _SiteBoardTileState._punctLine(punct),
+        if (punct != null)
+          _SiteBoardTileState._punctLine(punct,
+              canMark: canMarkSeen,
+              canArrive: canMarkArrival,
+              onChanged: onChanged),
         if (next != null)
           Padding(
             padding: const EdgeInsets.only(top: 2),
@@ -744,10 +740,16 @@ class SiteGrid extends StatefulWidget {
       {super.key,
       required this.sites,
       required this.onOpen,
-      this.photos = const {}});
+      this.photos = const {},
+      this.canMarkSeen = false,
+      this.canMarkArrival = false,
+      this.onChanged});
   final List<Map<String, dynamic>> sites; // ya ordenados
   final void Function(String siteId) onOpen;
   final Map<String, String> photos;
+  final bool canMarkSeen;
+  final bool canMarkArrival;
+  final Future<void> Function()? onChanged;
 
   @override
   State<SiteGrid> createState() => _SiteGridState();
@@ -777,7 +779,12 @@ class _SiteGridState extends State<SiteGrid> {
       ]));
       for (final s in <Map<String, dynamic>>[a, if (b != null) b]) {
         if (_open == s['id']) {
-          rows.add(SiteDetailsPanel(site: s, onOpen: widget.onOpen));
+          rows.add(SiteDetailsPanel(
+              site: s,
+              onOpen: widget.onOpen,
+              canMarkSeen: widget.canMarkSeen,
+              canMarkArrival: widget.canMarkArrival,
+              onChanged: widget.onChanged));
         }
       }
     }
@@ -787,5 +794,175 @@ class _SiteGridState extends State<SiteGrid> {
         rows[i]
       ],
     ]);
+  }
+}
+
+
+/// Línea de puntualidad del turno.
+/// - Llegó tarde: quien puede (supervisor del sitio o administrador) la cierra con "Visto": la tarjeta
+///   vuelve a verde y la llegada tarde queda guardada con quién la vio y a qué hora. Monitoreo solo la ve.
+/// - No ha iniciado turno: supervisor, administrador y monitoreo pueden "Marcar llegada" con un motivo
+///   (por ejemplo, el guarda está en el puesto pero no inició turno en la app). Queda guardado.
+class PunctualityLine extends StatefulWidget {
+  const PunctualityLine(
+      {super.key,
+      required this.p,
+      this.canMark = false,
+      this.canArrive = false,
+      this.onChanged});
+  final Map p;
+  final bool canMark;
+  final bool canArrive;
+  final Future<void> Function()? onChanged;
+
+  @override
+  State<PunctualityLine> createState() => _PunctualityLineState();
+}
+
+class _PunctualityLineState extends State<PunctualityLine> {
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() f, String failMsg) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await f();
+      await widget.onChanged?.call();
+    } catch (e) {
+      if (mounted) {
+        toast(context,
+            '$e'.contains('ya no está activo') ? 'Ese aviso ya no está activo.' : failMsg);
+      }
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _seen() async {
+    final id = widget.p['shift_id'];
+    if (id == null) return;
+    await _run(() async {
+      await supabase.rpc('mark_late_seen', params: {'p_shift': id});
+    }, 'No se pudo marcar como visto. Revise su conexión e intente de nuevo.');
+  }
+
+  Future<void> _arrived() async {
+    final id = widget.p['shift_id'];
+    if (id == null) return;
+    final c = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Marcar llegada'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 3,
+          maxLength: 300,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+              hintText:
+                  'Motivo. Ej.: el guarda está en el puesto, no inició turno en la app.'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: const Text('Marcar llegada')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (reason == null || !mounted) return;
+    if (reason.length < 3) {
+      toast(context, 'Escriba el motivo (mínimo 3 letras).');
+      return;
+    }
+    await _run(() async {
+      await supabase
+          .rpc('mark_arrival', params: {'p_shift': id, 'p_reason': reason});
+    }, 'No se pudo marcar la llegada. Revise su conexión e intente de nuevo.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final who = (p['name'] as String?) ?? 'Guarda';
+    final at = _SiteBoardTileState._hm(p['scheduled'] as String?);
+    final late = (p['late_min'] as num?)?.toInt() ?? 0;
+    final seenBy = (p['seen_by'] as String?) ?? 'el supervisor';
+    final seenAt = _SiteBoardTileState._hm(p['seen_at'] as String?);
+    final started = _SiteBoardTileState._hm(p['started_at'] as String?);
+    final via = p['via'] as String?;
+    // Cómo se supo que llegó (cuando no fue iniciando turno en la app).
+    final how = switch (via) {
+      'handover' => ' · recibió el puesto a las $started sin iniciar turno en la app',
+      'manual' =>
+        ' · llegada marcada por $seenBy a las $seenAt (${p['arrival_reason'] ?? 'sin motivo'})',
+      _ => '',
+    };
+    final (IconData icon, Color color, String text) = switch (p['status']) {
+      'on_time' => (
+          Icons.schedule_rounded,
+          kOk,
+          '$who llegó a tiempo (turno de las $at)$how'
+        ),
+      'late' => (
+          Icons.running_with_errors_rounded,
+          kOrange,
+          '$who llegó $late min tarde (turno de las $at)$how'
+        ),
+      'late_seen' => (
+          Icons.check_circle_outline_rounded,
+          AppColors.muted,
+          via == 'manual'
+              ? '$who (turno de las $at)$how'
+              : '$who llegó $late min tarde (turno de las $at) · visto por $seenBy a las $seenAt$how'
+        ),
+      'missing' => (
+          Icons.error_rounded,
+          AppColors.danger,
+          '$who no ha iniciado su turno de las $at'
+        ),
+      _ => (
+          Icons.hourglass_top_rounded,
+          AppColors.muted,
+          'Turno de $who a las $at: en tolerancia'
+        ),
+    };
+    final status = p['status'];
+    final VoidCallback? action = widget.canMark && status == 'late'
+        ? _seen
+        : (widget.canArrive && status == 'missing' ? _arrived : null);
+    final label = status == 'late' ? 'Visto' : 'Marcar llegada';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text,
+              style: TextStyle(
+                  color: color, fontSize: 13, fontWeight: FontWeight.w600),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis),
+        ),
+        if (action != null) ...[
+          const SizedBox(width: 8),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding: const EdgeInsets.symmetric(horizontal: 14)),
+            onPressed: _busy ? null : action,
+            child: _busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(label),
+          ),
+        ],
+      ]),
+    );
   }
 }

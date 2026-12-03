@@ -349,13 +349,46 @@ class _ResidentHomeState extends State<ResidentHome> {
         const Text('El titular de su casa agrega a la familia y pide permisos de obra.', style: TextStyle(color: AppColors.muted)),
       for (final w in permits)
         Card(
-          child: ListTile(
+          child: Column(children: [
+          ListTile(
             title: Text('${w['description']}'),
             subtitle: Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${hhmmOf(w['time_from'])}–${hhmmOf(w['time_to'])}\n'
-                '${[for (final x in asList(w['workers'])) x['person_name']].join(', ')}'),
+                '${[for (final x in asList(w['workers'])) x['person_name']].join(', ')}'
+                '${w['status'] == 'rejected' ? '\nMotivo: ${(w['review_note'] as String?)?.isNotEmpty == true ? w['review_note'] : 'la administración no dio motivo'}' : ''}'),
             isThreeLine: true,
-            trailing: Pill(w['status'] == 'approved' ? 'Aprobado' : 'Por aprobar', w['status'] == 'approved' ? kOk : kWarn),
+            trailing: Pill(
+                switch (w['status']) { 'approved' => 'Aprobado', 'rejected' => 'Rechazado', _ => 'Por aprobar' },
+                switch (w['status']) { 'approved' => kOk, 'rejected' => AppColors.danger, _ => kWarn }),
           ),
+          if (w['status'] == 'pending')
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Cancelar el permiso'),
+                      content: Text('¿Cancelar "${w['description']}"? Los trabajadores no podrán entrar con él.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
+                        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
+                      ],
+                    ),
+                  );
+                  if (ok != true || !mounted) return;
+                  try {
+                    await supabase.rpc('cancel_works_permit', params: {'p_id': w['id']});
+                    await _load();
+                  } catch (e) {
+                    if (mounted) toast(context, condoError(e));
+                  }
+                },
+                icon: const Icon(Icons.close_rounded),
+                label: const Text('Cancelar permiso'),
+              ),
+            ),
+          ]),
         ),
     ]);
   }

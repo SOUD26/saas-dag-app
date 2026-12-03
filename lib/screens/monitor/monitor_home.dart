@@ -345,6 +345,10 @@ class _MonitorHomeState extends State<MonitorHome> {
       for (final o in (st?['on_duty'] as List?) ?? const [])
         if (o is Map) (o['name'] as String?) ?? '—',
     ];
+    // Quien tiene su turno abierto aquí cuenta como de turno aunque el servidor tarde en reflejarlo.
+    if (_onDuty && !onDuty.contains(widget.profile.fullName)) {
+      onDuty.insert(0, widget.profile.fullName);
+    }
     final required = st?['required'] == true;
     final nobody = onDuty.isEmpty;
     return Panel(
@@ -528,7 +532,14 @@ class _MonitorHomeState extends State<MonitorHome> {
                     if (_sites!.isEmpty)
                       const Text('No hay sitios activos.', style: TextStyle(color: AppColors.muted))
                     else
-                      for (final s in _sites!) SiteBoardTile(site: s, onOpen: _openSite),
+                      for (final s in _sites!)
+                        SiteBoardTile(
+                            site: s,
+                            onOpen: _openSite,
+                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
+                            canMarkSeen: widget.profile.role.name != 'monitoreo',
+                            canMarkArrival: true,
+                            onChanged: _loadSites),
                   ],
                 ],
               );

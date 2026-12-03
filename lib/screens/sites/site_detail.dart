@@ -9,7 +9,7 @@ import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
-import '../supervisor/site_board.dart' show SiteLevel, SiteLevels;
+import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
@@ -794,7 +794,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           ),
         ),
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
-      if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!),
+      if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
       if (s.approved && s.id != null)
         SiteSupervisorsCard(
             siteId: s.id!, companyId: s.companyId, asAdmin: widget.asAdmin),
@@ -1211,6 +1211,17 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           if (!s.active) const Pill('Inactivo', AppColors.muted),
         ]),
       ),
+      if (o?['punctuality'] is Map &&
+          const ['late', 'late_seen', 'missing']
+              .contains((o!['punctuality'] as Map)['status']))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: PunctualityLine(
+              p: o['punctuality'] as Map,
+              canMark: true,
+              canArrive: true,
+              onChanged: _afterChange),
+        ),
       Row(children: [
         Expanded(
           child: OutlinedButton.icon(
@@ -1247,7 +1258,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   style: TextStyle(color: AppColors.muted))),
         ),
       if (s.id != null) ReliefSiteCard(siteId: s.id!),
-      if (s.id != null) SiteAlertsCard(siteId: s.id!),
+      if (s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
       _caption('Revisar', extra: [
         for (final l in [SiteLevel.red, SiteLevel.orange, SiteLevel.yellow])
           if ((counts[l] ?? 0) > 0) _levelDot(l, counts[l]!),

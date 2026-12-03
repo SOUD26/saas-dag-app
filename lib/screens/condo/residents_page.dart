@@ -24,9 +24,9 @@ class ResidentsPage extends StatelessWidget {
         appBar: AppBar(
           title: Text(siteName),
           bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            indicatorColor: Colors.white,
+            labelColor: AppColors.navy,
+            unselectedLabelColor: AppColors.muted,
+            indicatorColor: AppColors.navy,
             tabs: [Tab(text: 'Casas'), Tab(text: 'Obras'), Tab(text: 'Avisos')],
           ),
         ),
@@ -737,6 +737,7 @@ class _WorksTabState extends State<_WorksTab> {
             child: Text('Hora de cierre para trabajadores\nDespués de esta hora, todo trabajador que siga dentro es alerta roja.',
                 style: TextStyle(fontSize: 13)),
           ),
+          const SizedBox(width: 8),
           TimeButton(
             label: 'Cierre',
             value: _curfew,
@@ -773,7 +774,14 @@ class _WorksTabState extends State<_WorksTab> {
               if (w['status'] == 'pending' || w['status'] == 'approved')
                 Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                   TextButton(onPressed: () => _review(w, false), child: Text(w['status'] == 'approved' ? 'Revocar' : 'Rechazar')),
-                  if (w['status'] == 'pending') FilledButton(onPressed: () => _review(w, true), child: const Text('Aprobar')),
+                  if (w['status'] == 'pending')
+                    FilledButton(
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size(110, 44),
+                            backgroundColor: AppColors.navy,
+                            foregroundColor: Colors.white),
+                        onPressed: () => _review(w, true),
+                        child: const Text('Aprobar')),
                 ]),
             ]),
           ),

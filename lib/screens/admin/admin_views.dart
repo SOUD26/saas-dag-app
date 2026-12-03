@@ -16,9 +16,43 @@ import 'admin_ui.dart';
 // ───────────────────────── Sitios ─────────────────────────
 
 class SitesView extends StatelessWidget {
-  const SitesView({super.key, required this.d, required this.reload});
+  const SitesView(
+      {super.key,
+      required this.d,
+      required this.reload,
+      this.filter,
+      this.onFilter});
   final AdminData d;
   final Reload reload;
+
+  /// nosup | noverif | noguards: solo los sitios con ese problema (viene de las tarjetas del panel).
+  final String? filter;
+  final ValueChanged<String?>? onFilter;
+
+  /// Los problemas de un sitio, con palabras (el color nunca es lo único que informa).
+  List<(String, Color)> _problems(ASite s) {
+    if (!s.approved || !s.active) return const [];
+    return [
+      if (d.guardsAt(s.id).isEmpty) ('Sin guardas', AppColors.danger),
+      if (!d.supAssign.values.any((v) => v.contains(s.id)))
+        ('Sin supervisor', kOrange),
+      if (d.sitesWithoutCheckToday.any((x) => x.id == s.id))
+        ('Sin verificación hoy', kWarn),
+    ];
+  }
+
+  bool _matches(ASite s) {
+    switch (filter) {
+      case 'noguards':
+        return s.approved && s.active && d.guardsAt(s.id).isEmpty;
+      case 'nosup':
+        return s.approved && s.active && !d.supAssign.values.any((v) => v.contains(s.id));
+      case 'noverif':
+        return d.sitesWithoutCheckToday.any((x) => x.id == s.id);
+      default:
+        return true;
+    }
+  }
 
   Future<void> _new(BuildContext context) async {
     final cid = d.companyId;
@@ -66,6 +100,10 @@ class SitesView extends StatelessWidget {
               children: [
                 if (!s.approved) Pill(siteStatusLabel(s.status), siteStatusColor(s.status)),
                 if (s.approved && !s.active) const Pill('Inactivo', AppColors.muted),
+                for (final pr in _problems(s)) ...[
+                  const SizedBox(height: 4),
+                  Pill(pr.$1, pr.$2),
+                ],
                 if (pend > 0) ...[
                   const SizedBox(height: 4),
                   Pill('$pend alertas', sevColor(worst)),
@@ -81,7 +119,7 @@ class SitesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final toApprove = d.sites.where((s) => s.status == 'pending').toList();
-    final approved = d.sites.where((s) => s.approved).toList();
+    final approved = d.sites.where((s) => s.approved && _matches(s)).toList();
     final others = d.sites.where((s) => s.status == 'returned' || s.status == 'draft').toList();
     return AdminPage(
       onRefresh: reload,
@@ -142,6 +180,23 @@ class SitesView extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
+        if (filter != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Pill(
+                  switch (filter) {
+                    'noguards' => 'Mostrando: sin guardas',
+                    'nosup' => 'Mostrando: sin supervisor',
+                    _ => 'Mostrando: sin verificación hoy',
+                  },
+                  AppColors.navy),
+              const SizedBox(width: 8),
+              TextButton(
+                  onPressed: () => onFilter?.call(null),
+                  child: const Text('Ver todos')),
+            ]),
+          ),
         if (toApprove.isNotEmpty) ...[
           Text('Por aprobar (${toApprove.length})',
               style: const TextStyle(fontWeight: FontWeight.w800, color: kOrange)),

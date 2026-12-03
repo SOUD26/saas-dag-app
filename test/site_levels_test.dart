@@ -33,6 +33,8 @@ void main() {
     expect(SiteLevels.of(site(guards: const [])),
         SiteLevel.orange); // puesto sin guarda
     expect(SiteLevels.of(site(ps: 'late')), SiteLevel.orange);
+    // Llegada tarde ya marcada "Visto": la tarjeta vuelve a verde.
+    expect(SiteLevels.of(site(ps: 'late_seen')), SiteLevel.ok);
     expect(SiteLevels.of(site(red: 1)), SiteLevel.red);
     expect(SiteLevels.of(site(ps: 'missing')), SiteLevel.red);
     // Lo más grave manda aunque haya cosas menores.
