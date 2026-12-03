@@ -12,6 +12,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_alerts_card.dart';
 import 'beep.dart';
 import '../sites/site_detail.dart' show openSiteDetail;
+import '../admin/supervisors_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
 
@@ -128,8 +129,10 @@ class _MonitorHomeState extends State<MonitorHome> {
       final r = await supabase.rpc('supervisor_overview');
       if (!mounted) return;
       final list = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)]
-        ..removeWhere((x) => x['status'] != 'approved')
-        ..sort((a, b) => SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a)));
+        ..removeWhere((x) => x['status'] != 'approved');
+      await attachAttention(list);
+      list.sort((a, b) => SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a)));
+      if (!mounted) return;
       setState(() => _sites = list);
     } catch (_) {
       // Sin la lista, el tablero de alertas sigue funcionando.
@@ -522,6 +525,8 @@ class _MonitorHomeState extends State<MonitorHome> {
                   const SizedBox(height: 16),
                   const UnreadAlertsBanner(),
                   SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
+                  const SupervisorsCard(),
+                  const SizedBox(height: 16),
                   if (_sites != null) ...[
                     Text('Sitios (${_sites!.length})',
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),

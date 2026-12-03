@@ -157,3 +157,46 @@ Future<bool> showClockReviewDialog(BuildContext context,
   );
   return ok == true;
 }
+
+/// Botón-atajo "Cubrir turno" por sitio: busca los turnos que se pueden cubrir ahora
+/// (en el puesto, por llegar, sin llegada…) y abre el mismo diálogo. Devuelve true si se guardó.
+Future<bool> showSiteCoverPicker(BuildContext context, String siteId) async {
+  List<Map<String, dynamic>> shifts;
+  try {
+    final r = await supabase.rpc('site_cover_shifts', params: {'p_site': siteId});
+    shifts = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+  } catch (e) {
+    if (context.mounted) toast(context, _msg(e, 'No se pudo cargar los turnos. Revise su conexión.'));
+    return false;
+  }
+  if (!context.mounted) return false;
+  if (shifts.isEmpty) {
+    toast(context, 'No hay turnos para cubrir ahora en este sitio.');
+    return false;
+  }
+  Map<String, dynamic>? pick = shifts.length == 1 ? shifts.first : null;
+  if (pick == null) {
+    pick = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+              child: Text('¿Qué turno cubre?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          for (final s in shifts)
+            ListTile(
+              title: Text('${s['guard'] ?? 'Guarda'}'),
+              subtitle: Text(
+                  '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'),
+              onTap: () => Navigator.pop(ctx, s),
+            ),
+        ]),
+      ),
+    );
+  }
+  if (pick == null || !context.mounted) return false;
+  return showCoverDialog(context,
+      shiftId: '${pick['shift_id']}',
+      guardName: (pick['guard'] as String?) ?? 'el guarda',
+      startsAt: DateTime.tryParse('${pick['starts_at']}')?.toLocal());
+}

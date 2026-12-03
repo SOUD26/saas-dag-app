@@ -58,6 +58,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
     var n = 0;
     if (((s['pending_red'] as num?) ?? 0) > 0) n += 100;
     if (((s['pending_alerts'] as num?) ?? 0) > 0) n += 10;
+    n += 20 * (((s['unanswered'] as num?) ?? 0).toInt().clamp(0, 4));
     if ((s['on_duty'] as List? ?? const []).isEmpty &&
         ((s['posts'] as num?) ?? 0) > 0) n += 5;
     final ps = (s['punctuality'] as Map?)?['status'];
@@ -306,6 +307,21 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
                       color: AppColors.muted, size: 18),
                 ]),
               ),
+          if (widget.canMarkSeen)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 32)),
+                onPressed: () async {
+                  final ok = await showSiteCoverPicker(context, s['id'] as String);
+                  if (ok) await widget.onChanged?.call();
+                },
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('Cubrir turno'),
+              ),
+            ),
           if (punct != null)
             _punctLine(punct,
                 canMark: widget.canMarkSeen,
@@ -349,16 +365,37 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
 
 enum SiteLevel { ok, yellow, orange, red }
 
+/// Une a cada sitio sus avisos sin respuesta (`sites_attention`): así ninguna tarjeta dice
+/// "todo en orden" mientras haya un aviso sin atender, aunque ya haya pasado al administrador.
+Future<void> attachAttention(List<Map<String, dynamic>> sites) async {
+  try {
+    final r = await supabase.rpc('sites_attention');
+    final by = <String, Map>{
+      for (final x in (r as List)) '${(x as Map)['site_id']}': x,
+    };
+    for (final s in sites) {
+      final a = by['${s['id']}'];
+      s['unanswered'] = a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
+      s['unanswered_min'] = a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
+      s['unanswered_escalated'] = a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
+    }
+  } catch (_) {
+    // Sin este dato la tarjeta usa lo que ya tenía.
+  }
+}
+
 class SiteLevels {
   static SiteLevel of(Map<String, dynamic> s) {
     final red = ((s['pending_red'] as num?) ?? 0).toInt();
     final pend = ((s['pending_alerts'] as num?) ?? 0).toInt();
+    final un = ((s['unanswered'] as num?) ?? 0).toInt();
     final posts = ((s['posts'] as num?) ?? 0).toInt();
     final noDuty = (s['on_duty'] as List? ?? const []).isEmpty;
     final ps = (s['punctuality'] as Map?)?['status'];
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
     if (red > 0 || ps == 'missing') return SiteLevel.red;
-    if (pend >= 3 || (posts > 0 && noDuty) || ps == 'late') {
+    // Un aviso sin respuesta nunca deja el sitio en verde.
+    if (un > 0 || pend >= 3 || (posts > 0 && noDuty) || ps == 'late') {
       return SiteLevel.orange;
     }
     if (pend > 0 || s['missing_emergency'] != null || missed > 0) {
@@ -376,6 +413,13 @@ class SiteLevels {
     final ps = (s['punctuality'] as Map?)?['status'];
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
     final parts = <String>[];
+    final un = ((s['unanswered'] as num?) ?? 0).toInt();
+    if (un > 0) {
+      final esc = ((s['unanswered_escalated'] as num?) ?? 0).toInt();
+      final mins = ((s['unanswered_min'] as num?) ?? 0).toInt();
+      parts.add('$un aviso${un == 1 ? '' : 's'} sin respuesta (hace $mins min)'
+          '${esc > 0 ? ' · supervisor sin responder' : ''}');
+    }
     switch (l) {
       case SiteLevel.red:
         if (red > 0) {
@@ -395,7 +439,7 @@ class SiteLevels {
         }
         if (missed > 0) parts.add('Reportes con foto sin hacer');
       case SiteLevel.ok:
-        parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
+        if (un == 0) parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
     }
     return parts.join(' · ');
   }

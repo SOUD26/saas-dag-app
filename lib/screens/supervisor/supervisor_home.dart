@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_live.dart';
@@ -37,6 +39,10 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
   final _alerts = GlobalKey<SiteAlertsCardState>();
   Map<String, String> _photos = const {}; // id del guarda → foto firmada
+  // Última vez que el supervisor tocó la pantalla; cada minuto, si la usó hace poco, avisa al servidor.
+  // Así el administrador y monitoreo ven si está activo (y no solo con la app abierta sobre la mesa).
+  DateTime _touched = DateTime.now();
+  Timer? _beat;
 
   @override
   void initState() {
@@ -47,7 +53,16 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     AlertLive.instance.start();
     AlertLive.instance.tick.addListener(_load);
     AlertLive.instance.unread.addListener(_onUnread);
+    _sendBeat();
+    _beat = Timer.periodic(const Duration(minutes: 1), (_) => _sendBeat());
     _load();
+  }
+
+  Future<void> _sendBeat() async {
+    if (!mounted || DateTime.now().difference(_touched) > const Duration(minutes: 3)) return;
+    try {
+      await supabase.rpc('supervisor_beat');
+    } catch (_) {}
   }
 
   void _onUnread() {
@@ -56,6 +71,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
 
   @override
   void dispose() {
+    _beat?.cancel();
     AlertLive.instance.tick.removeListener(_load);
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
@@ -82,6 +98,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       final list = [
         for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
       ];
+      await attachAttention(list);
+      if (!mounted) return;
       setState(() {
         _sites = list;
         _error = null;
@@ -387,7 +405,10 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       ]);
     }
 
-    return Scaffold(
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _touched = DateTime.now(),
+      child: Scaffold(
       extendBody: true, // la barra de abajo flota sobre el contenido
       body: DecoratedBox(
         decoration: const BoxDecoration(
@@ -412,6 +433,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
               id: 2, icon: LineIcons.more, label: 'Más', badge: returned),
         ],
       ),
-    );
+    ));
   }
 }

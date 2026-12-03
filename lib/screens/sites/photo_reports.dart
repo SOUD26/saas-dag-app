@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
+import 'alert_chat.dart' show AlertChatPage;
 import 'site_data.dart' show EditContact, kOrange;
 
 // Reportes de punto con foto (fase 1). Diseño en `plan-reportes-foto`.
@@ -45,7 +46,7 @@ const _statusLabel = {
   'pending': 'Pendiente',
   'done': 'Hecha',
   'expired': 'Vencida',
-  'cannot_leave': 'No pudo salir',
+  'cannot_leave': 'No pudo tomarla',
   'cancelled': 'Cancelada',
 };
 
@@ -773,6 +774,28 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     return 'Solicitud de la central';
   }
 
+  /// Conversación de la solicitud: ahí llega la respuesta del guarda y se le puede preguntar.
+  Future<void> _openChat(String taskId) async {
+    try {
+      final r = await supabase
+          .from('alerts')
+          .select('id, title')
+          .eq('source', 'photo')
+          .eq('source_id', taskId)
+          .maybeSingle();
+      if (!mounted) return;
+      if (r == null) {
+        toast(context, 'Esta solicitud es anterior a las conversaciones.');
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => AlertChatPage(alertId: r['id'] as String, title: r['title'] as String?, onChanged: _load)));
+      if (mounted) _load();
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo abrir la conversación. Revisa tu conexión.');
+    }
+  }
+
   Widget _taskRow(Map<String, dynamic> t, String pointName) {
     final status = t['status'] as String? ?? 'pending';
     final path = t['photo_path'] as String?;
@@ -823,6 +846,18 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
                 ]),
                 if (done != null) Text(done, style: const TextStyle(fontSize: 13)),
                 if (extras.isNotEmpty) Text(extras.join(' · '), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                if (t['kind'] == 'request')
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 40)),
+                      onPressed: () => _openChat(t['id'] as String),
+                      icon: const Icon(Icons.forum_outlined, size: 18),
+                      label: Text(status == 'cannot_leave' || status == 'expired'
+                          ? 'Ver respuesta y preguntar al guarda'
+                          : 'Conversación con el guarda'),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -11,6 +11,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'escalation_card.dart';
+import 'supervisors_card.dart';
 import '../../modules.dart';
 import 'monitor_settings_card.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
@@ -413,6 +414,7 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
+        const SupervisorsCard(),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
