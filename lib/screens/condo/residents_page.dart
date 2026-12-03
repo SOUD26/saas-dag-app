@@ -657,7 +657,10 @@ class _UnitSheetState extends State<_UnitSheet> {
               IconButton(onPressed: _max < 20 ? () => setState(() => _max++) : null, icon: const Icon(Icons.add_rounded)),
             ]),
             Row(children: [
-              OutlinedButton(onPressed: _saveSettings, child: const Text('Guardar ocupación')),
+              OutlinedButton(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: _saveSettings,
+                  child: const Text('Guardar ocupación')),
               const Spacer(),
               if (members.isNotEmpty)
                 TextButton(onPressed: _moveOut, child: const Text('Mudanza', style: TextStyle(color: AppColors.danger))),

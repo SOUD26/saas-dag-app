@@ -398,16 +398,20 @@ class _MonitorHomeState extends State<MonitorHome> {
               ),
             Row(
               children: [
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _makeCode,
-                  icon: const Icon(Icons.vpn_key_rounded),
-                  label: const Text('Código de relevo'),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _makeCode,
+                    icon: const Icon(Icons.vpn_key_rounded),
+                    label: const Text('Código de relevo', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ),
                 const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _end,
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  label: const Text('Terminar turno'),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _end,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Terminar turno', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ),
               ],
             ),

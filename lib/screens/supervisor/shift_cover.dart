@@ -268,17 +268,22 @@ class _CoverPendingBannerState extends State<CoverPendingBanner> {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: const Color(0xFFE8780C)),
           ),
-          child: Row(children: [
-            const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
-                'Marque su llegada al estar en el sitio antes de las ${_hm(DateTime.parse('${it['deadline']}'))}.',
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
+                  'Marque su llegada al estar en el sitio antes de las ${_hm(DateTime.parse('${it['deadline']}'))}.',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
+            ]),
+            const SizedBox(height: 10),
+            // El tema pone a los botones ancho infinito: va debajo, nunca dentro de un Row.
             FilledButton(
               onPressed: _busy
                   ? null
