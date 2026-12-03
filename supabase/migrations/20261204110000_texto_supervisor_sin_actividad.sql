@@ -46,9 +46,9 @@ begin
                   case when v_last is null then ' no ha abierto la app en todo el turno'
                        else ' lleva ' || greatest(1, floor(extract(epoch from (now() - v_last)) / 60))::int ||
                             ' min sin abrir la app (última vez a las ' || v_hm || ')' end ||
-                  ' y hay guardas de turno a su cargo' ||
+                  ' mientras hay guardas en turno' ||
                   case when v_sites like '%,%' then ' en ' || v_sites else '' end ||
-                  '. El límite de la empresa es ' || r.lim || ' min.' ||
+                  '. Límite de la empresa: ' || r.lim || ' min.' ||
                   case when ua.id is not null
                        then ' No atendió la alerta #' || coalesce(ua.case_no::text, '?') || ' ' || ua.title ||
                             case when ua.site_name is not null then ' en ' || ua.site_name else '' end || '.'
