@@ -22,7 +22,8 @@ bool canCoverState(String? state) =>
 /// "Cubrir turno": el guarda avisó que no llega, se enfermó o se retiró. Se anota quién cubre de verdad
 /// (otro guarda del sitio, o quien está llamando) y desde qué hora; queda para la planilla.
 /// Devuelve true si se guardó.
-Future<bool> showCoverDialog(BuildContext context, {required String shiftId, required String guardName}) async {
+Future<bool> showCoverDialog(BuildContext context,
+    {required String shiftId, required String guardName, DateTime? startsAt}) async {
   List<Map<String, dynamic>> guards = const [];
   try {
     final r = await supabase.rpc('shift_cover_candidates', params: {'p_shift': shiftId});
@@ -33,7 +34,9 @@ Future<bool> showCoverDialog(BuildContext context, {required String shiftId, req
   }
   if (!context.mounted) return false;
   String? who; // null = yo
-  var from = DateTime.now();
+  // Turno que aún no empieza: se cubre por adelantado y la hora "desde" es su inicio.
+  final advance = startsAt != null && startsAt.isAfter(DateTime.now());
+  var from = advance ? startsAt : DateTime.now();
   final note = TextEditingController();
   final ok = await showDialog<bool>(
     context: context,
@@ -66,7 +69,10 @@ Future<bool> showCoverDialog(BuildContext context, {required String shiftId, req
               ),
             const SizedBox(height: 6),
             Row(children: [
-              Expanded(child: Text('Cubre desde las ${_hm(from)}', style: const TextStyle(fontWeight: FontWeight.w700))),
+              Expanded(
+                  child: Text(advance ? 'Cubre desde que empieza el turno (${_hm(from)})' : 'Cubre desde las ${_hm(from)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700))),
+              if (!advance)
               TextButton(
                 onPressed: () async {
                   final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(from.toLocal()));
@@ -100,7 +106,7 @@ Future<bool> showCoverDialog(BuildContext context, {required String shiftId, req
                 await supabase.rpc('shift_cover', params: {
                   'p_shift': shiftId,
                   'p_covered_by': who,
-                  'p_from': from.toUtc().toIso8601String(),
+                  'p_from': advance ? null : from.toUtc().toIso8601String(),
                   'p_note': note.text.trim(),
                 });
                 if (ctx.mounted) Navigator.pop(ctx, true);
