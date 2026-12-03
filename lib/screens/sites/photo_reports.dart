@@ -105,9 +105,12 @@ Future<List<PhotoStatus>> loadPhotoOverview(String? companyId) async {
 /// "Último reporte hace X" por sitio, en naranja/rojo si pasó el máximo. Se calcula al leer, así que
 /// sirve de respaldo si la tarea programada falla. Si ningún sitio usa reportes con foto, no se muestra.
 class PhotoOverviewCard extends StatefulWidget {
-  const PhotoOverviewCard({super.key, required this.companyId, required this.onOpenSite});
+  const PhotoOverviewCard({super.key, required this.companyId, required this.onOpenSite, this.refresh});
   final String? companyId;
   final void Function(String siteId) onOpenSite;
+
+  /// Cuando cambia (el panel recargó sus datos), se vuelve a pedir el resumen SIN vaciar lo que ya se ve.
+  final Object? refresh;
 
   @override
   State<PhotoOverviewCard> createState() => _PhotoOverviewCardState();
@@ -125,7 +128,7 @@ class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
   @override
   void didUpdateWidget(PhotoOverviewCard old) {
     super.didUpdateWidget(old);
-    if (old.companyId != widget.companyId) _load();
+    if (old.companyId != widget.companyId || !identical(old.refresh, widget.refresh)) _load();
   }
 
   Future<void> _load() async {
