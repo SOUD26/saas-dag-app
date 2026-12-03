@@ -1,0 +1,122 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../sites/site_data.dart' show kOrange;
+import 'admin_ui.dart' show Panel, Pill, kOk;
+
+/// Quién vigila al que vigila: cada supervisor con su última actividad en la app y los avisos de sus
+/// sitios que siguen sin respuesta. Lo ven el administrador y monitoreo (`supervisors_status`).
+/// "Sin actividad" solo se marca si tiene guardas de turno (límite en minutos por empresa).
+class SupervisorsCard extends StatefulWidget {
+  const SupervisorsCard({super.key});
+
+  @override
+  State<SupervisorsCard> createState() => _SupervisorsCardState();
+}
+
+class _SupervisorsCardState extends State<SupervisorsCard> {
+  List<Map<String, dynamic>>? _rows;
+  int _limit = 30;
+  bool _failed = false;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _poll = Timer.periodic(const Duration(seconds: 60), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('supervisors_status') as Map;
+      if (!mounted) return;
+      setState(() {
+        _limit = ((r['limit_minutes'] as num?) ?? 30).toInt();
+        _rows = [for (final x in (r['supervisors'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+        _failed = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  static String _ago(int? min) {
+    if (min == null) return 'todavía no ha usado la app';
+    if (min < 1) return 'hace un momento';
+    if (min < 60) return 'hace $min min';
+    final h = min ~/ 60;
+    return 'hace $h h ${min % 60} min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rows;
+    if (rows == null) {
+      return _failed
+          ? const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: Text('No se pudo cargar a los supervisores.', style: TextStyle(color: AppColors.muted)))
+          : const SizedBox.shrink();
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final bad = rows.where((r) => r['idle'] == true || ((r['unanswered'] as num?) ?? 0) > 0).length;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(bad > 0 ? Icons.warning_amber_rounded : Icons.verified_user_outlined,
+                color: bad > 0 ? kOrange : AppColors.navy),
+            const SizedBox(width: 10),
+            const Expanded(
+                child: Text('Supervisores', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+          ]),
+          const SizedBox(height: 2),
+          Text(
+              'Se marca "sin actividad" si no usan la app por más de $_limit min mientras hay guardas de turno en sus sitios.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+          const SizedBox(height: 8),
+          for (final r in rows) _row(r),
+        ]),
+      ),
+    );
+  }
+
+  Widget _row(Map<String, dynamic> r) {
+    final idle = r['idle'] == true;
+    final un = ((r['unanswered'] as num?) ?? 0).toInt();
+    final onDuty = ((r['on_duty_sites'] as num?) ?? 0).toInt();
+    final sites = [for (final s in (r['sites'] as List? ?? const [])) '$s'];
+    final min = (r['idle_minutes'] as num?)?.toInt();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+              child: Text('${r['name'] ?? 'Supervisor'}',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+          if (idle) const Pill('Sin actividad', AppColors.danger),
+          if (un > 0) ...[
+            const SizedBox(width: 6),
+            Pill('$un sin responder', kOrange),
+          ],
+          if (!idle && un == 0) Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
+        ]),
+        Text(
+            'Última actividad: ${_ago(min)}'
+            '${sites.isEmpty ? ' · sin sitios asignados' : ' · ${sites.join(', ')}'}',
+            style: TextStyle(color: idle ? AppColors.danger : AppColors.muted, fontSize: 13)),
+      ]),
+    );
+  }
+}

@@ -374,10 +374,89 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
     }
   }
 
+  /// "No puedo": el guarda dice la razón real (opciones rápidas o texto libre) y le llega a quien pidió la foto.
+  Future<String?> _askReason() {
+    const quick = [
+      'Estoy solo en la garita',
+      'Atendiendo una llamada del supervisor',
+      'Atendiendo un ingreso o una visita',
+      'Hay una situación en el sitio',
+    ];
+    final other = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        Dialog(
+          insetPadding: const EdgeInsets.all(20),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('¿Por qué no puede tomar la foto?',
+                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                const SizedBox(height: 6),
+                const Text('Le llega a quien la pidió. Escoja una razón o escriba la suya.',
+                    style: TextStyle(fontSize: 17, color: gSoft, height: 1.3)),
+                const SizedBox(height: 14),
+                for (final q in quick)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 54),
+                        alignment: Alignment.centerLeft,
+                        textStyle: const TextStyle(fontFamily: gFont, fontSize: 18, fontWeight: FontWeight.w700),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(q),
+                      child: Text(q),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: other,
+                  minLines: 2,
+                  maxLines: 4,
+                  maxLength: 300,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(fontSize: 18),
+                  decoration: const InputDecoration(
+                      labelText: 'Otra razón', hintText: 'Escriba qué está pasando', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                GuardMainButton(
+                  label: 'Enviar mi razón',
+                  color: gAmber,
+                  onTap: () {
+                    final v = other.text.trim();
+                    if (v.length < 3) return;
+                    Navigator.of(ctx).pop(v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 54),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancelar', style: TextStyle(fontSize: 18)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).whenComplete(other.dispose);
+  }
+
   Future<void> _cannotLeave(Map<String, dynamic> t) async {
-    final ok = await askYesNo(context, '¿No puede salir ahora?',
-        sub: 'Queda registrado que está solo en la garita.', yes: 'No puedo salir', no: 'Cancelar', color: gAmber);
-    if (!ok || !mounted) return;
+    final reason = await _askReason();
+    if (reason == null || !mounted) return;
     final id = t['id'] as String;
     final s = widget.session;
     await s.enqueue(GuardOp(
@@ -387,12 +466,16 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       at: DateTime.now(),
       params: {
         'p_task': id,
-        'p_note': 'No puedo salir ahora (solo en garita)',
+        'p_note': reason,
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
       },
     ));
     setState(() => _done.add(id));
     unawaited(s.sync());
+    if (mounted) {
+      await showDone(context,
+          title: 'Enviado', sub: 'Quien pidió la foto ya recibe su razón. Si pregunta algo, le llega a su aviso.');
+    }
   }
 
   @override
@@ -449,7 +532,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
             ),
           TextButton(
             onPressed: _busy ? null : () => _cannotLeave(t),
-            child: const Text('No puedo salir ahora (solo en garita)',
+            child: const Text('No puedo tomar la foto ahora',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gAmber)),
           ),
         ],

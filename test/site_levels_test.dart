@@ -24,6 +24,7 @@ Map<String, dynamic> site(
     };
 
 void main() {
+  unansweredTests();
   test('el color de un sitio sale de su problema más grave', () {
     expect(SiteLevels.of(site()), SiteLevel.ok);
     expect(SiteLevels.of(site(pend: 1)), SiteLevel.yellow);
@@ -70,5 +71,23 @@ void main() {
     ]..sort(SiteLevels.compare);
     expect(list.map((s) => s['name']),
         ['Rojo', 'Naranja con más', 'Naranja', 'Amarillo', 'Verde']);
+  });
+}
+
+void unansweredTests() {
+  test('un aviso sin respuesta nunca deja el sitio en "todo en orden"', () {
+    final s = site()..addAll({'unanswered': 1, 'unanswered_min': 20, 'unanswered_escalated': 1});
+    final l = SiteLevels.of(s);
+    expect(l, isNot(SiteLevel.ok));
+    final text = SiteLevels.label(s, l);
+    expect(text, contains('sin respuesta'));
+    expect(text, contains('supervisor sin responder'));
+    expect(text, isNot(contains('Todo en orden')));
+  });
+
+  test('sin avisos sin respuesta, el sitio sigue en orden', () {
+    final s = site()..addAll({'unanswered': 0});
+    expect(SiteLevels.of(s), SiteLevel.ok);
+    expect(SiteLevels.label(s, SiteLevel.ok), 'Todo en orden');
   });
 }

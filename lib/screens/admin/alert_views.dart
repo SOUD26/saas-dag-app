@@ -107,7 +107,7 @@ class AlertTile extends StatelessWidget {
                       Pill(sevLabel(a.severity), color),
                       if (a.escalated) ...[
                         const SizedBox(height: 6),
-                        Pill(a.escalatedAuto ? 'Escalada sola' : 'Pasada a ti', AppColors.danger),
+                        Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger),
                       ] else if (a.reviewPending) ...[
                         const SizedBox(height: 6),
                         Pill('Por revisar', AppColors.warn),
