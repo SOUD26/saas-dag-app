@@ -21,6 +21,7 @@ import 'admin_access.dart';
 import 'alert_views.dart';
 import 'admin_sheets.dart';
 import 'admin_shifts.dart';
+import '../supervisor/shift_cover.dart' show CoverPendingBanner;
 import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
@@ -138,10 +139,10 @@ class _AdminHomeState extends State<AdminHome> {
                 ? DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: d.companyId,
-                      dropdownColor: AppColors.navy,
-                      iconEnabledColor: Colors.white,
+                      dropdownColor: Colors.white,
+                      iconEnabledColor: AppColors.ink,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
                       ),
@@ -195,6 +196,7 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
           body: Column(
             children: [
+              if (!widget.preview) const CoverPendingBanner(),
               if (widget.preview)
                 Container(
                   width: double.infinity,

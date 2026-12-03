@@ -29,6 +29,7 @@ import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
+import '../supervisor/shift_cover.dart' show coverArrive;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -44,6 +45,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _loading = true;
   bool _allThreads = false;
   bool _closing = false;
+  bool _coverBusy = false;
   Timer? _timer;
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
@@ -618,7 +620,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final phone = sup?['phone'] as String?;
     final cov = s.covering;
     final covSince = cov == null ? null : DateTime.tryParse('${cov['since']}')?.toLocal();
-    final coverText = cov == null || covSince == null ? null : 'Cubriendo a ${cov['for_name'] ?? 'otro guarda'} desde las ${hhmm(covSince)}';
+    final coverText = cov == null || covSince == null
+        ? null
+        : '${cov['for_name'] == null ? 'Cubriendo el puesto sin guarda' : 'Cubriendo a ${cov['for_name']}'} desde las ${hhmm(covSince)}';
+    final coverWaiting = cov != null && cov['needs_arrival'] == true && cov['arrived_at'] == null;
     final shiftText = coverText != null
         ? coverText
         : duty != null
@@ -655,6 +660,32 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ),
         _syncCard(s),
+        if (coverWaiting)
+          GuardCard(
+            color: const Color(0xFFFFF4E5),
+            border: const Color(0xFFE8780C),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
+                  '(se verifica con el GPS).',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              GuardButton(
+                icon: Icons.place_rounded,
+                label: 'Llegué al sitio',
+                color: gNavy,
+                height: 68,
+                onTap: _coverBusy
+                    ? null
+                    : () async {
+                        setState(() => _coverBusy = true);
+                        final ok = await coverArrive(context, '${cov['shift_id']}');
+                        if (mounted) setState(() => _coverBusy = false);
+                        if (ok) await s.refresh();
+                      },
+              ),
+            ]),
+          ),
         if (s.pendingReport != null)
           GuardAlertBanner(
             level: GuardAlertLevel.red,

@@ -116,8 +116,12 @@ class AAlert {
     this.suggestedFault,
     this.escalatedAuto = false,
     this.caseNo,
+    this.relatedAlertId,
+    this.repeatCount = 0,
   });
   final int? caseNo;
+  final String? relatedAlertId; // caso al que remite (p. ej. la alerta que el supervisor no atendió)
+  final int repeatCount; // cuántas veces se repitió el mismo hecho dentro de este caso
   final String caseState; // open | escalated | closed
   final String? caseOutcome; // justified | fault
   final String? faultType;
@@ -169,6 +173,7 @@ class AShift {
     this.coveredBy,
     this.coveredFrom,
     this.coverNote,
+    this.coverArrivedAt,
   });
   final String id;
   final String siteId;
@@ -185,6 +190,7 @@ class AShift {
   final String? coveredBy; // quién cubrió de verdad (si el turno quedó cubierto)
   final DateTime? coveredFrom;
   final String? coverNote;
+  final DateTime? coverArrivedAt; // cuándo llegó al sitio quien cubre (con GPS)
 }
 
 /// Persona de la empresa (cualquier rol menos súper admin) para el panel de accesos.
@@ -437,7 +443,15 @@ class AdminData {
   }
 
   String siteName(String? id) => site(id)?.name ?? 'Sitio sin nombre';
-  String guardName(String? id) => guard(id)?.name ?? 'Persona no identificada';
+  /// Nombre de una persona: primero los guardas, luego el resto del personal (supervisor, monitoreo, administrador).
+  String guardName(String? id) {
+    final g = guard(id);
+    if (g != null) return g.name;
+    for (final s in staff) {
+      if (s.id == id) return s.name;
+    }
+    return 'Persona no identificada';
+  }
 
   String clientName(String? id) {
     for (final c in clients) {
@@ -518,7 +532,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no')
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count')
       .gte('created_at', since.toIso8601String())
       .order('created_at', ascending: false)
       .limit(1000);
@@ -527,7 +541,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final shiftRowsAll = await supabase
       .from('shift_log')
       .select(
-          'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note')
+          'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at')
       .gte('starts_at', nowUtc.subtract(const Duration(days: 30)).toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
@@ -676,6 +690,8 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           suggestedFault: r['suggested_fault'] as String?,
           escalatedAuto: r['escalated_auto'] == true,
           caseNo: r['case_no'] as int?,
+          relatedAlertId: r['related_alert_id'] as String?,
+          repeatCount: (r['repeat_count'] as num?)?.toInt() ?? 0,
         ),
     ],
     guards: [
@@ -707,6 +723,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           coveredBy: r['covered_by_name'] as String?,
           coveredFrom: r['covered_from'] == null ? null : DateTime.parse(r['covered_from'] as String),
           coverNote: r['cover_note'] as String?,
+          coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
         ),
     ],
     verifs: [

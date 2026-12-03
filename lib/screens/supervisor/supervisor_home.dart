@@ -20,6 +20,7 @@ import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
 import '../sites/visit_history.dart';
+import 'shift_cover.dart' show CoverPendingBanner;
 import 'site_board.dart';
 
 /// Pantalla del supervisor: lo que hay que atender y cómo está cada sitio ahora
@@ -417,7 +418,13 @@ class _SupervisorHomeState extends State<SupervisorHome> {
               end: Alignment.bottomCenter,
               colors: [AppColors.bg, AppColors.bgBottom]),
         ),
-        child: SafeArea(bottom: false, child: body),
+        child: SafeArea(
+          bottom: false,
+          child: Column(children: [
+            const CoverPendingBanner(),
+            Expanded(child: body),
+          ]),
+        ),
       ),
       bottomNavigationBar: AppNavBar(
         selected: _tab,
