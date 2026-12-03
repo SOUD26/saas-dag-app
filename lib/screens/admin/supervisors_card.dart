@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'admin_ui.dart' show Panel, Pill, kOk;
+import 'supervisor_file_page.dart';
 
 /// Quién vigila al que vigila: cada supervisor con su última actividad en la app y los avisos de sus
 /// sitios que siguen sin respuesta. Lo ven el administrador y monitoreo (`supervisors_status`).
@@ -98,7 +99,9 @@ class _SupervisorsCardState extends State<SupervisorsCard> {
     final onDuty = ((r['on_duty_sites'] as num?) ?? 0).toInt();
     final sites = [for (final s in (r['sites'] as List? ?? const [])) '$s'];
     final min = (r['idle_minutes'] as num?)?.toInt();
-    return Padding(
+    return InkWell(
+      onTap: () => openSupervisorFile(context, '${r['id']}', name: '${r['name'] ?? 'Supervisor'}'),
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -116,7 +119,8 @@ class _SupervisorsCardState extends State<SupervisorsCard> {
             'Última actividad: ${_ago(min)}'
             '${sites.isEmpty ? ' · sin sitios asignados' : ' · ${sites.join(', ')}'}',
             style: TextStyle(color: idle ? AppColors.danger : AppColors.muted, fontSize: 13)),
+        const Text('Ver ficha y desempeño ›', style: TextStyle(color: AppColors.navy, fontSize: 13, fontWeight: FontWeight.w700)),
       ]),
-    );
+    ));
   }
 }

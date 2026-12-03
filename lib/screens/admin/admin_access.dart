@@ -10,6 +10,7 @@ import 'admin_sheets.dart';
 import 'admin_ui.dart';
 import 'staff_file.dart' show DocAlert;
 import 'staff_form.dart';
+import 'supervisor_file_page.dart';
 
 const _roleOrder = ['guard', 'supervisor', 'company_admin', 'client', 'resident'];
 
@@ -134,6 +135,12 @@ class _PersonnelViewState extends State<PersonnelView> {
                     if (x.active && d.alertsOf(x.id).isNotEmpty) ...[
                       _DocBadge(alerts: d.alertsOf(x.id)),
                       const SizedBox(width: 6),
+                    ],
+                    if (x.active && x.role == 'supervisor') ...[
+                      TextButton(
+                        onPressed: () => openSupervisorFile(context, x.id, name: x.name),
+                        child: const Text('Desempeño'),
+                      ),
                     ],
                     if (!x.active)
                       const Pill('Inactivo', AppColors.muted)

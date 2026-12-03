@@ -12,6 +12,7 @@ import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'relief_contacts.dart';
 
 IconData _sourceIcon(String s) {
   switch (s) {
@@ -310,20 +311,36 @@ class _AlertSheetState extends State<_AlertSheet> {
           _row('Cuándo', fmtWhen(a.createdAt)),
           if (verif?.distance != null) _row('Distancia', '${verif!.distance!.round()} m del sitio'),
           if (verif?.score != null) _row('Parecido', '${(verif!.score! * 100).round()} %'),
+          if (a.source == 'relief' && a.title == 'Puesto sin guarda' && a.reviewedAt == null) ...[
+            const SizedBox(height: 14),
+            ReliefContacts(
+                alertId: a.id, title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
+          ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
             Builder(builder: (ctx) {
               final unread = AlertLive.instance.unreadOf(a.id);
-              return FilledButton.icon(
-                style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 52), backgroundColor: unread > 0 ? AppColors.danger : null),
-                onPressed: () => openAlertChat(ctx, a.id,
-                    title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
-                icon: const Icon(Icons.forum_rounded),
-                label: Text(unread > 0
-                    ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'
-                    : 'Abrir la conversación con el guarda'),
-              );
+              final leaving = a.source == 'relief' && a.title == 'Puesto sin guarda' && a.relatedGuardId == null;
+              final who = d.guardName(a.guardId);
+              final label = unread > 0
+                  ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'
+                  : (leaving ? 'Conversación con el guarda que entregó ($who)' : 'Abrir la conversación con el guarda');
+              void open() => openAlertChat(ctx, a.id,
+                  title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload());
+              final danger = unread > 0 ? AppColors.danger : null;
+              // Si el guarda ya entregó y se fue, la conversación con él es secundaria.
+              return leaving
+                  ? OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48), foregroundColor: danger),
+                      onPressed: open,
+                      icon: const Icon(Icons.forum_outlined),
+                      label: Text(label))
+                  : FilledButton.icon(
+                      style: FilledButton.styleFrom(minimumSize: const Size(0, 52), backgroundColor: danger),
+                      onPressed: open,
+                      icon: const Icon(Icons.forum_rounded),
+                      label: Text(label));
             }),
           ],
           if (a.source == 'handover') ...[

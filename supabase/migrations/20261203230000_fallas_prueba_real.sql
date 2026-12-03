@@ -609,3 +609,134 @@ begin
     perform cron.schedule('supervisor-idle', '* * * * *', 'select private.supervisor_idle_tick()');
   end if;
 end $$;
+
+-- ============================================================ 4) "PUESTO SIN GUARDA": A QUIÉN SE CONTACTA
+-- Después de una entrega el guarda saliente ya se fue: la acción principal es el relevo que debía
+-- llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
+create or replace function public.alert_contacts(p_alert_id uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+begin
+  select * into a from public.alerts where id = p_alert_id;
+  if not found or not private.case_can_act(a) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'guard', (select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
+                from public.profiles p where p.id = a.guard_id),
+    'due', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone,
+                                          'shift_id', sh.id, 'starts_at', sh.starts_at, 'state', st.state)
+                       order by sh.starts_at)
+        from public.shifts sh
+        join public.profiles p on p.id = sh.guard_id and p.active
+        cross join lateral (select private.shift_state(sh.id) ->> 'state' as state) st
+       where sh.site_id = a.site_id and not sh.cancelled
+         and sh.starts_at <= now() + interval '30 minutes' and sh.ends_at > now()
+         and st.state in ('esperando', 'sin_llegada', 'ausente')), '[]'::jsonb),
+    'supervisors', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone,
+                                          'last_activity_at', private.supervisor_last_activity(p.id))
+                       order by p.full_name)
+        from public.supervisor_sites ss
+        join public.profiles p on p.id = ss.supervisor_id and p.active
+       where ss.site_id = a.site_id), '[]'::jsonb));
+end $$;
+revoke all on function public.alert_contacts(uuid) from public, anon;
+grant execute on function public.alert_contacts(uuid) to authenticated;
+
+-- Abre la conversación con el guarda que debía llegar: pasa a ser "el guarda" del caso (el saliente
+-- queda como relacionado) y desde ahí se le escribe y le llegan los avisos.
+create or replace function public.alert_contact_guard(p_alert_id uuid, p_guard uuid)
+returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_by text;
+begin
+  select * into a from public.alerts where id = p_alert_id for update;
+  if not found or not private.case_can_act(a) or a.case_state = 'closed' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if a.guard_id is not distinct from p_guard then return; end if;
+  select full_name into v_name from public.profiles
+   where id = p_guard and company_id = a.company_id and role::text = 'guard' and active;
+  if v_name is null then
+    raise exception 'guarda inválido' using errcode = '22023';
+  end if;
+  select full_name into v_by from public.profiles where id = v_uid;
+  update public.alerts set related_guard_id = coalesce(guard_id, related_guard_id), guard_id = p_guard where id = a.id;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, v_uid, v_by, private.alert_actor_role(), 'contact_guard',
+          'Se abrió la conversación con ' || v_name || ' (debía llegar al relevo)');
+end $$;
+revoke all on function public.alert_contact_guard(uuid, uuid) from public, anon;
+grant execute on function public.alert_contact_guard(uuid, uuid) to authenticated;
+
+-- ============================================================ 5) FICHA DEL SUPERVISOR
+-- Responsabilidad a la vista del administrador: avisos de sus sitios, quién los atendió y cuánto tardó,
+-- cuáles subieron por falta de respuesta y su última actividad.
+create or replace function public.supervisor_file(p_supervisor uuid, p_days int default 30)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_company uuid := coalesce(private.monitor_company(), (select p.company_id from public.profiles p where p.id = v_uid));
+  s public.profiles%rowtype;
+  v_from timestamptz := now() - make_interval(days => greatest(1, least(coalesce(p_days, 30), 180)));
+  v_limit int;
+  r jsonb;
+begin
+  if v_company is null or not coalesce(private.is_admin_of(v_company) or private.monitor_company() = v_company, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select * into s from public.profiles where id = p_supervisor and company_id = v_company and role::text = 'supervisor';
+  if not found then
+    raise exception 'supervisor no encontrado' using errcode = '22023';
+  end if;
+  select supervisor_idle_minutes into v_limit from public.companies where id = v_company;
+  with mine as (
+    select a.* from public.alerts a
+     where a.company_id = v_company and a.site_id is not null and a.created_at >= v_from
+       and a.severity in ('red', 'orange') and a.source <> 'panic'
+       and a.title not like 'Supervisor sin actividad%'
+       and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = s.id and ss.site_id = a.site_id)
+  )
+  select jsonb_build_object(
+    'id', s.id, 'name', s.full_name, 'phone', s.phone, 'days', greatest(1, least(coalesce(p_days, 30), 180)),
+    'sites', coalesce((select jsonb_agg(st.name order by st.name) from public.supervisor_sites ss
+                        join public.sites st on st.id = ss.site_id and st.active where ss.supervisor_id = s.id), '[]'::jsonb),
+    'last_activity_at', private.supervisor_last_activity(s.id),
+    'on_duty_sites', private.supervisor_sites_on_duty(s.id),
+    'idle_limit', v_limit,
+    'total', (select count(*) from mine),
+    'answered_by_him', (select count(*) from mine where first_response_by = s.id),
+    'answered_by_others', (select count(*) from mine where first_response_at is not null and first_response_by is distinct from s.id),
+    'unanswered_now', (select count(*) from mine where first_response_at is null and resolved_at is null and reviewed_at is null),
+    'escalated', (select count(*) from mine where escalated_auto),
+    'closed_by_him', (select count(*) from mine where closed_by = s.id),
+    'avg_response_min', (select round(avg(extract(epoch from first_response_at - created_at) / 60.0)::numeric, 1)
+                           from mine where first_response_by = s.id),
+    'max_response_min', (select round(max(extract(epoch from first_response_at - created_at) / 60.0)::numeric, 1)
+                           from mine where first_response_by = s.id),
+    'pending', coalesce((select jsonb_agg(jsonb_build_object(
+                  'id', m.id, 'title', m.title, 'severity', m.severity, 'created_at', m.created_at,
+                  'site', (select name from public.sites where id = m.site_id),
+                  'minutes', floor(extract(epoch from now() - m.created_at) / 60)::int,
+                  'escalated', m.escalated_auto) order by m.created_at)
+                  from (select * from mine where first_response_at is null and resolved_at is null and reviewed_at is null
+                         order by created_at limit 20) m), '[]'::jsonb),
+    'escalated_list', coalesce((select jsonb_agg(jsonb_build_object(
+                  'id', m.id, 'title', m.title, 'created_at', m.created_at, 'escalated_at', m.escalated_at,
+                  'site', (select name from public.sites where id = m.site_id),
+                  'waited_min', floor(extract(epoch from m.escalated_at - m.created_at) / 60)::int) order by m.created_at desc)
+                  from (select * from mine where escalated_auto order by created_at desc limit 10) m), '[]'::jsonb))
+    into r;
+  return r;
+end $$;
+revoke all on function public.supervisor_file(uuid, int) from public, anon;
+grant execute on function public.supervisor_file(uuid, int) to authenticated;
