@@ -192,25 +192,22 @@ class GuardSession extends ChangeNotifier {
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
   bool staleReception = false;
 
-  /// Si el servidor dice que este guarda recibió el puesto y no lo entregó, sigue de turno,
-  /// pero solo si fue hace poco (un turno dura menos de 14 horas). Una recepción vieja no es un turno.
+  /// Dónde está de turno este guarda lo decide el servidor (una sola regla, `guard_context.duty`):
+  /// recibió el puesto, no lo entregó y fue hace poco o tiene un turno programado ahora.
+  /// Una recepción vieja no es un turno: debe iniciar turno.
   void _adoptServerDuty(Map<String, dynamic> s) {
     staleReception = false;
     if (store.dutyPostId != null) return;
     final pendingDelivery = store.outbox.any((o) => o.kind == 'handover' && o.params['p_kind'] == 'delivery');
     if (pendingDelivery) return;
-    for (final p in postsOf(s)) {
-      final last = p['last'] as Map?;
-      if (last != null && last['kind'] == 'reception' && last['actor_id'] == profile.id) {
-        final at = DateTime.tryParse('${last['at'] ?? ''}');
-        if (at != null && DateTime.now().difference(at) > const Duration(hours: 14)) {
-          staleReception = true;
-          continue;
-        }
-        store.setDuty(p['id'] as String);
-        return;
-      }
+    final duty = store.context?['duty'];
+    if (duty is! Map) return;
+    if (duty['stale'] == true) {
+      staleReception = true;
+      return;
     }
+    final postId = duty['post_id'] as String?;
+    if (postId != null && postById(postId) != null) store.setDuty(postId);
   }
 
   Future<List<InsideEntry>> refreshInside() async {

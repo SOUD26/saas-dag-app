@@ -21,6 +21,10 @@ String shiftStatusLabel(AShift x) {
       return 'Sin llegada';
     case 'ausente':
       return 'Ausente';
+    case 'falta':
+      return 'Falta';
+    case 'falta_justificada':
+      return 'Falta justificada';
     case 'cancelado':
       return 'Cancelado';
     default:
@@ -39,6 +43,8 @@ Color shiftStatusColor(String status) {
       return AppColors.danger;
     case 'por_iniciar':
       return AppColors.navy;
+    case 'falta':
+      return AppColors.danger;
     default:
       return AppColors.muted;
   }

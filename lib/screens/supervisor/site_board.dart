@@ -924,6 +924,11 @@ class _PunctualityLineState extends State<PunctualityLine> {
           AppColors.danger,
           '$who no ha iniciado su turno de las $at'
         ),
+      'closed' => (
+          Icons.fact_check_outlined,
+          AppColors.muted,
+          '$who no llegó al turno de las $at · cerrado como ${p['closed_outcome'] == 'fault' ? 'falta' : 'falta justificada'}${seenBy.isEmpty ? '' : ' por $seenBy'}'
+        ),
       _ => (
           Icons.hourglass_top_rounded,
           AppColors.muted,
