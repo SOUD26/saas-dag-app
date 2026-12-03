@@ -72,6 +72,37 @@ class NativeAlarm {
     }
   }
 
+  /// Turno activo: notificación fija "Turno activo en Sitio X" que evita que Android duerma la app (solo APK).
+  static Future<void> dutyStart(String site) async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('startDuty', {'site': site});
+    } catch (_) {}
+  }
+
+  static Future<void> dutyStop() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('stopDuty');
+    } catch (_) {}
+  }
+
+  /// ¿La app ya está exenta de la optimización de batería? (sin web: siempre sí)
+  static Future<bool> batteryOk() async {
+    if (!available) return true;
+    try {
+      return await _ch.invokeMethod<bool>('batteryOk') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> requestBattery() async {
+    try {
+      await _ch.invokeMethod<bool>('requestBattery');
+    } catch (_) {}
+  }
+
   /// Hace sonar la alarma en este mismo teléfono (pantalla roja + sirena), para comprobar que funciona.
   static Future<void> test() async {
     try {

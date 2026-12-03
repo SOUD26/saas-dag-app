@@ -7,6 +7,7 @@ import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_data.dart' show kOrange;
+import 'shift_cover.dart';
 
 /// Tarjeta de estado de un sitio (de `supervisor_overview`): quién está de turno, si llegó a
 /// tiempo, próximo turno, alertas, números de emergencia, reportes con foto y visitas dentro.
@@ -172,7 +173,10 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
             if (since != null)
               row(Icons.timer_outlined, 'En el puesto desde',
                   '${_dayHm(g['since'] as String?)} · lleva ${_dur(DateTime.now().difference(since))}'),
-            if (shift == null)
+            if (shift == null && duty['covering'] is Map)
+              row(Icons.swap_horiz_rounded, 'Turno',
+                  'Cubriendo a ${(duty['covering'] as Map)['for_name'] ?? 'otro guarda'} desde ${_dayHm((duty['covering'] as Map)['since'] as String?)} · el turno termina ${_dayHm((duty['covering'] as Map)['ends_at'] as String?)}')
+            else if (shift == null)
               row(Icons.event_busy_rounded, 'Turno programado',
                   'Sin turno cargado. Cárguelo en Turnos para saber si llegó a tiempo, cuándo termina y quién lo releva.',
                   color: kOrange)
@@ -845,6 +849,25 @@ class _PunctualityLineState extends State<PunctualityLine> {
     }, 'No se pudo marcar como visto. Revise su conexión e intente de nuevo.');
   }
 
+  Future<void> _cover() async {
+    final id = widget.p['shift_id'];
+    if (id == null) return;
+    final done = await showCoverDialog(context,
+        shiftId: '$id', guardName: (widget.p['name'] as String?) ?? 'el guarda');
+    if (done) await widget.onChanged?.call();
+  }
+
+  Future<void> _reviewClock() async {
+    final id = widget.p['shift_id'];
+    if (id == null) return;
+    final done = await showClockReviewDialog(context,
+        shiftId: '$id',
+        guardName: (widget.p['name'] as String?) ?? 'el guarda',
+        phoneAt: DateTime.tryParse('${widget.p['phone_at']}'),
+        serverAt: DateTime.tryParse('${widget.p['server_at']}'));
+    if (done) await widget.onChanged?.call();
+  }
+
   Future<void> _arrived() async {
     final id = widget.p['shift_id'];
     if (id == null) return;
@@ -929,6 +952,16 @@ class _PunctualityLineState extends State<PunctualityLine> {
           AppColors.muted,
           '$who no llegó al turno de las $at · cerrado como ${p['closed_outcome'] == 'fault' ? 'falta' : 'falta justificada'}${seenBy.isEmpty ? '' : ' por $seenBy'}'
         ),
+      'covered' => (
+          Icons.swap_horiz_rounded,
+          AppColors.muted,
+          '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_SiteBoardTileState._hm(p['covered_from'] as String?)}'
+        ),
+      'clock' => (
+          Icons.watch_later_outlined,
+          kOrange,
+          '$who inició turno, pero la hora de su teléfono no es confiable (turno de las $at). Falta revisarla.'
+        ),
       _ => (
           Icons.hourglass_top_rounded,
           AppColors.muted,
@@ -938,11 +971,16 @@ class _PunctualityLineState extends State<PunctualityLine> {
     final status = p['status'];
     final VoidCallback? action = widget.canMark && status == 'late'
         ? _seen
-        : (widget.canArrive && status == 'missing' ? _arrived : null);
-    final label = status == 'late' ? 'Visto' : 'Marcar llegada';
+        : (widget.canMark && status == 'clock'
+            ? _reviewClock
+            : (widget.canArrive && status == 'missing' ? _arrived : null));
+    final label = status == 'late' ? 'Visto' : (status == 'clock' ? 'Revisar hora' : 'Marcar llegada');
+    // Cubrir: el guarda no llega, se enfermó o se retiró (no aplica a turnos ya terminados o cerrados).
+    final canCover = widget.canMark && canCoverState(p['state'] as String?);
     return Padding(
       padding: const EdgeInsets.only(top: 2),
-      child: Row(children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
         Icon(icon, color: color, size: 18),
         const SizedBox(width: 6),
         Expanded(
@@ -967,6 +1005,17 @@ class _PunctualityLineState extends State<PunctualityLine> {
                 : Text(label),
           ),
         ],
+      ]),
+        if (canCover)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 32)),
+              onPressed: _busy ? null : _cover,
+              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+              label: const Text('Cubrir turno'),
+            ),
+          ),
       ]),
     );
   }

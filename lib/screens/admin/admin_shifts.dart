@@ -5,6 +5,7 @@ import '../../theme.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
 
 String shiftStatusLabel(AShift x) {
@@ -25,6 +26,10 @@ String shiftStatusLabel(AShift x) {
       return 'Falta';
     case 'falta_justificada':
       return 'Falta justificada';
+    case 'cubierto':
+      return 'Cubierto';
+    case 'reloj_revisar':
+      return 'Hora por revisar';
     case 'cancelado':
       return 'Cancelado';
     default:
@@ -43,6 +48,8 @@ Color shiftStatusColor(String status) {
       return AppColors.danger;
     case 'por_iniciar':
       return AppColors.navy;
+    case 'reloj_revisar':
+      return kWarn;
     case 'falta':
       return AppColors.danger;
     default:
@@ -334,7 +341,45 @@ Future<void> showShiftSheet(
               row('Diferencia', '${x.lateMinutes} min después de la hora'),
             row('Alertas', '${x.flags}'),
             if (x.notes != null && x.notes!.isNotEmpty) row('Notas', x.notes!),
+            if (x.status == 'cubierto') ...[
+              row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
+              if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
+              if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
+            ],
             const SizedBox(height: 16),
+            if (x.status == 'reloj_revisar') ...[
+              FilledButton.icon(
+                style: smallBtn(),
+                onPressed: () async {
+                  final done = await showClockReviewDialog(sheetCtx,
+                      shiftId: x.id, guardName: d.guardName(x.guardId), phoneAt: x.arrivedAt);
+                  if (done) {
+                    await reload();
+                    if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                  }
+                },
+                icon: const Icon(Icons.watch_later_outlined),
+                label: const Text('Revisar la hora de llegada'),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (!x.cancelled &&
+                x.endsAt.isAfter(DateTime.now().toUtc()) &&
+                const {'programado', 'por_iniciar', 'sin_llegada', 'ausente', 'a_tiempo', 'tarde', 'reloj_revisar'}.contains(x.status)) ...[
+              OutlinedButton.icon(
+                style: smallOutline(),
+                onPressed: () async {
+                  final done = await showCoverDialog(sheetCtx, shiftId: x.id, guardName: d.guardName(x.guardId));
+                  if (done) {
+                    await reload();
+                    if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                  }
+                },
+                icon: const Icon(Icons.swap_horiz_rounded),
+                label: const Text('Cubrir turno'),
+              ),
+              const SizedBox(height: 10),
+            ],
             if (x.status == 'ausente' || x.status == 'sin_llegada') ...[
               FilledButton.icon(
                 style: smallBtn(),

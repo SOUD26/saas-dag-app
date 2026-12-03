@@ -118,6 +118,19 @@ class GuardStore {
 
   String _k(String name) => 'guard1:$uid:$name';
 
+  /// Reloj del teléfono contra el del servidor: la última diferencia medida (segundos) y cuándo (hora del teléfono).
+  /// Si la diferencia salta de golpe, alguien cambió la hora del teléfono.
+  double? get clockOffsetS => _p.getDouble(_k('clock_offset'));
+  DateTime? get clockGoodAt {
+    final v = _p.getString(_k('clock_good_at'));
+    return v == null ? null : DateTime.tryParse(v);
+  }
+
+  Future<void> setClockOffset(double offsetS, DateTime at) async {
+    await _p.setDouble(_k('clock_offset'), offsetS);
+    await _p.setString(_k('clock_good_at'), at.toUtc().toIso8601String());
+  }
+
   Map<String, dynamic>? _map(String key) {
     final s = _p.getString(_k(key));
     if (s == null) return null;
@@ -393,6 +406,8 @@ class GuardStore {
         return supabase.rpc('fault_reply', params: op.params);
       case 'patrol_scan':
         return supabase.rpc('patrol_scan', params: op.params);
+      case 'clock_jump':
+        return supabase.rpc('report_clock_jump', params: op.params);
     }
     throw StateError('registro desconocido: ${op.kind}');
   }
