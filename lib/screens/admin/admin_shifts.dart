@@ -26,8 +26,10 @@ String shiftStatusLabel(AShift x) {
       return 'Falta';
     case 'falta_justificada':
       return 'Falta justificada';
+    case 'cubierto_camino':
+      return 'Cubierto, en camino';
     case 'cubierto':
-      return 'Cubierto';
+      return x.coverArrivedAt != null ? 'Cubierto, en el sitio' : 'Cubierto';
     case 'reloj_revisar':
       return 'Hora por revisar';
     case 'cancelado':
@@ -50,6 +52,10 @@ Color shiftStatusColor(String status) {
       return AppColors.navy;
     case 'reloj_revisar':
       return kWarn;
+    case 'cubierto_camino':
+      return kWarn;
+    case 'cubierto':
+      return kOk;
     case 'falta':
       return AppColors.danger;
     default:
@@ -341,8 +347,11 @@ Future<void> showShiftSheet(
               row('Diferencia', '${x.lateMinutes} min después de la hora'),
             row('Alertas', '${x.flags}'),
             if (x.notes != null && x.notes!.isNotEmpty) row('Notas', x.notes!),
-            if (x.status == 'cubierto') ...[
+            if (x.status == 'cubierto' || x.status == 'cubierto_camino') ...[
               row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
+              row('Estado', x.status == 'cubierto_camino'
+                  ? 'En camino: aún no marca "Llegué al sitio"'
+                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (GPS dentro del sitio)' : 'Cubierto')),
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
@@ -365,7 +374,7 @@ Future<void> showShiftSheet(
             ],
             if (!x.cancelled &&
                 x.endsAt.isAfter(DateTime.now().toUtc()) &&
-                const {'programado', 'por_iniciar', 'sin_llegada', 'ausente', 'a_tiempo', 'tarde', 'reloj_revisar'}.contains(x.status)) ...[
+                const {'programado', 'por_iniciar', 'sin_llegada', 'ausente', 'a_tiempo', 'tarde', 'reloj_revisar', 'cubierto_camino'}.contains(x.status)) ...[
               OutlinedButton.icon(
                 style: smallOutline(),
                 onPressed: () async {

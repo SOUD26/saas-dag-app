@@ -1214,7 +1214,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ]),
       ),
       if (o?['punctuality'] is Map &&
-          const ['late', 'late_seen', 'missing']
+          const ['late', 'late_seen', 'missing', 'covered_way', 'covered']
               .contains((o!['punctuality'] as Map)['status']))
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),

@@ -78,9 +78,16 @@ class AlertTile extends StatelessWidget {
                       Text('${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}', style: const TextStyle(fontWeight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(
-                        '${d.guardName(a.guardId)} · ${d.siteName(a.siteId)} · ${fmtWhen(a.createdAt)}',
+                        [
+                          if (a.guardId != null || a.relatedGuardId != null) d.guardName(a.guardId ?? a.relatedGuardId),
+                          if (a.siteId != null) d.siteName(a.siteId),
+                          fmtWhen(a.createdAt),
+                        ].join(' · '),
                         style: const TextStyle(color: AppColors.muted, fontSize: 13),
                       ),
+                      if (a.repeatCount > 0)
+                        Text('Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'}',
+                            style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w700)),
                       if (firstLine.isNotEmpty)
                         Text(firstLine, style: const TextStyle(fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis),
                     ],
@@ -215,17 +222,26 @@ class AlertsView extends StatelessWidget {
           label: const Text('Expedientes: todos los casos, con filtros'),
         ),
         const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final e in options.entries)
-              ChoiceChip(
-                label: Text(e.value),
-                selected: filter == e.key,
-                onSelected: (_) => onFilter(e.key),
-              ),
-          ],
+        // Una sola fila que se desliza de lado: antes los filtros ocupaban media pantalla.
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final e in options.entries)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: const TextStyle(fontSize: 13),
+                    label: Text(e.value),
+                    selected: filter == e.key,
+                    onSelected: (_) => onFilter(e.key),
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 14),
         if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: reload),
@@ -280,6 +296,14 @@ class _AlertSheetState extends State<_AlertSheet> {
     final a = widget.a;
     final d = widget.d;
     final color = sevColor(a.severity);
+    final isIdle = a.title.startsWith('Supervisor sin actividad');
+    final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
+    AAlert? related;
+    if (a.relatedAlertId != null) {
+      for (final x in d.alerts) {
+        if (x.id == a.relatedAlertId) related = x;
+      }
+    }
     AVerif? verif;
     if (a.source == 'verification') {
       for (final v in d.verifs) {
@@ -305,11 +329,35 @@ class _AlertSheetState extends State<_AlertSheet> {
           const SizedBox(height: 4),
           Text(sevHint(a.severity), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
-          _row(a.source == 'handover' ? 'Lo reportó' : 'Guarda', d.guardName(a.guardId)),
-          if (a.relatedGuardId != null)
-            _row(a.source == 'handover' ? 'Turno anterior' : 'Relacionado', d.guardName(a.relatedGuardId)),
-          _row('Sitio', d.siteName(a.siteId)),
+          if (isIdle) ...[
+            _row('Supervisor', d.guardName(a.relatedGuardId)),
+          ] else ...[
+            if (a.guardId != null)
+              _row(a.source == 'handover' ? 'Lo reportó' : (isCoverLate ? 'Dijo que cubría' : 'Guarda'), d.guardName(a.guardId)),
+            if (a.relatedGuardId != null)
+              _row(a.source == 'handover' ? 'Turno anterior' : (isCoverLate ? 'Turno de' : 'Relacionado'), d.guardName(a.relatedGuardId)),
+          ],
+          if (a.siteId != null) _row('Sitio', d.siteName(a.siteId)),
           _row('Cuándo', fmtWhen(a.createdAt)),
+          if (a.repeatCount > 0)
+            _row('Repeticiones', 'Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'} (no se abrió otro número de caso)'),
+          if (related != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
+                  onPressed: () {
+                    final nav = Navigator.of(context);
+                    nav.pop();
+                    showAlertSheet(nav.context, d, related!, widget.reload);
+                  },
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: Text('Ver el caso #${related.caseNo ?? '?'}: ${related.title}'),
+                ),
+              ),
+            ),
           if (verif?.distance != null) _row('Distancia', '${verif!.distance!.round()} m del sitio'),
           if (verif?.score != null) _row('Parecido', '${(verif!.score! * 100).round()} %'),
           if (a.source == 'relief' && a.title == 'Puesto sin guarda' && a.reviewedAt == null) ...[

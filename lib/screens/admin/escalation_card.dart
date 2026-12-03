@@ -18,6 +18,7 @@ class EscalationCard extends StatefulWidget {
 class _EscalationCardState extends State<EscalationCard> {
   int? _minutes;
   int? _idle;
+  int? _cover;
 
   @override
   void initState() {
@@ -31,13 +32,14 @@ class _EscalationCardState extends State<EscalationCard> {
     try {
       final c = await supabase
           .from('companies')
-          .select('alert_escalation_minutes, supervisor_idle_minutes')
+          .select('alert_escalation_minutes, supervisor_idle_minutes, cover_arrival_minutes')
           .eq('id', cid)
           .single();
       if (mounted) {
         setState(() {
           _minutes = (c['alert_escalation_minutes'] as num?)?.toInt() ?? 15;
           _idle = (c['supervisor_idle_minutes'] as num?)?.toInt() ?? 30;
+          _cover = (c['cover_arrival_minutes'] as num?)?.toInt() ?? 45;
         });
       }
     } catch (_) {}
@@ -51,6 +53,15 @@ class _EscalationCardState extends State<EscalationCard> {
       min: 5,
       max: 480,
       done: (v) => 'Guardado: se avisa a los $v minutos sin actividad.');
+
+  Future<void> _editCover() => _edit(
+      rpc: 'set_cover_arrival_minutes',
+      title: 'Minutos para llegar a cubrir',
+      label: 'Minutos para marcar "Llegué al sitio" (5 a 480)',
+      current: _cover ?? 45,
+      min: 5,
+      max: 480,
+      done: (v) => 'Guardado: si quien cubre no llega en $v minutos, se abre una alerta roja.');
 
   Future<void> _edit({
     String rpc = 'set_alert_escalation',
@@ -143,6 +154,28 @@ class _EscalationCardState extends State<EscalationCard> {
                 style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
                 onPressed: _editIdle,
                 child: Text('$_idle min')),
+          ]),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Panel(
+          child: Row(children: [
+            const Icon(Icons.directions_walk_rounded, color: AppColors.navy),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Quien dijo que cubría', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                Text(
+                    'Debe marcar "Llegué al sitio" con el GPS dentro del sitio. Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: _editCover,
+                child: Text('${_cover ?? 45} min')),
           ]),
         ),
       ),

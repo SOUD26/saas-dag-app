@@ -64,6 +64,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
     final ps = (s['punctuality'] as Map?)?['status'];
     if (ps == 'missing') n += 50;
     if (ps == 'late') n += 3;
+    if (ps == 'covered_way') n += 30;
     if (s['missing_emergency'] != null) n += 1;
     return n;
   }
@@ -176,7 +177,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
                   '${_dayHm(g['since'] as String?)} · lleva ${_dur(DateTime.now().difference(since))}'),
             if (shift == null && duty['covering'] is Map)
               row(Icons.swap_horiz_rounded, 'Turno',
-                  'Cubriendo a ${(duty['covering'] as Map)['for_name'] ?? 'otro guarda'} desde ${_dayHm((duty['covering'] as Map)['since'] as String?)} · el turno termina ${_dayHm((duty['covering'] as Map)['ends_at'] as String?)}')
+                  '${(duty['covering'] as Map)['for_name'] == null ? 'Cubriendo el puesto sin guarda' : 'Cubriendo a ${(duty['covering'] as Map)['for_name']}'} desde ${_dayHm((duty['covering'] as Map)['since'] as String?)} · el turno termina ${_dayHm((duty['covering'] as Map)['ends_at'] as String?)}')
             else if (shift == null)
               row(Icons.event_busy_rounded, 'Turno programado',
                   'Sin turno cargado. Cárguelo en Turnos para saber si llegó a tiempo, cuándo termina y quién lo releva.',
@@ -395,7 +396,7 @@ class SiteLevels {
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
     if (red > 0 || ps == 'missing') return SiteLevel.red;
     // Un aviso sin respuesta nunca deja el sitio en verde.
-    if (un > 0 || pend >= 3 || (posts > 0 && noDuty) || ps == 'late') {
+    if (un > 0 || pend >= 3 || (posts > 0 && noDuty) || ps == 'late' || ps == 'covered_way') {
       return SiteLevel.orange;
     }
     if (pend > 0 || s['missing_emergency'] != null || missed > 0) {
@@ -432,6 +433,7 @@ class SiteLevels {
         if (pend >= 3) parts.add('$pend alertas por atender');
         if (posts > 0 && noDuty) parts.add('Sin guarda de turno');
         if (ps == 'late') parts.add('Guarda llegó tarde');
+        if (ps == 'covered_way') parts.add('Cubierto, en camino (aún no llega al sitio)');
       case SiteLevel.yellow:
         if (pend > 0) parts.add('$pend alerta${pend == 1 ? '' : 's'}');
         if (s['missing_emergency'] != null) {
@@ -998,10 +1000,17 @@ class _PunctualityLineState extends State<PunctualityLine> {
           AppColors.muted,
           '$who no llegó al turno de las $at · cerrado como ${p['closed_outcome'] == 'fault' ? 'falta' : 'falta justificada'}${seenBy.isEmpty ? '' : ' por $seenBy'}'
         ),
+      'covered_way' => (
+          Icons.directions_walk_rounded,
+          kOrange,
+          'Cubierto, en camino: ${p['covered_by'] ?? 'otra persona'} dijo a las ${_SiteBoardTileState._hm(p['cover_at'] as String?)} que cubre ($who, turno de las $at). Aún no marca llegada al sitio.'
+        ),
       'covered' => (
           Icons.swap_horiz_rounded,
-          AppColors.muted,
-          '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_SiteBoardTileState._hm(p['covered_from'] as String?)}'
+          kOk,
+          p['cover_arrived_at'] != null
+              ? 'Cubierto, en el sitio: ${p['covered_by'] ?? 'otra persona'} llegó a las ${_SiteBoardTileState._hm(p['cover_arrived_at'] as String?)} ($who, turno de las $at)'
+              : '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_SiteBoardTileState._hm(p['covered_from'] as String?)}'
         ),
       'clock' => (
           Icons.watch_later_outlined,

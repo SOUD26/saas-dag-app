@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
@@ -16,112 +19,284 @@ String _hm(DateTime d) {
 
 /// ¿Se puede cubrir un turno en este estado? (lo mismo que valida el servidor)
 bool canCoverState(String? state) =>
-    const {'programado', 'esperando', 'sin_llegada', 'ausente', 'en_puesto', 'tarde', 'tarde_visto', 'reloj_revisar'}
-        .contains(state);
+    const {
+      'programado', 'esperando', 'sin_llegada', 'ausente', 'en_puesto', 'tarde', 'tarde_visto', 'reloj_revisar',
+      'cubierto_camino'
+    }.contains(state);
 
-/// "Cubrir turno": el guarda avisó que no llega, se enfermó o se retiró. Se anota quién cubre de verdad
-/// (otro guarda del sitio, o quien está llamando) y desde qué hora; queda para la planilla.
-/// Devuelve true si se guardó.
+/// "Cubrir turno": el guarda avisó que no llega, se enfermó o se retiró, o el sitio quedó sin guarda.
+/// Quien cubre queda "en camino" y debe marcar "Llegué al sitio" con GPS dentro del radio del sitio.
+/// Con [shiftId] se cubre ese turno. Sin [shiftId] pero con [siteId] el sitio no tiene turno que cubrir:
+/// se crea un turno de cobertura (hasta la hora que se elija). Devuelve true si se guardó.
 Future<bool> showCoverDialog(BuildContext context,
-    {required String shiftId, required String guardName, DateTime? startsAt}) async {
+    {String? shiftId, String? siteId, required String guardName, DateTime? startsAt}) async {
+  assert(shiftId != null || siteId != null);
+  final open = shiftId == null;
   List<Map<String, dynamic>> guards = const [];
+  String myRole = 'supervisor';
+  int arrivalMinutes = 45;
   try {
-    final r = await supabase.rpc('shift_cover_candidates', params: {'p_shift': shiftId});
+    final r = open
+        ? await supabase.rpc('site_cover_candidates', params: {'p_site': siteId})
+        : await supabase.rpc('shift_cover_candidates', params: {'p_shift': shiftId});
     guards = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+    final me = await supabase.from('profiles').select('role').eq('id', supabase.auth.currentUser!.id).maybeSingle();
+    myRole = (me?['role'] as String?) ?? 'supervisor';
+    final m = await supabase.rpc('cover_arrival_minutes');
+    if (m is num) arrivalMinutes = m.toInt();
   } catch (e) {
     if (context.mounted) toast(context, _msg(e, 'No se pudo cargar la lista de guardas. Revise su conexión.'));
     return false;
   }
   if (!context.mounted) return false;
-  String? who; // null = yo
+  final yo = myRole == 'company_admin' ? 'Yo (administrador)' : 'Yo (supervisor)';
+  final isSuper = myRole == 'super_admin';
+  // El súper administrador no cubre en persona: tiene que elegir a un guarda.
+  String? who = isSuper && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
   // Turno que aún no empieza: se cubre por adelantado y la hora "desde" es su inicio.
-  final advance = startsAt != null && startsAt.isAfter(DateTime.now());
+  final advance = !open && startsAt != null && startsAt.isAfter(DateTime.now());
   var from = advance ? startsAt : DateTime.now();
+  var until = DateTime.now().add(const Duration(hours: 8));
   final note = TextEditingController();
+  final assigned = [for (final g in guards) if (g['assigned'] == true) g];
+  final others = [for (final g in guards) if (g['assigned'] != true) g];
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: const Text('Cubrir turno'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Turno de $guardName. ¿Quién lo cubre?', style: const TextStyle(color: AppColors.muted)),
-            RadioListTile<String?>(
+      builder: (ctx, setS) {
+        Widget option(String? id, String label) => RadioListTile<String?>(
               contentPadding: EdgeInsets.zero,
-              value: null,
+              dense: true,
+              value: id,
               groupValue: who,
               onChanged: (v) => setS(() => who = v),
-              title: const Text('Yo'),
-            ),
-            for (final g in guards)
-              RadioListTile<String?>(
-                contentPadding: EdgeInsets.zero,
-                value: g['id'] as String,
-                groupValue: who,
-                onChanged: (v) => setS(() => who = v),
-                title: Text(g['name'] as String? ?? 'Guarda'),
+              title: Text(label),
+            );
+        Widget head(String s) => Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 2),
+              child: Text(s, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
+            );
+        return AlertDialog(
+          title: Text(open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(open ? 'El sitio no tiene turno cargado. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
+                  style: const TextStyle(color: AppColors.muted)),
+              const SizedBox(height: 4),
+              if (!isSuper) option(null, yo),
+              if (assigned.isNotEmpty) head('GUARDAS DE ESTE SITIO'),
+              for (final g in assigned) option(g['id'] as String, g['name'] as String? ?? 'Guarda'),
+              if (others.isNotEmpty) head('OTROS GUARDAS DE LA EMPRESA'),
+              for (final g in others) option(g['id'] as String, g['name'] as String? ?? 'Guarda'),
+              if (guards.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 6),
+                  child: Text('No hay otros guardas activos en la empresa.',
+                      style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                ),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                    child: Text(
+                        open
+                            ? 'Cubre desde ahora hasta las ${_hm(until)}'
+                            : (advance ? 'Cubre desde que empieza el turno (${_hm(from)})' : 'Cubre desde las ${_hm(from)}'),
+                        style: const TextStyle(fontWeight: FontWeight.w700))),
+                if (open)
+                  TextButton(
+                    onPressed: () async {
+                      final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(until));
+                      if (t == null) return;
+                      final n = DateTime.now();
+                      var d = DateTime(n.year, n.month, n.day, t.hour, t.minute);
+                      if (!d.isAfter(n)) d = d.add(const Duration(days: 1));
+                      setS(() => until = d);
+                    },
+                    child: const Text('Cambiar hora'),
+                  )
+                else if (!advance)
+                  TextButton(
+                    onPressed: () async {
+                      final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(from.toLocal()));
+                      if (t == null) return;
+                      final n = DateTime.now();
+                      var d = DateTime(n.year, n.month, n.day, t.hour, t.minute);
+                      if (d.isAfter(n.add(const Duration(minutes: 15)))) d = d.subtract(const Duration(days: 1));
+                      setS(() => from = d);
+                    },
+                    child: const Text('Cambiar hora'),
+                  ),
+              ]),
+              TextField(
+                controller: note,
+                maxLines: 2,
+                maxLength: 300,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                    hintText: open ? 'Motivo. Ej.: nadie llegó al puesto.' : 'Motivo. Ej.: el guarda avisó que está enfermo.'),
               ),
-            if (guards.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 6),
-                child: Text('No hay otros guardas asignados a este sitio.',
-                    style: TextStyle(color: AppColors.muted, fontSize: 13)),
-              ),
-            const SizedBox(height: 6),
-            Row(children: [
-              Expanded(
-                  child: Text(advance ? 'Cubre desde que empieza el turno (${_hm(from)})' : 'Cubre desde las ${_hm(from)}',
-                      style: const TextStyle(fontWeight: FontWeight.w700))),
-              if (!advance)
-              TextButton(
-                onPressed: () async {
-                  final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(from.toLocal()));
-                  if (t == null) return;
-                  final n = DateTime.now();
-                  var d = DateTime(n.year, n.month, n.day, t.hour, t.minute);
-                  if (d.isAfter(n.add(const Duration(minutes: 15)))) d = d.subtract(const Duration(days: 1));
-                  setS(() => from = d);
-                },
-                child: const Text('Cambiar hora'),
-              ),
+              Text(
+                  'Quedará "en camino" hasta que quien cubre marque "Llegué al sitio" con el GPS dentro del sitio. '
+                  'Si no llega en $arrivalMinutes min, se avisa al administrador.',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),
-            TextField(
-              controller: note,
-              maxLines: 2,
-              maxLength: 300,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(hintText: 'Motivo. Ej.: el guarda avisó que está enfermo.'),
-            ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () async {
-              if (note.text.trim().length < 3) {
-                toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
-                return;
-              }
-              try {
-                await supabase.rpc('shift_cover', params: {
-                  'p_shift': shiftId,
-                  'p_covered_by': who,
-                  'p_from': advance ? null : from.toUtc().toIso8601String(),
-                  'p_note': note.text.trim(),
-                });
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) toast(ctx, _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
-              }
-            },
-            child: const Text('Guardar'),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: () async {
+                if (note.text.trim().length < 3) {
+                  toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
+                  return;
+                }
+                try {
+                  if (open) {
+                    await supabase.rpc('site_cover_open', params: {
+                      'p_site': siteId,
+                      'p_covered_by': who,
+                      'p_until': until.toUtc().toIso8601String(),
+                      'p_note': note.text.trim(),
+                    });
+                  } else {
+                    await supabase.rpc('shift_cover', params: {
+                      'p_shift': shiftId,
+                      'p_covered_by': who,
+                      'p_from': advance ? null : from.toUtc().toIso8601String(),
+                      'p_note': note.text.trim(),
+                    });
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) toast(ctx, _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
+                }
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        );
+      },
     ),
   );
   note.dispose();
   return ok == true;
+}
+
+/// "Llegué al sitio": lee el GPS y lo manda al servidor, que acepta solo si está dentro del radio del sitio.
+/// Muestra el resultado (aceptado o por qué no). Devuelve true si quedó marcada la llegada.
+Future<bool> coverArrive(BuildContext context, String shiftId) async {
+  double? lat;
+  double? lng;
+  try {
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+    final allowed = perm != LocationPermission.denied && perm != LocationPermission.deniedForever;
+    if (allowed && await Geolocator.isLocationServiceEnabled()) {
+      final p = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
+      );
+      lat = p.latitude;
+      lng = p.longitude;
+    }
+  } catch (_) {
+    // Sin GPS: el servidor lo rechaza y lo anota.
+  }
+  try {
+    final r = await supabase.rpc('shift_cover_arrive', params: {'p_shift': shiftId, 'p_lat': lat, 'p_lng': lng});
+    final m = Map<String, dynamic>.from(r as Map);
+    if (!context.mounted) return m['ok'] == true;
+    if (m['ok'] == true) {
+      toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : 'Llegada marcada. El puesto queda cubierto.');
+      return true;
+    }
+    toast(context, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
+    return false;
+  } catch (e) {
+    if (context.mounted) toast(context, _msg(e, 'No se pudo marcar la llegada. Revise su conexión e intente de nuevo.'));
+    return false;
+  }
+}
+
+/// Aviso fijo arriba para quien dijo que cubría y todavía no marcó "Llegué al sitio"
+/// (supervisor y administrador; el guarda lo ve en su propio inicio). Se actualiza solo.
+class CoverPendingBanner extends StatefulWidget {
+  const CoverPendingBanner({super.key, this.onChanged});
+  final Future<void> Function()? onChanged;
+
+  @override
+  State<CoverPendingBanner> createState() => _CoverPendingBannerState();
+}
+
+class _CoverPendingBannerState extends State<CoverPendingBanner> {
+  List<Map<String, dynamic>> _items = const [];
+  Timer? _t;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _t = Timer.periodic(const Duration(seconds: 45), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('my_cover_pending');
+      final l = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+      if (mounted) setState(() => _items = l);
+    } catch (_) {
+      // Sin señal: se queda lo que había.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_items.isEmpty) return const SizedBox.shrink();
+    return Column(children: [
+      for (final it in _items)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF4E5),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE8780C)),
+          ),
+          child: Row(children: [
+            const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
+                'Marque su llegada al estar en el sitio antes de las ${_hm(DateTime.parse('${it['deadline']}'))}.',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      final ok = await coverArrive(context, '${it['shift_id']}');
+                      if (mounted) setState(() => _busy = false);
+                      if (ok) {
+                        await _load();
+                        await widget.onChanged?.call();
+                      }
+                    },
+              child: const Text('Llegué al sitio'),
+            ),
+          ]),
+        ),
+    ]);
+  }
 }
 
 /// "Hora por revisar": el teléfono del guarda cambió de hora (o traía una hora imposible), así que la llegada
@@ -170,14 +345,13 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId) async {
     return false;
   }
   if (!context.mounted) return false;
-  if (shifts.isEmpty) {
-    toast(context, 'No hay turnos para cubrir ahora en este sitio.');
-    return false;
-  }
+  // Sitio sin ningún turno que cubrir: se crea un turno de cobertura.
+  if (shifts.isEmpty) return showCoverDialog(context, siteId: siteId, guardName: 'el sitio');
   Map<String, dynamic>? pick = shifts.length == 1 ? shifts.first : null;
   if (pick == null) {
     pick = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ListView(shrinkWrap: true, children: [
           const Padding(
@@ -185,16 +359,24 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId) async {
               child: Text('¿Qué turno cubre?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
           for (final s in shifts)
             ListTile(
-              title: Text('${s['guard'] ?? 'Guarda'}'),
+              title: Text('Turno de ${s['guard'] ?? 'guarda'}'),
               subtitle: Text(
-                  '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'),
+                  '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'
+                  '${s['state'] == 'cubierto_camino' ? ' · ya hay alguien en camino' : ''}'),
               onTap: () => Navigator.pop(ctx, s),
             ),
+          ListTile(
+            leading: const Icon(Icons.add_circle_outline_rounded),
+            title: const Text('Otro caso: el sitio está sin guarda'),
+            subtitle: const Text('Crea un turno de cobertura y elige quién cubre'),
+            onTap: () => Navigator.pop(ctx, {'open': true}),
+          ),
         ]),
       ),
     );
   }
   if (pick == null || !context.mounted) return false;
+  if (pick['open'] == true) return showCoverDialog(context, siteId: siteId, guardName: 'el sitio');
   return showCoverDialog(context,
       shiftId: '${pick['shift_id']}',
       guardName: (pick['guard'] as String?) ?? 'el guarda',
