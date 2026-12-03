@@ -740,3 +740,28 @@ begin
 end $$;
 revoke all on function public.supervisor_file(uuid, int) from public, anon;
 grant execute on function public.supervisor_file(uuid, int) to authenticated;
+
+-- ============================================================ 6) CUBRIR TURNO DESDE EL SITIO
+-- El supervisor no tiene pantalla de turnos: desde la tarjeta o la ficha del sitio ve los turnos que se
+-- pueden cubrir ahora (en el puesto, sin llegada, o por empezar) y elige cuál.
+create or replace function public.site_cover_shifts(p_site uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.photo_manages_site(p_site) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('shift_id', sh.id, 'guard', p.full_name, 'starts_at', sh.starts_at,
+                                        'ends_at', sh.ends_at, 'state', st.state)
+                     order by sh.starts_at)
+      from public.shifts sh
+      join public.profiles p on p.id = sh.guard_id
+      cross join lateral (select private.shift_state(sh.id) ->> 'state' as state) st
+     where sh.site_id = p_site and not sh.cancelled
+       and sh.starts_at <= now() + interval '12 hours' and sh.ends_at > now() - interval '1 hour'
+       and st.state in ('programado', 'esperando', 'sin_llegada', 'ausente', 'en_puesto', 'tarde', 'tarde_visto', 'reloj_revisar')),
+    '[]'::jsonb);
+end $$;
+revoke all on function public.site_cover_shifts(uuid) from public, anon;
+grant execute on function public.site_cover_shifts(uuid) to authenticated;

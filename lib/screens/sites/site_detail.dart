@@ -10,6 +10,7 @@ import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
+import '../supervisor/shift_cover.dart' show showSiteCoverPicker;
 import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels;
 import 'emergency_card.dart';
 import 'gate_card.dart';
@@ -1237,6 +1238,21 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
       const SizedBox(height: 2),
       _caption('Ahora'),
+      if (s.approved)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await showSiteCoverPicker(context, s.id);
+                if (ok) await _load();
+              },
+              icon: const Icon(Icons.swap_horiz_rounded, size: 19),
+              label: const Text('Cubrir turno'),
+            ),
+          ),
+        ),
       if (o != null && _duty.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),

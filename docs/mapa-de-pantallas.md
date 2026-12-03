@@ -122,3 +122,5 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 | Inicio de sesión | `login_screen.dart` | Google o correo/usuario + contraseña |
 | Sin acceso | `no_access_screen.dart` | Cuenta sin perfil, desactivada o con error de carga |
 | Piezas comunes | `lib/widgets/`, `theme.dart` | Campo de fecha en español, formatos, marca, colores |
+
+- **Cubrir turno (supervisor/admin):** botón en la tarjeta del sitio (tablero) y en la ficha del sitio, bloque «Ahora». Usa `site_cover_shifts(sitio)` y abre el diálogo de `shift_cover.dart`; sirve también con el guarda «En el puesto».

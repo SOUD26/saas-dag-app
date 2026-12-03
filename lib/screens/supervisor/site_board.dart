@@ -307,6 +307,21 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
                       color: AppColors.muted, size: 18),
                 ]),
               ),
+          if (widget.canMarkSeen)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 32)),
+                onPressed: () async {
+                  final ok = await showSiteCoverPicker(context, s['id'] as String);
+                  if (ok) await widget.onChanged?.call();
+                },
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text('Cubrir turno'),
+              ),
+            ),
           if (punct != null)
             _punctLine(punct,
                 canMark: widget.canMarkSeen,
