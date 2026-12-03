@@ -80,6 +80,113 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  static const _consNames = {
+    'none': 'Ninguna',
+    'verbal': 'Llamada de atención verbal',
+    'written': 'Amonestación escrita',
+    'damage': 'Daño a equipo registrado',
+    'other': 'Otra',
+  };
+
+  Future<void> _answer(Map<String, dynamic> f, {required bool sign}) async {
+    String? comment;
+    if (sign) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Firmar'),
+          content: const Text('Al firmar usted confirma que vio esta consecuencia. Firmar no significa que acepta que la falta es justa: si no está de acuerdo, deje su versión.',
+              style: TextStyle(fontSize: 17)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Firmar')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    } else {
+      final c = TextEditingController();
+      comment = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('No estoy de acuerdo'),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            maxLines: 4,
+            maxLength: 600,
+            style: const TextStyle(fontSize: 19),
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'Cuente su versión. Quedará guardada junto a la consecuencia.'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
+          ],
+        ),
+      );
+      c.dispose();
+      if (comment == null || comment.length < 3 || !mounted) return;
+    }
+    setState(() => _busy = true);
+    final s = widget.session;
+    final id = newId();
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'consequence_answer',
+      label: sign ? 'Firma de una consecuencia' : 'Desacuerdo con una consecuencia',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': f['alert_id'], 'p_action': sign ? 'sign' : 'disagree', 'p_comment': comment},
+    ));
+    await s.sync();
+    await s.refresh();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Widget _consequence(Map<String, dynamic> f, Map<String, dynamic> c) {
+    final st = c['state'] as String? ?? 'notified';
+    final (String, Color) lbl = switch (st) {
+      'signed' => ('Consecuencia firmada', gSoft),
+      'disagreed' => ('Dejó su desacuerdo', gOrange),
+      'no_action' => ('Sin consecuencia', gSoft),
+      _ => ('Consecuencia por firmar', gRed),
+    };
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFF3F4F6), borderRadius: BorderRadius.circular(12), border: Border.all(color: lbl.$2, width: 2)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(lbl.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: lbl.$2)),
+        Text(_consNames[c['kind']] ?? '', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+        if ((c['damage_description'] as String?)?.isNotEmpty == true)
+          Text('Equipo: ${c['damage_description']} · monto estimado ${c['damage_amount']}', style: const TextStyle(fontSize: 17)),
+        Text('"${c['note']}"', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+        Text('${_role(c['decided_role'] as String?)} ${c['decided_name'] ?? ''} · ${_when(c['decided_at'] as String?)}',
+            style: const TextStyle(fontSize: 16, color: gSoft)),
+        if (st == 'disagreed' && (c['guard_comment'] as String?)?.isNotEmpty == true)
+          Text('Mi versión: ${c['guard_comment']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        if (st == 'notified' || st == 'disagreed') ...[
+          const SizedBox(height: 10),
+          if (st == 'notified')
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+              onPressed: _busy ? null : () => _answer(f, sign: true),
+              icon: const Icon(Icons.draw_rounded),
+              label: const Text('Firmar / Aceptar', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            ),
+          if (st == 'notified') const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
+            onPressed: _busy ? null : () => _answer(f, sign: false),
+            icon: const Icon(Icons.report_gmailerrorred_rounded),
+            label: Text(st == 'disagreed' ? 'Cambiar mi versión' : 'No estoy de acuerdo',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ]),
+    );
+  }
+
   String _when(String? iso) {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
     if (d == null) return '';
@@ -121,7 +228,8 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
       border: st.$2,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(st.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: st.$2)),
-        Text(_faultNames[f['fault_type']] ?? 'Falta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${_faultNames[f['fault_type']] ?? 'Falta'}',
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
         Text('${f['title'] ?? 'Alerta'}${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
         Text('Registrada por ${_role(f['recorded_role'] as String?)}${f['recorded_by'] != null ? ' ${f['recorded_by']}' : ''} · ${_when(f['recorded_at'] as String?)}',
             style: const TextStyle(fontSize: 16, color: gSoft)),
@@ -136,6 +244,7 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
             child: Text('Revisada por ${f['changed_by'] ?? 'Administración'} · ${_when(f['changed_at'] as String?)}\nMotivo: ${f['change_reason'] ?? ''}',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: gAmber)),
           ),
+        if (f['consequence'] is Map) _consequence(f, Map<String, dynamic>.from(f['consequence'] as Map)),
         for (final r in replies)
           Container(
             margin: const EdgeInsets.only(top: 8),

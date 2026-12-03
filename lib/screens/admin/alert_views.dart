@@ -49,7 +49,8 @@ class AlertTile extends StatelessWidget {
 
   Widget _tile(BuildContext context, int unread) {
     final color = sevColor(a.severity);
-    final repeat = a.guardId != null && d.repeatGuards.contains(a.guardId);
+    // Reincidente solo se marca en casos abiertos: en uno ya cerrado no hay nada que accionar.
+    final repeat = a.pending && a.guardId != null && d.repeatGuards.contains(a.guardId);
     final firstLine = (a.detail ?? '').split('\n').first;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -74,7 +75,7 @@ class AlertTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(a.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}', style: const TextStyle(fontWeight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(
                         '${d.guardName(a.guardId)} · ${d.siteName(a.siteId)} · ${fmtWhen(a.createdAt)}',
