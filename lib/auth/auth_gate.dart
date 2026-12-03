@@ -73,7 +73,7 @@ class _AuthGateState extends State<AuthGate> {
     if (row == null) return null;
     final prof = Profile.fromRow(row);
     AppModules.clear();
-    if (prof.role != AppRole.superAdmin) await AppModules.load();
+    if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
     return prof;
   }
 
