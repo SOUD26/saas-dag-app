@@ -1,0 +1,25 @@
+name: pruebas-sql
+
+# Pruebas de base de datos que no necesitan Supabase: corren en un Postgres vacío del propio chequeo.
+on:
+  pull_request:
+    branches: [app-login, main]
+    paths: ['supabase/**', '.github/workflows/pruebas-sql.yml']
+  workflow_dispatch:
+
+jobs:
+  numeracion-casos:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: prueba }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Numeración de casos sin bloqueo cruzado
+        env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+        run: bash supabase/tests/numeracion_casos_sin_bloqueo.sh
