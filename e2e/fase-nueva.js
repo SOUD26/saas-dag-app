@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const ui = require('./ui');
+const api = require('./api');
 
 const filas = [];
 const anota = (quien, que, estado, nota = '') => { filas.push({ quien, que, estado, nota }); console.log(`  ${estado}: ${quien} · ${que} ${nota}`); };
@@ -27,9 +28,31 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
 (async () => {
   await ui.launch();
   try {
+    // Siembra por API (pocos datos exactos): un pase de visita del condómino y un intento de permiso de obra.
+    let pase = null; let unidad = null;
+    try {
+      const casas = await api.rpc('condomino', 'my_homes');
+      unidad = (Array.isArray(casas) ? casas : casas?.homes || [])[0]?.unit_id || (Array.isArray(casas) ? casas[0]?.id : null);
+      if (!unidad) throw new Error('no se encontró la casa del condómino: ' + JSON.stringify(casas).slice(0, 120));
+      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
+      pase = await api.rpc('condomino', 'save_visit_pass', { p_id: null, p_unit: unidad, p_data: { kind: 'visit', person_name: 'E2E Visita Prueba', plate: '', doc_last4: '', valid_from: hoy, valid_to: hoy, time_from: '00:00', time_to: '23:59' } });
+      anota('condomino', 'crea un pase de visita (por API)', 'Visto', `id ${String(pase).slice(0, 8)}`);
+    } catch (e) { anota('condomino', 'crea un pase de visita (por API)', 'No se pudo probar', e.message.slice(0, 200)); }
+    try {
+      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
+      await api.rpc('condomino', 'request_works_permit', { p_unit: unidad, p_data: { description: 'E2E permiso de obra', starts_on: hoy, ends_on: hoy, time_from: '08:00', time_to: '12:00', days: [1, 2, 3, 4, 5], workers: [] } });
+      anota('condomino', 'pide permiso de obra (por API)', 'Visto');
+    } catch (e) { anota('condomino', 'pide permiso de obra (por API)', 'No se pudo probar', 'La cuenta de prueba no es titular: ' + e.message.slice(0, 160)); }
+
     // (b) condómino: pantalla de permisos
     try {
       const co = await ui.person('condomino');
+      if (pase) {
+        await mirar(co, 'condomino', 've su pase de visita', /E2E Visita Prueba/);
+        try { await api.rpc('condomino', 'cancel_visit_pass', { p_id: pase }); anota('condomino', 'cancela el pase (por API)', 'Visto'); } catch (e) { anota('condomino', 'cancela el pase (por API)', 'No se pudo probar', e.message.slice(0, 160)); }
+        await ui.recargar(co);
+        await mirar(co, 'condomino', 'el pase cancelado ya no está', /E2E Visita Prueba/, { ausente: true });
+      }
       await mirar(co, 'condomino', 've su casa y los permisos', /Permiso|Casa|Visita/i);
       await mirar(co, 'condomino', 'tiene "Pedir permiso"', /Pedir permiso|Permisos de obra/, { tocar: /^Pedir permiso/ });
       await mirar(co, 'condomino', 'permiso rechazado sigue a la vista', /Rechazad/i);
