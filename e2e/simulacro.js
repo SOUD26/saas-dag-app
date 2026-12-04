@@ -171,8 +171,11 @@ async function escribir(p, textoNota) {
     await irAInicio(sup);
     const t = await ui.see(sup, /PRUEBA Sitio B\s+Guarda llegó tarde/, { timeout: 40000 });
     if (cuenta(t, /Guarda llegó tarde/g) !== 1) throw new Error('El supervisor ve la tardanza repetida');
-    await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
-    await ui.tap(sup, /^Visto/, { wait: 4000 });
+    // La tarjeta del sitio se abre y se cierra al tocarla: se toca solo si "Visto" no está a la vista.
+    await ui.tap(sup, /^Visto/, { wait: 4000, timeout: 3000 }).catch(async () => {
+      await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
+      await ui.tap(sup, /^Visto/, { wait: 4000 });
+    });
     const despues = await ui.text(sup);
     if (/Guarda llegó tarde/.test(despues)) throw new Error('Después de "Visto" la tardanza sigue pidiendo atención al supervisor');
     await ui.tap(adm, /Turnos/, { wait: 3000 });
