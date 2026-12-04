@@ -7,6 +7,8 @@ const EMAILS = {
   admin: 'claude.prueba@example.com',
   supervisor: 'claude.supervisor@example.com',
   monitoreo: 'claude.monitoreo@example.com',
+  cliente: 'claude.cliente@example.com',
+  condomino: 'claude.condomino@example.com',
 };
 // Empresa de prueba: NUNCA se usa otra.
 const COMPANY = '969fe61c-7167-4dab-b902-1d6c5cb23841';
@@ -32,8 +34,19 @@ async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
 }
 
 async function login(email) {
-  const j = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: password() } });
-  return { token: j.access_token, id: j.user.id };
+  // El servicio de acceso de Supabase a veces responde 5xx un instante (504): se reintenta.
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const j = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: password() } });
+      return { token: j.access_token, id: j.user.id };
+    } catch (e) {
+      last = e;
+      if (!(e.status >= 500)) throw e;
+      await sleep(3000 * (i + 1));
+    }
+  }
+  throw last;
 }
 
 const who = {};

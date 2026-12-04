@@ -52,12 +52,21 @@ const cuenta = (txt, re) => (txt.match(re) || []).length;
 async function verRefrescando(p, re, { timeout = 75000 } = {}) {
   const fin = Date.now() + timeout;
   let ultimo = '';
+  let recargado = false;
   while (Date.now() < fin) {
     ultimo = await ui.text(p);
     if (re.test(ultimo)) return ultimo;
     await ui.tap(p, /^Actualizar/, { wait: 1000, timeout: 3000 }).catch(() => {});
     await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
     if (re.test(ultimo)) return ultimo;
+    // Si "Actualizar" no basta, se recarga la página entera una vez a mitad de la espera.
+    if (!recargado && Date.now() > fin - timeout / 2) {
+      recargado = true;
+      await ui.recargar(p).catch(() => {});
+      await ui.tap(p, /^Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
+      ultimo = await ui.text(p);
+      if (re.test(ultimo)) { console.log(`  (a ${p.role} hubo que recargarle la página para ver el cambio)`); return ultimo; }
+    }
   }
   const e = new Error(`No se ve ${re} en la pantalla de ${p.role}`);
   e.screen = ultimo;

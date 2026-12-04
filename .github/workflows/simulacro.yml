@@ -78,6 +78,12 @@ jobs:
         working-directory: e2e
         run: node simulacro.js
 
+      - name: Fase nueva (no bloquea: mira lo que falta ver con las otras cuentas)
+        if: always()
+        continue-on-error: true
+        working-directory: e2e
+        run: node fase-nueva.js
+
       - name: Capturas del simulacro
         if: always()
         uses: actions/upload-artifact@v4
@@ -86,6 +92,7 @@ jobs:
           path: |
             e2e/capturas
             e2e/informe.md
+            e2e/informe-fase-nueva.md
           retention-days: 1
           if-no-files-found: ignore
 
@@ -93,3 +100,4 @@ jobs:
         if: always()
         run: |
           if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f e2e/informe-fase-nueva.md ]; then cat e2e/informe-fase-nueva.md >> "$GITHUB_STEP_SUMMARY"; fi

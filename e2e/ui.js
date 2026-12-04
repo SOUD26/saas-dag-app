@@ -60,6 +60,15 @@ async function personOnce(role, { geo } = {}) {
   return p;
 }
 
+// Vuelve a cargar la página de esa persona (la sesión sigue abierta) y reactiva la accesibilidad de Flutter.
+async function recargar(p) {
+  await p.page.reload();
+  await p.page.waitForSelector('flt-glass-pane', { state: 'attached', timeout: 90000 });
+  await p.page.waitForSelector('flt-semantics-placeholder', { state: 'attached', timeout: 60000 }).catch(() => {});
+  await p.page.waitForTimeout(1500);
+  await p.page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
+  await p.page.waitForTimeout(3500);
+}
 const text = (p) => p.page.evaluate(() => document.body.innerText);
 async function screenshot(p, name) {
   await p.page.screenshot({ path: path.join(OUT, `${name}.png`) });
@@ -107,4 +116,4 @@ async function tapText(p, re, opts = {}) {
   await p.page.getByText(re).first().click({ timeout: opts.timeout || 15000 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
-module.exports = { sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
+module.exports = { recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
