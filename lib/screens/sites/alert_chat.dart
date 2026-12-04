@@ -7,6 +7,7 @@ import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
+import 'alert_attend.dart';
 import 'case_panel.dart';
 import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
@@ -125,6 +126,14 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
       ? ('Cubierto', kOk)
       : cover == 'tarde'
       ? ('No llegó a la hora', AppColors.danger)
+      : alert?['attend_state'] == 'en_camino'
+      ? ('En camino', kYellow)
+      : alert?['attend_state'] == 'en_sitio'
+      ? ('En el sitio', kYellow)
+      : alert?['attend_state'] == 'tomada'
+      ? ('Tomada', kYellow)
+      : alert?['attend_state'] == 'tarde'
+      ? ('Volvió a rojo', AppColors.danger)
       : state == 'escalated'
           ? ('Escalada', kOrange)
           : alert?['review_pending'] == true
@@ -223,7 +232,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -265,6 +274,7 @@ class _AlertChatState extends State<AlertChat> {
         ]),
         const SizedBox(height: 8),
         alertCoverCard(_alert),
+        attendCard(_alert),
         if (_msgs.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -370,7 +380,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -401,10 +411,32 @@ class _AlertChatPageState extends State<AlertChatPage> {
     }
   }
 
-  Future<void> _respond(String kind, {String? note}) async {
+  Future<void> _alertArrive() async {
     setState(() => _busy = true);
     try {
-      await supabase.rpc('alert_respond', params: {'p_alert_id': widget.alertId, 'p_kind': kind, 'p_note': note});
+      await alertArrive(context, widget.alertId);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _respond(String kind, {String? note}) async {
+    DateTime? eta;
+    // "Voy en camino" en una alerta que se resuelve yendo al sitio: pide la hora estimada de llegada.
+    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert) && _alert?['cover_state'] == null) {
+      eta = await askArrivalEta(context);
+      if (eta == null) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('alert_respond', params: {
+        'p_alert_id': widget.alertId,
+        'p_kind': kind,
+        'p_note': note,
+        if (eta != null) 'p_eta': eta.toUtc().toIso8601String(),
+      });
       _text.clear();
       await _load();
       widget.onChanged?.call();
@@ -486,6 +518,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
               onArrive: a?['cover_by'] != null && a?['cover_by'] == me && a?['cover_shift'] is String
                   ? () => _arrive(a!['cover_shift'] as String)
                   : null),
+          attendCard(a,
+              busy: _busy,
+              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
           CasePanel(alertId: widget.alertId, onChanged: _changed),
           if (_msgs.isEmpty)
             const Padding(
@@ -544,8 +579,17 @@ class _AlertChatPageState extends State<AlertChatPage> {
                           onPressed: _busy ? null : _cover,
                         ),
                       ),
+                    if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.my_location_rounded, size: 18),
+                          label: const Text('Llegué al sitio', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : _alertArrive,
+                        ),
+                      ),
                     for (final e in _quick.entries)
-                      if (e.key != 'on_way' || !alertNeedsCover(a) || _role == 'monitor')
+                      if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(

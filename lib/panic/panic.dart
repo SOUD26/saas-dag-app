@@ -12,6 +12,7 @@ import '../models/profile.dart';
 import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
+import '../screens/sites/alert_attend.dart' show readGps;
 import '../screens/sites/site_location.dart' show MapButtons;
 import '../supabase.dart';
 import '../widgets/line_icons.dart';
@@ -412,6 +413,8 @@ class PanicHost extends StatefulWidget {
 class _PanicHostState extends State<PanicHost> {
   List<Map<String, dynamic>> _open = [];
   final Map<String, Map<String, dynamic>> _mine = {};
+  final Set<String> _arrived = {};
+  bool _arriving = false;
   Timer? _poll;
   Timer? _alarm;
   DateTime? _firstSeen;
@@ -490,6 +493,11 @@ class _PanicHostState extends State<PanicHost> {
           if (mounted) setState(() => _gap = (g as List).isNotEmpty);
         } catch (_) {}
       }
+      // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
+      for (final e in _open) {
+        _mine.remove(e['id']);
+        _arrived.remove(e['id']);
+      }
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.
@@ -562,6 +570,27 @@ class _PanicHostState extends State<PanicHost> {
       return;
     }
     await _load();
+  }
+
+  /// "Llegué al sitio" del pánico: GPS dentro del sitio. Si nadie lo marca en 10 min, vuelve a sonar.
+  Future<void> _arrive(Map<String, dynamic> e) async {
+    setState(() => _arriving = true);
+    try {
+      final pos = await readGps();
+      final r = await supabase.rpc('panic_arrive', params: {'p_id': e['id'], 'p_lat': pos?.lat, 'p_lng': pos?.lng});
+      final m = Map<String, dynamic>.from(r as Map);
+      if (m['ok'] == true) {
+        _arrived.add(e['id'] as String);
+      } else if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${m['message'] ?? 'No se pudo marcar la llegada.'}')));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('No se pudo marcar. Revise la señal e intente de nuevo.')));
+      }
+    } finally {
+      if (mounted) setState(() => _arriving = false);
+    }
   }
 
   @override
@@ -660,14 +689,23 @@ class _PanicHostState extends State<PanicHost> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Icon(Icons.warning_rounded, color: Colors.white, size: 84),
-              big(mine ? 'LO ESTÁ ATENDIENDO' : 'PÁNICO', 40),
+              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : 'AYUDA EN CAMINO') : 'PÁNICO', 40),
+              if (mine && !_arrived.contains(e['id']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: big('Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.', 15, w: FontWeight.w600),
+                ),
               const SizedBox(height: 14),
               big(name, 30),
               big(siteName, 24, w: FontWeight.w700),
               if (at != null) big('${_hhmm(at)}${e['offline'] == true ? ' · enviado al volver la señal' : ''}', 20, w: FontWeight.w600),
               if (more > 0) ...[const SizedBox(height: 8), big('y $more pánico${more == 1 ? '' : 's'} más', 20)],
               const SizedBox(height: 10),
-              if (!mine) btn('ATENDIENDO', () => _attend(e)),
+              if (!mine) btn(widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO', () => _attend(e)),
+              if (mine && !_arrived.contains(e['id']) && widget.profile.role != AppRole.monitoreo)
+                btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
+                  if (!_arriving) _arrive(e);
+                }),
               if (phone != null && phone.isNotEmpty) btn('LLAMAR A ${name.split(' ').first.toUpperCase()}', () => _call(phone), solid: mine),
               if (lat != null && lng != null) ...[
                 const SizedBox(height: 14),

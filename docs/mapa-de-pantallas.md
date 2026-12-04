@@ -69,6 +69,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | Formulario del sitio | `site_form.dart` | Datos, mapa y perímetro, puestos, consignas, implementos, casas | RPC `save_site`, `save_site_units`, `set_site_mode`, `set_site_vehicle_doc_rule` (vía `site_data.dart`) |
 | Levantamiento de seguridad | `site_survey_page.dart` | Cuestionario del sitio, llenado por supervisor o administrador | RPC `save_site_survey` |
 | Alertas del sitio | `site_alerts_card.dart` | Alertas rojas y naranjas; "Entendido" / "Voy en camino"; el caso abre con lo que reportó el guarda (texto y foto, `case_panel.dart`) | tabla `alerts`; RPC `alert_respond` |
+| Segundo reloj de la alerta | `alert_attend.dart` (usado en `alert_chat.dart` y `site_alerts_card.dart`) | "Voy en camino" pide la hora de llegada; "Llegué al sitio" con GPS en toda alerta que se resuelve en el lugar; tarjeta amarilla (en camino / tomada / en el sitio) y, si vence, la misma alerta vuelve a rojo y sube al administrador | RPC `alert_respond`, `alert_arrive`; tarea `attend_tick`; columnas `alerts.attend_*` |
 | Consecuencias del caso | `case_panel.dart` (admin y supervisor), `guard_faults_page.dart` (guarda), `alert_history.dart` (filtro "Falta consecuencia") | Caso con número (#N). Una falta cerrada recibe consecuencia (ninguna, verbal, escrita, daño registrado, otra) que el guarda firma o contradice con su versión. Solo registro: sin descuentos (eso es de planilla) | tablas `case_consequences`, `case_consequence_events`, `alerts.case_no`; RPC `case_consequence_set`, `case_consequence_answer`, `guard_faults`, `case_files` |
 | Relevo no llegó | `relief_card.dart` | Aparece solo si un puesto espera relevo; decidir que el guarda siga o lo cubra el supervisor | RPC `relief_status`, `relief_ack`, `relief_decide` |
 | Guardas del sitio | `guard_assign.dart` | Asignar guardas a puestos | RPC `set_site_guards`, `set_guard_sites`; tablas `guard_sites`, `site_posts`, `profiles` |
@@ -118,7 +119,7 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 
 | Pieza | Archivo | Qué hace |
 |---|---|---|
-| Botón y alarma de pánico | `panic/panic.dart` | Cuenta atrás de 5 s y envío; alarma a supervisor/administrador/monitoreo; llamadas de emergencia (`emergency_calls.dart`). RPC `trigger_panic`, `attend_panic` |
+| Botón y alarma de pánico | `panic/panic.dart` | Cuenta atrás de 5 s y envío; alarma a supervisor/administrador/monitoreo; llamadas de emergencia (`emergency_calls.dart`). Atender = "Voy en camino" (10 min) y "Llegué al sitio" con GPS; si nadie llega vuelve a sonar. RPC `trigger_panic`, `attend_panic`, `panic_arrive` |
 | Permisos y avisos del teléfono | `push/push.dart`, `native_alarm.dart`, `notice_router.dart` | Puerta de permisos (notificaciones, alarma), registro del teléfono (`register_device_token`), alarma de prueba, abrir el aviso tocado |
 | Inicio de sesión | `login_screen.dart` | Google o correo/usuario + contraseña |
 | Sin acceso | `no_access_screen.dart` | Cuenta sin perfil, desactivada o con error de carga |
