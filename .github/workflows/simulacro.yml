@@ -1,0 +1,95 @@
+name: simulacro
+
+# Prueba automática ("simulacro"): levanta la web de este PR, entra con las cuentas de la empresa de
+# PRUEBA y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
+# Solo corre en pull requests que tocan la app (lib/, web/, e2e/): no al fusionar, para ahorrar minutos.
+# Las capturas de cada paso quedan como archivo descargable (1 día).
+on:
+  pull_request:
+    branches: [app-login]
+    paths:
+      - 'lib/**'
+      - 'web/**'
+      - 'pubspec.yaml'
+      - 'e2e/**'
+      - '.github/workflows/simulacro.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Un solo simulacro a la vez: todos usan el mismo sitio de prueba ("PRUEBA Sitio B").
+concurrency:
+  group: simulacro-e2e
+  cancel-in-progress: false
+
+jobs:
+  simulacro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      E2E_OUT: ${{ github.workspace }}/e2e/capturas
+      E2E_BASE: http://localhost:8080/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar el secreto
+        run: |
+          if [ -z "$E2E_PASSWORD" ]; then
+            echo "::error::Falta el secreto E2E_PASSWORD en GitHub (Settings > Secrets and variables > Actions). Es la contraseña de las cuentas de la empresa de PRUEBA."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      # Se prepara el escenario YA: el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min)
+      # mientras se compila la web.
+      - name: Preparar el escenario (turno sin llegada en PRUEBA Sitio B)
+        working-directory: e2e
+        run: node setup.js | tee preparar.txt
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Compilar la web de este PR
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none
+
+      - name: Servir la web
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      - name: Correr el simulacro
+        working-directory: e2e
+        run: node simulacro.js
+
+      - name: Capturas del simulacro
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulacro-capturas
+          path: |
+            e2e/capturas
+            e2e/informe.md
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Resumen en la página del PR
+        if: always()
+        run: |
+          if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
