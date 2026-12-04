@@ -51,6 +51,7 @@ class CoverNowBlock extends StatefulWidget {
 
 class _CoverNowBlockState extends State<CoverNowBlock> {
   String _phone = '';
+  DateTime? _arrived;
   Timer? _t;
 
   @override
@@ -73,7 +74,11 @@ class _CoverNowBlockState extends State<CoverNowBlock> {
       final r = await supabase.rpc('alert_contacts', params: {'p_alert_id': widget.alertId});
       final c = (r as Map)['cover'];
       final ph = c is Map ? (c['phone'] as String?)?.trim() ?? '' : '';
-      if (mounted && ph.isNotEmpty) setState(() => _phone = ph);
+      final ar = c is Map ? DateTime.tryParse('${c['arrived_at']}')?.toLocal() : null;
+      if (mounted) setState(() {
+        if (ph.isNotEmpty) _phone = ph;
+        _arrived = ar;
+      });
     } catch (_) {
       // Sin teléfono: el bloque se ve igual.
     }
@@ -88,8 +93,8 @@ class _CoverNowBlockState extends State<CoverNowBlock> {
       'cubierto' => (
           Icons.verified_rounded,
           kOk,
-          'En el sitio: $who',
-          '${widget.since == null ? '' : 'Salió ${coverHm(widget.since)} · '}ya llegó. Falta que usted decida el resultado del caso.'
+          'En el sitio: $who${_arrived == null ? '' : ' desde ${coverHm(_arrived)}'}',
+          '${widget.since == null ? '' : 'Salió ${coverHm(widget.since)} · '}ya llegó y el puesto está cubierto. Falta que usted decida el resultado del caso.'
         ),
       'tarde' => (
           Icons.warning_amber_rounded,

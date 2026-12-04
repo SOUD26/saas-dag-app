@@ -13,7 +13,9 @@ begin
   return jsonb_build_object(
     'cover', case when a.cover_state is not null then (
       select jsonb_build_object('id', a.cover_by, 'name', coalesce(a.cover_name, p.full_name), 'phone', p.phone,
-                                'state', a.cover_state, 'eta', a.cover_eta, 'since', a.cover_since)
+                                'state', a.cover_state, 'eta', a.cover_eta, 'since', a.cover_since,
+                                'arrived_at', (select ar.happened_at from public.shift_events ar
+                                                where ar.event = 'cover_arrived' and ar.ref_id = a.cover_event limit 1))
         from (select 1) x left join public.profiles p on p.id = a.cover_by) end,
     'guard', (select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
                 from public.profiles p where p.id = a.guard_id),
