@@ -11,7 +11,9 @@ import 'admin_ui.dart' show Panel, toast;
 /// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
 /// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
 class ReliefContacts extends StatefulWidget {
-  const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged});
+  const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged, this.coverState});
+  /// Si alguien ya va a cubrir (en_camino / cubierto) lo urgente deja de ser "Contactar ahora".
+  final String? coverState;
   final String alertId;
   final String title;
   final String site;
@@ -108,21 +110,27 @@ class _ReliefContactsState extends State<ReliefContacts> {
     if (_data == null) return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()));
     final due = _list('due');
     final sups = _list('supervisors');
+    final covering = widget.coverState == 'en_camino' || widget.coverState == 'cubierto';
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Contactar ahora', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        Text(covering ? 'Otros contactos' : 'Contactar ahora',
+            style: TextStyle(fontSize: covering ? 14 : 16, fontWeight: FontWeight.w800)),
         const SizedBox(height: 2),
-        const Text('El guarda que entregó ya se fue. Llama a quien debía llegar y al supervisor, o cubre el turno.',
-            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+        Text(
+            covering
+                ? 'Ya hay alguien cubriendo el puesto. Estos contactos son por si algo cambia.'
+                : 'El guarda que entregó ya se fue. Llama a quien debía llegar y al supervisor, o cubre el turno.',
+            style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         const SizedBox(height: 6),
-        const Text('Debía llegar', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
-        if (due.isEmpty)
+        if (!covering)
+          const Text('Debía llegar', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
+        if (due.isEmpty && !covering)
           const Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.',
                 style: TextStyle(color: AppColors.muted)),
           ),
-        for (final g in due)
+        for (final g in (covering ? const <Map<String, dynamic>>[] : due))
           _person(g,
               sub: 'Entraba a las ${_hm('${g['starts_at']}')} · ${g['state'] == 'ausente' ? 'ausente' : 'aún no inicia turno'}',
               extra: [
@@ -139,7 +147,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
                   label: const Text('Cubrir turno'),
                 ),
               ]),
-        const Divider(height: 24),
+        if (!covering) const Divider(height: 24) else const SizedBox(height: 10),
         const Text('Supervisor del sitio', style: TextStyle(fontWeight: FontWeight.w800)),
         if (sups.isEmpty)
           const Padding(

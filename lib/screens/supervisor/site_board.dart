@@ -431,9 +431,9 @@ class SiteLevels {
         if (posts > 0 && noDuty && red == 0) parts.add('Sin guarda');
       case SiteLevel.orange:
         if (pend >= 3) parts.add('$pend alertas por atender');
-        if (posts > 0 && noDuty) parts.add('Sin guarda de turno');
+        if (posts > 0 && noDuty && ps != 'covered_way') parts.add('Sin guarda de turno');
         if (ps == 'late') parts.add('Guarda llegó tarde');
-        if (ps == 'covered_way') parts.add('Cubierto, en camino (aún no llega al sitio)');
+        if (ps == 'covered_way') parts.add('Alguien va en camino a cubrir');
       case SiteLevel.yellow:
         if (pend > 0) parts.add('$pend alerta${pend == 1 ? '' : 's'}');
         if (s['missing_emergency'] != null) {
@@ -1003,13 +1003,14 @@ class _PunctualityLineState extends State<PunctualityLine> {
       'covered_way' => (
           Icons.directions_walk_rounded,
           kOrange,
-          'Cubierto, en camino: ${p['covered_by'] ?? 'otra persona'} dijo a las ${_SiteBoardTileState._hm(p['cover_at'] as String?)} que cubre ($who, turno de las $at). Aún no marca llegada al sitio.'
+          'En camino: ${p['covered_by'] ?? 'otra persona'} · salió ${_SiteBoardTileState._hm(p['cover_at'] as String?)}'
+              '${(p['covered_by'] != null && p['covered_by'] == p['name']) ? '' : ' (turno de $who, ${at.isEmpty ? '' : 'de las $at'})'}'
         ),
       'covered' => (
           Icons.swap_horiz_rounded,
           kOk,
           p['cover_arrived_at'] != null
-              ? 'Cubierto, en el sitio: ${p['covered_by'] ?? 'otra persona'} llegó a las ${_SiteBoardTileState._hm(p['cover_arrived_at'] as String?)} ($who, turno de las $at)'
+              ? 'Cubriendo: ${p['covered_by'] ?? 'otra persona'} · en el sitio desde las ${_SiteBoardTileState._hm(p['cover_arrived_at'] as String?)}'
               : '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_SiteBoardTileState._hm(p['covered_from'] as String?)}'
         ),
       'clock' => (
@@ -1031,10 +1032,12 @@ class _PunctualityLineState extends State<PunctualityLine> {
             : (widget.canArrive && status == 'missing' ? _arrived : null));
     final label = status == 'late' ? 'Visto' : (status == 'clock' ? 'Revisar hora' : 'Marcar llegada');
     // Cubrir: el guarda no llega, se enfermó o se retiró (no aplica a turnos ya terminados o cerrados).
-    final canCover = widget.canMark && canCoverState(p['state'] as String?);
+    final canCover = widget.canMark && canCoverState(p['state'] as String?) && status != 'covered_way';
     return Padding(
       padding: const EdgeInsets.only(top: 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (status == 'covered_way')
+          CoverArriveButton(shiftId: '${p['shift_id']}', onChanged: widget.onChanged),
         Row(children: [
         Icon(icon, color: color, size: 18),
         const SizedBox(width: 6),
