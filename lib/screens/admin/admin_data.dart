@@ -118,7 +118,15 @@ class AAlert {
     this.caseNo,
     this.relatedAlertId,
     this.repeatCount = 0,
+    this.coverState,
+    this.coverName,
+    this.coverEta,
+    this.coverSince,
   });
+  final String? coverState; // en_camino | cubierto | tarde
+  final String? coverName;
+  final DateTime? coverEta;
+  final DateTime? coverSince;
   final int? caseNo;
   final String? relatedAlertId; // caso al que remite (p. ej. la alerta que el supervisor no atendió)
   final int repeatCount; // cuántas veces se repitió el mismo hecho dentro de este caso
@@ -532,7 +540,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count')
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000);
@@ -692,6 +700,10 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           caseNo: r['case_no'] as int?,
           relatedAlertId: r['related_alert_id'] as String?,
           repeatCount: (r['repeat_count'] as num?)?.toInt() ?? 0,
+          coverState: r['cover_state'] as String?,
+          coverName: r['cover_name'] as String?,
+          coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
+          coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
         ),
     ],
     guards: [

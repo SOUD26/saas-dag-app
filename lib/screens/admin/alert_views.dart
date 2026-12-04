@@ -12,6 +12,7 @@ import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'cover_now.dart';
 import 'relief_contacts.dart';
 
 IconData _sourceIcon(String s) {
@@ -85,6 +86,10 @@ class AlertTile extends StatelessWidget {
                         ].join(' · '),
                         style: const TextStyle(color: AppColors.muted, fontSize: 13),
                       ),
+                      if (a.coverState == 'en_camino')
+                        Text(
+                            'En camino: ${a.coverName ?? 'alguien'}${a.coverEta == null ? '' : ' · llega ${coverHm(a.coverEta)}'}',
+                            style: const TextStyle(color: AppColors.ink, fontSize: 13, fontWeight: FontWeight.w700)),
                       if (a.repeatCount > 0)
                         Text('Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'}',
                             style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -113,7 +118,7 @@ class AlertTile extends StatelessWidget {
                         ]),
                       ),
                     if (a.pending) ...[
-                      Pill(sevLabel(a.severity), color),
+                      Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
                       if (a.escalated) ...[
                         const SizedBox(height: 6),
                         Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger),
@@ -496,7 +501,8 @@ class _AlertSheetState extends State<_AlertSheet> {
   Widget build(BuildContext context) {
     final a = widget.a;
     final d = widget.d;
-    final color = sevColor(a.severity);
+    final head = coverHeadline(a.coverState, a.coverEta);
+    final color = head?.color ?? sevColor(a.severity);
     final isIdle = a.title.startsWith('Supervisor sin actividad');
     final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
     AAlert? related;
@@ -524,12 +530,15 @@ class _AlertSheetState extends State<_AlertSheet> {
               Expanded(
                 child: Text(a.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               ),
-              Pill(sevLabel(a.severity), color),
+              Pill(head?.label ?? sevLabel(a.severity), color),
             ],
           ),
           const SizedBox(height: 4),
-          Text(sevHint(a.severity), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          Text(head?.hint ?? sevHint(a.severity), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
+          if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
+            CoverNowBlock(
+                alertId: a.id, state: a.coverState!, name: a.coverName, since: a.coverSince, eta: a.coverEta),
           if (isIdle) ...[
             _row('Supervisor', d.guardName(a.relatedGuardId)),
           ] else ...[
@@ -564,6 +573,7 @@ class _AlertSheetState extends State<_AlertSheet> {
           if (a.source == 'relief' && a.title == 'Puesto sin guarda' && a.reviewedAt == null) ...[
             const SizedBox(height: 14),
             ReliefContacts(
+                coverState: a.coverState,
                 alertId: a.id, title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
           ],
           if (a.guardId != null) ...[

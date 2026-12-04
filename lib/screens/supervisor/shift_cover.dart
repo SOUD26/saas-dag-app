@@ -411,3 +411,70 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId) async {
       guardName: (pick['guard'] as String?) ?? 'el guarda',
       startsAt: DateTime.tryParse('${pick['starts_at']}')?.toLocal());
 }
+
+/// Botón grande "Llegué al sitio" para quien dijo que cubre ese turno (si lo ve otra persona no aparece).
+/// Es la acción principal de la ficha del sitio mientras esté "En camino".
+class CoverArriveButton extends StatefulWidget {
+  const CoverArriveButton({super.key, required this.shiftId, this.onChanged});
+  final String shiftId;
+  final Future<void> Function()? onChanged;
+
+  @override
+  State<CoverArriveButton> createState() => _CoverArriveButtonState();
+}
+
+class _CoverArriveButtonState extends State<CoverArriveButton> {
+  Map<String, dynamic>? _mine;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('my_cover_pending');
+      Map<String, dynamic>? m;
+      for (final x in (r as List)) {
+        final it = Map<String, dynamic>.from(x as Map);
+        if ('${it['shift_id']}' == widget.shiftId) m = it;
+      }
+      if (mounted) setState(() => _mine = m);
+    } catch (_) {
+      // Sin señal: no se muestra el botón.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = _mine;
+    if (it == null) return const SizedBox.shrink();
+    final dl = DateTime.tryParse('${it['deadline']}')?.toLocal();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Usted va en camino${dl == null ? '' : ' · llegue antes de las ${_hm(dl)}'}',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+          onPressed: _busy
+              ? null
+              : () async {
+                  setState(() => _busy = true);
+                  final ok = await coverArrive(context, widget.shiftId);
+                  if (mounted) setState(() => _busy = false);
+                  if (ok) {
+                    await widget.onChanged?.call();
+                    await _load();
+                  }
+                },
+          icon: const Icon(Icons.where_to_vote_rounded),
+          label: const Text('Llegué al sitio'),
+        ),
+      ]),
+    );
+  }
+}

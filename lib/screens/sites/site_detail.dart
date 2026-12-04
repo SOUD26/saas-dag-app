@@ -1192,6 +1192,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
     ];
 
+    final pst = o?['punctuality'] is Map ? (o!['punctuality'] as Map)['status'] : null;
+    final covering = pst == 'covered_way' || pst == 'covered';
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
@@ -1238,7 +1240,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
       const SizedBox(height: 2),
       _caption('Ahora'),
-      if (s.approved)
+      if (s.approved && !covering)
         Align(
           alignment: Alignment.centerLeft,
           child: Padding(
@@ -1267,7 +1269,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ]),
           ),
         )
-      else if (o != null && s.posts.isNotEmpty)
+      else if (o != null && s.posts.isNotEmpty && !covering)
         const Padding(
           padding: EdgeInsets.only(bottom: 14),
           child: Panel(
