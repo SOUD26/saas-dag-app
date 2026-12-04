@@ -68,9 +68,17 @@ async function irAInicio(p) {
   await ui.tap(p, /^Atrás/, { wait: 1500, timeout: 2500 }).catch(() => {});
   await ui.tap(p, /^Inicio/, { wait: 2500, timeout: 8000 }).catch(() => {});
 }
+// La hoja del aviso se cierra tocando la sombra de afuera (Escape no siempre la cierra).
 async function cerrarHoja(p) {
-  await p.page.keyboard.press('Escape');
-  await p.page.waitForTimeout(800);
+  for (let i = 0; i < 3; i++) {
+    await p.page.keyboard.press('Escape');
+    await p.page.waitForTimeout(600);
+    if (!/Abrir la conversación con el guarda|Conversación con el guarda/.test(await ui.text(p))) return;
+    await p.page.mouse.click(30, 450);
+    await p.page.waitForTimeout(900);
+    if (!/Abrir la conversación con el guarda|Conversación con el guarda/.test(await ui.text(p))) return;
+  }
+  throw new Error('No se pudo cerrar la hoja del aviso del administrador');
 }
 async function escribir(p, textoNota) {
   const caja = p.page.getByRole('textbox').last();
@@ -124,7 +132,8 @@ async function escribir(p, textoNota) {
   await paso('3. Administrador y monitoreo ven quién va y a qué hora llega', [adm, mon], async () => {
     // El administrador abre la alerta: arriba debe decir quién va y a qué hora llega.
     // (La fila compacta de su lista todavía no lo dice; ver informe: se mira dentro de la alerta.)
-    await verRefrescando(adm, /#\d+ · El puesto sigue sin guarda[\s\S]*Por revisar/);
+    // Primero se espera a que la fila ya diga "En camino" (si no, la hoja se abre con datos viejos).
+    await verRefrescando(adm, /En camino: PRUEBA Supervisor/);
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /En camino: PRUEBA Supervisor/);
     await ui.see(adm, /llega|Llega/);
@@ -169,7 +178,14 @@ async function escribir(p, textoNota) {
       p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
     });
     await irAInicio(sup);
-    const t = await ui.see(sup, /PRUEBA Sitio B\s+Guarda llegó tarde/, { timeout: 40000 });
+    // Se refresca al supervisor: de Alertas a Inicio vuelve a leer los sitios.
+    let t = '';
+    for (let i = 0; i < 6 && !/Guarda llegó tarde/.test(t); i++) {
+      await ui.tap(sup, /^Alertas/, { wait: 2000, timeout: 4000 }).catch(() => {});
+      await ui.tap(sup, /^Inicio/, { wait: 3000, timeout: 4000 }).catch(() => {});
+      t = await ui.see(sup, /PRUEBA Sitio B/, { timeout: 8000 }).catch(() => '');
+    }
+    t = await ui.see(sup, /PRUEBA Sitio B\s+Guarda llegó tarde/, { timeout: 10000 });
     if (cuenta(t, /Guarda llegó tarde/g) !== 1) throw new Error('El supervisor ve la tardanza repetida');
     // La tarjeta del sitio se abre y se cierra al tocarla: se toca solo si "Visto" no está a la vista.
     await ui.tap(sup, /^Visto/, { wait: 4000, timeout: 3000 }).catch(async () => {
