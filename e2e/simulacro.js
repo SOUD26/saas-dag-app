@@ -63,6 +63,11 @@ async function verRefrescando(p, re, { timeout = 75000 } = {}) {
   e.screen = ultimo;
   throw e;
 }
+// Las pantallas que se abren encima (detalle de alerta) tapan el aviso de pánico: se vuelve a Inicio.
+async function irAInicio(p) {
+  await ui.tap(p, /^Atrás/, { wait: 1500, timeout: 2500 }).catch(() => {});
+  await ui.tap(p, /^Inicio/, { wait: 2500, timeout: 8000 }).catch(() => {});
+}
 async function cerrarHoja(p) {
   await p.page.keyboard.press('Escape');
   await p.page.waitForTimeout(800);
@@ -163,7 +168,7 @@ async function escribir(p, textoNota) {
       p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
       p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
     });
-    await ui.tap(sup, /^Inicio/, { wait: 3000 }).catch(() => {});
+    await irAInicio(sup);
     const t = await ui.see(sup, /PRUEBA Sitio B\s+Guarda llegó tarde/, { timeout: 40000 });
     if (cuenta(t, /Guarda llegó tarde/g) !== 1) throw new Error('El supervisor ve la tardanza repetida');
     await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
@@ -177,6 +182,7 @@ async function escribir(p, textoNota) {
   // ---------- Fase C: pánico y "nadie responde" ----------
   const panico = api.uuid();
   await paso('7. Pánico del guarda: suena a supervisor y monitoreo al instante', [sup, mon], async () => {
+    await irAInicio(sup);
     await api.rpc('guard', 'trigger_panic', { p_id: panico, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
     await ui.see(sup, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*ATENDIENDO/, { timeout: 45000 });

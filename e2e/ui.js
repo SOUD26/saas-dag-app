@@ -79,6 +79,7 @@ async function see(p, what, { timeout = 20000, reload } = {}) {
   throw e;
 }
 async function tap(p, name, opts = {}) {
+  await sinTooltip(p);
   // Botones, fichas y casillas de Flutter son elementos "flt-semantics" con su nombre en aria-label.
   const re = name instanceof RegExp ? name : new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const end = Date.now() + (opts.timeout || 15000);
@@ -100,8 +101,10 @@ async function tap(p, name, opts = {}) {
   e.screen = await text(p);
   throw e;
 }
+async function sinTooltip(p) { await p.page.mouse.move(640, 880); await p.page.waitForTimeout(400); }
 async function tapText(p, re, opts = {}) {
+  await sinTooltip(p);
   await p.page.getByText(re).first().click({ timeout: opts.timeout || 15000 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
-module.exports = { launch, close, person, text, screenshot, see, tap, tapText, OUT };
+module.exports = { sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
