@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/breathing.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
+import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_history.dart';
 import 'case_panel.dart' show faultLabel;
@@ -138,8 +139,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, sites(name)')
-          .or('severity.in.(red,orange),cover_state.in.(en_camino,tarde,cubierto)').gte(
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, $attendColumns, sites(name)')
+          .or(attendOrFilter).gte(
               'created_at',
               DateTime.now()
                   .toUtc()
@@ -280,7 +281,27 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       label: const Text('Ir al sitio a corregirlo'),
                     ),
                   ),
-                if (resp == null)
+                attendCard(a),
+                if (alertNeedsPresence(a) && !alertNeedsCover(a) && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
+                  if (a['attend_state'] == null || a['attend_state'] == 'tarde' || a['attend_state'] == 'tomada')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: OutlinedButton.icon(
+                        onPressed: () => Navigator.pop(ctx, 'on_way'),
+                        icon: const Icon(Icons.directions_walk_rounded),
+                        label: const Text('Voy en camino'),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pop(ctx, 'arrive'),
+                      icon: const Icon(Icons.my_location_rounded),
+                      label: const Text('Llegué al sitio'),
+                    ),
+                  ),
+                ],
+                if (resp == null || a['attend_state'] == 'tarde')
                   OutlinedButton(
                     onPressed: () => Navigator.pop(ctx, 'ack'),
                     child: const Text('Entendido, ya lo veo'),
@@ -294,6 +315,35 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (action == null || !mounted) return;
     if (action == 'open_site') {
       if (siteId != null) widget.onOpenSite?.call(siteId);
+      return;
+    }
+    if (action == 'arrive') {
+      final ok = await alertArrive(context, a['id'] as String);
+      if (ok) {
+        await reload();
+        widget.onChanged?.call();
+      }
+      return;
+    }
+    if (action == 'on_way') {
+      final eta = await askArrivalEta(context);
+      if (eta == null || !mounted) return;
+      final id = a['id'] as String;
+      setState(() => _busy.add(id));
+      try {
+        await supabase.rpc('alert_respond', params: {
+          'p_alert_id': id,
+          'p_kind': 'on_way',
+          'p_eta': eta.toUtc().toIso8601String(),
+        });
+        if (mounted) toast(context, 'En camino. Marque "Llegué al sitio" al llegar.');
+        await reload();
+        widget.onChanged?.call();
+      } catch (e) {
+        if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+      } finally {
+        if (mounted) setState(() => _busy.remove(id));
+      }
       return;
     }
     await _respond(a, action);
@@ -364,6 +414,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                   ? '$sub · Cubierto: ${a['cover_name'] ?? ''} · lo decide el administrador'
                               : cover == 'tarde'
                                   ? '$sub · No llegó a la hora: ${a['cover_name'] ?? ''}'
+                              : attendSummary(a) != null
+                                  ? '$sub · ${attendSummary(a)}'
                               : a['case_state'] == 'escalated'
                                   ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
