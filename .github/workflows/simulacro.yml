@@ -78,7 +78,7 @@ jobs:
         working-directory: e2e
         run: node simulacro.js
 
-      - name: Fase nueva (no bloquea: mira lo que falta ver con las otras cuentas)
+      - name: Fase nueva - no bloquea - mira lo que falta ver con las otras cuentas
         if: always()
         continue-on-error: true
         working-directory: e2e
