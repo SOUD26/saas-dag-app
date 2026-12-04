@@ -11,6 +11,7 @@ const _faultNames = {
   'photo_missing': 'Foto no tomada',
   'round_missed': 'Ronda no hecha',
   'off_site': 'Fuera del sitio',
+  'absent': 'Ausencia (no llegó al puesto)',
   'other': 'Otro',
 };
 

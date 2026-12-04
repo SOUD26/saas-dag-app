@@ -58,6 +58,10 @@ Future<bool> showCoverDialog(BuildContext context,
   var from = advance ? startsAt : DateTime.now();
   var until = DateTime.now().add(const Duration(hours: 8));
   final note = TextEditingController();
+  // Hora estimada de llegada: minutos desde ahora (no aplica al turno que aún no empieza).
+  final etaOptions = [for (final m in const [10, 15, 20, 30, 45]) if (m <= arrivalMinutes) m];
+  if (etaOptions.isEmpty) etaOptions.add(arrivalMinutes);
+  var etaMin = etaOptions.contains(15) ? 15 : etaOptions.first;
   final assigned = [for (final g in guards) if (g['assigned'] == true) g];
   final others = [for (final g in guards) if (g['assigned'] != true) g];
   final ok = await showDialog<bool>(
@@ -127,6 +131,23 @@ Future<bool> showCoverDialog(BuildContext context,
                     child: const Text('Cambiar hora'),
                   ),
               ]),
+              if (!advance) ...[
+                const SizedBox(height: 4),
+                const Text('¿En cuántos minutos llega al sitio?', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 8, runSpacing: 4, children: [
+                  for (final m in etaOptions)
+                    ChoiceChip(
+                      label: Text('$m min'),
+                      selected: etaMin == m,
+                      onSelected: (_) => setS(() => etaMin = m),
+                    ),
+                ]),
+                const SizedBox(height: 4),
+                Text('Llega a las ${_hm(DateTime.now().add(Duration(minutes: etaMin)))}',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                const SizedBox(height: 8),
+              ],
               TextField(
                 controller: note,
                 maxLines: 2,
@@ -137,7 +158,7 @@ Future<bool> showCoverDialog(BuildContext context,
               ),
               Text(
                   'Quedará "en camino" hasta que quien cubre marque "Llegué al sitio" con el GPS dentro del sitio. '
-                  'Si no llega en $arrivalMinutes min, se avisa al administrador.',
+                  'Si no llega a la hora estimada, la alerta vuelve a rojo y se avisa al administrador.',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),
           ),
@@ -149,6 +170,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
                   return;
                 }
+                final eta = advance ? null : DateTime.now().add(Duration(minutes: etaMin)).toUtc().toIso8601String();
                 try {
                   if (open) {
                     await supabase.rpc('site_cover_open', params: {
@@ -156,6 +178,7 @@ Future<bool> showCoverDialog(BuildContext context,
                       'p_covered_by': who,
                       'p_until': until.toUtc().toIso8601String(),
                       'p_note': note.text.trim(),
+                      'p_eta': eta,
                     });
                   } else {
                     await supabase.rpc('shift_cover', params: {
@@ -163,6 +186,7 @@ Future<bool> showCoverDialog(BuildContext context,
                       'p_covered_by': who,
                       'p_from': advance ? null : from.toUtc().toIso8601String(),
                       'p_note': note.text.trim(),
+                      'p_eta': eta,
                     });
                   }
                   if (ctx.mounted) Navigator.pop(ctx, true);
