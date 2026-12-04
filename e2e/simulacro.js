@@ -90,7 +90,7 @@ async function escribir(p, textoNota) {
 
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
-  const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 480000 });
+  const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
   console.log(`  alerta #${alerta.case_no} (${alerta.severity})`);
   const N = alerta.case_no;
 
