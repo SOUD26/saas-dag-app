@@ -1,0 +1,34 @@
+
+::group::✅ Passing tests
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: la respiración va de 0 a 1 y vuelve, igual para todos en el mismo instante
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: una alerta roja anima y se recorta en el borde de la tarjeta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: sin alerta no hay animación
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: con "reducir movimiento" la alerta se queda quieta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: el punto respira con un resplandor pequeño
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: M-123ABC deja Moto marcado; P-123ABC carro; X desconocido exige marcar
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: el guarda corrige con un toque y se respeta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: solo vehículos abre directo en la placa, sin preguntar el tipo de ingreso
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: solo peatones abre directo en el documento
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/coalesced_loader_test.dart: muchos avisos seguidos hacen una carga ahora y una sola al final
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: mixta: una sola foto; se corrige con un toque en cualquier sentido
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/coalesced_loader_test.dart: un aviso que llega mientras carga no se pierde y nunca hay dos cargas a la vez
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: un aviso sin respuesta nunca deja el sitio en "todo en orden"
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: sin avisos sin respuesta, el sitio sigue en orden
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: el color de un sitio sale de su problema más grave
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: un sitio sin puestos y sin alertas no se pinta como problema
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: cada tarjeta dice su estado con palabras
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: los más graves van primero y, a igual nivel, el que tiene más problemas
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/patrol_code_test.dart: el md5 del teléfono coincide con el que calcula el servidor
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/patrol_code_test.dart: lee solo QR de DAG con código largo
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: M es moto, P es carro
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: prefijos de dos letras no se confunden con la M
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: sin dígito todavía no deduce (se está escribiendo)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: prefijo desconocido o sin reglas: sin marcar
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/card_key_test.dart: ValueKey mantiene el estado aunque el String sea otro objeto
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/card_key_test.dart: ObjectKey sí reinicia (el fallo que veía Isaac)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: la barra del guarda muestra sus 5 opciones y cada una responde
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: la barra cabe en un teléfono angosto y con letra grande
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: alertas: los tres niveles se muestran con su texto
+::endgroup::
+
+🎉 29 tests passed.
