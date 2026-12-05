@@ -66,7 +66,7 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
       const cl = await ui.person('cliente');
       await mirar(cl, 'cliente', 've su pantalla', /Obras|Permiso|Condominio|Sitio/i);
       await mirar(cl, 'cliente', 'Obras muestra "Aprobar"', /Aprobar/, { tocar: /Obras/ });
-      if (obra) { try { await api.rpc('condomino', 'cancel_works_permit', { p_id: obra }); } catch {} }
+      if (obra) { try { await api.rpc('condomino', 'cancel_works_permit', { p_id: obra }); anota('condomino', 'cancela el permiso de obra sembrado (por API)', 'Visto'); } catch (e) { anota('condomino', 'cancela el permiso de obra sembrado (por API)', 'No se pudo probar', e.message.slice(0, 160)); } }
     } catch (e) { anota('cliente', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
 
     // (c) monitoreo: vista del sitio sin botón de cerrar de más

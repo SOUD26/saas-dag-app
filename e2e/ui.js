@@ -69,7 +69,15 @@ async function recargar(p) {
   await p.page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
   await p.page.waitForTimeout(3500);
 }
-const text = (p) => p.page.evaluate(() => document.body.innerText);
+// Lo que se lee en pantalla: el texto de la página más los nombres (aria-label) de los elementos de Flutter que
+// no aparecen en el texto (hay filas que Flutter expone solo con nombre). Sin repetir lo que ya está.
+const text = (p) => p.page.evaluate(() => {
+  const base = document.body.innerText;
+  const extra = [...document.querySelectorAll('flt-semantics[aria-label]')]
+    .map((e) => (e.getAttribute('aria-label') || '').trim())
+    .filter((l) => l && !base.includes(l));
+  return extra.length ? base + '\n' + [...new Set(extra)].join('\n') : base;
+});
 async function screenshot(p, name) {
   await p.page.screenshot({ path: path.join(OUT, `${name}.png`) });
 }
