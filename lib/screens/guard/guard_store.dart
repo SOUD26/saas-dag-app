@@ -249,6 +249,35 @@ class GuardStore {
   List<GuardOp> get rejected => [for (final j in _list('rejected')) GuardOp.fromJson(j)];
   Future<void> clearRejected() => _p.remove(_k('rejected'));
 
+  // ── Latido del teléfono (cada 5 min en turno). No va en la cola de registros: no se muestra como "pendiente"
+  // ni impide cerrar sesión. Solo se guarda el último (los viejos ya no sirven); el id evita duplicados.
+  Map<String, dynamic>? get pendingBeat {
+    final raw = _p.getString(_k('beat'));
+    if (raw == null) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setPendingBeat(Map<String, dynamic> b) => _put('beat', b);
+
+  /// Envía el último latido guardado. Sin señal queda para el próximo intento.
+  Future<void> flushBeat() async {
+    final b = pendingBeat;
+    if (b == null) return;
+    try {
+      await supabase.rpc('guard_beat', params: b);
+      await _p.remove(_k('beat'));
+    } on PostgrestException catch (e) {
+      // El servidor lo rechazó (no es un problema de señal): no tiene caso reintentarlo.
+      if (_isRejection(e)) await _p.remove(_k('beat'));
+    } catch (_) {
+      // Sin señal: se reintenta.
+    }
+  }
+
   Future<void> enqueue(GuardOp op) async {
     final l = outbox..add(op);
     await _saveOutbox(l);

@@ -109,7 +109,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
 
   /// Detalle del guarda de turno: llegada, horas en el puesto, fin del turno y del bloque, relevo.
   static void _guardSheet(
-      BuildContext context, Map<String, dynamic> g, String siteName) {
+      BuildContext context, Map<String, dynamic> g, String siteName, String siteId) {
     final duty = (g['duty'] as Map?) ?? const {};
     final shift = duty['shift'] as Map?;
     final relief = duty['relief'] as Map?;
@@ -200,6 +200,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
                     'Nadie programado todavía en Turnos',
                     color: kOrange),
             ],
+            _PhoneRow(siteId: siteId, guardId: g['guard_id'] as String?),
             const SizedBox(height: 12),
             Row(children: [
               if (g['phone'] != null)
@@ -286,7 +287,7 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
               InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () =>
-                    _guardSheet(context, g, (s['name'] as String?) ?? 'Sitio'),
+                    _guardSheet(context, g, (s['name'] as String?) ?? 'Sitio', s['id'] as String),
                 child: Row(children: [
                   const Icon(Icons.shield_rounded, color: kOk, size: 20),
                   const SizedBox(width: 6),
@@ -692,7 +693,7 @@ class SiteDetailsPanel extends StatelessWidget {
                       customBorder: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14)),
                       onTap: () =>
-                          _SiteBoardTileState._guardSheet(context, g, name),
+                          _SiteBoardTileState._guardSheet(context, g, name, site['id'] as String),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
                         child: Row(children: [
@@ -1075,6 +1076,75 @@ class _PunctualityLineState extends State<PunctualityLine> {
             ),
           ),
       ]),
+    );
+  }
+}
+
+/// Estado del teléfono del guarda según su último latido: visto hace cuánto, batería, si está en el sitio y
+/// qué permiso le falta. Solo informa; todavía no genera alertas.
+class _PhoneRow extends StatefulWidget {
+  const _PhoneRow({required this.siteId, required this.guardId});
+  final String siteId;
+  final String? guardId;
+
+  @override
+  State<_PhoneRow> createState() => _PhoneRowState();
+}
+
+class _PhoneRowState extends State<_PhoneRow> {
+  late final Future<Map<String, dynamic>?> _f = _load();
+
+  Future<Map<String, dynamic>?> _load() async {
+    try {
+      final rows = await supabase.rpc('site_guard_presence', params: {'p_site': widget.siteId});
+      for (final r in (rows as List<dynamic>)) {
+        final m = Map<String, dynamic>.from(r as Map);
+        if (m['guard_id'] == widget.guardId) return m;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _f,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) return const SizedBox.shrink();
+        final p = snap.data;
+        String text;
+        Color? color;
+        if (p == null) {
+          text = 'Sin latido del teléfono todavía';
+          color = AppColors.muted;
+        } else {
+          final seen = DateTime.tryParse('${p['seen_at']}')?.toLocal();
+          final ago = seen == null ? null : DateTime.now().difference(seen);
+          final parts = <String>[
+            ago == null ? 'visto hace ?' : (ago.inMinutes < 1 ? 'visto ahora' : 'visto hace ${_SiteBoardTileState._dur(ago)}'),
+            if (p['battery'] != null) 'batería ${p['battery']} %${p['charging'] == true ? ' (cargando)' : ''}',
+            if (p['inside_site'] == true) 'en el sitio',
+            if (p['inside_site'] == false) 'fuera del sitio${p['distance_m'] != null ? ' (a ${p['distance_m']} m)' : ''}',
+          ];
+          final missing = [for (final m in (p['missing'] as List? ?? const [])) '$m'];
+          if (missing.isNotEmpty) parts.add('falta: ${missing.join(', ')}');
+          text = parts.join(' · ');
+          if (missing.isNotEmpty || p['inside_site'] == false) color = kOrange;
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.smartphone_rounded, color: color ?? AppColors.navy, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Teléfono', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                Text(text, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: color)),
+              ]),
+            ),
+          ]),
+        );
+      },
     );
   }
 }
