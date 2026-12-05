@@ -31,7 +31,7 @@ begin
     (a1, co, s, g, 'other', 'orange', 'Alerta A'), (a2, co2, s2, null, 'other', 'orange', 'Alerta B');
   insert into public.alert_messages (company_id, site_id, alert_id, author_role, kind, body) values
     (co, s, a1, 'guard', 'text', 'hola'), (co2, s2, a2, 'guard', 'text', 'hola B');
-  insert into public.alert_case_events (company_id, site_id, alert_id, kind) values (co, s, a1, 'x'), (co2, s2, a2, 'x');
+  insert into public.alert_case_events (company_id, site_id, alert_id, kind) values (co, s, a1, 'changed'), (co2, s2, a2, 'changed');
   insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
   values (pe, co, s, g, 'guard', 'Guarda Uno', now());
 
