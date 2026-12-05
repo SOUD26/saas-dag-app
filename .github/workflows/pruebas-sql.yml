@@ -26,7 +26,7 @@ jobs:
 
   todas-las-pruebas:
     # Réplica de la base con TODAS las migraciones y todas las pruebas SQL que corren con datos propios.
-    # Las pruebas viejas que dependen de usuarios demo borrados están en supabase/tests/replica/omitidas.txt.
+    # Ya no hay pruebas omitidas: todas crean sus propios datos (omitidas.txt queda vacío por si hace falta).
     runs-on: ubuntu-latest
     services:
       postgres:

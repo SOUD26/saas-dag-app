@@ -22,7 +22,7 @@ for t in "$RAIZ"/supabase/tests/*.sql; do
   n="$(basename "$t")"
   if grep -q "^$n" "$AQUI/omitidas.txt" 2>/dev/null; then echo "OMITIDA $n ($(grep -m1 "^$n" "$AQUI/omitidas.txt" | cut -d' ' -f2-))"; omitidas=$((omitidas+1)); continue; fi
   out="$(psql "$DB" -q -f "$t" 2>&1)"
-  if echo "$out" | grep -qE "INFORME|RESULTADO" && ! echo "$out" | grep -q "FALLA" && echo "$out" | grep -qE ": ok|ok$"; then
+  if echo "$out" | grep -qE "INFORME|RESULTADO" && ! echo "$out" | grep -q "FALL" && echo "$out" | grep -qE ": ok|ok$"; then
     echo "PASA    $n ($(echo "$out" | grep -cE ': ok|ok$') ok)"; pasan=$((pasan+1))
   else
     echo "FALLA   $n"; echo "$out" | grep -v "^CONTEXT" | head -8 | sed 's/^/   /'; fallas=$((fallas+1))

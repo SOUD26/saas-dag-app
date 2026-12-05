@@ -1,18 +1,39 @@
+-- Pruebas del botón de pánico (como cada rol real), con datos propios creados aquí dentro.
+-- Se deshace sola: termina en error con el INFORME. Esperado: todo "ok".
+create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
+language plpgsql as $f$
+declare u uuid := gen_random_uuid();
+begin
+  insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+  values (u, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, role, full_name, email, username)
+  values (u, p_co, p_role::public.app_role, p_name, case when p_role = 'guard' then null else u || '@prueba.invalid' end, p_user);
+  return u;
+end $f$;
+create function pg_temp.as_user(p uuid) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+end $f$;
+
+create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
+  select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+create function pg_temp.mods(p_co uuid) returns void language sql as $f$
+  insert into public.company_modules (company_id, module, enabled)
+  select p_co, key, true from public.modules where not always_on on conflict (company_id, module) do update set enabled = true $f$;
+create function pg_temp.exp(r text, etiqueta text, esperado text) returns text language sql as $f$
+  select r || E'\nVERIF ' || etiqueta || ' ' || esperado || ': ' ||
+    case when exists (select 1 from regexp_split_to_table(r, E'\n|; ') l where l like etiqueta || ' %' and position(esperado in l) > 0) then 'ok' else 'FALLA' end $f$;
 -- Pruebas del módulo del guarda: sitios con aprobación, puestos, implementos, relevo y alertas
 -- de tres niveles. Se corren como cada rol real (no como dueño de la base).
--- Cómo correrlas: pegar en el editor SQL de Supabase (o execute_sql). Usan los datos demo ("Seguridad Demo").
--- Todo se deshace al final: el bloque termina con una excepción que trae el informe ("RESULTADOS: ...").
+-- Todo se deshace al final: el bloque termina con una excepción que trae el INFORME. Datos propios.
 do $$
 declare
-  c_company uuid := (select id from public.companies where code = 'C2193E');
-  u_admin uuid := (select id from public.profiles where email = 'admin@dag.test');
-  u_sup uuid := (select id from public.profiles where email = 'supervisor@dag.test');
-  u_guard uuid := (select id from public.profiles where username = 'guarda' and role = 'guard' limit 1);
-  u_guard2 uuid := (select id from public.profiles where username = 'cmendez' limit 1);
-  u_guard3 uuid := (select id from public.profiles where username = 'jramirez' limit 1);
-  u_client uuid := (select id from public.profiles where email = 'cliente@dag.test');
+  c_company uuid := gen_random_uuid();
+  u_admin uuid; u_sup uuid; u_guard uuid; u_guard2 uuid; u_guard3 uuid; u_client uuid;
   b_company uuid := gen_random_uuid();
-  b_admin uuid := gen_random_uuid();
+  b_admin uuid;
+  c_cli uuid := gen_random_uuid();
   t_radio uuid; t_ammo uuid; t_flash uuid; t_keys uuid; t_wl uuid;
   s_prop uuid; s_adm uuid;
   p_a uuid; p_b uuid;
@@ -28,12 +49,24 @@ declare
 begin
   -- ===== Preparación (dueño de la base) =====
   select coalesce(max(id), 0) into v_max from public.audit_log;
+  insert into public.companies (id, name) values (c_company, 'Empresa Relevo');
+  perform pg_temp.mods(c_company);
+  delete from public.company_modules where company_id = c_company and module = 'ingresos';  -- sin el módulo de visitas (S5)
+  update public.companies set face_required = true where id = c_company;
   insert into public.companies (id, name) values (b_company, 'Empresa Prueba B');
   select count(*) into n from public.implement_types where company_id = b_company;
   r := r || format('P1 empresa nueva trae implementos=%s (esperado 18); ', n);
+  b_admin := pg_temp.mk('company_admin', b_company, 'Admin B');
+  u_admin := pg_temp.mk('company_admin', c_company, 'Admin Relevo');
+  u_sup := pg_temp.mk('supervisor', c_company, 'Supervisor Relevo');
+  u_guard := pg_temp.mk('guard', c_company, 'Guarda Uno', 'guardauno');
+  u_guard2 := pg_temp.mk('guard', c_company, 'Guarda Dos', 'guardados');
+  u_guard3 := pg_temp.mk('guard', c_company, 'Guarda Tres', 'guardatres');
+  insert into public.clients (id, company_id, name) values (c_cli, c_company, 'Cliente Relevo');
+  u_client := gen_random_uuid();
   insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
-  values (b_admin, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'adminb@prueba.invalid', '', now(), now(), now(), '{}', '{}');
-  insert into public.profiles (id, company_id, role, full_name, email) values (b_admin, b_company, 'company_admin', 'Admin B', 'adminb@prueba.invalid');
+  values (u_client, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u_client || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, client_id, role, full_name, email) values (u_client, c_company, c_cli, 'client', 'Cliente R', u_client || '@prueba.invalid');
   select id into t_radio from public.implement_types where company_id = c_company and name = 'Radio';
   select id into t_ammo from public.implement_types where company_id = c_company and name = 'Munición';
   select id into t_flash from public.implement_types where company_id = c_company and name = 'Linterna';
@@ -321,16 +354,16 @@ begin
   begin
     select id::text into v from public.alerts where site_id = s_prop limit 1;
     perform public.review_alert(v::uuid, 'justified');
-    r := r || 'R1 FALLA: el supervisor revisó una alerta; ';
-  exception when others then r := r || 'R1 ok bloqueado; '; end;
+    r := r || 'R1 FALLA: el supervisor usó la revisión vieja; ';
+  exception when others then r := r || 'R1 ok la revisión vieja ya no se usa; '; end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role', 'authenticated')::text, true);
   begin
     select id::text into v from public.alerts where site_id = s_prop and severity = 'yellow' limit 1;
-    perform public.review_alert(v::uuid, 'justified', 'Se cambian baterías');
-    select review_outcome into v from public.alerts where id = v::uuid;
-    perform public.reopen_alert((select id from public.alerts where site_id = s_prop and severity = 'yellow' limit 1));
-    r := r || format('R2 admin revisa (%s) y reabre; ', v);
+    perform public.case_close(v::uuid, 'justified', null, 'Se cambian baterías');
+    select case_outcome into v from public.alerts where id = v::uuid;
+    perform public.case_reopen((select id from public.alerts where site_id = s_prop and severity = 'yellow' limit 1), 'Prueba de reapertura');
+    r := r || format('R2 admin cierra el caso (%s) y lo reabre; ', v);
   exception when others then r := r || 'R2 FALLÓ ' || sqlerrm || '; '; end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', u_guard, 'role', 'authenticated')::text, true);
@@ -357,5 +390,29 @@ begin
   select count(*) into n from public.audit_log where id > v_max and detail ilike '%ana@%';
   r := r || format('AU3 correo del contacto en bitácora=%s (esperado 0); ', n);
 
-  raise exception 'RESULTADOS: %', r;
+  r := pg_temp.exp(r, 'S1', 'draft/false/Prueba Propuesta');
+  r := pg_temp.exp(r, 'R2', 'justified');
+  r := pg_temp.exp(r, 'S2', '4 implementos');
+  r := pg_temp.exp(r, 'H11', 'alertas del sitio=5');
+  r := pg_temp.exp(r, 'S4', 'asignaciones=0');
+  r := pg_temp.exp(r, 'S9', 'pending, puestos=2');
+  r := pg_temp.exp(r, 'S11', 'pending');
+  r := pg_temp.exp(r, 'A2', 'activos=2, guarda en Garita=1');
+  r := pg_temp.exp(r, 'A4', 'approved/true/Cliente Nuevo Prueba');
+  r := pg_temp.exp(r, 'A5', 'approved/true');
+  r := pg_temp.exp(r, 'B1', 'sitios=0 catálogo=0');
+  r := pg_temp.exp(r, 'C1', 'contactos=0 implementos=0');
+  r := pg_temp.exp(r, 'G1', 'directo=0, lista a ciegas=2');
+  r := pg_temp.exp(r, 'H1', 'ok/red');
+  r := pg_temp.exp(r, 'H2', 'ok/-');
+  r := pg_temp.exp(r, 'H4', 'mismatch/red');
+  r := pg_temp.exp(r, 'H5', 'issues/-');
+  r := pg_temp.exp(r, 'H6', 'issues/-');
+  r := pg_temp.exp(r, 'H7', 'ok/orange');
+  r := pg_temp.exp(r, 'H10', 'issues/yellow');
+  r := pg_temp.exp(r, 'G2', 'alertas=0');
+  r := pg_temp.exp(r, 'B4', 'alertas=0 actas=0');
+  r := pg_temp.exp(r, 'V1', 'orange');
+  r := pg_temp.exp(r, 'AU3', 'bitácora=0');
+  raise exception E'\nINFORME:\n%', replace(r, '; ', E'\n');
 end $$;
