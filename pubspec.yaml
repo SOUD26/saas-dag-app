@@ -1,0 +1,48 @@
+name: saas_dag_app
+description: Administración de empresas de seguridad
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  supabase_flutter: ^2.8.0
+  shared_preferences: ^2.3.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  image_picker: ^1.1.2
+  geolocator: ^14.0.0
+  url_launcher: ^6.3.0
+  path_provider: ^2.1.4
+  firebase_core: ^3.8.0
+  firebase_messaging: ^15.1.5
+  permission_handler: ^11.3.1
+  qr_flutter: ^4.1.0
+  web: ^1.1.0
+  mobile_scanner: ^7.5.0
+  crypto: ^3.0.8
+  qr: ^3.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  # Instrument Sans (licencia OFL, assets/fonts/InstrumentSans-OFL.txt): letra de las pantallas del guarda.
+  fonts:
+    - family: InstrumentSans
+      fonts:
+        - asset: assets/fonts/InstrumentSans-Regular.ttf
+        - asset: assets/fonts/InstrumentSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/InstrumentSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/InstrumentSans-Bold.ttf
+          weight: 700

@@ -1,0 +1,449 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../alerts/alert_live.dart';
+import '../../alerts/coalesced_loader.dart';
+import '../../alerts/unread_banner.dart';
+import '../../models/profile.dart';
+import '../../push/native_alarm.dart' show TestAlarmButton;
+import '../../push/notice_router.dart';
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../../widgets/app_nav.dart';
+import '../../widgets/line_icons.dart';
+import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
+import '../../panic/panic.dart' show PanicHost;
+import '../../modules.dart';
+import '../monitor/monitor_home.dart';
+import '../sites/site_alerts_card.dart';
+import '../sites/site_data.dart';
+import '../sites/site_detail.dart';
+import '../sites/site_form.dart';
+import '../sites/visit_history.dart';
+import 'shift_cover.dart' show CoverPendingBanner;
+import 'site_board.dart';
+
+/// Pantalla del supervisor: lo que hay que atender y cómo está cada sitio ahora
+/// (quién está de turno, próximo relevo, números de emergencia, visitas dentro).
+/// Proponer un sitio nuevo queda en el menú: no es tarea diaria.
+class SupervisorHome extends StatefulWidget {
+  const SupervisorHome({super.key, required this.profile});
+  final Profile profile;
+
+  @override
+  State<SupervisorHome> createState() => _SupervisorHomeState();
+}
+
+class _SupervisorHomeState extends State<SupervisorHome> {
+  List<Map<String, dynamic>>? _sites;
+  String? _error;
+  int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
+  final _alerts = GlobalKey<SiteAlertsCardState>();
+  Map<String, String> _photos = const {}; // id del guarda → foto firmada
+  // Última vez que el supervisor tocó la pantalla; cada minuto, si la usó hace poco, avisa al servidor.
+  // Así el administrador y monitoreo ven si está activo (y no solo con la app abierta sobre la mesa).
+  DateTime _touched = DateTime.now();
+  Timer? _beat;
+  // Los avisos de alertas no recargan el inicio más de una vez cada 8 s (ver CoalescedLoader).
+  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+
+  @override
+  void initState() {
+    super.initState();
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_onNotice);
+    _onNotice();
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_liveLoad.request);
+    AlertLive.instance.unread.addListener(_onUnread);
+    _sendBeat();
+    _beat = Timer.periodic(const Duration(minutes: 1), (_) => _sendBeat());
+    _load();
+  }
+
+  Future<void> _sendBeat() async {
+    if (!mounted || DateTime.now().difference(_touched) > const Duration(minutes: 3)) return;
+    try {
+      await supabase.rpc('supervisor_beat');
+    } catch (_) {}
+  }
+
+  void _onUnread() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _beat?.cancel();
+    AlertLive.instance.tick.removeListener(_liveLoad.request);
+    _liveLoad.dispose();
+    AlertLive.instance.unread.removeListener(_onUnread);
+    AlertLive.instance.stop();
+    NoticeRouter.instance.pending.removeListener(_onNotice);
+    super.dispose();
+  }
+
+  /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para responder.
+  void _onNotice() {
+    if (!mounted) return;
+    final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
+    if (m == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted)
+        openSiteDetail(context,
+            siteId: m['site_id']!, asAdmin: false, reload: _load);
+    });
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('supervisor_overview');
+      if (!mounted) return;
+      final list = [
+        for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
+      ];
+      await attachAttention(list);
+      if (!mounted) return;
+      setState(() {
+        _sites = list;
+        _error = null;
+      });
+      _loadPhotos(list);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() =>
+          _error = 'No se pudieron cargar tus sitios. Revisa tu conexión.');
+    }
+  }
+
+  /// Fotos de los guardas de turno (perfil con foto; si falla, se ven las iniciales).
+  Future<void> _loadPhotos(List<Map<String, dynamic>> sites) async {
+    final ids = <String>{
+      for (final s in sites)
+        for (final g in (s['on_duty'] as List? ?? const []))
+          if ((g as Map)['guard_id'] != null) '${g['guard_id']}',
+    };
+    if (ids.isEmpty) return;
+    try {
+      final rows = await supabase
+          .from('profiles')
+          .select('id, avatar_path')
+          .inFilter('id', ids.toList());
+      final out = <String, String>{};
+      for (final r in rows) {
+        final path = r['avatar_path'] as String?;
+        if (path == null) continue;
+        try {
+          out['${r['id']}'] = await supabase.storage
+              .from('avatars')
+              .createSignedUrl(path, 3600);
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _photos = out);
+    } catch (_) {}
+  }
+
+  void _openSite(String id) =>
+      openSiteDetail(context, siteId: id, asAdmin: false, reload: _load);
+
+  /// Cubrir monitoreo con el código que genera el administrador o el operador de turno.
+  Future<void> _cover() async {
+    final c = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cubrir monitoreo'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLength: 8,
+          textCapitalization: TextCapitalization.characters,
+          decoration:
+              const InputDecoration(labelText: 'Código de 8 caracteres'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: const Text('Entrar')),
+        ],
+      ),
+    );
+    if (code == null || code.isEmpty || !mounted) return;
+    try {
+      final r =
+          await supabase.rpc('monitor_code_redeem', params: {'p_code': code});
+      if (!mounted) return;
+      if (r is Map && r['ok'] == true) {
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => PanicHost(
+            profile: widget.profile,
+            showButton: false,
+            child: MonitorHome(profile: widget.profile, covering: true),
+          ),
+        ));
+      } else {
+        final blocked = r is Map && r['reason'] == 'bloqueado';
+        toast(
+            context,
+            blocked
+                ? 'Demasiados intentos. Espera 15 minutos.'
+                : 'Código inválido o vencido.');
+      }
+    } catch (_) {
+      if (mounted)
+        toast(context, 'No se pudo usar el código. Revisa tu conexión.');
+    }
+  }
+
+  Future<void> _propose() async {
+    final saved = await openSiteForm(context, asAdmin: false);
+    if (saved == true) await _load();
+  }
+
+  Widget _proposalTile(Map<String, dynamic> s) {
+    final status = (s['status'] as String?) ?? 'draft';
+    final note = s['review_note'] as String?;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Panel(
+        onTap: () => _openSite(s['id'] as String),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(children: [
+          Icon(Icons.edit_location_alt_rounded, color: siteStatusColor(status)),
+          const SizedBox(width: 12),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text((s['name'] as String?) ?? 'Sitio',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (status == 'returned' && (note ?? '').isNotEmpty)
+                Text('Devuelto: $note',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(color: AppColors.danger, fontSize: 13)),
+            ]),
+          ),
+          Pill(siteStatusLabel(status), siteStatusColor(status)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _header(String small, String big, [String? sub, Widget? trailing]) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(small,
+                  style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.muted)),
+              Text(big,
+                  style: const TextStyle(
+                      fontSize: 26, fontWeight: FontWeight.w700, height: 1.1)),
+              if (sub != null) ...[
+                const SizedBox(height: 4),
+                Text(sub,
+                    style:
+                        const TextStyle(fontSize: 15, color: AppColors.muted))
+              ],
+            ]),
+          ),
+          if (trailing != null) trailing,
+        ]),
+      );
+
+  Widget _moreRow(IconData icon, String label, VoidCallback onTap,
+          {String? sub}) =>
+      InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 64),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                    color: AppColors.tile,
+                    borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, size: 22, color: AppColors.ink),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label,
+                          style: const TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.w600)),
+                      if (sub != null)
+                        Text(sub,
+                            style: const TextStyle(
+                                fontSize: 14, color: AppColors.muted)),
+                    ]),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            ]),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final sites = _sites;
+    final proposals =
+        (sites ?? const []).where((s) => s['status'] != 'approved').toList();
+    final mine = (sites ?? const [])
+        .where((s) => s['status'] == 'approved')
+        .toList()
+      ..sort(SiteLevels.compare);
+    final withVisits = [
+      for (final s in mine)
+        if (s['visitor_control'] == true)
+          (s['id'] as String, (s['name'] as String?) ?? 'Sitio'),
+    ];
+    final onDuty = mine
+        .where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty)
+        .length;
+    final returned = proposals.where((s) => s['status'] == 'returned').length;
+    final pendingAlerts = mine.fold<int>(0, (a, s) => a + (((s['pending_alerts'] as num?) ?? 0).toInt()));
+
+    Widget page(List<Widget> children) => LayoutBuilder(builder: (context, c) {
+          final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
+          return RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(side, 16, side, 150),
+              children: children,
+            ),
+          );
+        });
+
+    final Widget body;
+    if (sites == null) {
+      body = Center(
+        child: _error == null
+            ? const CircularProgressIndicator(color: AppColors.navy)
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(_error!, textAlign: TextAlign.center)),
+      );
+    } else if (_tab == 0) {
+      body = page([
+        _header(
+            'Hola,',
+            widget.profile.firstName,
+            mine.isEmpty
+                ? 'Sin sitios asignados.'
+                : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
+        const UnreadAlertsBanner(),
+        if (mine.isEmpty)
+          const Panel(
+            child: EmptyState(Icons.place_outlined,
+                'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
+          )
+        else
+          SiteGrid(
+              sites: mine,
+              onOpen: _openSite,
+              photos: _photos,
+              canMarkSeen: true,
+              canMarkArrival: true,
+              onChanged: _load),
+      ]);
+    } else if (_tab == 1) {
+      body = page([
+        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toca una para ver la conversación.'),
+        const UnreadAlertsBanner(),
+        SiteAlertsCard(
+          key: _alerts,
+          title: 'Alertas de mis sitios',
+          onOpenSite: _openSite,
+          onChanged: _load,
+        ),
+      ]);
+    } else {
+      body = page([
+        _header('Supervisión', 'Más', null, const TestAlarmButton()),
+        Panel(
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            _moreRow(Icons.add_location_alt_rounded, 'Proponer sitio nuevo',
+                _propose),
+            if (withVisits.isNotEmpty) ...[
+              const Divider(height: 1),
+              _moreRow(Icons.manage_search_rounded, 'Historial de visitas',
+                  () => openVisitHistory(context, sites: withVisits)),
+            ],
+            if (AppModules.on('monitoreo')) ...[
+              const Divider(height: 1),
+              _moreRow(Icons.support_agent_rounded, 'Cubrir monitoreo', _cover,
+                  sub: 'Con el código del administrador'),
+            ],
+          ]),
+        ),
+        if (proposals.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Mis propuestas (${proposals.length})',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+          const SizedBox(height: 8),
+          for (final s in proposals) _proposalTile(s),
+        ],
+        const SizedBox(height: 16),
+        Panel(
+          padding: EdgeInsets.zero,
+          child: _moreRow(Icons.logout_rounded, 'Cerrar sesión',
+              () => supabase.auth.signOut()),
+        ),
+      ]);
+    }
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _touched = DateTime.now(),
+      child: Scaffold(
+      extendBody: true, // la barra de abajo flota sobre el contenido
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [AppColors.bg, AppColors.bgBottom]),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Column(children: [
+            const CoverPendingBanner(),
+            Expanded(child: body),
+          ]),
+        ),
+      ),
+      bottomNavigationBar: AppNavBar(
+        selected: _tab,
+        onSelect: (i) => setState(() => _tab = i),
+        items: [
+          const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio'),
+          AppNavItem(
+              id: 1,
+              icon: LineIcons.bell,
+              label: 'Alertas',
+              badge: pendingAlerts),
+          AppNavItem(
+              id: 2, icon: LineIcons.more, label: 'Más', badge: returned),
+        ],
+      ),
+    ));
+  }
+}

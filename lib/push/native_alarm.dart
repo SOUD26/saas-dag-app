@@ -1,0 +1,169 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Puente con la alarma nativa de Android (sirena en bucle, pantalla completa).
+class NativeAlarm {
+  static const _ch = MethodChannel('saasdag/alarm');
+
+  static bool get available => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static Future<void> stopAll() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('stopAll');
+    } catch (_) {}
+  }
+
+  static Future<String> manufacturer() async {
+    if (!available) return '';
+    try {
+      return await _ch.invokeMethod<String>('manufacturer') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static Future<bool> canFullScreen() async {
+    if (!available) return true;
+    try {
+      return await _ch.invokeMethod<bool>('canFullScreen') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> openFullScreenSettings() async {
+    try {
+      await _ch.invokeMethod<bool>('openFullScreenSettings');
+    } catch (_) {}
+  }
+
+  static Future<void> openAutostart() async {
+    try {
+      await _ch.invokeMethod<bool>('openAutostart');
+    } catch (_) {}
+  }
+
+  static Future<bool> canOverlay() async {
+    if (!available) return true;
+    try {
+      return await _ch.invokeMethod<bool>('canOverlay') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> openOverlaySettings() async {
+    try {
+      await _ch.invokeMethod<bool>('openOverlaySettings');
+    } catch (_) {}
+  }
+
+  /// Aviso de trabajo que se tocó para abrir la app (foto, relevo). Se entrega una sola vez.
+  static Future<Map<String, String>?> takeNotice() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<dynamic, dynamic>>('takeNotice');
+      if (m == null) return null;
+      return {for (final e in m.entries) '${e.key}': '${e.value ?? ''}'};
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Turno activo: notificación fija "Turno activo en Sitio X" que evita que Android duerma la app (solo APK).
+  static Future<void> dutyStart(String site) async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('startDuty', {'site': site});
+    } catch (_) {}
+  }
+
+  static Future<void> dutyStop() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('stopDuty');
+    } catch (_) {}
+  }
+
+  /// ¿La app ya está exenta de la optimización de batería? (sin web: siempre sí)
+  static Future<bool> batteryOk() async {
+    if (!available) return true;
+    try {
+      return await _ch.invokeMethod<bool>('batteryOk') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Carga de la batería: {pct, charging}. Sin APK (web) o si el teléfono no la da: null.
+  static Future<({int pct, bool charging})?> batteryLevel() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('batteryLevel');
+      final pct = (m?['pct'] as num?)?.toInt() ?? -1;
+      if (pct < 0 || pct > 100) return null;
+      return (pct: pct, charging: m?['charging'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> requestBattery() async {
+    try {
+      await _ch.invokeMethod<bool>('requestBattery');
+    } catch (_) {}
+  }
+
+  /// Hace sonar la alarma en este mismo teléfono (pantalla roja + sirena), para comprobar que funciona.
+  static Future<void> test() async {
+    try {
+      await _ch.invokeMethod<bool>('testAlarm');
+    } catch (_) {}
+  }
+}
+
+/// SMS de respaldo del pánico desde la línea del teléfono. Devuelve cuántos salieron (-1 sin permiso).
+Future<int> sendPanicSms(List<String> numbers, String text) async {
+  if (!NativeAlarm.available || numbers.isEmpty) return 0;
+  try {
+    return await const MethodChannel('saasdag/alarm').invokeMethod<int>('sendSms', {'numbers': numbers, 'text': text}) ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// Botón de la barra (administrador y supervisor): hace sonar la alarma de pánico en este teléfono.
+class TestAlarmButton extends StatelessWidget {
+  const TestAlarmButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!NativeAlarm.available) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: 'Probar alarma de pánico',
+      icon: const Icon(Icons.campaign_rounded),
+      onPressed: () async {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Probar alarma'),
+            content: const Text(
+              'La sirena sonará fuerte en este teléfono durante 10 segundos y se abrirá la pantalla roja. '
+              'Toca DETENER para callarla. Para probarla con el teléfono bloqueado: bloquéalo en esos 10 segundos.',
+              style: TextStyle(fontSize: 16),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Probar')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await Future<void>.delayed(const Duration(seconds: 10));
+        await NativeAlarm.test();
+      },
+    );
+  }
+}

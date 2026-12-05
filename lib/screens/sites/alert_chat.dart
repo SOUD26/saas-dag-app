@@ -1,0 +1,634 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../alerts/alert_live.dart';
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../admin/admin_ui.dart' show toast, kOk;
+import 'alert_attend.dart';
+import 'case_panel.dart';
+import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
+import 'site_data.dart' show kOrange, kYellow;
+import 'site_location.dart' show SiteMapButtons;
+
+/// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
+/// la administración y monitoreo (y es el mismo modelo que ve el guarda): burbujas grandes por
+/// persona con su rol, los mensajes nuevos marcados, escribir abajo con respuestas rápidas y
+/// "Marcar resuelta".
+
+class _Role {
+  const _Role(this.label, this.color, this.bg);
+  final String label;
+  final Color color;
+  final Color bg;
+}
+
+const _roles = {
+  'supervisor': _Role('Supervisor', Color(0xFF1555A8), Color(0xFFE3F2FD)),
+  'staff': _Role('Supervisión', Color(0xFF1555A8), Color(0xFFE3F2FD)),
+  'admin': _Role('Administración', Color(0xFF6A1B9A), Color(0xFFF3E5F5)),
+  'monitor': _Role('Monitoreo', Color(0xFF00695C), Color(0xFFE0F2F1)),
+  'guard': _Role('Guarda', Color(0xFF8A5A00), Color(0xFFFFF3E0)),
+  'system': _Role('Sistema', Color(0xFF455A64), Color(0xFFECEFF1)),
+};
+
+const _quick = {
+  'ack': 'Entendido',
+  'on_way': 'Voy en camino',
+  'calling': 'Lo llamo ahora',
+  'help': 'Envío apoyo',
+};
+
+String chatTime(String? iso) {
+  final d = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (d == null) return '';
+  final now = DateTime.now();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final t = '${two(d.hour)}:${two(d.minute)}';
+  if (d.year == now.year && d.month == now.month && d.day == now.day) return 'hoy $t';
+  return '${two(d.day)}/${two(d.month)} $t';
+}
+
+/// Una burbuja del chat. [isNew] = mensaje que la persona aún no había leído; [mine] = lo escribió ella.
+Widget alertChatBubble(BuildContext context, Map<String, dynamic> m,
+    {required bool last, required bool isNew, required bool mine}) {
+  final role = (m['author_role'] as String?) ?? 'staff';
+  final info = _roles[role] ?? _roles['staff']!;
+  final label = mine ? 'Yo · ${info.label}' : '${info.label}${m['author_name'] != null ? ' · ${m['author_name']}' : ''}';
+  if (m['kind'] == 'resolved') {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFC8E6C9),
+        borderRadius: BorderRadius.circular(16),
+        border: last ? Border.all(color: kOk, width: 3) : null,
+      ),
+      child: Row(children: [
+        const Icon(Icons.check_circle_rounded, color: kOk, size: 26),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            '${m['body']}\n$label · ${chatTime(m['created_at'] as String?)}',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+        ),
+      ]),
+    );
+  }
+  return Align(
+    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+    child: Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.85),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: info.bg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: info.color, width: (last || isNew) ? 3 : 1),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: Text(label, style: TextStyle(color: info.color, fontWeight: FontWeight.w800, fontSize: 14)),
+          ),
+          if (isNew) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(10)),
+              child: const Text('NUEVO',
+                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 4),
+        Text(m['body'] as String? ?? '', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(chatTime(m['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+      ]),
+    ),
+  );
+}
+
+Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs) {
+  final state = alert?['case_state'] as String?;
+  final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
+  final attended = msgs.any((m) => m['author_role'] != 'guard');
+  final cover = alert?['cover_state'] as String?;
+  final (String, Color) s = resolved
+      ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
+      : cover == 'en_camino'
+      ? ('En camino', kYellow)
+      : cover == 'cubierto'
+      ? ('Cubierto', kOk)
+      : cover == 'tarde'
+      ? ('No llegó a la hora', AppColors.danger)
+      : alert?['attend_state'] == 'en_camino'
+      ? ('En camino', kYellow)
+      : alert?['attend_state'] == 'en_sitio'
+      ? ('En el sitio', kYellow)
+      : alert?['attend_state'] == 'tomada'
+      ? ('Tomada', kYellow)
+      : alert?['attend_state'] == 'tarde'
+      ? ('Volvió a rojo', AppColors.danger)
+      : state == 'escalated'
+          ? ('Escalada', kOrange)
+          : alert?['review_pending'] == true
+              ? ('Por revisar', kOrange)
+              : attended
+              ? ('En atención', kOrange)
+              : ('Sin atender', AppColors.danger);
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: s.$2.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+    child: Text(s.$1, style: TextStyle(color: s.$2, fontWeight: FontWeight.w800, fontSize: 13)),
+  );
+}
+
+/// ¿Es una alerta que se resuelve poniendo a alguien en el puesto? (puesto sin guarda / guarda sin iniciar turno)
+bool alertNeedsCover(Map<String, dynamic>? a) =>
+    a != null &&
+    a['site_id'] is String &&
+    ((a['source'] == 'relief' && a['title'] == 'Puesto sin guarda') || a['source'] == 'late_start');
+
+String _hmLocal(String? iso) {
+  final d = DateTime.tryParse(iso ?? '')?.toLocal();
+  if (d == null) return '';
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Tarjeta "quién va a cubrir y cuándo llega" de una alerta con cobertura. Con [onArrive], quien cubre
+/// ve el botón "Llegué al sitio".
+Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = false}) {
+  final st = a?['cover_state'] as String?;
+  if (st == null || a?['resolved_at'] != null) return const SizedBox.shrink();
+  final name = (a?['cover_name'] as String?) ?? 'Alguien';
+  final eta = _hmLocal(a?['cover_eta'] as String?);
+  final (IconData, Color, String) v = st == 'cubierto'
+      ? (Icons.verified_rounded, kOk, 'Cubierto: $name ya está en el sitio. La emergencia está resuelta; el administrador decide el resultado del caso.')
+      : st == 'tarde'
+          ? (Icons.warning_amber_rounded, AppColors.danger,
+              '$name dijo que iba a cubrir y no marcó "Llegué al sitio"${eta.isEmpty ? '' : ' a las $eta'}. El puesto puede estar sin guarda.')
+          : (Icons.directions_walk_rounded, kYellow, '$name va en camino a cubrir el puesto${eta.isEmpty ? '' : ' · llega a las $eta'}.');
+  return Container(
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: v.$2.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: v.$2),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(v.$1, color: v.$2),
+        const SizedBox(width: 10),
+        Expanded(child: Text(v.$3, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+      ]),
+      if (onArrive != null && st != 'cubierto') ...[
+        const SizedBox(height: 10),
+        FilledButton(onPressed: busy ? null : onArrive, child: const Text('Llegué al sitio')),
+      ],
+    ]),
+  );
+}
+
+/// Abre la conversación completa de una alerta (pantalla propia, con el teclado abajo).
+Future<void> openAlertChat(BuildContext context, String alertId, {String? title, String? site, VoidCallback? onChanged}) {
+  return Navigator.of(context).push<void>(MaterialPageRoute(
+    builder: (_) => AlertChatPage(alertId: alertId, title: title, site: site, onChanged: onChanged),
+  ));
+}
+
+/// Vista corta (solo lectura) de la conversación, para el historial y la hoja del administrador.
+/// Con [canAct] muestra el botón que abre la conversación completa para responder.
+class AlertChat extends StatefulWidget {
+  const AlertChat({super.key, required this.alertId, this.canAct = false, this.onChanged, this.title, this.site});
+  final String alertId;
+  final bool canAct;
+  final VoidCallback? onChanged;
+  final String? title;
+  final String? site;
+
+  @override
+  State<AlertChat> createState() => _AlertChatState();
+}
+
+class _AlertChatState extends State<AlertChat> {
+  Map<String, dynamic>? _alert;
+  List<Map<String, dynamic>> _msgs = [];
+  bool _loaded = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final a = await supabase
+          .from('alerts')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .eq('id', widget.alertId)
+          .maybeSingle();
+      final rows = await supabase
+          .from('alert_messages')
+          .select('author_id, author_name, author_role, kind, body, created_at')
+          .eq('alert_id', widget.alertId)
+          .order('created_at', ascending: true);
+      if (!mounted) return;
+      setState(() {
+        _alert = a == null ? null : Map<String, dynamic>.from(a);
+        _msgs = [for (final r in rows) Map<String, dynamic>.from(r)];
+        _loaded = true;
+        _failed = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return const Text('No se pudo cargar la conversación. Revisa tu conexión.', style: TextStyle(color: AppColors.muted));
+    }
+    if (!_loaded) {
+      return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+    }
+    final me = supabase.auth.currentUser?.id;
+    final resolved = _alert?['resolved_at'] != null;
+    final unread = AlertLive.instance.unreadOf(widget.alertId);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          const Icon(Icons.forum_rounded, color: AppColors.navy, size: 20),
+          const SizedBox(width: 6),
+          const Expanded(child: Text('Conversación', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          alertStatusPill(_alert, _msgs),
+        ]),
+        const SizedBox(height: 8),
+        alertCoverCard(_alert),
+        attendCard(_alert),
+        if (_msgs.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text('Todavía nadie ha respondido esta alerta.', style: TextStyle(color: AppColors.muted)),
+          ),
+        for (var i = 0; i < _msgs.length; i++)
+          alertChatBubble(context, _msgs[i],
+              last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me),
+        if (widget.canAct && _alert?['guard_id'] != null) ...[
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 50), backgroundColor: unread > 0 ? AppColors.danger : null),
+            onPressed: () async {
+              await openAlertChat(context, widget.alertId, title: widget.title, site: widget.site, onChanged: widget.onChanged);
+              if (mounted) _load();
+            },
+            icon: Icon(resolved ? Icons.forum_rounded : Icons.reply_rounded),
+            label: Text(unread > 0
+                ? 'Abrir y responder ($unread nuevo${unread == 1 ? '' : 's'})'
+                : (resolved ? 'Abrir conversación' : 'Responder')),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Pantalla completa de la conversación: se actualiza sola cuando llega un mensaje.
+class AlertChatPage extends StatefulWidget {
+  const AlertChatPage({super.key, required this.alertId, this.title, this.site, this.onChanged});
+  final String alertId;
+  final String? title;
+  final String? site;
+  final VoidCallback? onChanged;
+
+  @override
+  State<AlertChatPage> createState() => _AlertChatPageState();
+}
+
+class _AlertChatPageState extends State<AlertChatPage> {
+  Map<String, dynamic>? _alert;
+  List<Map<String, dynamic>> _msgs = [];
+  bool _loaded = false;
+  bool _failed = false;
+  bool _busy = false;
+  DateTime? _cut; // lo leído antes de abrir: lo posterior de otros se marca NUEVO
+  bool _cutSet = false;
+  RealtimeChannel? _channel;
+  Timer? _poll;
+  final _text = TextEditingController();
+  final _scroll = ScrollController();
+  String _role = 'other';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    currentCaseRole().then((r) {
+      if (mounted) setState(() => _role = r);
+    });
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
+    try {
+      _channel = supabase
+          .channel('alert-chat-${widget.alertId}-${DateTime.now().microsecondsSinceEpoch}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'alert_messages',
+            filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'alert_id', value: widget.alertId),
+            callback: (_) => _load(),
+          )
+          .subscribe();
+    } catch (_) {
+      // El sondeo cada 10 segundos lo cubre.
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    try {
+      final c = _channel;
+      if (c != null) supabase.removeChannel(c);
+    } catch (_) {}
+    _text.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final me = supabase.auth.currentUser?.id;
+      if (!_cutSet && me != null) {
+        final r = await supabase
+            .from('alert_staff_reads')
+            .select('read_at')
+            .eq('alert_id', widget.alertId)
+            .eq('user_id', me)
+            .maybeSingle();
+        _cut = DateTime.tryParse((r?['read_at'] as String?) ?? '');
+        _cutSet = true;
+      }
+      final a = await supabase
+          .from('alerts')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+          .eq('id', widget.alertId)
+          .maybeSingle();
+      final rows = await supabase
+          .from('alert_messages')
+          .select('author_id, author_name, author_role, kind, body, created_at')
+          .eq('alert_id', widget.alertId)
+          .order('created_at', ascending: true);
+      if (!mounted) return;
+      final grew = rows.length != _msgs.length;
+      setState(() {
+        _alert = a == null ? null : Map<String, dynamic>.from(a);
+        _msgs = [for (final r in rows) Map<String, dynamic>.from(r)];
+        _loaded = true;
+        _failed = false;
+      });
+      if (grew) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        });
+      }
+      // La conversación está abierta: queda leída para esta persona.
+      try {
+        await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
+        AlertLive.instance.refresh();
+      } catch (_) {}
+    } catch (_) {
+      if (mounted && !_loaded) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _alertArrive() async {
+    setState(() => _busy = true);
+    try {
+      await alertArrive(context, widget.alertId);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _respond(String kind, {String? note}) async {
+    DateTime? eta;
+    // "Voy en camino" en una alerta que se resuelve yendo al sitio: pide la hora estimada de llegada.
+    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert) && _alert?['cover_state'] == null) {
+      eta = await askArrivalEta(context);
+      if (eta == null) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('alert_respond', params: {
+        'p_alert_id': widget.alertId,
+        'p_kind': kind,
+        'p_note': note,
+        if (eta != null) 'p_eta': eta.toUtc().toIso8601String(),
+      });
+      _text.clear();
+      await _load();
+      widget.onChanged?.call();
+    } catch (e) {
+      if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _arrive(String shiftId) async {
+    setState(() => _busy = true);
+    try {
+      await coverArrive(context, shiftId);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
+    widget.onChanged?.call();
+  }
+
+  /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y "Llegué al sitio" con GPS).
+  Future<void> _cover() async {
+    final siteId = _alert?['site_id'] as String?;
+    if (siteId == null) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await showSiteCoverPicker(context, siteId);
+      if (ok) {
+        await _load();
+        widget.onChanged?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _changed() {
+    _load();
+    widget.onChanged?.call();
+  }
+
+  bool _isNew(Map<String, dynamic> m, String? me) {
+    if (m['author_id'] == me) return false;
+    final at = DateTime.tryParse((m['created_at'] as String?) ?? '');
+    if (at == null) return false;
+    return _cut == null || at.isAfter(_cut!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = _alert;
+    final site = widget.site ?? (a?['sites'] as Map?)?['name'] as String?;
+    final title = widget.title ?? (a?['title'] as String?) ?? 'Alerta';
+    final resolved = a?['case_state'] == 'closed' || a?['resolved_at'] != null;
+    final me = supabase.auth.currentUser?.id;
+    Widget body;
+    if (_failed) {
+      body = const Center(child: Text('No se pudo cargar la conversación. Revisa tu conexión.'));
+    } else if (!_loaded) {
+      body = const Center(child: CircularProgressIndicator());
+    } else {
+      final firstNew = _msgs.indexWhere((m) => _isNew(m, me));
+      body = ListView(
+        controller: _scroll,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+            ),
+            alertStatusPill(a, _msgs),
+          ]),
+          if (site != null) Text(site, style: const TextStyle(fontSize: 15, color: AppColors.muted)),
+          if (a?['site_id'] is String) SiteMapButtons(siteId: a!['site_id'] as String),
+          const SizedBox(height: 8),
+          alertCoverCard(a,
+              busy: _busy,
+              onArrive: a?['cover_by'] != null && a?['cover_by'] == me && a?['cover_shift'] is String
+                  ? () => _arrive(a!['cover_shift'] as String)
+                  : null),
+          attendCard(a,
+              busy: _busy,
+              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
+          CasePanel(alertId: widget.alertId, onChanged: _changed),
+          if (_msgs.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('Todavía nadie ha respondido esta alerta.', style: TextStyle(color: AppColors.muted)),
+            ),
+          for (var i = 0; i < _msgs.length; i++) ...[
+            if (i == firstNew)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  Expanded(child: Divider(color: AppColors.danger)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Text('Mensajes nuevos',
+                        style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w800, fontSize: 13)),
+                  ),
+                  Expanded(child: Divider(color: AppColors.danger)),
+                ]),
+              ),
+            alertChatBubble(context, _msgs[i],
+                last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me),
+          ],
+          if (resolved)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Este caso está cerrado. Un caso cerrado solo se cambia reabriéndolo desde administración.',
+                  style: TextStyle(color: AppColors.muted)),
+            ),
+        ],
+      );
+    }
+    final canWrite = _loaded && a?['guard_id'] != null && !resolved;
+    return Scaffold(
+      appBar: AppBar(title: Text(site ?? 'Conversación')),
+      body: SafeArea(
+        child: Column(children: [
+          Expanded(child: body),
+          if (canWrite)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: Color(0xFFE2DED3))),
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    if (_role != 'monitor' && alertNeedsCover(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde'))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.directions_walk_rounded, size: 18),
+                          label: const Text('Voy a cubrir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : _cover,
+                        ),
+                      ),
+                    if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.my_location_rounded, size: 18),
+                          label: const Text('Llegué al sitio', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : _alertArrive,
+                        ),
+                      ),
+                    for (final e in _quick.entries)
+                      if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          label: Text(e.value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : () => _respond(e.key),
+                        ),
+                      ),
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      minLines: 1,
+                      maxLines: 3,
+                      maxLength: 300,
+                      buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                      style: const TextStyle(fontSize: 17),
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(hintText: 'Escribirle al guarda…'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            final t = _text.text.trim();
+                            if (t.isNotEmpty) _respond('text', note: t);
+                          },
+                    icon: const Icon(Icons.send_rounded),
+                  ),
+                ]),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+}

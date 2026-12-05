@@ -1,0 +1,247 @@
+name: build-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      solo_probar_migraciones:
+        description: 'Solo probar la conexión y mostrar migraciones pendientes (no aplica nada, no publica nada)'
+        type: boolean
+        default: false
+  # Sin 'supabase/**' en la lista de ignorados: una migración sola también tiene que correr.
+  push:
+    branches: [app-login, main]
+    paths-ignore:
+      - 'README.md'
+  # Revisión rápida de cada pull request (no compila ni publica nada).
+  pull_request:
+    branches: [app-login, main]
+    paths-ignore:
+      - 'supabase/**'
+      - 'README.md'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Aplica las migraciones nuevas a Supabase ANTES de publicar la web y el APK.
+  # Solo en app-login. Si falla, 'build' no corre y no se publica nada.
+  migrate:
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/app-login') || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones) }}
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: tkjgavqmiyinhnvvckvo
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Comprobar que están las llaves
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_DB_PASSWORD" ]; then
+            echo "::error::Faltan los secretos SUPABASE_ACCESS_TOKEN o SUPABASE_DB_PASSWORD en GitHub (Settings > Secrets > Actions)."
+            exit 1
+          fi
+
+      - name: Conectar con el proyecto
+        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+
+      # Muestra qué se va a aplicar (si no hay nada nuevo, no hace nada).
+      - name: Migraciones pendientes
+        run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
+
+      - name: Aplicar migraciones
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          set -o pipefail
+          supabase db push 2>&1
+          {
+            echo "## Migraciones"
+            echo '```'
+            cat /tmp/dry.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: migrate
+    # Corre si migrate pasó, o si no aplicaba (PR, main, ejecución manual).
+    if: ${{ !cancelled() && !inputs.solo_probar_migraciones && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    # bash con pipefail: si "flutter build ... | tee" falla, el paso falla ahí mismo (no más adelante).
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Versión fija: así un Flutter nuevo no rompe el build sin que nadie toque el código.
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Llave de firma estable (para que el APK se actualice sin desinstalar)
+        run: |
+          mkdir -p ~/.android
+          cp ci/debug.keystore ~/.android/debug.keystore
+
+      - name: Carpetas android y web
+        run: |
+          mkdir -p ci-logs
+          flutter --version 2>&1 | tee ci-logs/00-flutter-version.txt
+          if [ ! -d android ] || [ ! -d web ]; then
+            flutter create /tmp/scaffold --org com.saasdag --project-name saas_dag_app --platforms=android,web
+            cp -rn /tmp/scaffold/android . || true
+            cp -rn /tmp/scaffold/web . || true
+            NEW_PLATFORMS=1
+          fi
+          python3 ci/patch_android.py
+
+      - name: Dependencias
+        run: flutter pub get 2>&1 | tee ci-logs/01-pub-get.txt
+
+      - name: Analizar
+        run: flutter analyze --no-fatal-infos 2>&1 | tee ci-logs/02-analyze.txt
+
+      - name: Pruebas
+        run: |
+          # Si todavía no hay pruebas, no falla: lo dice y sigue.
+          if [ -d test ] && [ -n "$(find test -name '*_test.dart' -print -quit)" ]; then
+            flutter test 2>&1 | tee ci-logs/02b-test.txt
+          else
+            echo "Sin pruebas todavía (no hay archivos *_test.dart en test/)" | tee ci-logs/02b-test.txt
+          fi
+
+      # Solo si algo falló: muestra el error exacto (archivo y línea) en la página del PR/build.
+      - name: Mostrar el error exacto
+        if: failure()
+        run: |
+          {
+            echo "## Falló la revisión"
+            echo
+            echo "Errores y avisos del analizador (archivo:línea):"
+            echo '```'
+            grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || echo "(ninguno en el analizador)"
+            echo '```'
+            echo "Pruebas que fallaron:"
+            echo '```'
+            grep -hE "\[E\]|Some tests failed|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Marca cada error en su archivo y línea dentro del PR.
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null | awk -F ' • ' '{
+            split($3, loc, ":");
+            sub(/^[ \t]+/, "", $1);
+            printf "::%s file=%s,line=%s,col=%s::%s\n", ($1=="error" ? "error" : "warning"), loc[1], loc[2], loc[3], $2
+          }' || true
+          echo "--- Detalle completo ---"
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || true
+          grep -hE "\[E\]|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+
+      - name: Compilar web
+        if: ${{ github.event_name != 'pull_request' }}
+        run: flutter build web --release --pwa-strategy=none 2>&1 | tee ci-logs/03-build-web.txt
+
+      - name: Compilar APK
+        if: ${{ github.event_name != 'pull_request' }}
+        run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
+
+      # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
+      # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
+      - name: Armar sitio (web + enlaces al APK)
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          mkdir -p site
+          cp -r build/web/. site/
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/apk"
+          {
+            echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
+            echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
+          } > site/_redirects
+          # Sin caché para los archivos de la app: cada publicación se ve al abrir la página
+          # (antes el service worker mostraba la versión vieja hasta recargar dos veces).
+          {
+            echo "/"
+            echo "  Cache-Control: no-cache"
+            echo "/index.html"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_bootstrap.js"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_service_worker.js"
+            echo "  Cache-Control: no-cache"
+            echo "/main.dart.js"
+            echo "  Cache-Control: no-cache"
+            echo "/version.json"
+            echo "  Cache-Control: no-cache"
+          } > site/_headers
+          ls -la build/app/outputs/flutter-apk/
+
+      - name: Publicar APK en GitHub Releases
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /tmp/saas-dag.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk /tmp/saas-dag-32bits.apk
+          if ! gh release view apk >/dev/null 2>&1; then
+            gh release create apk --title "App Android (última versión)" \
+              --notes "Se actualiza sola con cada compilación. Teléfonos normales: saas-dag.apk. Teléfonos viejos o de 32 bits: saas-dag-32bits.apk."
+          fi
+          gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          name: saas-dag-apk
+          path: build/app/outputs/flutter-apk/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          name: saas-dag-web
+          path: build/web
+
+      - name: Publicar en Cloudflare Pages
+        if: ${{ github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
+          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g' | tee ci-logs/05-deploy.txt
+
+      - name: Guardar carpetas android/web generadas
+        if: ${{ success() && github.event_name != 'pull_request' }}
+        run: |
+          if [ -n "$(git status --porcelain android web)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android web
+            git commit -m "Carpetas android y web generadas por flutter create"
+            git push || true
+          fi
+
+      - name: Publicar registro en la rama ci-logs
+        if: always()
+        env:
+          LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}
+        run: |
+          mkdir -p /tmp/logs
+          cp -r ci-logs/. /tmp/logs/ 2>/dev/null || true
+          echo "commit: ${GITHUB_SHA}  rama: ${GITHUB_REF_NAME}  resultado: ${{ job.status }}" > /tmp/logs/resumen.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-logs-tmp
+          git rm -rf --cached --quiet . || true
+          mkdir -p logs && cp -r /tmp/logs/. logs/
+          git add -f logs
+          git commit -m "logs del build" --quiet
+          git push -f origin HEAD:"$LOGS_BRANCH"

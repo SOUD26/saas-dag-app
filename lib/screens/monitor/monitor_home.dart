@@ -1,0 +1,584 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../alerts/unread_banner.dart';
+import '../../models/profile.dart';
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
+import '../sites/site_alerts_card.dart';
+import 'beep.dart';
+import '../sites/site_detail.dart' show openSiteDetail;
+import '../admin/supervisors_status_card.dart';
+import '../supervisor/site_board.dart';
+import 'wake.dart';
+
+/// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
+/// alertas de todos los sitios de la empresa y relevo por código.
+/// También la usa un supervisor que cubre monitoreo con un código ([covering]).
+class MonitorHome extends StatefulWidget {
+  const MonitorHome({super.key, required this.profile, this.covering = false, this.asAdmin = false});
+  final Profile profile;
+  final bool covering;
+
+  /// El administrador cubre con su propio usuario: al salir de esta pantalla se cierra el turno.
+  final bool asAdmin;
+
+  @override
+  State<MonitorHome> createState() => _MonitorHomeState();
+}
+
+class _MonitorHomeState extends State<MonitorHome> {
+  Map<String, dynamic>? _status;
+  String? _loadError;
+  bool _onDuty = false;
+  DateTime? _since;
+  bool _busy = false;
+  bool _offline = false;
+
+  // Presencia: si no hay actividad durante [presencia - 1] minutos se pide confirmar (60 s).
+  bool _lost = false;
+  bool _prompt = false;
+  int _promptLeft = 60;
+  DateTime _lastActive = DateTime.now();
+  bool _activeSinceBeat = true;
+
+  Timer? _beat;
+  Timer? _watch;
+  Timer? _refresh;
+  List<Map<String, dynamic>>? _sites;
+  final _alerts = GlobalKey<SiteAlertsCardState>();
+
+  int get _presMin => (_status?['presence_minutes'] as num?)?.toInt() ?? 20;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _load();
+    _loadSites();
+    _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
+      _load();
+      _loadSites();
+      _alerts.currentState?.reload();
+      if (_beat != null) keepAwake();
+    });
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _beat?.cancel();
+    _watch?.cancel();
+    _refresh?.cancel();
+    sirenStop();
+    if (widget.asAdmin && _onDuty) {
+      supabase.rpc('monitor_end').then((_) {}, onError: (_) {});
+    }
+    super.dispose();
+  }
+
+  bool _onKey(KeyEvent e) {
+    _touch();
+    return false;
+  }
+
+  void _touch() {
+    if (_prompt || _lost) return;
+    _lastActive = DateTime.now();
+    _activeSinceBeat = true;
+  }
+
+  Future<void> _load() async {
+    final me = supabase.auth.currentUser?.id;
+    if (me == null) return;
+    try {
+      final s = await supabase.rpc('monitor_status');
+      final open = await supabase
+          .from('monitor_shifts')
+          .select('id, started_at')
+          .eq('user_id', me)
+          .isFilter('ended_at', null)
+          .maybeSingle();
+      if (!mounted) return;
+      setState(() {
+        _status = Map<String, dynamic>.from(s as Map);
+        _loadError = null;
+        _onDuty = open != null;
+        _since = DateTime.tryParse((open?['started_at'] as String?) ?? '')?.toLocal();
+      });
+      if (_onDuty) {
+        _startTimers();
+      } else {
+        _stopTimers();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadError = widget.covering
+          ? 'Tu relevo terminó o no hay conexión.'
+          : 'No se pudo cargar. Revisa tu conexión.');
+    }
+  }
+
+  /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
+  Future<void> _loadSites() async {
+    try {
+      final r = await supabase.rpc('supervisor_overview');
+      if (!mounted) return;
+      final list = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)]
+        ..removeWhere((x) => x['status'] != 'approved');
+      await attachAttention(list);
+      list.sort((a, b) => SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a)));
+      if (!mounted) return;
+      setState(() => _sites = list);
+    } catch (_) {
+      // Sin la lista, el tablero de alertas sigue funcionando.
+    }
+  }
+
+  void _openSite(String id) {
+    // El operador de monitoreo no ve la ficha completa (consignas, personal, visitas);
+    // el supervisor o el administrador que cubren sí.
+    if (widget.profile.role.name == 'monitoreo') {
+      toast(context, 'La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.');
+      return;
+    }
+    openSiteDetail(context, siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
+  }
+
+  void _startTimers() {
+    keepAwake();
+    _beat ??= Timer.periodic(const Duration(seconds: 45), (_) => _sendBeat());
+    _watch ??= Timer.periodic(const Duration(seconds: 1), (_) => _tickWatch());
+  }
+
+  void _stopTimers() {
+    releaseAwake();
+    _beat?.cancel();
+    _beat = null;
+    _watch?.cancel();
+    _watch = null;
+    if (_prompt || _lost) {
+      sirenStop();
+      if (mounted) {
+        setState(() {
+          _prompt = false;
+          _lost = false;
+        });
+      }
+    }
+  }
+
+  void _tickWatch() {
+    if (!_onDuty || _lost || !mounted) return;
+    if (_prompt) {
+      _promptLeft -= 1;
+      if (_promptLeft % 2 == 0) SystemSound.play(SystemSoundType.alert);
+      if (_promptLeft <= 0) {
+        _missed();
+      } else {
+        setState(() {});
+      }
+      return;
+    }
+    final idle = DateTime.now().difference(_lastActive);
+    if (idle >= Duration(minutes: _presMin - 1)) {
+      setState(() {
+        _prompt = true;
+        _promptLeft = 60;
+      });
+      sirenStart();
+    }
+  }
+
+  void _confirmPresence() {
+    sirenStop();
+    sirenUnlock();
+    setState(() {
+      _prompt = false;
+      _lastActive = DateTime.now();
+      _activeSinceBeat = true;
+    });
+    _sendBeat();
+  }
+
+  void _missed() {
+    sirenStop();
+    setState(() {
+      _prompt = false;
+      _lost = true;
+    });
+    _sendBeat(missed: true);
+  }
+
+  void _backToDuty() {
+    sirenUnlock();
+    setState(() {
+      _lost = false;
+      _lastActive = DateTime.now();
+      _activeSinceBeat = true;
+    });
+    _sendBeat();
+  }
+
+  Future<void> _sendBeat({bool missed = false}) async {
+    if (!_onDuty) return;
+    final present = _activeSinceBeat && !_lost && !_prompt && !missed;
+    _activeSinceBeat = false;
+    try {
+      final r = await supabase.rpc('monitor_beat', params: {'p_present': present, 'p_missed': missed});
+      if (!mounted) return;
+      if (r is Map && r['on_duty'] == false) {
+        _stopTimers();
+        setState(() => _onDuty = false);
+        toast(context, r['reason'] == 'sin_permiso' ? 'Tu relevo terminó.' : 'Tu turno ya no está activo.');
+        await _load();
+        return;
+      }
+      if (_offline) setState(() => _offline = false);
+    } catch (_) {
+      if (mounted && !_offline) setState(() => _offline = true);
+    }
+  }
+
+  String _err(Object e) => e is PostgrestException ? e.message : 'Revisa tu conexión.';
+
+  Future<void> _start() async {
+    sirenUnlock(); // el navegador deja sonar solo después de un toque
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('monitor_start');
+      _lost = false;
+      _prompt = false;
+      _lastActive = DateTime.now();
+      _activeSinceBeat = true;
+      await _load();
+    } catch (e) {
+      if (mounted) toast(context, 'No se pudo iniciar el turno. ${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _end() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Terminar el turno de monitoreo?'),
+        content: Text(widget.asAdmin
+            ? 'Si nadie más está de turno, la alarma de "Sin monitoreo" volverá a sonar a los 5 minutos.'
+            : 'Si nadie más está de turno, la administración recibirá una alarma a los 5 minutos.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Seguir de turno')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terminar')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('monitor_end');
+      _stopTimers();
+      if (widget.asAdmin) {
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) toast(context, 'No se pudo terminar. ${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _endCover() async {
+    try {
+      await supabase.rpc('monitor_cover_end');
+    } catch (_) {}
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _makeCode() async {
+    try {
+      final r = await supabase.rpc('monitor_code_create', params: {'p_cover_hours': 12});
+      final code = (r as Map)['code'] as String;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Código de relevo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: SelectableText(code,
+                    style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900, letterSpacing: 4)),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Dáselo al supervisor que va a cubrir. Sirve una sola vez y vale 12 horas para usarlo; '
+                'el relevo dura 12 horas desde que lo escriba. Quedará registrado que tú lo generaste.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Clipboard.setData(ClipboardData(text: code)),
+              child: const Text('Copiar'),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Listo')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) toast(context, 'No se pudo generar el código. ${_err(e)}');
+    }
+  }
+
+  String _hhmm(DateTime? d) =>
+      d == null ? '' : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  Widget _dutyCard() {
+    final st = _status;
+    final onDuty = [
+      for (final o in (st?['on_duty'] as List?) ?? const [])
+        if (o is Map) (o['name'] as String?) ?? '—',
+    ];
+    // Quien tiene su turno abierto aquí cuenta como de turno aunque el servidor tarde en reflejarlo.
+    if (_onDuty && !onDuty.contains(widget.profile.fullName)) {
+      onDuty.insert(0, widget.profile.fullName);
+    }
+    final required = st?['required'] == true;
+    final nobody = onDuty.isEmpty;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(_onDuty ? Icons.verified_user_rounded : Icons.shield_outlined,
+                  color: _onDuty ? kOk : AppColors.muted, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _onDuty ? 'Estás de turno desde las ${_hhmm(_since)}' : 'No estás de turno',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (_onDuty) Pill(_offline ? 'Sin conexión' : 'Conectado', _offline ? AppColors.danger : kOk),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (!_onDuty) ...[
+            const Text(
+              'Al iniciar turno, esta pantalla debe quedar abierta y visible. '
+              'Manda una señal cada minuto y te pedirá confirmar que sigues ahí si no la tocas. '
+              'En una computadora, desactiva el reposo del equipo y deja el sonido activado.',
+              style: TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+              onPressed: _busy ? null : _start,
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Iniciar turno de monitoreo', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+          ] else ...[
+            if (_offline)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Sin conexión con el servidor. Si dura más de 2 minutos dejas de contar como de turno.',
+                  style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700),
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _makeCode,
+                    icon: const Icon(Icons.vpn_key_rounded),
+                    label: const Text('Código de relevo', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _end,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Terminar turno', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            nobody ? 'De turno ahora: nadie' : 'De turno ahora: ${onDuty.join(', ')}',
+            style: TextStyle(
+              color: nobody && required ? AppColors.danger : AppColors.muted,
+              fontWeight: nobody && required ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+          if (required && nobody)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Esta empresa exige monitoreo: sin nadie de turno se avisa a la administración.',
+                  style: TextStyle(color: AppColors.danger)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lostBanner() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: AppColors.danger,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('No confirmaste tu presencia',
+                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                const Text('Dejaste de contar como de turno. Vuelve para que el monitoreo siga cubierto.',
+                    style: TextStyle(color: Colors.white)),
+                const SizedBox(height: 10),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppColors.danger),
+                  onPressed: _backToDuty,
+                  child: const Text('Volver al turno', style: TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _promptOverlay() => Positioned.fill(
+        child: Material(
+          color: const Color(0xFFB36B00),
+          child: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 84),
+                    const SizedBox(height: 12),
+                    const Text('¿Sigue ahí?',
+                        style: TextStyle(color: Colors.white, fontSize: 38, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 8),
+                    Text('Confirme en $_promptLeft s o dejará de contar como de turno.',
+                        textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 20)),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFFB36B00),
+                        minimumSize: const Size(260, 72),
+                      ),
+                      onPressed: _confirmPresence,
+                      child: const Text('SIGO AQUÍ', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final body = _status == null
+        ? Center(
+            child: _loadError == null
+                ? const CircularProgressIndicator(color: AppColors.navy)
+                : Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_loadError!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton(onPressed: _load, child: const Text('Reintentar')),
+                      ],
+                    ),
+                  ),
+          )
+        : LayoutBuilder(
+            builder: (context, c) {
+              final side = ((c.maxWidth - 900) / 2).clamp(16.0, double.infinity);
+              return ListView(
+                padding: EdgeInsets.fromLTRB(side, 16, side, 32),
+                children: [
+                  Text('Hola, ${widget.profile.firstName}',
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  if (_lost) _lostBanner(),
+                  _dutyCard(),
+                  const SizedBox(height: 16),
+                  const UnreadAlertsBanner(),
+                  SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
+                  const SupervisorsStatusCard(),
+                  const SizedBox(height: 16),
+                  if (_sites != null) ...[
+                    Text('Sitios (${_sites!.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                    const SizedBox(height: 4),
+                    const Text('Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    if (_sites!.isEmpty)
+                      const Text('No hay sitios activos.', style: TextStyle(color: AppColors.muted))
+                    else
+                      for (final s in _sites!)
+                        SiteBoardTile(
+                            site: s,
+                            onOpen: _openSite,
+                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
+                            canMarkSeen: widget.profile.role.name != 'monitoreo',
+                            canMarkArrival: true,
+                            onChanged: _loadSites),
+                  ],
+                ],
+              );
+            },
+          );
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _touch(),
+      onPointerMove: (_) => _touch(),
+      onPointerSignal: (_) => _touch(),
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.covering || widget.asAdmin ? 'Cubriendo monitoreo' : 'Monitoreo'),
+          actions: [
+            if (widget.covering)
+              TextButton(
+                onPressed: _endCover,
+                child: const Text('Terminar relevo', style: TextStyle(color: Colors.white)),
+              )
+            else if (!widget.asAdmin)
+              IconButton(
+                tooltip: 'Cerrar sesión',
+                icon: const Icon(Icons.logout_rounded),
+                onPressed: () => supabase.auth.signOut(),
+              ),
+          ],
+        ),
+        body: Stack(children: [body, if (_prompt) _promptOverlay()]),
+      ),
+    );
+  }
+}
