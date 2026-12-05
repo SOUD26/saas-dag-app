@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Réplica local de la base + TODAS las pruebas SQL. Variable PGURL: base de administración, p. ej.
+#   postgresql://postgres:prueba@localhost:5432/postgres
+# Crea la base "replica_pruebas" desde cero, aplica las migraciones en orden y corre cada prueba de supabase/tests/*.sql.
+# Una prueba pasa si termina con su INFORME, sin ninguna línea con "FALLA" y con al menos una línea "ok".
+# Las pruebas de supabase/tests/replica/omitidas.txt se saltan (con el motivo) y se anotan en el resumen.
+set -u
+PGURL="${PGURL:?falta PGURL}"
+AQUI="$(cd "$(dirname "$0")" && pwd)"; RAIZ="$AQUI/../../.."
+BASE="${PGURL%/*}"; DB="$BASE/replica_pruebas"
+psql "$PGURL" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists replica_pruebas" -c "create database replica_pruebas" || exit 2
+q() { psql "$DB" -v ON_ERROR_STOP=1 -q "$@"; }
+q -f "$AQUI/stubs.sql" >/dev/null || { echo "ERROR: no se pudo preparar la réplica"; exit 2; }
+for f in "$RAIZ"/supabase/migrations/*.sql; do
+  # pg_cron y pg_net no existen en el Postgres del chequeo: sus funciones están en stubs.sql
+  sed -E '/create extension if not exists (pg_cron|pg_net)/d' "$f" | q -1 -f - >/dev/null 2>/tmp/mig.err \
+    || { echo "ERROR migración $(basename "$f"): $(grep -m1 ERROR /tmp/mig.err)"; exit 2; }
+done
+q -c "grant usage on schema private to authenticated" >/dev/null 2>&1
+fallas=0; pasan=0; omitidas=0
+for t in "$RAIZ"/supabase/tests/*.sql; do
+  n="$(basename "$t")"
+  if grep -q "^$n" "$AQUI/omitidas.txt" 2>/dev/null; then echo "OMITIDA $n ($(grep -m1 "^$n" "$AQUI/omitidas.txt" | cut -d' ' -f2-))"; omitidas=$((omitidas+1)); continue; fi
+  out="$(psql "$DB" -q -f "$t" 2>&1)"
+  if echo "$out" | grep -qE "INFORME|RESULTADO" && ! echo "$out" | grep -q "FALLA" && echo "$out" | grep -qE ": ok|ok$"; then
+    echo "PASA    $n ($(echo "$out" | grep -cE ': ok|ok$') ok)"; pasan=$((pasan+1))
+  else
+    echo "FALLA   $n"; echo "$out" | grep -v "^CONTEXT" | head -8 | sed 's/^/   /'; fallas=$((fallas+1))
+  fi
+done
+echo "RESUMEN: pasan=$pasan fallan=$fallas omitidas=$omitidas"
+[ "$fallas" -eq 0 ]

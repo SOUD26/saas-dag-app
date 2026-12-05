@@ -23,3 +23,21 @@ jobs:
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
         run: bash supabase/tests/numeracion_casos_sin_bloqueo.sh
+
+  todas-las-pruebas:
+    # Réplica de la base con TODAS las migraciones y todas las pruebas SQL que corren con datos propios.
+    # Las pruebas viejas que dependen de usuarios demo borrados están en supabase/tests/replica/omitidas.txt.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: prueba }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migraciones y pruebas SQL en la réplica
+        env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+        run: bash supabase/tests/replica/correr_todo.sh
