@@ -121,7 +121,11 @@ async function tap(p, name, opts = {}) {
 async function sinTooltip(p) { await p.page.mouse.move(640, 880); await p.page.waitForTimeout(400); }
 async function tapText(p, re, opts = {}) {
   await sinTooltip(p);
-  await p.page.getByText(re).first().click({ timeout: opts.timeout || 15000 });
+  // Algunas filas de Flutter solo exponen su texto en aria-label (getByText no las ve): se busca en ambos sitios.
+  const por = p.page.getByText(re).first();
+  const n = await por.count();
+  if (n > 0) await por.click({ timeout: opts.timeout || 15000 });
+  else await tap(p, re, { timeout: opts.timeout || 15000, wait: 0 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
 module.exports = { recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };

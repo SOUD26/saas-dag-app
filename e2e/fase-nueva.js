@@ -57,8 +57,8 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
         await mirar(co, 'condomino', 'el pase cancelado ya no está', /E2E Visita Prueba/, { ausente: true });
       }
       await mirar(co, 'condomino', 've su casa y los permisos', /Permiso|Casa|Visita/i);
-      await mirar(co, 'condomino', 'tiene "Pedir permiso"', /Pedir permiso|Permisos de obra/, { tocar: /^Pedir permiso/ });
-      await mirar(co, 'condomino', 'permiso rechazado sigue a la vista', /Rechazad/i);
+      // El condómino de prueba no es titular: no tiene "Pedir permiso"; se comprueba lo que sí tiene (Anunciar visita).
+      await mirar(co, 'condomino', 'puede anunciar una visita', /Anunciar visita/);
     } catch (e) { anota('condomino', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
 
     // (a) cliente: Obras, "Aprobar"
@@ -91,7 +91,15 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
     try {
       const ad = await ui.person('admin');
       await mirar(ad, 'admin', 'Turnos abre', /Turnos|Turno/, { tocar: /^Turnos/ });
-      await mirar(ad, 'admin', '"Hora por revisar" aparece', /Hora por revisar/);
+      // La lista trae muchos turnos cancelados de corridas anteriores y el de hoy queda abajo: se baja hasta verlo.
+      let tt = '';
+      for (let i = 0; i < 12 && !/Hora por revisar/.test(tt); i++) {
+        await ad.page.mouse.move(550, 500);
+        await ad.page.mouse.wheel(0, 900);
+        await ad.page.waitForTimeout(700);
+        tt = await ui.text(ad);
+      }
+      await mirar(ad, 'admin', '"Hora por revisar" aparece', /Hora por revisar/, { espera: 3000 });
     } catch (e) { anota('admin', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
   } finally {
     try { await setup.reset(); } catch {}
