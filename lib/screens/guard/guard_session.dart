@@ -225,6 +225,16 @@ class GuardSession extends ChangeNotifier {
       ));
     }
     await store.setClockOffset(offset, DateTime.now());
+    _serverClockCheck();
+  }
+
+  /// Segunda red: el servidor compara SU hora con la de este teléfono ahora mismo (no la de un registro viejo).
+  /// Atrapa un reloj que ya estaba mal antes de abrir la app, que el salto de arriba no ve. No es cola: la hora
+  /// que cuenta es la de este instante. Sin señal simplemente se vuelve a intentar en la próxima recarga.
+  Future<void> _serverClockCheck() async {
+    try {
+      await supabase.rpc('guard_clock_check', params: {'p_device_now': DateTime.now().toUtc().toIso8601String()});
+    } catch (_) {}
   }
 
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
