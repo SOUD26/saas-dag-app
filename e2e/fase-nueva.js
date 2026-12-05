@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const ui = require('./ui');
 const api = require('./api');
+const setup = require('./setup');
+const SITE_GEO = { lat: 14.6407, lng: -90.5133 };
 
 const filas = [];
 const anota = (quien, que, estado, nota = '') => { filas.push({ quien, que, estado, nota }); console.log(`  ${estado}: ${quien} · ${que} ${nota}`); };
@@ -38,9 +40,10 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
       pase = await api.rpc('condomino', 'save_visit_pass', { p_id: null, p_unit: unidad, p_data: { kind: 'visit', person_name: 'E2E Visita Prueba', plate: '', doc_last4: '', valid_from: hoy, valid_to: hoy, time_from: '00:00', time_to: '23:59' } });
       anota('condomino', 'crea un pase de visita (por API)', 'Visto', `id ${String(pase).slice(0, 8)}`);
     } catch (e) { anota('condomino', 'crea un pase de visita (por API)', 'No se pudo probar', e.message.slice(0, 200)); }
+    let obra = null;
     try {
       const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guatemala' });
-      await api.rpc('condomino', 'request_works_permit', { p_unit: unidad, p_data: { description: 'E2E permiso de obra', starts_on: hoy, ends_on: hoy, time_from: '08:00', time_to: '12:00', days: [1, 2, 3, 4, 5], workers: [] } });
+      obra = await api.rpc('condomino', 'request_works_permit', { p_unit: unidad, p_data: { description: 'E2E permiso de obra', starts_on: hoy, ends_on: hoy, time_from: '08:00', time_to: '12:00', days: [1, 2, 3, 4, 5], workers: [{ person_name: 'E2E Albanil', doc_last4: '4321' }] } });
       anota('condomino', 'pide permiso de obra (por API)', 'Visto');
     } catch (e) { anota('condomino', 'pide permiso de obra (por API)', 'No se pudo probar', 'La cuenta de prueba no es titular: ' + e.message.slice(0, 160)); }
 
@@ -63,6 +66,7 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
       const cl = await ui.person('cliente');
       await mirar(cl, 'cliente', 've su pantalla', /Obras|Permiso|Condominio|Sitio/i);
       await mirar(cl, 'cliente', 'Obras muestra "Aprobar"', /Aprobar/, { tocar: /Obras/ });
+      if (obra) { try { await api.rpc('condomino', 'cancel_works_permit', { p_id: obra }); } catch {} }
     } catch (e) { anota('cliente', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
 
     // (c) monitoreo: vista del sitio sin botón de cerrar de más
@@ -72,13 +76,25 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
       await mirar(mo, 'monitoreo', 'no tiene botón de cerrar caso', /Cerrar el caso|Confirmar falta|Cerrar alerta/, { ausente: true });
     } catch (e) { anota('monitoreo', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
 
-    // (d) admin: "Hora por revisar"
+    // (d) admin: "Hora por revisar". Se siembra: turno de hace 5 min, el guarda llega y su teléfono avisa que el reloj cambió.
+    try {
+      await setup.reset();
+      await setup.createShift(5);
+      await api.rpc('guard', 'record_verification', {
+        p_client_id: api.uuid(), p_site_id: api.SITE, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+        p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
+        p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
+      });
+      const n = await api.rpc('guard', 'report_clock_jump', { p_id: api.uuid(), p_since: new Date(Date.now() - 3600e3).toISOString(), p_offset_s: 3600 });
+      anota('admin', 'se siembra un reloj alterado (por API)', 'Visto', `llegadas marcadas: ${n}`);
+    } catch (e) { anota('admin', 'se siembra un reloj alterado (por API)', 'No se pudo probar', e.message.slice(0, 200)); }
     try {
       const ad = await ui.person('admin');
       await mirar(ad, 'admin', 'Turnos abre', /Turnos|Turno/, { tocar: /^Turnos/ });
       await mirar(ad, 'admin', '"Hora por revisar" aparece', /Hora por revisar/);
     } catch (e) { anota('admin', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
   } finally {
+    try { await setup.reset(); } catch {}
     await ui.close();
     const md = ['# Fase nueva (no bloquea)', '', '| Quién | Qué | Resultado | Nota (texto en pantalla si no se vio) |', '|---|---|---|---|',
       ...filas.map((f) => `| ${f.quien} | ${f.que} | ${f.estado} | ${f.nota.replace(/\|/g, '/')} |`), ''].join('\n');
