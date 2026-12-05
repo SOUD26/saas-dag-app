@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.IBinder
 
 /**
@@ -16,6 +18,10 @@ import android.os.IBinder
  * ("Turno activo en Sitio X") y Android no duerme la app. Así la cola de envío, el aviso de pánico por SMS
  * y las revisiones siguen funcionando con la pantalla apagada. No hace trabajo propio: mantiene viva la app.
  * Se enciende al recibir el puesto y se apaga al entregarlo (o al cerrar sesión).
+ * Además se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS a la app cuando la pantalla se apaga y
+ * el latido del guarda saldría sin posición (falsa alerta de "guarda sin ubicación").
+ * Es START_NOT_STICKY a propósito: si Android mata la app, la notificación debe desaparecer con ella (si el
+ * servicio resucitara solo, diría "turno activo" sin que nada esté funcionando).
  */
 class DutyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -32,7 +38,15 @@ class DutyService : Service() {
         val n = buildNotification(this, site)
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                // El tipo "ubicación" solo se puede declarar si el permiso ya está dado; si no, el servicio arranca igual sin él.
+                val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val type = if (hasLocation) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                }
+                startForeground(NOTIF_ID, n, type)
             } else {
                 startForeground(NOTIF_ID, n)
             }
@@ -41,7 +55,7 @@ class DutyService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun stopForegroundCompat() {

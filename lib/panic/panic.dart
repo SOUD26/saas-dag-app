@@ -412,6 +412,8 @@ class PanicHost extends StatefulWidget {
 
 class _PanicHostState extends State<PanicHost> {
   List<Map<String, dynamic>> _open = [];
+  bool _hadOpen = false; // hubo pánicos abiertos: al quedar vacío hay que apagar también la sirena y la pantalla roja nativas
+  bool _loaded = false;
   final Map<String, Map<String, dynamic>> _mine = {};
   final Set<String> _arrived = {};
   bool _arriving = false;
@@ -464,6 +466,7 @@ class _PanicHostState extends State<PanicHost> {
           .from('panic_events')
           .select('*, sites(name, lat, lng)')
           .isFilter('attended_at', null)
+          .isFilter('closed_at', null)
           .gt('created_at', since)
           .order('created_at', ascending: false);
       if (!mounted) return;
@@ -510,8 +513,15 @@ class _PanicHostState extends State<PanicHost> {
       _alarm = null;
       _firstSeen = null;
       sirenStop();
+      // Si el pánico se cerró (otro lo atendió o el administrador cerró el caso) la sirena y la notificación del
+      // teléfono también se apagan solas, sin recargar la app.
+      if (_hadOpen || !_loaded) unawaited(NativeAlarm.stopAll());
+      _hadOpen = false;
+      _loaded = true;
       return;
     }
+    _hadOpen = true;
+    _loaded = true;
     _firstSeen ??= DateTime.now();
     sirenStart();
     if (_alarm != null) return;

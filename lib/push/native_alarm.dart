@@ -72,6 +72,14 @@ class NativeAlarm {
     }
   }
 
+  /// Quita de la barra los avisos de trabajo (foto, relevo) ya entregados; sus tarjetas están dentro de la app.
+  static Future<void> clearNotices() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('clearNotices');
+    } catch (_) {}
+  }
+
   /// Turno activo: notificación fija "Turno activo en Sitio X" que evita que Android duerma la app (solo APK).
   static Future<void> dutyStart(String site) async {
     if (!available) return;

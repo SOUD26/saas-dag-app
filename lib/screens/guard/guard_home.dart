@@ -27,6 +27,7 @@ import 'guard_patrol.dart';
 import 'guard_reports.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
+import '../../gps_status.dart';
 import 'guard_beat.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
@@ -52,6 +53,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
   String? _photoFor;
+  GpsState _gps = GpsState.ok; // estado real de la ubicación del teléfono (se revisa cada vuelta y al volver a la app)
   bool _dutyOn = false; // el servicio de "turno activo" de Android está encendido
 
   @override
@@ -79,7 +81,17 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _s?.refresh();
+    if (state == AppLifecycleState.resumed) {
+      _s?.refresh();
+      _refreshGps();
+      unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
+    }
+  }
+
+  /// Lee la ubicación del teléfono ya (no espera al latido de 5 min): el aviso aparece y se quita solo.
+  Future<void> _refreshGps() async {
+    final g = await readGpsState();
+    if (mounted && g != _gps) setState(() => _gps = g);
   }
 
   /// Pánico: se intenta enviar de una vez (no espera su turno en la cola); si no hay señal, queda en la cola.
@@ -218,6 +230,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _loading = false);
     _syncDutyService();
+    // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
+    if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
+    unawaited(_refreshGps());
     await _askBeatNotice();
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
@@ -260,6 +275,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       await s.sync();
     }
     await _beat?.tick();
+    await _refreshGps();
     _changed();
     if (_closing && s.pending == 0) await _signOut();
   }
@@ -342,10 +358,42 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
+  /// Sin ubicación no se inicia el turno (decisión de Isaac, 2026-12-05): se explica qué falta y el botón lo arregla.
+  Future<bool> _ensureGps() async {
+    var g = await readGpsState();
+    if (g.isOk) return true;
+    if (!mounted) return false;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        AlertDialog(
+          title: Text(g.title),
+          content: const Text('Para iniciar el turno el teléfono debe tener la ubicación (GPS) activa: con ella su supervisor '
+              'sabe que usted llegó y que sigue en el puesto.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(g.action)),
+          ],
+        ),
+      ),
+    );
+    if (go != true || !mounted) return false;
+    g = await fixGps(g);
+    if (mounted) setState(() => _gps = g);
+    if (g.isOk) return true;
+    if (mounted) {
+      await showDone(context,
+          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí y toque "Iniciar turno".', color: gOrange, icon: Icons.location_off_rounded);
+    }
+    return false;
+  }
+
   Future<void> _startShift() async {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null) return;
+    if (!await _ensureGps()) return;
     final posts = s.posts;
     if (posts.isEmpty) {
       await showDone(context,
@@ -732,13 +780,25 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               _changed();
             },
           ),
-        // Falta un permiso del teléfono: se le dice qué activar (el supervisor lo ve en el tablero).
-        if (duty != null && (_beat?.missing.isNotEmpty ?? false))
+        // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).
+        if (duty != null && !_gps.isOk)
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: _gps == GpsState.serviceOff ? Icons.location_off_rounded : Icons.location_disabled_rounded,
+            title: _gps.title,
+            sub: _gps.how,
+            onTap: () async {
+              final g = await fixGps(_gps);
+              if (mounted) setState(() => _gps = g);
+            },
+          ),
+        // Falta otro permiso del teléfono (avisos, batería): se le dice qué activar (el supervisor lo ve en el tablero).
+        if (duty != null && (_beat?.missing.where((m) => m != 'la ubicación').isNotEmpty ?? false))
           GuardAlertBanner(
             level: GuardAlertLevel.orange,
             icon: Icons.settings_rounded,
             title: 'Falta activar en el teléfono',
-            sub: '${_beat!.missing.join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
+            sub: '${_beat!.missing.where((m) => m != 'la ubicación').join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
             onTap: () async {
               await openAppSettings();
             },
