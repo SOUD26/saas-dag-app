@@ -115,7 +115,9 @@ async function escribir(p, textoNota) {
     await ui.tap(adm, /Alertas/, { wait: 3000 });
     const a = await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda`));
     if (cuenta(a, /El puesto sigue sin guarda/g) !== 1) throw new Error('El administrador ve la alerta repetida');
-    const abiertas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
+    // "Supervisor sin actividad" es otro hecho (el supervisor de prueba espera ~14 min sin tocar la app): no cuenta aquí.
+    const abiertas = (await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`))
+      .filter((x) => !/^Supervisor sin actividad/.test(x.title));
     if (abiertas.length !== 1) throw new Error(`Un hecho debe ser un solo caso, y hay ${abiertas.length} abiertos: ${abiertas.map((x) => x.title).join(' | ')}`);
     if (!/Roja|Por revisar|Sin responder/.test(a)) throw new Error('La alerta del administrador no se ve con su estado');
     await ui.tap(sup, /^Alertas/, { wait: 3000 });
