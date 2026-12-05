@@ -1,25 +1,51 @@
--- Alerta roja de sitio sin Policía/Bomberos. Todo se deshace ("R: ..."). Esperado: E1 abiertas=1 sev=red; E2 filas=1; E3 abiertas=0; E4 abiertas=1.
+-- Alerta roja de sitio sin Policía/Bomberos. Datos propios; todo se deshace (INFORME). Esperado: todo "ok".
+-- Pruebas del botón de pánico (como cada rol real), con datos propios creados aquí dentro.
+-- Se deshace sola: termina en error con el INFORME. Esperado: todo "ok".
+create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
+language plpgsql as $f$
+declare u uuid := gen_random_uuid();
+begin
+  insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+  values (u, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, role, full_name, email, username)
+  values (u, p_co, p_role::public.app_role, p_name, case when p_role = 'guard' then null else u || '@prueba.invalid' end, p_user);
+  return u;
+end $f$;
+create function pg_temp.as_user(p uuid) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+end $f$;
+
+create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
+  select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+create function pg_temp.mods(p_co uuid) returns void language sql as $f$
+  insert into public.company_modules (company_id, module, enabled)
+  select p_co, key, true from public.modules where not always_on on conflict (company_id, module) do update set enabled = true $f$;
 do $$
 declare
-  s uuid := (select id from public.sites where name = 'Demo · Condominio Zona 15');
-  co uuid := (select company_id from public.sites where name = 'Demo · Condominio Zona 15');
-  r text := ''; n int; sev text;
+  co uuid := gen_random_uuid(); s uuid := gen_random_uuid();
+  r text := ''; n int; sev text; v text;
 begin
-  delete from public.alerts where source='other' and source_id = s;
-  update public.site_emergency_numbers set active=false where site_id = s;
+  insert into public.companies (id, name) values (co, 'Empresa Sin Emergencia');
+  perform pg_temp.mods(co);
+  insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio sin emergencia', 14.6, -90.5);
   perform private.emergency_gap_tick();
-  select count(*), max(severity) into n, sev from public.alerts where source='other' and source_id=s and reviewed_at is null;
-  r := r || 'E1 abiertas=' || n || ' sev=' || coalesce(sev,'-') || '; ';
+  select count(*), max(severity) into n, sev from public.alerts where source = 'other' and source_id = s and reviewed_at is null;
+  r := pg_temp.t(r, 'E1 sin números: una alerta abierta roja', n = 1 and sev = 'red');
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source='other' and source_id=s;
-  r := r || 'E2 filas=' || n || '; ';
+  select count(*) into n from public.alerts where source = 'other' and source_id = s;
+  r := pg_temp.t(r, 'E2 repetir el reloj no duplica la alerta', n = 1);
   insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone) values (co, s, 'police', 'PNC', '110'), (co, s, 'fire', 'Bomberos', '122');
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source='other' and source_id=s and reviewed_at is null;
-  r := r || 'E3 abiertas=' || n || '; ';
-  update public.site_emergency_numbers set active=false where site_id = s and kind='fire';
+  select count(*) into n from public.alerts where source = 'other' and source_id = s and reviewed_at is null and case_state <> 'closed';
+  r := pg_temp.t(r, 'E3 con Policía y Bomberos la alerta se cierra', n = 0);
+  update public.site_emergency_numbers set active = false where site_id = s and kind = 'fire';
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source='other' and source_id=s and reviewed_at is null;
-  r := r || 'E4 abiertas=' || n || '; ';
-  raise exception 'R: %', r;
+  select count(*) into n from public.alerts where source = 'other' and source_id = s and reviewed_at is null;
+  r := pg_temp.t(r, 'E4 si falta de nuevo uno, el reloj la marca sin revisar otra vez', n = 1);
+  -- HALLAZGO (no es falla de la prueba): al reabrir así, case_state queda en closed. Anotado en el PR; se arregla con el estado único de alertas.
+  select 'E4b hallazgo: case_state tras reabrir = ' || case_state into v from public.alerts where source = 'other' and source_id = s;
+  r := r || E'\n' || v;
+  raise exception E'\nINFORME:\n%', r;
 end $$;

@@ -27,6 +27,7 @@ import 'guard_patrol.dart';
 import 'guard_reports.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
+import 'guard_beat.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 import '../supervisor/shift_cover.dart' show coverArrive;
@@ -47,6 +48,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _closing = false;
   bool _coverBusy = false;
   Timer? _timer;
+  GuardBeat? _beat;
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
   String? _photoFor;
@@ -210,12 +212,42 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final store = await GuardStore.open(widget.profile.id);
     final s = GuardSession(store, widget.profile)..addListener(_changed);
     if (!mounted) return;
+    _beat = GuardBeat(s);
     setState(() => _s = s);
     await s.refresh();
     if (!mounted) return;
     setState(() => _loading = false);
     _syncDutyService();
+    await _askBeatNotice();
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+  }
+
+  /// Aviso (una sola vez por guarda): qué manda el teléfono durante el turno. Hasta que lo vea no se manda ningún latido.
+  Future<void> _askBeatNotice() async {
+    final beat = _beat;
+    if (beat == null || !mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'beat_notice:${widget.profile.id}';
+    if (prefs.getBool(key) != true) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => guardFrame(
+          ctx,
+          AlertDialog(
+            title: const Text('Su teléfono avisa durante el turno'),
+            content: const Text(
+                'Mientras tenga el turno iniciado, este teléfono avisa cada 5 minutos: su ubicación aproximada, '
+                'la batería y si falta algún permiso. Lo ven su supervisor y la administración de su empresa.\n\n'
+                'Fuera del turno no se envía nada.'),
+            actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido'))],
+          ),
+        ),
+      );
+      await prefs.setBool(key, true);
+    }
+    beat.enabled = true;
   }
 
   Future<void> _tick() async {
@@ -227,6 +259,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     } else {
       await s.sync();
     }
+    await _beat?.tick();
+    _changed();
     if (_closing && s.pending == 0) await _signOut();
   }
 
@@ -696,6 +730,17 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               await Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
               _changed();
+            },
+          ),
+        // Falta un permiso del teléfono: se le dice qué activar (el supervisor lo ve en el tablero).
+        if (duty != null && (_beat?.missing.isNotEmpty ?? false))
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: Icons.settings_rounded,
+            title: 'Falta activar en el teléfono',
+            sub: '${_beat!.missing.join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
+            onTap: () async {
+              await openAppSettings();
             },
           ),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
