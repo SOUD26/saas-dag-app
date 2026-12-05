@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_live.dart';
+import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
@@ -44,6 +45,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   // Así el administrador y monitoreo ven si está activo (y no solo con la app abierta sobre la mesa).
   DateTime _touched = DateTime.now();
   Timer? _beat;
+  // Los avisos de alertas no recargan el inicio más de una vez cada 8 s (ver CoalescedLoader).
+  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
 
   @override
   void initState() {
@@ -52,7 +55,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     NoticeRouter.instance.pending.addListener(_onNotice);
     _onNotice();
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_load);
+    AlertLive.instance.tick.addListener(_liveLoad.request);
     AlertLive.instance.unread.addListener(_onUnread);
     _sendBeat();
     _beat = Timer.periodic(const Duration(minutes: 1), (_) => _sendBeat());
@@ -73,7 +76,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   @override
   void dispose() {
     _beat?.cancel();
-    AlertLive.instance.tick.removeListener(_load);
+    AlertLive.instance.tick.removeListener(_liveLoad.request);
+    _liveLoad.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
