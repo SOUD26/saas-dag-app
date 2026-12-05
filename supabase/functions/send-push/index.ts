@@ -1,6 +1,6 @@
 // Envía los avisos de trabajo de la cola push_outbox (foto de punto, solicitud del cliente, relevo) por
 // Firebase Cloud Messaging. La llaman un disparador al insertar ({id}) y la tarea de cada minuto para
-// reintentar ({} = todo lo pendiente). verify_jwt activo: se llama con la llave pública.
+// reintentar ({} = todo lo pendiente). verify_jwt activo Y boleto de un solo uso de la base (x-push-ticket): sin boleto válido responde 401.
 // Mensaje SOLO DE DATOS con prioridad alta y type "notice": lo recibe el servicio nativo de la app
 // (PanicMessagingService → GuardNotice) aunque la app esté cerrada o la pantalla bloqueada.
 // Cada aviso se "reclama" antes de enviarse: dos llamadas a la vez no lo mandan dos veces.
@@ -9,6 +9,18 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+// Candado: la llamada tiene que traer el "boleto" de un solo uso que emitió la base (cabecera x-push-ticket) para ESTA
+// función, este evento y este tipo. Se canjea con la llave de servicio; la llave pública sola ya no basta.
+async function boletoValido(
+  // deno-lint-ignore no-explicit-any
+  db: any, req: Request, fn: string, eventId: string | null, kind: string,
+): Promise<boolean> {
+  const t = req.headers.get("x-push-ticket") ?? "";
+  if (!/^[0-9a-f-]{36}$/i.test(t)) return false;
+  const { data, error } = await db.rpc("push_ticket_use", { p_token: t, p_fn: fn, p_event: eventId, p_kind: kind });
+  return !error && data === true;
+}
 
 function b64url(input: ArrayBuffer | Uint8Array | string): string {
   const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
@@ -70,6 +82,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  if (!(await boletoValido(db, req, "send-push", only, only ? "one" : "flush"))) return json({ error: "no autorizado" }, 401);
   const nowIso = new Date().toISOString();
   const staleIso = new Date(Date.now() - 50_000).toISOString();
 

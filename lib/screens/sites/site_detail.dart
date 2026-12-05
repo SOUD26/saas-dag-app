@@ -24,7 +24,7 @@ import 'site_data.dart';
 import 'site_form.dart';
 import 'site_location.dart';
 import 'site_survey_page.dart';
-import 'supervisors_card.dart';
+import 'site_supervisors_card.dart';
 import 'visit_history.dart';
 import 'visitor_photos.dart';
 import '../guard/readers.dart' show fmtPlate;

@@ -12,7 +12,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_alerts_card.dart';
 import 'beep.dart';
 import '../sites/site_detail.dart' show openSiteDetail;
-import '../admin/supervisors_card.dart';
+import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
 
@@ -529,7 +529,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                   const SizedBox(height: 16),
                   const UnreadAlertsBanner(),
                   SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
-                  const SupervisorsCard(),
+                  const SupervisorsStatusCard(),
                   const SizedBox(height: 16),
                   if (_sites != null) ...[
                     Text('Sitios (${_sites!.length})',

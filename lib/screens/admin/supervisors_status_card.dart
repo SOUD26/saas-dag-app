@@ -11,14 +11,14 @@ import 'supervisor_file_page.dart';
 /// Quién vigila al que vigila: cada supervisor con su última actividad en la app y los avisos de sus
 /// sitios que siguen sin respuesta. Lo ven el administrador y monitoreo (`supervisors_status`).
 /// "Sin actividad" solo se marca si tiene guardas de turno (límite en minutos por empresa).
-class SupervisorsCard extends StatefulWidget {
-  const SupervisorsCard({super.key});
+class SupervisorsStatusCard extends StatefulWidget {
+  const SupervisorsStatusCard({super.key});
 
   @override
-  State<SupervisorsCard> createState() => _SupervisorsCardState();
+  State<SupervisorsStatusCard> createState() => _SupervisorsStatusCardState();
 }
 
-class _SupervisorsCardState extends State<SupervisorsCard> {
+class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
   List<Map<String, dynamic>>? _rows;
   int _limit = 30;
   bool _failed = false;

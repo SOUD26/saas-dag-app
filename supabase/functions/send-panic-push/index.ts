@@ -2,7 +2,7 @@
 //   kind "panic"    → supervisores del sitio y monitoreo (los de turno; si nadie, todos los operadores). Sin supervisor con teléfono ni monitoreo de turno → también admins.
 //                     Si la empresa exige monitoreo y nadie está de turno → también admins desde el primer segundo.
 //   kind "escalate" → administradores, si nadie lo atendió en 2 min (lo llama pg_cron: private.panic_admin_tick).
-//   kind "attended" → todos los que pudieron recibirlo, para callar la alarma. verify_jwt activo: se llama con la llave pública.
+//   kind "attended" → todos los que pudieron recibirlo, para callar la alarma. verify_jwt activo Y boleto de un solo uso de la base (x-push-ticket): sin boleto válido responde 401.
 // Envía solo lo necesario para la alarma: nombre de quien lo disparó, sitio y su teléfono (para LLAMAR). Las reglas de quién lo recibe viven aquí
 // y en la base; el súper admin NO lo recibe (decisión de Isaac).
 // Secreto necesario: FCM_SERVICE_ACCOUNT (el JSON de la cuenta de servicio de Firebase). Sin él, no hace nada.
@@ -16,6 +16,18 @@ function b64url(input: ArrayBuffer | Uint8Array | string): string {
   let s = "";
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// Candado: la llamada tiene que traer el "boleto" de un solo uso que emitió la base (cabecera x-push-ticket) para ESTA
+// función, este evento y este tipo. Se canjea con la llave de servicio; la llave pública sola ya no basta.
+async function boletoValido(
+  // deno-lint-ignore no-explicit-any
+  db: any, req: Request, fn: string, eventId: string | null, kind: string,
+): Promise<boolean> {
+  const t = req.headers.get("x-push-ticket") ?? "";
+  if (!/^[0-9a-f-]{36}$/i.test(t)) return false;
+  const { data, error } = await db.rpc("push_ticket_use", { p_token: t, p_fn: fn, p_event: eventId, p_kind: kind });
+  return !error && data === true;
 }
 
 async function accessToken(sa: { client_email: string; private_key: string }): Promise<string> {
@@ -68,6 +80,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  if (!(await boletoValido(db, req, "send-panic-push", eventId, kind))) return json({ error: "no autorizado" }, 401);
 
   type Ev = {
     id: string; company_id: string; site_id: string; sender_id: string; sender_name: string | null;
