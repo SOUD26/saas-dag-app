@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../theme.dart';
+import '../../widgets/time_field.dart';
 import '../admin/admin_data.dart' show AGuard;
 import '../admin/admin_ui.dart' show FormCard, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate, parseDmy, todayDate;
@@ -638,20 +639,18 @@ class _SiteFormPageState extends State<SiteFormPage> {
           Row(
             children: [
               Expanded(
-                child: TextField(
+                child: TimeField(
                   controller: _ctl(p, 'from', p.coverFrom),
-                  keyboardType: TextInputType.datetime,
-                  decoration: const InputDecoration(labelText: 'Desde', hintText: '07:00'),
-                  onChanged: (v) => p.coverFrom = v.trim(),
+                  label: 'Desde',
+                  onChanged: (v) => setState(() => p.coverFrom = v),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: TextField(
+                child: TimeField(
                   controller: _ctl(p, 'to', p.coverTo),
-                  keyboardType: TextInputType.datetime,
-                  decoration: const InputDecoration(labelText: 'Hasta', hintText: '19:00'),
-                  onChanged: (v) => p.coverTo = v.trim(),
+                  label: 'Hasta',
+                  onChanged: (v) => setState(() => p.coverTo = v),
                 ),
               ),
               const SizedBox(width: 10),

@@ -475,6 +475,9 @@ class AdminData {
 
 double? _num(dynamic v) => v == null ? null : (v as num).toDouble();
 
+/// Lanza una consulta ya (los constructores de Supabase no arrancan hasta que alguien los espera).
+Future<List<Map<String, dynamic>>> _run(Future<List<Map<String, dynamic>>> q) => q;
+
 Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final uid = supabase.auth.currentUser!.id;
   final me = await supabase
@@ -497,63 +500,88 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   }
   bool mine(Map<String, dynamic> r) => !isSuper || r['company_id'] == cid;
 
-  final clientRowsAll = await supabase
-      .from('clients')
-      .select('id, name, active, company_id')
-      .order('name');
-  final siteRowsAll = await supabase
+  // Todas las consultas del panel salen a la vez (antes iban una tras otra: 15 viajes seguidos).
+  // Cada una es independiente; las tres opcionales no tumban el panel si fallan.
+  final nowUtc = DateTime.now().toUtc();
+  final clientF = _run(supabase.from('clients').select('id, name, active, company_id').order('name'));
+  final siteF = _run(supabase
       .from('sites')
       .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
-      .order('name');
-  final guardRowsAll = await supabase
+      .order('name'));
+  final guardF = _run(supabase
       .from('profiles')
       .select('id, full_name, active, company_id')
       .eq('role', 'guard')
-      .order('full_name');
-  final staffRowsAll = await supabase
+      .order('full_name'));
+  final staffF = _run(supabase
       .from('profiles')
       .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
       .neq('role', 'super_admin')
-      .order('full_name');
-  final permRows = await supabase
+      .order('full_name'));
+  final permF = _run(supabase
       .from('permissions')
       .select('key, description, label, module, grantable_to')
-      .order('key');
-  final upRowsAll =
-      await supabase.from('user_permissions').select('user_id, permission, company_id');
-  final clientRows = clientRowsAll.where(mine).toList();
-  final siteRows = siteRowsAll.where(mine).toList();
-  final guardRows = guardRowsAll.where(mine).toList();
-  final guardIds = {for (final r in guardRows) r['id'] as String};
-  final siteIds = {for (final r in siteRows) r['id'] as String};
-  final assignRows =
-      await supabase.from('guard_sites').select('guard_id, site_id, active');
-  final verifRows = await supabase
+      .order('key'));
+  final upF = _run(supabase.from('user_permissions').select('user_id, permission, company_id'));
+  final assignF = _run(supabase.from('guard_sites').select('guard_id, site_id, active'));
+  final verifF = _run(supabase
       .from('shift_verifications')
       .select(
           'id, guard_id, site_id, kind, flagged, flag_reason, distance_m, face_score, created_at, reviewed_at, review_outcome')
       .gte('created_at', since.toIso8601String())
       .order('created_at', ascending: false)
-      .limit(1000);
-
-  final alertRows = await supabase
+      .limit(1000));
+  final alertF = _run(supabase
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
           'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
-      .limit(1000);
-
-  final nowUtc = DateTime.now().toUtc();
-  final shiftRowsAll = await supabase
+      .limit(1000));
+  final shiftF = _run(supabase
       .from('shift_log')
       .select(
           'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at')
       .gte('starts_at', nowUtc.subtract(const Duration(days: 30)).toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
-      .limit(2000);
+      .limit(2000));
+  // Opcionales: si fallan, el panel sigue.
+  final supF = _run(supabase.from('supervisor_sites').select('supervisor_id, site_id')).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+  final docF = cid == null
+      ? Future<List<DocAlert>>.value(const [])
+      : loadDocAlerts(cid).then<List<DocAlert>>((v) => v, onError: (_) => const <DocAlert>[]);
+  final repeatF = _run(supabase
+          .from('guard_repeat_reviews')
+          .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
+          .order('reviewed_at', ascending: false)
+          .limit(500))
+      .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+
+  // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
+  await Future.wait<Object?>(
+      [clientF, siteF, guardF, staffF, permF, upF, assignF, verifF, alertF, shiftF, supF, docF, repeatF]);
+
+  final clientRowsAll = await clientF;
+  final siteRowsAll = await siteF;
+  final guardRowsAll = await guardF;
+  final staffRowsAll = await staffF;
+  final permRows = await permF;
+  final upRowsAll = await upF;
+  final assignRows = await assignF;
+  final verifRows = await verifF;
+  final alertRows = await alertF;
+  final shiftRowsAll = await shiftF;
+  final supRows = await supF;
+  final docAlerts = await docF;
+  final rr = await repeatF;
+
+  final clientRows = clientRowsAll.where(mine).toList();
+  final siteRows = siteRowsAll.where(mine).toList();
+  final guardRows = guardRowsAll.where(mine).toList();
+  final guardIds = {for (final r in guardRows) r['id'] as String};
+  final siteIds = {for (final r in siteRows) r['id'] as String};
   final shiftRows = shiftRowsAll.where(mine).toList();
 
   final assign = <String, Set<String>>{};
@@ -563,15 +591,12 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
   }
 
-  // Sitios de cada supervisor. Si falla, el panel sigue (se ve "sin sitios").
+  // Sitios de cada supervisor. Si falló, el panel sigue (se ve "sin sitios").
   final supAssign = <String, Set<String>>{};
-  try {
-    final supRows = await supabase.from('supervisor_sites').select('supervisor_id, site_id');
-    for (final r in supRows) {
-      if (!siteIds.contains(r['site_id'])) continue;
-      (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
-    }
-  } catch (_) {}
+  for (final r in supRows ?? const <Map<String, dynamic>>[]) {
+    if (!siteIds.contains(r['site_id'])) continue;
+    (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
+  }
 
   final staffRows = staffRowsAll.where(mine).toList();
   final avatarPaths = <String, String>{
@@ -579,33 +604,18 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       if (r['avatar_path'] is String) r['id'] as String: r['avatar_path'] as String,
   };
   final signed = await signedAvatarUrls(avatarPaths.values.toList());
-  var docAlerts = const <DocAlert>[];
-  if (cid != null) {
-    try {
-      docAlerts = await loadDocAlerts(cid);
-    } catch (_) {
-      // Sin alertas de documentos no se cae el panel.
-    }
-  }
 
-  // Revisiones de guardas reincidentes (solo administración). Si falla, todo sigue como antes.
+  // Revisiones de guardas reincidentes (solo administración). Si falló, todo sigue como antes.
   final repeatReviews = <String, ARepeatReview>{};
-  try {
-    final rr = await supabase
-        .from('guard_repeat_reviews')
-        .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
-        .order('reviewed_at', ascending: false)
-        .limit(500);
-    for (final r in rr) {
-      final g = r['guard_id'] as String;
-      if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
-      repeatReviews[g] = ARepeatReview(
-        at: DateTime.parse(r['reviewed_at'] as String),
-        note: (r['note'] as String?) ?? '',
-        by: (r['reviewer'] as Map?)?['full_name'] as String?,
-      );
-    }
-  } catch (_) {}
+  for (final r in rr ?? const <Map<String, dynamic>>[]) {
+    final g = r['guard_id'] as String;
+    if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
+    repeatReviews[g] = ARepeatReview(
+      at: DateTime.parse(r['reviewed_at'] as String),
+      note: (r['note'] as String?) ?? '',
+      by: (r['reviewer'] as Map?)?['full_name'] as String?,
+    );
+  }
 
   return AdminData(
     repeatReviews: repeatReviews,

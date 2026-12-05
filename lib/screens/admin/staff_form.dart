@@ -1,4 +1,5 @@
 // Formulario de persona: alta (cuenta + ficha + documentos + foto) y edición de la ficha.
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -147,6 +148,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
   String? _createdId; // alta: cuenta ya creada (si algo falla después, no se vuelve a crear)
   bool _loading = false;
   bool _busy = false;
+  String _step = ''; // qué se está haciendo ahora, para que la espera se entienda
   String? _error;
   final Map<String, String> _errs = {};
 
@@ -412,6 +414,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
     setState(() {
       _busy = true;
       _error = null;
+      _step = 'Revisando datos…';
     });
     try {
       // 1) DPI o código repetidos: se revisa antes de crear la cuenta.
@@ -427,6 +430,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
 
       // 2) Cuenta (solo la primera vez).
       if (_isNew && _createdId == null) {
+        setState(() => _step = 'Creando la cuenta…');
         final name = _staff ? '${_first.text.trim()} ${_last.text.trim()}' : _fullName.text.trim();
         final newId = await createUserAccount(
           role: _role,
@@ -442,6 +446,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
       final id = _profileId!;
 
       // 3) Ficha, teléfono y documentos: todo o nada.
+      if (mounted) setState(() => _step = 'Guardando la ficha…');
       if (_staff) {
         await saveStaffFile(id, phone: _t(_phone), record: _record(), documents: _documents());
         await _syncDocIds(id); // si algo falla después y se reintenta, no se duplican documentos
@@ -454,11 +459,13 @@ class _StaffFormPageState extends State<StaffFormPage> {
 
       // 4) Foto.
       if (_photo != null && !_photoSaved) {
+        if (mounted) setState(() => _step = 'Subiendo la foto…');
         await uploadAvatar(id, _photo!, _photoName, oldPath: _avatarPath);
         _photoSaved = true;
       }
 
-      await widget.reload();
+      // Ya está guardado: la lista se refresca por detrás, sin hacer esperar a quien creó el usuario.
+      unawaited(widget.reload());
       if (!mounted) return;
       Navigator.of(context).pop();
       toast(context, _isNew ? 'Usuario creado con su ficha.' : 'Ficha guardada.');
@@ -535,10 +542,17 @@ class _StaffFormPageState extends State<StaffFormPage> {
                       style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
                       onPressed: _busy ? null : _save,
                       child: _busy
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(_step),
+                              ],
                             )
                           : Text(_isNew && _createdId == null ? 'Crear usuario' : 'Guardar ficha'),
                     ),
