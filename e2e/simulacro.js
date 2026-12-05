@@ -119,7 +119,9 @@ async function escribir(p, textoNota) {
     if (abiertas.length !== 1) throw new Error(`Un hecho debe ser un solo caso, y hay ${abiertas.length} abiertos: ${abiertas.map((x) => x.title).join(' | ')}`);
     if (!/Roja|Por revisar|Sin responder/.test(a)) throw new Error('La alerta del administrador no se ve con su estado');
     await ui.tap(sup, /^Alertas/, { wait: 3000 });
-    const s = await ui.see(sup, /El puesto sigue sin guarda/);
+    // El supervisor entró antes de que naciera el aviso: su lista se actualiza sola cada ~20 s, así que se le da
+    // margen y, si no llega, se le recarga la página (el aviso ya existe en la base).
+    const s = await verRefrescando(sup, /El puesto sigue sin guarda/, { timeout: 70000 });
     if (cuenta(s, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
     const m = await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
     if (cuenta(m, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
