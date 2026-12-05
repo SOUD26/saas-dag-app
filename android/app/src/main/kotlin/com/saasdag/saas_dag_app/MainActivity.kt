@@ -67,6 +67,12 @@ class MainActivity : FlutterActivity() {
                     val pm = getSystemService(PowerManager::class.java)
                     result.success(Build.VERSION.SDK_INT < 23 || (pm?.isIgnoringBatteryOptimizations(packageName) ?: true))
                 }
+                "batteryLevel" -> {
+                    val bm = getSystemService(android.os.BatteryManager::class.java)
+                    val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                    val charging = bm?.isCharging ?: false
+                    result.success(mapOf("pct" to pct, "charging" to charging))
+                }
                 "requestBattery" -> {
                     val ok = tryStart(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
                     if (!ok) tryStart(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))

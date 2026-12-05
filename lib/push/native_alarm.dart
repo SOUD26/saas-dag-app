@@ -97,6 +97,19 @@ class NativeAlarm {
     }
   }
 
+  /// Carga de la batería: {pct, charging}. Sin APK (web) o si el teléfono no la da: null.
+  static Future<({int pct, bool charging})?> batteryLevel() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('batteryLevel');
+      final pct = (m?['pct'] as num?)?.toInt() ?? -1;
+      if (pct < 0 || pct > 100) return null;
+      return (pct: pct, charging: m?['charging'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> requestBattery() async {
     try {
       await _ch.invokeMethod<bool>('requestBattery');
