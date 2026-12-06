@@ -49,6 +49,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _closing = false;
   bool _coverBusy = false;
   Timer? _timer;
+  StreamSubscription<dynamic>? _gpsWatch;
   GuardBeat? _beat;
   int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
   String? _photoUrl;
@@ -73,6 +74,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardSend = null;
     PanicContext.guardInfo = null;
     _timer?.cancel();
+    _gpsWatch?.cancel();
     if (_dutyOn) NativeAlarm.dutyStop();
     _s?.removeListener(_changed);
     _s?.dispose();
@@ -91,7 +93,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// Lee la ubicación del teléfono ya (no espera al latido de 5 min): el aviso aparece y se quita solo.
   Future<void> _refreshGps() async {
     final g = await readGpsState();
-    if (mounted && g != _gps) setState(() => _gps = g);
+    if (!mounted) return;
+    if (g != _gps) {
+      final wasOk = _gps.isOk;
+      setState(() => _gps = g);
+      // Cambió de bueno a malo o de malo a bueno: el servidor se entera ya (alerta al instante / se quita al instante).
+      if (wasOk != g.isOk) unawaited(_beat?.locationChanged(ok: g.isOk) ?? Future<void>.value());
+    }
   }
 
   /// Pánico: se intenta enviar de una vez (no espera su turno en la cola); si no hay señal, queda en la cola.
@@ -233,6 +241,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
     if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
     unawaited(_refreshGps());
+    // El interruptor de ubicación del teléfono avisa al momento (no hay que esperar la vuelta de 45 s).
+    try {
+      _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
+    } catch (_) {}
     await _askBeatNotice();
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
