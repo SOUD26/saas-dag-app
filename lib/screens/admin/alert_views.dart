@@ -201,6 +201,11 @@ class _AlertRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                       ),
+                      if (a.pending && a.coverState == 'cubierto')
+                        Text('Cubierto: ${a.coverName ?? 'alguien'} llegó al sitio · falta decidir el resultado',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: AppColors.ink, fontSize: 12.5, fontWeight: FontWeight.w700)),
                       if (a.pending && a.coverState == 'en_camino')
                         Text(
                             'En camino: ${a.coverName ?? 'alguien'}${a.coverEta == null ? '' : ' · llega ${coverHm(a.coverEta)}'}',
