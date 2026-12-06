@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../alerts/alert_live.dart';
+import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
@@ -50,6 +51,9 @@ class _AdminHomeState extends State<AdminHome> {
   Object? _error;
   String? _companyId; // solo súper administrador: empresa elegida
 
+  // Los avisos de alertas no recargan el panel más de una vez cada 8 s ni dos cargas a la vez (ver CoalescedLoader).
+  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +61,7 @@ class _AdminHomeState extends State<AdminHome> {
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_onNotice);
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_load);
+    AlertLive.instance.tick.addListener(_liveLoad.request);
     AlertLive.instance.unread.addListener(_onUnread);
     _load().then((_) => _onNotice());
   }
@@ -68,7 +72,8 @@ class _AdminHomeState extends State<AdminHome> {
 
   @override
   void dispose() {
-    AlertLive.instance.tick.removeListener(_load);
+    AlertLive.instance.tick.removeListener(_liveLoad.request);
+    _liveLoad.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);

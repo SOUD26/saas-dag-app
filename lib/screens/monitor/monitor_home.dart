@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_live.dart';
+import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
@@ -50,7 +52,16 @@ class _MonitorHomeState extends State<MonitorHome> {
   Timer? _watch;
   Timer? _refresh;
   List<Map<String, dynamic>>? _sites;
-  final _alerts = GlobalKey<SiteAlertsCardState>();
+
+  // Estado y tablero de sitios se recargan por UNA sola vía agrupada: nunca dos cargas a la vez y,
+  // entre una y otra, al menos 8 s (ver CoalescedLoader). Las alertas se actualizan solas (AlertLive).
+  late final CoalescedLoader _statusLoad = CoalescedLoader(_load);
+  late final CoalescedLoader _sitesLoad = CoalescedLoader(_loadSites);
+
+  void _requestRefresh() {
+    _statusLoad.request();
+    _sitesLoad.request();
+  }
 
   int get _presMin => (_status?['presence_minutes'] as num?)?.toInt() ?? 20;
 
@@ -60,10 +71,12 @@ class _MonitorHomeState extends State<MonitorHome> {
     HardwareKeyboard.instance.addHandler(_onKey);
     _load();
     _loadSites();
-    _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
-      _load();
-      _loadSites();
-      _alerts.currentState?.reload();
+    // Los avisos en vivo (cambio de una alerta) refrescan el tablero; el reloj de un minuto cubre
+    // los cambios que solo dependen de la hora (llegadas tarde, fin de turno).
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_sitesLoad.request);
+    _refresh = Timer.periodic(const Duration(seconds: 60), (_) {
+      _requestRefresh();
       if (_beat != null) keepAwake();
     });
   }
@@ -71,6 +84,10 @@ class _MonitorHomeState extends State<MonitorHome> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    AlertLive.instance.tick.removeListener(_sitesLoad.request);
+    AlertLive.instance.stop();
+    _statusLoad.dispose();
+    _sitesLoad.dispose();
     _beat?.cancel();
     _watch?.cancel();
     _refresh?.cancel();
@@ -528,7 +545,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                   _dutyCard(),
                   const SizedBox(height: 16),
                   const UnreadAlertsBanner(),
-                  SiteAlertsCard(key: _alerts, title: 'Alertas de todos los sitios'),
+                  SiteAlertsCard(title: 'Alertas de todos los sitios'),
                   const SupervisorsStatusCard(),
                   const SizedBox(height: 16),
                   if (_sites != null) ...[
