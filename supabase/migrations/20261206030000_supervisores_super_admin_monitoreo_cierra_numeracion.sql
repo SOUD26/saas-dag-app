@@ -98,3 +98,25 @@ begin
   end if;
   return new;
 end $$;
+
+-- Cancelar un permiso de obra también cierra el aviso "Permiso de obra por aprobar" del admin
+-- (antes quedaba abierto para siempre y se acumulaba en el tablero).
+create or replace function public.cancel_works_permit(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  w public.works_permits%rowtype;
+begin
+  select * into w from public.works_permits where id = p_id;
+  if not found or not (private.is_unit_holder(w.unit_id) or private.manages_residents(w.site_id)) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  update public.works_permits set status = 'cancelled' where id = p_id and status in ('pending', 'approved');
+  update public.visit_passes set active = false, cancelled_at = now() where permit_id = p_id;
+  update public.alerts set reviewed_at = now(), reviewed_by = (select auth.uid()), review_outcome = 'justified',
+         review_note = 'Cancelado por quien lo pidió'
+   where source = 'works' and source_id = p_id and reviewed_at is null;
+end $$;
