@@ -466,7 +466,6 @@ class _PanicHostState extends State<PanicHost> {
           .from('panic_events')
           .select('*, sites(name, lat, lng)')
           .isFilter('attended_at', null)
-          .isFilter('closed_at', null)
           .gt('created_at', since)
           .order('created_at', ascending: false);
       if (!mounted) return;
@@ -483,7 +482,9 @@ class _PanicHostState extends State<PanicHost> {
       }
       setState(() => _open = [
             for (final e in List<Map<String, dynamic>>.from(rows as List))
-              if (!admin || e['escalated_at'] != null) e,
+              // Un pánico cerrado (su caso ya se cerró) no se muestra ni suena. Se filtra aquí y no en la consulta
+              // para que la pantalla siga funcionando mientras la base aún no tiene la columna `closed_at`.
+              if (e['closed_at'] == null && (!admin || e['escalated_at'] != null)) e,
           ]);
       if (admin) {
         try {
