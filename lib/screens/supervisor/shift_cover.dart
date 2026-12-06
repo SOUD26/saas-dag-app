@@ -1,3 +1,4 @@
+import '../../place.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -210,6 +211,7 @@ Future<bool> showCoverDialog(BuildContext context,
 Future<bool> coverArrive(BuildContext context, String shiftId) async {
   double? lat;
   double? lng;
+  var place = Place.none;
   try {
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -220,12 +222,14 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
       );
       lat = p.latitude;
       lng = p.longitude;
+      place = Place.fromPosition(p);
     }
   } catch (_) {
     // Sin GPS: el servidor lo rechaza y lo anota.
   }
   try {
     final r = await supabase.rpc('shift_cover_arrive', params: {'p_shift': shiftId, 'p_lat': lat, 'p_lng': lng});
+    if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
     final m = Map<String, dynamic>.from(r as Map);
     if (!context.mounted) return m['ok'] == true;
     if (m['ok'] == true) {

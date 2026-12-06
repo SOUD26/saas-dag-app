@@ -9,7 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
+import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
+import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../supabase.dart';
 import 'guard_alert_chat.dart';
@@ -62,6 +64,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     PanicContext.guardSend = _sendPanic;
+    PanicContext.guardCancel = _cancelPanic;
     PanicContext.guardInfo = _panicInfo;
     _open();
     // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
@@ -72,6 +75,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     PanicContext.guardSend = null;
+    PanicContext.guardCancel = null;
     PanicContext.guardInfo = null;
     _timer?.cancel();
     _gpsWatch?.cancel();
@@ -151,6 +155,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
         '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
         '${(me?['phone'] as String?)?.isNotEmpty == true ? ' Llame al guarda: ${me!['phone']}' : ''}';
+    if (_cancelledPanics.contains(id)) return; // el guarda dijo que fue un error: no se manda SMS de respaldo
     final sent = await sendPanicSms(numbers, text);
     if (!mounted || sent <= 0) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
@@ -160,7 +165,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     ));
   }
 
-  Future<String?> _sendPanic(String id, double? lat, double? lng) async {
+  Future<String?> _sendPanic(String id, Place pos) async {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null) return null;
@@ -168,10 +173,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       'p_id': id,
       'p_site_id': site['site_id'],
       'p_post_id': s.dutyPost?['id'],
-      'p_lat': lat,
-      'p_lng': lng,
+      'p_lat': pos.lat,
+      'p_lng': pos.lng,
       'p_happened_at': DateTime.now().toUtc().toIso8601String(),
     };
+    final lat = pos.lat;
+    final lng = pos.lng;
+    unawaited(s.store.enqueueEvidence('panic', id, site['site_id'], pos, DateTime.now()));
     try {
       await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
       unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
@@ -179,13 +187,33 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       return 'sent';
     } on PostgrestException {
       return null; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
-    } catch (_) {
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'panico-guarda');
       await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
       unawaited(s.sync());
       unawaited(_panicBackup(id, true, lat, lng));
       return 'queued';
     }
   }
+
+  /// "Fue un error": llega como evento. Si el pánico aún está en la cola, el aviso va detrás de él.
+  Future<void> _cancelPanic(String id) async {
+    final s = _s;
+    if (s == null) return;
+    _cancelledPanics.add(id);
+    if (!s.store.outbox.any((o) => o.id == id)) {
+      try {
+        await supabase.rpc('panic_guard_cancel', params: {'p_id': id}).timeout(const Duration(seconds: 8));
+        return;
+      } on PostgrestException {
+        return;
+      } catch (_) {}
+    }
+    await s.enqueue(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
+    unawaited(s.sync());
+  }
+
+  final Set<String> _cancelledPanics = {};
 
   void _changed() {
     if (mounted) setState(() {});

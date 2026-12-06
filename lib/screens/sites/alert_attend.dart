@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../../place.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -72,8 +74,12 @@ Future<DateTime?> askArrivalEta(BuildContext context) async {
   );
 }
 
+/// Última lectura de [readGps] con su precisión y marca de GPS falso.
+Place lastGpsPlace = Place.none;
+
 /// Lee el GPS (null si no hay permiso, no hay señal o el GPS está apagado).
 Future<({double lat, double lng})?> readGps() async {
+  lastGpsPlace = Place.none;
   try {
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -82,6 +88,7 @@ Future<({double lat, double lng})?> readGps() async {
       final p = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
       );
+      lastGpsPlace = Place.fromPosition(p); // precisión y GPS falso de esta lectura (para la evidencia)
       return (lat: p.latitude, lng: p.longitude);
     }
   } catch (_) {
@@ -95,8 +102,10 @@ String _msg(Object e, String fallback) => e is PostgrestException && e.message.i
 /// "Llegué al sitio" en una alerta. Devuelve true si el servidor aceptó la llegada.
 Future<bool> alertArrive(BuildContext context, String alertId) async {
   final pos = await readGps();
+  final place = lastGpsPlace;
   try {
     final r = await supabase.rpc('alert_arrive', params: {'p_alert_id': alertId, 'p_lat': pos?.lat, 'p_lng': pos?.lng});
+    if (place.hasFix) unawaited(sendPlaceEvidence('arrival', alertId, place));
     final m = Map<String, dynamic>.from(r as Map);
     if (!context.mounted) return m['ok'] == true;
     if (m['ok'] == true) {

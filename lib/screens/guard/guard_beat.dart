@@ -90,6 +90,7 @@ class GuardBeat {
     double? lat;
     double? lng;
     double? acc;
+    bool? mocked;
     try {
       gpsOn = await Geolocator.isLocationServiceEnabled();
       final perm = await Geolocator.checkPermission();
@@ -104,6 +105,7 @@ class GuardBeat {
         lat = p.latitude;
         lng = p.longitude;
         acc = p.accuracy;
+        mocked = p.isMocked;
       }
     } catch (_) {
       // Sin ubicación esta vez: el latido sale igual (el servidor sabrá que no hubo posición).
@@ -128,6 +130,7 @@ class GuardBeat {
       'p_lat': lat,
       'p_lng': lng,
       'p_accuracy_m': acc,
+      'p_is_mocked': mocked,
       'p_battery': level?.pct,
       'p_charging': level?.charging,
       'p_perms': {'location': location, 'gps_on': gpsOn, 'notifications': notifications, 'battery_ok': batteryOk},

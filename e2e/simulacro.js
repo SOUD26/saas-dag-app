@@ -174,7 +174,9 @@ async function escribir(p, textoNota) {
   await paso('5. Supervisor llega y toca "Llegué al sitio" (GPS dentro del sitio): el administrador lo ve', [adm, sup, mon], async () => {
     await ui.tap(sup, 'Llegué al sitio', { wait: 5000 });
     await ui.see(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 30000 });
-    await verRefrescando(adm, /Puesto cubierto|Cubierto/);
+    // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
+    await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
+    await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /En el sitio: PRUEBA Supervisor|Cubierto · falta decidir|Puesto cubierto, por decidir/);
     await cerrarHoja(adm);
@@ -205,7 +207,12 @@ async function escribir(p, textoNota) {
       await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
       await ui.tap(sup, /^Visto/, { wait: 4000 });
     });
-    const despues = await ui.text(sup);
+    // "Visto" se guarda y la tarjeta se vuelve a leer del servidor: se espera a que eso termine, sin plazo fijo corto.
+    let despues = await ui.text(sup);
+    for (let i = 0; i < 30 && /Guarda llegó tarde/.test(despues); i++) {
+      await sup.page.waitForTimeout(1000);
+      despues = await ui.text(sup);
+    }
     if (/Guarda llegó tarde/.test(despues)) throw new Error('Después de "Visto" la tardanza sigue pidiendo atención al supervisor');
     await ui.tap(adm, /Turnos/, { wait: 3000 });
     await verRefrescando(adm, /E2E Guarda[^\n]*PRUEBA Sitio B\s+Tarde \d+ min/);
