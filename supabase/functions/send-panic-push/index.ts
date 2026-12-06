@@ -100,9 +100,9 @@ Deno.serve(async (req: Request) => {
     // Sube a la administración una sola vez y solo si sigue sin atender.
     const { data } = await db.from("panic_events")
       .update({ escalated_at: new Date().toISOString() })
-      .eq("id", eventId).is("escalated_at", null).is("attended_at", null).select(cols).maybeSingle();
+      .eq("id", eventId).is("escalated_at", null).is("attended_at", null).is("closed_at", null).select(cols).maybeSingle();
     ev = data as Ev | null;
-    if (!ev) return json({ ok: true, sent: 0, reason: "ya escalado, atendido o no existe" });
+    if (!ev) return json({ ok: true, sent: 0, reason: "ya escalado, atendido, cerrado o no existe" });
   } else {
     const { data } = await db.from("panic_events").select(cols).eq("id", eventId).maybeSingle();
     ev = data as Ev | null;

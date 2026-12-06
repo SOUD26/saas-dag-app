@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../push/native_alarm.dart';
+import '../../gps_status.dart';
 import 'guard_session.dart';
 import 'readers.dart' show newId;
 
 /// Latido del teléfono: mientras el guarda está de turno, cada 5 minutos avisa al servidor que el teléfono
 /// sigue vivo, con batería, permisos y ubicación aproximada. Fuera del turno NO se manda nada (la ubicación
-/// tampoco): el servidor lo vuelve a comprobar. Solo se muestra en el tablero; todavía no genera alertas.
+/// tampoco): el servidor lo vuelve a comprobar. Si el GPS o el permiso cambian, sale un latido de inmediato (y otro
+/// de confirmación ~35 s después si sigue sin ubicación): así la alerta salta, o se quita, en segundos.
 class GuardBeat {
   GuardBeat(this.session);
 
@@ -21,6 +25,39 @@ class GuardBeat {
 
   /// Qué falta en el teléfono (se actualiza con cada latido). Vacío = todo bien.
   List<String> missing = const [];
+
+  /// Espera antes del latido de confirmación con el GPS apagado (el servidor tolera 30 s contra un GPS que parpadea).
+  static const confirmAfter = Duration(seconds: 35);
+  Timer? _confirm;
+
+  /// El estado de la ubicación del teléfono cambió (se apagó, se reactivó, se quitó el permiso): avisa YA.
+  /// Si quedó sin ubicación, vuelve a avisar a los 35 s para que el servidor confirme que no fue un parpadeo.
+  Future<void> locationChanged({required bool ok}) async {
+    _confirm?.cancel();
+    if (!enabled || !session.onDuty) return;
+    await sendNow();
+    if (!ok) {
+      _confirm = Timer(confirmAfter, () async {
+        if (!session.onDuty) return;
+        final now = await readGpsState();
+        if (!now.isOk) await sendNow();
+      });
+    }
+  }
+
+  /// Manda un latido ya, sin esperar los 5 min.
+  Future<void> sendNow() async {
+    if (_busy || !enabled || !session.onDuty) return;
+    _busy = true;
+    try {
+      _lastAt = DateTime.now();
+      final b = await _collect();
+      await session.store.setPendingBeat(b);
+      await session.store.flushBeat();
+    } finally {
+      _busy = false;
+    }
+  }
 
   /// Se llama en cada vuelta del reloj de la pantalla (45 s). Manda un latido si ya pasaron 5 min.
   Future<void> tick() async {
