@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException, StorageException;
 
+import '../../errors/error_reporter.dart';
+import '../../place.dart';
 import '../../supabase.dart';
 import 'files.dart';
+import 'readers.dart' show newId;
 
 /// Registro que el guarda hizo y que aún no llega al servidor (o que el servidor rechazó).
 class GuardOp {
@@ -281,6 +285,54 @@ class GuardStore {
   Future<void> enqueue(GuardOp op) async {
     final l = outbox..add(op);
     await _saveOutbox(l);
+    // Cada registro del guarda lleva su evidencia de ubicación (precisión y GPS falso), por la misma cola.
+    final kind = _evidenceKinds[op.kind];
+    if (kind != null) unawaited(_attachPlace(op, kind));
+  }
+
+  /// Registro del guarda -> tipo de evidencia que entiende el servidor.
+  static const _evidenceKinds = {
+    'entry': 'entry',
+    'exit': 'exit',
+    'verification': 'verification',
+    'handover': 'handover',
+    'log': 'log',
+    'incident': 'incident',
+    'report': 'report',
+  };
+
+  /// Lee la ubicación en segundo plano y la pone en la cola como evidencia del registro. Nunca estorba al guarda.
+  Future<void> _attachPlace(GuardOp op, String kind) async {
+    try {
+      final pos = await readPlace(limit: const Duration(seconds: 6));
+      await enqueueEvidence(kind, op.id, op.params['p_site_id'] ?? op.params['_site'], pos, op.at);
+    } catch (e, st) {
+      // La evidencia es un extra: si falla, el registro ya está en la cola y sale igual.
+      ErrorReporter.report(e, st, area: 'evidencia');
+    }
+  }
+
+  Future<void> enqueueEvidence(String kind, String refId, Object? siteId, Place pos, DateTime at) async {
+    final id = newId();
+    final l = outbox
+      ..add(GuardOp(
+        id: id,
+        kind: 'evidence',
+        label: 'Ubicación de $kind',
+        at: at,
+        params: {
+          'p_id': id,
+          'p_kind': kind,
+          'p_ref_id': refId,
+          'p_site_id': siteId is String ? siteId : null,
+          'p_lat': pos.lat,
+          'p_lng': pos.lng,
+          'p_accuracy_m': pos.accuracyM,
+          'p_is_mocked': pos.mocked,
+          'p_happened_at': at.toUtc().toIso8601String(),
+        },
+      ));
+    await _saveOutbox(l);
   }
 
   /// Envía en orden lo pendiente. Si no hay señal, se detiene y lo intenta después.
@@ -309,13 +361,12 @@ class GuardStore {
         final op = q.first;
         try {
           results[op.id] = await _send(op);
-          q.removeAt(0);
-          await _saveOutbox(q);
+          await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
           if (_isRejection(e)) {
-            await _reject(q, op, e.message);
+            await _reject(op, e.message);
             bad++;
             continue;
           }
@@ -324,16 +375,17 @@ class GuardStore {
           final m = e.message.toLowerCase();
           final authProblem = m.contains('jwt') || m.contains('token') || m.contains('expired') || e.statusCode == '401';
           if (!authProblem && const {'400', '403', '413', '415'}.contains(e.statusCode)) {
-            await _reject(q, op, 'La foto no se pudo subir: ${e.message}');
+            await _reject(op, 'La foto no se pudo subir: ${e.message}');
             bad++;
             continue;
           }
           return SyncResult(sent: sent, pending: q.length, online: false, rejected: bad);
         } on _PhotoGone {
-          await _reject(q, op, 'La foto ya no estaba en el teléfono.');
+          await _reject(op, 'La foto ya no estaba en el teléfono.');
           bad++;
           continue;
-        } catch (_) {
+        } catch (e, st) {
+          ErrorReporter.reportUnlessOffline(e, st, area: 'cola:${op.kind}');
           return SyncResult(sent: sent, pending: q.length, online: false, rejected: bad);
         }
       }
@@ -342,9 +394,10 @@ class GuardStore {
     }
   }
 
-  Future<void> _reject(List<GuardOp> q, GuardOp op, String why) async {
-    q.removeAt(0);
+  Future<void> _reject(GuardOp op, String why) async {
+    final q = outbox..removeWhere((o) => o.id == op.id);
     await _saveOutbox(q);
+    if (op.kind == 'evidence' || op.kind == 'panic_cancel') return; // un extra rechazado no se le muestra al guarda
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
@@ -415,6 +468,10 @@ class GuardStore {
         return supabase.rpc('add_log_entry', params: op.params);
       case 'panic':
         return supabase.rpc('trigger_panic', params: op.params);
+      case 'panic_cancel':
+        return supabase.rpc('panic_guard_cancel', params: op.params);
+      case 'evidence':
+        return supabase.rpc('record_location_evidence', params: op.params);
       case 'photo':
         return _sendPhoto(op);
       case 'log_photo':

@@ -1,3 +1,4 @@
+import '../errors/error_reporter.dart';
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -130,7 +131,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       final token = await messaging.getToken();
       if (token != null) await _send(token);
       _refreshSub = messaging.onTokenRefresh.listen(_send);
-    } catch (e) {
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'push');
       debugPrint('Push: no se pudo registrar el teléfono: $e');
       _started = false; // se reintenta al volver a la app
     }
@@ -142,7 +144,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
         'p_token': token,
         'p_platform': 'android',
       });
-    } catch (e) {
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'push-token');
       debugPrint('Push: registro del token falló: $e');
       _started = false;
     }

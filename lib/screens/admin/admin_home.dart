@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
+import 'app_errors_card.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
@@ -434,6 +435,7 @@ class _Dashboard extends StatelessWidget {
         SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        const AppErrorsCard(),
         PhotoOverviewCard(
           key: ValueKey(d.companyId),
           refresh: d,

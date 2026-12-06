@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../place.dart';
 import '../../supabase.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -121,20 +121,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     return out;
   }
 
-  Future<({double? lat, double? lng})> _where() async {
-    try {
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-        return (lat: null, lng: null);
-      }
-      final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 10)),
-      );
-      return (lat: p.latitude, lng: p.longitude);
-    } catch (_) {
-      return (lat: null, lng: null);
-    }
-  }
+  Future<Place> _where() => readPlace(limit: const Duration(seconds: 10));
 
   Future<void> _scan() async {
     if (_busy || _round == null) return;
@@ -174,6 +161,8 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
           'p_code': code,
           'p_lat': pos.lat,
           'p_lng': pos.lng,
+          'p_accuracy_m': pos.accuracyM,
+          'p_is_mocked': pos.mocked,
           'p_happened_at': scannedAt.toIso8601String(),
         },
       ));
