@@ -21,7 +21,7 @@ extension GpsStateText on GpsState {
   /// Título corto del aviso.
   String get title => switch (this) {
         GpsState.ok => 'Ubicación activa',
-        GpsState.serviceOff => 'El GPS del teléfono está apagado',
+        GpsState.serviceOff => 'Active la ubicación (GPS) del teléfono',
         GpsState.needsPermission => 'Falta el permiso de ubicación',
         GpsState.blockedPermission => 'El permiso de ubicación está bloqueado',
       };
@@ -29,7 +29,7 @@ extension GpsStateText on GpsState {
   /// Qué hacer, en palabras simples.
   String get how => switch (this) {
         GpsState.ok => '',
-        GpsState.serviceOff => 'Toque aquí para activar la ubicación del teléfono.',
+        GpsState.serviceOff => 'Su supervisor y la administración se enteran si sigue apagada. Toque aquí para activarla.',
         GpsState.needsPermission => 'Toque aquí y elija "Permitir" para que su supervisor sepa que está bien.',
         GpsState.blockedPermission =>
           'Toque aquí, entre a Permisos y active Ubicación para esta app.',
