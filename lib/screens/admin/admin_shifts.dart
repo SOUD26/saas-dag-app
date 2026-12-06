@@ -83,6 +83,11 @@ class ShiftsView extends StatefulWidget {
   State<ShiftsView> createState() => _ShiftsViewState();
 }
 
+/// "Hoy y próximos" solo lleva lo que sigue en pie: turnos de hoy en adelante que NO se cancelaron.
+/// Los cancelados y los de días pasados van en "Historial" (no se borra nada). Antes los cancelados de hoy
+/// llenaban la lista y el turno que importa quedaba al fondo, fuera de la vista.
+bool shiftIsUpcoming(AShift x, DateTime todayStart) => !x.cancelled && !x.startsAt.isBefore(todayStart);
+
 class _ShiftsViewState extends State<ShiftsView> {
   bool _upcoming = true;
 
@@ -91,7 +96,7 @@ class _ShiftsViewState extends State<ShiftsView> {
     final d = widget.d;
     final t0 = todayStartUtc();
     final list = d.shifts
-        .where((x) => _upcoming ? !x.startsAt.isBefore(t0) : x.startsAt.isBefore(t0))
+        .where((x) => shiftIsUpcoming(x, t0) == _upcoming)
         .toList()
       ..sort((a, b) => _upcoming
           ? a.startsAt.compareTo(b.startsAt)
