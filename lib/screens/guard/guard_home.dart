@@ -1,0 +1,1099 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../models/profile.dart';
+import '../../panic/emergency_calls.dart';
+import '../../panic/panic.dart';
+import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
+import '../../supabase.dart';
+import 'guard_alert_chat.dart';
+import 'guard_faults_page.dart';
+import 'guard_checklist.dart';
+import 'guard_entry.dart';
+import 'guard_incident.dart';
+import 'guard_inside.dart';
+import 'guard_log.dart';
+import 'guard_nav.dart';
+import 'guard_progress.dart';
+import 'guard_relief.dart';
+import '../../modules.dart';
+import 'guard_patrol.dart';
+import 'guard_reports.dart';
+import 'guard_session.dart';
+import 'guard_store.dart';
+import '../../gps_status.dart';
+import 'guard_beat.dart';
+import 'guard_ui.dart';
+import 'readers.dart' show newId;
+import '../supervisor/shift_cover.dart' show coverArrive;
+
+/// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
+class GuardHome extends StatefulWidget {
+  const GuardHome({super.key, required this.profile});
+  final Profile profile;
+
+  @override
+  State<GuardHome> createState() => _GuardHomeState();
+}
+
+class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
+  GuardSession? _s;
+  bool _loading = true;
+  bool _allThreads = false;
+  bool _closing = false;
+  bool _coverBusy = false;
+  Timer? _timer;
+  StreamSubscription<dynamic>? _gpsWatch;
+  GuardBeat? _beat;
+  int _tab = 0; // 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor
+  String? _photoUrl;
+  String? _photoFor;
+  GpsState _gps = GpsState.ok; // estado real de la ubicación del teléfono (se revisa cada vuelta y al volver a la app)
+  bool _dutyOn = false; // el servicio de "turno activo" de Android está encendido
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    PanicContext.guardSend = _sendPanic;
+    PanicContext.guardInfo = _panicInfo;
+    _open();
+    // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
+    if (NativeAlarm.available) Permission.sms.request();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    PanicContext.guardSend = null;
+    PanicContext.guardInfo = null;
+    _timer?.cancel();
+    _gpsWatch?.cancel();
+    if (_dutyOn) NativeAlarm.dutyStop();
+    _s?.removeListener(_changed);
+    _s?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _s?.refresh();
+      _refreshGps();
+      unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
+    }
+  }
+
+  /// Lee la ubicación del teléfono ya (no espera al latido de 5 min): el aviso aparece y se quita solo.
+  Future<void> _refreshGps() async {
+    final g = await readGpsState();
+    if (!mounted) return;
+    if (g != _gps) {
+      final wasOk = _gps.isOk;
+      setState(() => _gps = g);
+      // Cambió de bueno a malo o de malo a bueno: el servidor se entera ya (alerta al instante / se quita al instante).
+      if (wasOk != g.isOk) unawaited(_beat?.locationChanged(ok: g.isOk) ?? Future<void>.value());
+    }
+  }
+
+  /// Pánico: se intenta enviar de una vez (no espera su turno en la cola); si no hay señal, queda en la cola.
+  ({List<EmergencyNumber> local, String? supName, String? supPhone}) _panicInfo() {
+    final s = _s;
+    final sup = s == null || s.supervisors.isEmpty ? null : s.supervisors.first;
+    return (
+      local: [for (final n in (s?.site?['emergency'] as List?) ?? const []) if (n is Map) EmergencyNumber.fromMap(n)],
+      supName: sup?['name'] as String?,
+      supPhone: sup?['phone'] as String?,
+    );
+  }
+
+  /// SMS de respaldo desde la línea del teléfono (no necesita internet):
+  /// sin señal → a los 15 s, si el pánico sigue en cola; con señal → si nadie lo atiende en 2 min.
+  /// Va a los supervisores del sitio y a la administración (ver `sms_contacts` en guard_context).
+  Future<void> _panicBackup(String id, bool queued, double? lat, double? lng) async {
+    final s = _s;
+    final site = s?.site;
+    if (s == null || site == null || !NativeAlarm.available) return;
+    List<String> readNumbers() => <String>{
+      for (final c in (s.site?['sms_contacts'] as List?) ?? const [])
+        if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
+    }.toList();
+    final start = DateTime.now();
+    if (queued) {
+      await Future<void>.delayed(const Duration(seconds: 15));
+      if (!s.store.outbox.any((o) => o.id == id)) queued = false; // ya salió: se espera la atención
+    }
+    if (!queued) {
+      while (DateTime.now().difference(start) < const Duration(minutes: 2)) {
+        await Future<void>.delayed(const Duration(seconds: 20));
+        try {
+          final r = await supabase.from('panic_events').select('attended_at').eq('id', id).maybeSingle();
+          if (r != null && r['attended_at'] != null) return; // ya lo atendieron
+        } catch (_) {
+          // sin señal: sigue esperando hasta los 2 min
+        }
+      }
+    }
+    // Los contactos pueden haber cambiado (supervisor nuevo o reemplazado): con señal se piden de nuevo.
+    try {
+      await s.refresh().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    final numbers = readNumbers();
+    if (numbers.isEmpty) return;
+    final me = s.ctx?['guard'] as Map?;
+    final text = 'PANICO SaaS-DAG: ${me?['name'] ?? 'Guarda'} en ${site['name'] ?? 'su sitio'}, ${hhmm(start)}.'
+        '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
+        '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
+        '${(me?['phone'] as String?)?.isNotEmpty == true ? ' Llame al guarda: ${me!['phone']}' : ''}';
+    final sent = await sendPanicSms(numbers, text);
+    if (!mounted || sent <= 0) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text('Se mandó SMS de respaldo a $sent ${sent == 1 ? 'persona' : 'personas'}', style: const TextStyle(fontSize: 18)),
+      backgroundColor: gRed,
+      duration: const Duration(seconds: 8),
+    ));
+  }
+
+  Future<String?> _sendPanic(String id, double? lat, double? lng) async {
+    final s = _s;
+    final site = s?.site;
+    if (s == null || site == null) return null;
+    final params = <String, dynamic>{
+      'p_id': id,
+      'p_site_id': site['site_id'],
+      'p_post_id': s.dutyPost?['id'],
+      'p_lat': lat,
+      'p_lng': lng,
+      'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    try {
+      await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
+      unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
+      unawaited(_panicBackup(id, false, lat, lng));
+      return 'sent';
+    } on PostgrestException {
+      return null; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
+    } catch (_) {
+      await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
+      unawaited(s.sync());
+      unawaited(_panicBackup(id, true, lat, lng));
+      return 'queued';
+    }
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+    _syncDutyService();
+  }
+
+  /// Mientras está de turno, Android muestra "Turno activo en Sitio X" y no duerme la app (solo APK).
+  void _syncDutyService() {
+    final s = _s;
+    if (s == null || !NativeAlarm.available) return;
+    final on = s.onDuty;
+    if (on == _dutyOn) return;
+    _dutyOn = on;
+    if (on) {
+      NativeAlarm.dutyStart('${s.site?['name'] ?? 'su sitio'}');
+    } else {
+      NativeAlarm.dutyStop();
+    }
+  }
+
+  /// Pide que Android deje la app sin límite de batería (si no lo ha hecho). A lo más una vez cada 3 días.
+  Future<void> _askBattery() async {
+    if (!NativeAlarm.available || !mounted) return;
+    try {
+      if (await NativeAlarm.batteryOk()) return;
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'battery_asked:${widget.profile.id}';
+      final last = DateTime.tryParse(prefs.getString(key) ?? '');
+      if (last != null && DateTime.now().difference(last).inDays < 3) return;
+      await prefs.setString(key, DateTime.now().toIso8601String());
+      if (!mounted) return;
+      final go = await askYesNo(context, 'Deje trabajar a la app con la pantalla apagada',
+          sub: 'Para que el pánico y el envío de sus registros no se corten, el teléfono debe dejar esta app sin '
+              'límite de batería. Toque "Permitir" y acepte en la pantalla que se abre.',
+          yes: 'Permitir',
+          no: 'Ahora no');
+      if (go) await NativeAlarm.requestBattery();
+    } catch (_) {
+      // Si el teléfono no deja preguntarlo, el turno sigue normal.
+    }
+  }
+
+  Future<void> _open() async {
+    final store = await GuardStore.open(widget.profile.id);
+    final s = GuardSession(store, widget.profile)..addListener(_changed);
+    if (!mounted) return;
+    _beat = GuardBeat(s);
+    setState(() => _s = s);
+    await s.refresh();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    _syncDutyService();
+    // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
+    if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
+    unawaited(_refreshGps());
+    // El interruptor de ubicación del teléfono avisa al momento (no hay que esperar la vuelta de 45 s).
+    try {
+      _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
+    } catch (_) {}
+    await _askBeatNotice();
+    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+  }
+
+  /// Aviso (una sola vez por guarda): qué manda el teléfono durante el turno. Hasta que lo vea no se manda ningún latido.
+  Future<void> _askBeatNotice() async {
+    final beat = _beat;
+    if (beat == null || !mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'beat_notice:${widget.profile.id}';
+    if (prefs.getBool(key) != true) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => guardFrame(
+          ctx,
+          AlertDialog(
+            title: const Text('Su teléfono avisa durante el turno'),
+            content: const Text(
+                'Mientras tenga el turno iniciado, este teléfono avisa cada 5 minutos: su ubicación aproximada, '
+                'la batería y si falta algún permiso. Lo ven su supervisor y la administración de su empresa.\n\n'
+                'Fuera del turno no se envía nada.'),
+            actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido'))],
+          ),
+        ),
+      );
+      await prefs.setBool(key, true);
+    }
+    beat.enabled = true;
+  }
+
+  Future<void> _tick() async {
+    final s = _s;
+    if (s == null) return;
+    final last = s.lastRefresh;
+    if (last == null || DateTime.now().difference(last).inMinutes >= 10) {
+      await s.refresh();
+    } else {
+      await s.sync();
+    }
+    await _beat?.tick();
+    await _refreshGps();
+    _changed();
+    if (_closing && s.pending == 0) await _signOut();
+  }
+
+  Future<void> _signOut() async {
+    _timer?.cancel();
+    await supabase.auth.signOut();
+  }
+
+  // ───────────────────────── Iniciar turno ─────────────────────────
+
+  Future<({double? lat, double? lng})> _locate() async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => guardFrame(
+        ctx,
+        const Dialog(
+          child: Padding(
+            padding: EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: gNavy),
+                SizedBox(height: 18),
+                Text('Buscando su ubicación…', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    double? lat;
+    double? lng;
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      final allowed = perm != LocationPermission.denied && perm != LocationPermission.deniedForever;
+      if (allowed && await Geolocator.isLocationServiceEnabled()) {
+        final p = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
+        );
+        lat = p.latitude;
+        lng = p.longitude;
+      }
+    } catch (_) {
+      // Sin GPS: el servidor lo marca como alerta "sin GPS".
+    }
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    return (lat: lat, lng: lng);
+  }
+
+  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        Dialog(
+          insetPadding: const EdgeInsets.all(18),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const GuardTitle('¿En qué puesto está?'),
+                for (final p in posts)
+                  GuardButton(
+                    icon: Icons.shield_rounded,
+                    label: p['name'] as String? ?? 'Puesto',
+                    color: gNavy,
+                    height: 76,
+                    onTap: () => Navigator.of(ctx).pop(p),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Sin ubicación no se inicia el turno (decisión de Isaac, 2026-12-05): se explica qué falta y el botón lo arregla.
+  Future<bool> _ensureGps() async {
+    var g = await readGpsState();
+    if (g.isOk) return true;
+    if (!mounted) return false;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        AlertDialog(
+          title: Text(g.title),
+          content: const Text('Para iniciar el turno el teléfono debe tener la ubicación (GPS) activa: con ella su supervisor '
+              'sabe que usted llegó y que sigue en el puesto.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(g.action)),
+          ],
+        ),
+      ),
+    );
+    if (go != true || !mounted) return false;
+    g = await fixGps(g);
+    if (mounted) setState(() => _gps = g);
+    if (g.isOk) return true;
+    if (mounted) {
+      await showDone(context,
+          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí y toque "Iniciar turno".', color: gOrange, icon: Icons.location_off_rounded);
+    }
+    return false;
+  }
+
+  Future<void> _startShift() async {
+    final s = _s;
+    final site = s?.site;
+    if (s == null || site == null) return;
+    if (!await _ensureGps()) return;
+    final posts = s.posts;
+    if (posts.isEmpty) {
+      await showDone(context,
+          title: 'Este sitio no tiene puestos', sub: 'Llame a su supervisor.', color: gOrange, icon: Icons.info_rounded);
+      return;
+    }
+    var post = s.myPost ?? posts.first;
+    if (posts.length > 1) {
+      final chosen = await _choosePost(posts);
+      if (chosen == null || !mounted) return;
+      post = chosen;
+    }
+    final siteId = site['site_id'] as String;
+
+    // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
+    if (!s.store.recentlyVerified(siteId)) {
+      final pos = await _locate();
+      if (!mounted) return;
+      final id = newId();
+      await s.enqueue(GuardOp(
+        id: id,
+        kind: 'verification',
+        label: 'Inicio de turno',
+        at: DateTime.now(),
+        params: {
+          'p_client_id': id,
+          'p_site_id': siteId,
+          'p_device_id': null,
+          'p_kind': 'shift_start',
+          'p_method': 'password_fallback',
+          'p_face_score': null,
+          'p_matched_guard_id': null,
+          'p_lat': pos.lat,
+          'p_lng': pos.lng,
+          'p_fallback_reason': 'reconocimiento facial no instalado',
+          'p_photo_path': null,
+          'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+        },
+      ));
+      await s.store.markVerified(siteId);
+      unawaited(s.sync());
+    }
+    if (!mounted) return;
+
+    // 2. Consignas del puesto.
+    var ordersSeen = false;
+    final orders = ((post['orders'] as String?) ?? '').trim();
+    if (orders.isNotEmpty) {
+      final ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => _OrdersPage(postName: post['name'] as String? ?? 'Puesto', orders: orders)),
+      );
+      if (ok != true || !mounted) return;
+      ordersSeen = true;
+    }
+
+    // 3. Recibir el puesto.
+    final received = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => GuardChecklistPage(session: s, post: post, kind: 'reception', ordersSeen: ordersSeen),
+      ),
+    );
+    if (received == true) {
+      await s.store.setDuty(post['id'] as String);
+      _changed();
+      await _askBattery();
+    }
+  }
+
+  // ───────────────────────── Entregar y salir ─────────────────────────
+
+  /// Un caso abierto con su supervisor: si hay mensaje nuevo se nota (borde y letrero), si no, discreto.
+  Widget _threadCard(GuardSession s, Map<String, dynamic> t) {
+    final unread = t['unread'] == true;
+    final msgs = (t['messages'] as List?) ?? const [];
+    final last = msgs.isEmpty ? null : Map<String, dynamic>.from(msgs.last as Map);
+    final who = last == null ? '' : (last['role'] == 'guard' ? 'Yo' : (last['name'] ?? 'Su supervisor')).toString();
+    return GuardCard(
+      color: unread ? const Color(0xFFFFF3C4) : Colors.white,
+      border: unread ? gOrange : gBlue,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: s, thread: t)));
+          _changed();
+        },
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (unread)
+            const Text('● MENSAJE NUEVO', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: gOrange)),
+          Text(t['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          if (last != null)
+            Text('$who: ${last['body']}',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 18, fontWeight: unread ? FontWeight.w800 : FontWeight.w500, color: gSoft)),
+          const Text('Toque para ver y responder', style: TextStyle(fontSize: 16, color: gBlue, fontWeight: FontWeight.w700)),
+        ]),
+      ),
+    );
+  }
+
+  /// Un solo caso: su tarjeta. Varios: una tarjeta con el contador que se abre para ver todos.
+  List<Widget> _messages(GuardSession s) {
+    final list = s.openThreads;
+    if (list.isEmpty) return const [];
+    if (list.length == 1) return [_threadCard(s, list.first)];
+    final unread = list.where((t) => t['unread'] == true).length;
+    return [
+      GuardCard(
+        color: unread > 0 ? const Color(0xFFFFF3C4) : Colors.white,
+        border: unread > 0 ? gOrange : gBlue,
+        child: InkWell(
+          onTap: () => setState(() => _allThreads = !_allThreads),
+          child: Row(children: [
+            Icon(Icons.forum_rounded, color: unread > 0 ? gOrange : gBlue, size: 30),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${list.length} mensajes de su supervisor',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                Text(unread > 0 ? '$unread sin leer' : 'Todos leídos',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: unread > 0 ? gOrange : gSoft)),
+              ]),
+            ),
+            Icon(_allThreads ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: gSoft),
+          ]),
+        ),
+      ),
+      if (_allThreads) for (final t in list) _threadCard(s, t),
+      const SizedBox(height: 4),
+    ];
+  }
+
+  /// "Qué sigue" estando de turno: faltando 30 min o menos (o ya pasada la hora), entregar el puesto.
+  /// Mientras tanto, una línea tranquila con la hora de salida; las fotos y rondas aparecen abajo cuando tocan.
+  List<Widget> _nextWhenOnDuty(GuardSession s) {
+    final sh = s.shift ?? s.covering;
+    final end = sh == null ? null : DateTime.tryParse('${sh['ends_at']}')?.toLocal();
+    final start = sh == null ? null : DateTime.tryParse('${sh['starts_at'] ?? sh['since']}')?.toLocal();
+    if (end == null || start == null || start.isAfter(DateTime.now())) return const [];
+    final left = end.difference(DateTime.now());
+    if (left <= const Duration(minutes: 30)) {
+      return [
+        GuardMainButton(label: 'Entregar el puesto', color: gNavy, onTap: _deliver),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+          child: Text('Su turno termina a las ${hhmm(end)}. Llame a su relevo y entregue el puesto.',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: gSoft)),
+        ),
+      ];
+    }
+    return [
+      GuardCard(
+        child: Row(children: [
+          const Icon(Icons.verified_user_rounded, color: gGreen, size: 28),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('En su puesto · su turno termina a las ${hhmm(end)}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+        ]),
+      ),
+    ];
+  }
+
+  Future<void> _deliver() async {
+    final s = _s;
+    final post = s?.dutyPost;
+    if (s == null || post == null) return;
+    // Entregar antes de la hora de salida deja el puesto solo: se pide confirmar y se avisa al supervisor.
+    final now = DateTime.now();
+    for (final raw in (s.ctx?['shifts'] as List<dynamic>? ?? const [])) {
+      final sh = Map<String, dynamic>.from(raw as Map);
+      if (sh['site_id'] != s.siteId) continue;
+      final st = DateTime.tryParse(sh['starts_at'] as String? ?? '');
+      final en = DateTime.tryParse(sh['ends_at'] as String? ?? '');
+      if (st == null || en == null || st.isAfter(now) || !en.isAfter(now.add(const Duration(minutes: 15)))) continue;
+      final go = await askYesNo(context, 'Su turno termina a las ${hhmm(en.toLocal())}',
+          sub: 'Si entrega ahora, el puesto queda sin guarda y su supervisor recibe un aviso. ¿Entregar de todos modos?',
+          yes: 'Entregar', no: 'Seguir en el puesto', color: gRed);
+      if (!go || !mounted) return;
+      break;
+    }
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => GuardChecklistPage(session: s, post: post, kind: 'delivery')),
+    );
+    if (ok != true || !mounted) return;
+    await s.store.setDuty(null);
+    _changed();
+    if (!mounted) return;
+    final close = await askYesNo(context, '¿Terminó su turno?',
+        sub: 'Cierre sesión para que el siguiente guarda entre con su usuario.',
+        yes: 'Sí, cerrar sesión',
+        no: 'No, sigo aquí');
+    if (close) await _closeSession();
+  }
+
+  Future<void> _closeSession() async {
+    final s = _s;
+    if (s == null) return;
+    if (s.onDuty) {
+      final deliver = await askYesNo(context, 'Todavía tiene el puesto',
+          sub: 'Antes de salir, entregue el puesto.', yes: 'Entregar el puesto', no: 'Cancelar', color: gRed);
+      if (deliver) await _deliver();
+      return;
+    }
+    await s.sync();
+    if (!mounted) return;
+    if (s.pending == 0) {
+      await _signOut();
+      return;
+    }
+    final wait = await askYesNo(context, 'Hay ${s.pending} registros sin enviar',
+        sub: 'Se envían solos cuando haya señal, pero solo con su usuario. Lo mejor es esperar con la app abierta.',
+        yes: 'Esperar la señal',
+        no: 'Salir igual',
+        color: gAmber);
+    if (wait) {
+      setState(() => _closing = true);
+    } else {
+      await _signOut();
+    }
+  }
+
+  Future<void> _call(String phone) async {
+    try {
+      await launchUrl(Uri(scheme: 'tel', path: phone));
+    } catch (_) {
+      if (mounted) await showDone(context, title: 'Llame al $phone', color: gNavy, icon: Icons.phone_rounded);
+    }
+  }
+
+  Future<void> _photo(String? path) async {
+    if (path == null || path == _photoFor) return;
+    _photoFor = path;
+    try {
+      final url = await supabase.storage.from('avatars').createSignedUrl(path, 3600);
+      if (mounted) setState(() => _photoUrl = url);
+    } catch (_) {
+      _photoFor = null; // se reintenta cuando haya señal
+    }
+  }
+
+  // ───────────────────────── Pantalla ─────────────────────────
+
+  Widget _simple(String title, String sub, {List<Widget> extra = const []}) {
+    return GuardPage(
+      title: 'Guarda',
+      children: [
+        GuardTitle(title, sub: sub),
+        ...extra,
+        GuardButton(icon: Icons.refresh_rounded, label: 'Reintentar', color: gNavy, onTap: () => _s?.refresh()),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _signOut),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _s;
+    if (s == null || (_loading && s.ctx == null)) {
+      return guardFrame(context, const Scaffold(body: Center(child: CircularProgressIndicator(color: gNavy))));
+    }
+    if (s.ctx == null) {
+      return _simple('Necesita señal', 'La primera vez el teléfono debe tener internet para bajar sus datos. Después funciona sin señal.');
+    }
+    if (s.sites.isEmpty) {
+      return _simple('No tiene sitio asignado', 'Llame a su supervisor para que lo asignen a un sitio.');
+    }
+    final site = s.site;
+    if (site == null) {
+      return GuardPage(
+        title: 'Elija su sitio',
+        children: [
+          GuardTitle('¿Dónde está hoy?', sub: 'Hola, ${widget.profile.firstName}'),
+          for (final x in s.sites)
+            GuardButton(
+              icon: Icons.place_rounded,
+              label: x['name'] as String? ?? 'Sitio',
+              sub: x['address'] as String?,
+              color: gNavy,
+              onTap: () => s.chooseSite(x['site_id'] as String),
+            ),
+        ],
+      );
+    }
+    if (_closing) {
+      return GuardPage(
+        title: 'Cerrando sesión',
+        children: [
+          GuardTitle('Esperando señal…',
+              sub: 'Faltan ${s.pending} registros por enviar. Deje la app abierta: cuando haya señal se envían y se cierra la sesión sola.'),
+          const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(color: gNavy))),
+          GuardButton(icon: Icons.sync_rounded, label: 'Intentar ahora', color: gNavy, onTap: _tick),
+          GuardButton(icon: Icons.logout_rounded, label: 'Salir igual', color: gSoft, onTap: _signOut),
+        ],
+      );
+    }
+
+    final duty = s.dutyPost;
+    final shift = s.shift;
+    final sup = s.supervisors.isEmpty ? null : s.supervisors.first;
+    if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
+    final inside = s.visitorControl ? s.store.inside(site['site_id'] as String).length : 0;
+    // El avance de tareas empieza en cero con cada turno.
+    if (duty == null) WidgetsBinding.instance.addPostFrameCallback((_) => GuardProgress.reset());
+    final orders = ((duty?['orders'] as String?) ?? '').trim();
+    final phone = sup?['phone'] as String?;
+    final cov = s.covering;
+    final covSince = cov == null ? null : DateTime.tryParse('${cov['since']}')?.toLocal();
+    final coverText = cov == null || covSince == null
+        ? null
+        : '${cov['for_name'] == null ? 'Cubriendo el puesto sin guarda' : 'Cubriendo a ${cov['for_name']}'} desde las ${hhmm(covSince)}';
+    final coverWaiting = cov != null && cov['needs_arrival'] == true && cov['arrived_at'] == null;
+    final shiftText = coverText != null
+        ? coverText
+        : duty != null
+        ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
+        : (shift != null
+            ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
+            : 'Aún no ha iniciado turno');
+
+    final home = GuardPage(
+      title: 'Inicio',
+      showHeader: false,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Hola,', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: gSoft)),
+                    Text(widget.profile.firstName, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, height: 1.1)),
+                    const SizedBox(height: 4),
+                    Text('${site['name'] ?? 'Sitio'}${duty != null ? ' · ${duty['name']}' : ''}',
+                        style: const TextStyle(fontSize: 15, color: gSoft)),
+                    Text(shiftText, style: const TextStyle(fontSize: 15, color: gSoft)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              GuardChip(text: duty != null ? 'En turno' : 'Sin iniciar', on: duty != null),
+            ],
+          ),
+        ),
+        _syncCard(s),
+        if (coverWaiting)
+          GuardCard(
+            color: const Color(0xFFFFF4E5),
+            border: const Color(0xFFE8780C),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
+                  '(se verifica con el GPS).',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              GuardButton(
+                icon: Icons.place_rounded,
+                label: 'Llegué al sitio',
+                color: gNavy,
+                height: 68,
+                onTap: _coverBusy
+                    ? null
+                    : () async {
+                        setState(() => _coverBusy = true);
+                        final ok = await coverArrive(context, '${cov['shift_id']}');
+                        if (mounted) setState(() => _coverBusy = false);
+                        if (ok) await s.refresh();
+                      },
+              ),
+            ]),
+          ),
+        if (s.pendingReport != null)
+          GuardAlertBanner(
+            level: GuardAlertLevel.red,
+            icon: Icons.assignment_late_rounded,
+            title: 'Llenar el parte del incidente',
+            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
+              _changed();
+            },
+          ),
+        // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).
+        if (duty != null && !_gps.isOk)
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: _gps == GpsState.serviceOff ? Icons.location_off_rounded : Icons.location_disabled_rounded,
+            title: _gps.title,
+            sub: _gps.how,
+            onTap: () async {
+              final g = await fixGps(_gps);
+              if (mounted) setState(() => _gps = g);
+            },
+          ),
+        // Falta otro permiso del teléfono (avisos, batería): se le dice qué activar (el supervisor lo ve en el tablero).
+        if (duty != null && (_beat?.missing.where((m) => m != 'la ubicación').isNotEmpty ?? false))
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: Icons.settings_rounded,
+            title: 'Falta activar en el teléfono',
+            sub: '${_beat!.missing.where((m) => m != 'la ubicación').join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
+            onTap: () async {
+              await openAppSettings();
+            },
+          ),
+        // "Iniciar turno" siempre arriba: antes de los mensajes.
+        if (duty == null) ...[
+          GuardMainButton(label: 'Iniciar turno', onTap: _startShift),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+            child: Text(
+                s.staleReception
+                    ? 'Usted recibió el puesto hace tiempo y no lo entregó. Inicie su turno de hoy.'
+                    : 'Recibir el puesto y revisar el equipo',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, color: gSoft)),
+          ),
+        ],
+        // Qué sigue: con el turno por terminar, la acción principal es entregar el puesto.
+        if (duty != null) ..._nextWhenOnDuty(s),
+        // Los mensajes juntos en una sola tarjeta con su contador.
+        ..._messages(s),
+        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
+        if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
+        if (duty != null && AppModules.on('fotos')) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
+        if (duty != null && AppModules.on('rondas')) PatrolPanel(session: s, siteId: site['site_id'] as String),
+        if (duty != null && s.visitorControl)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GuardGoButton(
+                    label: 'Ingreso',
+                    icon: Icons.arrow_forward_rounded,
+                    onTap: () async {
+                      await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
+                      _changed();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GuardGoButton(
+                    label: 'Salida',
+                    icon: Icons.arrow_back_rounded,
+                    onTap: () async {
+                      await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardInsidePage(session: s)));
+                      _changed();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        GuardListCard(rows: [
+          GuardRow(icon: Icons.edit_note_rounded, label: 'Novedad', sub: 'Anotar en la bitácora', onTap: () => setState(() => _tab = 2)),
+          if (duty != null && orders.isNotEmpty)
+            GuardRow(
+              icon: Icons.shield_outlined,
+              label: 'Consignas',
+              sub: 'Instrucciones del puesto',
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => _OrdersPage(postName: duty['name'] as String? ?? 'Puesto', orders: orders, readOnly: true)),
+              ),
+            ),
+          if (phone != null && phone.isNotEmpty) GuardRow(icon: Icons.phone_rounded, label: 'Llamar a mi supervisor', onTap: () => _call(phone)),
+          if (duty != null) GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', sub: 'Al terminar su turno', onTap: _deliver),
+        ]),
+        if (s.faults.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: s))),
+              icon: Icon(Icons.gavel_rounded, color: s.activeFaults > 0 ? gRed : gSoft),
+              label: Text('Mis faltas (${s.activeFaults})${s.toSign > 0 ? ' · ${s.toSign} por firmar' : ''}',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 || s.toSign > 0 ? gRed : gSoft)),
+            ),
+          ),
+        if (s.closedThreads.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => GuardClosedCasesPage(session: s))),
+              child: const Text('Casos anteriores', style: TextStyle(fontSize: 16, color: gSoft)),
+            ),
+          ),
+        if (s.sites.length > 1 && duty == null)
+          TextButton(
+            onPressed: () => s.store.setSiteId(null).then((_) => _changed()),
+            child: const Text('Cambiar de sitio', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          ),
+      ],
+    );
+
+    final supervisorTab = GuardPage(
+      title: 'Supervisor',
+      children: [
+        if (sup != null)
+          _supervisorCard(sup)
+        else
+          const GuardCard(child: Text('No tiene supervisor asignado.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+        for (final d in s.docs)
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: Icons.description_rounded,
+            title: '${d['name']}: ${d['status'] == 'missing' ? 'falta entregarlo' : (d['status'] == 'expired' ? 'vencido' : 'vence pronto')}',
+            sub: 'Avise a su supervisor.',
+          ),
+        const SizedBox(height: 8),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _closeSession),
+      ],
+    );
+
+    final pages = <Widget>[
+      home,
+      s.visitorControl
+          ? GuardInsidePage(session: s)
+          : const GuardPage(title: 'Dentro', children: [
+              GuardCard(child: Text('Este sitio no tiene control de visitas.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
+            ]),
+      GuardLogPage(session: s),
+      supervisorTab,
+    ];
+    return guardFrame(
+      context,
+      Scaffold(
+        backgroundColor: gBg,
+        extendBody: true,
+        body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
+        bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+      ),
+    );
+  }
+
+  Widget _syncCard(GuardSession s) {
+    final pending = s.pending;
+    final bad = s.rejectedCount;
+    if (bad > 0) {
+      return GuardCard(
+        color: const Color(0xFFFDECEA),
+        border: gRed,
+        child: InkWell(
+          onTap: _showRejected,
+          child: Text('$bad registros no se aceptaron. Toque aquí y avise a su supervisor.',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
+        ),
+      );
+    }
+    if (pending > 0) {
+      return GuardCard(
+        color: const Color(0xFFFFF4E5),
+        border: gAmber,
+        child: InkWell(
+          onTap: () => s.sync(),
+          child: Row(
+            children: [
+              const Icon(Icons.cloud_off_rounded, color: gAmber, size: 30),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  pending == 1 ? '1 registro por enviar. Se envía solo cuando haya señal.' : '$pending registros por enviar. Se envían solos cuando haya señal.',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gAmber),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return GuardCard(
+      color: const Color(0xFFE8F5E9),
+      border: gGreen,
+      child: Row(
+        children: [
+          Icon(s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: gGreen, size: 30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(s.online ? 'Todo enviado' : 'Sin señal · nada pendiente',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showRejected() async {
+    final s = _s;
+    if (s == null) return;
+    final list = s.store.rejected;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        AlertDialog(
+          title: const Text('No se aceptaron', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final o in list)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}', style: const TextStyle(fontSize: 17)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await s.store.clearRejected();
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _changed();
+              },
+              child: const Text('Ya avisé, borrar la lista', style: TextStyle(fontSize: 17)),
+            ),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar', style: TextStyle(fontSize: 17))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _supervisorCard(Map<String, dynamic> sup) {
+    final name = sup['name'] as String? ?? 'Supervisor';
+    final phone = sup['phone'] as String?;
+    final initials = name.trim().isEmpty
+        ? '?'
+        : name.trim().split(RegExp(r'\s+')).take(2).map((w) => w[0].toUpperCase()).join();
+    return GuardCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 40,
+                backgroundColor: gNavy,
+                foregroundImage: _photoUrl != null ? NetworkImage(_photoUrl!) : null,
+                child: Text(initials, style: const TextStyle(fontSize: 26, color: Colors.white, fontWeight: FontWeight.w900)),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Su supervisor', style: TextStyle(fontSize: 17, color: gSoft)),
+                    Text(name, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+                    if (phone != null && phone.isNotEmpty) Text(phone, style: const TextStyle(fontSize: 19)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (phone != null && phone.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GuardMainButton(label: 'Llamar a mi supervisor', color: gGreen, onTap: () => _call(phone)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Consignas del puesto: el guarda las lee y las acepta antes de recibir.
+class _OrdersPage extends StatelessWidget {
+  const _OrdersPage({required this.postName, required this.orders, this.readOnly = false});
+  final String postName;
+  final String orders;
+  final bool readOnly; // solo para releerlas: se cierra sin "las cumpliré"
+
+  @override
+  Widget build(BuildContext context) {
+    return GuardPage(
+      title: 'Consignas',
+      bottom: GuardMainButton(
+          label: readOnly ? 'Cerrar' : 'Entendido, las cumpliré', onTap: () => Navigator.of(context).pop(true)),
+      children: [
+        GuardTitle('Consignas de $postName', sub: readOnly ? 'Instrucciones de su puesto.' : 'Léalas antes de recibir el puesto.'),
+        GuardCard(child: Text(orders, style: const TextStyle(fontSize: 21, height: 1.45))),
+      ],
+    );
+  }
+}

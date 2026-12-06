@@ -1,0 +1,213 @@
+import 'package:flutter/material.dart';
+
+import 'guard_faults_page.dart';
+import 'guard_session.dart';
+import 'guard_store.dart';
+import 'guard_ui.dart';
+import 'readers.dart' show newId;
+
+/// Conversación de una alerta, para el guarda: letra grande, burbujas por persona y respuestas
+/// rápidas de un toque. Sin señal, lo que escribe queda en cola y sale solo.
+class GuardAlertChatPage extends StatefulWidget {
+  const GuardAlertChatPage({super.key, required this.session, required this.thread});
+  final GuardSession session;
+  final Map<String, dynamic> thread;
+
+  @override
+  State<GuardAlertChatPage> createState() => _GuardAlertChatPageState();
+}
+
+const _roleNames = {
+  'supervisor': 'Supervisor',
+  'staff': 'Supervisor',
+  'admin': 'Administración',
+  'monitor': 'Monitoreo',
+  'guard': 'Yo',
+  'system': 'Sistema',
+};
+
+const _roleColors = {
+  'supervisor': Color(0xFF1555A8),
+  'staff': Color(0xFF1555A8),
+  'admin': Color(0xFF6A1B9A),
+  'monitor': Color(0xFF00695C),
+  'guard': Color(0xFF8A5A00),
+  'system': Color(0xFF455A64),
+};
+
+class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
+  final _text = TextEditingController();
+  late List<Map<String, dynamic>> _msgs;
+  bool _sending = false;
+
+  String get _alertId => widget.thread['alert_id'] as String;
+  bool get _closed => widget.thread['resolved_at'] != null || widget.thread['case_state'] == 'closed';
+
+  @override
+  void initState() {
+    super.initState();
+    _msgs = [for (final m in (widget.thread['messages'] as List? ?? const [])) Map<String, dynamic>.from(m as Map)];
+    widget.session.markThreadRead(_alertId);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send(String body) async {
+    final t = body.trim();
+    if (t.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    final s = widget.session;
+    final id = newId();
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'alert_reply',
+      label: 'Respuesta al supervisor',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': _alertId, 'p_body': t},
+    ));
+    setState(() {
+      _msgs.add({'role': 'guard', 'name': null, 'kind': 'guard_reply', 'body': t, 'at': DateTime.now().toUtc().toIso8601String()});
+      _text.clear();
+    });
+    await s.sync();
+    await s.refresh();
+    if (mounted) setState(() => _sending = false);
+  }
+
+  String _time(String? iso) {
+    final d = DateTime.tryParse(iso ?? '');
+    return d == null ? '' : hhmm(d.toLocal());
+  }
+
+  Widget _bubble(Map<String, dynamic> m, bool last) {
+    final role = (m['role'] as String?) ?? 'staff';
+    final mine = role == 'guard';
+    final color = _roleColors[role] ?? gBlue;
+    if (m['kind'] == 'resolved') {
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: const Color(0xFFC8E6C9), borderRadius: BorderRadius.circular(16)),
+        child: Text('${m['body']}\n${_roleNames[role] ?? ''}${m['name'] != null ? ' · ${m['name']}' : ''} · ${_time(m['at'] as String?)}',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
+      );
+    }
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.85),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: mine ? const Color(0xFFFFF3E0) : const Color(0xFFE3F2FD),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color, width: last ? 3 : 1),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${_roleNames[role] ?? ''}${!mine && m['name'] != null ? ' · ${m['name']}' : ''}',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color)),
+          const SizedBox(height: 4),
+          Text(m['body'] as String? ?? '', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(_time(m['at'] as String?), style: const TextStyle(fontSize: 14, color: gSoft)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GuardPage(
+      title: 'Mi supervisor',
+      showPanic: false,
+      children: [
+        Text(widget.thread['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        if (widget.thread['site'] != null)
+          Text(widget.thread['site'] as String, style: const TextStyle(fontSize: 17, color: gSoft)),
+        const SizedBox(height: 10),
+        for (var i = 0; i < _msgs.length; i++) _bubble(_msgs[i], i == _msgs.length - 1),
+        if (_closed)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Este caso ya está cerrado.', style: TextStyle(fontSize: 18, color: gSoft)),
+          ),
+        if (widget.thread['case_outcome'] == 'fault')
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: gRed, minimumSize: const Size(0, 58)),
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: widget.session))),
+              icon: const Icon(Icons.gavel_rounded),
+              label: const Text('Se registró una falta. Ver y dar mi versión', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+          ),
+      ],
+      bottom: _closed
+          ? null
+          : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                for (final q in const ['Todo en orden', 'Ya voy', 'Necesito ayuda'])
+                  ActionChip(
+                    label: Text(q, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                    onPressed: _sending ? null : () => _send(q),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    minLines: 1,
+                    maxLines: 3,
+                    maxLength: 600,
+                    buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                    style: const TextStyle(fontSize: 19),
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(hintText: 'Escriba su respuesta'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  style: IconButton.styleFrom(backgroundColor: gGreen, minimumSize: const Size(60, 60)),
+                  onPressed: _sending ? null : () => _send(_text.text),
+                  icon: const Icon(Icons.send_rounded, size: 28),
+                ),
+              ]),
+            ]),
+    );
+  }
+}
+
+/// Historial discreto de casos cerrados.
+class GuardClosedCasesPage extends StatelessWidget {
+  const GuardClosedCasesPage({super.key, required this.session});
+  final GuardSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = session.closedThreads;
+    return GuardPage(
+      title: 'Casos anteriores',
+      showPanic: false,
+      children: [
+        if (list.isEmpty) const Text('No hay casos cerrados.', style: TextStyle(fontSize: 19, color: gSoft)),
+        for (final t in list)
+          GuardCard(
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: session, thread: t))),
+              child: Text(
+                '${t['title'] ?? 'Alerta'}\nResuelto${t['resolved_name'] != null ? ' por ${t['resolved_name']}' : ''}',
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

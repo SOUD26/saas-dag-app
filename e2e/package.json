@@ -1,0 +1,13 @@
+{
+  "name": "saas-dag-simulacro",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Simulacro automático: recorre la web con varios roles y falla si algo no se ve",
+  "scripts": {
+    "preparar": "node setup.js",
+    "simulacro": "node simulacro.js"
+  },
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

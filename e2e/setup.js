@@ -1,0 +1,53 @@
+// Prepara el escenario en "PRUEBA Sitio B" (empresa de prueba): limpia lo que dejó una corrida anterior
+// (turnos cancelados, avisos cerrados con nota) y carga un turno que ya empezó sin que el guarda llegue.
+// El aviso "no ha iniciado su turno" nace solo (tarea programada cada 5 min) mientras se compila la web.
+const { as, rpc, rest, COMPANY, SITE, uuid } = require('./api');
+
+// Un pánico sin "Llegué al sitio" sigue sonando y reabriéndose para todos: una corrida que se cayó a medias
+// lo deja así y tapa las pantallas de las siguientes. Se cierra marcando la llegada (GPS del sitio).
+async function cerrarPanicos() {
+  const sup = await as('supervisor');
+  const abiertos = await rest('supervisor', `panic_events?site_id=eq.${SITE}&help_arrived_at=is.null&select=id,attended_at`);
+  for (const p of abiertos) {
+    for (let i = 0; i < 2; i++) {
+      try { await rpc('supervisor', 'panic_arrive', { p_id: p.id, p_lat: 14.6407, p_lng: -90.5133 }); break; }
+      catch (e) {
+        if (i === 0) { try { await rpc('supervisor', 'attend_panic', { p_id: p.id }); } catch {} }
+        else console.log('no se pudo cerrar el pánico', p.id, e.message.slice(0, 100));
+      }
+    }
+  }
+  return abiertos.length;
+}
+
+async function reset() {
+  const panicos = await cerrarPanicos();
+  const adm = await as('admin');
+  const open = await rest('admin', `alerts?company_id=eq.${COMPANY}&resolved_at=is.null&case_state=neq.closed&select=id,title,case_state`);
+  for (const a of open) {
+    for (let i = 0; i < 3; i++) {
+      try { await rpc('admin', 'case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Limpieza automática del simulacro' }); break; }
+      catch (e) { if (i === 2) console.log('no se pudo resolver', a.id, e.message.slice(0, 120)); else await new Promise((r) => setTimeout(r, 3000)); }
+    }
+  }
+  const sh = await rest('admin', `shifts?site_id=eq.${SITE}&cancelled=eq.false&ends_at=gt.${new Date(Date.now() - 864e5).toISOString()}&select=id`);
+  for (const s of sh) await rest('admin', `shifts?id=eq.${s.id}`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
+  return { panicosCerrados: panicos, alertasCerradas: open.length, turnosCancelados: sh.length };
+}
+
+async function createShift(minutosAtras = 40) {
+  const g = (await rest('admin', `profiles?username=eq.e2eguarda&select=id`))[0].id;
+  const now = Date.now();
+  const row = { company_id: COMPANY, site_id: SITE, guard_id: g, starts_at: new Date(now - minutosAtras * 60e3).toISOString(), ends_at: new Date(now + 7 * 3600e3).toISOString(), notes: 'E2E simulacro' };
+  const r = await rest('admin', 'shifts', { method: 'POST', body: row });
+  return { shiftId: r[0].id, guardId: g };
+}
+
+if (require.main === module) {
+  (async () => {
+    console.log(await reset());
+    const s = await createShift();
+    console.log('turno', s.shiftId);
+  })().catch((e) => { console.error(e.message); process.exit(1); });
+}
+module.exports = { reset, createShift, cerrarPanicos };
