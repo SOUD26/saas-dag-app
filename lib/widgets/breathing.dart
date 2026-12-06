@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,11 @@ import '../theme.dart';
 /// pantalla se vea ordenada. Con "reducir movimiento" activado en el teléfono se quedan quietas.
 const kBreathPeriod = Duration(milliseconds: 2400);
 
+/// Pasos por vuelta. La respiración se repinta solo cuando cambia de paso (unas 7 veces por segundo, a la
+/// vista sigue siendo suave por lo lenta), no en cada cuadro: repintar 60 veces por segundo una alerta roja
+/// congelaba la web del administrador (medido 2026-12-06: 9 veces más tiempo bloqueado que sin la animación).
+const kBreathSteps = 16;
+
 /// 0 → 1 → 0, suave, igual para todos los widgets en el mismo instante.
 double breathValue([DateTime? now]) {
   final ms = (now ?? DateTime.now()).millisecondsSinceEpoch %
@@ -18,22 +24,43 @@ double breathValue([DateTime? now]) {
   return (1 - math.cos(2 * math.pi * phase)) / 2;
 }
 
+/// Lo mismo, pero en pasos de 1/[kBreathSteps] de vuelta, para repintar solo cuando cambia.
+int breathStep([DateTime? now]) {
+  final ms = (now ?? DateTime.now()).millisecondsSinceEpoch %
+      kBreathPeriod.inMilliseconds;
+  return ms * kBreathSteps ~/ kBreathPeriod.inMilliseconds;
+}
+
+double breathValueOfStep(int step) =>
+    (1 - math.cos(2 * math.pi * step / kBreathSteps)) / 2;
+
 /// Reloj que repinta a los widgets que respiran. No lleva la cuenta él mismo: solo avisa.
 /// Solo corre mientras el widget está activo y el teléfono no pidió "reducir movimiento".
-mixin _BreathTicker<T extends StatefulWidget>
-    on State<T>, SingleTickerProviderStateMixin<T> {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: kBreathPeriod);
+///
+/// Va con un Timer (unas 7 veces por segundo) y NO con un AnimationController: el controlador pide un cuadro
+/// nuevo en cada refresco de pantalla (60 por segundo) y la web de Flutter vuelve a dibujar toda la pantalla
+/// en cada cuadro. Con alertas rojas abiertas eso dejaba la web del administrador congelada.
+mixin _BreathTicker<T extends StatefulWidget> on State<T> {
+  /// Paso actual de la respiración: quien lo escucha se repinta solo cuando cambia de paso.
+  late final ValueNotifier<int> _stepN = ValueNotifier<int>(breathStep());
+  Timer? _timer;
   bool _still = false;
 
   bool get wantsBreath;
 
+  void _onTick() {
+    final st = breathStep();
+    if (st != _stepN.value) _stepN.value = st;
+  }
+
   void _sync() {
     _still = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (wantsBreath && !_still) {
-      if (!_c.isAnimating) _c.repeat();
+      _timer ??= Timer.periodic(
+          Duration(milliseconds: kBreathPeriod.inMilliseconds ~/ kBreathSteps), (_) => _onTick());
     } else {
-      _c.stop();
+      _timer?.cancel();
+      _timer = null;
     }
   }
 
@@ -51,11 +78,12 @@ mixin _BreathTicker<T extends StatefulWidget>
 
   @override
   void dispose() {
-    _c.dispose();
+    _timer?.cancel();
+    _stepN.dispose();
     super.dispose();
   }
 
-  double get v => _still ? 0.5 : breathValue();
+  double get v => _still ? 0.5 : breathValueOfStep(_stepN.value);
 }
 
 /// Envuelve una tarjeta con la respiración roja interna. Si `active` es falso, devuelve la tarjeta tal cual.
@@ -78,7 +106,7 @@ class BreathingSurface extends StatefulWidget {
 }
 
 class _BreathingSurfaceState extends State<BreathingSurface>
-    with SingleTickerProviderStateMixin, _BreathTicker {
+    with _BreathTicker {
   @override
   bool get wantsBreath => widget.active;
 
@@ -95,8 +123,10 @@ class _BreathingSurfaceState extends State<BreathingSurface>
           widget.child,
           Positioned.fill(
             child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _c,
+              // Capa propia: cada paso repinta solo el brillo, no la tarjeta ni lo que la rodea.
+              child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                animation: _stepN,
                 builder: (context, _) {
                   final x = v;
                   return DecoratedBox(
@@ -117,7 +147,7 @@ class _BreathingSurfaceState extends State<BreathingSurface>
                     ),
                   );
                 },
-              ),
+              )),
             ),
           ),
         ],
@@ -142,7 +172,7 @@ class BreathingDot extends StatefulWidget {
 }
 
 class _BreathingDotState extends State<BreathingDot>
-    with SingleTickerProviderStateMixin, _BreathTicker {
+    with _BreathTicker {
   @override
   bool get wantsBreath => widget.active;
 
@@ -155,8 +185,9 @@ class _BreathingDotState extends State<BreathingDot>
           decoration:
               BoxDecoration(color: widget.color, shape: BoxShape.circle));
     }
-    return AnimatedBuilder(
-      animation: _c,
+    return RepaintBoundary(
+        child: AnimatedBuilder(
+      animation: _stepN,
       builder: (context, _) {
         final x = v;
         return Container(
@@ -174,6 +205,6 @@ class _BreathingDotState extends State<BreathingDot>
           ),
         );
       },
-    );
+    ));
   }
 }

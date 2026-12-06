@@ -23,7 +23,7 @@ async function cerrarPanicos() {
 async function reset() {
   const panicos = await cerrarPanicos();
   const adm = await as('admin');
-  const open = await rest('admin', `alerts?site_id=eq.${SITE}&resolved_at=is.null&case_state=neq.closed&select=id,title,case_state`);
+  const open = await rest('admin', `alerts?company_id=eq.${COMPANY}&resolved_at=is.null&case_state=neq.closed&select=id,title,case_state`);
   for (const a of open) {
     for (let i = 0; i < 3; i++) {
       try { await rpc('admin', 'case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Limpieza automática del simulacro' }); break; }

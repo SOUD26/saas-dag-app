@@ -91,15 +91,7 @@ async function mirar(p, quien, que, re, { tocar, espera = 15000, ausente = false
     try {
       const ad = await ui.person('admin');
       await mirar(ad, 'admin', 'Turnos abre', /Turnos|Turno/, { tocar: /^Turnos/ });
-      // La lista trae muchos turnos cancelados de corridas anteriores y el de hoy queda abajo: se baja hasta verlo.
-      let tt = '';
-      for (let i = 0; i < 12 && !/Hora por revisar/.test(tt); i++) {
-        await ad.page.mouse.move(550, 500);
-        await ad.page.mouse.wheel(0, 900);
-        await ad.page.waitForTimeout(700);
-        tt = await ui.text(ad);
-      }
-      await mirar(ad, 'admin', '"Hora por revisar" aparece', /Hora por revisar/, { espera: 3000 });
+      await mirar(ad, 'admin', '"Hora por revisar" aparece', /Hora por revisar/);
     } catch (e) { anota('admin', 'entrar', 'No se pudo probar', e.message.slice(0, 160)); }
   } finally {
     try { await setup.reset(); } catch {}

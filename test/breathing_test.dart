@@ -3,6 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/widgets/breathing.dart';
 
 void main() {
+  test('los pasos de la respiración cubren una vuelta', () {
+    final base = DateTime.fromMillisecondsSinceEpoch(0);
+    expect(breathStep(base), 0);
+    expect(breathStep(base.add(kBreathPeriod ~/ 2)), kBreathSteps ~/ 2);
+    expect(breathStep(base.add(kBreathPeriod - const Duration(milliseconds: 1))), kBreathSteps - 1);
+    expect(breathValueOfStep(0), closeTo(0, 1e-9));
+    expect(breathValueOfStep(kBreathSteps ~/ 2), closeTo(1, 1e-9));
+  });
+
   test(
       'la respiración va de 0 a 1 y vuelve, igual para todos en el mismo instante',
       () {
@@ -29,7 +38,8 @@ void main() {
             child: BreathingSurface(child: ColoredBox(color: Colors.red))),
       ),
     ));
-    expect(t.hasRunningAnimations, isTrue);
+    // Respira con un reloj de pocos pasos, NO con un cuadro nuevo por refresco de pantalla (congelaba la web).
+    expect(t.binding.transientCallbackCount, 0);
     await t.pump(const Duration(milliseconds: 700));
     expect(t.takeException(), isNull);
     // El recorte existe: nada se pinta fuera de la tarjeta.
@@ -38,6 +48,7 @@ void main() {
             of: find.byType(BreathingSurface),
             matching: find.byType(ClipRRect)),
         findsOneWidget);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('sin alerta no hay animación', (t) async {
@@ -63,8 +74,8 @@ void main() {
 
   testWidgets('el punto respira con un resplandor pequeño', (t) async {
     await t.pumpWidget(const MaterialApp(home: Center(child: BreathingDot())));
-    expect(t.hasRunningAnimations, isTrue);
     await t.pump(const Duration(milliseconds: 1200));
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
   });
 }

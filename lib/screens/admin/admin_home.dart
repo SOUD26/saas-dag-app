@@ -431,7 +431,7 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
-        const SupervisorsStatusCard(),
+        SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
         PhotoOverviewCard(

@@ -12,7 +12,10 @@ import 'supervisor_file_page.dart';
 /// sitios que siguen sin respuesta. Lo ven el administrador y monitoreo (`supervisors_status`).
 /// "Sin actividad" solo se marca si tiene guardas de turno (límite en minutos por empresa).
 class SupervisorsStatusCard extends StatefulWidget {
-  const SupervisorsStatusCard({super.key});
+  const SupervisorsStatusCard({super.key, this.companyId});
+
+  /// Solo el súper administrador (no tiene empresa propia) la manda: la empresa que está viendo.
+  final String? companyId;
 
   @override
   State<SupervisorsStatusCard> createState() => _SupervisorsStatusCardState();
@@ -32,6 +35,12 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
   }
 
   @override
+  void didUpdateWidget(covariant SupervisorsStatusCard old) {
+    super.didUpdateWidget(old);
+    if (old.companyId != widget.companyId) _load();
+  }
+
+  @override
   void dispose() {
     _poll?.cancel();
     super.dispose();
@@ -39,7 +48,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
 
   Future<void> _load() async {
     try {
-      final r = await supabase.rpc('supervisors_status') as Map;
+      final r = await supabase.rpc('supervisors_status', params: {'p_company': widget.companyId}) as Map;
       if (!mounted) return;
       setState(() {
         _limit = ((r['limit_minutes'] as num?) ?? 30).toInt();

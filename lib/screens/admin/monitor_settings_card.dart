@@ -18,6 +18,7 @@ class MonitorSettingsCard extends StatefulWidget {
 
 class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
   bool? _required;
+  bool _failed = false; // no se pudo leer la configuración: NO se dibuja como "apagado"
   int _minutes = 20;
   int? _operators;
   List<Map<String, dynamic>> _onDuty = const [];
@@ -51,12 +52,13 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
       if (!mounted) return;
       setState(() {
         _required = (c['monitoring_required'] as bool?) ?? false;
+        _failed = false;
         _minutes = (c['monitor_presence_minutes'] as num?)?.toInt() ?? 20;
         _operators = ops;
         _onDuty = duty;
       });
     } catch (_) {
-      if (mounted) setState(() => _required = false);
+      if (mounted) setState(() => _failed = true);
     }
   }
 
@@ -125,7 +127,17 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
               Pill(_onDuty.isEmpty ? 'Nadie de turno' : '${_onDuty.length} de turno',
                   _onDuty.isEmpty ? AppColors.danger : kOk),
           ]),
-          if (req == null)
+          if (req == null && _failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(children: [
+                const Expanded(
+                    child: Text('No se pudo leer si se exige monitoreo 24/7. Revisa tu conexión.',
+                        style: TextStyle(color: AppColors.muted))),
+                TextButton(onPressed: _load, child: const Text('Reintentar')),
+              ]),
+            )
+          else if (req == null)
             const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator())
           else ...[
             SwitchListTile(
