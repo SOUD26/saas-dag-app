@@ -146,12 +146,12 @@ class _AuthGateState extends State<AuthGate> {
         }
         if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
         if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
-        if (profile.role == AppRole.supervisor) return PushGate(child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
+        if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
         if (profile.role == AppRole.monitoreo) {
           if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
           return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
         }
-        if (profile.role == AppRole.guard) return PushGate(child: GuardHome(profile: profile));
+        if (profile.role == AppRole.guard) return PushGate(needsLocation: true, child: GuardHome(profile: profile));
         if (profile.role == AppRole.client) return ClientHome(profile: profile);
         if (profile.role == AppRole.resident) {
           if (!AppModules.on('condominos')) return _noModule('Condominios');

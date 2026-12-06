@@ -66,6 +66,17 @@ object GuardNotice {
         )
     }
 
+    /** Quita de la barra los avisos de trabajo ya entregados: al abrir la app sus tarjetas están a la vista. */
+    fun clearAll(context: Context) {
+        try {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            nm.activeNotifications?.forEach { sbn ->
+                if (sbn.notification.channelId == CHANNEL) nm.cancel(sbn.id)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun show(context: Context, data: Map<String, String>) {
         ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return

@@ -25,7 +25,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Las reglas de permisos viven en SQL (RLS y funciones), no solo en la app. Cambios de permisos = migración + prueba de aislamiento.
 - Quitar acceso = `active=false`; nunca borrar. Todo cambio sensible va a `audit_log`.
 - Guarda: usuario + contraseña + cara + GPS, sin prueba de vida (decisión de Isaac). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
-- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno.
+- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno por una falla del sistema; la única excepción es el GPS del teléfono del guarda (decisión de Isaac, 2026-12-05): sin ubicación activa y con permiso no se inicia turno.
 - Supervisor: cara 1:1 contra su propia plantilla (por construir).
 - Panel de accesos: cada módulo nuevo que tenga funciones delegables debe insertar sus permisos en la tabla `permissions` (key, label, module, description, grantable_to) en su migración; aparecen solos en el panel. Nunca agregar un permiso que el SQL (RLS/funciones) no haga cumplir: una casilla que no hace nada da falsa seguridad.
 - Cada módulo que recolecta datos personales debe registrarlos en el documento `registro-datos-legal` del Project de claude.ai.
@@ -80,6 +80,10 @@ Valen para Claude y para cualquiera que toque el código.
 - Antes del lanzamiento: decidir repo público/privado, llave de firma propia del APK, proveedor de mapas, plan Pro de Supabase, borrar datos demo.
 
 La fuente completa de decisiones está en el Project "Saas-DAG" de claude.ai (`decisiones-base`).
+
+## Presencia del guarda y pánico cerrado (2026-12-05)
+- `guard_presence` guarda desde cuándo no hay ubicación (`no_gps_since`) y desde cuándo el guarda está fuera del perímetro (`outside_since`); `private.presence_tick` (pg_cron `presence-tick`, 57 s) abre/sube/cierra alertas `source = 'presence'`: GPS apagado (naranja 5 min, roja 10), fuera del puesto (10/20), sin señales (15/30). Tiempos en `private.presence_rule` (supuestos). Una sola alerta por episodio: sube de naranja a roja y se cierra sola con nota al volver la condición. Prueba `presencia_gps_y_panico_cerrado.sql`.
+- Pánico: `panic_events.closed_at` lo pone el disparador `trg_panic_close_with_alert` cuando su alerta se cierra, se resuelve o se revisa, por cualquier camino. `panic_help_tick`, `panic_admin_tick`, `send-panic-push` y la pantalla roja ignoran los cerrados.
 
 ## Módulos por empresa (2026-12-03)
 - Catálogo `modules` + `company_modules` (qué contrató cada empresa). Solo el súper admin los prende/apaga (`set_company_module`; pantalla en la ficha de la empresa). Turnos, alertas y pánico son piso mínimo: no se apagan.

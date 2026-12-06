@@ -35,6 +35,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
                 "takeNotice" -> result.success(GuardNotice.take())
+                "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
                 "canFullScreen" -> {
                     val nm = getSystemService(NotificationManager::class.java)

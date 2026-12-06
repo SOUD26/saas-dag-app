@@ -412,6 +412,8 @@ class PanicHost extends StatefulWidget {
 
 class _PanicHostState extends State<PanicHost> {
   List<Map<String, dynamic>> _open = [];
+  bool _hadOpen = false; // hubo pánicos abiertos: al quedar vacío hay que apagar también la sirena y la pantalla roja nativas
+  bool _loaded = false;
   final Map<String, Map<String, dynamic>> _mine = {};
   final Set<String> _arrived = {};
   bool _arriving = false;
@@ -480,7 +482,9 @@ class _PanicHostState extends State<PanicHost> {
       }
       setState(() => _open = [
             for (final e in List<Map<String, dynamic>>.from(rows as List))
-              if (!admin || e['escalated_at'] != null) e,
+              // Un pánico cerrado (su caso ya se cerró) no se muestra ni suena. Se filtra aquí y no en la consulta
+              // para que la pantalla siga funcionando mientras la base aún no tiene la columna `closed_at`.
+              if (e['closed_at'] == null && (!admin || e['escalated_at'] != null)) e,
           ]);
       if (admin) {
         try {
@@ -510,8 +514,15 @@ class _PanicHostState extends State<PanicHost> {
       _alarm = null;
       _firstSeen = null;
       sirenStop();
+      // Si el pánico se cerró (otro lo atendió o el administrador cerró el caso) la sirena y la notificación del
+      // teléfono también se apagan solas, sin recargar la app.
+      if (_hadOpen || !_loaded) unawaited(NativeAlarm.stopAll());
+      _hadOpen = false;
+      _loaded = true;
       return;
     }
+    _hadOpen = true;
+    _loaded = true;
     _firstSeen ??= DateTime.now();
     sirenStart();
     if (_alarm != null) return;

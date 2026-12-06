@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../gps_status.dart';
 import '../supabase.dart';
 import '../theme.dart';
 import 'firebase_options.dart';
@@ -18,9 +19,13 @@ bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.androi
 /// la alarma de pánico puede no sonar, así que no se pasa de aquí hasta tenerlos.
 /// Cuando están completos, registra el teléfono para recibir las alertas con la app cerrada.
 class PushGate extends StatefulWidget {
-  const PushGate({super.key, required this.child});
+  const PushGate({super.key, required this.child, this.needsLocation = false});
 
   final Widget child;
+
+  /// Guarda y supervisor: también se pide el permiso de ubicación (el GPS apagado se avisa dentro de la app,
+  /// no aquí: esta pantalla nunca debe esconder el botón de pánico).
+  final bool needsLocation;
 
   @override
   State<PushGate> createState() => _PushGateState();
@@ -32,6 +37,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool? _dnd;
   bool? _fullScreen;
   bool? _overlay;
+  GpsState _gps = GpsState.ok;
+  bool _gpsCleared = false; // una vez completo, quitar el permiso después se avisa en la app, no aquí
   bool _autostartOk = false;
   String _maker = '';
   bool _started = false;
@@ -50,7 +57,10 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _dnd == true &&
       _fullScreen == true &&
       _overlay == true &&
+      (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
       (!_needsAutostart || _autostartOk);
+
+  bool get _gpsPermitted => _gps == GpsState.ok || _gps == GpsState.serviceOff;
 
   @override
   void initState() {
@@ -82,6 +92,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final maker = await NativeAlarm.manufacturer();
     final prefs = await SharedPreferences.getInstance();
     final autostart = prefs.getBool('autostart_ok') ?? false;
+    final gps = widget.needsLocation ? await readGpsState() : GpsState.ok;
     if (!mounted) return;
     setState(() {
       _notif = notif;
@@ -91,7 +102,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _overlay = overlay;
       _maker = maker;
       _autostartOk = autostart;
+      _gps = gps;
     });
+    if (_allOk && widget.needsLocation) _gpsCleared = true;
     if (_allOk && !_started) {
       _started = true;
       unawaited(_register());
@@ -208,10 +221,22 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 await NativeAlarm.openOverlaySettings();
               },
             ),
+            if (widget.needsLocation)
+              _Step(
+                ok: _gpsPermitted,
+                title: '6. Ubicación (GPS)',
+                body: 'Para que su supervisor sepa que llegó al sitio y que sigue en el puesto. '
+                    'Elija "Permitir" cuando el teléfono pregunte.',
+                action: _gps.action.isEmpty ? 'Dar permiso' : _gps.action,
+                onTap: () async {
+                  await fixGps(_gps);
+                  await _check();
+                },
+              ),
             if (_needsAutostart)
               _Step(
                 ok: _autostartOk,
-                title: '6. Inicio automático',
+                title: '7. Inicio automático',
                 body: 'Este teléfono cierra apps para "ahorrar". Busca SaaS-DAG y activa '
                     '"Inicio automático". En la lista de apps recientes, mantén presionada SaaS-DAG '
                     'y toca el candado.',
