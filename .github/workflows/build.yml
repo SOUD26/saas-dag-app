@@ -151,11 +151,11 @@ jobs:
 
       - name: Compilar web
         if: ${{ github.event_name != 'pull_request' }}
-        run: flutter build web --release --pwa-strategy=none 2>&1 | tee ci-logs/03-build-web.txt
+        run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
         if: ${{ github.event_name != 'pull_request' }}
-        run: flutter build apk --release --split-per-abi 2>&1 | tee ci-logs/04-build-apk.txt
+        run: flutter build apk --release --split-per-abi --dart-define=APP_BUILD=${GITHUB_SHA::7} 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
       # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.

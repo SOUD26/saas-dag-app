@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,15 +7,20 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth/auth_gate.dart';
 import 'config.dart';
+import 'errors/error_reporter.dart';
 import 'theme.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(
-    url: AppConfig.supabaseUrl,
-    anonKey: AppConfig.supabaseKey,
-  );
-  runApp(const SaasDagApp());
+  // Todo fallo que se escape (de Flutter, de la plataforma o de una tarea sin atender) se anota en nuestra base.
+  await runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    ErrorReporter.install();
+    await Supabase.initialize(
+      url: AppConfig.supabaseUrl,
+      anonKey: AppConfig.supabaseKey,
+    );
+    runApp(const SaasDagApp());
+  }, (error, stack) => ErrorReporter.report(error, stack, area: 'zona'));
 }
 
 class SaasDagApp extends StatelessWidget {
