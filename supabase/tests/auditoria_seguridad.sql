@@ -99,6 +99,7 @@ begin
   select count(*) into n from public.sites where id = s_a1;
   r := r || E'\nC4 cliente reactivado recupera acceso a su sitio: ' || case when n = 1 then 'ok' else 'FALLA (' || n || ')' end;
   execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
 
   update public.companies set active = false where id = co_a;
   perform set_config('request.jwt.claims', json_build_object('sub', u_client_a, 'role', 'authenticated')::text, true);
@@ -106,6 +107,7 @@ begin
   select count(*) into n from public.sites where id = s_a1;
   r := r || E'\nC5 empresa inactiva bloquea acceso del cliente: ' || case when n = 0 then 'ok' else 'FALLA (' || n || ')' end;
   execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
   update public.companies set active = true where id = co_a;
 
   -- ===== Punto d) private.supervises_guard() filtra gs.active = true =====
