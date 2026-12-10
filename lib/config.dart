@@ -7,6 +7,9 @@ class AppConfig {
   static const supabaseUrl = 'https://tkjgavqmiyinhnvvckvo.supabase.co';
   static const supabaseKey = 'sb_publishable_MvO7khKCreAcn5rCNVOPOw_4bneumYx';
 
+  /// De donde se descarga la app Android (siempre la última).
+  static const apkUrl = 'https://saas-dag.pages.dev/descargas/saas-dag.apk';
+
   /// Dirección a la que Google devuelve al usuario en Android.
   static const mobileRedirect = 'com.saasdag.app://login-callback';
 

@@ -18,8 +18,8 @@ class PanicOutbox {
   static Timer? _timer;
   static bool _busy = false;
 
-  /// Envía el pánico. Devuelve 'sent', 'queued' (sin señal) o null si el servidor lo rechazó.
-  static Future<String?> send({
+  /// Envía el pánico. Devuelve 'sent' o 'queued' (sin señal o aún no aceptado). Nunca se descarta.
+  static Future<String> send({
     required String siteId,
     required String siteName,
     required String senderName,
@@ -43,7 +43,6 @@ class PanicOutbox {
     unawaited(_refreshContacts(siteId)); // por si después no hay señal
     final r = await _try(item);
     if (r == 'sent') return 'sent';
-    if (r == 'rejected') return null;
     await _save([..._load(await _prefs()), item]);
     _ensureTimer();
     unawaited(_backup(item, queued: true));
@@ -69,7 +68,7 @@ class PanicOutbox {
     if (l.isEmpty) return;
     _ensureTimer();
     for (final e in l) {
-      unawaited(_backup(e, queued: true));
+      if (e['sms'] != true) unawaited(_backup(e, queued: true));
     }
   }
 
@@ -101,19 +100,20 @@ class PanicOutbox {
       }
       for (final e in l) {
         final r = await _try(e);
-        if (r == 'sent' || r == 'rejected') {
+        if (r == 'sent') {
           await _save(_load(await _prefs())..removeWhere((x) => x['id'] == e['id']));
-          if (r == 'sent') unawaited(_backup(e, queued: false));
-        } else {
+          unawaited(_backup(e, queued: false));
+        } else if (r == 'offline') {
           break; // sin señal: se intenta de nuevo en 10 s
         }
+        // 'refused': se queda en la cola y no estorba a los siguientes.
       }
     } finally {
       _busy = false;
     }
   }
 
-  /// 'sent' | 'rejected' | 'offline'
+  /// 'sent' | 'refused' | 'offline'
   static Future<String> _try(Map<String, dynamic> e) async {
     try {
       await supabase.rpc('trigger_panic', params: {
@@ -124,8 +124,9 @@ class PanicOutbox {
         'p_lng': e['lng'],
         'p_happened_at': e['at'],
       }).timeout(const Duration(seconds: 8));
-    } on PostgrestException {
-      return 'rejected';
+    } on PostgrestException catch (ex, st) {
+      ErrorReporter.report(ex, st, area: 'panico');
+      return 'refused';
     } catch (_) {
       return 'offline';
     }
@@ -202,9 +203,17 @@ class PanicOutbox {
     final lat = e['lat'] as num?;
     final lng = e['lng'] as num?;
     final text = 'PANICO SaaS-DAG: ${e['name'] ?? 'Alguien'} en ${e['site_name'] ?? 'un sitio'}, $hm.'
-        '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
+        '${queued ? ' No ha llegado al sistema.' : ' Nadie lo ha atendido.'}'
         '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
         '${(e['phone'] as String?)?.isNotEmpty == true ? ' Llame: ${e['phone']}' : ''}';
-    await sendPanicSms(numbers, text);
+    final sent = await sendPanicSms(numbers, text);
+    if (sent <= 0) return;
+    // Si sigue en cola, se anota para no repetir el SMS cada vez que se abre la app.
+    final l2 = _load(await _prefs());
+    final i = l2.indexWhere((x) => x['id'] == id);
+    if (i >= 0) {
+      l2[i]['sms'] = true;
+      await _save(l2);
+    }
   }
 }

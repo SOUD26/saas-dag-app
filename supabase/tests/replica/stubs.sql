@@ -32,3 +32,4 @@ alter default privileges in schema public grant all on tables to anon, authentic
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 grant select, insert, update, delete on storage.objects to authenticated, service_role; grant select on storage.buckets to authenticated, anon, service_role;
+create table cron.job_run_details(runid bigserial primary key, jobid int, status text, return_message text, start_time timestamptz default now());

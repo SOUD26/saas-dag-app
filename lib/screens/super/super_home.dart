@@ -5,6 +5,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart';
+import '../admin/app_errors_card.dart';
 import '../admin/staff_file.dart';
 import '../role_screen.dart';
 import 'company_form.dart';
@@ -120,6 +121,8 @@ class _SuperHomeState extends State<SuperHome> {
           ],
         ),
       ),
+      const SizedBox(height: 8),
+      const AppErrorsCard(), // incluye las tareas automáticas del servidor que fallen
       const SizedBox(height: 20),
       SectionHead(
         'Empresas (${list.length})',

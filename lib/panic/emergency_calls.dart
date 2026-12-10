@@ -119,7 +119,7 @@ class _EmergencyCallsPage extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   queued
-                      ? 'No hay internet: se envía solo cuando vuelva. Llame ahora: las llamadas sí funcionan.'
+                      ? 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.'
                       : 'Su supervisor y los administradores ya recibieron la alarma. Póngase a salvo y llame si puede.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 19, height: 1.3),

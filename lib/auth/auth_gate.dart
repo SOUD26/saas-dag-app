@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../alerts/alert_live.dart';
 import '../models/profile.dart';
 import '../panic/panic.dart';
 import '../push/push.dart';
@@ -23,6 +24,7 @@ import '../screens/supervisor/supervisor_home.dart';
 import '../supabase.dart';
 import '../modules.dart';
 import '../theme.dart';
+import '../update/update_gate.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
 class AuthGate extends StatefulWidget {
@@ -67,11 +69,12 @@ class _AuthGateState extends State<AuthGate> {
     if (user == null) return null;
     final row = await supabase
         .from('profiles')
-        .select('id, role, full_name, active, companies(name, code), clients(name)')
+        .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
         .eq('id', user.id)
         .maybeSingle();
     if (row == null) return null;
     final prof = Profile.fromRow(row);
+    AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
     AppModules.clear();
     if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
     return prof;
@@ -91,6 +94,23 @@ class _AuthGateState extends State<AuthGate> {
 
   /// Enlace de invitación de un condómino (?invitacion=CÓDIGO).
   String? _invite = Uri.base.queryParameters['invitacion'];
+
+  Widget _home(Profile profile) {
+    if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
+    if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
+    if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
+    if (profile.role == AppRole.monitoreo) {
+      if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
+      return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
+    }
+    if (profile.role == AppRole.guard) return PushGate(needsLocation: true, child: GuardHome(profile: profile));
+    if (profile.role == AppRole.client) return ClientHome(profile: profile);
+    if (profile.role == AppRole.resident) {
+      if (!AppModules.on('condominos')) return _noModule('Condominios');
+      return ResidentHome(profile: profile);
+    }
+    return RoleScreen(profile: profile);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -112,7 +132,7 @@ class _AuthGateState extends State<AuthGate> {
     }
     if (_userId == null) return const LoginScreen();
     // La garita no tiene perfil: abre directo (también sin señal, con lo guardado).
-    if (_isGate) return GateHome(key: ValueKey(_userId));
+    if (_isGate) return UpdateGate(key: ValueKey(_userId), child: GateHome(key: ValueKey(_userId)));
 
     return FutureBuilder<Profile?>(
       future: _profile,
@@ -144,20 +164,12 @@ class _AuthGateState extends State<AuthGate> {
             message: 'Tu acceso fue desactivado. Habla con tu administrador.',
           );
         }
-        if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
-        if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
-        if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
-        if (profile.role == AppRole.monitoreo) {
-          if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
-          return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
-        }
-        if (profile.role == AppRole.guard) return PushGate(needsLocation: true, child: GuardHome(profile: profile));
-        if (profile.role == AppRole.client) return ClientHome(profile: profile);
-        if (profile.role == AppRole.resident) {
-          if (!AppModules.on('condominos')) return _noModule('Condominios');
-          return ResidentHome(profile: profile);
-        }
-        return RoleScreen(profile: profile);
+        // Cliente y condómino no tienen botón de pánico: a ellos sí se les puede exigir actualizar ya.
+        return UpdateGate(
+          key: ValueKey(profile.id),
+          canBlock: profile.role == AppRole.client || profile.role == AppRole.resident,
+          child: _home(profile),
+        );
       },
     );
   }

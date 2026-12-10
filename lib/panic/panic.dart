@@ -175,7 +175,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     // Supervisor y administrador: eligen el sitio y se envía directo.
     String? siteId;
     try {
-      final rows = await supabase.from('sites').select('id, name').eq('active', true).order('name');
+      final rows = await supabase.from('sites').select('id, name').eq('active', true).order('name').limit(kMaxRows);
       final list = List<Map<String, dynamic>>.from(rows as List);
       if (list.isEmpty) {
         if (mounted) await _info('No hay sitios', 'No tiene un sitio donde enviar el pánico.', bad: true);
@@ -233,15 +233,13 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
           true;
       final status = await sending;
       if (!mounted) return;
-      if (status == null) {
-        await _info('No se pudo enviar', 'El servidor no lo aceptó. Si es una emergencia, llame.', bad: true);
-      } else if (cancelled) {
+      if (cancelled) {
         await PanicOutbox.cancel(id);
         if (mounted) await _info('Se avisó que fue un error', 'El pánico ya había salido; los demás lo van a confirmar con usted.');
       } else {
         await _info(status == 'queued' ? 'Pánico en cola' : 'Pánico enviado',
             status == 'queued'
-                ? 'No hay señal: sale solo apenas vuelva y se mandó SMS de respaldo. Si es una emergencia, llame.'
+                ? 'Todavía no llega: se sigue intentando y sale un SMS de respaldo. Si es una emergencia, llame.'
                 : 'Le llegó al supervisor y a los administradores.');
       }
     } catch (e, st) {
@@ -485,6 +483,7 @@ class _PanicHostState extends State<PanicHost> {
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'panic_events',
+            filter: companyFilter(widget.profile.companyId),
             callback: (_) => _load(),
           )
           .subscribe();
@@ -496,7 +495,7 @@ class _PanicHostState extends State<PanicHost> {
   /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
   Future<void> _warmContacts() async {
     try {
-      final rows = await supabase.from('sites').select('id').eq('active', true);
+      final rows = await supabase.from('sites').select('id').eq('active', true).limit(kMaxRows);
       await PanicOutbox.warm([for (final r in (rows as List)) r['id'] as String]);
     } catch (_) {}
   }
@@ -521,7 +520,7 @@ class _PanicHostState extends State<PanicHost> {
           .select('*, sites(name, lat, lng)')
           .isFilter('attended_at', null)
           .gt('created_at', since)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false).limit(kMaxRows);
       if (!mounted) return;
       // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
       // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
@@ -610,7 +609,7 @@ class _PanicHostState extends State<PanicHost> {
         .select('kind, label, phone')
         .eq('site_id', siteId)
         .eq('active', true)
-        .order('sort_order')
+        .order('sort_order').limit(kMaxRows)
         .then((rows) {
       if (!mounted) return;
       setState(() => _siteNums[siteId] = [for (final r in rows) EmergencyNumber.fromMap(r)]);

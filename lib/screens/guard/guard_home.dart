@@ -152,7 +152,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (numbers.isEmpty) return;
     final me = s.ctx?['guard'] as Map?;
     final text = 'PANICO SaaS-DAG: ${me?['name'] ?? 'Guarda'} en ${site['name'] ?? 'su sitio'}, ${hhmm(start)}.'
-        '${queued ? ' Sin internet.' : ' Nadie lo ha atendido.'}'
+        '${queued ? ' No ha llegado al sistema.' : ' Nadie lo ha atendido.'}'
         '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
         '${(me?['phone'] as String?)?.isNotEmpty == true ? ' Llame al guarda: ${me!['phone']}' : ''}';
     if (_cancelledPanics.contains(id)) return; // el guarda dijo que fue un error: no se manda SMS de respaldo
@@ -185,9 +185,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
       unawaited(_panicBackup(id, false, lat, lng));
       return 'sent';
-    } on PostgrestException {
-      return null; // el servidor lo rechazó (por ejemplo, ya no está asignado a ese sitio)
     } catch (e, st) {
+      // Sin señal o no aceptado: el pánico nunca se descarta. Queda en la cola y sale el SMS de respaldo.
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico-guarda');
       await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
       unawaited(s.sync());
@@ -977,6 +976,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   Widget _syncCard(GuardSession s) {
     final pending = s.pending;
     final bad = s.rejectedCount;
+    final held = s.heldCount;
+    if (held > 0) {
+      return GuardCard(
+        color: const Color(0xFFFDECEA),
+        border: gRed,
+        child: InkWell(
+          onTap: _showHeld,
+          child: Text(
+              '${held == 1 ? '1 registro retenido' : '$held registros retenidos'}: no se aceptan todavía. '
+              'Quedan guardados y se vuelven a intentar. Toque aquí y avise a su supervisor.',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
+        ),
+      );
+    }
     if (bad > 0) {
       return GuardCard(
         color: const Color(0xFFFDECEA),
@@ -1021,6 +1034,45 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Retenidos: no hay botón para borrarlos; salen solos cuando el servidor los acepte.
+  Future<void> _showHeld() async {
+    final s = _s;
+    if (s == null) return;
+    final list = s.store.held;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        AlertDialog(
+          title: const Text('Retenidos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final o in list)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}', style: const TextStyle(fontSize: 17)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                s.sync();
+              },
+              child: const Text('Reintentar ahora', style: TextStyle(fontSize: 17)),
+            ),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar', style: TextStyle(fontSize: 17))),
+          ],
+        ),
       ),
     );
   }

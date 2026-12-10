@@ -336,7 +336,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           .select('id, name, instructions, active, sort_order')
           .eq('site_id', widget.siteId)
           .eq('adhoc', false)
-          .order('sort_order');
+          .order('sort_order').limit(kMaxRows);
       final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
       final tasks = await supabase
           .from('photo_tasks')

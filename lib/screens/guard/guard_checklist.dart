@@ -93,6 +93,16 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
 
     final res = s.store.results[id];
     final refused = s.store.rejected.where((o) => o.id == id).toList();
+    final held = s.store.held.where((o) => o.id == id).toList();
+    if (held.isNotEmpty) {
+      await showDone(context,
+          title: 'Aún no se acepta',
+          sub: '${held.first.error ?? ''}\nQuedó guardado en el teléfono y se vuelve a intentar. No lo repita; avise a su supervisor.',
+          color: gRed,
+          icon: Icons.error_rounded);
+      if (mounted) Navigator.of(context).pop(false);
+      return;
+    }
     if (refused.isNotEmpty) {
       await showDone(context,
           title: 'No se aceptó',

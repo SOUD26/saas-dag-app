@@ -29,6 +29,7 @@ class UnreadChat {
 /// Avisos en vivo de alertas para supervisor, administración y monitoreo.
 /// - Escucha en tiempo real `alerts` y `alert_messages` (la base filtra lo que cada persona puede ver).
 /// - Si no hay conexión en vivo, consulta cada 20 segundos y al volver a la app.
+/// - Con la app en segundo plano no consulta (la conexión en vivo la pausa la propia librería); el pánico va aparte.
 /// - [tick] sube cada vez que algo cambió: las pantallas lo escuchan para recargarse solas.
 /// - [unread] son las conversaciones con mensajes nuevos del guarda; [total] su cantidad.
 class AlertLive with WidgetsBindingObserver {
@@ -43,20 +44,29 @@ class AlertLive with WidgetsBindingObserver {
   Timer? _poll;
   Timer? _debounce;
   RealtimeChannel? _channel;
+  String? companyId; // empresa de quien entró; nulo: sin filtro
 
   /// Quien muestra alertas llama a start() al abrirse y a stop() al cerrarse.
   void start() {
     _users++;
     if (_users > 1) return;
     WidgetsBinding.instance.addObserver(this);
-    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _pollTick());
+    _startPoll();
     try {
       _channel = supabase
           .channel('alert-live-${DateTime.now().microsecondsSinceEpoch}')
           .onPostgresChanges(
-              event: PostgresChangeEvent.all, schema: 'public', table: 'alerts', callback: (_) => _changed())
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'alerts',
+              filter: companyFilter(companyId),
+              callback: (_) => _changed())
           .onPostgresChanges(
-              event: PostgresChangeEvent.all, schema: 'public', table: 'alert_messages', callback: (_) => _changed())
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'alert_messages',
+              filter: companyFilter(companyId),
+              callback: (_) => _changed())
           .subscribe();
     } catch (_) {
       // Sin conexión en vivo, el sondeo cada 20 segundos lo cubre.
@@ -80,9 +90,20 @@ class AlertLive with WidgetsBindingObserver {
     unread.value = const [];
   }
 
+  void _startPoll() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _pollTick());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _changed();
+    if (state == AppLifecycleState.paused) {
+      _poll?.cancel();
+      _poll = null;
+    } else if (state == AppLifecycleState.resumed) {
+      _startPoll();
+      _changed();
+    }
   }
 
   int _polls = 0;

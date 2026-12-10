@@ -492,7 +492,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   var companies = <(String, String)>[];
   String? cid = me?['company_id'] as String?;
   if (isSuper) {
-    final rows = await supabase.from('companies').select('id, name').order('name');
+    final rows = await supabase.from('companies').select('id, name').order('name').limit(kMaxRows);
     companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
     cid = companies.any((c) => c.$1 == selectedCompanyId)
         ? selectedCompanyId
@@ -503,27 +503,27 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   // Todas las consultas del panel salen a la vez (antes iban una tras otra: 15 viajes seguidos).
   // Cada una es independiente; las tres opcionales no tumban el panel si fallan.
   final nowUtc = DateTime.now().toUtc();
-  final clientF = _run(supabase.from('clients').select('id, name, active, company_id').order('name'));
+  final clientF = _run(supabase.from('clients').select('id, name, active, company_id').order('name').limit(kMaxRows));
   final siteF = _run(supabase
       .from('sites')
       .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
-      .order('name'));
+      .order('name').limit(kMaxRows));
   final guardF = _run(supabase
       .from('profiles')
       .select('id, full_name, active, company_id')
       .eq('role', 'guard')
-      .order('full_name'));
+      .order('full_name').limit(kMaxRows));
   final staffF = _run(supabase
       .from('profiles')
       .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
       .neq('role', 'super_admin')
-      .order('full_name'));
+      .order('full_name').limit(kMaxRows));
   final permF = _run(supabase
       .from('permissions')
       .select('key, description, label, module, grantable_to')
-      .order('key'));
-  final upF = _run(supabase.from('user_permissions').select('user_id, permission, company_id'));
-  final assignF = _run(supabase.from('guard_sites').select('guard_id, site_id, active'));
+      .order('key').limit(kMaxRows));
+  final upF = _run(supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows));
+  final assignF = _run(supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows));
   final verifF = _run(supabase
       .from('shift_verifications')
       .select(
@@ -548,7 +548,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .order('starts_at', ascending: false)
       .limit(2000));
   // Opcionales: si fallan, el panel sigue.
-  final supF = _run(supabase.from('supervisor_sites').select('supervisor_id, site_id')).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+  final supF = _run(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
   final docF = cid == null
       ? Future<List<DocAlert>>.value(const [])
       : loadDocAlerts(cid).then<List<DocAlert>>((v) => v, onError: (_) => const <DocAlert>[]);
