@@ -784,7 +784,7 @@ class _PanicHostState extends State<PanicHost> {
                 MapButtons(lat: lat, lng: lng, big: true, light: true),
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
-              if (mine) btn('CERRAR', () => setState(() => _mine.remove(e['id'])), solid: false),
+              if (mine) btn('OCULTAR', () => setState(() => _mine.remove(e['id'])), solid: false), // no cierra el caso
             ],
           ),
         ),

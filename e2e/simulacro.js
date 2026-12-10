@@ -254,7 +254,7 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);
     if (!r[0] || !r[0].help_arrived_at) throw new Error('La llegada de la ayuda no quedó anotada en la base');
-    await ui.tap(sup, /^CERRAR/, { wait: 1500 }).catch(() => {});
+    await ui.tap(sup, /^OCULTAR/, { wait: 1500 }).catch(() => {});
     await ui.see(mon, /Hola, PRUEBA|Código de relevo/, { timeout: 20000 });
   });
 
