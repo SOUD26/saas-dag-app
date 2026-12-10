@@ -25,6 +25,7 @@ import '../supabase.dart';
 import '../modules.dart';
 import '../theme.dart';
 import '../update/update_gate.dart';
+import 'profile_cache.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
 class AuthGate extends StatefulWidget {
@@ -37,12 +38,15 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   late final StreamSubscription<AuthState> _sub;
   String? _userId = supabase.auth.currentUser?.id;
-  Future<Profile?>? _profile;
+  Profile? _profile;
+  bool _loading = true;
+  Object? _error;
+  Timer? _again; // se abrió con la ficha guardada: se vuelve a pedir hasta que el servidor conteste
 
   @override
   void initState() {
     super.initState();
-    _profile = _load();
+    _load();
     // Invitación pendiente: si entró con Google, la dirección de vuelta puede perder el código.
     SharedPreferences.getInstance().then((p) {
       final t = p.getString(kPendingInvite);
@@ -51,36 +55,79 @@ class _AuthGateState extends State<AuthGate> {
     _sub = supabase.auth.onAuthStateChange.listen((data) {
       final newId = data.session?.user.id;
       if (newId == _userId) return;
-      setState(() {
-        _userId = newId;
-        _profile = _load();
-      });
+      final old = _userId;
+      if (newId == null && old != null) unawaited(ProfileCache.remove(old));
+      _userId = newId;
+      _load();
     });
   }
 
   @override
   void dispose() {
+    _again?.cancel();
     _sub.cancel();
     super.dispose();
   }
 
-  Future<Profile?> _load() async {
-    final user = supabase.auth.currentUser;
-    if (user == null) return null;
-    final row = await supabase
-        .from('profiles')
-        .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
-        .eq('id', user.id)
-        .maybeSingle();
-    if (row == null) return null;
-    final prof = Profile.fromRow(row);
-    AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
+  /// Primero lo guardado en el teléfono (abre al instante, haya o no señal); el servidor confirma después.
+  Future<void> _load() async {
+    _again?.cancel();
+    final userId = supabase.auth.currentUser?.id;
     AppModules.clear();
-    if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
-    return prof;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _profile = null;
+    });
+    if (userId == null) return;
+    final saved = await ProfileCache.read(userId);
+    if (!mounted || userId != _userId) return;
+    if (saved != null) {
+      AlertLive.instance.companyId = saved.role == AppRole.superAdmin ? null : saved.companyId;
+      if (saved.role != AppRole.superAdmin) await AppModules.loadSaved();
+      if (!mounted || userId != _userId) return;
+      setState(() {
+        _profile = saved;
+        _loading = false;
+      });
+    }
+    await _fetch(userId);
   }
 
-  void _retry() => setState(() => _profile = _load());
+  Future<void> _fetch(String userId) async {
+    try {
+      final row = await supabase
+          .from('profiles')
+          .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
+          .eq('id', userId)
+          .maybeSingle();
+      final prof = row == null ? null : Profile.fromRow(row);
+      if (prof != null && prof.active) {
+        await ProfileCache.save(userId, row!);
+      } else {
+        await ProfileCache.remove(userId);
+      }
+      if (!mounted || userId != _userId) return;
+      AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
+      if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
+      if (!mounted || userId != _userId) return;
+      setState(() {
+        _profile = prof;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || userId != _userId) return;
+      if (_profile != null) {
+        _again = Timer(const Duration(seconds: 30), () => _fetch(userId));
+        return;
+      }
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
 
   Widget _noModule(String name) => NoAccessScreen(
         title: 'Módulo no activo',
@@ -126,7 +173,7 @@ class _AuthGateState extends State<AuthGate> {
           SharedPreferences.getInstance().then((p) => p.remove(kPendingInvite)).catchError((_) => false);
           _invite = null;
           _userId = supabase.auth.currentUser?.id;
-          _profile = _load();
+          _load();
         }),
       );
     }
@@ -134,43 +181,41 @@ class _AuthGateState extends State<AuthGate> {
     // La garita no tiene perfil: abre directo (también sin señal, con lo guardado).
     if (_isGate) return UpdateGate(key: ValueKey(_userId), child: GateHome(key: ValueKey(_userId)));
 
-    return FutureBuilder<Profile?>(
-      future: _profile,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator(color: AppColors.navy)),
-          );
-        }
-        if (snap.hasError) {
-          return NoAccessScreen(
-            title: 'No pudimos cargar tu cuenta',
-            message: 'Revisa tu conexión e intenta de nuevo.',
-            onRetry: _retry,
-          );
-        }
-        final profile = snap.data;
-        if (profile == null) {
-          return const NoAccessScreen(
-            title: 'Tu cuenta aún no tiene acceso',
-            message:
-                'Ingresaste correctamente, pero tu correo no está dado de alta. '
-                'Pide a tu administrador que te cree el usuario.',
-          );
-        }
-        if (!profile.active) {
-          return const NoAccessScreen(
-            title: 'Cuenta desactivada',
-            message: 'Tu acceso fue desactivado. Habla con tu administrador.',
-          );
-        }
-        // Cliente y condómino no tienen botón de pánico: a ellos sí se les puede exigir actualizar ya.
-        return UpdateGate(
-          key: ValueKey(profile.id),
-          canBlock: profile.role == AppRole.client || profile.role == AppRole.resident,
-          child: _home(profile),
-        );
-      },
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: AppColors.navy)),
+      );
+    }
+    if (_error != null) {
+      return NoAccessScreen(
+        title: 'No pudimos cargar tu cuenta',
+        message: 'Revisa tu conexión e intenta de nuevo.',
+        onRetry: _load,
+        emergency: true,
+        // Sin señal no se ofrece cerrar la sesión: después no podría volver a entrar.
+        canSignOut: _error is PostgrestException,
+      );
+    }
+    final profile = _profile;
+    if (profile == null) {
+      return const NoAccessScreen(
+        title: 'Tu cuenta aún no tiene acceso',
+        message:
+            'Ingresaste correctamente, pero tu correo no está dado de alta. '
+            'Pide a tu administrador que te cree el usuario.',
+      );
+    }
+    if (!profile.active) {
+      return const NoAccessScreen(
+        title: 'Cuenta desactivada',
+        message: 'Tu acceso fue desactivado. Habla con tu administrador.',
+      );
+    }
+    // Cliente y condómino no tienen botón de pánico: a ellos sí se les puede exigir actualizar ya.
+    return UpdateGate(
+      key: ValueKey(profile.id),
+      canBlock: profile.role == AppRole.client || profile.role == AppRole.resident,
+      child: _home(profile),
     );
   }
 }

@@ -36,7 +36,7 @@ class PanicContext {
 }
 
 /// Ubicación para el pánico: no hace esperar. Máximo 1.5 s por una lectura fresca; si no, la última conocida.
-Future<Place> _quickPosition() => readPlace(limit: const Duration(milliseconds: 1500));
+Future<Place> _quickPosition() => readPlace(limit: const Duration(milliseconds: 1500), quiet: true);
 
 String _hhmm(DateTime d) {
   final l = d.toLocal();

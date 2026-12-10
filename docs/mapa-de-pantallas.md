@@ -14,7 +14,8 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | La dirección trae `?invitacion=CÓDIGO` | `InvitePage`: alta del condómino por invitación | RPC `member_invite_info`, Edge `resident-invite` |
 | No hay sesión | `LoginScreen`: Google o correo/usuario + contraseña | Supabase Auth |
 | La sesión es de garita (`app_metadata.kind = gate`, sin perfil) | `GateHome` | RPC `gate_*` |
-| El perfil no existe, está inactivo o falla la carga | `NoAccessScreen` | tabla `profiles` |
+| El perfil no existe o está inactivo | `NoAccessScreen` | tabla `profiles` |
+| Sin señal | Abre con la ficha guardada en el teléfono (`profile_cache.dart`), con SOS; si no hay ninguna, `NoAccessScreen` con las llamadas de emergencia | teléfono |
 | Rol `super_admin` | `SuperHome` | — |
 | Rol `company_admin` | `AdminHome` (con `PushGate` + `PanicHost`) | — |
 | Rol `supervisor` | `SupervisorHome` (con `PushGate` + `PanicHost`) | — |

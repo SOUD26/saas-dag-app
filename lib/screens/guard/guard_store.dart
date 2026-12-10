@@ -309,7 +309,7 @@ class GuardStore {
   /// Lee la ubicación en segundo plano y la pone en la cola como evidencia del registro. Nunca estorba al guarda.
   Future<void> _attachPlace(GuardOp op, String kind) async {
     try {
-      final pos = await readPlace(limit: const Duration(seconds: 6));
+      final pos = await readPlace(limit: const Duration(seconds: 6), quiet: true);
       await enqueueEvidence(kind, op.id, op.params['p_site_id'] ?? op.params['_site'], pos, op.at);
     } catch (e, st) {
       // La evidencia es un extra: si falla, el registro ya está en la cola y sale igual.

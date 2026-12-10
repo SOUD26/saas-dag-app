@@ -695,7 +695,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       return guardFrame(context, const Scaffold(body: Center(child: CircularProgressIndicator(color: gNavy))));
     }
     if (s.ctx == null) {
-      return _simple('Necesita señal', 'La primera vez el teléfono debe tener internet para bajar sus datos. Después funciona sin señal.');
+      return _simple('Necesita señal', 'La primera vez el teléfono debe tener internet para bajar sus datos. Después funciona sin señal.', extra: [
+        // Sin datos todavía no hay a quién avisar por la app: la llamada sí funciona.
+        for (final n in nationalEmergency)
+          GuardButton(icon: n.icon, label: 'Llamar: ${n.label} · ${n.phone}', color: gRed, onTap: () => callNumber(n.phone)),
+      ]);
     }
     if (s.sites.isEmpty) {
       return _simple('No tiene sitio asignado', 'Llame a su supervisor para que lo asignen a un sitio.');
