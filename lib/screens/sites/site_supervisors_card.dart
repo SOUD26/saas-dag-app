@@ -47,7 +47,7 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
           .select('id, full_name, active')
           .eq('company_id', widget.companyId!)
           .eq('role', 'supervisor')
-          .order('full_name');
+          .order('full_name').limit(kMaxRows);
     } catch (_) {
       if (mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
       return;

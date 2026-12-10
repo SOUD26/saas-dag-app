@@ -117,7 +117,8 @@ class _GateHomeState extends State<GateHome> {
         : null;
     final pending = g.pending > 0
         ? GuardCard(
-            child: Text('${g.pending} ${g.pending == 1 ? 'registro' : 'registros'} por enviar',
+            child: Text('${g.pending} ${g.pending == 1 ? 'registro' : 'registros'} por enviar'
+                '${g.store.held.isEmpty ? '' : ' (${g.store.held.length} aún no se aceptan: avise al administrador)'}',
                 style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: gAmber)),
           )
         : null;

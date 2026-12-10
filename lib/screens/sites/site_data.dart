@@ -131,7 +131,7 @@ Future<List<ImplType>> loadImplTypes({String? companyId}) async {
       .from('implement_types')
       .select('id, company_id, name, category, severity, tracking, needs_weapon_license, active, sort_order');
   if (companyId != null) q = q.eq('company_id', companyId);
-  final rows = await q.order('sort_order').order('name');
+  final rows = await q.order('sort_order').order('name').limit(kMaxRows);
   return [
     for (final r in rows)
       ImplType(
@@ -374,26 +374,26 @@ Future<SiteFull> loadSiteFull(String id) async {
       .select('id, name, cover_from, cover_to, shift_hours, days, guards_required, orders, sort_order')
       .eq('site_id', id)
       .eq('active', true)
-      .order('sort_order');
+      .order('sort_order').limit(kMaxRows);
   final impl = await supabase
       .from('site_implements')
       .select('id, post_id, type_id, label, serial, quantity, status, status_note, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at');
+      .order('created_at').limit(kMaxRows);
   final contacts = await supabase
       .from('site_contacts')
       .select('id, full_name, job_title, phone, email, is_admin, trained_at, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at');
+      .order('created_at').limit(kMaxRows);
   List<Map<String, dynamic>> assign = const [];
   try {
     assign = await supabase
         .from('guard_sites')
         .select('guard_id, post_id')
         .eq('site_id', id)
-        .eq('active', true);
+        .eq('active', true).limit(kMaxRows);
   } catch (_) {
     // Si el rol no ve las asignaciones, el formulario sigue sin ellas.
   }
@@ -674,7 +674,7 @@ Future<List<String>> loadSiteUnits(String siteId) async {
       .select('label')
       .eq('site_id', siteId)
       .eq('active', true)
-      .order('sort_order');
+      .order('sort_order').limit(kMaxRows);
   return [for (final r in rows) r['label'] as String];
 }
 

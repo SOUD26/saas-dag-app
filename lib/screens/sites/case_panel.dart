@@ -461,7 +461,8 @@ class _CasePanelState extends State<CasePanel> {
           .from('alert_case_events')
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: false)
+          .limit(kHistoryRows);
       Map<String, dynamic>? cons;
       var consEv = <Map<String, dynamic>>[];
       if (role == 'admin' || role == 'supervisor') {
@@ -477,8 +478,9 @@ class _CasePanelState extends State<CasePanel> {
               .from('case_consequence_events')
               .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
               .eq('alert_id', widget.alertId)
-              .order('created_at', ascending: true);
-          consEv = [for (final e in ce) Map<String, dynamic>.from(e)];
+              .order('created_at', ascending: false)
+              .limit(kHistoryRows);
+          consEv = [for (final e in ce.reversed) Map<String, dynamic>.from(e)];
         } catch (_) {}
       }
       if (!mounted) return;

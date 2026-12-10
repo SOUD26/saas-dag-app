@@ -19,12 +19,17 @@ class AppModules {
       final p = await SharedPreferences.getInstance();
       await p.setStringList(_kKey, _on!.toList());
     } catch (_) {
-      try {
-        final p = await SharedPreferences.getInstance();
-        final saved = p.getStringList(_kKey);
-        if (saved != null) _on = saved.toSet();
-      } catch (_) {}
+      await loadSaved();
     }
+  }
+
+  /// Lo último que se supo, sin preguntar al servidor.
+  static Future<void> loadSaved() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final saved = p.getStringList(_kKey);
+      if (saved != null) _on = saved.toSet();
+    } catch (_) {}
   }
 
   static void clear() => _on = null;

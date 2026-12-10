@@ -95,8 +95,8 @@ Future<Set<String>?> editGuardSites(
   final List<dynamic> posts;
   final List<dynamic> current;
   try {
-    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', ids).eq('active', true).order('sort_order');
-    current = await supabase.from('guard_sites').select('site_id, post_id').eq('guard_id', guardId).eq('active', true);
+    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', ids).eq('active', true).order('sort_order').limit(kMaxRows);
+    current = await supabase.from('guard_sites').select('site_id, post_id').eq('guard_id', guardId).eq('active', true).limit(kMaxRows);
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
     return null;
@@ -168,9 +168,9 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
           .select('id, full_name, active, phone')
           .eq('company_id', widget.companyId)
           .eq('role', 'guard')
-          .order('full_name');
-      final p = await supabase.from('site_posts').select('id, name').eq('site_id', widget.siteId).eq('active', true).order('sort_order');
-      final a = await supabase.from('guard_sites').select('guard_id, post_id').eq('site_id', widget.siteId).eq('active', true);
+          .order('full_name').limit(kMaxRows);
+      final p = await supabase.from('site_posts').select('id, name').eq('site_id', widget.siteId).eq('active', true).order('sort_order').limit(kMaxRows);
+      final a = await supabase.from('guard_sites').select('guard_id, post_id').eq('site_id', widget.siteId).eq('active', true).limit(kMaxRows);
       if (!mounted) return;
       setState(() {
         _guards = [for (final x in g) Map<String, dynamic>.from(x)];

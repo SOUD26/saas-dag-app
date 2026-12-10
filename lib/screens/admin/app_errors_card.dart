@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
+import '../../theme.dart';
 import 'admin_ui.dart' show Panel;
 
 /// Fallos de la app de los últimos 30 días, agrupados por mensaje (solo lectura).
@@ -47,15 +48,23 @@ class _AppErrorsCardState extends State<AppErrorsCard> {
   Widget build(BuildContext context) {
     final rows = _rows;
     final total = rows?.fold<int>(0, (a, r) => a + ((r['n'] as num?)?.toInt() ?? 0)) ?? 0;
+    // Una tarea automática caída en las últimas 24 horas se ve sin abrir la tarjeta (solo llega al súper admin).
+    final cronDown = rows?.any((r) =>
+            r['area'] == 'cron' &&
+            DateTime.now().difference(DateTime.tryParse(r['last_at'] as String? ?? '') ?? DateTime(2000)).inHours < 24) ??
+        false;
     return Panel(
       onTap: () => setState(() => _open = !_open),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            const Icon(Icons.bug_report_outlined),
+            Icon(cronDown ? Icons.error_rounded : Icons.bug_report_outlined, color: cronDown ? AppColors.danger : null),
             const SizedBox(width: 10),
-            const Expanded(child: Text('Fallos de la app', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+            Expanded(
+              child: Text(cronDown ? 'Está fallando una tarea automática' : 'Fallos de la app',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: cronDown ? AppColors.danger : null)),
+            ),
             Text(_failed ? 'no se pudo leer' : rows == null ? '…' : (rows.isEmpty ? 'ninguno' : '$total en 30 días'),
                 style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
             Icon(_open ? Icons.expand_less : Icons.expand_more),

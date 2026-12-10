@@ -129,7 +129,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       final rows = await supabase
           .from('profiles')
           .select('id, avatar_path')
-          .inFilter('id', ids.toList());
+          .inFilter('id', ids.toList()).limit(kMaxRows);
       final out = <String, String>{};
       for (final r in rows) {
         final path = r['avatar_path'] as String?;

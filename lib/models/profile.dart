@@ -51,6 +51,7 @@ class Profile {
     this.companyName,
     this.companyCode,
     this.clientName,
+    this.companyId,
   });
 
   final String id;
@@ -60,6 +61,7 @@ class Profile {
   final String? companyName;
   final String? companyCode;
   final String? clientName;
+  final String? companyId; // nulo en el súper admin
 
   String get firstName {
     final parts = fullName.trim().split(RegExp(r'\s+'));
@@ -80,6 +82,7 @@ class Profile {
       companyName: company is Map ? company['name'] as String? : null,
       companyCode: company is Map ? company['code'] as String? : null,
       clientName: client is Map ? client['name'] as String? : null,
+      companyId: row['company_id'] as String?,
     );
   }
 }

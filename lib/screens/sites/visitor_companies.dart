@@ -37,7 +37,7 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
           .select('id, name, active, sort_order')
           .eq('company_id', widget.companyId)
           .order('sort_order')
-          .order('name');
+          .order('name').limit(kMaxRows);
       if (!mounted) return;
       setState(() {
         _rows = rows;

@@ -160,6 +160,7 @@ class GuardSession extends ChangeNotifier {
 
   int get pending => store.outbox.length;
   int get rejectedCount => store.rejected.length;
+  int get heldCount => store.held.length;
 
   Future<void> chooseSite(String id) async {
     await store.setSiteId(id);
@@ -192,7 +193,7 @@ class GuardSession extends ChangeNotifier {
         }
         _adoptServerDuty(s);
         if (visitorControl) {
-          final vc = await supabase.from('visitor_companies').select('id, name, sort_order').eq('active', true).order('sort_order').order('name');
+          final vc = await supabase.from('visitor_companies').select('id, name, sort_order').eq('active', true).order('sort_order').order('name').limit(kMaxRows);
           await store.setVisitorCompanies(vc);
           await refreshInside();
         }

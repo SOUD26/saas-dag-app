@@ -176,7 +176,7 @@ Future<StaffFile> loadStaffFile(String profileId) async {
   final rows = await supabase
       .from('documents')
       .select('id, number, issued_on, expires_on, created_at, document_types(key)')
-      .eq('profile_id', profileId);
+      .eq('profile_id', profileId).limit(kMaxRows);
 
   final best = <String, Map<String, dynamic>>{};
   for (final row in rows) {

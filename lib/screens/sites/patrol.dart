@@ -161,7 +161,7 @@ class _PatrolPageState extends State<PatrolPage> {
           .select('id, name, instructions, code, active')
           .eq('site_id', widget.siteId)
           .order('sort_order')
-          .order('created_at');
+          .order('created_at').limit(kMaxRows);
       final set = await supabase.from('patrol_settings').select().eq('site_id', widget.siteId).maybeSingle();
       final rounds = await supabase
           .from('patrol_rounds')
@@ -173,7 +173,7 @@ class _PatrolPageState extends State<PatrolPage> {
       final ids = [for (final r in rounds) r['id'] as String];
       final scans = ids.isEmpty
           ? <dynamic>[]
-          : await supabase.from('patrol_scans').select('round_id, point_id').inFilter('round_id', ids);
+          : await supabase.from('patrol_scans').select('round_id, point_id').inFilter('round_id', ids).limit(kMaxRows);
       final per = <String, Set<String>>{};
       for (final s in scans) {
         (per[s['round_id'] as String] ??= {}).add(s['point_id'] as String);

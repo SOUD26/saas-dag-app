@@ -11,6 +11,7 @@ import 'files.dart';
 import 'readers.dart' show newId;
 
 /// Registro que el guarda hizo y que aún no llega al servidor (o que el servidor rechazó).
+/// En la cola, [error] lleno significa "retenido": el servidor no lo acepta por ahora y se vuelve a intentar.
 class GuardOp {
   GuardOp({
     required this.id,
@@ -248,6 +249,10 @@ class GuardStore {
       _put('pdone:$roundId', {'ids': {...patrolLocalDone(roundId), pointId}.toList()});
 
   // ───── Cola de envío ─────
+  /// Retenidos que se le muestran al guarda (la evidencia y el "fue un error" son anexos internos).
+  List<GuardOp> get held => outbox.where((o) => o.error != null && !_internalKinds.contains(o.kind)).toList();
+  static const _internalKinds = {'evidence', 'panic_cancel'};
+
   List<GuardOp> get outbox => [for (final j in _list('outbox')) GuardOp.fromJson(j)];
   Future<void> _saveOutbox(List<GuardOp> l) => _put('outbox', [for (final o in l) o.toJson()]);
   List<GuardOp> get rejected => [for (final j in _list('rejected')) GuardOp.fromJson(j)];
@@ -276,7 +281,7 @@ class GuardStore {
       await _p.remove(_k('beat'));
     } on PostgrestException catch (e) {
       // El servidor lo rechazó (no es un problema de señal): no tiene caso reintentarlo.
-      if (_isRejection(e)) await _p.remove(_k('beat'));
+      if (_isHeld(e) || _isInvalid(e)) await _p.remove(_k('beat'));
     } catch (_) {
       // Sin señal: se reintenta.
     }
@@ -304,7 +309,7 @@ class GuardStore {
   /// Lee la ubicación en segundo plano y la pone en la cola como evidencia del registro. Nunca estorba al guarda.
   Future<void> _attachPlace(GuardOp op, String kind) async {
     try {
-      final pos = await readPlace(limit: const Duration(seconds: 6));
+      final pos = await readPlace(limit: const Duration(seconds: 6), quiet: true);
       await enqueueEvidence(kind, op.id, op.params['p_site_id'] ?? op.params['_site'], pos, op.at);
     } catch (e, st) {
       // La evidencia es un extra: si falla, el registro ya está en la cola y sale igual.
@@ -336,13 +341,16 @@ class GuardStore {
   }
 
   /// Envía en orden lo pendiente. Si no hay señal, se detiene y lo intenta después.
-  /// Lo que el servidor rechaza (por ejemplo, el guarda ya no está asignado) se aparta y se muestra.
+  /// Un registro sin permiso o fuera de regla (por ejemplo, el guarda ya no está asignado) NO se descarta:
+  /// queda retenido en la cola, junto con lo que depende de él, y los demás siguen saliendo.
+  /// Solo se aparta lo que nunca podrá entrar (datos inválidos o repetidos). Un pánico nunca se aparta.
   Future<SyncResult> sync() async {
     if (_syncing) return SyncResult(sent: 0, pending: outbox.length);
     if (outbox.isEmpty) return const SyncResult(sent: 0, pending: 0);
     _syncing = true;
     var sent = 0;
     var bad = 0;
+    final waiting = <String>{}; // ids que en esta pasada no salieron
     try {
       // Después de horas sin señal la sesión vence: se renueva antes de enviar, para que el servidor
       // no rechace (ni se pierda) nada por eso.
@@ -357,15 +365,28 @@ class GuardStore {
       }
       while (true) {
         final q = outbox;
-        if (q.isEmpty) return SyncResult(sent: sent, pending: 0, online: sent > 0 || bad > 0 ? true : null, rejected: bad);
-        final op = q.first;
+        final next = q.where((o) => !waiting.contains(o.id));
+        if (next.isEmpty) {
+          return SyncResult(sent: sent, pending: q.length, online: sent > 0 || bad > 0 || waiting.isNotEmpty ? true : null, rejected: bad);
+        }
+        final op = next.first;
+        if (_dependsOn(op, waiting)) {
+          waiting.add(op.id);
+          continue;
+        }
         try {
           results[op.id] = await _send(op);
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
-          if (_isRejection(e)) {
+          final panic = op.kind == 'panic' || op.kind == 'panic_cancel';
+          if (panic || _isHeld(e)) {
+            await _hold(op, e.message);
+            waiting.add(op.id);
+            continue;
+          }
+          if (_isInvalid(e)) {
             await _reject(op, e.message);
             bad++;
             continue;
@@ -374,7 +395,12 @@ class GuardStore {
         } on StorageException catch (e) {
           final m = e.message.toLowerCase();
           final authProblem = m.contains('jwt') || m.contains('token') || m.contains('expired') || e.statusCode == '401';
-          if (!authProblem && const {'400', '403', '413', '415'}.contains(e.statusCode)) {
+          if (!authProblem && e.statusCode == '403') {
+            await _hold(op, 'La foto no se pudo subir: ${e.message}');
+            waiting.add(op.id);
+            continue;
+          }
+          if (!authProblem && const {'400', '413', '415'}.contains(e.statusCode)) {
             await _reject(op, 'La foto no se pudo subir: ${e.message}');
             bad++;
             continue;
@@ -430,8 +456,26 @@ class GuardStore {
     }
   }
 
-  bool _isRejection(PostgrestException e) =>
-      const {'22023', '42501', 'P0001', '23505', '23503', '23514', '22P02'}.contains(e.code);
+  /// Sin permiso o fuera de regla: puede cambiar (reactivan al guarda, lo asignan, prenden el módulo).
+  bool _isHeld(PostgrestException e) => const {'42501', 'P0001'}.contains(e.code);
+
+  /// El dato en sí nunca va a entrar.
+  bool _isInvalid(PostgrestException e) => const {'22023', '23505', '23503', '23514', '22P02'}.contains(e.code);
+
+  /// Registros que apuntan a otro: la foto a su ingreso, la salida al ingreso, la evidencia a su registro.
+  static const _refKeys = ['entry_id', 'p_log_id', 'p_ref_id', 'p_id', 'p_panic_id'];
+  bool _dependsOn(GuardOp op, Set<String> ids) =>
+      _refKeys.any((k) => op.params[k] != op.id && ids.contains(op.params[k]));
+
+  Future<void> _hold(GuardOp op, String why) async {
+    final q = outbox;
+    final i = q.indexWhere((o) => o.id == op.id);
+    if (i < 0) return;
+    // La primera vez se anota en nuestra base para que alguien lo revise.
+    if (q[i].error == null) ErrorReporter.report(StateError('registro retenido: $why'), StackTrace.current, area: 'cola:${op.kind}');
+    q[i].error = why;
+    await _saveOutbox(q);
+  }
 
   Future<void> _markSynced(GuardOp op) async {
     final site = (op.params['p_site_id'] ?? op.params['_site']) as String?;

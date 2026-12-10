@@ -54,7 +54,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
           .select('kind, label, phone')
           .eq('site_id', widget.siteId)
           .eq('active', true)
-          .order('sort_order');
+          .order('sort_order').limit(kMaxRows);
       if (!mounted) return;
       setState(() {
         _nums = [for (final r in rows) EmergencyNumber.fromMap(r)];

@@ -69,7 +69,7 @@ class CompanyRow {
 }
 
 Future<List<CompanyRow>> loadCompanies() async {
-  final rows = await supabase.from('company_summary').select().order('name');
+  final rows = await supabase.from('company_summary').select().order('name').limit(kMaxRows);
   return [for (final r in rows) CompanyRow.fromRow(r)];
 }
 
@@ -329,6 +329,6 @@ bool nitLooksValid(String raw) {
 
 /// Países disponibles para elegir al crear una empresa (solo los cargados y activos en la tabla `countries`).
 Future<List<(String, String)>> loadCountries() async {
-  final rows = await supabase.from('countries').select('code, name').eq('active', true).order('name');
+  final rows = await supabase.from('countries').select('code, name').eq('active', true).order('name').limit(kMaxRows);
   return [for (final r in rows) (r['code'] as String, r['name'] as String)];
 }
