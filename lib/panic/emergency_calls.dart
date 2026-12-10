@@ -137,7 +137,10 @@ class _EmergencyCallsPage extends StatelessWidget {
                 const SizedBox(height: 14),
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white, side: const BorderSide(color: Colors.white), minimumSize: const Size.fromHeight(56)),
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.transparent, // el tema pinta blanco: sin esto el texto no se ve
+                      side: const BorderSide(color: Colors.white),
+                      minimumSize: const Size.fromHeight(56)),
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Cerrar', style: TextStyle(fontSize: 19)),
                 ),

@@ -13,6 +13,7 @@ import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
+import '../../panic/panic_sms.dart';
 import '../../supabase.dart';
 import 'guard_alert_chat.dart';
 import 'guard_faults_page.dart';
@@ -120,7 +121,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// SMS de respaldo desde la línea del teléfono (no necesita internet):
   /// sin señal → a los 15 s, si el pánico sigue en cola; con señal → si nadie lo atiende en 2 min.
   /// Va a los supervisores del sitio y a la administración (ver `sms_contacts` en guard_context).
-  Future<void> _panicBackup(String id, bool queued, double? lat, double? lng) async {
+  Future<void> _panicBackup(String id, bool queued, Place pos) async {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null || !NativeAlarm.available) return;
@@ -151,10 +152,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final numbers = readNumbers();
     if (numbers.isEmpty) return;
     final me = s.ctx?['guard'] as Map?;
-    final text = 'PANICO SaaS-DAG: ${me?['name'] ?? 'Guarda'} en ${site['name'] ?? 'su sitio'}, ${hhmm(start)}.'
-        '${queued ? ' No ha llegado al sistema.' : ' Nadie lo ha atendido.'}'
-        '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
-        '${(me?['phone'] as String?)?.isNotEmpty == true ? ' Llame al guarda: ${me!['phone']}' : ''}';
+    final text = panicSmsText(
+      name: (me?['name'] as String?) ?? 'Guarda',
+      site: (site['name'] as String?) ?? 'su sitio',
+      start: start,
+      queued: queued,
+      pos: pos.hasFix ? pos : await rememberedPlace(),
+      now: DateTime.now(),
+      phone: me?['phone'] as String?,
+    );
     if (_cancelledPanics.contains(id)) return; // el guarda dijo que fue un error: no se manda SMS de respaldo
     final sent = await sendPanicSms(numbers, text);
     if (!mounted || sent <= 0) return;
@@ -177,20 +183,18 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       'p_lng': pos.lng,
       'p_happened_at': DateTime.now().toUtc().toIso8601String(),
     };
-    final lat = pos.lat;
-    final lng = pos.lng;
     unawaited(s.store.enqueueEvidence('panic', id, site['site_id'], pos, DateTime.now()));
     try {
       await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
       unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
-      unawaited(_panicBackup(id, false, lat, lng));
+      unawaited(_panicBackup(id, false, pos));
       return 'sent';
     } catch (e, st) {
       // Sin señal o no aceptado: el pánico nunca se descarta. Queda en la cola y sale el SMS de respaldo.
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico-guarda');
       await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
       unawaited(s.sync());
-      unawaited(_panicBackup(id, true, lat, lng));
+      unawaited(_panicBackup(id, true, pos));
       return 'queued';
     }
   }

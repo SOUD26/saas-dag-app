@@ -166,7 +166,10 @@ class _WebcamPageState extends State<_WebcamPage> {
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white, minimumSize: const Size(0, 64), side: const BorderSide(color: Colors.white)),
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.transparent, // el tema pinta blanco: sin esto el texto no se ve
+                      minimumSize: const Size(0, 64),
+                      side: const BorderSide(color: Colors.white)),
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Cancelar', style: TextStyle(fontSize: 20)),
                 ),

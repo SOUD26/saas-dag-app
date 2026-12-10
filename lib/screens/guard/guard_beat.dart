@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../push/native_alarm.dart';
 import '../../gps_status.dart';
+import '../../place.dart';
 import 'guard_session.dart';
 import 'readers.dart' show newId;
 
@@ -106,6 +107,7 @@ class GuardBeat {
         lng = p.longitude;
         acc = p.accuracy;
         mocked = p.isMocked;
+        unawaited(rememberPlace(Place.fromPosition(p))); // para el SMS de pánico
       }
     } catch (_) {
       // Sin ubicación esta vez: el latido sale igual (el servidor sabrá que no hubo posición).
