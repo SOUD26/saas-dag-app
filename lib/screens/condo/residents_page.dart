@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
 import 'condo_data.dart';
 
@@ -286,7 +287,7 @@ class _HousesTabState extends State<_HousesTab> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Cargar titulares en lista'),
+        title: const Text('Cargar lista de dueños'),
         content: SizedBox(
           width: 480,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -406,11 +407,11 @@ class _HousesTabState extends State<_HousesTab> {
         ),
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text('$total casas · $withApp con la app', style: const TextStyle(color: AppColors.muted)),
+        child: Text('${casasText(total)} · $withApp con la app', style: const TextStyle(color: AppColors.muted)),
       ),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton.icon(onPressed: () => _editArea(), icon: const Icon(Icons.add_rounded), label: const Text('Fase o torre')),
-        OutlinedButton.icon(onPressed: _units.isEmpty ? null : _bulk, icon: const Icon(Icons.upload_rounded), label: const Text('Cargar titulares')),
+        FilledButton.icon(onPressed: () => _editArea(), icon: const Icon(Icons.add_rounded), label: const Text('Agregar fase o torre')),
+        OutlinedButton.icon(onPressed: _units.isEmpty ? null : _bulk, icon: const Icon(Icons.upload_rounded), label: const Text('Cargar lista de dueños')),
       ]),
       const SizedBox(height: 10),
       if (total > 12)
@@ -433,9 +434,9 @@ class _HousesTabState extends State<_HousesTab> {
             Row(children: [
               SizedBox(width: 16.0 * (a['_depth'] as int)),
               Expanded(
-                child: Text('${a['kind']} ${a['name']}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                child: Text(areaTitle(a['kind'], a['name']), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               ),
-              Text('${_units.where((u) => u['area_id'] == a['id']).length} casas', style: const TextStyle(color: AppColors.muted)),
+              Text(casasText(_units.where((u) => u['area_id'] == a['id']).length), style: const TextStyle(color: AppColors.muted)),
               PopupMenuButton<String>(
                 onSelected: (v) {
                   if (v == 'units') _editUnits(a);

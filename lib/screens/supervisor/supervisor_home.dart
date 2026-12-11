@@ -389,7 +389,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
             if (AppModules.on('monitoreo')) ...[
               const Divider(height: 1),
               _moreRow(Icons.support_agent_rounded, 'Cubrir monitoreo', _cover,
-                  sub: 'Con el código del administrador'),
+                  sub: 'Pida el código a la central de monitoreo o al administrador'),
             ],
           ]),
         ),

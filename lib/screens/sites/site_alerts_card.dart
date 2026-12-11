@@ -417,7 +417,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                               : attendSummary(a) != null
                                   ? '$sub · ${attendSummary(a)}'
                               : a['case_state'] == 'escalated'
-                                  ? '$sub · ${a['escalated_auto'] == true ? 'Escalada: nadie la atendió' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
+                                  ? '$sub · ${a['escalated_auto'] == true ? 'Nadie la atendió, pasó al administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
                                       ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null

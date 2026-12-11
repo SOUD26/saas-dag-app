@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'admin_ui.dart' show Panel, Pill, kOk;
 import 'supervisor_file_page.dart';
@@ -62,10 +63,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
 
   static String _ago(int? min) {
     if (min == null) return 'todavía no ha usado la app';
-    if (min < 1) return 'hace un momento';
-    if (min < 60) return 'hace $min min';
-    final h = min ~/ 60;
-    return 'hace $h h ${min % 60} min';
+    return agoMinutes(min);
   }
 
   @override

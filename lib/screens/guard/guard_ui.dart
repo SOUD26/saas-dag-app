@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/profile.dart' show AppRole;
 import '../../panic/panic.dart';
+import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
 
 // Pantallas del guarda: la app es blanco, negro y gris; el color queda SOLO para las alertas
@@ -593,9 +594,7 @@ String dayHhmm(DateTime d) {
 String sinceText(DateTime d) {
   final m = DateTime.now().difference(d).inMinutes;
   if (m < 1) return 'recién';
-  if (m < 60) return 'hace $m min';
-  final h = m ~/ 60;
-  return h == 1 ? 'hace 1 hora' : 'hace $h horas';
+  return agoMinutes(m);
 }
 
 /// Ingreso / Salida: los dos botones que más usa el guarda. Piezas oscuras con la flecha grande en

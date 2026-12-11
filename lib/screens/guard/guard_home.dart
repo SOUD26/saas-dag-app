@@ -759,7 +759,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
-            : 'Aún no ha iniciado turno');
+            : 'Turno sin iniciar');
 
     final home = GuardPage(
       title: 'Inicio',
@@ -815,18 +815,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ]),
           ),
-        if (s.pendingReport != null)
-          GuardAlertBanner(
-            level: GuardAlertLevel.red,
-            icon: Icons.assignment_late_rounded,
-            title: 'Llenar el parte del incidente',
-            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
-            onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
-              _changed();
-            },
-          ),
         // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).
         if (duty != null && !_gps.isOk)
           GuardAlertBanner(
@@ -857,12 +845,24 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
             child: Text(
                 s.staleReception
-                    ? 'Usted recibió el puesto hace tiempo y no lo entregó. Inicie su turno de hoy.'
+                    ? 'Toque el botón para empezar su turno de hoy.'
                     : 'Recibir el puesto y revisar el equipo',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
+        if (s.pendingReport != null)
+          GuardAlertBanner(
+            level: GuardAlertLevel.red,
+            icon: Icons.assignment_late_rounded,
+            title: 'Llenar el parte del incidente',
+            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
+              _changed();
+            },
+          ),
         // Qué sigue: con el turno por terminar, la acción principal es entregar el puesto.
         if (duty != null) ..._nextWhenOnDuty(s),
         // Los mensajes juntos en una sola tarjeta con su contador.

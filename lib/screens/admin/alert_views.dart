@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
+import '../../widgets/app_sheet.dart';
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
@@ -147,13 +149,7 @@ class AlertTile extends StatelessWidget {
 /// Tipo de alerta para el filtro: el título sin la parte variable (nombre, hora).
 String alertType(AAlert a) => alertTypeOfTitle(a.title);
 
-String _ago(DateTime t) {
-  final m = DateTime.now().difference(t).inMinutes;
-  if (m < 1) return 'ahora';
-  if (m < 60) return 'hace $m min';
-  if (m < 60 * 24) return 'hace ${m ~/ 60} h';
-  return 'hace ${m ~/ (60 * 24)} d';
-}
+String _ago(DateTime t) => agoFrom(t);
 
 /// Fila compacta de la lista "Por atender": tipo, sitio y hace cuánto.
 class _AlertRow extends StatelessWidget {
@@ -476,14 +472,7 @@ class _AlertsViewState extends State<AlertsView> {
 
 /// Detalle de una alerta y su revisión (solo el administrador revisa).
 Future<void> showAlertSheet(BuildContext context, AdminData d, AAlert a, Reload reload) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    constraints: const BoxConstraints(maxWidth: 640),
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    builder: (_) => SafeArea(child: _AlertSheet(d: d, a: a, reload: reload)),
-  );
+  return showAppSheet<void>(context, builder: (_) => _AlertSheet(d: d, a: a, reload: reload));
 }
 
 class _AlertSheet extends StatefulWidget {

@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../gate/gate_link_page.dart';
 import 'site_data.dart' show kOrange;
@@ -23,9 +24,7 @@ String _ago(String? iso) {
   if (d == null) return 'nunca';
   final m = DateTime.now().difference(d).inMinutes;
   if (m < 2) return 'ahora';
-  if (m < 60) return 'hace $m min';
-  if (m < 60 * 24) return 'hace ${m ~/ 60} h';
-  return 'hace ${m ~/ (60 * 24)} días';
+  return agoMinutes(m);
 }
 
 String _err(Object e) => e is PostgrestException ? e.message : 'Revisa tu conexión.';
