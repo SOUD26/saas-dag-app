@@ -22,6 +22,11 @@ void main() {
     expect(gt.check('+506 8888 1234'), isNull);
     expect(gt.check('+50'), isNotNull);
   });
+  test('el detalle muestra el código', () {
+    expect(gt.show('+50255551234'), '+502 5555 1234');
+    expect(gt.show('55551234'), '+502 5555 1234');
+    expect(gt.show(null), '');
+  });
   test('para WhatsApp siempre sale con código', () {
     expect(gt.dialable('55551234'), '50255551234');
     expect(gt.dialable('+50255551234'), '50255551234');

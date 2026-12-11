@@ -1,4 +1,5 @@
--- País por empresa, parte 2: código de país del teléfono y documentos según el país.
+-- País por empresa, parte 2: código de país del teléfono y estructura para documentos según el país
+-- (hoy solo Guatemala; no se agrega ninguna regla legal de otro país aquí).
 -- Solo agrega. Las empresas existentes (todas Guatemala) conservan todo y reciben la tarjeta de salud.
 -- Agregar un país = una fila en countries (+ sus tipos de documento con country_code); sin APK nuevo.
 
@@ -8,10 +9,8 @@ alter table public.countries
 
 update public.countries set dial_code = '502', phone_digits = 8 where code = 'GT';
 
--- Costa Rica: se ofrece al crear empresa. Sin reglas de placa todavía (no se inventan): la placa queda sin marcar.
-insert into public.countries (code, name, currency, dial_code, phone_digits)
-values ('CR', 'Costa Rica', 'CRC', '506', 8)
-on conflict (code) do nothing;
+-- Los demás países y sus reglas legales (documentos, ID, placas) se cargan después, con revisión de abogado:
+-- cada país nuevo = una fila en countries con dial_code y phone_digits, más sus tipos de documento.
 
 -- Tipos de documento: country_code vacío = todos los países; con código = solo empresas de ese país.
 alter table public.document_types
@@ -40,7 +39,6 @@ begin
     ('driver_license',        'Licencia de vehículo (tipo A, B o C)',    'staff',   '{supervisor,guard}',               true,  false, 70,  null),
     ('motorcycle_license',    'Licencia de moto (tipo M)',               'staff',   '{supervisor,guard}',               true,  false, 75,  null),
     ('health_card',           'Tarjeta de salud',                        'staff',   '{company_admin,supervisor,guard}', true,  false, 80,  'GT'),
-    ('social_security',       'Seguro social (CCSS)',                    'staff',   '{company_admin,supervisor,guard}', false, false, 85,  'CR'),
     ('digessp_license',       'Licencia de operación (DIGESSP)',         'company', '{}',                               true,  true,  10,  'GT'),
     ('legal_rep_appointment', 'Nombramiento del representante legal',    'company', '{}',                               true,  false, 20,  null),
     ('commerce_patent',       'Patente de comercio',                     'company', '{}',                               false, false, 30,  null),

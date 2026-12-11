@@ -77,10 +77,28 @@ class PhoneRules {
     return s;
   }
 
+  /// Para ver el detalle: "+502 5555 1234". El teléfono viejo sin código sale con el código de este país.
+  String show(String? stored) {
+    final t = (stored ?? '').trim();
+    if (t.isEmpty) return '';
+    final n = _digits(t);
+    if (t.startsWith('+')) {
+      if (n.startsWith(dial) && n.length - dial.length == digits) return '+$dial ${_group(n.substring(dial.length))}';
+      return '+$n';
+    }
+    return n.length == digits ? '+$dial ${_group(n)}' : t;
+  }
+
+  static String _group(String n) => n.length == 8 ? '${n.substring(0, 4)} ${n.substring(4)}' : n;
+
   /// Solo dígitos con código de país, listo para WhatsApp.
   String dialable(String stored) {
     final n = _digits(stored);
     if (stored.trim().startsWith('+')) return n;
     return n.length == digits ? '$dial$n' : n;
   }
+}
+
+extension PhoneText on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

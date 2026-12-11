@@ -133,15 +133,20 @@ begin
     r := pg_temp.t(r, 'L3 solo 30, 60 o 90 días', false);
   exception when others then r := pg_temp.t(r, 'L3 solo 30, 60 o 90 días', sqlstate = '22023'); end;
   d := public.snooze_document_alert(c1, t_lic, 90, 'Esperando la resolución de la renovación');
-  r := pg_temp.t(r, 'L4 el aplazo nunca pasa del vencimiento', d = current_date + 20);
+  r := pg_temp.t(r, 'L4 pide 90 días pero se ajusta a una semana antes del vencimiento', d = current_date + 13);
   select count(*) into n from public.document_alerts(c1, 30) where owner_kind = 'company' and type_key = 'digessp_license';
   r := pg_temp.t(r, 'L5 con aplazo vigente el aviso no sale (0)', n = 0);
-  select count(*) into n from public.document_snoozes where company_id = c1 and length(note) >= 5 and created_by = u_admin;
+  select count(*) into n from public.document_snoozes where company_id = c1 and length(note) >= 5 and created_by = u_admin and kind = 'snooze';
   r := pg_temp.t(r, 'L6 el aplazo queda guardado con quién y por qué (1)', n = 1);
   begin
-    insert into public.document_snoozes (company_id, type_id, days, until, note) values (c1, t_lic, 30, current_date + 5, 'directo no');
+    insert into public.document_snoozes (company_id, type_id, document_id, days, until, note)
+    values (c1, t_lic, (select id from public.documents where company_id = c1 limit 1), 30, current_date + 5, 'directo no');
     r := pg_temp.t(r, 'L7 no se escribe aplazo por fuera de la función', false);
   exception when others then r := pg_temp.t(r, 'L7 no se escribe aplazo por fuera de la función', true); end;
+  begin
+    perform public.snooze_document_alert(c1, t_lic, 30, 'Quiero no renovar', 'no_renew');
+    r := pg_temp.t(r, 'L7b no renovar solo después de vencida', false);
+  exception when others then r := pg_temp.t(r, 'L7b no renovar solo después de vencida', sqlstate = '22023'); end;
   reset role;
 
   perform pg_temp.as_user(u_other_admin);
@@ -153,20 +158,48 @@ begin
   r := pg_temp.t(r, 'L9 otra empresa no ve aplazos ajenos (0)', n = 0);
   reset role;
 
-  -- el aplazo vencido hace volver el aviso
+  -- el aplazo terminado hace volver el aviso
   update public.document_snoozes set until = current_date - 1 where company_id = c1;
   perform pg_temp.as_user(u_admin);
   select count(*) into n from public.document_alerts(c1, 30) where owner_kind = 'company' and type_key = 'digessp_license';
-  r := pg_temp.t(r, 'L10 al vencer el aplazo el aviso vuelve (1)', n = 1);
+  r := pg_temp.t(r, 'L10 al terminar el aplazo el aviso vuelve (1)', n = 1);
   reset role;
 
-  -- vencida: no se pospone
-  update public.documents set expires_on = current_date - 3 where company_id = c1 and type_id = t_lic;
+  -- faltan 7 días o menos: no se pospone
+  update public.documents set expires_on = current_date + 5 where company_id = c1 and type_id = t_lic;
   perform pg_temp.as_user(u_admin);
   begin
-    perform public.snooze_document_alert(c1, t_lic, 30, 'Intento con licencia vencida');
-    r := pg_temp.t(r, 'L11 una licencia vencida no se pospone', false);
-  exception when others then r := pg_temp.t(r, 'L11 una licencia vencida no se pospone', sqlstate = '22023'); end;
+    perform public.snooze_document_alert(c1, t_lic, 30, 'Intento a una semana de vencer');
+    r := pg_temp.t(r, 'L11 a 7 días o menos no se pospone', false);
+  exception when others then r := pg_temp.t(r, 'L11 a 7 días o menos no se pospone', sqlstate = '22023'); end;
+  reset role;
+
+  -- vencida: se puede posponer el aviso, y el estado sigue vencido
+  update public.documents set expires_on = current_date - 3 where company_id = c1 and type_id = t_lic;
+  perform pg_temp.as_user(u_admin);
+  d := public.snooze_document_alert(c1, t_lic, 30, 'Renovación en trámite, vencida');
+  r := pg_temp.t(r, 'L12 vencida: se pospone el aviso 30 días', d = current_date + 30);
+  select count(*) into n from public.document_alerts(c1, 30) where owner_kind = 'company' and type_key = 'digessp_license';
+  r := pg_temp.t(r, 'L13 vencida pospuesta: el aviso no sale (0)', n = 0);
+  select count(*) into n from public.documents where company_id = c1 and type_id = t_lic and expires_on < current_date;
+  r := pg_temp.t(r, 'L14 la licencia sigue figurando vencida (1)', n = 1);
+  -- renovación: documento nuevo, el aplazo del viejo no lo esconde
+  reset role;
+  insert into public.documents (company_id, type_id, number, expires_on) values (c1, t_lic, 'LIC-2', current_date + 10);
+  perform pg_temp.as_user(u_admin);
+  select count(*) into n from public.document_alerts(c1, 30) where owner_kind = 'company' and type_key = 'digessp_license';
+  r := pg_temp.t(r, 'L15 la renovación nueva avisa por su cuenta (1)', n = 1);
+  reset role;
+  -- no renovar tras vencida
+  update public.documents set expires_on = current_date - 1 where company_id = c1 and number = 'LIC-2';
+  perform pg_temp.as_user(u_admin);
+  d := public.snooze_document_alert(c1, t_lic, null, 'Decidimos no renovar esta licencia', 'no_renew');
+  select count(*) into n from public.document_alerts(c1, 30) where owner_kind = 'company' and type_key = 'digessp_license';
+  r := pg_temp.t(r, 'L16 no renovar cierra el aviso (0)', n = 0 and d = 'infinity'::date);
+  begin
+    perform public.snooze_document_alert(c1, t_lic, 30, 'ab');
+    r := pg_temp.t(r, 'L2b sin nota (de nuevo) no se pospone', false);
+  exception when others then r := pg_temp.t(r, 'L2b sin nota (de nuevo) no se pospone', sqlstate = '22023'); end;
   reset role;
 
   -- ===== 3. Términos de uso =====
@@ -202,19 +235,17 @@ begin
   -- ===== 4. País =====
   perform set_config('request.jwt.claims', '{}', true);
   r := pg_temp.t(r, 'P1 Guatemala: 502 y 8 dígitos', exists (select 1 from public.countries where code = 'GT' and dial_code = '502' and phone_digits = 8));
-  r := pg_temp.t(r, 'P2 Costa Rica se ofrece: 506 y 8 dígitos', exists (select 1 from public.countries where code = 'CR' and active and dial_code = '506' and phone_digits = 8));
   r := pg_temp.t(r, 'P3 la empresa nueva sin país queda en Guatemala', (select country_code from public.companies where id = c1) = 'GT');
-  r := pg_temp.t(r, 'P4 empresa GT: tiene tarjeta de salud y no seguro social',
-    exists (select 1 from public.document_types where company_id = c1 and key = 'health_card')
-    and not exists (select 1 from public.document_types where company_id = c1 and key = 'social_security'));
-  insert into public.companies (id, name, country_code) values (c3, 'Empresa Costa Rica', 'CR');
-  r := pg_temp.t(r, 'P4b empresa CR: seguro social sí, tarjeta de salud y DIGESSP no',
-    exists (select 1 from public.document_types where company_id = c3 and key = 'social_security')
-    and not exists (select 1 from public.document_types where company_id = c3 and key in ('health_card', 'digessp_license', 'rtu')));
-  update public.companies set country_code = 'CR' where id = c1;
-  r := pg_temp.t(r, 'P4c al cambiar de país se suman los tipos nuevos y no se borra nada',
-    exists (select 1 from public.document_types where company_id = c1 and key = 'social_security')
-    and exists (select 1 from public.document_types where company_id = c1 and key = 'digessp_license'));
+  r := pg_temp.t(r, 'P4 empresa GT: tiene tarjeta de salud',
+    exists (select 1 from public.document_types where company_id = c1 and key = 'health_card'));
+  insert into public.countries (code, name, dial_code, phone_digits) values ('EC', 'Ecuador (prueba)', '593', 9);
+  insert into public.companies (id, name, country_code) values (c3, 'Empresa otro país', 'EC');
+  r := pg_temp.t(r, 'P4b empresa de otro país: sin tipos propios de Guatemala',
+    not exists (select 1 from public.document_types where company_id = c3 and key in ('health_card', 'digessp_license', 'rtu'))
+    and exists (select 1 from public.document_types where company_id = c3 and key = 'dpi'));
+  update public.companies set country_code = 'EC' where id = c1;
+  r := pg_temp.t(r, 'P4c al cambiar de país no se borra ningún tipo',
+    exists (select 1 from public.document_types where company_id = c1 and key = 'digessp_license'));
   update public.companies set country_code = 'GT' where id = c1;
   r := pg_temp.t(r, 'P5 los tipos propios de Guatemala quedan marcados GT',
     (select count(*) from public.document_types where company_id = c1 and key in ('digessp_license', 'rtu', 'digecam_authorization') and country_code = 'GT') = 3);

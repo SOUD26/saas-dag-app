@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../legal/terms_status_panel.dart';
 import '../../models/profile.dart';
 import '../../theme.dart';
+import '../../widgets/phone.dart';
 import '../admin/admin_access.dart';
 import '../admin/admin_data.dart';
 import '../admin/admin_home.dart';
@@ -399,7 +400,7 @@ class _CompanyPageState extends State<CompanyPage> {
         child: Column(
           children: [
             _row('Representante', info.legalRep ?? '—'),
-            _row('Teléfono', info.phone ?? '—'),
+            _row('Teléfono', PhoneRules.current.show(info.phone).ifEmpty('—')),
             _row('Correo', info.email ?? '—'),
             _row(
               'Dirección',

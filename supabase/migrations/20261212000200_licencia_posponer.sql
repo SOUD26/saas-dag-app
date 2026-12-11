@@ -1,20 +1,25 @@
--- Posponer el aviso de un documento de la EMPRESA (licencia DIGESSP y demás) 30, 60 o 90 días, con nota obligatoria.
--- No borra el aviso: queda escondido hasta la fecha del aplazo y vuelve solo. Nunca más allá del vencimiento:
--- el día que vence, el aviso regresa. Una licencia ya vencida o que falta NO se puede posponer.
--- El historial de aplazos queda guardado (quién, cuándo, hasta cuándo y por qué).
+-- Posponer el aviso de un documento de la EMPRESA (licencia DIGESSP y demás), siempre con nota obligatoria.
+--  * Antes de vencer: 30, 60 o 90 días, pero nunca más allá de UNA SEMANA ANTES del vencimiento (si se pide más,
+--    se ajusta sola a esa fecha). Si faltan 7 días o menos, no se pospone: hay que renovar.
+--  * Ya vencida: el administrador puede posponer el aviso 30/60/90 días o decidir NO RENOVAR (el aviso se cierra).
+--  * El estado de la licencia sigue diciendo "vencida": solo se esconde el aviso. El aplazo vale para ESE documento;
+--    si se registra una renovación, el documento nuevo avisa de nuevo.
+-- Queda el historial (quién, cuándo, hasta cuándo y por qué).
 
 create table if not exists public.document_snoozes (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references public.companies(id) on delete cascade,
   type_id uuid not null references public.document_types(id),
-  document_id uuid references public.documents(id) on delete set null,
-  days smallint not null check (days in (30, 60, 90)),
+  document_id uuid not null references public.documents(id) on delete cascade,
+  kind text not null default 'snooze' check (kind in ('snooze', 'no_renew')),
+  days smallint check (days in (30, 60, 90)),
   until date not null,
   note text not null check (length(btrim(note)) >= 5),
   created_at timestamptz not null default now(),
-  created_by uuid default auth.uid() references public.profiles(id) on delete set null
+  created_by uuid default auth.uid() references public.profiles(id) on delete set null,
+  constraint document_snoozes_kind_days check ((kind = 'snooze' and days is not null) or (kind = 'no_renew' and days is null))
 );
-create index if not exists document_snoozes_active_idx on public.document_snoozes (company_id, type_id, until desc);
+create index if not exists document_snoozes_active_idx on public.document_snoozes (document_id, until desc);
 
 alter table public.document_snoozes enable row level security;
 drop policy if exists document_snoozes_select on public.document_snoozes;
@@ -23,7 +28,9 @@ create policy document_snoozes_select on public.document_snoozes for select to a
 revoke all on public.document_snoozes from anon;
 revoke insert, update, delete, truncate, references, trigger on public.document_snoozes from authenticated;
 
-create or replace function public.snooze_document_alert(p_company uuid, p_type uuid, p_days integer, p_note text)
+-- Devuelve la fecha hasta la que queda escondido el aviso ('infinity' si se decidió no renovar).
+create or replace function public.snooze_document_alert(
+  p_company uuid, p_type uuid, p_days integer, p_note text, p_kind text default 'snooze')
 returns date
 language plpgsql security definer set search_path = ''
 as $$
@@ -35,11 +42,14 @@ begin
   if not private.is_admin_of(p_company) then
     raise exception 'no autorizado' using errcode = '42501';
   end if;
-  if p_days not in (30, 60, 90) then
-    raise exception 'El aplazo es de 30, 60 o 90 días.' using errcode = '22023';
+  if p_kind not in ('snooze', 'no_renew') then
+    raise exception 'Opción no válida.' using errcode = '22023';
   end if;
   if v_note is null or length(v_note) < 5 then
-    raise exception 'Escriba por qué se pospone (la nota es obligatoria).' using errcode = '22023';
+    raise exception 'Escriba por qué (la nota es obligatoria).' using errcode = '22023';
+  end if;
+  if p_kind = 'snooze' and p_days not in (30, 60, 90) then
+    raise exception 'El aplazo es de 30, 60 o 90 días.' using errcode = '22023';
   end if;
   if not exists (select 1 from public.document_types t
                   where t.id = p_type and t.company_id = p_company and t.applies_to = 'company' and t.active) then
@@ -51,19 +61,32 @@ begin
   if not found or v_doc.expires_on is null then
     raise exception 'Este documento no está registrado: regístrelo, no se pospone.' using errcode = '22023';
   end if;
-  if v_doc.expires_on <= current_date then
-    raise exception 'Ya venció o vence hoy: renuévelo, no se puede posponer.' using errcode = '22023';
+
+  if p_kind = 'no_renew' then
+    if v_doc.expires_on >= current_date then
+      raise exception 'Solo se decide no renovar cuando ya venció.' using errcode = '22023';
+    end if;
+    v_until := 'infinity'::date;
+  elsif v_doc.expires_on >= current_date then
+    -- antes de vencer: nunca más allá de una semana antes del vencimiento
+    if v_doc.expires_on - 7 <= current_date then
+      raise exception 'Vence en una semana o menos: renuévela, ya no se pospone el aviso.' using errcode = '22023';
+    end if;
+    v_until := least(current_date + p_days, v_doc.expires_on - 7);
+  else
+    v_until := current_date + p_days;
   end if;
-  v_until := least(current_date + p_days, v_doc.expires_on);
-  insert into public.document_snoozes (company_id, type_id, document_id, days, until, note)
-  values (p_company, p_type, v_doc.id, p_days::smallint, v_until, v_note);
+
+  insert into public.document_snoozes (company_id, type_id, document_id, kind, days, until, note)
+  values (p_company, p_type, v_doc.id, p_kind, case when p_kind = 'snooze' then p_days::smallint end, v_until, v_note);
   insert into public.audit_log (company_id, actor, action, detail)
-  values (p_company, (select auth.uid()), 'document_snooze',
-          (select t.name from public.document_types t where t.id = p_type) || ' · hasta ' || v_until::text);
+  values (p_company, (select auth.uid()), case p_kind when 'no_renew' then 'document_no_renew' else 'document_snooze' end,
+          (select t.name from public.document_types t where t.id = p_type)
+          || case when p_kind = 'snooze' then ' · hasta ' || v_until::text else '' end);
   return v_until;
 end $$;
-revoke all on function public.snooze_document_alert(uuid, uuid, integer, text) from public, anon;
-grant execute on function public.snooze_document_alert(uuid, uuid, integer, text) to authenticated;
+revoke all on function public.snooze_document_alert(uuid, uuid, integer, text, text) from public, anon;
+grant execute on function public.snooze_document_alert(uuid, uuid, integer, text, text) to authenticated;
 
 -- document_alerts: igual que antes, y los documentos de la empresa con aplazo vigente no salen.
 create or replace function public.document_alerts(p_company uuid default null, p_days integer default 30)
@@ -100,7 +123,7 @@ begin
     join public.document_types t on t.company_id = c.id and t.applies_to = 'company' and t.active
     left join cur on cur.company_id = c.id and cur.type_id = t.id
     where c.active
-      and not exists (select 1 from public.document_snoozes z where z.company_id = c.id and z.type_id = t.id and z.until > current_date)
+      and not exists (select 1 from public.document_snoozes z where z.document_id = cur.id and z.until > current_date)
       and ((cur.id is null and t.required) or (cur.expires_on is not null and cur.expires_on <= v_limit))
     order by 11 nulls first, 4, 8;
     return;
@@ -168,7 +191,7 @@ begin
     join public.document_types t on t.company_id = co.id and t.applies_to = 'company' and t.active
     left join company_cur cc on cc.type_id = t.id
     where v_admin and co.id = p_company
-      and not exists (select 1 from public.document_snoozes z where z.company_id = co.id and z.type_id = t.id and z.until > current_date)
+      and not exists (select 1 from public.document_snoozes z where z.document_id = cc.id and z.until > current_date)
       and ((cc.id is null and t.required) or (cc.expires_on is not null and cc.expires_on <= v_limit))
   ),
   client_cur as (

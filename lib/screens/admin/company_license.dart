@@ -9,7 +9,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/date_field.dart';
 import 'admin_ui.dart';
-import 'staff_file.dart' show daysFromToday, fmtDate, isoDate, parseDmy, parseIsoDate;
+import 'staff_file.dart' show daysFromToday, fmtDate, isoDate, parseDmy, parseIsoDate, todayDate;
 
 Future<void> openCompanyLicense(BuildContext context, {required String companyId, String typeKey = 'digessp_license'}) {
   return Navigator.of(context).push<void>(
@@ -70,7 +70,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
           .limit(1);
       final snoozes = await supabase
           .from('document_snoozes')
-          .select('days, until, note, created_at, profiles(full_name)')
+          .select('kind, days, until, note, created_at, profiles(full_name)')
           .eq('company_id', widget.companyId)
           .eq('type_id', type['id'] as String)
           .order('created_at', ascending: false)
@@ -186,7 +186,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
     }
   }
 
-  Future<void> _snooze() async {
+  Future<void> _snooze({bool noRenew = false}) async {
     var days = 30;
     final note = TextEditingController();
     String? error;
@@ -194,15 +194,19 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          title: const Text('Posponer el aviso'),
+          title: Text(noRenew ? 'Decidir no renovar' : 'Posponer el aviso'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text(
-                'El aviso no se borra: se esconde y vuelve solo cuando termina el aplazo o el día que vence la licencia, lo que ocurra primero.',
-                style: TextStyle(color: AppColors.muted),
+              Text(
+                noRenew
+                    ? 'El aviso se cierra y la licencia sigue figurando como vencida. Si más adelante registra una renovación, vuelve a avisar.'
+                    : (daysFromToday(_expiry!) > 0
+                        ? 'El aviso no se borra: se esconde y vuelve solo al terminar el aplazo, o una semana antes del vencimiento si el aplazo pasaría de ahí.'
+                        : 'La licencia sigue figurando como vencida; solo se esconde el aviso hasta que termine el aplazo.'),
+                style: const TextStyle(color: AppColors.muted),
               ),
               const SizedBox(height: 12),
-              SegmentedButton<int>(
+              if (!noRenew) SegmentedButton<int>(
                 segments: const [
                   ButtonSegment(value: 30, label: Text('30 días')),
                   ButtonSegment(value: 60, label: Text('60 días')),
@@ -217,7 +221,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                 maxLines: 3,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  labelText: 'Por qué se pospone *',
+                  labelText: noRenew ? 'Por qué no se renueva *' : 'Por qué se pospone *',
                   hintText: 'Ej. La renovación está en trámite en DIGESSP',
                   errorText: error,
                 ),
@@ -236,11 +240,23 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                   final r = await supabase.rpc('snooze_document_alert', params: {
                     'p_company': widget.companyId,
                     'p_type': _type!['id'],
-                    'p_days': days,
+                    'p_days': noRenew ? null : days,
                     'p_note': note.text.trim(),
+                    'p_kind': noRenew ? 'no_renew' : 'snooze',
                   });
                   final until = parseIsoDate(r);
-                  if (ctx.mounted) Navigator.pop(ctx, until == null ? 'ok' : fmtDate(until));
+                  final asked = todayDate().add(Duration(days: days));
+                  final adjusted = !noRenew && until != null && until.isBefore(asked);
+                  if (ctx.mounted) {
+                    Navigator.pop(
+                      ctx,
+                      noRenew
+                          ? 'no renovar'
+                          : (adjusted
+                              ? 'ajustado a ${fmtDate(until)}: una semana antes del vencimiento'
+                              : 'hasta ${fmtDate(until!)}'),
+                    );
+                  }
                 } catch (e) {
                   setD(() => error = _err(e));
                 }
@@ -254,7 +270,9 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
     note.dispose();
     if (done == null) return;
     await _load();
-    if (mounted) toast(context, 'Aviso pospuesto hasta $done.');
+    if (mounted) {
+      toast(context, done == 'no renovar' ? 'Listo: se decidió no renovar y el aviso se cerró.' : 'Aviso pospuesto $done.');
+    }
   }
 
   Widget _status() {
@@ -287,7 +305,8 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
   @override
   Widget build(BuildContext context) {
     final exp = _expiry;
-    final canSnooze = _doc != null && exp != null && daysFromToday(exp) > 0;
+    final expired = exp != null && daysFromToday(exp) < 0;
+    final canSnooze = _doc != null && exp != null && (expired || daysFromToday(exp) > 7);
     return Scaffold(
       appBar: AppBar(title: Text((_type?['name'] as String?) ?? 'Licencia de operación')),
       body: _loading
@@ -328,10 +347,19 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                                 label: const Text('Posponer aviso'),
                               ),
                           ]),
+                          if (expired)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: OutlinedButton.icon(
+                                onPressed: _busy ? null : () => _snooze(noRenew: true),
+                                icon: const Icon(Icons.block_rounded),
+                                label: const Text('No renovar'),
+                              ),
+                            ),
                           if (!canSnooze)
                             const Padding(
                               padding: EdgeInsets.only(top: 6),
-                              child: Text('Una licencia vencida no se pospone: hay que renovarla.',
+                              child: Text('Vence en una semana o menos: renuévela; el aviso ya no se pospone.',
                                   style: TextStyle(color: AppColors.muted, fontSize: 12)),
                             ),
                         ],
@@ -356,7 +384,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Panel(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('${s['days']} días · hasta ${fmtDate(parseIsoDate(s['until'])!)}',
+                              Text(s['kind'] == 'no_renew' ? 'Se decidió no renovar' : '${s['days']} días · hasta ${fmtDate(parseIsoDate(s['until'])!)}',
                                   style: const TextStyle(fontWeight: FontWeight.w700)),
                               Text('${s['note']}'),
                               Text(
