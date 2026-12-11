@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../supabase.dart';
 import 'files.dart';
+import 'guard_log_detail.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
@@ -249,11 +250,13 @@ class _GuardLogPageState extends State<GuardLogPage> {
           ),
         ],
         for (final o in pending)
-          _entry(cat: o.params['p_category'] as String? ?? '', time: hhmm(o.at), body: o.params['p_body'] as String?, unsent: true),
+          _entry(cat: o.params['p_category'] as String? ?? '', time: hhmm(o.at), at: o.at, body: o.params['p_body'] as String?, unsent: true),
         for (final r in _recent)
           _entry(
             cat: r['category'] as String? ?? '',
             time: dayHhmm(DateTime.parse(r['happened_at'] as String)),
+            at: DateTime.parse(r['happened_at'] as String),
+            id: r['id'] as String?,
             body: r['body'] as String?,
             who: _who(r),
           ),
@@ -271,18 +274,32 @@ class _GuardLogPageState extends State<GuardLogPage> {
     return [if (role != null) role, if (name != null) name].join(' · ');
   }
 
-  Widget _entry({required String cat, required String time, String? body, bool unsent = false, String? who}) {
+  Widget _entry({required String cat, required String time, required DateTime at, String? id, String? body, bool unsent = false, String? who}) {
     final known = _cats[cat];
     final label = who ?? known?.$1 ?? _otherLabels[cat] ?? cat;
     final color = known?.$4 ?? gSoft;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE2DED3)),
       ),
+      child: InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => GuardLogDetailPage(
+          id: id,
+          label: known?.$1 ?? _otherLabels[cat] ?? cat,
+          icon: known?.$3 ?? Icons.notes_rounded,
+          color: color,
+          at: at,
+          body: body,
+          unsent: unsent,
+        ),
+      )),
+      child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -306,6 +323,8 @@ class _GuardLogPageState extends State<GuardLogPage> {
             ),
           ),
         ],
+      ),
+      ),
       ),
     );
   }
