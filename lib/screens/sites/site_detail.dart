@@ -1,3 +1,4 @@
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 
 import '../../modules.dart';
@@ -941,7 +942,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 if (c.phone.isNotEmpty || c.email.isNotEmpty)
-                  Text([c.phone, c.email]
+                  Text([PhoneRules.current.show(c.phone), c.email]
                       .where((x) => x.isNotEmpty)
                       .join(' · ')),
                 Text(

@@ -1,3 +1,4 @@
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
@@ -271,7 +272,7 @@ class EditContact {
         if (id != null) 'id': id,
         'full_name': name.trim(),
         'job_title': jobTitle.trim(),
-        'phone': phone.trim(),
+        'phone': PhoneRules.current.store(phone) ?? '',
         'email': email.trim(),
         'is_admin': isAdmin,
         'trained_at': trainedAt == null ? null : isoDate(trainedAt!),
@@ -463,7 +464,7 @@ Future<SiteFull> loadSiteFull(String id) async {
           id: c['id'] as String,
           name: (c['full_name'] as String?) ?? '',
           jobTitle: (c['job_title'] as String?) ?? '',
-          phone: (c['phone'] as String?) ?? '',
+          phone: PhoneRules.current.edit(c['phone'] as String?),
           email: (c['email'] as String?) ?? '',
           isAdmin: (c['is_admin'] as bool?) ?? false,
           trainedAt: parseIsoDate(c['trained_at']),

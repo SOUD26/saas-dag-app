@@ -37,7 +37,7 @@ declare
   c1 uuid := gen_random_uuid(); c2 uuid := gen_random_uuid(); c3 uuid := gen_random_uuid();
   cl1 uuid := gen_random_uuid(); cl2 uuid := gen_random_uuid();
   s1 uuid := gen_random_uuid(); s1b uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); s3 uuid := gen_random_uuid();
-  u_admin uuid; u_admin2 uuid; u_client uuid; u_client2 uuid; u_res uuid; u_guard uuid; u_other_admin uuid; u_super uuid;
+  u_admin uuid; u_admin2 uuid; u_client uuid; u_client2 uuid; u_res uuid; u_guard uuid; u_other_admin uuid; u_super uuid; u_ec uuid;
   r text := ''; n bigint; v record; t_lic uuid; d date; msg text;
 begin
   insert into public.companies (id, name) values (c1, 'Empresa Cliente Historial'), (c2, 'Otra Empresa Historial');
@@ -243,6 +243,12 @@ begin
   r := pg_temp.t(r, 'P4b empresa de otro país: sin tipos propios de Guatemala',
     not exists (select 1 from public.document_types where company_id = c3 and key in ('health_card', 'digessp_license', 'rtu'))
     and exists (select 1 from public.document_types where company_id = c3 and key = 'dpi'));
+  u_ec := pg_temp.mk('guard', c3, 'Guarda otro país', 'guardaec');
+  perform pg_temp.as_user(u_ec);
+  r := pg_temp.t(r, 'P4d el guarda de una empresa de otro país recibe su código (+593) y largo (9)',
+    (public.my_country() ->> 'dial_code') = '593' and (public.my_country() ->> 'phone_digits')::int = 9);
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
   update public.companies set country_code = 'EC' where id = c1;
   r := pg_temp.t(r, 'P4c al cambiar de país no se borra ningún tipo',
     exists (select 1 from public.document_types where company_id = c1 and key = 'digessp_license'));

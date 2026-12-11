@@ -1,3 +1,4 @@
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -988,7 +989,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
               child: TextField(
                 controller: _ctl(c, 'phone', c.phone),
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Teléfono'),
+                decoration: InputDecoration(labelText: 'Teléfono (+${PhoneRules.current.dial})'),
                 onChanged: (v) => c.phone = v,
               ),
             ),

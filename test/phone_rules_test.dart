@@ -22,6 +22,13 @@ void main() {
     expect(gt.check('+506 8888 1234'), isNull);
     expect(gt.check('+50'), isNotNull);
   });
+  test('empresa de otro país: el código sale solo', () {
+    const ec = PhoneRules('593', 9);
+    expect(ec.store('991234567'), '+593991234567');
+    expect(ec.show('+593991234567'), '+593 991234567');
+    expect(ec.check('99123456'), isNotNull);
+    expect(ec.check('991234567'), isNull);
+  });
   test('el detalle muestra el código', () {
     expect(gt.show('+50255551234'), '+502 5555 1234');
     expect(gt.show('55551234'), '+502 5555 1234');
