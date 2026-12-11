@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../alerts/alert_live.dart';
+import '../legal/terms_gate.dart';
 import '../models/profile.dart';
 import '../panic/panic.dart';
 import '../push/push.dart';
@@ -24,6 +25,7 @@ import '../screens/supervisor/supervisor_home.dart';
 import '../supabase.dart';
 import '../modules.dart';
 import '../theme.dart';
+import '../widgets/phone.dart';
 import '../update/update_gate.dart';
 import 'profile_cache.dart';
 
@@ -109,7 +111,10 @@ class _AuthGateState extends State<AuthGate> {
       }
       if (!mounted || userId != _userId) return;
       AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
-      if (prof != null && prof.role != AppRole.superAdmin) await AppModules.load();
+      if (prof != null && prof.role != AppRole.superAdmin) {
+        await AppModules.load();
+        unawaited(PhoneRules.loadMine());
+      }
       if (!mounted || userId != _userId) return;
       setState(() {
         _profile = prof;
@@ -144,7 +149,7 @@ class _AuthGateState extends State<AuthGate> {
 
   Widget _home(Profile profile) {
     if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
-    if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: AdminHome(profile: profile)));
+    if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: TermsGate(child: AdminHome(profile: profile))));
     if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
     if (profile.role == AppRole.monitoreo) {
       if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');

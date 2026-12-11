@@ -1,12 +1,14 @@
 // Ficha de una empresa para el súper admin: sus administradores, crear usuarios y abrir su panel.
 import 'package:flutter/material.dart';
 
+import '../../legal/terms_status_panel.dart';
 import '../../models/profile.dart';
 import '../../theme.dart';
 import '../admin/admin_access.dart';
 import '../admin/admin_data.dart';
 import '../admin/admin_home.dart';
 import '../admin/admin_ui.dart';
+import '../admin/company_license.dart';
 import '../admin/staff_file.dart';
 import '../admin/staff_form.dart';
 import 'company_form.dart';
@@ -140,6 +142,11 @@ class _CompanyPageState extends State<CompanyPage> {
       await _load();
       if (mounted) toast(context, 'Empresa guardada.');
     }
+  }
+
+  Future<void> _openLicense() async {
+    await openCompanyLicense(context, companyId: widget.companyId);
+    await _load();
   }
 
   void _openPanel() {
@@ -360,10 +367,16 @@ class _CompanyPageState extends State<CompanyPage> {
                 ),
               ),
             const SizedBox(height: 6),
-            TextButton(onPressed: _edit, child: const Text('Registrar o renovar licencia')),
+            Wrap(spacing: 8, children: [
+              TextButton(onPressed: _edit, child: const Text('Registrar o renovar licencia')),
+              TextButton(onPressed: _openLicense, child: const Text('Documento y posponer aviso')),
+            ]),
           ],
         ),
       ),
+      const SizedBox(height: 20),
+      const SectionHead('Términos de uso'),
+      TermsStatusPanel(companyId: info.id),
       const SizedBox(height: 20),
       const SectionHead('Suscripción'),
       Panel(

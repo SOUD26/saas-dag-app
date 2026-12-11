@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
 
 import '../../supabase.dart';
+import '../../widgets/phone.dart';
 import 'staff_file.dart';
 
 const _gt = Duration(hours: 6); // Guatemala = UTC-6 todo el año
@@ -498,6 +499,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
         ? selectedCompanyId
         : (companies.isNotEmpty ? companies.first.$1 : null);
   }
+  if (isSuper && cid != null) await PhoneRules.loadForCompany(cid);
   bool mine(Map<String, dynamic> r) => !isSuper || r['company_id'] == cid;
 
   // Todas las consultas del panel salen a la vez (antes iban una tras otra: 15 viajes seguidos).

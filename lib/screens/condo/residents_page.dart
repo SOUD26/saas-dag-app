@@ -7,39 +7,51 @@ import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
+import 'client_visits.dart';
 import 'condo_data.dart';
 
-Future<void> openResidents(BuildContext context, {required String siteId, required String siteName}) async {
+/// [showVisits]: solo la cuenta del cliente ve el historial de visitas de su sitio (el administrador de la empresa ya lo tiene en su panel).
+Future<void> openResidents(BuildContext context,
+    {required String siteId, required String siteName, bool showVisits = false}) async {
   if (!AppModules.on('condominos')) {
     toast(context, 'Su empresa no tiene activo el módulo de condominios.');
     return;
   }
-  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName)));
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName, showVisits: showVisits)));
 }
 
 class ResidentsPage extends StatelessWidget {
-  const ResidentsPage({super.key, required this.siteId, required this.siteName});
+  const ResidentsPage({super.key, required this.siteId, required this.siteName, this.showVisits = false});
   final String siteId;
   final String siteName;
+  final bool showVisits;
 
   @override
   Widget build(BuildContext context) {
+    // "Visitas" solo si la empresa tiene el módulo de control de visitas.
+    final visits = showVisits && AppModules.on('ingresos');
     return DefaultTabController(
-      length: 3,
+      length: visits ? 4 : 3,
       child: Scaffold(
         appBar: AppBar(
           title: Text(siteName),
-          bottom: const TabBar(
+          bottom: TabBar(
             labelColor: AppColors.navy,
             unselectedLabelColor: AppColors.muted,
             indicatorColor: AppColors.navy,
-            tabs: [Tab(text: 'Casas'), Tab(text: 'Obras'), Tab(text: 'Avisos')],
+            tabs: [
+              const Tab(text: 'Casas'),
+              const Tab(text: 'Obras'),
+              const Tab(text: 'Avisos'),
+              if (visits) const Tab(text: 'Visitas'),
+            ],
           ),
         ),
         body: TabBarView(children: [
           _HousesTab(siteId: siteId),
           _WorksTab(siteId: siteId),
           _NoticesTab(siteId: siteId),
+          if (visits) ClientVisitsTab(siteId: siteId),
         ]),
       ),
     );
