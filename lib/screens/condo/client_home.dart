@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn;
 import 'condo_data.dart';
 import 'residents_page.dart';
@@ -93,7 +94,7 @@ class _ClientHomeState extends State<ClientHome> {
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('${s['name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                          Text('${s['units']} casas', style: const TextStyle(color: AppColors.muted)),
+                          Text(casasText((s['units'] as num?) ?? 0), style: const TextStyle(color: AppColors.muted)),
                         ]),
                       ),
                       if ((s['pending_works'] as num? ?? 0) > 0) Pill('${s['pending_works']} obras por aprobar', kWarn),

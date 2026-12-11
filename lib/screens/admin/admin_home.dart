@@ -432,16 +432,6 @@ class _Dashboard extends StatelessWidget {
             );
           },
         ),
-        SupervisorsStatusCard(companyId: d.companyId),
-        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
-        EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
-        const AppErrorsCard(),
-        PhotoOverviewCard(
-          key: ValueKey(d.companyId),
-          refresh: d,
-          companyId: d.companyId,
-          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
-        ),
         const SizedBox(height: 24),
         LayoutBuilder(
           builder: (context, c) {
@@ -461,6 +451,18 @@ class _Dashboard extends StatelessWidget {
               children: [flagsCol, const SizedBox(height: 24), mapCol],
             );
           },
+        ),
+        const SizedBox(height: 24),
+        const SectionHead('Estado y ajustes'),
+        SupervisorsStatusCard(companyId: d.companyId),
+        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        const AppErrorsCard(),
+        PhotoOverviewCard(
+          key: ValueKey(d.companyId),
+          refresh: d,
+          companyId: d.companyId,
+          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
         ),
       ],
     );

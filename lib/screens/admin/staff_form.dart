@@ -406,7 +406,17 @@ class _StaffFormPageState extends State<StaffFormPage> {
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     if (!_validate()) {
-      setState(() => _error = 'Revisa los campos marcados en rojo.');
+      const labels = {
+        'user': 'usuario', 'pass': 'contraseña', 'email': 'correo', 'client': 'cliente', 'fullName': 'nombre',
+        'first': 'nombres', 'last': 'apellidos', 'dpi': 'DPI', 'birth': 'fecha de nacimiento',
+        'phone': 'teléfono', 'address': 'dirección', 'hire': 'fecha de ingreso',
+        'emPhone': 'teléfono de emergencia', 'photo': 'foto',
+      };
+      final names = <String>{
+        for (final k in _errs.keys)
+          labels[k] ?? (k.endsWith('.expires') ? 'vencimiento de un documento' : 'número de un documento'),
+      };
+      setState(() => _error = 'Falta completar o corregir: ${names.join(', ')}. Están marcados en rojo.');
       return;
     }
     setState(() {

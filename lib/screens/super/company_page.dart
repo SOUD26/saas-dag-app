@@ -369,8 +369,8 @@ class _CompanyPageState extends State<CompanyPage> {
               ),
             const SizedBox(height: 6),
             Wrap(spacing: 8, children: [
-              TextButton(onPressed: _edit, child: const Text('Registrar o renovar licencia')),
-              TextButton(onPressed: _openLicense, child: const Text('Documento y posponer aviso')),
+              OutlinedButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_document), label: const Text('Registrar o renovar licencia')),
+              OutlinedButton.icon(onPressed: _openLicense, icon: const Icon(Icons.snooze_rounded), label: const Text('Documento y posponer aviso')),
             ]),
           ],
         ),

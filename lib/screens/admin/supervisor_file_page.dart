@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../sites/alert_chat.dart' show openAlertChat;
 import 'admin_ui.dart' show Panel, Pill, SectionHead, kOk;
 
@@ -47,11 +48,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
 
   static String _ago(num? min) {
     if (min == null) return 'todavía no ha usado la app';
-    final m = min.toInt();
-    if (m < 1) return 'hace un momento';
-    if (m < 60) return 'hace $m min';
-    if (m < 1440) return 'hace ${m ~/ 60} h ${m % 60} min';
-    return 'hace ${m ~/ 1440} días';
+    return agoMinutes(min);
   }
 
   static String _min(num? v) => v == null ? '—' : '${v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1)} min';
