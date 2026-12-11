@@ -6,6 +6,15 @@ import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
 import 'readers.dart' show newId;
 
+/// El teléfono guarda "estoy en el puesto" al recibirlo y antes no lo volvía a preguntar: el guarda seguía
+/// "En turno" de ayer mientras el supervisor no veía a nadie. Manda el servidor (`guard_context.duty.stale`),
+/// salvo que quede un relevo por enviar o que la recepción del teléfono sea más nueva que la que él conoce.
+bool dutyExpired(Object? serverDuty, {required DateTime? localSince, required bool handoverPending}) {
+  if (handoverPending || localSince == null || serverDuty is! Map || serverDuty['stale'] != true) return false;
+  final since = DateTime.tryParse('${serverDuty['since']}');
+  return since != null && localSince.difference(since) < const Duration(hours: 1);
+}
+
 /// Estado del guarda en el teléfono: lo que bajó del servidor, el sitio elegido y la cola de envío.
 /// Con señal se actualiza solo; sin señal trabaja con lo guardado.
 class GuardSession extends ChangeNotifier {
@@ -246,7 +255,13 @@ class GuardSession extends ChangeNotifier {
   /// Una recepción vieja no es un turno: debe iniciar turno.
   void _adoptServerDuty(Map<String, dynamic> s) {
     staleReception = false;
-    if (store.dutyPostId != null) return;
+    if (store.dutyPostId != null) {
+      final handoverPending = store.outbox.any((o) => o.kind == 'handover');
+      if (!dutyExpired(store.context?['duty'], localSince: store.dutySince, handoverPending: handoverPending)) return;
+      store.setDuty(null);
+      staleReception = true;
+      return;
+    }
     final pendingDelivery = store.outbox.any((o) => o.kind == 'handover' && o.params['p_kind'] == 'delivery');
     if (pendingDelivery) return;
     final duty = store.context?['duty'];

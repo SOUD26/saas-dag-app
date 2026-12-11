@@ -18,6 +18,8 @@ class PanicOutbox {
   static const _key = 'panic_out_v1';
   static Timer? _timer;
   static bool _busy = false;
+  // Pánicos con un SMS ya en marcha o ya mandado: send, la cola y resume pueden pedirlo a la vez.
+  static final Set<String> _smsFor = {};
 
   /// Envía el pánico. Devuelve 'sent' o 'queued' (sin señal o aún no aceptado). Nunca se descarta.
   static Future<String> send({
@@ -174,8 +176,20 @@ class PanicOutbox {
     }
   }
 
+  /// Un solo SMS por pánico. Si no llegó a salir (atendido, sin números o falló) se puede volver a pedir.
   static Future<void> _backup(Map<String, dynamic> e, {required bool queued}) async {
-    if (!NativeAlarm.available) return;
+    if (!NativeAlarm.available || e['sms'] == true) return;
+    final id = e['id'] as String;
+    if (!_smsFor.add(id)) return;
+    var sms = false;
+    try {
+      sms = await _sendBackup(e, queued: queued);
+    } finally {
+      if (!sms) _smsFor.remove(id);
+    }
+  }
+
+  static Future<bool> _sendBackup(Map<String, dynamic> e, {required bool queued}) async {
     final id = e['id'] as String;
     final start = DateTime.tryParse(e['at'] as String? ?? '') ?? DateTime.now();
     if (queued) {
@@ -187,7 +201,7 @@ class PanicOutbox {
         await Future<void>.delayed(const Duration(seconds: 20));
         try {
           final r = await supabase.from('panic_events').select('attended_at, guard_cancel_at').eq('id', id).maybeSingle();
-          if (r != null && (r['attended_at'] != null || r['guard_cancel_at'] != null)) return;
+          if (r != null && (r['attended_at'] != null || r['guard_cancel_at'] != null)) return false;
         } catch (_) {}
       }
     }
@@ -199,7 +213,7 @@ class PanicOutbox {
           if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
       }.toList();
     } catch (_) {}
-    if (numbers.isEmpty) return;
+    if (numbers.isEmpty) return false;
     final lat = (e['lat'] as num?)?.toDouble();
     final lng = (e['lng'] as num?)?.toDouble();
     final text = panicSmsText(
@@ -214,7 +228,7 @@ class PanicOutbox {
       phone: e['phone'] as String?,
     );
     final sent = await sendPanicSms(numbers, text);
-    if (sent <= 0) return;
+    if (sent <= 0) return false;
     // Si sigue en cola, se anota para no repetir el SMS cada vez que se abre la app.
     final l2 = _load(await _prefs());
     final i = l2.indexWhere((x) => x['id'] == id);
@@ -222,5 +236,6 @@ class PanicOutbox {
       l2[i]['sms'] = true;
       await _save(l2);
     }
+    return true;
   }
 }

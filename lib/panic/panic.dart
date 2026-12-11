@@ -9,6 +9,7 @@ import 'emergency_calls.dart';
 import 'panic_outbox.dart';
 
 import '../models/profile.dart';
+import '../widgets/top_layer.dart';
 import '../errors/error_reporter.dart';
 import '../place.dart';
 import '../push/native_alarm.dart';
@@ -457,6 +458,8 @@ class _PanicHostState extends State<PanicHost> {
   final Map<String, Map<String, dynamic>> _mine = {};
   final Set<String> _arrived = {};
   bool _arriving = false;
+  // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
+  ({String id, String text})? _notice;
   Timer? _poll;
   Timer? _alarm;
   DateTime? _firstSeen;
@@ -470,6 +473,7 @@ class _PanicHostState extends State<PanicHost> {
   @override
   void initState() {
     super.initState();
+    TopLayer.attach(this, _layer);
     _load();
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
@@ -502,6 +506,7 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   void dispose() {
+    TopLayer.detach(this);
     _poll?.cancel();
     _alarm?.cancel();
     sirenStop();
@@ -574,6 +579,7 @@ class _PanicHostState extends State<PanicHost> {
       _loaded = true;
       return;
     }
+    if (!_hadOpen) FocusManager.instance.primaryFocus?.unfocus(); // un teclado abierto taparía los botones
     _hadOpen = true;
     _loaded = true;
     _firstSeen ??= DateTime.now();
@@ -617,20 +623,26 @@ class _PanicHostState extends State<PanicHost> {
     return const [];
   }
 
+  /// Avisa dentro de la pantalla de alarma de [e]; el SnackBar queda para cuando esa pantalla ya se cerró.
+  void _say(Map<String, dynamic> e, String text) {
+    if (!mounted) return;
+    setState(() => _notice = (id: e['id'] as String, text: text));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _attend(Map<String, dynamic> e) async {
+    setState(() => _notice = null);
     unawaited(NativeAlarm.stopAll());
     sirenStop();
     try {
       final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}) as bool;
       if (first) {
         _mine[e['id'] as String] = e;
-      } else if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Otra persona ya lo está atendiendo.')));
+      } else {
+        _say(e, 'Otra persona ya lo está atendiendo.');
       }
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('No se pudo marcar. Revise la señal.')));
-      }
+      _say(e, 'No se pudo marcar. Revise la señal.');
       return;
     }
     await _load();
@@ -638,7 +650,10 @@ class _PanicHostState extends State<PanicHost> {
 
   /// "Llegué al sitio" del pánico: GPS dentro del sitio. Si nadie lo marca en 10 min, vuelve a sonar.
   Future<void> _arrive(Map<String, dynamic> e) async {
-    setState(() => _arriving = true);
+    setState(() {
+      _arriving = true;
+      _notice = null;
+    });
     try {
       final pos = await readGps();
       final place = lastGpsPlace;
@@ -647,27 +662,33 @@ class _PanicHostState extends State<PanicHost> {
       final m = Map<String, dynamic>.from(r as Map);
       if (m['ok'] == true) {
         _arrived.add(e['id'] as String);
-      } else if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('${m['message'] ?? 'No se pudo marcar la llegada.'}')));
+      } else {
+        _say(e, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
       }
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('No se pudo marcar. Revise la señal e intente de nuevo.')));
-      }
+      _say(e, 'No se pudo marcar. Revise la señal e intente de nuevo.');
     } finally {
       if (mounted) setState(() => _arriving = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    TopLayer.changed(); // la alarma se dibuja fuera de este widget
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+
+  /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
+  Widget _layer(BuildContext context) {
     final showGap = _open.isEmpty && _mine.isEmpty && _gapShown;
     final showMine = _mine.isNotEmpty;
     final current = _open.isNotEmpty ? _open.first : (showMine ? _mine.values.first : null);
     final isMine = current != null && _mine.containsKey(current['id']);
     return Stack(
       children: [
-        widget.child,
         // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
         // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
         // llegando la alarma de abajo igual que antes.
@@ -771,6 +792,15 @@ class _PanicHostState extends State<PanicHost> {
               ],
               if (more > 0) ...[const SizedBox(height: 8), big('y $more pánico${more == 1 ? '' : 's'} más', 20)],
               const SizedBox(height: 10),
+              if (_notice != null && _notice!.id == e['id'])
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: const Color(0xFFFFF3C4), borderRadius: BorderRadius.circular(14)),
+                  child: Text(_notice!.text,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
               if (!mine) btn(widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO', () => _attend(e)),
               if (mine && !_arrived.contains(e['id']) && widget.profile.role != AppRole.monitoreo)
                 btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
