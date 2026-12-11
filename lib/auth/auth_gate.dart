@@ -16,6 +16,7 @@ import '../screens/condo/resident_home.dart';
 import '../screens/gate/gate_home.dart';
 import '../screens/gate/gate_link_page.dart';
 import '../screens/guard/guard_home.dart';
+import '../screens/guard/guard_store.dart' show GuardStore;
 import '../screens/login_screen.dart';
 import '../screens/monitor/monitor_home.dart';
 import '../screens/no_access_screen.dart';
@@ -148,18 +149,31 @@ class _AuthGateState extends State<AuthGate> {
   String? _invite = Uri.base.queryParameters['invitacion'];
 
   Widget _home(Profile profile) {
+    // Términos de uso: todos menos el súper admin los aceptan en su primer ingreso (cada rol su texto).
+    Widget terms(Widget child, {Future<bool> Function()? deferWhile, bool showPanic = false}) =>
+        TermsGate(role: profile.role, deferWhile: deferWhile, showPanic: showPanic, child: child);
     if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
-    if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: TermsGate(child: AdminHome(profile: profile))));
-    if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: SupervisorHome(profile: profile)));
+    if (profile.role == AppRole.companyAdmin) return PushGate(child: PanicHost(profile: profile, child: terms(AdminHome(profile: profile))));
+    if (profile.role == AppRole.supervisor) return PushGate(needsLocation: true, child: PanicHost(profile: profile, child: terms(SupervisorHome(profile: profile))));
     if (profile.role == AppRole.monitoreo) {
       if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
-      return PushGate(child: PanicHost(profile: profile, showButton: false, child: MonitorHome(profile: profile)));
+      return PushGate(child: PanicHost(profile: profile, showButton: false, child: terms(MonitorHome(profile: profile))));
     }
-    if (profile.role == AppRole.guard) return PushGate(needsLocation: true, child: GuardHome(profile: profile));
-    if (profile.role == AppRole.client) return ClientHome(profile: profile);
+    if (profile.role == AppRole.guard) {
+      // Un guarda ya en turno no se interrumpe: los términos se piden al abrir la app sin turno.
+      return PushGate(
+        needsLocation: true,
+        child: terms(
+          GuardHome(profile: profile),
+          showPanic: true,
+          deferWhile: () async => (await GuardStore.open(profile.id)).dutyPostId != null,
+        ),
+      );
+    }
+    if (profile.role == AppRole.client) return terms(ClientHome(profile: profile));
     if (profile.role == AppRole.resident) {
       if (!AppModules.on('condominos')) return _noModule('Condominios');
-      return ResidentHome(profile: profile);
+      return terms(ResidentHome(profile: profile));
     }
     return RoleScreen(profile: profile);
   }

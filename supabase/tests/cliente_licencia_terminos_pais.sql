@@ -37,7 +37,7 @@ declare
   c1 uuid := gen_random_uuid(); c2 uuid := gen_random_uuid(); c3 uuid := gen_random_uuid();
   cl1 uuid := gen_random_uuid(); cl2 uuid := gen_random_uuid();
   s1 uuid := gen_random_uuid(); s1b uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); s3 uuid := gen_random_uuid();
-  u_admin uuid; u_admin2 uuid; u_client uuid; u_client2 uuid; u_res uuid; u_guard uuid; u_other_admin uuid; u_super uuid; u_ec uuid;
+  u_admin uuid; u_admin2 uuid; u_client uuid; u_client2 uuid; u_res uuid; u_guard uuid; u_other_admin uuid; u_super uuid; u_ec uuid; u_sup uuid; u_mon uuid;
   r text := ''; n bigint; v record; t_lic uuid; d date; msg text;
 begin
   insert into public.companies (id, name) values (c1, 'Empresa Cliente Historial'), (c2, 'Otra Empresa Historial');
@@ -49,6 +49,9 @@ begin
   u_admin2 := pg_temp.mk('company_admin', c1, 'Admin Uno B');
   u_other_admin := pg_temp.mk('company_admin', c2, 'Admin Dos');
   u_guard := pg_temp.mk('guard', c1, 'Guarda Uno', 'guardacli');
+  u_sup := pg_temp.mk('supervisor', c1, 'Supervisor Uno');
+  u_mon := pg_temp.mk('monitoreo', c1, 'Monitoreo Uno');
+  u_super := pg_temp.mk('super_admin', null, 'Super');
   u_res := pg_temp.mkc('resident', c1, cl1, 'Condomino Uno');
   u_client := pg_temp.mkc('client', c1, cl1, 'Cliente Uno');
   u_client2 := pg_temp.mkc('client', c1, cl2, 'Cliente Dos');
@@ -224,12 +227,29 @@ begin
   select count(*) into n from public.terms_acceptances;
   r := pg_temp.t(r, 'T7 otra empresa no ve aceptaciones ajenas (0)', n = 0);
   reset role;
-  perform pg_temp.as_user(u_guard);
-  r := pg_temp.t(r, 'T8 el guarda nunca debe aceptar (no se le pide)', not (public.my_terms_status() ->> 'needed')::boolean);
-  begin
+  -- todos los roles con empresa aceptan, cada uno con su rol guardado
+  foreach msg in array array['guard', 'client', 'resident'] loop
+    perform pg_temp.as_user(case msg when 'guard' then u_guard when 'client' then u_client else u_res end);
+    r := pg_temp.t(r, 'T8 ' || msg || ' debe aceptar al entrar', (public.my_terms_status() ->> 'needed')::boolean);
     perform public.accept_terms(public.my_terms_status() ->> 'version');
-    r := pg_temp.t(r, 'T9 el guarda no acepta términos de la empresa', false);
-  exception when others then r := pg_temp.t(r, 'T9 el guarda no acepta términos de la empresa', sqlstate = '42501'); end;
+    r := pg_temp.t(r, 'T9 ' || msg || ' ya aceptó y no se le vuelve a pedir', not (public.my_terms_status() ->> 'needed')::boolean);
+    reset role;
+    r := pg_temp.t(r, 'T10 ' || msg || ' queda guardado con su rol',
+      exists (select 1 from public.terms_acceptances where role = msg::public.app_role
+              and user_id = case msg when 'guard' then u_guard when 'client' then u_client else u_res end));
+  end loop;
+  perform pg_temp.as_user(u_other_admin);
+  r := pg_temp.t(r, 'T11 el admin de otra empresa también debe aceptar', (public.my_terms_status() ->> 'needed')::boolean);
+  reset role;
+  perform pg_temp.as_user(u_sup);
+  r := pg_temp.t(r, 'T12 supervisor debe aceptar', (public.my_terms_status() ->> 'needed')::boolean);
+  reset role;
+  perform pg_temp.as_user(u_mon);
+  r := pg_temp.t(r, 'T13 monitoreo debe aceptar', (public.my_terms_status() ->> 'needed')::boolean);
+  reset role;
+  r := pg_temp.t(r, 'T14 los textos son por rol: se guardaron 4 roles distintos', (select count(distinct role) from public.terms_acceptances where company_id = c1) = 4);
+  perform pg_temp.as_user(u_super);
+  r := pg_temp.t(r, 'T15 el súper admin nunca debe aceptar', not (public.my_terms_status() ->> 'needed')::boolean);
   reset role;
 
   -- ===== 4. País =====
