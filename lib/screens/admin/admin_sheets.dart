@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/app_sheet.dart';
 import 'admin_data.dart';
 import 'admin_access.dart';
 import 'admin_shifts.dart';
@@ -11,21 +12,7 @@ import 'staff_form.dart';
 typedef Reload = Future<void> Function();
 
 Future<void> _sheet(BuildContext context, Widget child) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    constraints: const BoxConstraints(maxWidth: 640),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-        child: child,
-      ),
-    ),
-  );
+  return showAppSheet<void>(context, builder: (_) => child);
 }
 
 Widget _row(String k, String v) => Padding(

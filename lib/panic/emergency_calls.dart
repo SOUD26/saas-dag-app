@@ -132,7 +132,7 @@ class _EmergencyCallsPage extends StatelessWidget {
                 for (final n in local) _btn(n.icon, n.label, n.phone),
                 for (final n in nationalEmergency.skip(1)) _btn(n.icon, n.label, n.phone),
                 const SizedBox(height: 8),
-                const Text('110, 122, 123 y 125 son gratis, aun sin saldo.',
+                const Text('110, 122, 123 y 125 son gratis, aún sin saldo.',
                     textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 16)),
                 const SizedBox(height: 14),
                 OutlinedButton(

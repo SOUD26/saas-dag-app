@@ -165,7 +165,7 @@ class _EscalationCardState extends State<EscalationCard> {
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Quien dijo que cubría', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                const Text('Cubrieron y no llegaron', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 Text(
                     'Debe marcar "Llegué al sitio" con el GPS dentro del sitio. Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
                     style: const TextStyle(color: AppColors.muted, fontSize: 13)),

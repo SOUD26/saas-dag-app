@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../screens/sites/alert_chat.dart';
 import '../theme.dart';
+import '../util/time_text.dart';
 import 'alert_live.dart';
 
 /// Aviso fijo arriba de la pantalla de supervisor, administración y monitoreo: conversaciones con
@@ -10,14 +11,7 @@ class UnreadAlertsBanner extends StatelessWidget {
   const UnreadAlertsBanner({super.key, this.onChanged});
   final VoidCallback? onChanged;
 
-  String _ago(DateTime? d) {
-    if (d == null) return '';
-    final m = DateTime.now().difference(d).inMinutes;
-    if (m < 1) return 'ahora';
-    if (m < 60) return 'hace $m min';
-    if (m < 1440) return 'hace ${m ~/ 60} h';
-    return 'hace ${m ~/ 1440} d';
-  }
+  String _ago(DateTime? d) => agoFrom(d);
 
   @override
   Widget build(BuildContext context) {
@@ -26,22 +20,27 @@ class UnreadAlertsBanner extends StatelessWidget {
       builder: (context, list, _) {
         if (list.isEmpty) return const SizedBox.shrink();
         final n = list.fold<int>(0, (a, u) => a + u.count);
+        // Un mensaje de hace más de un día ya no es "nuevo": se muestra tranquilo (ámbar), no en rojo.
+        final fresh = list.any((u) => u.lastAt == null || DateTime.now().difference(u.lastAt!).inHours < 24);
+        final tone = fresh ? AppColors.danger : const Color(0xFFB45309);
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
           decoration: BoxDecoration(
-            color: AppColors.danger.withValues(alpha: 0.08),
+            color: tone.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.danger, width: 2),
+            border: Border.all(color: tone, width: 2),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
-              const Icon(Icons.mark_chat_unread_rounded, color: AppColors.danger),
+              Icon(Icons.mark_chat_unread_rounded, color: tone),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas',
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.danger),
+                  fresh
+                      ? (n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas')
+                      : (n == 1 ? '1 mensaje del guarda sin leer' : '$n mensajes de guardas sin leer'),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: tone),
                 ),
               ),
             ]),

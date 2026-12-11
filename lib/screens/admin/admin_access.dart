@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 
 import '../../theme.dart';
+import '../../widgets/app_sheet.dart';
 import '../sites/guard_assign.dart' show editGuardSites;
 import 'admin_data.dart';
 import 'admin_sheets.dart';
@@ -167,21 +168,7 @@ Future<void> showAccessSheet(
   AStaff s,
   Reload reload,
 ) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    constraints: const BoxConstraints(maxWidth: 640),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-        child: _AccessBody(d: d, s: s, reload: reload),
-      ),
-    ),
-  );
+  return showAppSheet<void>(context, builder: (_) => _AccessBody(d: d, s: s, reload: reload));
 }
 
 class _AccessBody extends StatefulWidget {

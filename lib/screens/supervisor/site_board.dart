@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
@@ -419,7 +420,7 @@ class SiteLevels {
     if (un > 0) {
       final esc = ((s['unanswered_escalated'] as num?) ?? 0).toInt();
       final mins = ((s['unanswered_min'] as num?) ?? 0).toInt();
-      parts.add('$un aviso${un == 1 ? '' : 's'} sin respuesta (hace $mins min)'
+      parts.add('$un aviso${un == 1 ? '' : 's'} sin respuesta (${agoMinutes(mins)})'
           '${esc > 0 ? ' · supervisor sin responder' : ''}');
     }
     switch (l) {
