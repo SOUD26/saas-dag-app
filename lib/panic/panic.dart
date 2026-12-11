@@ -9,6 +9,7 @@ import 'emergency_calls.dart';
 import 'panic_outbox.dart';
 
 import '../models/profile.dart';
+import '../widgets/top_layer.dart';
 import '../errors/error_reporter.dart';
 import '../place.dart';
 import '../push/native_alarm.dart';
@@ -472,6 +473,7 @@ class _PanicHostState extends State<PanicHost> {
   @override
   void initState() {
     super.initState();
+    TopLayer.attach(this, _layer);
     _load();
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
@@ -504,6 +506,7 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   void dispose() {
+    TopLayer.detach(this);
     _poll?.cancel();
     _alarm?.cancel();
     sirenStop();
@@ -576,6 +579,7 @@ class _PanicHostState extends State<PanicHost> {
       _loaded = true;
       return;
     }
+    if (!_hadOpen) FocusManager.instance.primaryFocus?.unfocus(); // un teclado abierto taparía los botones
     _hadOpen = true;
     _loaded = true;
     _firstSeen ??= DateTime.now();
@@ -669,14 +673,22 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    TopLayer.changed(); // la alarma se dibuja fuera de este widget
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+
+  /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
+  Widget _layer(BuildContext context) {
     final showGap = _open.isEmpty && _mine.isEmpty && _gapShown;
     final showMine = _mine.isNotEmpty;
     final current = _open.isNotEmpty ? _open.first : (showMine ? _mine.values.first : null);
     final isMine = current != null && _mine.containsKey(current['id']);
     return Stack(
       children: [
-        widget.child,
         // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
         // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
         // llegando la alarma de abajo igual que antes.

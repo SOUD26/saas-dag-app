@@ -9,6 +9,7 @@ import 'auth/auth_gate.dart';
 import 'config.dart';
 import 'errors/error_reporter.dart';
 import 'theme.dart';
+import 'widgets/top_layer.dart';
 
 Future<void> main() async {
   // Todo fallo que se escape (de Flutter, de la plataforma o de una tarea sin atender) se anota en nuestra base.
@@ -43,7 +44,7 @@ class SaasDagApp extends StatelessWidget {
           statusBarIconBrightness: Brightness.dark,
           statusBarBrightness: Brightness.light,
         ),
-        child: child ?? const SizedBox.shrink(),
+        child: TopLayer(child: child ?? const SizedBox.shrink()),
       ),
       home: const AuthGate(),
     );
