@@ -9,6 +9,7 @@ import '../place.dart';
 import '../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
+import 'panic_sms.dart';
 
 /// Cola del pánico para supervisor y administrador (el guarda usa la suya): si no hay señal, el pánico queda
 /// guardado en el teléfono y se reintenta cada 10 s; a los 15 s sin salir (o a los 2 min sin que nadie lo atienda)
@@ -38,6 +39,7 @@ class PanicOutbox {
       'lng': pos.lng,
       'acc': pos.accuracyM,
       'mocked': pos.mocked,
+      'pos_at': pos.at?.toUtc().toIso8601String(),
       'cancel': false,
     };
     unawaited(_refreshContacts(siteId)); // por si después no hay señal
@@ -198,14 +200,19 @@ class PanicOutbox {
       }.toList();
     } catch (_) {}
     if (numbers.isEmpty) return;
-    final l = start.toLocal();
-    final hm = '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
-    final lat = e['lat'] as num?;
-    final lng = e['lng'] as num?;
-    final text = 'PANICO SaaS-DAG: ${e['name'] ?? 'Alguien'} en ${e['site_name'] ?? 'un sitio'}, $hm.'
-        '${queued ? ' No ha llegado al sistema.' : ' Nadie lo ha atendido.'}'
-        '${lat != null && lng != null ? ' Ubicacion: https://maps.google.com/?q=${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}' : ''}'
-        '${(e['phone'] as String?)?.isNotEmpty == true ? ' Llame: ${e['phone']}' : ''}';
+    final lat = (e['lat'] as num?)?.toDouble();
+    final lng = (e['lng'] as num?)?.toDouble();
+    final text = panicSmsText(
+      name: (e['name'] as String?) ?? 'Alguien',
+      site: (e['site_name'] as String?) ?? 'un sitio',
+      start: start,
+      queued: queued,
+      pos: lat != null && lng != null
+          ? Place(lat: lat, lng: lng, at: DateTime.tryParse('${e['pos_at']}'))
+          : await rememberedPlace(),
+      now: DateTime.now(),
+      phone: e['phone'] as String?,
+    );
     final sent = await sendPanicSms(numbers, text);
     if (sent <= 0) return;
     // Si sigue en cola, se anota para no repetir el SMS cada vez que se abre la app.

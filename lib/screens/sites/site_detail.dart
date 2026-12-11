@@ -860,6 +860,37 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _row('Bitácora', 'Siempre activa'),
       ]);
 
+  /// Pantalla "Puestos": arriba dice qué falta y qué hacer; el administrador asigna ahí mismo.
+  List<Widget> _postsScreen(SiteFull s) {
+    final short = [
+      for (final p in s.posts)
+        if (p.guards.length < p.guardsRequired) p,
+    ];
+    final noDuty = _ov != null && _duty.isEmpty && s.posts.isNotEmpty;
+    return [
+      if (short.isNotEmpty || noDuty)
+        _card('Qué falta', [
+          for (final p in short)
+            Text('${p.name}: ${_missingGuards(p)} por asignar.',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (short.isNotEmpty)
+            Text(widget.asAdmin
+                ? 'Toque «Asignar», aquí abajo, y elija el guarda y su puesto.'
+                : 'Pídale al administrador que lo asigne.'),
+          if (noDuty)
+            const Text('Ahora nadie está de turno: el guarda asignado debe iniciar turno desde su teléfono.'),
+        ]),
+      if (short.isNotEmpty && widget.asAdmin && s.id != null && s.companyId != null)
+        SiteGuardsCard(siteId: s.id!, companyId: s.companyId!, onSaved: _load),
+      for (final p in s.posts) _postCard(p),
+    ];
+  }
+
+  String _missingGuards(EditPost p) {
+    final n = p.guardsRequired - p.guards.length;
+    return n == 1 ? 'falta 1 guarda' : 'faltan $n guardas';
+  }
+
   Widget _postCard(EditPost p) {
     final d = widget.d;
     return _card(
@@ -888,7 +919,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           for (final i in p.implements) _implLine(i),
       ],
       trailing: d != null && p.guards.length < p.guardsRequired
-          ? Pill('Faltan ${p.guardsRequired - p.guards.length}', kOrange)
+          ? Pill(
+              p.guardsRequired - p.guards.length == 1 ? 'Falta 1' : 'Faltan ${p.guardsRequired - p.guards.length}', kOrange)
           : null,
     );
   }
@@ -1109,12 +1141,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     // Filas de "Revisar" y su nivel (cada fila con problema cuenta uno en su color).
     SiteLevel? postsLevel;
     String? postsTag;
-    if (noDuty) {
+    // Son dos cosas distintas: faltan guardas por asignar, o los asignados no han iniciado turno.
+    if (short > 0) {
+      postsLevel = noDuty ? SiteLevel.orange : SiteLevel.yellow;
+      postsTag = short == 1 ? 'Falta asignar 1 guarda' : 'Faltan asignar $short guardas';
+    } else if (noDuty) {
       postsLevel = SiteLevel.orange;
-      postsTag = 'Sin guarda';
-    } else if (short > 0) {
-      postsLevel = SiteLevel.yellow;
-      postsTag = 'Faltan $short';
+      postsTag = 'Nadie de turno ahora';
     }
     final photoLevel = missed > 0 ? SiteLevel.yellow : null;
     final counts = <SiteLevel, int>{
@@ -1132,8 +1165,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         small: '${s.posts.length}',
         level: postsLevel,
         tag: postsTag,
-        onTap: () =>
-            _sub('Puestos', (s) => [for (final p in s.posts) _postCard(p)]),
+        onTap: () => _sub('Puestos', _postsScreen),
       ),
       if (s.id != null && AppModules.on('fotos'))
         _hubRow(

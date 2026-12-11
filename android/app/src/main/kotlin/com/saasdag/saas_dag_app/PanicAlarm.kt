@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 
 /** Alarma de pánico tipo despertador: suena en bucle hasta que alguien la detiene. */
@@ -14,6 +16,8 @@ object PanicAlarm {
     // Canal nuevo (v2) y SIN sonido propio: el sonido lo pone PanicAlarmService en bucle.
     // Los canales de Android no se pueden cambiar una vez creados, por eso cambia el nombre.
     const val CHANNEL = "panic_alarm_v2"
+    // Respaldo si el teléfono no deja arrancar la sirena: aquí el sonido lo pone la notificación.
+    private const val FALLBACK_CHANNEL = "panic_alarm_fallback"
     private const val OLD_CHANNEL = "panic_alarm"
     private const val INFO_CHANNEL = "panic_info"
     const val ACTION_STOP = "com.saasdag.saas_dag_app.PANIC_STOP"
@@ -30,6 +34,20 @@ object PanicAlarm {
                     enableVibration(false)
                     enableLights(true)
                     lightColor = Color.RED
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
+                }
+            )
+        }
+        if (nm.getNotificationChannel(FALLBACK_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(FALLBACK_CHANNEL, "Alarma de pánico (respaldo)", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(
+                        Uri.parse("android.resource://${context.packageName}/${R.raw.siren}"),
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                    )
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 900, 400)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     setBypassDnd(true)
                 }
@@ -54,7 +72,7 @@ object PanicAlarm {
         }
     }
 
-    fun buildNotification(context: Context, data: Map<String, String>): Notification {
+    fun buildNotification(context: Context, data: Map<String, String>, channel: String = CHANNEL): Notification {
         ensureChannels(context)
         val eventId = data["event_id"]
         val body = listOfNotNull(data["sender_name"], data["site_name"]).joinToString(" · ").ifEmpty { "Emergencia" }
@@ -63,7 +81,7 @@ object PanicAlarm {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, CHANNEL)
+            Notification.Builder(context, channel)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(context).setPriority(Notification.PRIORITY_MAX)
@@ -90,9 +108,10 @@ object PanicAlarm {
         try {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         } catch (_: Exception) {
-            // Si el teléfono no deja iniciar el servicio, al menos la notificación con pantalla completa.
-            context.getSystemService(NotificationManager::class.java)
-                ?.notify(idFor(data["event_id"]), buildNotification(context, data))
+            // Si el teléfono no deja iniciar el servicio: notificación que suena y vibra hasta que la abran.
+            val n = buildNotification(context, data, FALLBACK_CHANNEL)
+            n.flags = n.flags or Notification.FLAG_INSISTENT
+            context.getSystemService(NotificationManager::class.java)?.notify(idFor(data["event_id"]), n)
         }
     }
 
@@ -125,7 +144,8 @@ object PanicAlarm {
         }
         val nm = context.getSystemService(NotificationManager::class.java)
         nm?.activeNotifications?.forEach { sbn ->
-            if (sbn.notification.channelId == CHANNEL) nm.cancel(sbn.id)
+            val ch = sbn.notification.channelId
+            if (ch == CHANNEL || ch == FALLBACK_CHANNEL) nm.cancel(sbn.id)
         }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName))
     }

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'errors/error_reporter.dart';
 import 'screens/guard/readers.dart' show newId;
@@ -10,11 +12,12 @@ import 'supabase.dart';
 /// Una lectura de ubicación con las dos marcas que la vuelven creíble o no:
 /// precisión (m) y si el teléfono dice que la ubicación es simulada (GPS falso).
 class Place {
-  const Place({this.lat, this.lng, this.accuracyM, this.mocked});
+  const Place({this.lat, this.lng, this.accuracyM, this.mocked, this.at});
   final double? lat;
   final double? lng;
   final double? accuracyM;
   final bool? mocked;
+  final DateTime? at; // cuándo se tomó la lectura
 
   static const none = Place();
 
@@ -24,7 +27,30 @@ class Place {
   bool get weak => !hasFix || (accuracyM ?? 0) > 100;
 
   factory Place.fromPosition(Position p) =>
-      Place(lat: p.latitude, lng: p.longitude, accuracyM: p.accuracy, mocked: p.isMocked);
+      Place(lat: p.latitude, lng: p.longitude, accuracyM: p.accuracy, mocked: p.isMocked, at: p.timestamp);
+}
+
+const _fixKey = 'last_fix1';
+
+/// La última posición buena queda en el teléfono: el SMS de pánico la lleva aunque el GPS ya esté apagado.
+Future<void> rememberPlace(Place p) async {
+  final at = p.at;
+  if (!p.hasFix || at == null || p.mocked == true) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_fixKey, jsonEncode({'lat': p.lat, 'lng': p.lng, 'at': at.toUtc().toIso8601String()}));
+  } catch (_) {}
+}
+
+Future<Place> rememberedPlace() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final m = jsonDecode(prefs.getString(_fixKey) ?? 'null');
+    if (m is! Map) return Place.none;
+    return Place(lat: (m['lat'] as num?)?.toDouble(), lng: (m['lng'] as num?)?.toDouble(), at: DateTime.tryParse('${m['at']}'));
+  } catch (_) {
+    return Place.none;
+  }
 }
 
 /// Lee la ubicación ahora (sin pedir permisos nuevos). Nunca lanza: sin permiso o sin GPS devuelve [Place.none].
@@ -41,7 +67,9 @@ Future<Place> readPlace(
         locationSettings: quiet && android
             ? AndroidSettings(accuracy: accuracy, timeLimit: limit, forceLocationManager: true)
             : LocationSettings(accuracy: accuracy, timeLimit: limit));
-    return Place.fromPosition(p);
+    final place = Place.fromPosition(p);
+    unawaited(rememberPlace(place));
+    return place;
   } catch (_) {
     return await _lastKnown();
   }
