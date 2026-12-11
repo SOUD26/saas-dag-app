@@ -16,9 +16,10 @@ import 'native_alarm.dart';
 
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-/// Puerta obligatoria para guarda, supervisor y administrador en Android: sin los 3 permisos
-/// la alarma de pánico puede no sonar, así que no se pasa de aquí hasta tenerlos.
-/// Cuando están completos, registra el teléfono para recibir las alertas con la app cerrada.
+/// Puerta para guarda, supervisor y administrador en Android: sin estos permisos la alarma de pánico puede
+/// no sonar, así que no se pasa de aquí hasta tenerlos. La excepción es "No molestar" (hay teléfonos que no
+/// dejan darlo, p. ej. en apps duales): se puede continuar y el administrador queda avisado.
+/// Con lo obligatorio completo, registra el teléfono para recibir las alertas con la app cerrada.
 class PushGate extends StatefulWidget {
   const PushGate({super.key, required this.child, this.needsLocation = false});
 
@@ -43,6 +44,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool _autostartOk = false;
   String _maker = '';
   bool _started = false;
+  static bool _dndSkipped = false; // "Continuar de todos modos": vale hasta cerrar la app
+  bool? _dndReported;
 
   // Fabricantes que cierran apps con sus "limpiadores" si no se les da inicio automático.
   static const _strictMakers = [
@@ -52,10 +55,11 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool get _needsAutostart => _strictMakers.any(_maker.contains);
   StreamSubscription<String>? _refreshSub;
 
-  bool get _allOk =>
+  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped);
+
+  bool get _requiredOk =>
       _notif == true &&
       _battery == true &&
-      _dnd == true &&
       _fullScreen == true &&
       _overlay == true &&
       (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
@@ -106,10 +110,28 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _gps = gps;
     });
     if (_allOk && widget.needsLocation) _gpsCleared = true;
-    if (_allOk && !_started) {
+    if (_requiredOk && !_started) {
       _started = true;
       unawaited(_register());
     }
+    // Se avisa al administrador solo cuando alguien entra sin el permiso (no mientras lo está dando).
+    if (_requiredOk && (dnd || _dndSkipped)) unawaited(_reportDnd(dnd));
+  }
+
+  Future<void> _reportDnd(bool granted) async {
+    if (_dndReported == granted) return;
+    _dndReported = granted;
+    try {
+      await supabase.rpc('report_phone_setup', params: {'p_dnd': granted});
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'push-permisos');
+      _dndReported = null; // se reintenta al volver a la app
+    }
+  }
+
+  Future<void> _continueWithoutDnd() async {
+    setState(() => _dndSkipped = true);
+    await _check();
   }
 
   // Un toque: pide el permiso; si el teléfono ya no lo pregunta (o lo negaron antes),
@@ -204,6 +226,24 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
+            if (_requiredOk && _dnd != true) ...[
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                onPressed: _continueWithoutDnd,
+                child: const Text('Continuar de todos modos'),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 6, 4, 14),
+                child: Text(
+                  'Puede entrar sin este permiso. Con el teléfono en "No molestar" la alarma podría no sonar, '
+                  'y su administrador recibirá un aviso.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35),
+                ),
+              ),
+            ],
             _Step(
               ok: _fullScreen == true,
               title: '4. Alarma en pantalla completa',
