@@ -10,6 +10,7 @@ import '../admin/admin_data.dart' show AGuard;
 import '../admin/admin_ui.dart' show FormCard, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate, parseDmy, todayDate;
 import 'site_data.dart';
+import 'site_region.dart';
 
 /// Abre el formulario del sitio. Devuelve true si se guardó.
 /// [asAdmin]: el sitio nace aprobado y se asignan guardas por puesto.
@@ -70,6 +71,8 @@ class _SiteFormPageState extends State<SiteFormPage> {
   bool _loading = true;
   bool _busy = false;
   bool _locating = false;
+  bool _regionBusy = false; // buscando la provincia en OpenStreetMap
+  int _regionAsk = 0; // la última búsqueda gana si se movió el punto varias veces
   String? _error;
   String? _loadError;
   late SiteFull _s;
@@ -203,7 +206,8 @@ class _SiteFormPageState extends State<SiteFormPage> {
       _error = null;
     });
     try {
-      await saveSite(_s.id, _s.toPayload(assignGuards: widget.asAdmin), submit: submit);
+      final id = await saveSite(_s.id, _s.toPayload(assignGuards: widget.asAdmin), submit: submit);
+      await _saveRegion(id);
       if (!mounted) return;
       toast(
         context,
@@ -225,6 +229,36 @@ class _SiteFormPageState extends State<SiteFormPage> {
         _error = 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
       });
     }
+  }
+
+  /// Provincia del sitio: la escrita (o la encontrada) se guarda aparte; si falla, el sitio queda
+  /// guardado igual y la lista de Sitios la vuelve a buscar.
+  Future<void> _saveRegion(String id) async {
+    var text = _ctl(_s, 'region', _s.region ?? '').text.trim();
+    if (text.isEmpty && _s.lat != null && _s.lng != null && _s.region == null) {
+      text = await lookupRegion(_s.lat!, _s.lng!) ?? '';
+      if (text.isEmpty) return; // sin respuesta: se intenta después
+    }
+    if (text == (_s.region ?? '') && _s.region != null) return;
+    try {
+      await saveSiteRegion(id, text);
+    } catch (_) {
+      // El sitio ya quedó guardado; la provincia se completa después.
+    }
+  }
+
+  /// Al mover el punto se busca la provincia y se llena el campo (se puede corregir a mano).
+  Future<void> _fillRegion() async {
+    final la = _s.lat, ln = _s.lng;
+    if (la == null || ln == null) return;
+    final ask = ++_regionAsk;
+    setState(() => _regionBusy = true);
+    final r = await lookupRegion(la, ln);
+    if (!mounted || ask != _regionAsk) return;
+    setState(() {
+      _regionBusy = false;
+      if (r != null && r.isNotEmpty) _ctl(_s, 'region', _s.region ?? '').text = r;
+    });
   }
 
   Future<void> _useMyLocation() async {
@@ -249,6 +283,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         _s.lat = pos.latitude;
         _s.lng = pos.longitude;
       });
+      _fillRegion();
       try {
         _map.move(LatLng(pos.latitude, pos.longitude), 17);
       } catch (_) {
@@ -487,10 +522,13 @@ class _SiteFormPageState extends State<SiteFormPage> {
               options: MapOptions(
                 initialCenter: point,
                 initialZoom: has ? 17 : 12,
-                onTap: (_, p) => setState(() {
-                  _s.lat = p.latitude;
-                  _s.lng = p.longitude;
-                }),
+                onTap: (_, p) {
+                  setState(() {
+                    _s.lat = p.latitude;
+                    _s.lng = p.longitude;
+                  });
+                  _fillRegion();
+                },
               ),
               children: [
                 TileLayer(
@@ -531,6 +569,19 @@ class _SiteFormPageState extends State<SiteFormPage> {
               ? 'Punto: ${_s.lat!.toStringAsFixed(5)}, ${_s.lng!.toStringAsFixed(5)}'
               : 'Aún no hay punto marcado.',
           style: const TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _ctl(_s, 'region', _s.region ?? ''),
+          textCapitalization: TextCapitalization.words,
+          maxLength: 80,
+          decoration: InputDecoration(
+            labelText: 'Departamento o provincia',
+            helperText: _regionBusy
+                ? 'Buscando en el mapa…'
+                : 'Se llena solo al marcar el punto. Corríjalo si no es el correcto.',
+            counterText: '',
+          ),
         ),
         const SizedBox(height: 12),
         Text('Perímetro: ${_s.radius} m', style: const TextStyle(fontWeight: FontWeight.w700)),

@@ -793,7 +793,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ],
       ),
       const SizedBox(height: 12),
-      SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
+      SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit, name: s.name, radius: s.radius),
       if (s.status == 'returned' && (s.reviewNote ?? '').isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -1348,7 +1348,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ]),
           ),
         ),
-      SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
+      SiteLocationCard(
+          lat: s.lat,
+          lng: s.lng,
+          address: s.address,
+          canEdit: _canEdit,
+          name: s.name,
+          radius: s.radius,
+          siteId: s.id,
+          onDuty: _duty),
       const SizedBox(height: 2),
       _caption('Ahora'),
       if (s.approved && !covering)

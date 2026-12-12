@@ -288,6 +288,7 @@ class SiteFull {
     this.lat,
     this.lng,
     this.radius = 100,
+    this.region,
     this.clientId,
     this.proposedClientName = '',
     this.status = 'draft',
@@ -314,6 +315,9 @@ class SiteFull {
   double? lat;
   double? lng;
   int radius;
+
+  /// Departamento (GT), provincia (CR) o estado. null = aún no se buscó; '' = no se encontró.
+  String? region;
   String? clientId;
   String proposedClientName;
   String status;
@@ -436,8 +440,16 @@ Future<SiteFull> loadSiteFull(String id) async {
     }
   }
 
+  // La provincia va aparte: si la base aún no tiene la columna, la ficha se carga igual.
+  String? region;
+  try {
+    final r = await supabase.from('sites').select('region').eq('id', id).maybeSingle();
+    region = r?['region'] as String?;
+  } catch (_) {}
+
   return SiteFull(
     id: s['id'] as String,
+    region: region,
     companyId: s['company_id'] as String?,
     name: (s['name'] as String?) ?? '',
     address: (s['address'] as String?) ?? '',

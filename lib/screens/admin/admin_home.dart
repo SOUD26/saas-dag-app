@@ -30,6 +30,7 @@ import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
 import 'admin_views.dart';
+import 'sites_view.dart';
 import 'staff_form.dart';
 
 /// Pantalla del administrador de empresa: centro de mando + secciones.
