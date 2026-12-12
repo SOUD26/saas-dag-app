@@ -38,7 +38,7 @@ class _ClientHomeState extends State<ClientHome> {
       // Con un solo sitio, directo a él.
       if (r.length == 1 && _first) {
         _first = false;
-        await openResidents(context, siteId: r.first['id'] as String, siteName: '${r.first['name']}');
+        await openResidents(context, siteId: r.first['id'] as String, siteName: '${r.first['name']}', showVisits: true);
         await _load();
       }
     } catch (e) {
@@ -79,7 +79,7 @@ class _ClientHomeState extends State<ClientHome> {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(18),
                   onTap: () async {
-                    await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}');
+                    await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}', showVisits: true);
                     await _load();
                   },
                   child: Panel(

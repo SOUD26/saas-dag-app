@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 
 import '../../theme.dart';
+import '../../widgets/phone.dart';
 import '../../widgets/app_sheet.dart';
 import '../sites/guard_assign.dart' show editGuardSites;
 import 'admin_data.dart';
@@ -318,7 +319,7 @@ class _AccessBodyState extends State<_AccessBody> {
         ],
         if (s.phone != null) ...[
           const SizedBox(height: 2),
-          Text('Tel. ${s.phone}', style: const TextStyle(color: AppColors.muted)),
+          Text('Tel. ${PhoneRules.current.show(s.phone)}', style: const TextStyle(color: AppColors.muted)),
         ],
         if (cid != null) ...[
           const SizedBox(height: 12),

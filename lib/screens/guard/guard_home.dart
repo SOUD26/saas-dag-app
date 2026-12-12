@@ -13,8 +13,10 @@ import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
+import '../../push/notice_router.dart';
 import '../../panic/panic_sms.dart';
 import '../../supabase.dart';
+import '../../widgets/phone.dart';
 import 'guard_alert_chat.dart';
 import 'guard_faults_page.dart';
 import 'guard_checklist.dart';
@@ -33,6 +35,7 @@ import 'guard_store.dart';
 import '../../gps_status.dart';
 import 'guard_beat.dart';
 import 'guard_ui.dart';
+import 'pending_report_banner.dart';
 import 'readers.dart' show newId;
 import '../supervisor/shift_cover.dart' show coverArrive;
 
@@ -67,6 +70,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardSend = _sendPanic;
     PanicContext.guardCancel = _cancelPanic;
     PanicContext.guardInfo = _panicInfo;
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_openCaseNotice);
     _open();
     // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
     if (NativeAlarm.available) Permission.sms.request();
@@ -75,6 +80,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    NoticeRouter.instance.pending.removeListener(_openCaseNotice);
     PanicContext.guardSend = null;
     PanicContext.guardCancel = null;
     PanicContext.guardInfo = null;
@@ -91,6 +97,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _s?.refresh();
       _refreshGps();
+      unawaited(_openCaseNotice());
       unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
     }
   }
@@ -277,7 +284,38 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
     } catch (_) {}
     await _askBeatNotice();
+    unawaited(_openCaseNotice());
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+  }
+
+  /// Se tocó un aviso de caso (cierre, respuesta): se abre esa conversación. Nunca encima de un ingreso o salida
+  /// en curso: si hay otra pantalla encima, el aviso espera y se atiende al volver al inicio.
+  bool _caseOpening = false;
+  Future<void> _openCaseNotice() async {
+    final s = _s;
+    final m = NoticeRouter.instance.pending.value;
+    if (s == null || !mounted || _caseOpening || m == null || !NoticeRouter.isCase(m)) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _caseOpening = true;
+    try {
+      NoticeRouter.instance.take(NoticeRouter.isCase);
+      await s.refresh();
+      if (!mounted) return;
+      Map<String, dynamic>? t;
+      for (final x in s.alertThreads) {
+        if (x['alert_id'] == m['alert_id']) t = x;
+      }
+      if (t == null) {
+        await showDone(context,
+            title: 'Ese caso ya no está disponible', sub: 'Quedó cerrado hace tiempo.', color: gNavy);
+        return;
+      }
+      setState(() => _tab = 0);
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: s, thread: t!)));
+      _changed();
+    } finally {
+      _caseOpening = false;
+    }
   }
 
   /// Aviso (una sola vez por guarda): qué manda el teléfono durante el turno. Hasta que lo vea no se manda ningún latido.
@@ -852,11 +890,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ],
         if (s.pendingReport != null)
-          GuardAlertBanner(
-            level: GuardAlertLevel.red,
-            icon: Icons.assignment_late_rounded,
-            title: 'Llenar el parte del incidente',
-            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
+          PendingReportBanner(
+            panicId: s.pendingReport!['panic_id'] as String?,
             onTap: () async {
               await Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
@@ -1035,10 +1070,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       border: gGreen,
       child: Row(
         children: [
-          Icon(s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: gGreen, size: 30),
+          Icon(!s.onlineKnown ? Icons.cloud_sync_rounded : (s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded), color: gGreen, size: 30),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(s.online ? 'Todo enviado' : 'Sin señal · nada pendiente',
+            child: Text(!s.onlineKnown ? 'Revisando la conexión…' : (s.online ? 'Todo enviado' : 'Sin señal · nada pendiente'),
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
           ),
         ],
@@ -1149,7 +1184,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   children: [
                     const Text('Su supervisor', style: TextStyle(fontSize: 17, color: gSoft)),
                     Text(name, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
-                    if (phone != null && phone.isNotEmpty) Text(phone, style: const TextStyle(fontSize: 19)),
+                    if (phone != null && phone.isNotEmpty) Text(PhoneRules.current.show(phone), style: const TextStyle(fontSize: 19)),
                   ],
                 ),
               ),

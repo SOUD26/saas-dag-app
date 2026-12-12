@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme.dart';
 import '../../widgets/date_field.dart';
+import '../../widgets/phone.dart';
 import '../admin/admin_ui.dart';
 import '../admin/staff_file.dart';
 import 'super_data.dart';
@@ -43,6 +44,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   late String _status = c?.subStatus ?? 'trial';
   late String _kind = c?.kind ?? 'security';
   late String _country = c?.countryCode ?? 'GT';
+  PhoneRules _rules = PhoneRules.current;
   List<(String, String)> _countries = const [('GT', 'Guatemala')];
   late final _plan = TextEditingController(text: c?.plan ?? '');
   late final _fee = TextEditingController(text: c?.fee == null ? '' : c!.fee!.toStringAsFixed(2));
@@ -62,6 +64,14 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   @override
   void initState() {
     super.initState();
+    PhoneRules.forCountry(_country).then((r) {
+      if (mounted && r != null) {
+        setState(() {
+          _rules = r;
+          if (c != null) _phone.text = r.edit(c!.phone);
+        });
+      }
+    });
     loadCountries().then((l) {
       if (mounted && l.isNotEmpty) setState(() => _countries = l);
     }).catchError((_) {}); // sin lista: queda Guatemala
@@ -97,8 +107,8 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   bool _validate() {
     _errs.clear();
     if (_name.text.trim().isEmpty) _errs['name'] = 'Escribe el nombre de la empresa.';
-    final phone = onlyDigits(_phone.text);
-    if (phone.isNotEmpty && phone.length < 8) _errs['phone'] = 'Mínimo 8 dígitos.';
+    final phoneError = _rules.check(_phone.text);
+    if (phoneError != null) _errs['phone'] = phoneError;
     final email = _email.text.trim();
     if (email.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
       _errs['email'] = 'Correo inválido.';
@@ -146,7 +156,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
           'legal_name': _t(_legal),
           'nit': _t(_nit),
           'legal_rep_name': _t(_rep),
-          'phone': _t(_phone),
+          'phone': _rules.store(_phone.text),
           'email': _t(_email),
           'address': _t(_address),
           'department': _t(_dept),
@@ -224,7 +234,14 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
                             : 'Cambiarlo cambia las reglas de placa de esta empresa.',
                       ),
                       items: [for (final x in _countries) DropdownMenuItem(value: x.$1, child: Text(x.$2))],
-                      onChanged: _busy ? null : (v) => setState(() => _country = v ?? _country),
+                      onChanged: _busy
+                          ? null
+                          : (v) {
+                              setState(() => _country = v ?? _country);
+                              PhoneRules.forCountry(_country).then((r) {
+                                if (mounted && r != null) setState(() => _rules = r);
+                              });
+                            },
                     ),
                   ),
                   _text(_name, 'Nombre comercial *', 'name', caps: true),
@@ -249,7 +266,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
                   _text(_rep, 'Representante legal', 'rep', caps: true),
                   Row(
                     children: [
-                      Expanded(child: _text(_phone, 'Teléfono', 'phone', keyboard: TextInputType.phone)),
+                      Expanded(child: _text(_phone, 'Teléfono (+${_rules.dial})', 'phone', keyboard: TextInputType.phone)),
                       const SizedBox(width: 12),
                       Expanded(
                         child: _text(_email, 'Correo', 'email', keyboard: TextInputType.emailAddress),

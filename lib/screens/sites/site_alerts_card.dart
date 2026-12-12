@@ -71,6 +71,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   List<Map<String, dynamic>> _rows = [];
   bool _loaded = false;
   bool _showDone = false;
+  bool _showMaybe = false;
   bool _showAll =
       false; // por defecto se ven pocas por atender (todas las rojas primero)
   final Set<String> _busy = {};
@@ -100,6 +101,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// o con una contestación del guarda más nueva que la última respuesta.
   bool _pending(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return false;
+    if (_whenPossible(a)) return false;
     if (a['case_state'] == 'escalated') return widget.includeEscalated;
     // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (a['guard_id'] != null) {
@@ -113,6 +115,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final at = DateTime.tryParse(a['response_at'] as String? ?? '');
     return reply != null && (at == null || reply.isAfter(at));
   }
+
+  /// Amarillas abiertas ("revisar cuando se pueda"): se ven, pero no cuentan como por atender.
+  static bool _whenPossible(Map<String, dynamic> a) =>
+      a['severity'] == 'yellow' &&
+      a['reviewed_at'] == null &&
+      a['case_state'] != 'closed' &&
+      a['case_state'] != 'escalated' &&
+      a['cover_state'] == null &&
+      a['attend_state'] == null;
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
@@ -152,6 +163,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final list = <Map<String, dynamic>>[
         for (final r in rows)
           if (_pending(r) ||
+              _whenPossible(r) ||
               _toDecide(r) ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
@@ -497,7 +509,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final pending = _rows.where(_pending).toList();
     final held = _rows.where(_held).toList();
     final decide = _rows.where(_toDecide).toList();
-    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r)).toList();
+    final maybe = _rows.where(_whenPossible).toList();
+    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r)).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -563,6 +576,20 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in held) _tile(a, done: false),
+            ],
+            if (maybe.isNotEmpty) ...[
+              TextButton.icon(
+                style: TextButton.styleFrom(alignment: Alignment.centerLeft, padding: EdgeInsets.zero),
+                onPressed: () => setState(() => _showMaybe = !_showMaybe),
+                icon: Icon(_showMaybe ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+                label: Text('Para revisar cuando pueda (${maybe.length})'),
+              ),
+              if (_showMaybe) ...[
+                const Text('Avisos menores, por ejemplo una ubicación imprecisa. Se cierran solos a las 24 horas.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                const SizedBox(height: 6),
+                for (final a in maybe) _tile(a, done: false),
+              ],
             ],
             if (done.isNotEmpty)
               TextButton.icon(

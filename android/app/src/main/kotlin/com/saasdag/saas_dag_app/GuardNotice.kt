@@ -22,6 +22,7 @@ object GuardNotice {
     const val EXTRA_TASK = "notice_task"
     const val EXTRA_SITE = "notice_site"
     const val EXTRA_POST = "notice_post"
+    const val EXTRA_ALERT = "notice_alert"
 
     /** Último aviso tocado, hasta que Flutter lo recoja con "takeNotice". */
     @Volatile var pending: Map<String, String>? = null
@@ -35,6 +36,7 @@ object GuardNotice {
             "task_id" to (intent.getStringExtra(EXTRA_TASK) ?: ""),
             "site_id" to (intent.getStringExtra(EXTRA_SITE) ?: ""),
             "post_id" to (intent.getStringExtra(EXTRA_POST) ?: ""),
+            "alert_id" to (intent.getStringExtra(EXTRA_ALERT) ?: ""),
         )
         intent.removeExtra(EXTRA_KIND)
     }
@@ -87,6 +89,7 @@ object GuardNotice {
             data["task_id"]?.let { putExtra(EXTRA_TASK, it) }
             data["site_id"]?.let { putExtra(EXTRA_SITE, it) }
             data["post_id"]?.let { putExtra(EXTRA_POST, it) }
+            data["alert_id"]?.let { putExtra(EXTRA_ALERT, it) }
         }
         val key = data["key"] ?: data["title"] ?: "aviso"
         val pi = PendingIntent.getActivity(

@@ -16,7 +16,7 @@ import 'site_data.dart' show kYellow;
 const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at';
 
 /// Filtro para las listas: lo rojo/naranja y también lo que alguien ya tomó (amarillo) sigue visible.
-const attendOrFilter = 'severity.in.(red,orange),cover_state.in.(en_camino,tarde,cubierto),attend_state.in.(en_camino,tomada,en_sitio,tarde)';
+const attendOrFilter = 'severity.in.(red,orange,yellow),cover_state.in.(en_camino,tarde,cubierto),attend_state.in.(en_camino,tomada,en_sitio,tarde)';
 
 String attendHm(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();

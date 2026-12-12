@@ -1,3 +1,4 @@
+import '../sites/alert_chat.dart' show openAlertChat;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -13,6 +14,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'escalation_card.dart';
+import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
 import '../../modules.dart';
 import 'monitor_settings_card.dart';
@@ -84,6 +86,11 @@ class _AdminHomeState extends State<AdminHome> {
   /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para decidir.
   void _onNotice() {
     if (!mounted || _data == null) return;
+    final c = NoticeRouter.instance.take(NoticeRouter.isCase);
+    if (c != null) {
+      openAlertChat(context, c['alert_id']!, onChanged: _load);
+      return;
+    }
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
     openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
@@ -454,6 +461,8 @@ class _Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 24),
         const SectionHead('Estado y ajustes'),
+        if (d.companyId != null)
+          ProfileGapsCard(d: d, companyId: d.companyId!, reload: reload),
         SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),

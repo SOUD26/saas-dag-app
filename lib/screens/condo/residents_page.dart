@@ -1,6 +1,7 @@
 // Administración del condominio: estructura (fases/torres), casas, condóminos con invitación,
 // permisos de obra y avisos. La usan la cuenta del cliente (administración del condominio),
 // el administrador de la empresa de seguridad y el súper admin.
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 
 import '../../modules.dart';
@@ -8,39 +9,51 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
+import 'client_visits.dart';
 import 'condo_data.dart';
 
-Future<void> openResidents(BuildContext context, {required String siteId, required String siteName}) async {
+/// [showVisits]: solo la cuenta del cliente ve el historial de visitas de su sitio (el administrador de la empresa ya lo tiene en su panel).
+Future<void> openResidents(BuildContext context,
+    {required String siteId, required String siteName, bool showVisits = false}) async {
   if (!AppModules.on('condominos')) {
     toast(context, 'Su empresa no tiene activo el módulo de condominios.');
     return;
   }
-  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName)));
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName, showVisits: showVisits)));
 }
 
 class ResidentsPage extends StatelessWidget {
-  const ResidentsPage({super.key, required this.siteId, required this.siteName});
+  const ResidentsPage({super.key, required this.siteId, required this.siteName, this.showVisits = false});
   final String siteId;
   final String siteName;
+  final bool showVisits;
 
   @override
   Widget build(BuildContext context) {
+    // "Visitas" solo si la empresa tiene el módulo de control de visitas.
+    final visits = showVisits && AppModules.on('ingresos');
     return DefaultTabController(
-      length: 3,
+      length: visits ? 4 : 3,
       child: Scaffold(
         appBar: AppBar(
           title: Text(siteName),
-          bottom: const TabBar(
+          bottom: TabBar(
             labelColor: AppColors.navy,
             unselectedLabelColor: AppColors.muted,
             indicatorColor: AppColors.navy,
-            tabs: [Tab(text: 'Casas'), Tab(text: 'Obras'), Tab(text: 'Avisos')],
+            tabs: [
+              const Tab(text: 'Casas'),
+              const Tab(text: 'Obras'),
+              const Tab(text: 'Avisos'),
+              if (visits) const Tab(text: 'Visitas'),
+            ],
           ),
         ),
         body: TabBarView(children: [
           _HousesTab(siteId: siteId),
           _WorksTab(siteId: siteId),
           _NoticesTab(siteId: siteId),
+          if (visits) ClientVisitsTab(siteId: siteId),
         ]),
       ),
     );
@@ -330,7 +343,7 @@ class _HousesTabState extends State<_HousesTab> {
         await supabase.rpc('save_unit_member', params: {
           'p_id': null,
           'p_unit': unit['id'],
-          'p_data': {'full_name': cols[1], 'phone': cols.length > 2 ? cols[2] : null, 'relation': rel, 'is_holder': true},
+          'p_data': {'full_name': cols[1], 'phone': cols.length > 2 ? PhoneRules.current.store(cols[2]) : null, 'relation': rel, 'is_holder': true},
         });
         done++;
       } catch (e) {
@@ -498,7 +511,7 @@ class _UnitSheetState extends State<_UnitSheet> {
 
   Future<void> _member({Map<String, dynamic>? m}) async {
     final name = TextEditingController(text: (m?['full_name'] as String?) ?? '');
-    final phone = TextEditingController(text: (m?['phone'] as String?) ?? '');
+    final phone = TextEditingController(text: PhoneRules.current.edit(m?['phone'] as String?));
     var rel = (m?['relation'] as String?) ?? (asList(_u['members']).isEmpty ? 'owner' : 'family');
     var holder = (m?['is_holder'] as bool?) ?? asList(_u['members']).every((x) => x['is_holder'] != true);
     final ok = await showDialog<bool>(
@@ -513,7 +526,7 @@ class _UnitSheetState extends State<_UnitSheet> {
               TextField(
                 controller: phone,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Teléfono (para mandar la invitación)'),
+                decoration: InputDecoration(labelText: 'Teléfono (+${PhoneRules.current.dial}) para mandar la invitación'),
               ),
               DropdownButtonFormField<String>(
                 // ignore: deprecated_member_use
@@ -543,7 +556,7 @@ class _UnitSheetState extends State<_UnitSheet> {
         await supabase.rpc('save_unit_member', params: {
           'p_id': m?['id'],
           'p_unit': _u['id'],
-          'p_data': {'full_name': name.text, 'phone': phone.text, 'relation': rel, 'is_holder': holder},
+          'p_data': {'full_name': name.text, 'phone': PhoneRules.current.store(phone.text), 'relation': rel, 'is_holder': holder},
         });
       }, done: 'Guardado.');
       if (saved) await _refresh();
@@ -618,6 +631,7 @@ class _UnitSheetState extends State<_UnitSheet> {
                 subtitle: Text([
                   relationLabels[m['relation']] ?? '',
                   if (m['is_holder'] == true) 'Titular',
+                  if (((m['phone'] as String?) ?? '').isNotEmpty) PhoneRules.current.show(m['phone'] as String?),
                   if (m['profile_id'] != null)
                     'Usa la app'
                   else if (m['invite_expires'] != null)
