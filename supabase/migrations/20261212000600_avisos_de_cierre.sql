@@ -1,4 +1,5 @@
 -- Avisos de cierre claros y marcas amarillas que se cierran solas.
+-- (case_close se copió de la versión viva en la base, que ya acepta la falta 'absent' de voy_a_cubrir_desde_alerta.)
 -- 1) case_close: el aviso al guarda dice "Se cerró el caso #N", el sitio y quién lo cerró; y no se manda por
 --    marcas amarillas (ubicación imprecisa) salvo que sea una falta. Solo cambia el bloque del aviso.
 -- 2) "Ubicación imprecisa" es una marca de un solo registro: no se arregla sola, así que a las 24 h se cierra sola
@@ -24,7 +25,7 @@ begin
     raise exception 'elige el resultado: justificada o falta del guarda' using errcode = '22023';
   end if;
   if p_outcome = 'fault' and (v_ft is null or v_ft not in
-       ('late', 'unauthorized_break', 'photo_missing', 'round_missed', 'off_site', 'other')) then
+       ('late', 'unauthorized_break', 'photo_missing', 'round_missed', 'off_site', 'absent', 'other')) then
     raise exception 'elige el tipo de falta' using errcode = '22023';
   end if;
   if p_outcome = 'justified' then v_ft := null; end if;
