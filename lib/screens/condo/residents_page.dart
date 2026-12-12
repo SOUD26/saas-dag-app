@@ -9,24 +9,27 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
+import '../sites/photo_request.dart' show openMyPhotoRequests;
 import 'client_visits.dart';
 import 'condo_data.dart';
 
 /// [showVisits]: solo la cuenta del cliente ve el historial de visitas de su sitio (el administrador de la empresa ya lo tiene en su panel).
 Future<void> openResidents(BuildContext context,
-    {required String siteId, required String siteName, bool showVisits = false}) async {
+    {required String siteId, required String siteName, bool showVisits = false, bool showPhotos = false}) async {
   if (!AppModules.on('condominos')) {
     toast(context, 'Su empresa no tiene activo el módulo de condominios.');
     return;
   }
-  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName, showVisits: showVisits)));
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ResidentsPage(siteId: siteId, siteName: siteName, showVisits: showVisits, showPhotos: showPhotos)));
 }
 
 class ResidentsPage extends StatelessWidget {
-  const ResidentsPage({super.key, required this.siteId, required this.siteName, this.showVisits = false});
+  const ResidentsPage(
+      {super.key, required this.siteId, required this.siteName, this.showVisits = false, this.showPhotos = false});
   final String siteId;
   final String siteName;
   final bool showVisits;
+  final bool showPhotos; // cuenta del cliente: pedir foto al guarda y ver las que pidió
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +40,14 @@ class ResidentsPage extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: Text(siteName),
+          actions: [
+            if (showPhotos && AppModules.on('fotos'))
+              IconButton(
+                tooltip: 'Fotos del guarda',
+                onPressed: () => openMyPhotoRequests(context, siteId: siteId, siteName: siteName),
+                icon: const Icon(Icons.add_a_photo_outlined),
+              ),
+          ],
           bottom: TabBar(
             labelColor: AppColors.navy,
             unselectedLabelColor: AppColors.muted,

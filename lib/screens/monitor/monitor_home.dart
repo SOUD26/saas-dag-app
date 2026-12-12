@@ -14,6 +14,8 @@ import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_alerts_card.dart';
 import 'beep.dart';
 import '../sites/site_detail.dart' show openSiteDetail;
+import '../sites/photo_request.dart' show openPhotoRequest, openMyPhotoRequests;
+import '../../modules.dart';
 import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
@@ -160,10 +162,50 @@ class _MonitorHomeState extends State<MonitorHome> {
     // El operador de monitoreo no ve la ficha completa (consignas, personal, visitas);
     // el supervisor o el administrador que cubren sí.
     if (widget.profile.role.name == 'monitoreo') {
-      toast(context, 'La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.');
+      _siteActions(id);
       return;
     }
     openSiteDetail(context, siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
+  }
+
+  /// Monitoreo no abre la ficha del sitio, pero sí pide fotos al guarda y ve las que pidió.
+  void _siteActions(String id) {
+    final name = '${(_sites ?? const <Map<String, dynamic>>[]).firstWhere((x) => x['id'] == id, orElse: () => const {})['name'] ?? 'Sitio'}';
+    final fotos = AppModules.on('fotos');
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+            child: Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+          if (fotos) ...[
+            ListTile(
+              leading: const Icon(Icons.add_a_photo_outlined),
+              title: const Text('Pedir foto al guarda'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                openPhotoRequest(context, siteId: id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Fotos que pedí'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                openMyPhotoRequests(context, siteId: id, siteName: name);
+              },
+            ),
+          ],
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Text('La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.',
+                style: TextStyle(color: AppColors.muted)),
+          ),
+        ]),
+      ),
+    );
   }
 
   void _startTimers() {

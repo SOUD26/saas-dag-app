@@ -17,7 +17,13 @@ async function paso(nombre, personas, fn) {
   const t0 = Date.now();
   process.stdout.write(`▶ ${nombre} ... `);
   try {
-    await fn();
+    const r = await fn();
+    // Un paso puede devolver { noProbado: 'motivo' }: no es verde ni rojo, sale marcado en el informe.
+    if (r && r.noProbado) {
+      resultados.push({ nombre, ok: true, noProbado: r.noProbado });
+      console.log(`NO PROBADO: ${r.noProbado}`);
+      return true;
+    }
     resultados.push({ nombre, ok: true });
     console.log(`ok (${Math.round((Date.now() - t0) / 1000)} s)`);
   } catch (e) {
@@ -279,6 +285,36 @@ async function escribir(p, textoNota) {
     await ui.tap(adm, /^Atrás/, { wait: 1500 }).catch(() => {});
   });
 
+  // ---------- Pedir foto a un guarda elegido (diseño 2026-12-12) ----------
+  await paso('12. Administrador: ficha del sitio → "Pedir foto" abre la ventana con guarda, qué fotografiar y tiempo', [adm], async () => {
+    await irAInicio(adm);
+    await ui.tap(adm, /^Sitios/, { wait: 3000 });
+    await ui.tapText(adm, /PRUEBA Sitio B/, { wait: 4000 });
+    const hay = await ui.see(adm, /Pedir foto/, { timeout: 15000 }).then(() => true).catch(() => false);
+    if (!hay) {
+      const m = await api.rest('admin', 'company_modules?module=eq.fotos&select=enabled');
+      if (m[0] && m[0].enabled) throw new Error('El módulo de fotos está encendido y no aparece "Pedir foto" en la ficha');
+      console.log('   módulo de fotos apagado en la empresa de prueba: "Pedir foto" no se muestra (correcto)');
+      return;
+    }
+    // La función de la base llega con la migración de este mismo PR, que se aplica AL FUSIONAR:
+    // antes de eso el simulacro (que usa la base real) no puede abrir la ventana.
+    const lista = await api.rpc('admin', 'photo_request_form', { p_site: api.SITE }).then(() => true).catch((e) => {
+      if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return false;
+      throw e;
+    });
+    if (!lista) {
+      return { noProbado: 'la migración de este PR se aplica al fusionar; la ventana se prueba con capturas reales después de fusionar' };
+    }
+    await ui.tap(adm, /^Pedir foto$/, { wait: 3000 });
+    await ui.see(adm, /Pedir foto al guarda/);
+    await ui.see(adm, /¿A cuál guarda\?/);
+    await ui.see(adm, /Qué debe fotografiar/);
+    await ui.see(adm, /Tiempo para responder/);
+    await ui.screenshot(adm, '12-pedir-foto-admin');
+    await ui.tap(adm, /^Cancelar$/, { wait: 1000 });
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();
@@ -293,9 +329,11 @@ async function escribir(p, textoNota) {
   const lineas = [
     '## Simulacro automático',
     '',
-    fallas.length ? `**FALLÓ: ${fallas.length} de ${resultados.length} pasos no se vieron como debían.**` : `**Todo se vio como debía: ${resultados.length} pasos.**`,
+    fallas.length ? `**FALLÓ: ${fallas.length} de ${resultados.length} pasos no se vieron como debían.**`
+      : resultados.some((r) => r.noProbado) ? `**Sin fallas, pero ${resultados.filter((r) => r.noProbado).length} paso(s) NO PROBADO(S): ver abajo.**`
+      : `**Todo se vio como debía: ${resultados.length} pasos.**`,
     '',
-    ...resultados.map((r) => `- ${r.ok ? '✅' : '❌'} ${r.nombre}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
+    ...resultados.map((r) => `- ${r.noProbado ? '⚠️ NO PROBADO:' : r.ok ? '✅' : '❌'} ${r.nombre}${r.noProbado ? `\n  - ${r.noProbado}` : ''}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
     '',
     'Las capturas de cada paso están en el archivo "simulacro-capturas" de esta corrida (se borra en 1 día).',
   ];
