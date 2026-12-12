@@ -341,14 +341,14 @@ class _SitesViewState extends State<SitesView> {
         else if (shown.isEmpty && activeCards.isNotEmpty)
           EmptyState(Icons.search_off_rounded, 'Ningún sitio coincide con «$_q».'),
         for (final (title, list) in groups) ...[
-          SiteGroupHead(title, list.length, urgent: title == 'Con alertas'),
+          SiteGroupHead(title, list.length, urgent: title == 'Requieren atención'),
           SiteCardGrid(children: [
             for (var i = 0; i < list.length; i++)
               SiteCard(
                 s: list[i],
                 onOpen: () => _open(list[i].id),
-                onUp: _reorder && canReorder && title != 'Con alertas' && i > 0 ? () => _move(list, i, -1) : null,
-                onDown: _reorder && canReorder && title != 'Con alertas' && i < list.length - 1
+                onUp: _reorder && canReorder && title != 'Requieren atención' && i > 0 ? () => _move(list, i, -1) : null,
+                onDown: _reorder && canReorder && title != 'Requieren atención' && i < list.length - 1
                     ? () => _move(list, i, 1)
                     : null,
               ),

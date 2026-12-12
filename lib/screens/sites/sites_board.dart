@@ -48,7 +48,7 @@ class SiteCardInfo {
 
   bool get hasCoords => lat != null && lng != null;
 
-  /// Arriba siempre: rojo, naranja o con alertas por atender.
+  /// Arriba siempre ("Requieren atención"): rojo, naranja (p. ej. sin guarda de turno) o con alertas por atender.
   bool get urgent => level == SiteLevel.red || level == SiteLevel.orange || alerts > 0;
 
   String get stateWord => switch (level) {
@@ -77,7 +77,7 @@ List<(String, List<SiteCardInfo>)> groupSites(List<SiteCardInfo> all, SitesSort 
     });
   final rest = sortMine(all.where((s) => !s.urgent).toList());
   final out = <(String, List<SiteCardInfo>)>[
-    if (urgent.isNotEmpty) ('Con alertas', urgent),
+    if (urgent.isNotEmpty) ('Requieren atención', urgent),
   ];
   if (rest.isEmpty) return out;
   if (sort == SitesSort.mine) {

@@ -70,7 +70,7 @@ Widget _list(SitesSort sort, {bool reorder = false}) => Theme(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final (title, list) in groupSites(_sites, sort)) ...[
-            SiteGroupHead(title, list.length, urgent: title == 'Con alertas'),
+            SiteGroupHead(title, list.length, urgent: title == 'Requieren atención'),
             SiteCardGrid(children: [
               for (var i = 0; i < list.length; i++)
                 SiteCard(
@@ -88,16 +88,16 @@ Widget _list(SitesSort sort, {bool reorder = false}) => Theme(
 void main() {
   test('Con alertas va arriba (rojo primero) y el resto en Mi orden', () {
     final g = groupSites(_sites, SitesSort.mine);
-    expect(g.first.$1, 'Con alertas');
+    expect(g.first.$1, 'Requieren atención');
     expect(g.first.$2.map((s) => s.id), ['b', 'a']);
     expect(g[1].$2.map((s) => s.id), ['d', 'c']); // list_order 1 y 2
   });
 
   test('Por supervisor y por provincia: los "Sin…" al final', () {
     final sup = groupSites(_sites, SitesSort.supervisor);
-    expect(sup.map((g) => g.$1), ['Con alertas', 'Supervisor: Marta Ruiz']);
+    expect(sup.map((g) => g.$1), ['Requieren atención', 'Supervisor: Marta Ruiz']);
     final reg = groupSites(_sites, SitesSort.region);
-    expect(reg.map((g) => g.$1), ['Con alertas', 'Sacatepéquez', 'Sin departamento o provincia']);
+    expect(reg.map((g) => g.$1), ['Requieren atención', 'Sacatepéquez', 'Sin departamento o provincia']);
   });
 
   test('El buscador encuentra por cliente, supervisor y provincia', () {
