@@ -272,7 +272,18 @@ async function escribir(p, textoNota) {
       await ui.tap(sup, /PÁNICO ACTIVO/, { wait: 2500 });
       grande = await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 8000 }).then(() => true, () => false);
     }
-    if (!grande) { await ui.screenshot(sup, '10b-pastilla-no-vuelve'); throw new Error('Al tocar la pastilla roja no volvió la alarma grande'); }
+    if (!grande) {
+      // Diagnóstico: dónde está el nodo de la pastilla y qué elemento queda encima en su centro.
+      const info = await sup.page.evaluate(() => {
+        const n = [...document.querySelectorAll('flt-semantics')].find((e) => /PÁNICO ACTIVO/.test(e.getAttribute('aria-label') || ''));
+        if (!n) return 'sin nodo';
+        const r = n.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return JSON.stringify({ x: r.x, y: r.y, w: r.width, h: r.height, encima: top && (top.tagName + ' ' + (top.getAttribute('aria-label') || '')) });
+      });
+      await ui.screenshot(sup, '10b-pastilla-no-vuelve');
+      throw new Error('Al tocar la pastilla roja no volvió la alarma grande. ' + info);
+    }
     // El guarda dice "fue un error": la alerta NO se cierra sola, pero el supervisor ya tiene cómo confirmarlo.
     await api.rpc('guard', 'panic_guard_cancel', { p_id: p2 });
     await ui.see(sup, /LLAMÉ Y ES FALSA ALARMA/, { timeout: 60000 });
