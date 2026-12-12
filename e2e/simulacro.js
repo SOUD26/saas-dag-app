@@ -17,7 +17,13 @@ async function paso(nombre, personas, fn) {
   const t0 = Date.now();
   process.stdout.write(`▶ ${nombre} ... `);
   try {
-    await fn();
+    const r = await fn();
+    // Un paso puede devolver { noProbado: 'motivo' }: no es verde ni rojo, sale marcado en el informe.
+    if (r && r.noProbado) {
+      resultados.push({ nombre, ok: true, noProbado: r.noProbado });
+      console.log(`NO PROBADO: ${r.noProbado}`);
+      return true;
+    }
     resultados.push({ nombre, ok: true });
     console.log(`ok (${Math.round((Date.now() - t0) / 1000)} s)`);
   } catch (e) {
@@ -298,8 +304,7 @@ async function escribir(p, textoNota) {
       throw e;
     });
     if (!lista) {
-      console.log('   la migración de "Pedir foto" aún no está en la base (se aplica al fusionar): se ve el botón, la ventana se prueba después');
-      return;
+      return { noProbado: 'la migración de este PR se aplica al fusionar; la ventana se prueba con capturas reales después de fusionar' };
     }
     await ui.tap(adm, /^Pedir foto$/, { wait: 3000 });
     await ui.see(adm, /Pedir foto al guarda/);
@@ -324,9 +329,11 @@ async function escribir(p, textoNota) {
   const lineas = [
     '## Simulacro automático',
     '',
-    fallas.length ? `**FALLÓ: ${fallas.length} de ${resultados.length} pasos no se vieron como debían.**` : `**Todo se vio como debía: ${resultados.length} pasos.**`,
+    fallas.length ? `**FALLÓ: ${fallas.length} de ${resultados.length} pasos no se vieron como debían.**`
+      : resultados.some((r) => r.noProbado) ? `**Sin fallas, pero ${resultados.filter((r) => r.noProbado).length} paso(s) NO PROBADO(S): ver abajo.**`
+      : `**Todo se vio como debía: ${resultados.length} pasos.**`,
     '',
-    ...resultados.map((r) => `- ${r.ok ? '✅' : '❌'} ${r.nombre}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
+    ...resultados.map((r) => `- ${r.noProbado ? '⚠️ NO PROBADO:' : r.ok ? '✅' : '❌'} ${r.nombre}${r.noProbado ? `\n  - ${r.noProbado}` : ''}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
     '',
     'Las capturas de cada paso están en el archivo "simulacro-capturas" de esta corrida (se borra en 1 día).',
   ];
