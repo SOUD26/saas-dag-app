@@ -56,7 +56,7 @@ as $$
 $$;
 revoke all on function private.presence_rule(text, uuid) from public, anon, authenticated;
 
--- Revisa a UN guarda: abre, sube a roja o cierra sus alertas de presencia.
+-- Revisa a UN guarda (versión de despertar_guarda, con los tiempos del sitio).
 create or replace function private.presence_check(p_guard uuid)
 returns int
 language plpgsql volatile security definer set search_path = ''
@@ -78,6 +78,12 @@ declare
   u uuid;
   v_on boolean;
   v_live boolean;
+  v_prev record;
+  v_sid uuid;
+  v_skip boolean;
+  v_open uuid;
+  v_steady boolean;
+  v_bhm text;
 begin
   for g in
     select gp.*, pr.full_name
@@ -95,6 +101,19 @@ begin
     v_live := v_on and g.last_beat_at >= v_since and g.last_beat_at >= now() - interval '10 minutes';
 
     select s.name into v_sname from public.sites s where s.id = g.site_id;
+
+    -- Despertar: a los 8 min sin latido el servidor manda un aviso de datos (alta prioridad, sin ruido) que obliga al
+    -- teléfono a mandar un latido ya. Uno por silencio (la clave lleva la hora del último latido). Si responde, nunca
+    -- hay alerta; si no, la alerta naranja salta a los 10 min como siempre.
+    if v_on and now() - greatest(g.last_beat_at, v_since) >= interval '8 minutes' then
+      begin
+        perform private.push_enqueue(g.guard_id, g.company_id, 'wake', 'Despertar', '',
+          'wake:' || g.guard_id::text || ':' || extract(epoch from greatest(g.last_beat_at, v_since))::bigint::text,
+          jsonb_build_object('site_id', g.site_id), interval '5 minutes');
+      exception when others then
+        raise warning 'presence_check wake: %', sqlerrm;
+      end;
+    end if;
     foreach k in array array['gps', 'outside', 'silent'] loop
       select * into v_rule from private.presence_rule(k, g.site_id);
       v_start := case k
@@ -104,16 +123,39 @@ begin
                   then greatest(g.last_beat_at, v_since) end end;
 
       if v_start is null then
-        -- La condición terminó (o ya no está de turno): se cierra sola con nota.
-        update public.alerts
-           set reviewed_at = now(), review_outcome = 'justified',
-               review_note = case when k = 'gps'
-                 then 'Resuelta sola: el guarda reactivó la ubicación a las '
-                      || to_char(now() at time zone private.photo_tz(), 'HH24:MI')
-                      || coalesce(' (la tenía apagada desde las ' || substring(detail from 'desde las ([0-9]{2}:[0-9]{2})') || ').', '.')
-                 else 'La condición terminó o el guarda ya no está de turno.' end
-         where source = 'presence' and guard_id = g.guard_id and title = v_rule.title
-           and reviewed_at is null and resolved_at is null and case_state <> 'closed';
+        v_steady := true;
+        if k = 'silent' and v_on then
+          -- Sigue de turno: un latido suelto no cierra el episodio; hace falta reporte regular (3 latidos en 12 min).
+          v_steady := (select count(*) from public.guard_beats b
+                        where b.guard_id = g.guard_id and b.received_at > now() - interval '12 minutes') >= 3;
+          if not v_steady then
+            v_bhm := to_char(g.last_beat_at at time zone private.photo_tz(), 'HH24:MI');
+            update public.alerts a
+               set detail = coalesce(v_sname, 'Sitio') || ': ' || coalesce(g.full_name, 'El guarda')
+                            || ' · el teléfono volvió a reportar a las ' || v_bhm
+                            || '; se cierra sola si sigue reportando con regularidad.'
+             where a.source = 'presence' and a.guard_id = g.guard_id and a.title = v_rule.title
+               and a.reviewed_at is null and a.resolved_at is null and a.case_state <> 'closed'
+               and a.detail is distinct from coalesce(v_sname, 'Sitio') || ': ' || coalesce(g.full_name, 'El guarda')
+                            || ' · el teléfono volvió a reportar a las ' || v_bhm
+                            || '; se cierra sola si sigue reportando con regularidad.';
+          end if;
+        end if;
+        if v_steady then
+          -- La condición terminó (o ya no está de turno): se cierra sola con nota.
+          update public.alerts
+             set reviewed_at = now(), review_outcome = 'justified',
+                 review_note = case when k = 'gps'
+                   then 'Resuelta sola: el guarda reactivó la ubicación a las '
+                        || to_char(now() at time zone private.photo_tz(), 'HH24:MI')
+                        || coalesce(' (la tenía apagada desde las ' || substring(detail from 'desde las ([0-9]{2}:[0-9]{2})') || ').', '.')
+                   when k = 'silent' and v_on
+                   then 'Resuelta sola: el teléfono volvió a reportar con regularidad a las '
+                        || to_char(now() at time zone private.photo_tz(), 'HH24:MI') || '.'
+                   else 'La condición terminó o el guarda ya no está de turno.' end
+           where source = 'presence' and guard_id = g.guard_id and title = v_rule.title
+             and reviewed_at is null and resolved_at is null and case_state <> 'closed';
+        end if;
         continue;
       end if;
 
@@ -127,24 +169,52 @@ begin
         else ' · sin reporte desde las ' || v_hm
              || coalesce(' · última batería ' || g.battery_pct::text || '%', '')
              || case when g.lat is not null and g.lng is not null
-                     then ' · última ubicación: https://www.google.com/maps?q=' || round(g.lat::numeric, 6)::text || ',' || round(g.lng::numeric, 6)::text
+                     then ' · última ubicación guardada (ver ubicación en la alerta)'
                      else ' · sin ubicación conocida' end
              || '. No se sabe la causa: llame al guarda.' end;
 
       v_id := null;
-      insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-      values (g.company_id, g.site_id, g.guard_id, 'presence',
-              md5('presence|' || k || '|' || g.guard_id::text || '|' || extract(epoch from v_start)::bigint::text)::uuid,
-              v_sev, v_rule.title, v_detail)
-      on conflict (source, source_id) do nothing
-      returning id into v_id;
+      v_sid := md5('presence|' || k || '|' || g.guard_id::text || '|' || extract(epoch from v_start)::bigint::text)::uuid;
+      v_skip := false;
+      v_open := null;
+      if k = 'silent' then
+        -- Un episodio = una sola alerta de este turno. Si sigue abierta, es esa (aunque lleguen latidos sueltos).
+        select a.id, a.source_id, a.reviewed_at, a.resolved_at, a.case_state, a.review_note,
+               coalesce(a.closed_at, a.reviewed_at) as closed_when into v_prev
+          from public.alerts a
+         where a.source = 'presence' and a.guard_id = g.guard_id and a.title = v_rule.title and a.created_at >= v_since
+         order by a.created_at desc limit 1;
+        if found then
+          if v_prev.reviewed_at is null and v_prev.resolved_at is null and v_prev.case_state <> 'closed' then
+            v_sid := v_prev.source_id;
+            v_open := v_prev.id;
+          elsif coalesce(v_prev.review_note, '') not like 'Resuelta sola:%'
+                and (select count(*) from public.guard_beats b
+                      where b.guard_id = g.guard_id and b.received_at > v_prev.closed_when) < 3 then
+            v_skip := true;  -- un humano ya cerró este caso: latidos sueltos no abren otro
+          end if;
+        end if;
+      end if;
+      if v_skip then
+        continue;
+      end if;
+      if v_open is not null then
+        -- Misma alerta abierta: solo se actualiza el texto (no es una alerta nueva, no avisa).
+        update public.alerts a set detail = v_detail
+         where a.id = v_open and a.detail is distinct from v_detail;
+      else
+        insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+        values (g.company_id, g.site_id, g.guard_id, 'presence', v_sid, v_sev, v_rule.title, v_detail)
+        on conflict (source, source_id) do nothing
+        returning id into v_id;
+      end if;
       if v_id is not null then
         v_n := v_n + 1;
       elsif v_sev = 'red' then
         -- Misma alerta: sube de naranja a roja (una sola vez) y avisa de nuevo a quien la ve.
         update public.alerts a set severity = 'red', detail = v_detail
          where a.source = 'presence'
-           and a.source_id = md5('presence|' || k || '|' || g.guard_id::text || '|' || extract(epoch from v_start)::bigint::text)::uuid
+           and a.source_id = v_sid
            and a.severity = 'orange' and a.reviewed_at is null and a.resolved_at is null and a.case_state <> 'closed'
         returning a.id into v_id;
         if v_id is not null then
