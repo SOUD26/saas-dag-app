@@ -122,6 +122,12 @@ class MainActivity : FlutterActivity() {
                     if (!ok) tryStart(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     result.success(true)
                 }
+                "shareText" -> {
+                    // Menú de compartir de Android (WhatsApp, correo, SMS...): sin complementos nuevos.
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                    result.success(tryStart(Intent.createChooser(send, call.argument<String>("title") ?: "Compartir")))
+                }
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
                     result.success(true)

@@ -258,6 +258,21 @@ async function escribir(p, textoNota) {
     await ui.see(mon, /Hola, PRUEBA|Código de relevo/, { timeout: 20000 });
   });
 
+  // ---------- Lista de Sitios y mapa (diseño 2026-12-12) ----------
+  await paso('11. Administrador: lista de Sitios en tarjetas y Mapa con resumen y "Compartir ubicación"', [adm], async () => {
+    await irAInicio(adm);
+    await ui.tap(adm, /^Sitios/, { wait: 3000 });
+    await ui.see(adm, /PRUEBA Sitio B/, { timeout: 30000 });
+    await ui.see(adm, /Ordenar el resto por/);
+    await ui.see(adm, /guardas en turno/);
+    await ui.tap(adm, /^Mapa$/, { wait: 3000 });
+    await ui.see(adm, /Mapa de sitios/);
+    await ui.see(adm, /Abrir sitio/);
+    await ui.see(adm, /Compartir ubicación/);
+    await ui.screenshot(adm, '11b-mapa-de-sitios-admin');
+    await ui.tap(adm, /^Atrás/, { wait: 1500 }).catch(() => {});
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();

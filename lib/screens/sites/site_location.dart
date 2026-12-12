@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
+import 'share_location.dart';
 
 /// Abre el punto en Google Maps (como ruta hacia allá si el teléfono lo permite).
 Future<void> openInGoogleMaps(BuildContext context, double lat, double lng) =>
@@ -57,17 +58,97 @@ class MapButtons extends StatelessWidget {
   }
 }
 
-/// Tarjeta de ubicación del sitio: mini mapa, coordenadas y botones para salir rápido.
-class SiteLocationCard extends StatelessWidget {
-  const SiteLocationCard({super.key, required this.lat, required this.lng, this.address = '', this.canEdit = false});
+/// Tarjeta de ubicación del sitio, compacta y plegable: mini mapa con el perímetro, si los guardas
+/// de turno están dentro, y botones para llegar o compartir la ubicación.
+class SiteLocationCard extends StatefulWidget {
+  const SiteLocationCard({
+    super.key,
+    required this.lat,
+    required this.lng,
+    this.address = '',
+    this.canEdit = false,
+    this.name = '',
+    this.radius,
+    this.siteId,
+    this.onDuty = const [],
+    this.testPresence,
+    this.showTiles = true,
+  });
   final double? lat;
   final double? lng;
   final String address;
   final bool canEdit; // quien puede editar ve el aviso de "sin ubicación" con la instrucción
+  final String name; // para el texto de "Compartir ubicación"
+  final int? radius; // perímetro en metros (círculo punteado)
+  final String? siteId; // con sitio y guardas de turno, dice si están dentro del perímetro
+  final List<Map<String, dynamic>> onDuty; // {guard_id, name, post}
+
+  /// Pruebas: presencia ya leída y sin fondo de mapa.
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testPresence;
+  @visibleForTesting
+  final bool showTiles;
+
+  @override
+  State<SiteLocationCard> createState() => _SiteLocationCardState();
+}
+
+class _SiteLocationCardState extends State<SiteLocationCard> {
+  bool _open = true;
+  Map<String, Map<String, dynamic>> _presence = {}; // guardId -> latido (inside_site, distance_m)
+
+  @override
+  void initState() {
+    super.initState();
+    final t = widget.testPresence;
+    if (t != null) {
+      _presence = {for (final x in t) '${x['guard_id']}': x};
+    } else {
+      _loadPresence();
+    }
+  }
+
+  @override
+  void didUpdateWidget(SiteLocationCard old) {
+    super.didUpdateWidget(old);
+    if (widget.testPresence == null && old.onDuty.length != widget.onDuty.length) _loadPresence();
+  }
+
+  Future<void> _loadPresence() async {
+    final id = widget.siteId;
+    if (id == null || widget.onDuty.isEmpty) return;
+    try {
+      final r = await supabase.rpc('site_guard_presence', params: {'p_site': id});
+      if (!mounted) return;
+      setState(
+          () => _presence = {for (final x in (r as List)) '${(x as Map)['guard_id']}': Map<String, dynamic>.from(x)});
+    } catch (_) {
+      // Sin este dato la tarjeta muestra el mapa sin decir quién está dentro.
+    }
+  }
+
+  /// Qué guardas de turno están dentro del perímetro según su último latido.
+  (int, List<String>) get _inside {
+    var inside = 0;
+    final lines = <String>[];
+    for (final g in widget.onDuty) {
+      final p = _presence['${g['guard_id']}'];
+      final name = ((g['name'] as String?) ?? 'Guarda').split(' ').first;
+      if (p == null) {
+        lines.add('$name: sin latido reciente');
+      } else if (p['inside_site'] == true) {
+        inside++;
+      } else if (p['inside_site'] == false) {
+        final m = (p['distance_m'] as num?)?.round();
+        lines.add('$name está fuera del perímetro${m == null ? '' : ' (a $m m)'}');
+      }
+    }
+    return (inside, lines);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final la = lat, ln = lng;
+    final la = widget.lat, ln = widget.lng;
     if (la == null || ln == null) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14),
@@ -77,7 +158,7 @@ class SiteLocationCard extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                  canEdit
+                  widget.canEdit
                       ? 'Este sitio no tiene ubicación. Agréguela en Editar con "Usar mi ubicación" o marcándola en el mapa.'
                       : 'Este sitio no tiene ubicación registrada. Avise al administrador.',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -88,56 +169,120 @@ class SiteLocationCard extends StatelessWidget {
     }
     final point = LatLng(la, ln);
     final coords = '${la.toStringAsFixed(5)}, ${ln.toStringAsFixed(5)}';
+    final duty = widget.onDuty.length;
+    final (inside, lines) = _inside;
+    final summary = duty == 0 ? null : (_presence.isEmpty ? '$duty de turno' : '$inside de $duty dentro');
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.zero,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            const Icon(Icons.place_rounded, color: AppColors.navy),
-            const SizedBox(width: 8),
-            const Expanded(child: Text('Ubicación del sitio', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-            TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: coords));
-                if (context.mounted) toast(context, 'Coordenadas copiadas');
-              },
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: Text(coords),
-            ),
-          ]),
-          if (address.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(address, style: const TextStyle(color: AppColors.muted, fontSize: 14)),
-            ),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              height: 150,
-              child: FlutterMap(
-                options: MapOptions(
-                  initialCenter: point,
-                  initialZoom: 16,
-                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
-                  onTap: (_, __) => openInGoogleMaps(context, la, ln),
+          InkWell(
+            onTap: () => setState(() => _open = !_open),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              child: Row(children: [
+                const Icon(Icons.place_rounded, color: AppColors.navy),
+                const SizedBox(width: 8),
+                const Expanded(
+                    child: Text('Mapa del sitio', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                Flexible(
+                  child: Text(
+                    _open ? 'Ocultar' : (summary == null ? 'Mostrar' : 'Mostrar · $summary'),
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
                 ),
-                children: [
-                  TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'app.saasdag'),
-                  MarkerLayer(markers: [
-                    Marker(
-                        point: point,
-                        width: 44,
-                        height: 44,
-                        alignment: Alignment.topCenter,
-                        child: const Icon(Icons.location_on, size: 44, color: AppColors.danger)),
-                  ]),
-                ],
-              ),
+                Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: AppColors.muted),
+              ]),
             ),
           ),
-          const SizedBox(height: 10),
-          MapButtons(lat: la, lng: ln),
+          if (_open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (widget.address.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(widget.address, style: const TextStyle(color: AppColors.muted, fontSize: 14)),
+                  ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox(
+                    height: 170,
+                    child: FlutterMap(
+                      options: MapOptions(
+                        initialCenter: point,
+                        initialZoom: 16,
+                        interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                        onTap: (_, __) => openInGoogleMaps(context, la, ln),
+                      ),
+                      children: [
+                        if (widget.showTiles)
+                          TileLayer(
+                              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'app.saasdag'),
+                        if (widget.radius != null)
+                          CircleLayer(circles: [
+                            CircleMarker(
+                              point: point,
+                              radius: widget.radius!.toDouble(),
+                              useRadiusInMeter: true,
+                              color: AppColors.navy.withValues(alpha: 0.10),
+                              borderColor: AppColors.navy,
+                              borderStrokeWidth: 2,
+                            ),
+                          ]),
+                        MarkerLayer(markers: [
+                          Marker(
+                              point: point,
+                              width: 40,
+                              height: 40,
+                              alignment: Alignment.topCenter,
+                              child: const Icon(Icons.location_on, size: 40, color: AppColors.danger)),
+                        ]),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (widget.radius != null)
+                  Text('Círculo: perímetro de ${widget.radius} m del sitio.',
+                      style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                if (duty > 0 && _presence.isNotEmpty)
+                  Text(
+                    inside == duty
+                        ? (duty == 1 ? 'El guarda de turno está dentro.' : 'Los $duty guardas de turno están dentro.')
+                        : '$inside de $duty guardas de turno dentro.',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: inside == duty ? AppColors.ink : AppColors.warn),
+                  ),
+                for (final l in lines)
+                  Text(l, style: const TextStyle(fontSize: 13, color: AppColors.warn, fontWeight: FontWeight.w600)),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: coords));
+                      if (context.mounted) toast(context, 'Coordenadas copiadas');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: Text(coords),
+                  ),
+                ),
+                MapButtons(lat: la, lng: ln),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: () =>
+                      shareLocation(context, name: widget.name.isEmpty ? 'Sitio' : widget.name, lat: la, lng: ln),
+                  icon: const Icon(Icons.share_rounded),
+                  label: const Text('Compartir ubicación'),
+                ),
+              ]),
+            ),
         ]),
       ),
     );
