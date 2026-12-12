@@ -258,6 +258,34 @@ async function escribir(p, textoNota) {
     await ui.see(mon, /Hola, PRUEBA|Código de relevo/, { timeout: 20000 });
   });
 
+  // La pantalla de pánico no encierra a nadie (2026-12-12): tiene salida y se va sola al confirmar la falsa alarma.
+  await paso('10b. Pánico con "fue un error": la alarma tiene salida y el supervisor confirma la falsa alarma', [sup, mon], async () => {
+    const p2 = api.uuid();
+    await api.rpc('guard', 'trigger_panic', { p_id: p2, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+    await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 45000 });
+    await ui.tap(sup, /VER CASO Y MÁS OPCIONES/, { wait: 3500 });
+    await ui.see(sup, /PÁNICO ACTIVO/, { timeout: 15000 }); // la alarma quedó reducida a la pastilla roja
+    await irAInicio(sup);
+    await ui.tap(sup, /PÁNICO ACTIVO/, { wait: 2500 });
+    await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 15000 }); // volver trae la pantalla grande
+    // El guarda dice "fue un error": la alerta NO se cierra sola, pero el supervisor ya tiene cómo confirmarlo.
+    await api.rpc('guard', 'panic_guard_cancel', { p_id: p2 });
+    await ui.see(sup, /LLAMÉ Y ES FALSA ALARMA/, { timeout: 60000 });
+    await ui.tap(sup, /LLAMÉ Y ES FALSA ALARMA/, { wait: 3000 });
+    await ui.see(sup, /Falsa alarma confirmada/);
+    await escribir(sup, 'Simulacro automatico: hable con el guarda, fue un error');
+    await ui.tap(sup, 'Guardar', { wait: 4000 });
+    const r = await esperarAPI('el pánico se cierra', async () => {
+      const x = await api.rest('admin', `panic_events?id=eq.${p2}&select=closed_at`);
+      return x.length && x[0].closed_at ? x[0] : null;
+    }, { timeout: 30000, cada: 2000 });
+    if (!r) throw new Error('El pánico no se cerró al confirmar la falsa alarma');
+    // La pantalla se va sola en supervisor y monitoreo.
+    for (const per of [sup, mon]) {
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO ACTIVO|VER CASO Y MÁS OPCIONES|LLAMÉ Y ES FALSA|ATENDIENDO/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+    }
+  });
+
   // ---------- Lista de Sitios y mapa (diseño 2026-12-12) ----------
   await paso('11. Administrador: lista de Sitios en tarjetas y Mapa con resumen y "Compartir ubicación"', [adm], async () => {
     await irAInicio(adm);

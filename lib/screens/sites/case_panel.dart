@@ -242,8 +242,10 @@ Future<bool> _call(BuildContext context, String fn, Map<String, dynamic> params,
 }
 
 /// Cerrar el caso con resultado. Devuelve true si quedó cerrado.
-Future<bool> closeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? suggested}) async {
-  final r = await _closeDialog(context, hasGuard: hasGuard, suggested: suggested);
+Future<bool> closeCaseFlow(BuildContext context, String alertId,
+    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? initialOutcome, String? reasonLabel}) async {
+  final r = await _closeDialog(context,
+      hasGuard: hasGuard, suggested: suggested, title: title, initialOutcome: initialOutcome, reasonLabel: reasonLabel);
   if (r == null || !context.mounted) return false;
   return _call(context, 'case_close',
       {'p_alert_id': alertId, 'p_outcome': r.outcome, 'p_fault_type': r.fault, 'p_note': r.note},
