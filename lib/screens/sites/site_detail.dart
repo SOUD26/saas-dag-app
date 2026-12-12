@@ -17,6 +17,7 @@ import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
 import 'alert_history.dart';
+import 'alert_timings_card.dart';
 import 'patrol.dart';
 import 'photo_reports.dart';
 import 'relief_card.dart';
@@ -74,6 +75,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Map<String, dynamic>?
       _ov; // resumen del sitio (supervisor_overview): turno, alertas, fotos
   final ValueNotifier<int> _tick = ValueNotifier<int>(0);
+  List<Map<String, dynamic>> _alertsOff = const []; // alertas de presencia apagadas en este sitio
+  int _tab = 0; // pestaña de la ficha: 0 Hoy, 1 Personal y puestos, 2 Registros, 3 Configuración
 
   /// Las pantallas de detalle (Puestos, Editar…) se redibujan con los mismos datos de la ficha.
   @override
@@ -142,8 +145,18 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           // Sin el resumen, la ficha se ve igual (sin estado ni guardas de turno).
         }
       }
+      var off = <Map<String, dynamic>>[];
+      if (s.approved && s.id != null) {
+        try {
+          final r = await supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId});
+          off = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+        } catch (_) {
+          // Sin la marca, la ficha se ve igual.
+        }
+      }
       if (!mounted) return;
       setState(() {
+        _alertsOff = off;
         _ov = ov;
         _s = s;
         _types = types;
@@ -1093,23 +1106,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ]),
       );
 
-  Widget _levelDot(SiteLevel l, int n) => Container(
-        constraints: const BoxConstraints(minWidth: 16),
-        height: 16,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-            color: SiteLevels.colors(l).$1,
-            shape: n > 9 ? BoxShape.rectangle : BoxShape.circle,
-            borderRadius: n > 9 ? BorderRadius.circular(8) : null),
-        child: Text('$n',
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                height: 1)),
-      );
-
   Widget _caption(String text, {List<Widget> extra = const []}) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
         child: Row(children: [
@@ -1151,15 +1147,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       postsTag = 'Nadie de turno ahora';
     }
     final photoLevel = missed > 0 ? SiteLevel.yellow : null;
-    final counts = <SiteLevel, int>{
-      for (final l in [postsLevel, photoLevel])
-        if (l != null) l: 0,
-    };
-    for (final l in [postsLevel, photoLevel]) {
-      if (l != null) counts[l] = (counts[l] ?? 0) + 1;
-    }
-
-    final rows = <Widget>[
+    final peopleRows = <Widget>[
       _hubRow(
         icon: Icons.domain_rounded,
         title: 'Puestos',
@@ -1168,6 +1156,24 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         tag: postsTag,
         onTap: () => _sub('Puestos', _postsScreen),
       ),
+      _hubRow(
+        icon: Icons.groups_outlined,
+        title: 'Supervisores, guardas y contactos',
+        onTap: () => _sub(
+            'Personas',
+            (s) => [
+                  if (s.id != null)
+                    SiteSupervisorsCard(
+                        siteId: s.id!,
+                        companyId: s.companyId,
+                        asAdmin: widget.asAdmin),
+                  if (s.id != null && widget.asAdmin && s.companyId != null)
+                    SiteGuardsCard(siteId: s.id!, companyId: s.companyId!),
+                  _contactsCard(s),
+                ]),
+      ),
+    ];
+    final recordRows = <Widget>[
       if (s.id != null && AppModules.on('fotos'))
         _hubRow(
           icon: Icons.photo_camera_outlined,
@@ -1209,6 +1215,37 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           onTap: () => _sub('Rondas con QR',
               (s) => [PatrolSiteCard(siteId: s.id!, siteName: s.name)]),
         ),
+    ];
+    final missingEmergency = o?['missing_emergency'] as String?;
+    final answered = surveyQuestions
+        .where((q) => surveyValueText(s.survey[q.key]).trim().isNotEmpty)
+        .length;
+    final configRows = <Widget>[
+      if (_canEdit)
+        _hubRow(
+          icon: Icons.edit_note_rounded,
+          title: widget.asAdmin
+              ? 'Datos del sitio y asignar guardas'
+              : 'Completar o editar propuesta',
+          onTap: _busy ? () {} : _edit,
+        ),
+      if (s.id != null)
+        _hubRow(
+          icon: Icons.phone_in_talk_outlined,
+          title: 'Números de emergencia',
+          level: missingEmergency != null ? SiteLevel.yellow : null,
+          tag: missingEmergency != null ? 'Falta $missingEmergency' : null,
+          onTap: () => _sub('Números de emergencia',
+              (s) => [SiteEmergencyCard(siteId: s.id!)]),
+        ),
+      if (s.id != null && widget.asAdmin)
+        _hubRow(
+          icon: Icons.timer_outlined,
+          title: 'Tiempos de alertas',
+          small: _alertsOff.isEmpty ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
+          onTap: () => _sub('Tiempos de alertas',
+              (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+        ),
       if (s.id != null && (s.visitorControl || widget.asAdmin))
         _hubRow(
           icon: Icons.sensor_door_outlined,
@@ -1223,6 +1260,39 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     if (widget.asAdmin) _condoCard(s),
                   ]),
         ),
+      _hubRow(
+        icon: Icons.tune_rounded,
+        title: 'Datos y reglas de ingreso',
+        onTap: () => _sub(
+            'Datos y reglas de ingreso',
+            (s) => [
+                  _datosCard(s),
+                  if (s.visitorControl && widget.asAdmin) _modeCard(s),
+                  if (s.visitorControl && widget.asAdmin) _entryModeCard(s),
+                  if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
+                ]),
+      ),
+      _hubRow(
+        icon: Icons.fact_check_outlined,
+        title: 'Levantamiento de seguridad',
+        small: '$answered de ${surveyQuestions.length}',
+        onTap: () => _sub('Levantamiento de seguridad', (s) => [_surveyCard(s)]),
+      ),
+      if (widget.asAdmin)
+        _hubRow(
+          icon: s.active
+              ? Icons.pause_circle_outline_rounded
+              : Icons.play_circle_outline_rounded,
+          title: s.active ? 'Desactivar el sitio' : 'Activar el sitio',
+          onTap: _busy ? () {} : _toggleActive,
+        ),
+    ];
+    // Punto de color en la pestaña si algo de su grupo pide atención.
+    final tabLevels = <SiteLevel?>[
+      null,
+      postsLevel,
+      photoLevel,
+      missingEmergency != null ? SiteLevel.yellow : null,
     ];
 
     final pst = o?['punctuality'] is Map ? (o!['punctuality'] as Map)['status'] : null;
@@ -1259,17 +1329,25 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               canArrive: true,
               onChanged: _afterChange),
         ),
-      Row(children: [
-        Expanded(
-          child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-            onPressed: _busy ? null : () => _openEdit(s),
-            icon: Icon(_canEdit ? Icons.edit_outlined : Icons.info_outline_rounded, size: 19),
-            label: Text(_canEdit ? 'Información y editar' : 'Información del sitio'),
+      _tabBar(tabLevels),
+      const SizedBox(height: 14),
+      if (_tab == 0) ...[
+      for (final a in _alertsOff)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Panel(
+            child: Row(children: [
+              const Icon(Icons.notifications_off_outlined, size: 20, color: AppColors.muted),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                    'Sin alerta de ${const {'gps': 'GPS', 'outside': 'fuera del puesto', 'silent': 'señales'}[a['kind']] ?? a['kind']} en este sitio'
+                    '${(a['note'] as String?) == null ? '' : ' · ${a['note']}'}',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+              ),
+            ]),
           ),
         ),
-      ]),
-      const SizedBox(height: 10),
       SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
       const SizedBox(height: 2),
       _caption('Ahora'),
@@ -1311,13 +1389,43 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
       if (s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
-      _caption('Revisar', extra: [
-        for (final l in [SiteLevel.red, SiteLevel.orange, SiteLevel.yellow])
-          if ((counts[l] ?? 0) > 0) _levelDot(l, counts[l]!),
-      ]),
-      _group(rows),
+      ] else if (_tab == 1)
+        _group(peopleRows)
+      else if (_tab == 2)
+        _group(recordRows)
+      else
+        _group(configRows),
     ];
   }
+
+  static const _tabNames = ['Hoy', 'Personal y puestos', 'Registros', 'Configuración'];
+
+  Widget _tabBar(List<SiteLevel?> levels) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          for (var i = 0; i < _tabNames.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                selected: _tab == i,
+                showCheckmark: false,
+                label: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_tabNames[i],
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  if (levels[i] != null) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                            color: SiteLevels.colors(levels[i]!).$1, shape: BoxShape.circle)),
+                  ],
+                ]),
+                onSelected: (_) => setState(() => _tab = i),
+              ),
+            ),
+        ]),
+      );
 
   Widget _dutyRow(Map<String, dynamic> g, bool showPost) {
     final name = (g['name'] as String?) ?? 'Guarda';
@@ -1354,81 +1462,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           ),
       ]),
     );
-  }
-
-  /// "Editar": todo lo que se configura del sitio, fuera de la pantalla principal.
-  Future<void> _openEdit(SiteFull first) {
-    return _sub('Información del sitio', (s) {
-      final missing = _ov?['missing_emergency'] as String?;
-      final answered = surveyQuestions
-          .where((q) => surveyValueText(s.survey[q.key]).trim().isNotEmpty)
-          .length;
-      return [
-        _group([
-          if (_canEdit)
-            _hubRow(
-              icon: Icons.edit_note_rounded,
-              title: widget.asAdmin
-                  ? 'Datos del sitio y asignar guardas'
-                  : 'Completar o editar propuesta',
-              onTap: _busy ? () {} : _edit,
-            ),
-          _hubRow(
-            icon: Icons.groups_outlined,
-            title: 'Personas',
-            small: 'supervisores, guardas y contactos',
-            onTap: () => _sub(
-                'Personas',
-                (s) => [
-                      if (s.id != null)
-                        SiteSupervisorsCard(
-                            siteId: s.id!,
-                            companyId: s.companyId,
-                            asAdmin: widget.asAdmin),
-                      if (s.id != null && widget.asAdmin && s.companyId != null)
-                        SiteGuardsCard(siteId: s.id!, companyId: s.companyId!),
-                      _contactsCard(s),
-                    ]),
-          ),
-          if (s.id != null)
-            _hubRow(
-              icon: Icons.phone_in_talk_outlined,
-              title: 'Números de emergencia',
-              level: missing != null ? SiteLevel.yellow : null,
-              tag: missing != null ? 'Falta $missing' : null,
-              onTap: () => _sub('Números de emergencia',
-                  (s) => [SiteEmergencyCard(siteId: s.id!)]),
-            ),
-          _hubRow(
-            icon: Icons.tune_rounded,
-            title: 'Datos y reglas de ingreso',
-            onTap: () => _sub(
-                'Datos y reglas de ingreso',
-                (s) => [
-                      _datosCard(s),
-                      if (s.visitorControl && widget.asAdmin) _modeCard(s),
-                      if (s.visitorControl && widget.asAdmin) _entryModeCard(s),
-                      if (s.visitorControl && widget.asAdmin) _docRuleCard(s),
-                    ]),
-          ),
-          _hubRow(
-            icon: Icons.fact_check_outlined,
-            title: 'Levantamiento de seguridad',
-            small: '$answered de ${surveyQuestions.length}',
-            onTap: () =>
-                _sub('Levantamiento de seguridad', (s) => [_surveyCard(s)]),
-          ),
-          if (widget.asAdmin)
-            _hubRow(
-              icon: s.active
-                  ? Icons.pause_circle_outline_rounded
-                  : Icons.play_circle_outline_rounded,
-              title: s.active ? 'Desactivar el sitio' : 'Activar el sitio',
-              onTap: _busy ? () {} : _toggleActive,
-            ),
-        ]),
-      ];
-    });
   }
 
   String _hm(String iso) {
