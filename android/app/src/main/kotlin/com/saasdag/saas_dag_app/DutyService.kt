@@ -26,6 +26,11 @@ import android.os.IBinder
 class DutyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDestroy() {
+        wanted = false
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopForegroundCompat()
@@ -66,6 +71,9 @@ class DutyService : Service() {
     }
 
     companion object {
+        /** Hay un turno activo: mientras sea cierto, MainActivity deja vivo el motor de la app aunque la deslicen de recientes. */
+        @Volatile var wanted = false
+
         const val CHANNEL = "turno_activo"
         const val NOTIF_ID = 7101
         const val ACTION_STOP = "com.saasdag.saas_dag_app.DUTY_STOP"
@@ -108,6 +116,7 @@ class DutyService : Service() {
         }
 
         fun start(context: Context, site: String) {
+            wanted = true
             val i = Intent(context, DutyService::class.java).putExtra(EXTRA_SITE, site)
             try {
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
@@ -116,6 +125,7 @@ class DutyService : Service() {
         }
 
         fun stop(context: Context) {
+            wanted = false
             try {
                 context.startService(Intent(context, DutyService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {
