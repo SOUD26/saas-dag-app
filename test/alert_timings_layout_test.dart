@@ -27,7 +27,7 @@ Map<String, dynamic> _row(String kind, String title,
 void main() {
   final rows = [
     _row('gps', 'Guarda sin ubicación'),
-    _row('outside', 'Guarda fuera del puesto', o: 900, r: 1800, custom: true),
+    _row('outside', 'Guarda fuera del puesto', o: 60, r: 420, custom: true),
     _row('silent', 'Sin señales del guarda', enabled: false, note: 'Túnel sin señal en el sótano del edificio', custom: true),
   ];
   final history = [

@@ -19,7 +19,7 @@ const _explain = {
 };
 
 /// Tiempos que se ofrecen (en segundos); solo los que caben en los límites del servidor.
-const _steps = [30, 60, 120, 180, 300, 420, 600, 900, 1200, 1800, 2400, 3600, 5400, 7200];
+const _steps = [30, 60, 120, 180, 300, 360, 420, 600, 900, 1200, 1800, 2400, 3600, 5400, 7200];
 
 String fmtSeconds(int s) {
   if (s < 60) return '$s segundos';
@@ -288,6 +288,12 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
             const SizedBox(width: 16),
             picker('Roja a los', AppColors.danger, rOpts, cur.$2, (v) => setState(() => _draft[kind] = (cur.$1, v))),
           ]),
+          if (kind == 'outside' && enabled && cur.$1 < 300)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Con menos de 5 minutos puede haber falsas alarmas: el GPS del teléfono se mueve unos metros aunque el guarda esté quieto.',
+                  style: TextStyle(color: AppColors.orange, fontSize: 13)),
+            ),
           if (invalid)
             const Padding(
               padding: EdgeInsets.only(top: 4),
