@@ -15,6 +15,7 @@ import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../panic/panic_sms.dart';
 import '../../supabase.dart';
+import '../../widgets/phone.dart';
 import 'guard_alert_chat.dart';
 import 'guard_faults_page.dart';
 import 'guard_checklist.dart';
@@ -1149,7 +1150,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   children: [
                     const Text('Su supervisor', style: TextStyle(fontSize: 17, color: gSoft)),
                     Text(name, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
-                    if (phone != null && phone.isNotEmpty) Text(phone, style: const TextStyle(fontSize: 19)),
+                    if (phone != null && phone.isNotEmpty) Text(PhoneRules.current.show(phone), style: const TextStyle(fontSize: 19)),
                   ],
                 ),
               ),

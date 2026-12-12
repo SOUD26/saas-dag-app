@@ -8,9 +8,11 @@ import 'package:image_picker/image_picker.dart';
 import '../../theme.dart';
 import '../../widgets/date_field.dart';
 import '../../widgets/formatters.dart';
+import '../../widgets/phone.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'company_license.dart';
 import 'staff_file.dart';
 
 const _newRoles = <(String, String)>[
@@ -180,13 +182,13 @@ class _StaffFormPageState extends State<StaffFormPage> {
         _code.text = f.employeeCode ?? '';
         _dpi.text = fmtDpi(f.dpi);
         _birth.text = f.birthDate == null ? '' : fmtDate(f.birthDate!);
-        _phone.text = f.phone ?? '';
+        _phone.text = PhoneRules.current.edit(f.phone);
         _address.text = f.address ?? '';
         _dept.text = f.department ?? '';
         _muni.text = f.municipality ?? '';
         _hire.text = f.hireDate == null ? '' : fmtDate(f.hireDate!);
         _emName.text = f.emergencyName ?? '';
-        _emPhone.text = f.emergencyPhone ?? '';
+        _emPhone.text = PhoneRules.current.edit(f.emergencyPhone);
         _emRel.text = f.emergencyRelation ?? '';
         _weapon = f.carriesWeapon || f.docs.containsKey(DocKey.weapon);
         _moto = f.drivesMotorcycle || f.docs.containsKey(DocKey.moto);
@@ -271,12 +273,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
     }
 
     void phone(String key, TextEditingController c, {bool required = false}) {
-      final n = onlyDigits(c.text);
-      if (n.isEmpty) {
-        if (required) _errs[key] = 'Escribe el teléfono.';
-      } else if (n.length < 8) {
-        _errs[key] = 'Mínimo 8 dígitos.';
-      }
+      final e = PhoneRules.current.check(c.text, required: required);
+      if (e != null) _errs[key] = e;
     }
 
     if (_isNew) {
@@ -365,7 +363,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
       'department': _t(_dept),
       'municipality': _t(_muni),
       'emergency_contact_name': _t(_emName),
-      'emergency_contact_phone': _t(_emPhone),
+      'emergency_contact_phone': PhoneRules.current.store(_emPhone.text),
       'emergency_contact_relation': _t(_emRel),
       'hire_date': iso(_hire),
       'carries_weapon': _field && _weapon,
@@ -458,13 +456,13 @@ class _StaffFormPageState extends State<StaffFormPage> {
       // 3) Ficha, teléfono y documentos: todo o nada.
       if (mounted) setState(() => _step = 'Guardando la ficha…');
       if (_staff) {
-        await saveStaffFile(id, phone: _t(_phone), record: _record(), documents: _documents());
+        await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text), record: _record(), documents: _documents());
         await _syncDocIds(id); // si algo falla después y se reintenta, no se duplican documentos
       } else {
         if (!_isNew && _fullName.text.trim() != (_file?.fullName ?? '')) {
           await saveFullName(id, _fullName.text.trim());
         }
-        await saveStaffFile(id, phone: _t(_phone));
+        await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text));
       }
 
       // 4) Foto.
@@ -615,7 +613,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
             _text(_last, 'Apellidos *', 'last', caps: true),
             _dpiField(),
             _date(_birth, 'Fecha de nacimiento *', 'birth'),
-            _text(_phone, 'Teléfono *', 'phone', keyboard: TextInputType.phone),
+            _text(_phone, 'Teléfono (+${PhoneRules.current.dial}) *', 'phone', keyboard: TextInputType.phone),
             _text(_address, 'Dirección *', 'address', caps: true),
             Row(
               children: [
@@ -638,7 +636,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
           title: 'Datos',
           children: [
             _text(_fullName, 'Nombre completo *', 'fullName', caps: true),
-            _text(_phone, 'Teléfono', 'phone', keyboard: TextInputType.phone),
+            _text(_phone, 'Teléfono (+${PhoneRules.current.dial})', 'phone', keyboard: TextInputType.phone),
           ],
         ),
       if (_isNew && _createdId == null) _accountCard(clients),
@@ -651,7 +649,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
             _text(_emName, 'Nombre', 'emName', caps: true),
             Row(
               children: [
-                Expanded(child: _text(_emPhone, 'Teléfono', 'emPhone', keyboard: TextInputType.phone)),
+                Expanded(child: _text(_emPhone, 'Teléfono (+${PhoneRules.current.dial})', 'emPhone', keyboard: TextInputType.phone)),
                 const SizedBox(width: 12),
                 Expanded(child: _text(_emRel, 'Parentesco', 'emRel', caps: true)),
               ],
@@ -960,6 +958,11 @@ class _DocAlertsPageState extends State<DocAlertsPage> {
   }
 
   Future<void> _open(DocAlert a) async {
+    if (a.ownerKind == 'company' && a.typeKey == 'digessp_license') {
+      await openCompanyLicense(context, companyId: widget.companyId);
+      await _load();
+      return;
+    }
     if (a.ownerKind != 'staff') {
       toast(context, 'Los documentos de la empresa y de los clientes se cargan en sus fichas (siguiente paso).');
       return;

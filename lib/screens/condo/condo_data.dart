@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../supabase.dart';
+import '../../widgets/phone.dart';
 import '../admin/admin_ui.dart' show toast;
 
 /// Verde de "todo en orden" (el tema aún no tiene uno).
@@ -103,7 +104,7 @@ Future<void> sendInvite(BuildContext context, String memberId, {required String 
         ),
         FilledButton.icon(
           onPressed: () {
-            final to = phone.length == 8 ? '502$phone' : phone;
+            final to = PhoneRules.current.dialable(phone);
             launchUrl(Uri.parse('https://wa.me/$to?text=${Uri.encodeComponent(msg)}'), mode: LaunchMode.externalApplication);
             Navigator.pop(ctx);
           },
