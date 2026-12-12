@@ -215,6 +215,62 @@ class SiteCard extends StatelessWidget {
   }
 }
 
+/// Una opción del menú "Más" de la lista de Sitios.
+class SitesMenuItem {
+  const SitesMenuItem(this.icon, this.label, this.onTap);
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+}
+
+/// Buscador, botón Mapa y menú "Más" (tres puntos) en una sola fila.
+class SitesSearchBar extends StatelessWidget {
+  const SitesSearchBar({super.key, required this.onQuery, required this.onMap, this.menu = const []});
+  final ValueChanged<String> onQuery;
+  final VoidCallback onMap;
+  final List<SitesMenuItem> menu;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      Expanded(
+        child: TextField(
+          onChanged: onQuery,
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search_rounded),
+            hintText: 'Buscar',
+            isDense: true,
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      OutlinedButton.icon(
+        style: smallOutline(),
+        onPressed: onMap,
+        icon: const Icon(Icons.map_outlined),
+        label: const Text('Mapa'),
+      ),
+      if (menu.isNotEmpty)
+        PopupMenuButton<int>(
+          tooltip: 'Más opciones',
+          icon: const Icon(Icons.more_vert_rounded),
+          onSelected: (i) => menu[i].onTap(),
+          itemBuilder: (_) => [
+            for (var i = 0; i < menu.length; i++)
+              PopupMenuItem<int>(
+                value: i,
+                child: Row(children: [
+                  Icon(menu[i].icon, size: 20),
+                  const SizedBox(width: 12),
+                  Flexible(child: Text(menu[i].label)),
+                ]),
+              ),
+          ],
+        ),
+    ]);
+  }
+}
+
 /// Tarjetas en columnas según el ancho: 1 en teléfono, 2 en tableta, 3 en computadora.
 class SiteCardGrid extends StatelessWidget {
   const SiteCardGrid({super.key, required this.children});

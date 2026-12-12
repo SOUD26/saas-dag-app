@@ -116,6 +116,30 @@ void main() {
     await checkLayout(tester, () => _list(SitesSort.mine, reorder: true), label: 'Sitios, cambiar orden');
   });
 
+  testWidgets('Buscador con Mapa y menú "Más" (360 y 1280 px), menú abierto', (tester) async {
+    Widget bar() => Theme(
+          data: buildTheme(),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SitesSearchBar(onQuery: (_) {}, onMap: () {}, menu: [
+              SitesMenuItem(Icons.inventory_2_outlined, 'Catálogo de implementos y nivel de alerta', () {}),
+              SitesMenuItem(Icons.manage_search_rounded, 'Historial de visitas', () {}),
+              SitesMenuItem(Icons.business_outlined, 'Empresas que visitan', () {}),
+              SitesMenuItem(Icons.photo_library_outlined, 'Fotos de documentos', () {}),
+            ]),
+          ),
+        );
+    await checkLayout(tester, bar, label: 'Buscador de Sitios');
+    await checkLayout(tester, bar, label: 'Menú Más abierto', afterPump: (t) async {
+      if (find.text('Fotos de documentos').evaluate().isEmpty) {
+        await t.tap(find.byTooltip('Más opciones'));
+        await t.pumpAndSettle();
+      }
+      expect(find.text('Catálogo de implementos y nivel de alerta'), findsOneWidget);
+      expect(find.text('Fotos de documentos'), findsOneWidget);
+    });
+  });
+
   testWidgets('Resumen del sitio en el mapa (360 y 1280 px)', (tester) async {
     await checkLayout(
       tester,

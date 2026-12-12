@@ -304,7 +304,6 @@ class _SitesViewState extends State<SitesView> {
           style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
         ),
         const SizedBox(height: 6),
-        _tools(),
         const SizedBox(height: 10),
         _searchRow(activeCards),
         const SizedBox(height: 10),
@@ -347,7 +346,8 @@ class _SitesViewState extends State<SitesView> {
               SiteCard(
                 s: list[i],
                 onOpen: () => _open(list[i].id),
-                onUp: _reorder && canReorder && title != 'Requieren atención' && i > 0 ? () => _move(list, i, -1) : null,
+                onUp:
+                    _reorder && canReorder && title != 'Requieren atención' && i > 0 ? () => _move(list, i, -1) : null,
                 onDown: _reorder && canReorder && title != 'Requieren atención' && i < list.length - 1
                     ? () => _move(list, i, 1)
                     : null,
@@ -372,27 +372,11 @@ class _SitesViewState extends State<SitesView> {
     );
   }
 
-  Widget _searchRow(List<SiteCardInfo> cards) {
-    return Row(children: [
-      Expanded(
-        child: TextField(
-          onChanged: (v) => setState(() => _q = v),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search_rounded),
-            hintText: 'Buscar sitio, cliente o supervisor',
-            isDense: true,
-          ),
-        ),
-      ),
-      const SizedBox(width: 10),
-      OutlinedButton.icon(
-        style: smallOutline(),
-        onPressed: () => openSitesMap(context, sites: cards, onOpen: _open),
-        icon: const Icon(Icons.map_outlined),
-        label: const Text('Mapa'),
-      ),
-    ]);
-  }
+  Widget _searchRow(List<SiteCardInfo> cards) => SitesSearchBar(
+        onQuery: (v) => setState(() => _q = v),
+        onMap: () => openSitesMap(context, sites: cards, onOpen: _open),
+        menu: _menu(),
+      );
 
   Widget _sortRow(bool canReorder) {
     Widget chip(SitesSort v, String label) => ChoiceChip(
@@ -422,46 +406,29 @@ class _SitesViewState extends State<SitesView> {
     );
   }
 
-  Widget _tools() {
+  /// Accesos que antes ocupaban una fila arriba de la lista (Isaac, 2026-12-12): ahora en "Más".
+  List<SitesMenuItem> _menu() {
     final cid = d.companyId;
-    return Wrap(spacing: 4, children: [
-      TextButton.icon(
-        onPressed: () {
-          if (cid != null) openImplementCatalog(context, companyId: cid);
-        },
-        icon: const Icon(Icons.inventory_2_outlined),
-        label: const Text('Catálogo de implementos y nivel de alerta'),
-      ),
-      TextButton.icon(
-        onPressed: () {
-          if (cid == null) return;
-          openVisitHistory(
-            context,
-            companyId: cid,
-            canSeePhotos: true,
-            sites: [
-              for (final s in d.sites)
-                if (s.approved) (s.id, s.name)
-            ],
-          );
-        },
-        icon: const Icon(Icons.manage_search_rounded),
-        label: const Text('Historial de visitas'),
-      ),
-      TextButton.icon(
-        onPressed: () {
-          if (cid != null) openVisitorCompanies(context, companyId: cid);
-        },
-        icon: const Icon(Icons.business_outlined),
-        label: const Text('Empresas que visitan'),
-      ),
-      TextButton.icon(
-        onPressed: () {
-          if (cid != null) openVisitorPhotos(context, companyId: cid);
-        },
-        icon: const Icon(Icons.photo_library_outlined),
-        label: const Text('Fotos de documentos'),
-      ),
-    ]);
+    if (cid == null) return const [];
+    return [
+      SitesMenuItem(Icons.inventory_2_outlined, 'Catálogo de implementos y nivel de alerta',
+          () => openImplementCatalog(context, companyId: cid)),
+      SitesMenuItem(
+          Icons.manage_search_rounded,
+          'Historial de visitas',
+          () => openVisitHistory(
+                context,
+                companyId: cid,
+                canSeePhotos: true,
+                sites: [
+                  for (final s in d.sites)
+                    if (s.approved) (s.id, s.name)
+                ],
+              )),
+      SitesMenuItem(
+          Icons.business_outlined, 'Empresas que visitan', () => openVisitorCompanies(context, companyId: cid)),
+      SitesMenuItem(
+          Icons.photo_library_outlined, 'Fotos de documentos', () => openVisitorPhotos(context, companyId: cid)),
+    ];
   }
 }

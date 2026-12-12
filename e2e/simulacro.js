@@ -265,6 +265,12 @@ async function escribir(p, textoNota) {
     await ui.see(adm, /PRUEBA Sitio B/, { timeout: 30000 });
     await ui.see(adm, /Ordenar el resto por/);
     await ui.see(adm, /guardas en turno/);
+    // Los accesos de arriba (catálogo, visitas, fotos de documentos) viven en el menú "Más".
+    await ui.tap(adm, /^Más opciones/, { wait: 1500 });
+    await ui.see(adm, /Fotos de documentos/);
+    await ui.screenshot(adm, '11a-menu-mas-sitios-admin');
+    await adm.page.keyboard.press('Escape');
+    await adm.page.waitForTimeout(800);
     await ui.tap(adm, /^Mapa$/, { wait: 3000 });
     await ui.see(adm, /Mapa de sitios/);
     await ui.see(adm, /Abrir sitio/);
