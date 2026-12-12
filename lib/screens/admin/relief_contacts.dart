@@ -1,0 +1,174 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../panic/emergency_calls.dart' show callNumber;
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../sites/alert_chat.dart' show openAlertChat;
+import '../supervisor/shift_cover.dart' show showCoverDialog;
+import 'admin_ui.dart' show Panel, toast;
+
+/// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
+/// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
+class ReliefContacts extends StatefulWidget {
+  const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged, this.coverState});
+  /// Si alguien ya va a cubrir (en_camino / cubierto) lo urgente deja de ser "Contactar ahora".
+  final String? coverState;
+  final String alertId;
+  final String title;
+  final String site;
+  final VoidCallback? onChanged;
+
+  @override
+  State<ReliefContacts> createState() => _ReliefContactsState();
+}
+
+class _ReliefContactsState extends State<ReliefContacts> {
+  Map<String, dynamic>? _data;
+  bool _failed = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('alert_contacts', params: {'p_alert_id': widget.alertId});
+      if (mounted) setState(() => _data = Map<String, dynamic>.from(r as Map));
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  static String _hm(String? iso) {
+    final d = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (d == null) return '';
+    return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  }
+
+  List<Map<String, dynamic>> _list(String k) =>
+      [for (final x in (_data?[k] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+
+  Future<void> _chatWith(Map<String, dynamic> g) async {
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('alert_contact_guard', params: {'p_alert_id': widget.alertId, 'p_guard': g['id']});
+      if (!mounted) return;
+      await openAlertChat(context, widget.alertId,
+          title: widget.title, site: widget.site, onChanged: widget.onChanged);
+      await _load();
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo abrir la conversación. Revisa tu conexión.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cover(Map<String, dynamic> g) async {
+    final ok = await showCoverDialog(context,
+        shiftId: g['shift_id'] as String,
+        guardName: '${g['name']}',
+        startsAt: DateTime.tryParse('${g['starts_at']}')?.toLocal());
+    if (ok) {
+      widget.onChanged?.call();
+      await _load();
+    }
+  }
+
+  Widget _person(Map<String, dynamic> p, {String? sub, List<Widget> extra = const []}) {
+    final phone = (p['phone'] as String?)?.trim() ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${p['name']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+        if (sub != null) Text(sub, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (phone.isNotEmpty)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => callNumber(phone),
+              icon: const Icon(Icons.call_rounded, size: 18),
+              label: const Text('Llamar'),
+            )
+          else
+            const Text('Sin teléfono registrado', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          ...extra,
+        ]),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) return const SizedBox.shrink();
+    if (_data == null) return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()));
+    final due = _list('due');
+    final sups = _list('supervisors');
+    final covering = widget.coverState == 'en_camino' || widget.coverState == 'cubierto';
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(covering ? 'Otros contactos' : 'Contactar ahora',
+            style: TextStyle(fontSize: covering ? 14 : 16, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 2),
+        Text(
+            covering
+                ? 'Ya hay alguien cubriendo el puesto. Estos contactos son por si algo cambia.'
+                : 'El guarda que entregó ya se fue. Llama a quien debía llegar y al supervisor, o cubre el turno.',
+            style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        const SizedBox(height: 6),
+        if (!covering)
+          const Text('Debía llegar', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
+        if (due.isEmpty && !covering)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.',
+                style: TextStyle(color: AppColors.muted)),
+          ),
+        for (final g in (covering ? const <Map<String, dynamic>>[] : due))
+          _person(g,
+              sub: 'Entraba a las ${_hm('${g['starts_at']}')} · ${g['state'] == 'ausente' ? 'ausente' : 'aún no inicia turno'}',
+              extra: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: _busy ? null : () => _chatWith(g),
+                  icon: const Icon(Icons.forum_rounded, size: 18),
+                  label: const Text('Conversación'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: _busy ? null : () => _cover(g),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: const Text('Cubrir turno'),
+                ),
+              ]),
+        if (!covering) const Divider(height: 24) else const SizedBox(height: 10),
+        const Text('Supervisor del sitio', style: TextStyle(fontWeight: FontWeight.w800)),
+        if (sups.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Este sitio no tiene supervisor asignado.', style: TextStyle(color: AppColors.muted)),
+          ),
+        for (final s in sups)
+          _person(s,
+              sub: s['last_activity_at'] == null
+                  ? 'Todavía no ha usado la app'
+                  : 'Última actividad: ${_hm('${s['last_activity_at']}')}',
+              extra: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: () => openAlertChat(context, widget.alertId,
+                      title: widget.title, site: widget.site, onChanged: widget.onChanged),
+                  icon: const Icon(Icons.forum_outlined, size: 18),
+                  label: const Text('Conversación del caso'),
+                ),
+              ]),
+      ]),
+    );
+  }
+}

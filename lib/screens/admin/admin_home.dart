@@ -1,0 +1,583 @@
+import '../sites/alert_chat.dart' show openAlertChat;
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../alerts/alert_live.dart';
+import '../../alerts/coalesced_loader.dart';
+import '../../alerts/unread_banner.dart';
+import 'app_errors_card.dart';
+import '../../models/profile.dart';
+import '../../push/native_alarm.dart' show TestAlarmButton;
+import '../../push/notice_router.dart';
+import '../../supabase.dart';
+import '../../theme.dart';
+import 'admin_data.dart';
+import 'escalation_card.dart';
+import 'profile_gaps_card.dart';
+import 'supervisors_status_card.dart';
+import '../../modules.dart';
+import 'monitor_settings_card.dart';
+import '../sites/site_data.dart' show kOrange, sevColor;
+import '../sites/photo_reports.dart' show PhotoOverviewCard;
+import '../sites/site_detail.dart';
+import 'admin_access.dart';
+import 'alert_views.dart';
+import 'admin_sheets.dart';
+import 'admin_shifts.dart';
+import '../supervisor/shift_cover.dart' show CoverPendingBanner;
+import '../../panic/panic.dart' show PanicHost;
+import '../monitor/monitor_home.dart';
+import 'admin_ui.dart';
+import 'admin_views.dart';
+import 'sites_view.dart';
+import 'staff_form.dart';
+
+/// Pantalla del administrador de empresa: centro de mando + secciones.
+class AdminHome extends StatefulWidget {
+  const AdminHome({super.key, required this.profile, this.preview = false, this.initialCompanyId});
+
+  final Profile profile;
+  final bool preview;
+
+  /// Súper administrador: empresa con la que abre el panel.
+  final String? initialCompanyId;
+
+  @override
+  State<AdminHome> createState() => _AdminHomeState();
+}
+
+class _AdminHomeState extends State<AdminHome> {
+  int _tab = 0;
+  String _flagFilter = 'pending';
+  String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
+  AdminData? _data;
+  Object? _error;
+  String? _companyId; // solo súper administrador: empresa elegida
+
+  // Los avisos de alertas no recargan el panel más de una vez cada 8 s ni dos cargas a la vez (ver CoalescedLoader).
+  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+
+  @override
+  void initState() {
+    super.initState();
+    _companyId = widget.initialCompanyId;
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_onNotice);
+    AlertLive.instance.start();
+    AlertLive.instance.tick.addListener(_liveLoad.request);
+    AlertLive.instance.unread.addListener(_onUnread);
+    _load().then((_) => _onNotice());
+  }
+
+  void _onUnread() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    AlertLive.instance.tick.removeListener(_liveLoad.request);
+    _liveLoad.dispose();
+    AlertLive.instance.unread.removeListener(_onUnread);
+    AlertLive.instance.stop();
+    NoticeRouter.instance.pending.removeListener(_onNotice);
+    super.dispose();
+  }
+
+  /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para decidir.
+  void _onNotice() {
+    if (!mounted || _data == null) return;
+    final c = NoticeRouter.instance.take(NoticeRouter.isCase);
+    if (c != null) {
+      openAlertChat(context, c['alert_id']!, onChanged: _load);
+      return;
+    }
+    final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
+    if (m == null) return;
+    openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await loadAdminData(selectedCompanyId: _companyId);
+      if (!mounted) return;
+      setState(() {
+        _data = d;
+        _companyId = d.isSuper ? d.companyId : null;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e);
+    }
+  }
+
+  void _go(int tab, {String? filter}) => setState(() {
+        _tab = tab;
+        if (tab == 2) {
+          _siteFilter = filter; // desde el panel: solo los sitios con ese problema
+        } else if (filter != null) {
+          _flagFilter = filter;
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _data;
+    final pendingCount = d?.pendingAlerts.length ?? 0;
+
+    final dests = <(IconData, String)>[
+      (Icons.dashboard_rounded, 'Panel'),
+      (Icons.flag_rounded, 'Alertas'),
+      (Icons.place_rounded, 'Sitios'),
+      (Icons.groups_rounded, 'Personal'),
+      (Icons.event_note_rounded, 'Turnos'),
+      (Icons.business_rounded, 'Clientes'),
+    ];
+
+    Widget icon(int i) {
+      final base = Icon(dests[i].$1);
+      if (i == 1 && pendingCount > 0) {
+        final n = AlertLive.instance.total;
+        return Badge(label: Text(n > 0 ? '$pendingCount · $n💬' : '$pendingCount'), child: base);
+      }
+      return base;
+    }
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        final wide = c.maxWidth >= 820;
+        return Scaffold(
+          appBar: AppBar(
+            title: (d != null && d.isSuper && d.companies.isNotEmpty)
+                ? DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: d.companyId,
+                      dropdownColor: Colors.white,
+                      iconEnabledColor: AppColors.ink,
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      selectedItemBuilder: (_) => [
+                        for (final c in d.companies)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
+                          ),
+                      ],
+                      items: [
+                        for (final c in d.companies)
+                          DropdownMenuItem(
+                              value: c.$1,
+                              child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
+                            ),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _companyId = v);
+                        _load();
+                      },
+                    ),
+                  )
+                : Text(widget.profile.companyName ?? 'Administración'),
+            actions: [
+              if (!widget.preview && AppModules.on('monitoreo'))
+                IconButton(
+                  tooltip: 'Cubrir monitoreo',
+                  icon: const Icon(Icons.support_agent_rounded),
+                  onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => PanicHost(
+                      profile: widget.profile,
+                      showButton: false,
+                      child: MonitorHome(profile: widget.profile, asAdmin: true),
+                    ),
+                  )),
+                ),
+              const TestAlarmButton(),
+              IconButton(
+                tooltip: 'Actualizar',
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: _load,
+              ),
+              if (!widget.preview)
+                IconButton(
+                  tooltip: 'Cerrar sesión',
+                  icon: const Icon(Icons.logout_rounded),
+                  onPressed: () => supabase.auth.signOut(),
+                ),
+            ],
+          ),
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: _tab,
+                  onDestinationSelected: (i) => _go(i),
+                  destinations: [
+                    for (var i = 0; i < dests.length; i++)
+                      NavigationDestination(icon: icon(i), label: dests[i].$2),
+                  ],
+                ),
+          body: Column(
+            children: [
+              if (!widget.preview) const CoverPendingBanner(),
+              if (widget.preview)
+                Container(
+                  width: double.infinity,
+                  color: AppColors.amber,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: const Text(
+                    'Modo súper administrador: lo que hagas aquí queda a tu nombre en la bitácora',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.navy),
+                  ),
+                ),
+              Expanded(
+                child: Row(
+                  children: [
+                    if (wide) ...[
+                      NavigationRail(
+                        selectedIndex: _tab,
+                        labelType: NavigationRailLabelType.all,
+                        onDestinationSelected: (i) => _go(i),
+                        destinations: [
+                          for (var i = 0; i < dests.length; i++)
+                            NavigationRailDestination(
+                              icon: icon(i),
+                              label: Text(dests[i].$2),
+                            ),
+                        ],
+                      ),
+                      const VerticalDivider(width: 1),
+                    ],
+                    Expanded(child: _body(d)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _body(AdminData? d) {
+    if (_error != null && d == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_rounded, size: 40, color: AppColors.muted),
+            const SizedBox(height: 10),
+            const Text('No pudimos cargar los datos.'),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              style: smallOutline(),
+              onPressed: _load,
+              child: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (d == null) {
+      return const Center(child: CircularProgressIndicator(color: AppColors.navy));
+    }
+    switch (_tab) {
+      case 1:
+        return AlertsView(
+          d: d,
+          filter: _flagFilter,
+          onFilter: (f) => setState(() => _flagFilter = f),
+          reload: _load,
+        );
+      case 2:
+        return SitesView(
+            d: d,
+            reload: _load,
+            filter: _siteFilter,
+            onFilter: (f) => setState(() => _siteFilter = f));
+      case 3:
+        return PersonnelView(d: d, reload: _load);
+      case 4:
+        return ShiftsView(d: d, reload: _load);
+      case 5:
+        return ClientsView(d: d, reload: _load);
+      default:
+        return _Dashboard(
+          d: d,
+          profile: widget.profile,
+          reload: _load,
+          go: _go,
+        );
+    }
+  }
+}
+
+// ───────────────────────── Panel (centro de mando) ─────────────────────────
+
+class _Dashboard extends StatelessWidget {
+  const _Dashboard({
+    required this.d,
+    required this.profile,
+    required this.reload,
+    required this.go,
+  });
+
+  final AdminData d;
+  final Profile profile;
+  final Reload reload;
+  final void Function(int tab, {String? filter}) go;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = d.pendingAlerts;
+    final worst = pending.isEmpty ? null : pending.first.severity;
+    final toApprove = d.sitesToApprove;
+    final repeat = d.repeatGuards;
+    final activeGuards = d.guards.where((g) => g.active).length;
+    final verified = d.verifiedTodayGuards.length;
+    final uncovered = d.sitesWithoutCheckToday;
+    final docUrgent = d.docAlerts.where((a) => a.urgent).length;
+    final docSoon = d.docAlerts.length - docUrgent;
+    // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
+    final live = d.sites.where((x) => x.active && x.status == 'approved').toList();
+    final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
+    final noSup = live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
+
+    final reds = pending.where((a) => a.severity == 'red').length;
+    final kpis = [
+      Kpi(
+        label: reds > 0 ? 'Alertas pendientes ($reds rojas)' : 'Alertas pendientes',
+        value: '${pending.length}',
+        icon: Icons.flag_rounded,
+        color: pending.isEmpty ? kOk : sevColor(worst),
+        onTap: () => go(1, filter: reds > 0 ? 'red' : 'pending'),
+      ),
+      if (toApprove.isNotEmpty)
+        Kpi(
+          label: 'Sitios por aprobar',
+          value: '${toApprove.length}',
+          icon: Icons.approval_rounded,
+          color: kOrange,
+          onTap: () => go(2),
+        ),
+      if (noGuards > 0)
+        Kpi(
+          label: 'Sitios sin guardas asignados',
+          value: '$noGuards',
+          icon: Icons.person_off_rounded,
+          color: AppColors.danger,
+          onTap: () => go(2, filter: 'noguards'),
+        ),
+      if (noSup > 0)
+        Kpi(
+          label: 'Sitios sin supervisor',
+          value: '$noSup',
+          icon: Icons.supervisor_account_rounded,
+          color: kOrange,
+          onTap: () => go(2, filter: 'nosup'),
+        ),
+      Kpi(
+        label: 'Guardas reincidentes',
+        value: '${repeat.length}',
+        icon: Icons.repeat_rounded,
+        color: repeat.isEmpty ? kOk : AppColors.danger,
+        onTap: () => go(1, filter: 'repeat'),
+      ),
+      Kpi(
+        label: 'Guardas verificados hoy',
+        value: '$verified de $activeGuards',
+        icon: Icons.how_to_reg_rounded,
+        color: AppColors.navy,
+        onTap: () => go(3),
+      ),
+      Kpi(
+        label: 'Sitios sin verificación hoy',
+        value: '${uncovered.length}',
+        icon: Icons.location_off_rounded,
+        color: uncovered.isEmpty ? kOk : kWarn,
+        onTap: () => go(2, filter: 'noverif'),
+      ),
+      Kpi(
+        label: docSoon > 0
+            ? 'Documentos vencidos o faltantes (+$docSoon por vencer)'
+            : 'Documentos vencidos o faltantes',
+        value: '$docUrgent',
+        icon: Icons.assignment_late_rounded,
+        color: docUrgent > 0 ? AppColors.danger : (docSoon > 0 ? kWarn : kOk),
+        onTap: () {
+          final cid = d.companyId;
+          if (cid == null) return;
+          openDocAlerts(context, d: d, companyId: cid, reload: reload);
+        },
+      ),
+    ];
+
+    return AdminPage(
+      onRefresh: reload,
+      children: [
+        Text(
+          'Hola, ${profile.firstName}',
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Toca cualquier tarjeta, alerta o sitio para ir directo al detalle.',
+          style: TextStyle(color: AppColors.muted),
+        ),
+        const SizedBox(height: 16),
+        const UnreadAlertsBanner(),
+        LayoutBuilder(
+          builder: (context, c) {
+            const gap = 12.0;
+            final cols = c.maxWidth >= 900 ? 4 : (c.maxWidth >= 520 ? 2 : 1);
+            final w = (c.maxWidth - gap * (cols - 1)) / cols;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [for (final k in kpis) SizedBox(width: w, child: k)],
+            );
+          },
+        ),
+        const SizedBox(height: 24),
+        LayoutBuilder(
+          builder: (context, c) {
+            final flagsCol = _FlagsCard(d: d, reload: reload, go: go);
+            final mapCol = _MapCard(d: d, reload: reload, go: go);
+            if (c.maxWidth >= 900) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: flagsCol),
+                  const SizedBox(width: 16),
+                  Expanded(child: mapCol),
+                ],
+              );
+            }
+            return Column(
+              children: [flagsCol, const SizedBox(height: 24), mapCol],
+            );
+          },
+        ),
+        const SizedBox(height: 24),
+        const SectionHead('Estado y ajustes'),
+        if (d.companyId != null)
+          ProfileGapsCard(d: d, companyId: d.companyId!, reload: reload),
+        SupervisorsStatusCard(companyId: d.companyId),
+        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        const AppErrorsCard(),
+        PhotoOverviewCard(
+          key: ValueKey(d.companyId),
+          refresh: d,
+          companyId: d.companyId,
+          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
+        ),
+      ],
+    );
+  }
+}
+
+class _FlagsCard extends StatelessWidget {
+  const _FlagsCard({required this.d, required this.reload, required this.go});
+  final AdminData d;
+  final Reload reload;
+  final void Function(int tab, {String? filter}) go;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = d.pendingAlerts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHead(
+          'Por revisar',
+          trailing: pending.length > 5
+              ? TextButton(
+                  onPressed: () => go(1, filter: 'pending'),
+                  child: Text('Ver las ${pending.length}'),
+                )
+              : null,
+        ),
+        if (pending.isEmpty)
+          const Panel(
+            child: EmptyState(Icons.verified_rounded, 'Nada pendiente. Todo revisado.'),
+          )
+        else
+          for (final a in pending.take(5)) AlertTile(d: d, a: a, reload: reload),
+      ],
+    );
+  }
+}
+
+class _MapCard extends StatelessWidget {
+  const _MapCard({required this.d, required this.reload, required this.go});
+  final AdminData d;
+  final Reload reload;
+  final void Function(int tab, {String? filter}) go;
+
+  @override
+  Widget build(BuildContext context) {
+    final sites = d.sites.where((s) => s.hasCoords && s.approved).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHead('Mapa de sitios'),
+        if (sites.isEmpty)
+          Panel(
+            child: EmptyState(
+              Icons.map_outlined,
+              'Aún no hay sitios con ubicación.',
+              action: FilledButton(
+                style: smallBtn(),
+                onPressed: () => go(2),
+                child: const Text('Ir a Sitios'),
+              ),
+            ),
+          )
+        else
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox(
+              height: 340,
+              child: FlutterMap(
+                key: const ValueKey('admin-sites-map'),
+                options: MapOptions(
+                  initialCenter: LatLng(
+                    sites.map((s) => s.lat!).reduce((a, b) => a + b) / sites.length,
+                    sites.map((s) => s.lng!).reduce((a, b) => a + b) / sites.length,
+                  ),
+                  initialZoom: sites.length == 1 ? 15 : 12,
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'app.saasdag',
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      for (final s in sites)
+                        Marker(
+                          point: LatLng(s.lat!, s.lng!),
+                          width: 44,
+                          height: 44,
+                          child: GestureDetector(
+                            onTap: () => openSiteDetail(context, siteId: s.id, asAdmin: true, d: d, reload: reload),
+                            child: Icon(
+                              Icons.location_on,
+                              size: 44,
+                              color: d.pendingAt(s.id) > 0 ? sevColor(d.worstAt(s.id)) : AppColors.navy,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

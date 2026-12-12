@@ -1,0 +1,154 @@
+import '../../widgets/phone.dart';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../panic/emergency_calls.dart' show callNumber;
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../admin/admin_ui.dart' show Panel, kWarn, toast;
+
+// Supervisores del sitio (tabla supervisor_sites). Los asigna solo el administrador
+// (set_site_supervisors). Sin supervisor, las alertas del sitio llegan a los administradores.
+
+class SiteSupervisorsCard extends StatefulWidget {
+  const SiteSupervisorsCard({super.key, required this.siteId, required this.companyId, required this.asAdmin});
+  final String siteId;
+  final String? companyId;
+  final bool asAdmin;
+
+  @override
+  State<SiteSupervisorsCard> createState() => _SiteSupervisorsCardState();
+}
+
+class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
+  List<Map<String, dynamic>>? _rows;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('site_supervisors', params: {'p_site': widget.siteId});
+      if (mounted) setState(() => _rows = [for (final x in r as List) Map<String, dynamic>.from(x as Map)]);
+    } catch (_) {
+      if (mounted) setState(() => _rows = const []);
+    }
+  }
+
+  Future<void> _edit() async {
+    if (widget.companyId == null) return;
+    List<Map<String, dynamic>> all;
+    try {
+      all = await supabase
+          .from('profiles')
+          .select('id, full_name, active')
+          .eq('company_id', widget.companyId!)
+          .eq('role', 'supervisor')
+          .order('full_name').limit(kMaxRows);
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
+      return;
+    }
+    if (!mounted) return;
+    final current = {for (final r in _rows ?? const <Map<String, dynamic>>[]) r['id'] as String};
+    final options = all.where((p) => p['active'] == true || current.contains(p['id'])).toList();
+    if (options.isEmpty) {
+      toast(context, 'La empresa no tiene supervisores. Créelos en Personal → Nuevo usuario.');
+      return;
+    }
+    final sel = {...current};
+    final res = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Supervisores del sitio'),
+          content: SizedBox(
+            width: 420,
+            child: ListView(shrinkWrap: true, children: [
+              for (final p in options)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: sel.contains(p['id']),
+                  title: Text((p['full_name'] as String?) ?? 'Sin nombre'),
+                  subtitle: p['active'] == true ? null : const Text('Cuenta inactiva'),
+                  onChanged: (v) => set(() => v == true ? sel.add(p['id'] as String) : sel.remove(p['id'])),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, sel), child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+    if (res == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('set_site_supervisors', params: {'p_site': widget.siteId, 'p_supervisor_ids': res.toList()});
+      if (mounted) toast(context, 'Supervisores guardados');
+      await _load();
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rows;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const Expanded(
+                  child: Text('Supervisores', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+              if (widget.asAdmin)
+                TextButton.icon(
+                  onPressed: _busy ? null : _edit,
+                  icon: const Icon(Icons.manage_accounts_rounded),
+                  label: const Text('Asignar'),
+                ),
+            ]),
+            if (rows == null)
+              const LinearProgressIndicator()
+            else if (rows.isEmpty)
+              const Text(
+                'Sin supervisor: las alertas y el pánico de este sitio llegan directo a la administración.',
+                style: TextStyle(color: kWarn, fontWeight: FontWeight.w600),
+              )
+            else
+              for (final r in rows)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.shield_moon_rounded, color: AppColors.navy),
+                  title: Text((r['full_name'] as String?) ?? 'Supervisor'),
+                  subtitle: Text([
+                    (r['phone'] as String?) == null ? 'Sin teléfono (no le llegaría el SMS de pánico)' : PhoneRules.current.show(r['phone'] as String?),
+                    if (r['active'] != true) 'Cuenta inactiva',
+                  ].join(' · ')),
+                  trailing: (r['phone'] as String?) == null
+                      ? null
+                      : IconButton(
+                          tooltip: 'Llamar',
+                          onPressed: () => callNumber(r['phone'] as String),
+                          icon: const Icon(Icons.call_rounded),
+                        ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
