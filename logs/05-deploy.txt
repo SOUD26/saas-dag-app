@@ -1,0 +1,14 @@
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mWarning: Your working directory is a git repo and has uncommitted changes[0m
+
+  To silence this warning, pass in --commit-dirty=true
+
+
+Uploading... (42/44)
+Uploading... (43/44)
+Uploading... (44/44)
+✨ Success! Uploaded 2 files (42 already uploaded) (1.57 sec)
+
+✨ Uploading _headers
+✨ Uploading _redirects
+🌎 Deploying...
+✨ Deployment complete! Take a peek over at https://1b3ce904.saas-dag.pages.dev

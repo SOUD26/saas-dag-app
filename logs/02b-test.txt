@@ -1,0 +1,75 @@
+
+::group::✅ Passing tests
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/time_text_test.dart: hace cuánto: nunca minutos para más de una hora
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/time_text_test.dart: plural de casas y nombre de fase sin repetir
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/panic_sms_test.dart: lleva el enlace de la última posición y su antigüedad, sin tildes
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/panic_sms_test.dart: sin posición, o con una de ayer, lo dice
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/panic_sms_test.dart: con nombres largos cabe en un SMS y el enlace queda entero
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/panic_sms_test.dart: la posición guardada se recupera
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: M-123ABC deja Moto marcado; P-123ABC carro; X desconocido exige marcar
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: el guarda corrige con un toque y se respeta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/profile_cache_test.dart: lo guardado al entrar con señal sirve para abrir sin señal
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/profile_cache_test.dart: un guarda que actualiza la app y la abre sin señal entra con sus datos de turno
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/profile_cache_test.dart: al cerrar sesión se borra
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: solo vehículos abre directo en la placa, sin preguntar el tipo de ingreso
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: solo peatones abre directo en el documento
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_entry_plate_test.dart: mixta: una sola foto; se corrige con un toque en cualquier sentido
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: los pasos de la respiración cubren una vuelta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: la respiración va de 0 a 1 y vuelve, igual para todos en el mismo instante
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: una alerta roja anima y se recorta en el borde de la tarjeta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: sin alerta no hay animación
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: con "reducir movimiento" la alerta se queda quieta
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/coalesced_loader_test.dart: muchos avisos seguidos hacen una carga ahora y una sola al final
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/breathing_test.dart: el punto respira con un resplandor pequeño
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/coalesced_loader_test.dart: un aviso que llega mientras carga no se pierde y nunca hay dos cargas a la vez
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: un aviso sin respuesta nunca deja el sitio en "todo en orden"
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: sin avisos sin respuesta, el sitio sigue en orden
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: el color de un sitio sale de su problema más grave
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: un sitio sin puestos y sin alertas no se pinta como problema
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: cada tarjeta dice su estado con palabras
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/site_levels_test.dart: los más graves van primero y, a igual nivel, el que tiene más problemas
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/patrol_code_test.dart: el md5 del teléfono coincide con el que calcula el servidor
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/patrol_code_test.dart: lee solo QR de DAG con código largo
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: M es moto, P es carro
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: prefijos de dos letras no se confunden con la M
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: sin dígito todavía no deduce (se está escribiendo)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/plates_test.dart: prefijo desconocido o sin reglas: sin marcar
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/shift_upcoming_test.dart: un turno de hoy que sigue en pie va en "Hoy y próximos"
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/shift_upcoming_test.dart: un turno cancelado de hoy o del futuro va a "Historial"
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/shift_upcoming_test.dart: un turno de ayer va a "Historial"
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/time_field_test.dart: la hora se guarda como HH:mm de 24 h
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/time_field_test.dart: tocar el campo abre el reloj y deja la hora elegida
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/alert_timings_layout_test.dart: Tiempos de alertas: sin desbordes ni textos partidos (360 y 1280 px)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/alert_timings_layout_test.dart: Tiempos de alertas con un cambio sin guardar (Cancelar y Guardar en la fila)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/card_key_test.dart: ValueKey mantiene el estado aunque el String sea otro objeto
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/card_key_test.dart: ObjectKey sí reinicia (el fallo que veía Isaac)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/top_layer_test.dart: la capa queda encima de una pantalla abierta y se quita sola
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/gps_status_test.dart: cada caso de ubicación dice qué hacer y tiene su propio botón
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/emergency_calls_test.dart: el botón Cerrar de Emergencia se lee
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/duty_expired_test.dart: la recepción que el servidor da por vencida se olvida en el teléfono
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/duty_expired_test.dart: si el servidor la da por vigente, o no dice nada, se queda
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/duty_expired_test.dart: sin señal, con el relevo todavía por enviar, no se toca
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/duty_expired_test.dart: una recepción nueva del teléfono no se borra por la vieja del servidor
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/place_test.dart: con el GPS apagado no se pide la posición (eso abre la ventana de Google)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/place_test.dart: con el GPS encendido el pánico lee la posición sin pasar por Google
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Con alertas va arriba (rojo primero) y el resto en Mi orden
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Por supervisor y por provincia: los "Sin…" al final
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: El buscador encuentra por cliente, supervisor y provincia
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: el número local se guarda con el código del país
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: al editar se quita el código de este país y los viejos quedan igual
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: valida el largo local y el internacional
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: empresa de otro país: el código sale solo
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: el detalle muestra el código
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/phone_rules_test.dart: para WhatsApp siempre sale con código
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Lista de Sitios en tarjetas (360 y 1280 px)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Lista de Sitios cambiando el orden (flechas)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Buscador con Mapa y menú "Más" (360 y 1280 px), menú abierto
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Resumen del sitio en el mapa (360 y 1280 px)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: la barra del guarda muestra sus 5 opciones y cada una responde
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Mapa de sitios: pines y resumen sin desbordes (360 y 1280 px)
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: la barra cabe en un teléfono angosto y con letra grande
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/guard_nav_test.dart: alertas: los tres niveles se muestran con su texto
+✅ /home/runner/work/saas-dag-app/saas-dag-app/test/sites_board_layout_test.dart: Mapa del sitio compacto y plegable, con guardas dentro y fuera (360 y 1280 px)
+::endgroup::
+
+🎉 70 tests passed.
