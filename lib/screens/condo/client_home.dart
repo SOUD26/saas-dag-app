@@ -6,6 +6,8 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn;
+import '../../modules.dart';
+import '../sites/photo_request.dart' show openMyPhotoRequests;
 import 'condo_data.dart';
 import 'residents_page.dart';
 
@@ -38,7 +40,7 @@ class _ClientHomeState extends State<ClientHome> {
       // Con un solo sitio, directo a él.
       if (r.length == 1 && _first) {
         _first = false;
-        await openResidents(context, siteId: r.first['id'] as String, siteName: '${r.first['name']}', showVisits: true);
+        await openResidents(context, siteId: r.first['id'] as String, siteName: '${r.first['name']}', showVisits: true, showPhotos: true);
         await _load();
       }
     } catch (e) {
@@ -79,7 +81,7 @@ class _ClientHomeState extends State<ClientHome> {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(18),
                   onTap: () async {
-                    await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}', showVisits: true);
+                    await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}', showVisits: true, showPhotos: true);
                     await _load();
                   },
                   child: Panel(
@@ -98,6 +100,13 @@ class _ClientHomeState extends State<ClientHome> {
                         ]),
                       ),
                       if ((s['pending_works'] as num? ?? 0) > 0) Pill('${s['pending_works']} obras por aprobar', kWarn),
+                      if (AppModules.on('fotos'))
+                        IconButton(
+                          tooltip: 'Fotos del guarda',
+                          onPressed: () =>
+                              openMyPhotoRequests(context, siteId: s['id'] as String, siteName: '${s['name']}'),
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                        ),
                       const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
                     ]),
                   ),

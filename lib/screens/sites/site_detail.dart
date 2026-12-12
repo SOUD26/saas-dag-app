@@ -20,6 +20,7 @@ import 'alert_history.dart';
 import 'alert_timings_card.dart';
 import 'patrol.dart';
 import 'photo_reports.dart';
+import 'photo_request.dart' show openPhotoRequest;
 import 'relief_card.dart';
 import 'site_alerts_card.dart';
 import 'site_data.dart';
@@ -1359,20 +1360,28 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           onDuty: _duty),
       const SizedBox(height: 2),
       _caption('Ahora'),
-      if (s.approved && !covering)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                final ok = await showSiteCoverPicker(context, s.id!);
-                if (ok) await _load();
-              },
-              icon: const Icon(Icons.swap_horiz_rounded, size: 19),
-              label: const Text('Cubrir turno'),
-            ),
-          ),
+      if (s.approved && s.id != null && (!covering || AppModules.on('fotos')))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            if (!covering)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () async {
+                  final ok = await showSiteCoverPicker(context, s.id!);
+                  if (ok) await _load();
+                },
+                icon: const Icon(Icons.swap_horiz_rounded, size: 19),
+                label: const Text('Cubrir turno'),
+              ),
+            if (AppModules.on('fotos'))
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () => openPhotoRequest(context, siteId: s.id!, contacts: s.contacts),
+                icon: const Icon(Icons.add_a_photo_outlined, size: 19),
+                label: const Text('Pedir foto'),
+              ),
+          ]),
         ),
       if (o != null && _duty.isNotEmpty)
         Padding(

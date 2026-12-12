@@ -279,6 +279,27 @@ async function escribir(p, textoNota) {
     await ui.tap(adm, /^Atrás/, { wait: 1500 }).catch(() => {});
   });
 
+  // ---------- Pedir foto a un guarda elegido (diseño 2026-12-12) ----------
+  await paso('12. Administrador: ficha del sitio → "Pedir foto" abre la ventana con guarda, qué fotografiar y tiempo', [adm], async () => {
+    await irAInicio(adm);
+    await ui.tap(adm, /^Sitios/, { wait: 3000 });
+    await ui.tapText(adm, /PRUEBA Sitio B/, { wait: 4000 });
+    const hay = await ui.see(adm, /Pedir foto/, { timeout: 15000 }).then(() => true).catch(() => false);
+    if (!hay) {
+      const m = await api.rest('admin', 'company_modules?module=eq.fotos&select=enabled');
+      if (m[0] && m[0].enabled) throw new Error('El módulo de fotos está encendido y no aparece "Pedir foto" en la ficha');
+      console.log('   módulo de fotos apagado en la empresa de prueba: "Pedir foto" no se muestra (correcto)');
+      return;
+    }
+    await ui.tap(adm, /^Pedir foto$/, { wait: 3000 });
+    await ui.see(adm, /Pedir foto al guarda/);
+    await ui.see(adm, /¿A cuál guarda\?/);
+    await ui.see(adm, /Qué debe fotografiar/);
+    await ui.see(adm, /Tiempo para responder/);
+    await ui.screenshot(adm, '12-pedir-foto-admin');
+    await ui.tap(adm, /^Cancelar$/, { wait: 1000 });
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();
