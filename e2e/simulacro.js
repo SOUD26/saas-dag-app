@@ -266,8 +266,13 @@ async function escribir(p, textoNota) {
     await ui.tap(sup, /VER CASO Y MÁS OPCIONES/, { wait: 3500 });
     await ui.see(sup, /PÁNICO ACTIVO/, { timeout: 15000 }); // la alarma quedó reducida a la pastilla roja
     await irAInicio(sup);
-    await ui.tap(sup, /PÁNICO ACTIVO/, { wait: 2500 });
-    await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 15000 }); // volver trae la pantalla grande
+    // Volver (tocar la pastilla) trae la pantalla grande; se reintenta por si la animación de volver del caso aún corre.
+    let grande = false;
+    for (let i = 0; i < 3 && !grande; i++) {
+      await ui.tap(sup, /PÁNICO ACTIVO/, { wait: 2500 });
+      grande = await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 8000 }).then(() => true, () => false);
+    }
+    if (!grande) { await ui.screenshot(sup, '10b-pastilla-no-vuelve'); throw new Error('Al tocar la pastilla roja no volvió la alarma grande'); }
     // El guarda dice "fue un error": la alerta NO se cierra sola, pero el supervisor ya tiene cómo confirmarlo.
     await api.rpc('guard', 'panic_guard_cancel', { p_id: p2 });
     await ui.see(sup, /LLAMÉ Y ES FALSA ALARMA/, { timeout: 60000 });

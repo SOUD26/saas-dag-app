@@ -44,4 +44,17 @@ void main() {
     await checkLayout(tester, () => _host(_sup, [_ev('a')], min: {'a'}), label: 'Pastilla de pánico');
     await checkLayout(tester, () => _host(_sup, [_ev('a'), _ev('b'), _ev('c')], min: {'a', 'b', 'c'}), label: 'Pastilla de varios pánicos');
   });
+
+  testWidgets('Tocar la pastilla devuelve la alarma grande', (tester) async {
+    tester.view.physicalSize = const Size(360 * 2, 900 * 2);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: _host(_sup, [_ev('a')], min: {'a'}))));
+    await tester.pump();
+    expect(find.textContaining('VER CASO Y MÁS OPCIONES'), findsNothing);
+    await tester.tap(find.textContaining('PÁNICO ACTIVO'));
+    await tester.pump();
+    expect(find.textContaining('VER CASO Y MÁS OPCIONES'), findsOneWidget);
+    expect(find.textContaining('PÁNICO ACTIVO'), findsNothing);
+  });
 }
