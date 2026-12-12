@@ -13,6 +13,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'escalation_card.dart';
+import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
 import '../../modules.dart';
 import 'monitor_settings_card.dart';
@@ -454,6 +455,8 @@ class _Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 24),
         const SectionHead('Estado y ajustes'),
+        if (d.companyId != null)
+          ProfileGapsCard(d: d, companyId: d.companyId!, reload: reload),
         SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
