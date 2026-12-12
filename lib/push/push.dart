@@ -39,6 +39,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool? _dnd;
   bool? _fullScreen;
   bool? _overlay;
+  bool? _sms;
   GpsState _gps = GpsState.ok;
   bool _gpsCleared = false; // una vez completo, quitar el permiso después se avisa en la app, no aquí
   bool _autostartOk = false;
@@ -55,7 +56,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool get _needsAutostart => _strictMakers.any(_maker.contains);
   StreamSubscription<String>? _refreshSub;
 
-  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped);
+  // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
+  bool get _smsOk => !widget.needsLocation || _sms == true || _dndSkipped;
+  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk;
 
   bool get _requiredOk =>
       _notif == true &&
@@ -94,6 +97,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final dnd = await Permission.accessNotificationPolicy.isGranted;
     final full = await NativeAlarm.canFullScreen();
     final overlay = await NativeAlarm.canOverlay();
+    final sms = widget.needsLocation ? await Permission.sms.isGranted : true;
     final maker = await NativeAlarm.manufacturer();
     final prefs = await SharedPreferences.getInstance();
     final autostart = prefs.getBool('autostart_ok') ?? false;
@@ -105,6 +109,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _dnd = dnd;
       _fullScreen = full;
       _overlay = overlay;
+      _sms = sms;
       _maker = maker;
       _autostartOk = autostart;
       _gps = gps;
@@ -226,7 +231,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
-            if (_requiredOk && _dnd != true) ...[
+            if (_requiredOk && (_dnd != true || !_smsOk)) ...[
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
@@ -237,8 +242,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               const Padding(
                 padding: EdgeInsets.fromLTRB(4, 6, 4, 14),
                 child: Text(
-                  'Puede entrar sin este permiso. Con el teléfono en "No molestar" la alarma podría no sonar, '
-                  'y su administrador recibirá un aviso.',
+                  'Puede entrar sin lo que falta. Sin "No molestar" la alarma podría no sonar y sin SMS no hay '
+                  'respaldo si se cae el internet. Su administrador recibirá un aviso.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35),
                 ),
@@ -275,6 +280,15 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                   await fixGps(_gps);
                   await _check();
                 },
+              ),
+            if (widget.needsLocation)
+              _Step(
+                ok: _sms == true,
+                title: 'SMS (respaldo del pánico)',
+                body: 'Si se cae el internet, el teléfono manda un mensaje de texto a su supervisor con el aviso de pánico. '
+                    'Elija "Permitir" cuando el teléfono pregunte. Necesita saldo o plan de mensajes.',
+                action: 'Permitir mensajes SMS',
+                onTap: () => _ask(Permission.sms),
               ),
             if (_needsAutostart)
               _Step(

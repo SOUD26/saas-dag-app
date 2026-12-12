@@ -306,9 +306,11 @@ class _StaffFormPageState extends State<StaffFormPage> {
 
     need('first', _first, 'Escribe los nombres.');
     need('last', _last, 'Escribe los apellidos.');
+    // Solo es obligatorio lo indispensable (nombres, apellidos, teléfono, cuenta). Todo lo demás se puede
+    // completar después; lo que falte deja el perfil "incompleto" y avisa al administrador (profile_gaps).
     final dpi = onlyDigits(_dpi.text);
-    if (dpi.length != 13) _errs['dpi'] = 'El DPI tiene 13 dígitos.';
-    final birth = date('birth', _birth, required: true);
+    if (dpi.isNotEmpty && dpi.length != 13) _errs['dpi'] = 'El DPI tiene 13 dígitos (o déjelo vacío por ahora).';
+    final birth = date('birth', _birth);
     if (birth != null) {
       final t = todayDate();
       final adult = DateTime(t.year - 18, t.month, t.day);
@@ -316,28 +318,23 @@ class _StaffFormPageState extends State<StaffFormPage> {
       if (birth.year < 1900) _errs['birth'] = 'Revisa el año.';
     }
     phone('phone', _phone, required: true);
-    need('address', _address, 'Escribe la dirección.');
     date('hire', _hire);
     phone('emPhone', _emPhone);
 
-    if (_field && _photo == null && _avatarPath == null) {
-      _errs['photo'] = 'La foto es obligatoria para guardas y supervisores.';
-    }
-
-    void doc(String key, {bool required = false, bool numberRequired = false}) {
+    // Documentos: si escribió algo, tiene que estar completo; si no, queda pendiente.
+    void doc(String key, {bool numberRequired = false}) {
       final e = _docs[key]!;
-      final hasData = !e.isEmpty;
-      if (!required && !hasData) return;
+      if (e.isEmpty) return;
       if (numberRequired && e.number.text.trim().isEmpty) _errs['$key.number'] = 'Escribe el número.';
       final exp = date('$key.expires', e.expires, required: true);
       if (exp != null && exp.year < 2000) _errs['$key.expires'] = 'Revisa el año.';
     }
 
-    doc(DocKey.dpi, required: true);
+    doc(DocKey.dpi);
     if (_field) {
-      if (_weapon) doc(DocKey.weapon, required: true, numberRequired: true);
-      if (_moto) doc(DocKey.moto, required: true, numberRequired: true);
-      if (_vehicle) doc(DocKey.vehicle, required: true, numberRequired: true);
+      if (_weapon) doc(DocKey.weapon, numberRequired: true);
+      if (_moto) doc(DocKey.moto, numberRequired: true);
+      if (_vehicle) doc(DocKey.vehicle, numberRequired: true);
       doc(DocKey.digessp);
     }
     doc(DocKey.criminal);
@@ -357,7 +354,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
       'first_names': _first.text.trim(),
       'last_names': _last.text.trim(),
       'employee_code': _t(_code),
-      'dpi': onlyDigits(_dpi.text),
+      'dpi': onlyDigits(_dpi.text).isEmpty ? null : onlyDigits(_dpi.text),
       'birth_date': iso(_birth),
       'address': _t(_address),
       'department': _t(_dept),
@@ -391,7 +388,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
       });
     }
 
-    add(DocKey.dpi, number: onlyDigits(_dpi.text));
+    add(DocKey.dpi, number: onlyDigits(_dpi.text).isEmpty ? null : onlyDigits(_dpi.text));
     if (_field) {
       if (_weapon) add(DocKey.weapon);
       if (_moto) add(DocKey.moto);
@@ -602,19 +599,30 @@ class _StaffFormPageState extends State<StaffFormPage> {
       ],
       if (_staff) ...[
         FormCard(
-          title: 'Foto de perfil${_field ? ' *' : ''}',
-          subtitle: 'Para que el supervisor y el guarda se reconozcan en el sitio.',
-          children: [_photoRow()],
-        ),
-        FormCard(
-          title: 'Datos personales',
+          title: '1. Lo indispensable',
+          subtitle: 'Con esto ya puede crear a la persona. Lo demás se completa después.',
           children: [
             _text(_first, 'Nombres *', 'first', caps: true),
             _text(_last, 'Apellidos *', 'last', caps: true),
-            _dpiField(),
-            _date(_birth, 'Fecha de nacimiento *', 'birth'),
             _text(_phone, 'Teléfono (+${PhoneRules.current.dial}) *', 'phone', keyboard: TextInputType.phone),
-            _text(_address, 'Dirección *', 'address', caps: true),
+          ],
+        ),
+        if (_isNew && _createdId == null) _accountCard(clients),
+        FormCard(
+          title: '2. Foto y DPI',
+          subtitle: 'Pueden quedar para después: mientras falten, el perfil sale "incompleto" y se le avisa al administrador.',
+          children: [
+            _photoRow(),
+            const SizedBox(height: 12),
+            _dpiField(),
+            _docBlock(DocKey.dpi, 'Vencimiento del DPI', numberField: false, optional: true),
+          ],
+        ),
+        FormCard(
+          title: '3. Para completar después',
+          children: [
+            _date(_birth, 'Fecha de nacimiento', 'birth'),
+            _text(_address, 'Dirección', 'address', caps: true),
             Row(
               children: [
                 Expanded(child: _text(_dept, 'Departamento', 'dept', caps: true)),
@@ -631,17 +639,6 @@ class _StaffFormPageState extends State<StaffFormPage> {
             ),
           ],
         ),
-      ] else
-        FormCard(
-          title: 'Datos',
-          children: [
-            _text(_fullName, 'Nombre completo *', 'fullName', caps: true),
-            _text(_phone, 'Teléfono (+${PhoneRules.current.dial})', 'phone', keyboard: TextInputType.phone),
-          ],
-        ),
-      if (_isNew && _createdId == null) _accountCard(clients),
-      if (_staff) _documentsCard(),
-      if (_staff)
         FormCard(
           title: 'Contacto de emergencia',
           subtitle: 'A quién avisar si le pasa algo. El supervisor lo puede ver.',
@@ -656,9 +653,19 @@ class _StaffFormPageState extends State<StaffFormPage> {
             ),
           ],
         ),
+        _documentsCard(),
+      ] else ...[
+        FormCard(
+          title: 'Datos',
+          children: [
+            _text(_fullName, 'Nombre completo *', 'fullName', caps: true),
+            _text(_phone, 'Teléfono (+${PhoneRules.current.dial})', 'phone', keyboard: TextInputType.phone),
+          ],
+        ),
+        if (_isNew && _createdId == null) _accountCard(clients),
+      ],
     ];
   }
-
   Widget _accountCard(List<AClient> clients) {
     final guard = _role == 'guard';
     final needsClient = _role == 'client' || _role == 'resident';
@@ -707,7 +714,6 @@ class _StaffFormPageState extends State<StaffFormPage> {
       title: 'Documentos y vencimientos',
       subtitle: 'Te avisamos 30 días antes de que venza cualquiera.',
       children: [
-        _docBlock(DocKey.dpi, 'DPI', numberField: false),
         if (_field) ...[
           _toggle('Porta arma', 'Exige licencia de portación de DIGECAM vigente.', _weapon,
               (v) => setState(() => _weapon = v)),
