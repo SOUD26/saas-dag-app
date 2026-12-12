@@ -116,9 +116,7 @@ begin
            resolved_at = now(), resolved_name = 'Sistema', resolved_note = 'Cerrada sola: pasaron 24 horas',
            reviewed_at = now(), review_note = 'Cerrada sola: pasaron 24 horas', review_outcome = 'justified'
      where id = r.id;
-    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, outcome, note)
-    values (r.company_id, r.id, r.site_id, r.guard_id, 'auto_closed', 'Sistema', 'system', 'justified',
-            'Cerrada sola: pasaron 24 horas');
+    -- El rastro 'auto_closed' en el expediente lo pone solo el disparador alert_case_auto_event (closed_role = 'system').
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'resolved',
             'Caso cerrado · Cerrada sola: pasaron 24 horas');
