@@ -2,16 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
 import 'case_panel.dart';
 import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
-import 'site_location.dart' show SiteMapButtons;
+import 'site_location.dart' show MapButtons, SiteMapButtons;
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
 /// la administración y monitoreo (y es el mismo modelo que ve el guarda): burbujas grandes por
@@ -318,6 +320,8 @@ class AlertChatPage extends StatefulWidget {
 
 class _AlertChatPageState extends State<AlertChatPage> {
   Map<String, dynamic>? _alert;
+  Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
+  bool _locAsked = false;
   List<Map<String, dynamic>> _msgs = [];
   bool _loaded = false;
   bool _failed = false;
@@ -391,6 +395,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .order('created_at', ascending: false)
           .limit(kHistoryRows);
       if (!mounted) return;
+      if (!_locAsked && a?['guard_id'] != null) {
+        _locAsked = true;
+        unawaited(_loadGuardLocation());
+      }
       final grew = rows.length != _msgs.length;
       setState(() {
         _alert = a == null ? null : Map<String, dynamic>.from(a);
@@ -410,6 +418,24 @@ class _AlertChatPageState extends State<AlertChatPage> {
       } catch (_) {}
     } catch (_) {
       if (mounted && !_loaded) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _loadGuardLocation() async {
+    try {
+      final r = await supabase.rpc('alert_guard_location', params: {'p_alert_id': widget.alertId});
+      if (!mounted || r is! List || r.isEmpty) return;
+      setState(() => _loc = Map<String, dynamic>.from(r.first as Map));
+    } catch (_) {
+      // Sin permiso o sin señal: la pantalla queda sin esos botones.
+    }
+  }
+
+  Future<void> _callGuard(String phone) async {
+    try {
+      await launchUrl(Uri(scheme: 'tel', path: phone));
+    } catch (_) {
+      if (mounted) toast(context, 'Llame al $phone');
     }
   }
 
@@ -512,8 +538,26 @@ class _AlertChatPageState extends State<AlertChatPage> {
             ),
             alertStatusPill(a, _msgs),
           ]),
-          if (site != null) Text(site, style: const TextStyle(fontSize: 15, color: AppColors.muted)),
-          if (a?['site_id'] is String) SiteMapButtons(siteId: a!['site_id'] as String),
+          if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                onPressed: () => _callGuard(_loc!['phone'] as String),
+                icon: const Icon(Icons.phone_rounded),
+                label: Text('Llamar al guarda · ${_loc?['guard_name'] ?? ''}'.trim(),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ),
+            ),
+          if (a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
+            const SizedBox(height: 10),
+            Text(
+                'Última ubicación del guarda${_loc?['beat_at'] is String ? ' · ${agoFrom(DateTime.tryParse(_loc!['beat_at'] as String))}' : ''}'
+                '${_loc?['battery_pct'] is num ? ' · batería ${_loc!['battery_pct']}%' : ''}',
+                style: const TextStyle(fontSize: 13.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+            MapButtons(lat: (_loc!['lat'] as num).toDouble(), lng: (_loc!['lng'] as num).toDouble()),
+          ] else if (a?['site_id'] is String)
+            SiteMapButtons(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
           alertCoverCard(a,
               busy: _busy,

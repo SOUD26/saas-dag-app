@@ -13,11 +13,46 @@ import android.provider.Settings
 import android.telephony.SmsManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val ENGINE_ID = "saasdag_main"
+        /** La pantalla abierta ahora (null si el guarda la deslizó de recientes pero el turno sigue). */
+        @Volatile var current: MainActivity? = null
+        /** Motor al que ya se le registraron los plugins (no se repiten al volver a abrir la pantalla). */
+        private var registered: FlutterEngine? = null
+    }
+
+    // Con turno activo, deslizar la app de recientes cierra la pantalla pero NO el motor de Flutter: así el reloj
+    // del latido sigue corriendo (el servicio de turno mantiene vivo el proceso). Al terminar el turno se libera.
+    override fun getCachedEngineId(): String? =
+        if (FlutterEngineCache.getInstance().contains(ENGINE_ID)) ENGINE_ID else null
+
+    override fun shouldDestroyEngineWithHost(): Boolean = !DutyService.wanted
+
+    override fun onDestroy() {
+        if (current === this) current = null
+        super.onDestroy()
+    }
+
+    /** Se acabó el turno: si la pantalla ya no existe, el motor que quedaba vivo se libera. */
+    private fun releaseEngineIfHeadless(engine: FlutterEngine) {
+        FlutterEngineCache.getInstance().remove(ENGINE_ID)
+        if (current == null) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (current == null && !DutyService.wanted) {
+                    try { engine.destroy() } catch (_: Exception) {}
+                    if (registered === engine) registered = null
+                }
+            }, 1500)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = this
         PanicAlarm.ensureChannels(this)
         GuardNotice.ensureChannel(this)
         GuardNotice.capture(intent)
@@ -30,7 +65,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
+        if (registered !== flutterEngine) {
+            super.configureFlutterEngine(flutterEngine)
+            registered = flutterEngine
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {
                 "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
@@ -61,9 +99,14 @@ class MainActivity : FlutterActivity() {
                 }
                 "startDuty" -> {
                     DutyService.start(this, call.argument<String>("site") ?: "su sitio")
+                    FlutterEngineCache.getInstance().put(ENGINE_ID, flutterEngine)
                     result.success(true)
                 }
-                "stopDuty" -> { DutyService.stop(this); result.success(true) }
+                "stopDuty" -> {
+                    DutyService.stop(this)
+                    releaseEngineIfHeadless(flutterEngine)
+                    result.success(true)
+                }
                 "batteryOk" -> {
                     val pm = getSystemService(PowerManager::class.java)
                     result.success(Build.VERSION.SDK_INT < 23 || (pm?.isIgnoringBatteryOptimizations(packageName) ?: true))
