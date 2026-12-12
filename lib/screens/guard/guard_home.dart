@@ -34,6 +34,7 @@ import 'guard_store.dart';
 import '../../gps_status.dart';
 import 'guard_beat.dart';
 import 'guard_ui.dart';
+import 'pending_report_banner.dart';
 import 'readers.dart' show newId;
 import '../supervisor/shift_cover.dart' show coverArrive;
 
@@ -853,11 +854,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ],
         if (s.pendingReport != null)
-          GuardAlertBanner(
-            level: GuardAlertLevel.red,
-            icon: Icons.assignment_late_rounded,
-            title: 'Llenar el parte del incidente',
-            sub: 'Cuando ya esté a salvo: qué pasó después del pánico',
+          PendingReportBanner(
+            panicId: s.pendingReport!['panic_id'] as String?,
             onTap: () async {
               await Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));

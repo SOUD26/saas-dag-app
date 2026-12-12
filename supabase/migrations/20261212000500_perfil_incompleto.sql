@@ -66,3 +66,18 @@ end $$;
 
 revoke execute on function public.set_profile_grace(uuid, integer) from public, anon;
 grant execute on function public.set_profile_grace(uuid, integer) to authenticated;
+
+-- Cuántos partes del incidente le faltan al guarda (pánicos de las últimas 24 h sin parte). Solo sirve para decir
+-- "Tiene N partes pendientes" en su pantalla; el que se pide primero sigue siendo el más reciente (guard_context).
+create or replace function public.guard_pending_report_count()
+returns integer
+language sql stable security definer set search_path = '' as $$
+  select count(*)::integer
+    from public.panic_events pe
+   where pe.sender_id = (select auth.uid()) and pe.site_id is not null
+     and pe.created_at > now() - interval '24 hours'
+     and not exists (select 1 from public.incident_reports ir where ir.panic_event_id = pe.id)
+$$;
+
+revoke execute on function public.guard_pending_report_count() from public, anon;
+grant execute on function public.guard_pending_report_count() to authenticated;
