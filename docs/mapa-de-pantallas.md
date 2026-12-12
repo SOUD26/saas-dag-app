@@ -21,6 +21,7 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | Rol `supervisor` | `SupervisorHome` (con `PushGate` + `PanicHost`) | — |
 | Rol `monitoreo` | `MonitorHome` (con `PushGate` + `PanicHost` sin botón) | — |
 | Rol `guard` | `GuardHome` (con `PushGate`) | — |
+| Chat de un caso (guarda) | `guard/guard_alert_chat.dart` | Mensajes de supervisor, monitoreo y administración con burbujas y respuestas rápidas. Mientras está abierto se actualiza solo: suscripción en vivo a los mensajes de ESE caso (se cierra al salir), recarga al volver a la app y cada 30 s de respaldo; lo que el guarda escribió sin señal se conserva hasta que sube | RPC `guard_alert_threads`; tabla `alert_messages` (Realtime filtrado por `alert_id`) |
 | Rol `client` | `ClientHome` | — |
 | Rol `resident` | `ResidentHome` | — |
 
