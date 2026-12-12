@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
@@ -27,10 +28,20 @@ String fmtSeconds(int s) {
   return m == 1 ? '1 minuto' : '$txt minutos';
 }
 
+/// Los botones del tema ocupan todo el ancho (minimumSize infinito): dentro de una fila hay que achicarlos,
+/// si no dejan el texto de al lado sin espacio y se parte letra por letra.
+final _compact = ButtonStyle(minimumSize: WidgetStateProperty.all(const Size(0, 44)));
+
 class SiteAlertTimingsCard extends StatefulWidget {
-  const SiteAlertTimingsCard({super.key, required this.siteId, this.onChanged});
+  const SiteAlertTimingsCard({super.key, required this.siteId, this.onChanged, this.testRows, this.testHistory});
   final String siteId;
   final Future<void> Function()? onChanged;
+
+  /// Solo para pruebas de pantalla: datos fijos en lugar de llamar al servidor.
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testRows;
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testHistory;
 
   @override
   State<SiteAlertTimingsCard> createState() => _SiteAlertTimingsCardState();
@@ -50,6 +61,13 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
   }
 
   Future<void> _load() async {
+    if (widget.testRows != null) {
+      setState(() {
+        _rows = widget.testRows;
+        _history = widget.testHistory ?? const [];
+      });
+      return;
+    }
     try {
       final r = await supabase.rpc('site_alert_timings', params: {'p_site': widget.siteId});
       final h = await supabase.rpc('site_alert_timing_history', params: {'p_site': widget.siteId});
@@ -145,7 +163,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
       return Panel(
         child: Row(children: [
           const Expanded(child: Text('No se pudieron cargar los tiempos.')),
-          TextButton(onPressed: _load, child: const Text('Reintentar')),
+          TextButton(style: _compact, onPressed: _load, child: const Text('Reintentar')),
         ]),
       );
     }
@@ -187,8 +205,11 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text('${h['actor_name'] ?? '—'} · ${_when(h['at'] as String)}',
-                      style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                  Flexible(
+                    child: Text('${h['actor_name'] ?? '—'} · ${_when(h['at'] as String)}',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                  ),
                 ]),
               ),
           ]),
@@ -250,6 +271,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton(
+                  style: _compact,
                   onPressed: busy ? null : () => _save(kind, null, null),
                   child: Text(busy ? 'Guardando…' : 'Volver a encender')),
             ),
@@ -275,9 +297,10 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
           const SizedBox(height: 6),
           Wrap(spacing: 8, children: [
             OutlinedButton(
+                style: _compact,
                 onPressed: busy ? null : () => setState(() => _draft[kind] = (3600, 7200)),
                 child: const Text('Tolerancia larga (1 h)')),
-            TextButton(onPressed: busy ? null : () => _turnOff(kind, r['title'] as String), child: const Text('Apagar esta alerta')),
+            TextButton(style: _compact, onPressed: busy ? null : () => _turnOff(kind, r['title'] as String), child: const Text('Apagar esta alerta')),
           ]),
           Row(children: [
             Expanded(
@@ -288,11 +311,12 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
               ),
             ),
             if (custom && !dirty)
-              TextButton(onPressed: busy ? null : () => _save(kind, null, null), child: const Text('Volver al normal')),
+              TextButton(style: _compact, onPressed: busy ? null : () => _save(kind, null, null), child: const Text('Volver al normal')),
             if (dirty) ...[
-              TextButton(onPressed: busy ? null : () => setState(() => _draft.remove(kind)), child: const Text('Cancelar')),
+              TextButton(style: _compact, onPressed: busy ? null : () => setState(() => _draft.remove(kind)), child: const Text('Cancelar')),
               const SizedBox(width: 6),
               FilledButton(
+                style: _compact,
                 onPressed: busy || invalid ? null : () => _save(kind, cur.$1, cur.$2),
                 child: Text(busy ? 'Guardando…' : 'Guardar'),
               ),
