@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../supabase.dart';
 
 import 'guard_faults_page.dart';
 import 'guard_session.dart';
@@ -35,10 +40,13 @@ const _roleColors = {
   'system': Color(0xFF455A64),
 };
 
-class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
+class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBindingObserver {
   final _text = TextEditingController();
   late List<Map<String, dynamic>> _msgs;
   bool _sending = false;
+  RealtimeChannel? _channel;
+  Timer? _poll;
+  bool _reloading = false;
 
   String get _alertId => widget.thread['alert_id'] as String;
   bool get _closed => widget.thread['resolved_at'] != null || widget.thread['case_state'] == 'closed';
@@ -48,10 +56,60 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
     super.initState();
     _msgs = [for (final m in (widget.thread['messages'] as List? ?? const [])) Map<String, dynamic>.from(m as Map)];
     widget.session.markThreadRead(_alertId);
+    // Mensajes nuevos de ESTE caso: en vivo mientras el chat está abierto, al volver a la app, y cada 30 s de respaldo.
+    WidgetsBinding.instance.addObserver(this);
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _reload());
+    try {
+      _channel = supabase
+          .channel('guard-chat-${DateTime.now().microsecondsSinceEpoch}')
+          .onPostgresChanges(
+              event: PostgresChangeEvent.insert,
+              schema: 'public',
+              table: 'alert_messages',
+              filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'alert_id', value: _alertId),
+              callback: (_) => _reload())
+          .subscribe();
+    } catch (_) {
+      // Sin conexión en vivo, la recarga cada 30 s lo cubre.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  /// Baja las conversaciones y junta los mensajes nuevos; lo que el guarda escribió y aún no llegó al servidor se conserva.
+  Future<void> _reload() async {
+    if (_reloading || !mounted) return;
+    _reloading = true;
+    try {
+      await widget.session.refreshThreads();
+      if (!mounted) return;
+      final fresh = widget.session.alertThreads.where((t) => t['alert_id'] == _alertId);
+      if (fresh.isEmpty) return;
+      final server = [for (final m in (fresh.first['messages'] as List? ?? const [])) Map<String, dynamic>.from(m as Map)];
+      final serverGuardBodies = {for (final m in server) if (m['role'] == 'guard') m['body']};
+      final pending = [
+        for (final m in _msgs)
+          if (m['role'] == 'guard' && m['local'] == true && !serverGuardBodies.contains(m['body'])) m
+      ];
+      final grew = server.length > _msgs.where((m) => m['local'] != true).length;
+      setState(() => _msgs = [...server, ...pending]);
+      if (grew) unawaited(widget.session.markThreadRead(_alertId));
+    } finally {
+      _reloading = false;
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    try {
+      final c = _channel;
+      if (c != null) supabase.removeChannel(c);
+    } catch (_) {}
     _text.dispose();
     super.dispose();
   }
@@ -70,7 +128,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> {
       params: {'p_id': id, 'p_alert_id': _alertId, 'p_body': t},
     ));
     setState(() {
-      _msgs.add({'role': 'guard', 'name': null, 'kind': 'guard_reply', 'body': t, 'at': DateTime.now().toUtc().toIso8601String()});
+      _msgs.add({'role': 'guard', 'name': null, 'kind': 'guard_reply', 'body': t, 'at': DateTime.now().toUtc().toIso8601String(), 'local': true});
       _text.clear();
     });
     await s.sync();

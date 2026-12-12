@@ -125,6 +125,12 @@ class GuardSession extends ChangeNotifier {
   int get toSign => faults.where((f) => f['consequence'] is Map && (f['consequence'] as Map)['state'] == 'notified').length;
   int get activeFaults => faults.where((f) => f['status'] == 'active').length;
 
+  /// Solo las conversaciones (ligero): lo usa el chat abierto para ver mensajes nuevos sin bajar todo el contexto.
+  Future<void> refreshThreads() async {
+    await _loadThreads();
+    notifyListeners();
+  }
+
   Future<void> _loadFaults() async {
     try {
       final rows = await supabase.rpc('guard_faults');
