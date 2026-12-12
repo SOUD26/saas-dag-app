@@ -10,11 +10,12 @@ import '../../widgets/app_sheet.dart';
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
-import '../sites/site_data.dart' show sevColor, sevHint, sevLabel;
+import '../sites/site_data.dart' show kOrange, sevColor, sevHint, sevLabel;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'cover_now.dart';
+import 'justifications_view.dart';
 import 'relief_contacts.dart';
 
 IconData _sourceIcon(String s) {
@@ -256,6 +257,37 @@ class AlertsView extends StatefulWidget {
 class _AlertsViewState extends State<AlertsView> {
   final _q = TextEditingController();
   String? _type;
+  // Pestaña elegida a mano: 0 Por atender, 1 Pasadas a ti, 2 Justificaciones. Sin elegir, la manda el filtro.
+  int? _forced;
+  List<Justification>? _just;
+  bool _justFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadJust();
+  }
+
+  @override
+  void didUpdateWidget(covariant AlertsView old) {
+    super.didUpdateWidget(old);
+    if (old.filter != widget.filter) _forced = null;
+    if (!identical(old.d, widget.d)) _loadJust();
+  }
+
+  Future<void> _loadJust() async {
+    try {
+      final l = await loadJustifications();
+      if (mounted) {
+        setState(() {
+          _just = l;
+          _justFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && _just == null) setState(() => _justFailed = true);
+    }
+  }
 
   @override
   void dispose() {
@@ -304,26 +336,6 @@ class _AlertsViewState extends State<AlertsView> {
     if (r != null) setState(() => _type = r.isEmpty ? null : r);
   }
 
-  Future<void> _pickScope(Map<String, String> options) async {
-    final r = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.white,
-      constraints: const BoxConstraints(maxWidth: 640),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => SafeArea(
-        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(8), children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: Text('Ver', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-          ),
-          for (final e in options.entries)
-            ListTile(title: Text(e.value), selected: widget.filter == e.key, onTap: () => Navigator.pop(context, e.key)),
-        ]),
-      ),
-    );
-    if (r != null) widget.onFilter(r);
-  }
-
   @override
   Widget build(BuildContext context) {
     final d = widget.d;
@@ -334,6 +346,51 @@ class _AlertsViewState extends State<AlertsView> {
     final escalated = pending.where((a) => a.escalated).toList();
     final review = pending.where((a) => a.reviewPending).toList();
     final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
+    final urgent = pending.where((a) => a.escalated || a.severity == 'red').length;
+    final tab = _forced ?? (filter == 'escalated' ? 1 : 0);
+    final justPending = (_just ?? const <Justification>[]).where((j) => j.toReview).length;
+
+    void goTab(int t) {
+      setState(() => _forced = t);
+      if (t == 0 && filter == 'escalated') widget.onFilter('pending');
+      if (t == 1) widget.onFilter('escalated');
+    }
+
+    final tabs = Row(children: [
+      Expanded(child: _TabBtn(value: '${pending.length}', label: 'Por atender', selected: tab == 0, alert: urgent > 0, onTap: () => goTab(0))),
+      const SizedBox(width: 6),
+      Expanded(child: _TabBtn(value: '${escalated.length}', label: 'Pasadas a ti', selected: tab == 1, alert: escalated.isNotEmpty, onTap: () => goTab(1))),
+      const SizedBox(width: 6),
+      Expanded(child: _TabBtn(value: _just == null ? '·' : '$justPending', label: 'Justificaciones', selected: tab == 2, alert: false, onTap: () => goTab(2))),
+      const SizedBox(width: 6),
+      Expanded(
+        child: _TabBtn(
+          icon: Icons.folder_copy_rounded,
+          label: 'Expedientes',
+          selected: false,
+          alert: false,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertHistoryPage(title: 'Expedientes'))),
+        ),
+      ),
+    ]);
+
+    if (tab == 2) {
+      return AdminPage(
+        onRefresh: () async {
+          await widget.reload();
+          await _loadJust();
+        },
+        children: [
+          tabs,
+          const SizedBox(height: 12),
+          JustificationsView(items: _just, failed: _justFailed, onChanged: () async {
+            await widget.reload();
+            await _loadJust();
+          }),
+        ],
+      );
+    }
+
     List<AAlert> base;
     switch (filter) {
       case 'escalated':
@@ -358,7 +415,7 @@ class _AlertsViewState extends State<AlertsView> {
       default:
         base = List.of(pending);
     }
-    // Por atender: lo que le pasaron al admin, luego rojas, naranjas, amarillas y, a igual nivel, la más vieja primero.
+    // Lo que le pasaron al admin primero, luego rojas, naranjas, amarillas y, a igual nivel, la más vieja primero.
     if (filter != 'repeat' && filter != 'audit') {
       base.sort((a, b) {
         if (a.escalated != b.escalated) return a.escalated ? -1 : 1;
@@ -380,29 +437,31 @@ class _AlertsViewState extends State<AlertsView> {
     }
 
     final list = base.where(matches).toList();
-    final scopes = <String, String>{
-      'pending': 'Por atender (${pending.length})',
-      'escalated': 'Pasados a ti (${escalated.length})',
+    final chips = <String, String>{
+      'pending': 'Todas',
+      'red': 'Rojas (${count('red')})',
+      'orange': 'Naranjas (${count('orange')})',
+      'yellow': 'Amarillas (${count('yellow')})',
       'review': 'Por revisar (${review.length})',
-      'red': 'Solo rojas (${count('red')})',
-      'orange': 'Solo naranjas (${count('orange')})',
-      'yellow': 'Solo amarillas (${count('yellow')})',
       'repeat': 'Reincidentes',
-      'audit': 'Cerrados por supervisor o monitoreo (${audit.length})',
+      'audit': 'Cerradas por supervisor o monitoreo (${audit.length})',
     };
-    final scopeActive = filter != 'pending';
+    // Con urgencia a la vista: cada alerta cae en uno de tres grupos con su encabezado.
+    final grouped = filter != 'repeat' && filter != 'audit';
+    final groups = <(String, String, Color, List<AAlert>)>[
+      ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, [for (final a in list) if (a.escalated || a.severity == 'red') a]),
+      ('Para hoy', 'Naranjas: revisar hoy', kOrange, [for (final a in list) if (!a.escalated && a.severity == 'orange') a]),
+      ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, [for (final a in list) if (!a.escalated && a.severity != 'red' && a.severity != 'orange') a]),
+    ];
 
     return AdminPage(
-      onRefresh: widget.reload,
+      onRefresh: () async {
+        await widget.reload();
+        await _loadJust();
+      },
       children: [
-        Row(children: [
-          const Expanded(child: SectionHead('Por atender')),
-          TextButton.icon(
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertHistoryPage(title: 'Expedientes'))),
-            icon: const Icon(Icons.folder_copy_rounded, size: 18),
-            label: const Text('Expedientes'),
-          ),
-        ]),
+        tabs,
+        const SizedBox(height: 12),
         Row(children: [
           Expanded(
             child: TextField(
@@ -427,45 +486,116 @@ class _AlertsViewState extends State<AlertsView> {
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
             onPressed: () => _pickType(base),
             icon: const Icon(Icons.filter_list_rounded, size: 18),
-            label: const Text('Tipo'),
+            label: Text(_type ?? 'Tipo', overflow: TextOverflow.ellipsis),
           ),
-          IconButton(
-            tooltip: 'Ver otras listas',
-            onPressed: () => _pickScope(scopes),
-            icon: Icon(Icons.tune_rounded, color: scopeActive ? AppColors.navy : null),
-          ),
+          if (_type != null)
+            IconButton(tooltip: 'Quitar el tipo', onPressed: () => setState(() => _type = null), icon: const Icon(Icons.close_rounded)),
         ]),
-        if (_type != null || scopeActive)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(spacing: 6, runSpacing: 4, children: [
-              if (scopeActive)
-                InputChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(scopes[filter] ?? filter),
-                  onDeleted: () => widget.onFilter('pending'),
-                ),
-              if (_type != null)
-                InputChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(_type!),
-                  onDeleted: () => setState(() => _type = null),
+        if (tab == 0) ...[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final e in chips.entries)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(e.value),
+                    selected: filter == e.key || (e.key == 'pending' && filter == 'escalated'),
+                    onSelected: (_) => widget.onFilter(e.key),
+                  ),
                 ),
             ]),
           ),
+        ],
         const SizedBox(height: 10),
-        Text('${list.length} ${list.length == 1 ? 'alerta' : 'alertas'}${list.length != base.length ? ' de ${base.length}' : ''}',
-            style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700, fontSize: 13)),
-        const SizedBox(height: 6),
         if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: widget.reload),
         if (list.isEmpty)
           EmptyState(
-            base.isEmpty && filter == 'pending' ? Icons.verified_rounded : Icons.flag_outlined,
-            base.isEmpty && filter == 'pending' ? 'Nada por atender. Todo cerrado.' : 'No hay alertas con este filtro.',
+            base.isEmpty && (filter == 'pending' || filter == 'escalated') ? Icons.verified_rounded : Icons.flag_outlined,
+            base.isEmpty && filter == 'pending'
+                ? 'Nada por atender. Todo cerrado.'
+                : base.isEmpty && filter == 'escalated'
+                    ? 'Nada te han pasado. Todo en orden.'
+                    : 'No hay alertas con este filtro.',
           )
+        else if (grouped)
+          for (final g in groups)
+            if (g.$4.isNotEmpty) ...[
+              _GroupHead(title: g.$1, hint: g.$2, color: g.$3, n: g.$4.length),
+              for (final a in g.$4) _AlertRow(d: d, a: a, reload: widget.reload),
+              const SizedBox(height: 8),
+            ]
+          else
+            const SizedBox.shrink()
         else
           for (final a in list) _AlertRow(d: d, a: a, reload: widget.reload),
       ],
+    );
+  }
+}
+
+/// Botón de pestaña de la pantalla de alertas: número grande y nombre. El número va en color solo si hay urgencia.
+class _TabBtn extends StatelessWidget {
+  const _TabBtn({this.value, this.icon, required this.label, required this.selected, required this.alert, required this.onTap});
+  final String? value;
+  final IconData? icon;
+  final String label;
+  final bool selected;
+  final bool alert;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : AppColors.ink;
+    return Material(
+      color: selected ? AppColors.navy : Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: selected ? AppColors.navy : AppColors.line),
+          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (icon != null)
+              Icon(icon, size: 22, color: fg)
+            else
+              Text(value ?? '',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: alert && !selected ? AppColors.danger : fg)),
+            Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: fg)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupHead extends StatelessWidget {
+  const _GroupHead({required this.title, required this.hint, required this.color, required this.n});
+  final String title;
+  final String hint;
+  final Color color;
+  final int n;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 8, 2, 6),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 8),
+        Text('$title ($n)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: color == AppColors.muted ? AppColors.ink : color)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(hint, style: const TextStyle(color: AppColors.muted, fontSize: 12.5), overflow: TextOverflow.ellipsis)),
+      ]),
     );
   }
 }
