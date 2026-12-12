@@ -15,6 +15,7 @@ class PanicMessagingService : FlutterFirebaseMessagingService() {
             "panic" -> PanicAlarm.show(applicationContext, data)
             "panic_attended" -> PanicAlarm.attended(applicationContext, data)
             "notice" -> GuardNotice.show(applicationContext, data)
+            "wake" -> WakeBeat.request(applicationContext)
             else -> super.onMessageReceived(remoteMessage)
         }
     }

@@ -15,6 +15,17 @@ class NativeAlarm {
     } catch (_) {}
   }
 
+  /// El servidor pidió un latido ya ("despertar", aviso de datos sin pantalla). Solo la pantalla del guarda lo escucha.
+  static void setWakeHandler(Future<void> Function()? onWake) {
+    if (!available) return;
+    _ch.setMethodCallHandler(onWake == null
+        ? null
+        : (call) async {
+            if (call.method == 'wakeBeat') await onWake();
+            return null;
+          });
+  }
+
   static Future<String> manufacturer() async {
     if (!available) return '';
     try {
