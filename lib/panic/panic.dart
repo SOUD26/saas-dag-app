@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
@@ -444,10 +445,16 @@ class _CancelWindowDialogState extends State<_CancelWindowDialog> {
 /// Envuelve la pantalla del supervisor y del administrador: escucha los pánicos de su sitio/empresa,
 /// muestra la alerta a pantalla completa con sonido y vibración, y ofrece el botón SOS.
 class PanicHost extends StatefulWidget {
-  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true});
+  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true, this.testOpen, this.testMinimized = const {}});
   final Profile profile;
   final Widget child;
   final bool showButton;
+
+  /// Solo para pruebas de diseño: pánicos ya cargados (sin servidor, sin sirena) dibujados dentro del propio widget.
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testOpen;
+  @visibleForTesting
+  final Set<String> testMinimized;
 
   @override
   State<PanicHost> createState() => _PanicHostState();
@@ -485,6 +492,13 @@ class _PanicHostState extends State<PanicHost> {
   @override
   void initState() {
     super.initState();
+    if (widget.testOpen != null) {
+      _open = List.of(widget.testOpen!);
+      for (final id in widget.testMinimized) {
+        _minimized[id] = DateTime.now();
+      }
+      return;
+    }
     TopLayer.attach(this, _layer);
     _load();
     if (widget.profile.role != AppRole.monitoreo) {
@@ -526,7 +540,7 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   void dispose() {
-    TopLayer.detach(this);
+    if (widget.testOpen == null) TopLayer.detach(this);
     _poll?.cancel();
     _reshowT?.cancel();
     _alarm?.cancel();
@@ -724,7 +738,7 @@ class _PanicHostState extends State<PanicHost> {
 
   /// Números de emergencia del sitio del pánico (se cargan una vez).
   List<EmergencyNumber> _numsFor(String? siteId) {
-    if (siteId == null) return const [];
+    if (siteId == null || widget.testOpen != null) return const [];
     final have = _siteNums[siteId];
     if (have != null) return have;
     _siteNums[siteId] = const [];
@@ -797,7 +811,9 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => widget.testOpen == null
+      ? widget.child
+      : Stack(fit: StackFit.expand, children: [widget.child, _layer(context)]);
 
   /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
   Widget _layer(BuildContext context) {
@@ -879,8 +895,10 @@ class _PanicHostState extends State<PanicHost> {
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           const Icon(Icons.warning_rounded, color: Colors.white, size: 20),
                           const SizedBox(width: 6),
-                          Text('PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                          Flexible(
+                            child: Text('PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                          ),
                         ]),
                       ),
                     ),
