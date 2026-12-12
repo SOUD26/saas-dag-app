@@ -1,3 +1,4 @@
+import '../sites/alert_chat.dart' show openAlertChat;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -87,6 +88,13 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para responder.
   void _onNotice() {
     if (!mounted) return;
+    final c = NoticeRouter.instance.take(NoticeRouter.isCase);
+    if (c != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) openAlertChat(context, c['alert_id']!, onChanged: _load);
+      });
+      return;
+    }
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {

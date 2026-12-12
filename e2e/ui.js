@@ -57,7 +57,23 @@ async function personOnce(role, { geo } = {}) {
     throw err;
   }
   await page.waitForTimeout(2500);
+  await aceptarTerminos(p);
   return p;
+}
+
+// Términos de uso (PR 71): cada cuenta los acepta en su primer ingreso. Las cuentas del simulacro también.
+async function aceptarTerminos(p) {
+  const page = p.page;
+  const hay = await page.evaluate(() => document.body.innerText.includes('Términos de uso de SaaS-DAG')).catch(() => false);
+  if (!hay) return;
+  const casilla = page.getByRole('checkbox', { name: /Leí y acepto/ });
+  if (await casilla.count()) await casilla.first().click();
+  else await page.getByText(/Leí y acepto/).first().click();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Aceptar y continuar' }).click();
+  await page.waitForFunction(() => !document.body.innerText.includes('Términos de uso de SaaS-DAG'), null, { timeout: 30000 });
+  await page.waitForTimeout(2000);
+  p.log.push('aceptó los términos de uso');
 }
 
 // Vuelve a cargar la página de esa persona (la sesión sigue abierta) y reactiva la accesibilidad de Flutter.
