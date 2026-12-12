@@ -1071,10 +1071,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       border: gGreen,
       child: Row(
         children: [
-          Icon(s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: gGreen, size: 30),
+          Icon(!s.onlineKnown ? Icons.cloud_sync_rounded : (s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded), color: gGreen, size: 30),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(s.online ? 'Todo enviado' : 'Sin señal · nada pendiente',
+            child: Text(!s.onlineKnown ? 'Revisando la conexión…' : (s.online ? 'Todo enviado' : 'Sin señal · nada pendiente'),
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
           ),
         ],

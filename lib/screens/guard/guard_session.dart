@@ -22,7 +22,14 @@ class GuardSession extends ChangeNotifier {
 
   final GuardStore store;
   final Profile profile;
-  bool online = false;
+  // Al abrir, todavía no se sabe si hay red: eso no es "sin señal". Solo un intento real que falla lo es.
+  bool _online = false;
+  bool onlineKnown = false;
+  bool get online => _online;
+  set online(bool v) {
+    _online = v;
+    onlineKnown = true;
+  }
   DateTime? lastRefresh;
 
   Map<String, dynamic>? get ctx => store.context;
