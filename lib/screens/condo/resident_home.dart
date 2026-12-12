@@ -1,5 +1,6 @@
 // App del condómino: anunciar visitas y trabajadores, ver quién está dentro de su casa,
 // responder si alguien no ha salido, avisos de la administración y (el titular) su familia y obras.
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/profile.dart';
@@ -402,7 +403,7 @@ class _ResidentHomeState extends State<ResidentHome> {
         title: const Text('Agregar a alguien de su casa'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Nombre completo')),
-          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Teléfono (WhatsApp)')),
+          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: 'Teléfono (+${PhoneRules.current.dial}) WhatsApp')),
           const SizedBox(height: 8),
           const Text('Para trabajadores (limpieza, jardín) use "Anunciar visita → Trabajador": no necesitan la app.',
               style: TextStyle(color: AppColors.muted, fontSize: 13)),
@@ -421,7 +422,7 @@ class _ResidentHomeState extends State<ResidentHome> {
       final id = await supabase.rpc('save_unit_member', params: {
         'p_id': null,
         'p_unit': home['unit_id'],
-        'p_data': {'full_name': n, 'phone': p, 'relation': 'family'},
+        'p_data': {'full_name': n, 'phone': PhoneRules.current.store(p), 'relation': 'family'},
       });
       if (!mounted) return;
       await sendInvite(context, id as String, unit: '${home['unit']}');

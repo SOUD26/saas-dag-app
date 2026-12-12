@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/phone.dart';
 import '../../widgets/app_sheet.dart';
 import 'admin_data.dart';
 import 'admin_access.dart';
@@ -149,7 +150,7 @@ Future<void> showGuardSheet(
           ],
         ),
         const SizedBox(height: 12),
-        _row('Teléfono', d.staffById(g.id)?.phone ?? 'Sin teléfono'),
+        _row('Teléfono', PhoneRules.current.show(d.staffById(g.id)?.phone).ifEmpty('Sin teléfono')),
         _row('Sitios', sites.isEmpty ? 'Sin sitios asignados' : sites.join(', ')),
         _row('Verificaciones', '${mine.length} en 7 días'),
         _row('Alertas', '${d.flagCount(g.id)} en 7 días'),

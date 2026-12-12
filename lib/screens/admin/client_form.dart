@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/phone.dart';
 import '../../widgets/date_field.dart';
 import '../super/super_data.dart' show nitLooksValid;
 import 'admin_data.dart';
@@ -83,6 +84,8 @@ class _ClientFormPageState extends State<ClientFormPage> {
         if (k.startsWith('contract_')) {
           final d = parseIsoDate(v);
           _f[k]!.text = d == null ? '' : fmtDate(d);
+        } else if (k == 'contact_phone') {
+          _f[k]!.text = PhoneRules.current.edit(v as String?);
         } else {
           _f[k]!.text = (v as String?) ?? '';
         }
@@ -96,6 +99,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
   }
 
   String? _t(String k) {
+    if (k == 'contact_phone') return PhoneRules.current.store(_f[k]!.text);
     final v = _f[k]!.text.trim();
     return v.isEmpty ? null : v;
   }
@@ -271,7 +275,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
                       _text('contact_name', 'Nombre'),
                       _text('contact_role', 'Cargo', hint: 'Administrador'),
                       Row(children: [
-                        Expanded(child: _text('contact_phone', 'Teléfono', kb: TextInputType.phone)),
+                        Expanded(child: _text('contact_phone', 'Teléfono (+${PhoneRules.current.dial})', kb: TextInputType.phone)),
                         const SizedBox(width: 12),
                         Expanded(child: _text('contact_email', 'Correo', kb: TextInputType.emailAddress)),
                       ]),

@@ -1,3 +1,4 @@
+import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
@@ -134,7 +135,7 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
                   leading: const Icon(Icons.shield_moon_rounded, color: AppColors.navy),
                   title: Text((r['full_name'] as String?) ?? 'Supervisor'),
                   subtitle: Text([
-                    (r['phone'] as String?) ?? 'Sin teléfono (no le llegaría el SMS de pánico)',
+                    (r['phone'] as String?) == null ? 'Sin teléfono (no le llegaría el SMS de pánico)' : PhoneRules.current.show(r['phone'] as String?),
                     if (r['active'] != true) 'Cuenta inactiva',
                   ].join(' · ')),
                   trailing: (r['phone'] as String?) == null

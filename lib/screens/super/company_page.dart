@@ -1,12 +1,15 @@
 // Ficha de una empresa para el súper admin: sus administradores, crear usuarios y abrir su panel.
 import 'package:flutter/material.dart';
 
+import '../../legal/terms_status_panel.dart';
 import '../../models/profile.dart';
 import '../../theme.dart';
+import '../../widgets/phone.dart';
 import '../admin/admin_access.dart';
 import '../admin/admin_data.dart';
 import '../admin/admin_home.dart';
 import '../admin/admin_ui.dart';
+import '../admin/company_license.dart';
 import '../admin/staff_file.dart';
 import '../admin/staff_form.dart';
 import 'company_form.dart';
@@ -140,6 +143,11 @@ class _CompanyPageState extends State<CompanyPage> {
       await _load();
       if (mounted) toast(context, 'Empresa guardada.');
     }
+  }
+
+  Future<void> _openLicense() async {
+    await openCompanyLicense(context, companyId: widget.companyId);
+    await _load();
   }
 
   void _openPanel() {
@@ -360,10 +368,16 @@ class _CompanyPageState extends State<CompanyPage> {
                 ),
               ),
             const SizedBox(height: 6),
-            OutlinedButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_document), label: const Text('Registrar o renovar licencia')),
+            Wrap(spacing: 8, children: [
+              OutlinedButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_document), label: const Text('Registrar o renovar licencia')),
+              OutlinedButton.icon(onPressed: _openLicense, icon: const Icon(Icons.snooze_rounded), label: const Text('Documento y posponer aviso')),
+            ]),
           ],
         ),
       ),
+      const SizedBox(height: 20),
+      const SectionHead('Términos de uso'),
+      TermsStatusPanel(companyId: info.id),
       const SizedBox(height: 20),
       const SectionHead('Suscripción'),
       Panel(
@@ -386,7 +400,7 @@ class _CompanyPageState extends State<CompanyPage> {
         child: Column(
           children: [
             _row('Representante', info.legalRep ?? '—'),
-            _row('Teléfono', info.phone ?? '—'),
+            _row('Teléfono', PhoneRules.current.show(info.phone).ifEmpty('—')),
             _row('Correo', info.email ?? '—'),
             _row(
               'Dirección',
