@@ -131,11 +131,15 @@ class SiteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (dot, tint, _) = SiteLevels.colors(s.level);
     final reorder = onUp != null || onDown != null;
+    // Un poco de aire a la derecha: en teléfono "guardas en turno" quedaba pegado a "alertas".
     Widget stat(String value, String label, {Color? color}) => Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(value, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: color ?? AppColors.ink)),
-            Text(label, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
-          ]),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(value, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: color ?? AppColors.ink)),
+              Text(label, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+            ]),
+          ),
         );
     return Panel(
       padding: EdgeInsets.zero,
@@ -225,13 +229,17 @@ class SitesMenuItem {
 
 /// Buscador, botón Mapa y menú "Más" (tres puntos) en una sola fila.
 class SitesSearchBar extends StatelessWidget {
-  const SitesSearchBar({super.key, required this.onQuery, required this.onMap, this.menu = const []});
+  const SitesSearchBar({super.key, required this.onQuery, required this.onMap, this.menu = const [], this.onNew});
   final ValueChanged<String> onQuery;
   final VoidCallback onMap;
   final List<SitesMenuItem> menu;
+  final VoidCallback? onNew; // "Nuevo sitio": botón redondo pequeño, siempre a la vista
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) => _row(c.maxWidth < 480));
+
+  // En teléfono "Mapa" queda solo con su ícono para que el buscador no se quede sin espacio.
+  Widget _row(bool narrow) {
     return Row(children: [
       Expanded(
         child: TextField(
@@ -244,12 +252,23 @@ class SitesSearchBar extends StatelessWidget {
         ),
       ),
       const SizedBox(width: 8),
-      OutlinedButton.icon(
-        style: smallOutline(),
-        onPressed: onMap,
-        icon: const Icon(Icons.map_outlined),
-        label: const Text('Mapa'),
-      ),
+      if (narrow)
+        IconButton.outlined(tooltip: 'Mapa', onPressed: onMap, icon: const Icon(Icons.map_outlined))
+      else
+        OutlinedButton.icon(
+          style: smallOutline(),
+          onPressed: onMap,
+          icon: const Icon(Icons.map_outlined),
+          label: const Text('Mapa'),
+        ),
+      if (onNew != null) ...[
+        const SizedBox(width: 6),
+        IconButton.filled(
+          tooltip: 'Nuevo sitio',
+          onPressed: onNew,
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
       if (menu.isNotEmpty)
         PopupMenuButton<int>(
           tooltip: 'Más opciones',
@@ -267,6 +286,68 @@ class SitesSearchBar extends StatelessWidget {
               ),
           ],
         ),
+    ]);
+  }
+}
+
+/// "Ordenar por:" con una lista desplegable (Isaac, 2026-12-12). Las flechas para cambiar el orden
+/// solo aparecen con "Mi orden" y si quien mira puede ordenar (administrador).
+class SitesSortBar extends StatelessWidget {
+  const SitesSortBar({
+    super.key,
+    required this.sort,
+    required this.onSort,
+    this.canReorder = false,
+    this.reordering = false,
+    this.onReorder,
+  });
+  final SitesSort sort;
+  final ValueChanged<SitesSort> onSort;
+  final bool canReorder;
+  final bool reordering;
+  final VoidCallback? onReorder;
+
+  static const _labels = {
+    SitesSort.mine: 'Mi orden',
+    SitesSort.supervisor: 'Supervisor',
+    SitesSort.region: 'Provincia',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      const Text('Ordenar por:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink)),
+      const SizedBox(width: 10),
+      Flexible(
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<SitesSort>(
+            value: sort,
+            isDense: true,
+            borderRadius: BorderRadius.circular(12),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink),
+            items: [
+              for (final e in _labels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) {
+              if (v != null) onSort(v);
+            },
+          ),
+        ),
+      ),
+      if (canReorder && sort == SitesSort.mine) ...[
+        const SizedBox(width: 4),
+        reordering
+            ? TextButton.icon(
+                onPressed: onReorder,
+                icon: const Icon(Icons.check_rounded),
+                label: const Text('Listo'),
+              )
+            : IconButton(
+                tooltip: 'Cambiar orden',
+                onPressed: onReorder,
+                icon: const Icon(Icons.swap_vert_rounded),
+              ),
+      ],
     ]);
   }
 }

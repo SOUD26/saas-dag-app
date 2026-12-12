@@ -4,6 +4,8 @@ import 'package:saas_dag_app/screens/sites/site_location.dart';
 import 'package:saas_dag_app/screens/sites/sites_board.dart';
 import 'package:saas_dag_app/screens/supervisor/site_board.dart' show SiteLevel;
 import 'package:saas_dag_app/theme.dart';
+import 'package:saas_dag_app/widgets/app_nav.dart';
+import 'package:saas_dag_app/widgets/line_icons.dart';
 
 import 'support/layout_check.dart';
 
@@ -121,7 +123,7 @@ void main() {
           data: buildTheme(),
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: SitesSearchBar(onQuery: (_) {}, onMap: () {}, menu: [
+            child: SitesSearchBar(onQuery: (_) {}, onMap: () {}, onNew: () {}, menu: [
               SitesMenuItem(Icons.inventory_2_outlined, 'Catálogo de implementos y nivel de alerta', () {}),
               SitesMenuItem(Icons.manage_search_rounded, 'Historial de visitas', () {}),
               SitesMenuItem(Icons.business_outlined, 'Empresas que visitan', () {}),
@@ -138,6 +140,50 @@ void main() {
       expect(find.text('Catálogo de implementos y nivel de alerta'), findsOneWidget);
       expect(find.text('Fotos de documentos'), findsOneWidget);
     });
+  });
+
+  testWidgets('"Ordenar por" con lista desplegable; flechas solo en Mi orden (360 y 1280 px)', (tester) async {
+    Widget bar(SitesSort s, {bool reordering = false}) => Theme(
+          data: buildTheme(),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SitesSortBar(
+                sort: s, onSort: (_) {}, canReorder: true, reordering: reordering, onReorder: () {}),
+          ),
+        );
+    await checkLayout(tester, () => bar(SitesSort.mine), label: 'Ordenar por, Mi orden');
+    expect(find.byTooltip('Cambiar orden'), findsOneWidget);
+    await checkLayout(tester, () => bar(SitesSort.mine, reordering: true), label: 'Ordenar por, cambiando');
+    expect(find.text('Listo'), findsOneWidget);
+    await checkLayout(tester, () => bar(SitesSort.supervisor), label: 'Ordenar por, Supervisor');
+    expect(find.byTooltip('Cambiar orden'), findsNothing);
+    await checkLayout(tester, () => bar(SitesSort.region), label: 'Ordenar por, Provincia', afterPump: (t) async {
+      await t.tap(find.text('Provincia'));
+      await t.pumpAndSettle();
+      expect(find.text('Mi orden'), findsWidgets);
+      expect(find.text('Supervisor'), findsWidgets);
+    });
+  });
+
+  testWidgets('Barra de abajo del administrador: 6 opciones con el estilo del guarda (360 px)', (tester) async {
+    for (final sel in [0, 2, 5]) {
+      await checkLayout(
+        tester,
+        () => Theme(
+          data: buildTheme(),
+          child: AppNavBar(selected: sel, onSelect: (_) {}, items: const [
+            AppNavItem(id: 0, icon: LineIcons.panel, label: 'Panel'),
+            AppNavItem(id: 1, icon: LineIcons.flag, label: 'Alertas', badge: 3),
+            AppNavItem(id: 2, icon: LineIcons.pin, label: 'Sitios'),
+            AppNavItem(id: 3, icon: LineIcons.inside, label: 'Personal'),
+            AppNavItem(id: 4, icon: LineIcons.calendar, label: 'Turnos'),
+            AppNavItem(id: 5, icon: LineIcons.building, label: 'Clientes'),
+          ]),
+        ),
+        label: 'Barra del administrador ($sel)',
+        sizes: const [Size(360, 800), Size(320, 800)],
+      );
+    }
   });
 
   testWidgets('Resumen del sitio en el mapa (360 y 1280 px)', (tester) async {

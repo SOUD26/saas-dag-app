@@ -269,7 +269,7 @@ async function escribir(p, textoNota) {
     await irAInicio(adm);
     await ui.tap(adm, /^Sitios/, { wait: 3000 });
     await ui.see(adm, /PRUEBA Sitio B/, { timeout: 30000 });
-    await ui.see(adm, /Ordenar el resto por/);
+    await ui.see(adm, /Ordenar por/);
     await ui.see(adm, /guardas en turno/);
     // Los accesos de arriba (catálogo, visitas, fotos de documentos) viven en el menú "Más".
     await ui.tap(adm, /^Más opciones/, { wait: 1500 });

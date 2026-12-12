@@ -1,5 +1,8 @@
 import '../sites/alert_chat.dart' show openAlertChat;
 import 'package:flutter/material.dart';
+
+import '../../widgets/app_nav.dart';
+import '../../widgets/line_icons.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -121,6 +124,15 @@ class _AdminHomeState extends State<AdminHome> {
         }
       });
 
+  static const _lineIcons = [
+    LineIcons.panel,
+    LineIcons.flag,
+    LineIcons.pin,
+    LineIcons.inside,
+    LineIcons.calendar,
+    LineIcons.building,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final d = _data;
@@ -148,6 +160,8 @@ class _AdminHomeState extends State<AdminHome> {
       builder: (context, c) {
         final wide = c.maxWidth >= 820;
         return Scaffold(
+          // Detrás de la barra flotante de abajo, el mismo gris en que termina el fondo de las pantallas.
+          backgroundColor: wide ? null : AppColors.bgBottom,
           appBar: AppBar(
             title: (d != null && d.isSuper && d.companies.isNotEmpty)
                 ? DropdownButtonHideUnderline(
@@ -208,28 +222,30 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
             ],
           ),
+          // Teléfono: la misma barra de abajo del guarda y del supervisor (Isaac, 2026-12-12).
           bottomNavigationBar: wide
               ? null
-              : NavigationBar(
-                  selectedIndex: _tab,
-                  onDestinationSelected: (i) => _go(i),
-                  destinations: [
+              : AppNavBar(
+                  selected: _tab,
+                  onSelect: (i) => _go(i),
+                  items: [
                     for (var i = 0; i < dests.length; i++)
-                      NavigationDestination(icon: icon(i), label: dests[i].$2),
+                      AppNavItem(id: i, icon: _lineIcons[i], label: dests[i].$2, badge: i == 1 ? pendingCount : 0),
                   ],
                 ),
           body: Column(
             children: [
               if (!widget.preview) const CoverPendingBanner(),
               if (widget.preview)
+                // Aviso de seguridad, en una sola línea delgada (Isaac, 2026-12-12: ocupaba mucho).
                 Container(
                   width: double.infinity,
                   color: AppColors.amber,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                   child: const Text(
-                    'Modo súper administrador: lo que hagas aquí queda a tu nombre en la bitácora',
+                    'Súper admin · lo que hagas queda a tu nombre',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.navy),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
                 ),
               Expanded(
