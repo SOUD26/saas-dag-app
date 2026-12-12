@@ -23,6 +23,9 @@ object GuardNotice {
     const val EXTRA_SITE = "notice_site"
     const val EXTRA_POST = "notice_post"
     const val EXTRA_ALERT = "notice_alert"
+    // "Voy" de un compañero (kind = panic_voy): el pánico al que va y lo que se mostró en la alarma.
+    const val EXTRA_EVENT = "notice_event"
+    const val EXTRA_INFO = "notice_info"
 
     /** Último aviso tocado, hasta que Flutter lo recoja con "takeNotice". */
     @Volatile var pending: Map<String, String>? = null
@@ -37,6 +40,8 @@ object GuardNotice {
             "site_id" to (intent.getStringExtra(EXTRA_SITE) ?: ""),
             "post_id" to (intent.getStringExtra(EXTRA_POST) ?: ""),
             "alert_id" to (intent.getStringExtra(EXTRA_ALERT) ?: ""),
+            "event_id" to (intent.getStringExtra(EXTRA_EVENT) ?: ""),
+            "info" to (intent.getStringExtra(EXTRA_INFO) ?: ""),
         )
         intent.removeExtra(EXTRA_KIND)
     }

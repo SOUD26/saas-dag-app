@@ -62,20 +62,35 @@ object PanicAlarm {
 
     fun idFor(eventId: String?) = (eventId ?: "panic").hashCode()
 
+    /** Texto de la alarma: para un compañero lleva también el puesto del que pidió ayuda. */
+    fun bodyFor(data: Map<String, String>): String {
+        val post = data["post_name"]?.takeIf { it.isNotBlank() }?.let { "puesto $it" }
+        val parts = if (data["peer"] == "1") listOfNotNull(data["sender_name"], post, data["site_name"])
+                    else listOfNotNull(data["sender_name"], data["site_name"])
+        return parts.joinToString(" · ").ifEmpty { "Emergencia" }
+    }
+
     fun alarmIntent(context: Context, data: Map<String, String>): Intent {
-        val body = listOfNotNull(data["sender_name"], data["site_name"]).joinToString(" · ").ifEmpty { "Emergencia" }
         return Intent(context, PanicAlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("event_id", data["event_id"])
-            putExtra("body", body)
+            putExtra("body", bodyFor(data))
             putExtra("phone", data["sender_phone"])
+            // Compañero en turno del mismo sitio: botón "Voy" y su última ubicación.
+            putExtra("peer", data["peer"])
+            putExtra("sender_name", data["sender_name"])
+            putExtra("post_name", data["post_name"])
+            putExtra("site_id", data["site_id"])
+            putExtra("lat", data["lat"])
+            putExtra("lng", data["lng"])
+            putExtra("pos_at", data["pos_at"])
         }
     }
 
     fun buildNotification(context: Context, data: Map<String, String>, channel: String = CHANNEL): Notification {
         ensureChannels(context)
         val eventId = data["event_id"]
-        val body = listOfNotNull(data["sender_name"], data["site_name"]).joinToString(" · ").ifEmpty { "Emergencia" }
+        val body = bodyFor(data)
         val pi = PendingIntent.getActivity(
             context, idFor(eventId), alarmIntent(context, data),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -88,8 +103,8 @@ object PanicAlarm {
         }
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("PÁNICO")
-            .setContentText("$body · toca para detener")
+            .setContentTitle(if (data["peer"] == "1") "PÁNICO DE UN COMPAÑERO" else "PÁNICO")
+            .setContentText("$body · toca para abrir")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setColor(Color.RED)
@@ -134,6 +149,11 @@ object PanicAlarm {
                 .setAutoCancel(true)
                 .build()
         )
+    }
+
+    /** El pánico se cerró: la sirena y la pantalla roja se apagan en silencio (sin aviso nuevo). */
+    fun closed(context: Context) {
+        stopAll(context)
     }
 
     /** Detiene la sirena y la pantalla roja en este teléfono. */

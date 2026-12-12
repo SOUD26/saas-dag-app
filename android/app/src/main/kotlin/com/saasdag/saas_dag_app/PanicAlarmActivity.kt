@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONObject
 
 /** Pantalla roja que se enciende sobre el bloqueo. La alarma sigue hasta tocar DETENER. */
 class PanicAlarmActivity : Activity() {
@@ -45,6 +46,13 @@ class PanicAlarmActivity : Activity() {
         eventId = intent.getStringExtra("event_id")
         val body = intent.getStringExtra("body") ?: "Emergencia"
         val phone = intent.getStringExtra("phone")
+        // Compañero del mismo sitio: ve el puesto, la última ubicación y el botón "Voy".
+        val peer = intent.getStringExtra("peer") == "1"
+        val lat = intent.getStringExtra("lat")?.toDoubleOrNull()
+        val lng = intent.getStringExtra("lng")?.toDoubleOrNull()
+        val senderName = intent.getStringExtra("sender_name") ?: ""
+        val postName = intent.getStringExtra("post_name") ?: ""
+        val posAge = if (peer && lat != null && lng != null) ageText(intent.getStringExtra("pos_at")) else ""
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -53,9 +61,9 @@ class PanicAlarmActivity : Activity() {
             setPadding(48, 48, 48, 48)
         }
         root.addView(TextView(this).apply {
-            text = "PÁNICO"
+            text = if (peer) "PÁNICO\nDE UN COMPAÑERO" else "PÁNICO"
             setTextColor(Color.WHITE)
-            textSize = 52f
+            textSize = if (peer) 40f else 52f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         })
@@ -64,8 +72,17 @@ class PanicAlarmActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 24f
             gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 64)
+            setPadding(0, 24, 0, if (peer && posAge.isNotEmpty()) 8 else 64)
         })
+        if (peer && posAge.isNotEmpty()) {
+            root.addView(TextView(this).apply {
+                text = "Última ubicación: $posAge"
+                setTextColor(Color.WHITE)
+                textSize = 18f
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 48)
+            })
+        }
         fun big(label: String, bg: Int, fg: Int, onClick: () -> Unit) = Button(this).apply {
             text = label
             textSize = 22f
@@ -77,11 +94,34 @@ class PanicAlarmActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = 24 }
         }
-        root.addView(big("DETENER", Color.rgb(120, 20, 20), Color.WHITE) {
-            PanicAlarm.stopAll(this)
-            finish()
-        })
-        root.addView(big("DETENER Y ABRIR", Color.WHITE, Color.rgb(198, 40, 40)) { stopAndOpen() })
+        if (peer) {
+            // "Voy": calla la sirena aquí y abre la app, que se lo avisa al servidor (con cola si no hay señal).
+            // NO detiene nada para los demás: supervisor, monitoreo y administración siguen avisados.
+            root.addView(big("VOY", Color.WHITE, Color.rgb(198, 40, 40)) {
+                val info = JSONObject().apply {
+                    put("sender_name", senderName); put("post_name", postName)
+                    put("lat", lat?.toString() ?: ""); put("lng", lng?.toString() ?: ""); put("phone", phone ?: "")
+                }
+                voy(eventId, info.toString())
+            })
+            if (lat != null && lng != null) {
+                root.addView(big("VER UBICACIÓN", Color.rgb(120, 20, 20), Color.WHITE) {
+                    val label = Uri.encode(if (senderName.isNotEmpty()) senderName else "Compañero")
+                    val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng($label)")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { startActivity(geo) } catch (_: Exception) {}
+                })
+            }
+            root.addView(big("DETENER", Color.rgb(120, 20, 20), Color.WHITE) {
+                PanicAlarm.stopAll(this)
+                finish()
+            })
+        } else {
+            root.addView(big("DETENER", Color.rgb(120, 20, 20), Color.WHITE) {
+                PanicAlarm.stopAll(this)
+                finish()
+            })
+            root.addView(big("DETENER Y ABRIR", Color.WHITE, Color.rgb(198, 40, 40)) { stopAndOpen() })
+        }
         if (!phone.isNullOrBlank()) {
             root.addView(big("LLAMAR", Color.rgb(120, 20, 20), Color.WHITE) {
                 PanicAlarm.stopAll(this)
@@ -98,6 +138,34 @@ class PanicAlarmActivity : Activity() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(stopReceiver, filter)
         }
+    }
+
+    /** "hace 3 min" a partir de la hora del dato; vacío si no se puede calcular. */
+    private fun ageText(iso: String?): String {
+        if (iso.isNullOrBlank() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return ""
+        return try {
+            val mins = java.time.Duration.between(java.time.OffsetDateTime.parse(iso).toInstant(), java.time.Instant.now()).toMinutes()
+            when {
+                mins < 1 -> "hace menos de 1 min"
+                mins < 60 -> "hace $mins min"
+                else -> "hace ${mins / 60} h"
+            }
+        } catch (_: Exception) { "" }
+    }
+
+    private fun voy(eventId: String?, info: String) {
+        PanicAlarm.stopAll(this)
+        val km = getSystemService(KeyguardManager::class.java)
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(GuardNotice.EXTRA_KIND, "panic_voy")
+            .putExtra(GuardNotice.EXTRA_EVENT, eventId ?: "")
+            .putExtra(GuardNotice.EXTRA_INFO, info)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null && km.isKeyguardLocked) {
+            km.requestDismissKeyguard(this, null)
+        }
+        startActivity(open)
+        finish()
     }
 
     private fun stopAndOpen() {

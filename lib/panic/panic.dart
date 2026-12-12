@@ -456,6 +456,8 @@ class _PanicHostState extends State<PanicHost> {
   bool _hadOpen = false; // hubo pánicos abiertos: al quedar vacío hay que apagar también la sirena y la pantalla roja nativas
   bool _loaded = false;
   final Map<String, Map<String, dynamic>> _mine = {};
+  // Compañeros del sitio que dijeron "Voy" por pánico (no frena nada: solo informa). Por id de pánico.
+  final Map<String, List<Map<String, dynamic>>> _peers = {};
   final Set<String> _arrived = {};
   bool _arriving = false;
   // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
@@ -489,6 +491,13 @@ class _PanicHostState extends State<PanicHost> {
             table: 'panic_events',
             filter: companyFilter(widget.profile.companyId),
             callback: (_) => _load(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'panic_responders',
+            filter: companyFilter(widget.profile.companyId),
+            callback: (_) => unawaited(_loadPeers()),
           )
           .subscribe();
     } catch (_) {
@@ -566,7 +575,35 @@ class _PanicHostState extends State<PanicHost> {
     }
   }
 
+  /// Quién dijo "Voy" en los pánicos que se están mostrando. Consulta aparte: si falla, la alarma sigue igual.
+  Future<void> _loadPeers() async {
+    try {
+      final ids = <String>{for (final e in _open) e['id'] as String, ..._mine.keys};
+      if (ids.isEmpty) {
+        if (_peers.isNotEmpty && mounted) setState(_peers.clear);
+        return;
+      }
+      final rows = await supabase
+          .from('panic_responders')
+          .select('event_id, user_name, responded_at')
+          .inFilter('event_id', ids.toList())
+          .order('responded_at')
+          .limit(kMaxRows);
+      if (!mounted) return;
+      final by = <String, List<Map<String, dynamic>>>{};
+      for (final r in List<Map<String, dynamic>>.from(rows as List)) {
+        (by[r['event_id'] as String] ??= []).add(r);
+      }
+      setState(() {
+        _peers
+          ..clear()
+          ..addAll(by);
+      });
+    } catch (_) {}
+  }
+
   void _syncAlarm() {
+    unawaited(_loadPeers());
     if (_open.isEmpty && !_gapShown) {
       _alarm?.cancel();
       _alarm = null;
@@ -789,6 +826,15 @@ class _PanicHostState extends State<PanicHost> {
               if (e['guard_cancel_at'] != null) ...[
                 const SizedBox(height: 8),
                 big('Quien lo envió marcó "fue un error". Confirme llamándolo antes de bajar la guardia.', 17, w: FontWeight.w800),
+              ],
+              if ((_peers[e['id']] ?? const []).isNotEmpty) ...[
+                const SizedBox(height: 8),
+                big(
+                  'Compañeros en camino: ${[for (final p in _peers[e['id']]!) '${p['user_name']} (${_hhmm(DateTime.tryParse('${p['responded_at']}') ?? DateTime.now())})'].join(', ')}',
+                  18,
+                  w: FontWeight.w800,
+                ),
+                big('Esto no detiene el aviso: sigue su curso.', 14, w: FontWeight.w600),
               ],
               if (more > 0) ...[const SizedBox(height: 8), big('y $more pánico${more == 1 ? '' : 's'} más', 20)],
               const SizedBox(height: 10),

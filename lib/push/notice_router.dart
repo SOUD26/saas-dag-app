@@ -45,6 +45,9 @@ class NoticeRouter with WidgetsBindingObserver {
   static bool isCase(Map<String, String> m) =>
       ((m['kind'] ?? '') == 'alert_response' || m['kind'] == 'alert') && (m['alert_id'] ?? '').isNotEmpty;
 
+  /// "Voy" de un compañero desde la alarma de pánico (kind = panic_voy): se avisa al servidor y se muestra a quién va.
+  static bool isPanicVoy(Map<String, String> m) => m['kind'] == 'panic_voy' && (m['event_id'] ?? '').isNotEmpty;
+
   /// Relevo o alerta del sitio: se abre la ficha del sitio (supervisor o administrador).
   static bool isRelief(Map<String, String> m) =>
       ((m['kind'] ?? '').startsWith('relief') || m['kind'] == 'alert') && (m['site_id'] ?? '').isNotEmpty;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -11,6 +12,7 @@ import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
 import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
+import '../../panic/panic_voy.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../push/notice_router.dart';
@@ -72,6 +74,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardInfo = _panicInfo;
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_openCaseNotice);
+    NoticeRouter.instance.pending.addListener(_voyNotice);
+    unawaited(PanicVoy.resume());
+    unawaited(_voyNotice());
     _open();
     // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
     if (NativeAlarm.available) Permission.sms.request();
@@ -81,6 +86,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NoticeRouter.instance.pending.removeListener(_openCaseNotice);
+    NoticeRouter.instance.pending.removeListener(_voyNotice);
     PanicContext.guardSend = null;
     PanicContext.guardCancel = null;
     PanicContext.guardInfo = null;
@@ -99,6 +105,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       _s?.refresh();
       _refreshGps();
       unawaited(_openCaseNotice());
+      unawaited(_voyNotice());
       unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
     }
   }
@@ -288,6 +295,26 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     await _askBeatNotice();
     unawaited(_openCaseNotice());
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+  }
+
+  /// "Voy" tocado en la alarma de pánico de un compañero: se registra YA (no espera a ninguna pantalla) y se muestra a quién va.
+  bool _voying = false;
+  Future<void> _voyNotice() async {
+    final m = NoticeRouter.instance.pending.value;
+    if (!mounted || _voying || m == null || !NoticeRouter.isPanicVoy(m)) return;
+    _voying = true;
+    try {
+      NoticeRouter.instance.take(NoticeRouter.isPanicVoy);
+      Map<String, dynamic> info = {};
+      try {
+        info = Map<String, dynamic>.from(jsonDecode(m['info'] ?? '{}') as Map);
+      } catch (_) {}
+      final r = await PanicVoy.say(m['event_id']!);
+      if (!mounted) return;
+      await PanicVoy.showConfirmation(context, result: r, info: info);
+    } finally {
+      _voying = false;
+    }
   }
 
   /// Se tocó un aviso de caso (cierre, respuesta): se abre esa conversación. Nunca encima de un ingreso o salida
