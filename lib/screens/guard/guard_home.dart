@@ -86,6 +86,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardInfo = null;
     _timer?.cancel();
     _gpsWatch?.cancel();
+    NativeAlarm.setWakeHandler(null);
     if (_dutyOn) NativeAlarm.dutyStop();
     _s?.removeListener(_changed);
     _s?.dispose();
@@ -271,6 +272,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = GuardSession(store, widget.profile)..addListener(_changed);
     if (!mounted) return;
     _beat = GuardBeat(s);
+    NativeAlarm.setWakeHandler(() async => _beat?.wake());
     setState(() => _s = s);
     await s.refresh();
     if (!mounted) return;
