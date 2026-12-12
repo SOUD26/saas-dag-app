@@ -529,6 +529,8 @@ class _CasePanelState extends State<CasePanel> {
         return '$who cambió ${_outcomeText(e['prev_outcome'] as String?, e['prev_fault_type'] as String?)} → ${_outcomeText(e['outcome'] as String?, e['fault_type'] as String?)}$note';
       case 'auto_closed':
         return 'Sistema: cerrado solo$note';
+      case 'peer_coming':
+        return 'Compañero ${e['actor_name'] ?? ''} dijo "Voy" (va en camino)';
     }
     return '$who$note';
   }

@@ -3,6 +3,10 @@
 //                     Si la empresa exige monitoreo y nadie está de turno → también admins desde el primer segundo.
 //   kind "escalate" → administradores, si nadie lo atendió en 2 min (lo llama pg_cron: private.panic_admin_tick).
 //   kind "attended" → todos los que pudieron recibirlo, para callar la alarma. verify_jwt activo Y boleto de un solo uso de la base (x-push-ticket): sin boleto válido responde 401.
+//   kind "closed"   → igual que "attended": el pánico se cerró, la sirena se apaga en todos los teléfonos (compañeros incluidos).
+// COMPAÑEROS (Isaac, 2026-12-12): si el pánico lo activó un GUARDA, los demás guardas con puesto recibido en el MISMO sitio
+//   (public.panic_peer_ids) reciben la misma alarma desde el primer segundo, en la ola 1, sin depender de que haya supervisor.
+//   Llevan nombre y puesto del compañero, su última ubicación y el botón "Voy" (peer = "1"). "Voy" no frena la escalera.
 // Envía solo lo necesario para la alarma: nombre de quien lo disparó, sitio y su teléfono (para LLAMAR). Las reglas de quién lo recibe viven aquí
 // y en la base; el súper admin NO lo recibe (decisión de Isaac).
 // Secreto necesario: FCM_SERVICE_ACCOUNT (el JSON de la cuenta de servicio de Firebase). Sin él, no hace nada.
@@ -64,7 +68,7 @@ Deno.serve(async (req: Request) => {
   try {
     const b = await req.json();
     eventId = String(b.event_id ?? "");
-    kind = b.kind === "attended" ? "attended" : b.kind === "escalate" ? "escalate" : "panic";
+    kind = b.kind === "attended" ? "attended" : b.kind === "closed" ? "closed" : b.kind === "escalate" ? "escalate" : "panic";
   } catch {
     return json({ error: "cuerpo inválido" }, 400);
   }
@@ -85,9 +89,10 @@ Deno.serve(async (req: Request) => {
   type Ev = {
     id: string; company_id: string; site_id: string; sender_id: string; sender_name: string | null;
     sender_phone: string | null; attended_by: string | null; attended_name: string | null;
-    escalated_at: string | null;
+    escalated_at: string | null; post_id: string | null; lat: number | null; lng: number | null;
+    happened_at: string | null; sender_role: string;
   };
-  const cols = "id, company_id, site_id, sender_id, sender_name, sender_phone, attended_by, attended_name, escalated_at";
+  const cols = "id, company_id, site_id, sender_id, sender_name, sender_phone, attended_by, attended_name, escalated_at, post_id, lat, lng, happened_at, sender_role";
   let ev: Ev | null = null;
   if (kind === "panic") {
     // Se reclama una sola vez: si la función se llama dos veces, la segunda no envía nada.
@@ -103,6 +108,10 @@ Deno.serve(async (req: Request) => {
       .eq("id", eventId).is("escalated_at", null).is("attended_at", null).is("closed_at", null).select(cols).maybeSingle();
     ev = data as Ev | null;
     if (!ev) return json({ ok: true, sent: 0, reason: "ya escalado, atendido, cerrado o no existe" });
+  } else if (kind === "closed") {
+    const { data } = await db.from("panic_events").select(cols + ", closed_at").eq("id", eventId).maybeSingle();
+    ev = data as Ev | null;
+    if (!ev || !(data as { closed_at?: string | null } | null)?.closed_at) return json({ ok: true, sent: 0, reason: "no cerrado o no existe" });
   } else {
     const { data } = await db.from("panic_events").select(cols).eq("id", eventId).maybeSingle();
     ev = data as Ev | null;
@@ -122,6 +131,18 @@ Deno.serve(async (req: Request) => {
   const monOnDuty = monRows.filter((m) => m.on_duty).length;
   const { data: co } = await db.from("companies").select("monitoring_required").eq("id", ev.company_id).maybeSingle();
   const ids = new Set<string>();
+  // Compañeros del sitio (solo si lo activó un guarda): los que tienen un puesto recibido en ese sitio, activos.
+  // Para "closed" también los que ya dijeron "Voy" (aunque hayan entregado el puesto): su sirena se apaga igual.
+  const peerSet = new Set<string>();
+  if (ev.sender_role === "guard") {
+    const { data: pe } = await db.rpc("panic_peer_ids", { p_event: ev.id });
+    for (const r of (pe ?? []) as { user_id: string }[]) peerSet.add(r.user_id);
+    if (kind === "closed" || kind === "attended") {
+      const { data: rs } = await db.from("panic_responders").select("user_id").eq("event_id", ev.id);
+      for (const r of (rs ?? []) as { user_id: string }[]) peerSet.add(r.user_id);
+    }
+    peerSet.delete(ev.sender_id);
+  }
   if (kind === "panic") {
     // Primera ola: supervisores del sitio con teléfono registrado + monitoreo. Sin ninguno alcanzable, o si la
     // empresa exige monitoreo y nadie está de turno, la administración también desde el primer segundo.
@@ -137,12 +158,15 @@ Deno.serve(async (req: Request) => {
       for (const u of [...supIds, ...adminIds, ...monAll]) ids.add(u);
       await db.from("panic_events").update({ escalated_at: new Date().toISOString() }).eq("id", ev.id).is("escalated_at", null);
     }
+    for (const u of peerSet) ids.add(u); // los compañeros siempre suenan en la ola 1
   } else if (kind === "escalate") {
     for (const u of adminIds) ids.add(u);
   } else {
     const { data: allMon } = await db.from("profiles").select("id")
       .eq("role", "monitoreo").eq("company_id", ev.company_id).eq("active", true);
-    for (const u of [...supIds, ...(allMon ?? []).map((r: { id: string }) => r.id), ...(ev.escalated_at ? adminIds : [])]) ids.add(u);
+    // "closed" avisa a todos, administración incluida (callar una sirena no molesta); "attended" solo si ya escaló.
+    const adminsToo = kind === "closed" || ev.escalated_at;
+    for (const u of [...supIds, ...(allMon ?? []).map((r: { id: string }) => r.id), ...(adminsToo ? adminIds : []), ...peerSet]) ids.add(u);
   }
   ids.delete(ev.sender_id);
   if (kind === "attended" && ev.attended_by) ids.delete(ev.attended_by);
@@ -152,7 +176,7 @@ Deno.serve(async (req: Request) => {
   const { data: active } = await db.from("profiles").select("id").in("id", [...ids]).eq("active", true);
   const activeIds = (active ?? []).map((r: { id: string }) => r.id);
   if (activeIds.length === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios activos" });
-  const { data: tokens } = await db.from("device_tokens").select("id, token").in("user_id", activeIds);
+  const { data: tokens } = await db.from("device_tokens").select("id, token, user_id").in("user_id", activeIds);
   if (!tokens || tokens.length === 0) return json({ ok: true, sent: 0, reason: "sin teléfonos registrados" });
 
   let bearer: string;
@@ -164,7 +188,9 @@ Deno.serve(async (req: Request) => {
 
   // Mensaje SOLO DE DATOS y prioridad alta: lo recibe el servicio nativo de la app aunque esté cerrada
   // y arma la alarma que suena sin parar. (Con "notification" Android lo mostraría como aviso normal.)
-  const data: Record<string, string> = kind !== "attended"
+  const base: Record<string, string> = kind === "closed"
+    ? { type: "panic_closed", event_id: ev.id }
+    : kind !== "attended"
     ? {
       type: "panic",
       event_id: ev.id,
@@ -174,15 +200,38 @@ Deno.serve(async (req: Request) => {
       sender_phone: ev.sender_phone ?? "",
     }
     : { type: "panic_attended", event_id: ev.id, attended_name: ev.attended_name ?? "Otra persona" };
+  // Para los compañeros: puesto del que lo activó y su última ubicación (la del pánico o, si no hubo GPS, la del último latido).
+  let peerExtra: Record<string, string> = {};
+  if (kind === "panic" && peerSet.size > 0) {
+    let postName = "";
+    if (ev.post_id) {
+      const { data: po } = await db.from("site_posts").select("name").eq("id", ev.post_id).maybeSingle();
+      postName = po?.name ?? "";
+    }
+    let lat = ev.lat, lng = ev.lng, at = ev.happened_at;
+    if (lat == null || lng == null) {
+      const { data: gp } = await db.from("guard_presence").select("lat, lng, happened_at").eq("guard_id", ev.sender_id).maybeSingle();
+      if (gp?.lat != null && gp?.lng != null) { lat = gp.lat; lng = gp.lng; at = gp.happened_at; }
+    }
+    peerExtra = {
+      peer: "1",
+      post_name: postName,
+      lat: lat != null ? String(lat) : "",
+      lng: lng != null ? String(lng) : "",
+      pos_at: at ?? "",
+    };
+  }
 
   let sent = 0;
   const dead: string[] = [];
-  await Promise.all(tokens.map(async (t: { id: string; token: string }) => {
+  await Promise.all(tokens.map(async (t: { id: string; token: string; user_id: string }) => {
+    // Quien además es de otro rol (no pasa con guardas) recibiría la versión normal; el compañero, la suya.
+    const data = kind === "panic" && peerSet.has(t.user_id) ? { ...base, ...peerExtra } : base;
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
       method: "POST",
       headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: { token: t.token, data, android: { priority: "HIGH", ttl: kind !== "attended" ? "900s" : "3600s" } },
+        message: { token: t.token, data, android: { priority: "HIGH", ttl: kind === "panic" || kind === "escalate" ? "900s" : "3600s" } },
       }),
     });
     if (res.ok) {
