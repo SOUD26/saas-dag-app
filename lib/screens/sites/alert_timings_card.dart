@@ -28,8 +28,9 @@ String fmtSeconds(int s) {
 }
 
 class SiteAlertTimingsCard extends StatefulWidget {
-  const SiteAlertTimingsCard({super.key, required this.siteId});
+  const SiteAlertTimingsCard({super.key, required this.siteId, this.onChanged});
   final String siteId;
+  final Future<void> Function()? onChanged;
 
   @override
   State<SiteAlertTimingsCard> createState() => _SiteAlertTimingsCardState();
@@ -64,15 +65,26 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
     }
   }
 
-  Future<void> _save(String kind, int? orange, int? red) async {
+  Future<void> _save(String kind, int? orange, int? red, {bool enabled = true, String? note}) async {
     setState(() => _busy = kind);
     try {
-      await supabase.rpc('set_site_alert_timing',
-          params: {'p_site': widget.siteId, 'p_kind': kind, 'p_orange_s': orange, 'p_red_s': red});
+      await supabase.rpc('set_site_alert_timing', params: {
+        'p_site': widget.siteId,
+        'p_kind': kind,
+        'p_orange_s': orange,
+        'p_red_s': red,
+        'p_enabled': enabled,
+        'p_note': note,
+      });
       if (mounted) {
-        toast(context, orange == null ? 'Vuelve al tiempo normal.' : 'Tiempos guardados. Queda anotado quién los cambió.');
+        toast(
+            context,
+            !enabled
+                ? 'Alerta apagada en este sitio. Queda anotado quién y por qué.'
+                : (orange == null ? 'Vuelve al tiempo normal.' : 'Tiempos guardados. Queda anotado quién los cambió.'));
       }
       await _load();
+      await widget.onChanged?.call();
     } on PostgrestException catch (e) {
       if (mounted) toast(context, siteDbError(e));
     } catch (_) {
@@ -80,6 +92,39 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
     } finally {
       if (mounted) setState(() => _busy = null);
     }
+  }
+
+  Future<void> _turnOff(String kind, String title) async {
+    final ctl = TextEditingController();
+    final note = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Apagar «$title»'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text(
+              'En este sitio nadie recibirá esta alerta, aunque pase el problema. El pánico y el latido siguen igual. '
+              'Si solo hay mala señal, mejor use «Tolerancia larga».',
+              style: TextStyle(fontSize: 13.5)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Motivo (obligatorio)', hintText: 'Ej.: túnel sin señal'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () {
+                if (ctl.text.trim().length >= 5) Navigator.of(ctx).pop(ctl.text.trim());
+              },
+              child: const Text('Apagar')),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (note != null) await _save(kind, null, null, enabled: false, note: note);
   }
 
   List<int> _options(int min, int max, int current) {
@@ -132,8 +177,12 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(
                     child: Text(
-                      '${h['title']}: ${fmtSeconds((h['old_orange_s'] as num).toInt())} / ${fmtSeconds((h['old_red_s'] as num).toInt())}'
-                      ' → ${fmtSeconds((h['new_orange_s'] as num).toInt())} / ${fmtSeconds((h['new_red_s'] as num).toInt())}',
+                      h['new_enabled'] == false
+                          ? '${h['title']}: APAGADA · ${h['note'] ?? ''}'
+                          : (h['old_enabled'] == false
+                              ? '${h['title']}: encendida otra vez (${fmtSeconds((h['new_orange_s'] as num).toInt())} / ${fmtSeconds((h['new_red_s'] as num).toInt())})'
+                              : '${h['title']}: ${fmtSeconds((h['old_orange_s'] as num).toInt())} / ${fmtSeconds((h['old_red_s'] as num).toInt())}'
+                                  ' → ${fmtSeconds((h['new_orange_s'] as num).toInt())} / ${fmtSeconds((h['new_red_s'] as num).toInt())}'),
                       style: const TextStyle(fontSize: 13.5),
                     ),
                   ),
@@ -154,6 +203,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
     final cur = _draft[kind] ?? saved;
     final dirty = cur != saved;
     final custom = r['custom'] == true;
+    final enabled = r['enabled'] != false;
     final defO = (r['def_orange'] as num).toInt();
     final defR = (r['def_red'] as num).toInt();
     final oOpts = _options((r['min_orange'] as num).toInt(), (r['max_orange'] as num).toInt(), cur.$1);
@@ -188,11 +238,22 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
             Expanded(
               child: Text(r['title'] as String, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ),
-            Pill(custom ? 'Cambiado' : 'Normal', custom ? AppColors.orange : AppColors.muted),
+            Pill(!enabled ? 'Apagada' : (custom ? 'Cambiado' : 'Normal'), !enabled ? AppColors.danger : (custom ? AppColors.orange : AppColors.muted)),
           ]),
           const SizedBox(height: 4),
           Text(_explain[kind] ?? '', style: const TextStyle(color: AppColors.muted, fontSize: 13.5)),
           const SizedBox(height: 10),
+          if (!enabled) ...[
+            Text('Apagada en este sitio: ${r['note'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: AppColors.danger)),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton(
+                  onPressed: busy ? null : () => _save(kind, null, null),
+                  child: Text(busy ? 'Guardando…' : 'Volver a encender')),
+            ),
+          ] else ...[
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             picker('Naranja a los', AppColors.orange, oOpts, cur.$1, (v) {
               var red = cur.$2;
@@ -212,6 +273,12 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
                   style: TextStyle(color: AppColors.danger, fontSize: 13)),
             ),
           const SizedBox(height: 6),
+          Wrap(spacing: 8, children: [
+            OutlinedButton(
+                onPressed: busy ? null : () => setState(() => _draft[kind] = (3600, 7200)),
+                child: const Text('Tolerancia larga (1 h)')),
+            TextButton(onPressed: busy ? null : () => _turnOff(kind, r['title'] as String), child: const Text('Apagar esta alerta')),
+          ]),
           Row(children: [
             Expanded(
               child: Text(
@@ -231,6 +298,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
               ),
             ],
           ]),
+          ],
         ]),
       ),
     );

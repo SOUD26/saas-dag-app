@@ -51,7 +51,7 @@ begin
   perform pg_temp.as_user(u_admin);
   begin perform public.set_site_alert_timing(s, 'gps', 5, 900); r := pg_temp.t(r, 'T8 naranja demasiado corto se rechaza', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'T8 naranja demasiado corto se rechaza', true); end;
-  begin perform public.set_site_alert_timing(s, 'gps', 60, 5000); r := pg_temp.t(r, 'T9 rojo demasiado largo se rechaza', false);
+  begin perform public.set_site_alert_timing(s, 'gps', 60, 8000); r := pg_temp.t(r, 'T9 rojo demasiado largo se rechaza', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'T9 rojo demasiado largo se rechaza', true); end;
   begin perform public.set_site_alert_timing(s, 'silent', 1800, 1900); r := pg_temp.t(r, 'T10 rojo menos de 5 min tras naranja se rechaza', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'T10 rojo menos de 5 min tras naranja se rechaza', true); end;
@@ -81,6 +81,48 @@ begin
   reset role;
   r := pg_temp.t(r, 'T16 el súper admin vuelve al por defecto y el historial conserva ambos cambios', n = 2
        and (select orange_s = 30 from private.presence_rule('gps', s)));
+  perform pg_temp.as_user(u_admin);
+  perform public.set_site_alert_timing(s, 'gps', 3600, 7200);
+  r := pg_temp.t(r, 'T16b tolerancia larga (60 min) permitida', (select orange_s = 3600 and red_s = 7200 from public.site_alert_timings(s) where kind = 'gps'));
+  reset role;
+  perform pg_temp.as_user(u_admin);
+  begin perform public.set_site_alert_timing(s, 'silent', null, null, false, null); r := pg_temp.t(r, 'T17 apagar sin motivo se rechaza', false);
+  exception when sqlstate '22023' then r := pg_temp.t(r, 'T17 apagar sin motivo se rechaza', true); end;
+  perform public.set_site_alert_timing(s, 'silent', null, null, false, 'Túnel sin señal');
+  select * into rr from public.site_alert_timings(s) where kind = 'silent';
+  r := pg_temp.t(r, 'T18 apagada con motivo y se ve apagada', rr.enabled = false and rr.note = 'Túnel sin señal');
+  reset role;
+  r := pg_temp.t(r, 'T19 solo ese sitio queda apagado',
+       (select not enabled from private.presence_rule('silent', s)) and (select enabled from private.presence_rule('silent', s2)));
+  r := pg_temp.t(r, 'T20 queda en el historial con motivo', exists (select 1 from public.site_presence_timing_log
+       where site_id = s and kind = 'silent' and old_enabled and not new_enabled and note = 'Túnel sin señal'));
+  perform pg_temp.as_user(u_admin2);
+  begin perform public.set_site_alert_timing(s, 'silent', null, null, false, 'intento ajeno'); r := pg_temp.t(r, 'T21 un ajeno no puede apagar', false);
+  exception when sqlstate '42501' then r := pg_temp.t(r, 'T21 un ajeno no puede apagar', true); end;
+  perform pg_temp.as_user(u_sup);
+  begin perform public.set_site_alert_timing(s, 'silent', null, null, false, 'intento supervisor'); r := pg_temp.t(r, 'T21b un supervisor no puede apagar', false);
+  exception when sqlstate '42501' then r := pg_temp.t(r, 'T21b un supervisor no puede apagar', true); end;
+  reset role;
+  -- Apagada de verdad: una alerta abierta se cierra y no se abre otra; el pánico no se toca.
+  insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba apagada');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng)
+  values (u_guard, co, s, now(), now() - interval '20 minutes', 14.6, -90.5);
+  perform private.presence_check(u_guard);
+  r := pg_temp.t(r, 'T23 alerta apagada: la abierta se cierra con nota y no se abre otra',
+       (select count(*) = 1 and bool_and(reviewed_at is not null and review_note like '%apagada para este sitio%')
+          from public.alerts where site_id = s and source = 'presence' and title = 'Sin señales del guarda'));
+  perform pg_temp.as_user(u_admin);
+  select count(*) into n from public.site_alerts_off(s);
+  r := pg_temp.t(r, 'T23b el administrador ve qué alertas están apagadas', n = 1);
+  perform pg_temp.as_user(u_guard);
+  begin perform * from public.site_alerts_off(s); r := pg_temp.t(r, 'T23c el guarda no lo pide', false);
+  exception when sqlstate '42501' then r := pg_temp.t(r, 'T23c el guarda no lo pide', true); end;
+  perform pg_temp.as_user(u_admin);
+  perform public.set_site_alert_timing(s, 'silent', null, null);
+  reset role;
+  r := pg_temp.t(r, 'T22 volver al normal la enciende', (select enabled and orange_s = 600 from private.presence_rule('silent', s)));
   reset role;
   raise exception E'\nINFORME:\n%', r;
 end $$;

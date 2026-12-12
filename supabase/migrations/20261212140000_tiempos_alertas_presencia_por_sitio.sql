@@ -1,6 +1,8 @@
 -- Tiempos de las alertas de presencia POR SITIO (Isaac, 2026-12-12): antes estaban fijos en private.presence_rule.
 -- Cada sitio puede tener sus propios segundos de naranja y de roja para: GPS apagado ('gps'), fuera del perímetro
 -- ('outside') y sin señales ('silent'). Sin valor propio se usa el por defecto (los mismos de siempre).
+-- También se puede APAGAR una alerta en un sitio (túnel, estacionamiento sin señal) con un motivo obligatorio que queda
+-- en el historial; lo recomendado es la «tolerancia larga» (60 min). El latido y el pánico NUNCA se apagan.
 -- Límites para que la alerta no se vuelva inútil. Solo administrador de la empresa y súper admin; cada cambio queda
 -- en site_presence_timing_log (nunca se borra). No toca: pánico, escalera de alarmas ni tiempos de escalada.
 
@@ -10,9 +12,9 @@ returns table (title text, def_orange int, def_red int, min_orange int, max_oran
 language sql immutable set search_path = ''
 as $$
   select v.t, v.d_o, v.d_r, v.mn_o, v.mx_o, v.mn_r, v.mx_r from (values
-    ('gps',     'Guarda sin ubicación',      30,  600,   30,  300,  300, 3600),
-    ('outside', 'Guarda fuera del puesto',  600, 1200,  300, 1800,  600, 3600),
-    ('silent',  'Sin señales del guarda',   600, 1800,  600, 1800,  900, 7200)
+    ('gps',     'Guarda sin ubicación',      30,  600,   30, 3600,  600, 7200),
+    ('outside', 'Guarda fuera del puesto',  600, 1200,  300, 3600,  600, 7200),
+    ('silent',  'Sin señales del guarda',   600, 1800,  600, 3600,  900, 7200)
   ) v(k, t, d_o, d_r, mn_o, mx_o, mn_r, mx_r) where v.k = p_kind
 $$;
 revoke all on function private.presence_limits(text) from public, anon, authenticated;
@@ -23,6 +25,8 @@ create table public.site_presence_timing (
   company_id uuid not null references public.companies(id) on delete cascade,
   orange_s int not null,
   red_s int not null,
+  enabled boolean not null default true,
+  note text,
   updated_by uuid,
   updated_at timestamptz not null default now(),
   primary key (site_id, kind),
@@ -39,6 +43,7 @@ create table public.site_presence_timing_log (
   kind text not null,
   old_orange_s int, old_red_s int,
   new_orange_s int, new_red_s int,
+  old_enabled boolean not null default true, new_enabled boolean not null default true, note text,
   actor uuid,
   at timestamptz not null default now()
 );
@@ -47,10 +52,10 @@ revoke all on public.site_presence_timing_log from public, anon, authenticated;
 
 drop function if exists private.presence_rule(text);
 create function private.presence_rule(p_kind text, p_site uuid default null)
-returns table (title text, orange_s int, red_s int)
+returns table (title text, orange_s int, red_s int, enabled boolean)
 language sql stable security definer set search_path = ''
 as $$
-  select l.title, coalesce(t.orange_s, l.def_orange), coalesce(t.red_s, l.def_red)
+  select l.title, coalesce(t.orange_s, l.def_orange), coalesce(t.red_s, l.def_red), coalesce(t.enabled, true)
     from private.presence_limits(p_kind) l
     left join public.site_presence_timing t on t.site_id = p_site and t.kind = p_kind
 $$;
@@ -83,6 +88,7 @@ declare
   v_skip boolean;
   v_open uuid;
   v_steady boolean;
+  v_off boolean;
   v_bhm text;
 begin
   for g in
@@ -122,9 +128,11 @@ begin
         else case when v_on and now() - greatest(g.last_beat_at, v_since) >= make_interval(secs => v_rule.orange_s)
                   then greatest(g.last_beat_at, v_since) end end;
 
+      v_off := not v_rule.enabled;
+      if v_off then v_start := null; end if; -- apagada para este sitio: se cierra la abierta y no se abre otra
       if v_start is null then
         v_steady := true;
-        if k = 'silent' and v_on then
+        if k = 'silent' and v_on and not v_off then
           -- Sigue de turno: un latido suelto no cierra el episodio; hace falta reporte regular (3 latidos en 12 min).
           v_steady := (select count(*) from public.guard_beats b
                         where b.guard_id = g.guard_id and b.received_at > now() - interval '12 minutes') >= 3;
@@ -145,7 +153,9 @@ begin
           -- La condición terminó (o ya no está de turno): se cierra sola con nota.
           update public.alerts
              set reviewed_at = now(), review_outcome = 'justified',
-                 review_note = case when k = 'gps'
+                 review_note = case when v_off
+                   then 'Esta alerta fue apagada para este sitio por el administrador.'
+                   when k = 'gps'
                    then 'Resuelta sola: el guarda reactivó la ubicación a las '
                         || to_char(now() at time zone private.photo_tz(), 'HH24:MI')
                         || coalesce(' (la tenía apagada desde las ' || substring(detail from 'desde las ([0-9]{2}:[0-9]{2})') || ').', '.')
@@ -261,7 +271,7 @@ revoke all on function private.timing_site_company(uuid) from public, anon, auth
 create or replace function public.site_alert_timings(p_site uuid)
 returns table (kind text, title text, orange_s int, red_s int, def_orange int, def_red int,
                min_orange int, max_orange int, min_red int, max_red int, custom boolean,
-               updated_at timestamptz, updated_by_name text)
+               updated_at timestamptz, updated_by_name text, enabled boolean, note text)
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
@@ -269,7 +279,7 @@ begin
   return query
     select k.kind, l.title, coalesce(t.orange_s, l.def_orange), coalesce(t.red_s, l.def_red),
            l.def_orange, l.def_red, l.min_orange, l.max_orange, l.min_red, l.max_red,
-           t.site_id is not null, t.updated_at, p.full_name
+           t.site_id is not null, t.updated_at, p.full_name, coalesce(t.enabled, true), t.note
       from (values ('gps', 1), ('outside', 2), ('silent', 3)) k(kind, ord)
       cross join lateral private.presence_limits(k.kind) l
       left join public.site_presence_timing t on t.site_id = p_site and t.kind = k.kind
@@ -279,25 +289,42 @@ end $$;
 revoke all on function public.site_alert_timings(uuid) from public, anon;
 grant execute on function public.site_alert_timings(uuid) to authenticated;
 
--- Cambia un tiempo. p_orange_s / p_red_s en null = volver al valor por defecto.
-create or replace function public.set_site_alert_timing(p_site uuid, p_kind text, p_orange_s int, p_red_s int)
+drop function if exists public.set_site_alert_timing(uuid, text, int, int);
+-- Cambia un tiempo o apaga/enciende la alerta en este sitio.
+-- p_orange_s y p_red_s en null y p_enabled true = volver al valor por defecto.
+-- p_enabled false exige un motivo (p_note); los tiempos quedan guardados para cuando se vuelva a encender.
+create or replace function public.set_site_alert_timing(p_site uuid, p_kind text, p_orange_s int, p_red_s int,
+                                                       p_enabled boolean default true, p_note text default null)
 returns void
 language plpgsql volatile security definer set search_path = ''
 as $$
 declare
   v_co uuid := private.timing_site_company(p_site);
   l record;
-  o_old int; r_old int;
-  o_new int; r_new int;
+  t public.site_presence_timing%rowtype;
+  o_old int; r_old int; e_old boolean;
+  o_new int; r_new int; e_new boolean := coalesce(p_enabled, true);
+  v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   select * into l from private.presence_limits(p_kind);
   if not found then
     raise exception 'tipo de alerta desconocido' using errcode = '22023';
   end if;
-  select orange_s, red_s into o_old, r_old from public.site_presence_timing where site_id = p_site and kind = p_kind;
-  if p_orange_s is null and p_red_s is null then
+  select * into t from public.site_presence_timing where site_id = p_site and kind = p_kind;
+  o_old := coalesce(t.orange_s, l.def_orange); r_old := coalesce(t.red_s, l.def_red); e_old := coalesce(t.enabled, true);
+
+  if not e_new then
+    if v_note is null or length(v_note) < 5 then
+      raise exception 'escriba el motivo para apagar esta alerta (por ejemplo: túnel sin señal)' using errcode = '22023';
+    end if;
+    o_new := o_old; r_new := r_old;
+    insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s, enabled, note, updated_by, updated_at)
+    values (p_site, p_kind, v_co, o_new, r_new, false, v_note, (select auth.uid()), now())
+    on conflict (site_id, kind) do update
+      set enabled = false, note = excluded.note, updated_by = excluded.updated_by, updated_at = now();
+  elsif p_orange_s is null and p_red_s is null then
     delete from public.site_presence_timing where site_id = p_site and kind = p_kind;
-    o_new := null; r_new := null;
+    o_new := l.def_orange; r_new := l.def_red;
   else
     if p_orange_s is null or p_red_s is null then
       raise exception 'indique los dos tiempos' using errcode = '22023';
@@ -313,32 +340,35 @@ begin
     if p_red_s < p_orange_s + 300 then
       raise exception 'el rojo debe llegar al menos 5 minutos después del naranja' using errcode = '22023';
     end if;
-    insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s, updated_by, updated_at)
-    values (p_site, p_kind, v_co, p_orange_s, p_red_s, (select auth.uid()), now())
+    insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s, enabled, note, updated_by, updated_at)
+    values (p_site, p_kind, v_co, p_orange_s, p_red_s, true, null, (select auth.uid()), now())
     on conflict (site_id, kind) do update
-      set orange_s = excluded.orange_s, red_s = excluded.red_s, updated_by = excluded.updated_by, updated_at = now();
+      set orange_s = excluded.orange_s, red_s = excluded.red_s, enabled = true, note = null,
+          updated_by = excluded.updated_by, updated_at = now();
     o_new := p_orange_s; r_new := p_red_s;
   end if;
-  insert into public.site_presence_timing_log (site_id, company_id, kind, old_orange_s, old_red_s, new_orange_s, new_red_s, actor)
-  values (p_site, v_co, p_kind, coalesce(o_old, l.def_orange), coalesce(r_old, l.def_red),
-          coalesce(o_new, l.def_orange), coalesce(r_new, l.def_red), (select auth.uid()));
+
+  insert into public.site_presence_timing_log (site_id, company_id, kind, old_orange_s, old_red_s, new_orange_s, new_red_s,
+                                               old_enabled, new_enabled, note, actor)
+  values (p_site, v_co, p_kind, o_old, r_old, o_new, r_new, e_old, e_new, v_note, (select auth.uid()));
   insert into public.audit_log (company_id, actor, action, detail)
   values (v_co, (select auth.uid()), 'site_alert_timing',
-          p_kind || ' sitio ' || p_site::text || ': ' || coalesce(o_old, l.def_orange)::text || '/' || coalesce(r_old, l.def_red)::text
-          || ' -> ' || coalesce(o_new, l.def_orange)::text || '/' || coalesce(r_new, l.def_red)::text || ' s');
+          p_kind || ' sitio ' || p_site::text || ': ' || case when e_old then '' else 'APAGADA ' end || o_old::text || '/' || r_old::text
+          || ' -> ' || case when e_new then '' else 'APAGADA (' || v_note || ') ' end || o_new::text || '/' || r_new::text || ' s');
 end $$;
-revoke all on function public.set_site_alert_timing(uuid, text, int, int) from public, anon;
-grant execute on function public.set_site_alert_timing(uuid, text, int, int) to authenticated;
+revoke all on function public.set_site_alert_timing(uuid, text, int, int, boolean, text) from public, anon;
+grant execute on function public.set_site_alert_timing(uuid, text, int, int, boolean, text) to authenticated;
 
 -- Historial de cambios del sitio (quién, qué y cuándo).
 create or replace function public.site_alert_timing_history(p_site uuid)
-returns table (at timestamptz, kind text, title text, old_orange_s int, old_red_s int, new_orange_s int, new_red_s int, actor_name text)
+returns table (at timestamptz, kind text, title text, old_orange_s int, old_red_s int, new_orange_s int, new_red_s int, actor_name text,
+               old_enabled boolean, new_enabled boolean, note text)
 language plpgsql stable security definer set search_path = ''
 as $$
 begin
   perform private.timing_site_company(p_site);
   return query
-    select g.at, g.kind, l.title, g.old_orange_s, g.old_red_s, g.new_orange_s, g.new_red_s, p.full_name
+    select g.at, g.kind, l.title, g.old_orange_s, g.old_red_s, g.new_orange_s, g.new_red_s, p.full_name, g.old_enabled, g.new_enabled, g.note
       from public.site_presence_timing_log g
       cross join lateral private.presence_limits(g.kind) l
       left join public.profiles p on p.id = g.actor
@@ -347,3 +377,23 @@ begin
 end $$;
 revoke all on function public.site_alert_timing_history(uuid) from public, anon;
 grant execute on function public.site_alert_timing_history(uuid) to authenticated;
+
+-- Alertas apagadas en un sitio: para la marca visible en la ficha (administrador, súper admin y supervisor del sitio).
+create or replace function public.site_alerts_off(p_site uuid)
+returns table (kind text, title text, note text)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if private.user_role() not in ('super_admin', 'company_admin', 'supervisor')
+     or not (private.user_role() = 'super_admin' or private.sees_site(p_site)) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return query
+    select t.kind, l.title, t.note
+      from public.site_presence_timing t
+      cross join lateral private.presence_limits(t.kind) l
+     where t.site_id = p_site and not t.enabled
+     order by t.kind;
+end $$;
+revoke all on function public.site_alerts_off(uuid) from public, anon;
+grant execute on function public.site_alerts_off(uuid) to authenticated;

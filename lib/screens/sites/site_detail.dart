@@ -75,6 +75,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Map<String, dynamic>?
       _ov; // resumen del sitio (supervisor_overview): turno, alertas, fotos
   final ValueNotifier<int> _tick = ValueNotifier<int>(0);
+  List<Map<String, dynamic>> _alertsOff = const []; // alertas de presencia apagadas en este sitio
   int _tab = 0; // pestaña de la ficha: 0 Hoy, 1 Personal y puestos, 2 Registros, 3 Configuración
 
   /// Las pantallas de detalle (Puestos, Editar…) se redibujan con los mismos datos de la ficha.
@@ -144,8 +145,18 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           // Sin el resumen, la ficha se ve igual (sin estado ni guardas de turno).
         }
       }
+      var off = <Map<String, dynamic>>[];
+      if (s.approved && s.id != null) {
+        try {
+          final r = await supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId});
+          off = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+        } catch (_) {
+          // Sin la marca, la ficha se ve igual.
+        }
+      }
       if (!mounted) return;
       setState(() {
+        _alertsOff = off;
         _ov = ov;
         _s = s;
         _types = types;
@@ -1231,9 +1242,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _hubRow(
           icon: Icons.timer_outlined,
           title: 'Tiempos de alertas',
-          small: 'GPS, fuera del puesto, sin señales',
+          small: _alertsOff.isEmpty ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
-              (s) => [SiteAlertTimingsCard(siteId: s.id!)]),
+              (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
         ),
       if (s.id != null && (s.visitorControl || widget.asAdmin))
         _hubRow(
@@ -1321,6 +1332,22 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       _tabBar(tabLevels),
       const SizedBox(height: 14),
       if (_tab == 0) ...[
+      for (final a in _alertsOff)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Panel(
+            child: Row(children: [
+              const Icon(Icons.notifications_off_outlined, size: 20, color: AppColors.muted),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                    'Sin alerta de ${const {'gps': 'GPS', 'outside': 'fuera del puesto', 'silent': 'señales'}[a['kind']] ?? a['kind']} en este sitio'
+                    '${(a['note'] as String?) == null ? '' : ' · ${a['note']}'}',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+              ),
+            ]),
+          ),
+        ),
       SiteLocationCard(lat: s.lat, lng: s.lng, address: s.address, canEdit: _canEdit),
       const SizedBox(height: 2),
       _caption('Ahora'),
