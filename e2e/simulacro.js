@@ -291,6 +291,16 @@ async function escribir(p, textoNota) {
       console.log('   módulo de fotos apagado en la empresa de prueba: "Pedir foto" no se muestra (correcto)');
       return;
     }
+    // La función de la base llega con la migración de este mismo PR, que se aplica AL FUSIONAR:
+    // antes de eso el simulacro (que usa la base real) no puede abrir la ventana.
+    const lista = await api.rpc('admin', 'photo_request_form', { p_site: api.SITE }).then(() => true).catch((e) => {
+      if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return false;
+      throw e;
+    });
+    if (!lista) {
+      console.log('   la migración de "Pedir foto" aún no está en la base (se aplica al fusionar): se ve el botón, la ventana se prueba después');
+      return;
+    }
     await ui.tap(adm, /^Pedir foto$/, { wait: 3000 });
     await ui.see(adm, /Pedir foto al guarda/);
     await ui.see(adm, /¿A cuál guarda\?/);
