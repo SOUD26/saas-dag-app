@@ -1,7 +1,7 @@
 // Envía los avisos de trabajo de la cola push_outbox (foto de punto, solicitud del cliente, relevo) por
 // Firebase Cloud Messaging. La llaman un disparador al insertar ({id}) y la tarea de cada minuto para
 // reintentar ({} = todo lo pendiente). verify_jwt activo Y boleto de un solo uso de la base (x-push-ticket): sin boleto válido responde 401.
-// Mensaje SOLO DE DATOS con prioridad alta y type "notice": lo recibe el servicio nativo de la app
+// Mensaje SOLO DE DATOS con prioridad alta y type "notice" (o "wake" para despertar el latido del guarda, sin notificación): lo recibe el servicio nativo de la app
 // (PanicMessagingService → GuardNotice) aunque la app esté cerrada o la pantalla bloqueada.
 // Cada aviso se "reclama" antes de enviarse: dos llamadas a la vez no lo mandan dos veces.
 // Secreto: FCM_SERVICE_ACCOUNT (el mismo del pánico). Sin él, no hace nada.
@@ -131,8 +131,9 @@ Deno.serve(async (req: Request) => {
       continue;
     }
     const ttl = Math.max(60, Math.floor((new Date(r.expires_at).getTime() - Date.now()) / 1000));
+    // kind "wake" = despertar al guarda: mensaje de datos sin pantalla; la app solo manda un latido (no hay notificación).
     const data: Record<string, string> = {
-      type: "notice",
+      type: r.kind === "wake" ? "wake" : "notice",
       kind: r.kind,
       key: r.dedupe_key,
       title: r.title,

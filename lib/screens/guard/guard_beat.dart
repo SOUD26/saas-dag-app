@@ -46,6 +46,13 @@ class GuardBeat {
     }
   }
 
+  /// El servidor pidió un latido ("despertar"). Si ya salió uno hace menos de un minuto, no se repite.
+  Future<void> wake() async {
+    final last = _lastAt;
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 1)) return;
+    await sendNow();
+  }
+
   /// Manda un latido ya, sin esperar los 5 min.
   Future<void> sendNow() async {
     if (_busy || !enabled || !session.onDuty) return;
