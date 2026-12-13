@@ -206,9 +206,10 @@ async function escribir(p, textoNota) {
       await ui.tap(sup, /^Inicio/, { wait: 3000, timeout: 4000 }).catch(() => {});
       t = await ui.see(sup, /PRUEBA Sitio B/, { timeout: 8000 }).catch(() => '');
     }
-    t = await ui.see(sup, /PRUEBA Sitio B\s+Guarda llegó tarde/, { timeout: 10000 });
+    // Tarjeta: nombre, palabra de estado (como la lista del admin) y el motivo.
+    t = await ui.see(sup, /PRUEBA Sitio B\s+(?:Actuar ya|Revisar hoy|Revisar)\s+[^\n]*Guarda llegó tarde/, { timeout: 10000 });
     if (cuenta(t, /Guarda llegó tarde/g) !== 1) throw new Error('El supervisor ve la tardanza repetida');
-    // La tarjeta del sitio se abre y se cierra al tocarla: se toca solo si "Visto" no está a la vista.
+    // La tarjeta ya viene abierta; si "Visto" no está a la vista se toca el sitio por si acaso.
     await ui.tap(sup, /^Visto/, { wait: 4000, timeout: 3000 }).catch(async () => {
       await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
       await ui.tap(sup, /^Visto/, { wait: 4000 });
