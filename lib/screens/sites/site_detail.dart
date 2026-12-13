@@ -1389,13 +1389,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           padding: const EdgeInsets.only(bottom: 14),
           child: Panel(
             padding: EdgeInsets.zero,
-            child: Column(children: [
-              for (var i = 0; i < _duty.length; i++) ...[
-                if (i > 0)
-                  const Divider(height: 1, thickness: 1, color: AppColors.line),
-                _dutyRow(_duty[i], s.posts.length > 1),
-              ],
-            ]),
+            child: Column(children: _dutyByPost(s)),
           ),
         )
       else if (o != null && s.posts.isNotEmpty && !covering)
@@ -1444,6 +1438,43 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ),
         ]),
       );
+
+  /// De turno ahora. Con un solo puesto de un guarda, la lista simple de siempre; si no, agrupada por puesto
+  /// con "2 de 2" (en naranja si falta alguien), para que se vea a TODOS los guardas de un puesto con cupo.
+  List<Widget> _dutyByPost(SiteFull s) {
+    final duty = _duty;
+    final rows = <Widget>[];
+    void add(Widget w) {
+      if (rows.isNotEmpty) rows.add(const Divider(height: 1, thickness: 1, color: AppColors.line));
+      rows.add(w);
+    }
+
+    final grouped = s.posts.length > 1 || s.posts.any((p) => p.guardsRequired > 1);
+    if (!grouped) {
+      for (final g in duty) {
+        add(_dutyRow(g, false));
+      }
+      return rows;
+    }
+    final shown = <Map<String, dynamic>>{};
+    for (final p in s.posts) {
+      final here = [
+        for (final g in duty)
+          if (g['post_id'] != null ? g['post_id'] == p.id : g['post'] == p.name) g,
+      ];
+      shown.addAll(here);
+      final cupo = p.guardsRequired < 1 ? 1 : p.guardsRequired;
+      add(DutyPostHeader(name: p.name, count: here.length, cupo: cupo));
+      for (final g in here) {
+        rows.add(_dutyRow(g, false));
+      }
+    }
+    // Un puesto que ya no está en la lista (desactivado): igual se muestra a su guarda.
+    for (final g in duty) {
+      if (!shown.contains(g)) add(_dutyRow(g, true));
+    }
+    return rows;
+  }
 
   Widget _dutyRow(Map<String, dynamic> g, bool showPost) {
     final name = (g['name'] as String?) ?? 'Guarda';
@@ -1700,4 +1731,31 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       ),
     );
   }
+}
+
+/// Encabezado de un puesto en "De turno ahora": nombre y "2 de 2" (naranja si falta alguien).
+class DutyPostHeader extends StatelessWidget {
+  const DutyPostHeader({super.key, required this.name, required this.count, required this.cupo});
+  final String name;
+  final int count;
+  final int cupo;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+        child: Row(children: [
+          Expanded(
+            child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              count == 0 ? 'nadie · 0 de $cupo' : '$count de $cupo',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                  fontWeight: FontWeight.w700, fontSize: 13.5, color: count < cupo ? kOrange : AppColors.muted),
+            ),
+          ),
+        ]),
+      );
 }

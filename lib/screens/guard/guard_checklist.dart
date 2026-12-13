@@ -15,12 +15,17 @@ class GuardChecklistPage extends StatefulWidget {
     required this.post,
     required this.kind,
     this.ordersSeen = false,
+    this.collect = false,
   });
 
   final GuardSession session;
   final Map<String, dynamic> post;
   final String kind; // reception | delivery
   final bool ordersSeen;
+
+  /// "Cambiar de puesto": la página solo junta las marcas y las devuelve (Navigator.pop con la lista);
+  /// quien la abrió manda entrega y recepción juntas en un solo registro.
+  final bool collect;
 
   @override
   State<GuardChecklistPage> createState() => _GuardChecklistPageState();
@@ -69,6 +74,10 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
           if (_marks[i['implement_id']]!.note.trim().isNotEmpty) 'note': _marks[i['implement_id']]!.note.trim(),
         },
     ];
+    if (widget.collect) {
+      Navigator.of(context).pop(items);
+      return;
+    }
     await s.enqueue(GuardOp(
       id: id,
       kind: 'handover',

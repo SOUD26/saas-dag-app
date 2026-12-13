@@ -187,11 +187,13 @@ class GuardStore {
     return s == null ? null : DateTime.tryParse(s)?.toLocal();
   }
 
-  Future<void> setDuty(String? postId) async {
+  /// [keepSince]: al cambiar de puesto el turno sigue, así que "En turno desde" no cambia.
+  Future<void> setDuty(String? postId, {bool keepSince = false}) async {
     if (postId == null) {
       await _p.remove(_k('duty'));
     } else {
-      await _put('duty', {'post_id': postId, 'since': DateTime.now().toIso8601String()});
+      final since = keepSince ? (_map('duty')?['since'] as String?) : null;
+      await _put('duty', {'post_id': postId, 'since': since ?? DateTime.now().toIso8601String()});
     }
   }
 
@@ -301,6 +303,7 @@ class GuardStore {
     'exit': 'exit',
     'verification': 'verification',
     'handover': 'handover',
+    'rotate': 'handover',
     'log': 'log',
     'incident': 'incident',
     'report': 'report',
@@ -504,6 +507,8 @@ class GuardStore {
         return supabase.rpc('record_verification', params: op.params);
       case 'handover':
         return supabase.rpc('record_handover', params: op.params);
+      case 'rotate':
+        return supabase.rpc('rotate_post', params: op.params);
       case 'entry':
         return supabase.rpc('register_entry', params: op.params);
       case 'exit':
