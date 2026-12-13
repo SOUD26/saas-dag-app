@@ -55,6 +55,9 @@ Valen para Claude y para cualquiera que toque el código.
 - Lo que se GUARDA va siempre en 24 h ("07:05", `Clock.store`); el formato solo cambia cómo se ve. El SMS de pánico se queda en 24 h a propósito.
 - Textos que arma el servidor (títulos de alertas y push con `HH24:MI` en SQL) siguen en 24 h; llevarlos al formato de la empresa es un cambio aparte.
 
+## Teléfonos registrados (2026-12-13)
+- Cada instalación crea un identificador (`PhoneId`, `phone_gate.dart`); el guarda lo pide y el admin lo aprueba (`company_phones`, solo por funciones, sin políticas). `companies.phones_required` (apagado por defecto) bloquea SOLO el inicio de turno (`record_verification` con `p_phone_key`, error 22023 que la cola descarta); nunca pánico, login ni cierre de sesión. Lo que llega atrasado (sin señal, >5 min) no se rechaza y un fallo al consultar tampoco bloquea. Dar de baja = `revoked`, nada se borra.
+
 ## Cómo trabajar
 - **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
 - Pendiente fusionar `app-login` a `main`.

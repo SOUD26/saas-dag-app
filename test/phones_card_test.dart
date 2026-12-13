@@ -1,0 +1,49 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/screens/admin/phones_card.dart';
+import 'package:saas_dag_app/screens/guard/phone_gate.dart';
+
+import 'support/layout_check.dart';
+
+Map<String, dynamic> _p(String status, String label, {String who = 'Guarda de Prueba', String? seen = '2026-12-13T15:05:00Z'}) => {
+      'id': 'id-$label',
+      'label': label,
+      'status': status,
+      'requested_by_name': who,
+      'requested_at': '2026-12-13T14:00:00Z',
+      'last_seen_at': seen,
+      'required': true,
+    };
+
+void main() {
+  test('el estado del teléfono decide si se puede iniciar turno', () {
+    expect(const PhoneState(required: false, status: null).canStart, isTrue);
+    expect(const PhoneState(required: true, status: 'approved').canStart, isTrue);
+    expect(const PhoneState(required: true, status: null).canStart, isFalse);
+    expect(const PhoneState(required: true, status: 'pending').canStart, isFalse);
+    expect(const PhoneState(required: true, status: 'revoked').canStart, isFalse);
+    expect(PhoneState.fromJson({'required': true, 'status': 'approved'}).canStart, isTrue);
+    expect(PhoneState.fromJson({}).canStart, isTrue); // respuesta rara: no se bloquea
+  });
+
+  final cases = <String, ({bool required, List<Map<String, dynamic>> rows})>{
+    'vacío y apagado': (required: false, rows: const []),
+    'vacío y encendido (aviso rojo)': (required: true, rows: const []),
+    'un pedido y un aprobado': (
+      required: true,
+      rows: [_p('pending', 'Teléfono de Guarda con un Nombre Muy Largo de Prueba'), _p('approved', 'Teléfono Garita 1')]
+    ),
+    'lista larga con dados de baja': (
+      required: true,
+      rows: [for (var i = 0; i < 8; i++) _p(i < 2 ? 'pending' : i < 6 ? 'approved' : 'revoked', 'Teléfono $i', seen: null)]
+    ),
+  };
+  for (final e in cases.entries) {
+    testWidgets('Teléfonos de la empresa (${e.key}): sin desbordes ni textos partidos (360 y 1280 px)', (tester) async {
+      await checkLayout(
+        tester,
+        () => PhonesCard(companyId: 'x', initialRows: e.value.rows, initialRequired: e.value.required),
+        label: 'Teléfonos ${e.key}',
+      );
+    });
+  }
+}
