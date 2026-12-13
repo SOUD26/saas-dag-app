@@ -460,7 +460,7 @@ class PanicHost extends StatefulWidget {
   State<PanicHost> createState() => _PanicHostState();
 }
 
-class _PanicHostState extends State<PanicHost> {
+class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _open = [];
   bool _hadOpen = false; // hubo pánicos abiertos: al quedar vacío hay que apagar también la sirena y la pantalla roja nativas
   bool _loaded = false;
@@ -500,6 +500,7 @@ class _PanicHostState extends State<PanicHost> {
       return;
     }
     TopLayer.attach(this, _layer);
+    WidgetsBinding.instance.addObserver(this);
     _load();
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
@@ -540,7 +541,10 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   void dispose() {
-    if (widget.testOpen == null) TopLayer.detach(this);
+    if (widget.testOpen == null) {
+      TopLayer.detach(this);
+      WidgetsBinding.instance.removeObserver(this);
+    }
     _poll?.cancel();
     _reshowT?.cancel();
     _alarm?.cancel();
@@ -628,13 +632,24 @@ class _PanicHostState extends State<PanicHost> {
     } catch (_) {}
   }
 
-  /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande.
-  void _reshowDue() {
+  /// Al volver a abrir la app (con el mismo usuario en 2 teléfonos, el otro pudo cerrar el caso mientras este
+  /// estaba dormido) se lee la base ANTES de mostrar nada: una alarma vieja no debe quedar en pantalla.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_load());
+  }
+
+  /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande, si el pánico sigue abierto.
+  Future<void> _reshowDue() async {
     if (_minimized.isEmpty || !mounted) return;
     final now = DateTime.now();
     final due = [for (final en in _minimized.entries) if (now.difference(en.value) >= _reshowAfter) en.key];
     if (due.isEmpty) return;
-    setState(() => due.forEach(_minimized.remove));
+    await _load(); // quita los cerrados o atendidos por otro teléfono antes de volver a sonar
+    if (!mounted) return;
+    final still = [for (final id in due) if (_open.any((e) => e['id'] == id)) id];
+    if (still.isEmpty) return;
+    setState(() => still.forEach(_minimized.remove));
     _syncAlarm();
   }
 
@@ -771,7 +786,7 @@ class _PanicHostState extends State<PanicHost> {
       if (first) {
         _mine[e['id'] as String] = e;
       } else {
-        _say(e, 'Otra persona ya lo está atendiendo.');
+        _say(e, 'Ese pánico ya lo atiende otra persona o ya se cerró.');
       }
     } catch (_) {
       _say(e, 'No se pudo marcar. Revise la señal.');
@@ -792,6 +807,7 @@ class _PanicHostState extends State<PanicHost> {
       final r = await supabase.rpc('panic_arrive', params: {'p_id': e['id'], 'p_lat': pos?.lat, 'p_lng': pos?.lng});
       if (place.hasFix) unawaited(sendPlaceEvidence('arrival', e['id'] as String, place));
       final m = Map<String, dynamic>.from(r as Map);
+      if (m['closed'] == true) await _load(); // ya se cerró: la pantalla se va sola
       if (m['ok'] == true) {
         _arrived.add(e['id'] as String);
       } else {
