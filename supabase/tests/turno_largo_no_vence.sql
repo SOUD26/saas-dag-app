@@ -12,16 +12,17 @@ create function pg_temp.t(r text, nombre text, cond boolean) returns text langua
 do $$
 declare
   co uuid := gen_random_uuid(); s uuid := gen_random_uuid();
-  g uuid; largo uuid := gen_random_uuid(); normal uuid := gen_random_uuid(); r text := '';
+  g uuid; g2 uuid; largo uuid := gen_random_uuid(); normal uuid := gen_random_uuid(); r text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Turno Largo');
   g := pg_temp.mk(co, 'Guarda Largo', 'guardalargo');
+  g2 := pg_temp.mk(co, 'Guarda Normal', 'guardanormal');  -- un guarda tiene un solo puesto a la vez
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio largo', 14.6, -90.5);
   insert into public.site_posts (id, company_id, site_id, name, shift_hours)
   values (largo, co, s, 'Puesto 24 h', 24), (normal, co, s, 'Puesto 8 h', 8);
   insert into public.post_handovers (company_id, site_id, post_id, actor_id, kind, result, created_at, happened_at, client_id)
-  select co, s, p, g, 'reception', 'ok', now() - interval '20 hours', now() - interval '20 hours', gen_random_uuid()
-    from unnest(array[largo, normal]) p;
+  select co, s, x.p, x.g, 'reception', 'ok', now() - interval '20 hours', now() - interval '20 hours', gen_random_uuid()
+    from (values (largo, g), (normal, g2)) x(p, g);
 
   r := pg_temp.t(r, 'V1 puesto de 24 h: a las 20 h sigue de turno',
     exists (select 1 from private.post_holders(s) where post_id = largo and not stale));

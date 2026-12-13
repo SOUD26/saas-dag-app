@@ -260,6 +260,14 @@ class GuardSession extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Lo reemplazaron en su puesto (otro guarda lo recibió lleno) y aún no ha recibido otro: quién, cuál y a qué hora.
+  Map<String, dynamic>? get dutyLost {
+    final l = ctx?['duty_lost'];
+    if (l is! Map || l['post_id'] == null || store.dutyPostId != null) return null;
+    if (l['site_id'] != siteId) return null;
+    return Map<String, dynamic>.from(l);
+  }
+
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
   bool staleReception = false;
 
@@ -269,7 +277,13 @@ class GuardSession extends ChangeNotifier {
   void _adoptServerDuty(Map<String, dynamic> s) {
     staleReception = false;
     if (store.dutyPostId != null) {
-      final handoverPending = store.outbox.any((o) => o.kind == 'handover');
+      final handoverPending = store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate');
+      // Otro guarda recibió este puesto lleno y lo reemplazó: el teléfono deja de decir que lo tiene.
+      final lost = store.context?['duty_lost'];
+      if (!handoverPending && store.context?['duty'] == null && lost is Map && lost['post_id'] == store.dutyPostId) {
+        store.setDuty(null);
+        return;
+      }
       if (!dutyExpired(store.context?['duty'], localSince: store.dutySince, handoverPending: handoverPending)) return;
       store.setDuty(null);
       staleReception = true;

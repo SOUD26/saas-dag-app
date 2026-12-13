@@ -438,34 +438,87 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     return (lat: lat, lng: lng);
   }
 
-  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts) {
-    return showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (ctx) => guardFrame(
-        ctx,
-        Dialog(
-          insetPadding: const EdgeInsets.all(18),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const GuardTitle('¿En qué puesto está?'),
-                for (final p in posts)
-                  GuardButton(
-                    icon: Icons.shield_rounded,
-                    label: p['name'] as String? ?? 'Puesto',
-                    color: gNavy,
-                    height: 76,
-                    onTap: () => Navigator.of(ctx).pop(p),
-                  ),
-              ],
+  /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
+  /// recibir igual (el saliente pudo irse sin entregar), pero se avisa antes a quién deja sin puesto.
+  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts, {String? exclude}) async {
+    final s = _s;
+    final occ = <String, Map<String, dynamic>>{};
+    try {
+      final rows = await supabase.rpc('post_occupancy', params: {'p_site': s?.siteId}).timeout(const Duration(seconds: 6));
+      for (final r in rows as List<dynamic>) {
+        final m = Map<String, dynamic>.from(r as Map);
+        occ[m['post_id'] as String] = m;
+      }
+    } catch (_) {
+      // Sin señal: se elige sin ver quién está.
+    }
+    if (!mounted) return null;
+    final me = supabase.auth.currentUser?.id;
+    List<Map<String, dynamic>> others(Map<String, dynamic>? o) => [
+          for (final g in (o?['guards'] as List<dynamic>? ?? const []))
+            if ((g as Map)['guard_id'] != me) Map<String, dynamic>.from(g),
+        ];
+    String? occText(Map<String, dynamic>? o) {
+      if (o == null) return null;
+      final cupo = (o['cupo'] as num?)?.toInt() ?? 1;
+      final all = [for (final g in (o['guards'] as List<dynamic>? ?? const [])) Map<String, dynamic>.from(g as Map)];
+      final names = all.map((g) => (g['guard_id'] == me ? 'usted' : '${g['name'] ?? 'Guarda'}')).join(', ');
+      if (all.isEmpty) return 'Libre · lleva $cupo ${cupo == 1 ? 'guarda' : 'guardas'}';
+      if (all.length < cupo) return '${all.length} de $cupo · $names';
+      return 'Completo · $names';
+    }
+
+    final list = [for (final p in posts) if (p['id'] != exclude) p];
+    if (list.isEmpty) return null;
+    Map<String, dynamic>? chosen;
+    if (list.length == 1 && exclude == null) {
+      chosen = list.first;
+    } else {
+      chosen = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (ctx) => guardFrame(
+          ctx,
+          Dialog(
+            insetPadding: const EdgeInsets.all(18),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  GuardTitle(exclude == null ? '¿En qué puesto está?' : '¿A qué puesto se cambia?'),
+                  for (final p in list)
+                    GuardButton(
+                      icon: Icons.shield_rounded,
+                      label: p['name'] as String? ?? 'Puesto',
+                      sub: occText(occ[p['id']]),
+                      color: gNavy,
+                      height: 76,
+                      onTap: () => Navigator.of(ctx).pop(p),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+    if (chosen == null || !mounted) return null;
+    final o = occ[chosen['id']];
+    final there = others(o);
+    final cupo = (o?['cupo'] as num?)?.toInt() ?? 1;
+    if (o != null && there.length >= cupo) {
+      final oldest = there.first; // la lista viene por hora de llegada: el que lleva más tiempo va primero
+      final who = there.map((g) => '${g['name'] ?? 'Otro guarda'}').join(', ');
+      final ok = await askYesNo(context, '${chosen['name']} está completo',
+          sub: '$who ya ${there.length == 1 ? 'lo tiene' : 'lo tienen'}. Lo correcto es que primero se lo entreguen. '
+              'Si lo recibe igual, ${oldest['name'] ?? 'el otro guarda'} queda sin puesto y su supervisor recibe un aviso.',
+          yes: 'Recibirlo igual',
+          no: 'Elegir otro',
+          color: gRed);
+      if (!ok) return null;
+    }
+    return chosen;
   }
 
   /// Sin ubicación no se inicia el turno (decisión de Isaac, 2026-12-05): se explica qué falta y el botón lo arregla.
@@ -510,12 +563,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           title: 'Este sitio no tiene puestos', sub: 'Llame a su supervisor.', color: gOrange, icon: Icons.info_rounded);
       return;
     }
-    var post = s.myPost ?? posts.first;
-    if (posts.length > 1) {
-      final chosen = await _choosePost(posts);
-      if (chosen == null || !mounted) return;
-      post = chosen;
-    }
+    final post = await _choosePost(posts.length > 1 ? posts : [s.myPost ?? posts.first]);
+    if (post == null || !mounted) return;
     final siteId = site['site_id'] as String;
 
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
@@ -665,6 +714,84 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ]),
       ),
     ];
+  }
+
+  /// Cambiar de puesto dentro del mismo sitio sin cerrar el turno: entrega lo del puesto viejo, recibe lo del
+  /// nuevo y se manda en un solo registro (sirve sin señal). El turno, el latido y las alertas siguen igual.
+  Future<void> _rotate() async {
+    final s = _s;
+    final from = s?.dutyPost;
+    if (s == null || from == null) return;
+    final to = await _choosePost(s.posts, exclude: from['id'] as String);
+    if (to == null || !mounted) return;
+    var ordersSeen = false;
+    final orders = ((to['orders'] as String?) ?? '').trim();
+    if (orders.isNotEmpty) {
+      final ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => _OrdersPage(postName: to['name'] as String? ?? 'Puesto', orders: orders)),
+      );
+      if (ok != true || !mounted) return;
+      ordersSeen = true;
+    }
+    final give = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute(builder: (_) => GuardChecklistPage(session: s, post: from, kind: 'delivery', collect: true)),
+    );
+    if (give is! List || !mounted) return;
+    final take = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute(
+          builder: (_) => GuardChecklistPage(session: s, post: to, kind: 'reception', ordersSeen: ordersSeen, collect: true)),
+    );
+    if (take is! List || !mounted) return;
+    final id = newId();
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'rotate',
+      label: 'Cambio de puesto · ${from['name']} → ${to['name']}',
+      at: DateTime.now(),
+      params: {
+        'p_client_id': id,
+        'p_from_post': from['id'],
+        'p_from_items': give,
+        'p_to_post': to['id'],
+        'p_to_items': take,
+        'p_orders_seen': ordersSeen,
+        'p_shift_id': s.shift?['id'],
+        'p_lat': null,
+        'p_lng': null,
+        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    ));
+    await s.store.setDuty(to['id'] as String, keepSince: true);
+    _changed();
+    await s.sync();
+    if (!mounted) return;
+    _changed();
+    final stuck = s.store.rejected.any((o) => o.id == id) || s.store.held.any((o) => o.id == id);
+    final res = s.store.results[id];
+    final sev = res is Map
+        ? ((res['reception'] as Map?)?['severity'] ?? (res['delivery'] as Map?)?['severity']) as String?
+        : null;
+    if (stuck) {
+      await showDone(context,
+          title: 'Aún no se acepta el cambio',
+          sub: 'Quedó guardado en el teléfono y se vuelve a intentar. No lo repita; avise a su supervisor.',
+          color: gRed,
+          icon: Icons.error_rounded);
+    } else if (res == null) {
+      await showDone(context,
+          title: 'Cambio guardado en el teléfono',
+          sub: 'No hay señal. Se enviará solo cuando vuelva. Ya está en ${to['name']}.',
+          color: gAmber,
+          icon: Icons.cloud_off_rounded);
+    } else if (sev != null) {
+      await showDone(context,
+          title: 'Ahora está en ${to['name']}, con novedades',
+          sub: 'Se avisó al supervisor. Su turno sigue.',
+          color: sev == 'red' ? gRed : gOrange,
+          icon: Icons.report_rounded);
+    } else {
+      await showDone(context, title: 'Ahora está en ${to['name']}', sub: 'Entregó ${from['name']}. Su turno sigue.');
+    }
   }
 
   Future<void> _deliver() async {
@@ -905,9 +1032,19 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               await openAppSettings();
             },
           ),
+        // Lo reemplazaron en su puesto: se le dice quién y cuándo (antes el teléfono seguía diciendo que lo tenía).
+        if (duty == null && s.dutyLost != null)
+          GuardAlertBanner(
+            level: GuardAlertLevel.orange,
+            icon: Icons.person_off_rounded,
+            title: 'Ya no tiene el puesto ${s.dutyLost!['post'] ?? ''}',
+            sub: '${s.dutyLost!['by'] ?? 'Otro guarda'} lo recibió'
+                '${DateTime.tryParse('${s.dutyLost!['at']}') != null ? ' a las ${hhmm(DateTime.parse('${s.dutyLost!['at']}').toLocal())}' : ''}'
+                '. Reciba otro puesto o llame a su supervisor.',
+          ),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
         if (duty == null) ...[
-          GuardMainButton(label: 'Iniciar turno', onTap: _startShift),
+          GuardMainButton(label: s.dutyLost != null ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
             child: Text(
@@ -976,6 +1113,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ),
           if (phone != null && phone.isNotEmpty) GuardRow(icon: Icons.phone_rounded, label: 'Llamar a mi supervisor', onTap: () => _call(phone)),
+          if (duty != null && s.posts.length > 1)
+            GuardRow(icon: Icons.swap_horiz_rounded, label: 'Cambiar de puesto', sub: 'Dentro de este sitio, sin cerrar el turno', onTap: _rotate),
           if (duty != null) GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', sub: 'Al terminar su turno', onTap: _deliver),
         ]),
         if (s.faults.isNotEmpty)
