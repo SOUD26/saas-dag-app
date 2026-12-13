@@ -146,7 +146,9 @@ class _ShiftsViewState extends State<ShiftsView> {
       ),
     ];
 
-    if (list.isEmpty) {
+    if (d.shiftsFailed) {
+      children.add(ShiftsFailedNotice(onRetry: widget.reload));
+    } else if (list.isEmpty) {
       children.add(EmptyState(
         Icons.event_note_outlined,
         _upcoming
@@ -174,6 +176,50 @@ class _ShiftsViewState extends State<ShiftsView> {
     }
 
     return AdminPage(onRefresh: widget.reload, children: children);
+  }
+}
+
+/// Aviso cuando la lista de turnos no cargó (el resto del panel sí). Nunca se muestra
+/// "No hay turnos" en ese caso: sería falso.
+class ShiftsFailedNotice extends StatelessWidget {
+  const ShiftsFailedNotice({super.key, required this.onRetry});
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF2B866)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB26A00)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'La lista de turnos no cargó. Las alertas y el resto del panel sí están al día.',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(0, 44))),
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Volver a cargar'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

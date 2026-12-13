@@ -296,6 +296,7 @@ class AdminData {
     this.companies = const [],
     this.isSuper = false,
     this.shifts = const [],
+    this.shiftsFailed = false,
     this.staff = const [],
     this.perms = const [],
     this.userPerms = const {},
@@ -366,6 +367,9 @@ class AdminData {
 
   /// Turnos de los últimos 30 días y los próximos 30 (con su resultado).
   final List<AShift> shifts;
+
+  /// La lista de turnos no cargó (el resto del panel sí).
+  final bool shiftsFailed;
 
   List<AShift> shiftsOf(String guardId) =>
       shifts.where((x) => x.guardId == guardId).toList();
@@ -549,7 +553,10 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .gte('starts_at', nowUtc.subtract(const Duration(days: 30)).toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
-      .limit(2000));
+      .limit(2000))
+      // Opcional: si la lista de turnos falla (p. ej. se pasa de tiempo), el panel y las
+      // alertas cargan igual; la pestaña Turnos avisa que no cargó.
+      .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
   // Opcionales: si fallan, el panel sigue.
   final supF = _run(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
   final docF = cid == null
@@ -585,7 +592,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final guardRows = guardRowsAll.where(mine).toList();
   final guardIds = {for (final r in guardRows) r['id'] as String};
   final siteIds = {for (final r in siteRows) r['id'] as String};
-  final shiftRows = shiftRowsAll.where(mine).toList();
+  final shiftRows = (shiftRowsAll ?? const <Map<String, dynamic>>[]).where(mine).toList();
 
   final assign = <String, Set<String>>{};
   for (final r in assignRows) {
@@ -728,6 +735,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
         ),
     ],
     assign: assign,
+    shiftsFailed: shiftRowsAll == null,
     shifts: [
       for (final r in shiftRows)
         AShift(
