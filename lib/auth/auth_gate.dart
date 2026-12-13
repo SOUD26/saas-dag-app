@@ -99,13 +99,31 @@ class _AuthGateState extends State<AuthGate> {
     await _fetch(userId);
   }
 
+  /// Suma a la ficha el formato de hora de la empresa. Va aparte a propósito: si no se puede leer
+  /// (sin señal o base sin actualizar) se queda con el que ya estaba guardado y la entrada nunca falla por esto.
+  Future<Map<String, dynamic>> _withTimeFormat(String userId, Map<String, dynamic> row) async {
+    final out = Map<String, dynamic>.from(row);
+    final co = out['companies'];
+    if (co is! Map || out['company_id'] == null) return out;
+    String? fmt;
+    try {
+      final c = await supabase.from('companies').select('time_format').eq('id', out['company_id'] as String).maybeSingle();
+      fmt = c?['time_format'] as String?;
+    } catch (_) {
+      fmt = (await ProfileCache.read(userId))?.timeFormat;
+    }
+    out['companies'] = {...Map<String, dynamic>.from(co), 'time_format': fmt};
+    return out;
+  }
+
   Future<void> _fetch(String userId) async {
     try {
-      final row = await supabase
+      final fetched = await supabase
           .from('profiles')
-          .select('id, role, full_name, active, company_id, companies(name, code, time_format), clients(name)')
+          .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
           .eq('id', userId)
           .maybeSingle();
+      final row = fetched == null ? null : await _withTimeFormat(userId, fetched);
       final prof = row == null ? null : Profile.fromRow(row);
       if (prof != null && prof.active) {
         await ProfileCache.save(userId, row!);
