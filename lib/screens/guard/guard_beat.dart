@@ -97,12 +97,19 @@ class GuardBeat {
     var p = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 15)));
     if (p.accuracy > 100) {
+      // Se escucha el GPS como mucho 30 s en total y la suscripción SIEMPRE se cancela (también al vencer el plazo).
+      final done = Completer<Position?>();
+      final sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high))
+          .listen((x) {
+        if (x.accuracy <= 100 && !done.isCompleted) done.complete(x);
+      }, onError: (_) {
+        if (!done.isCompleted) done.complete(null);
+      });
       try {
-        p = await Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high))
-            .firstWhere((x) => x.accuracy <= 100)
-            .timeout(const Duration(seconds: 30));
-      } catch (_) {
-        // Sin mejor lectura: queda la primera.
+        final better = await done.future.timeout(const Duration(seconds: 30), onTimeout: () => null);
+        if (better != null) p = better;
+      } finally {
+        await sub.cancel();
       }
     }
     return p;
