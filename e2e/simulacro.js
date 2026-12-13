@@ -269,7 +269,14 @@ async function escribir(p, textoNota) {
     // Volver (tocar la pastilla) trae la pantalla grande; se reintenta por si la animación de volver del caso aún corre.
     let grande = false;
     for (let i = 0; i < 3 && !grande; i++) {
-      await ui.tap(sup, /PÁNICO ACTIVO/, { wait: 2500 });
+      // Hay nodos contenedores cuyo texto también dice "PÁNICO ACTIVO" (ocupan toda la pantalla): se toca el más pequeño, la pastilla.
+      const c = await sup.page.evaluate(() => {
+        const ns = [...document.querySelectorAll('flt-semantics')].filter((e) => /PÁNICO ACTIVO/.test(e.getAttribute('aria-label') || ''));
+        const rs = ns.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).sort((a, b) => a.width * a.height - b.width * b.height);
+        return rs.length ? { x: rs[0].x + rs[0].width / 2, y: rs[0].y + rs[0].height / 2 } : null;
+      });
+      if (c) await sup.page.mouse.click(c.x, c.y);
+      await sup.page.waitForTimeout(2500);
       grande = await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 8000 }).then(() => true, () => false);
     }
     if (!grande) {
