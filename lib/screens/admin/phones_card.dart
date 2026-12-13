@@ -23,6 +23,25 @@ class PhonesCard extends StatefulWidget {
   State<PhonesCard> createState() => _PhonesCardState();
 }
 
+/// Pantalla completa con la tarjeta de teléfonos: a donde lleva el aviso "Un guarda pide registrar su teléfono".
+class PhonesPage extends StatelessWidget {
+  const PhonesPage({super.key, required this.companyId, @visibleForTesting this.initialRows, @visibleForTesting this.initialRequired});
+  final String? companyId;
+  final List<Map<String, dynamic>>? initialRows;
+  final bool? initialRequired;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Teléfonos de la empresa')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [PhonesCard(companyId: companyId, initialRows: initialRows, initialRequired: initialRequired)],
+          ),
+        ),
+      );
+}
+
 class _PhonesCardState extends State<PhonesCard> {
   List<Map<String, dynamic>>? _rows;
   bool? _required;

@@ -97,6 +97,10 @@ class _AdminHomeState extends State<AdminHome> {
       openAlertChat(context, c['alert_id']!, onChanged: _load);
       return;
     }
+    if (NoticeRouter.instance.take(NoticeRouter.isPhoneRequest) != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhonesPage(companyId: _data!.companyId)));
+      return;
+    }
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
     openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
