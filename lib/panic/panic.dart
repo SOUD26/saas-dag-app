@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
@@ -16,6 +17,8 @@ import '../push/native_alarm.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../screens/sites/alert_attend.dart' show lastGpsPlace, readGps;
+import '../screens/sites/alert_chat.dart' show AlertChatPage;
+import '../screens/sites/case_panel.dart' show closeCaseFlow;
 import '../screens/sites/site_location.dart' show MapButtons;
 import '../supabase.dart';
 import '../widgets/line_icons.dart';
@@ -442,10 +445,16 @@ class _CancelWindowDialogState extends State<_CancelWindowDialog> {
 /// Envuelve la pantalla del supervisor y del administrador: escucha los pánicos de su sitio/empresa,
 /// muestra la alerta a pantalla completa con sonido y vibración, y ofrece el botón SOS.
 class PanicHost extends StatefulWidget {
-  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true});
+  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true, this.testOpen, this.testMinimized = const {}});
   final Profile profile;
   final Widget child;
   final bool showButton;
+
+  /// Solo para pruebas de diseño: pánicos ya cargados (sin servidor, sin sirena) dibujados dentro del propio widget.
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testOpen;
+  @visibleForTesting
+  final Set<String> testMinimized;
 
   @override
   State<PanicHost> createState() => _PanicHostState();
@@ -464,7 +473,15 @@ class _PanicHostState extends State<PanicHost> {
   ({String id, String text})? _notice;
   Timer? _poll;
   Timer? _alarm;
+  Timer? _reshowT;
   DateTime? _firstSeen;
+  // Pánicos reducidos a una pastilla roja ("Ver caso / Más opciones"): la pantalla grande no encierra a nadie.
+  // Si siguen sin atender, la pantalla grande vuelve sola a los 2 min. Atender o cerrar los saca de aquí.
+  final Map<String, DateTime> _minimized = {};
+  static const _reshowAfter = Duration(minutes: 2);
+
+  /// Pánicos abiertos que se muestran en pantalla grande (los reducidos no).
+  List<Map<String, dynamic>> get _full => [for (final e in _open) if (!_minimized.containsKey(e['id'])) e];
   RealtimeChannel? _channel;
   // Sin monitoreo (solo administración): hueco abierto con alerta roja y silencio local de 10 min.
   bool _gap = false;
@@ -475,6 +492,13 @@ class _PanicHostState extends State<PanicHost> {
   @override
   void initState() {
     super.initState();
+    if (widget.testOpen != null) {
+      _open = List.of(widget.testOpen!);
+      for (final id in widget.testMinimized) {
+        _minimized[id] = DateTime.now();
+      }
+      return;
+    }
     TopLayer.attach(this, _layer);
     _load();
     if (widget.profile.role != AppRole.monitoreo) {
@@ -482,6 +506,7 @@ class _PanicHostState extends State<PanicHost> {
       unawaited(_warmContacts());
     }
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _load());
+    _reshowT = Timer.periodic(const Duration(seconds: 5), (_) => _reshowDue());
     try {
       _channel = supabase
           .channel('panic-${widget.profile.id}')
@@ -515,8 +540,9 @@ class _PanicHostState extends State<PanicHost> {
 
   @override
   void dispose() {
-    TopLayer.detach(this);
+    if (widget.testOpen == null) TopLayer.detach(this);
     _poll?.cancel();
+    _reshowT?.cancel();
     _alarm?.cancel();
     sirenStop();
     try {
@@ -602,17 +628,86 @@ class _PanicHostState extends State<PanicHost> {
     } catch (_) {}
   }
 
+  /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande.
+  void _reshowDue() {
+    if (_minimized.isEmpty || !mounted) return;
+    final now = DateTime.now();
+    final due = [for (final en in _minimized.entries) if (now.difference(en.value) >= _reshowAfter) en.key];
+    if (due.isEmpty) return;
+    setState(() => due.forEach(_minimized.remove));
+    _syncAlarm();
+  }
+
+  void _minimize(Map<String, dynamic> e) {
+    setState(() => _minimized[e['id'] as String] = DateTime.now());
+    unawaited(NativeAlarm.stopAll()); // calla también la sirena nativa; vuelve con la pantalla grande
+    _syncAlarm();
+  }
+
+  void _restore(String id) {
+    setState(() => _minimized.remove(id));
+    _syncAlarm();
+  }
+
+  Future<String?> _alertIdFor(String eventId) async {
+    try {
+      final r = await supabase.from('alerts').select('id').eq('source', 'panic').eq('source_id', eventId).limit(1).maybeSingle();
+      return r?['id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// "Ver caso / Más opciones": la alarma se reduce a la pastilla roja y se abre el caso. No se cierra nada.
+  Future<void> _openCase(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    _minimize(e);
+    if (!mounted) return;
+    if (id == null) {
+      _say(e, 'No se pudo abrir el caso. Revise la señal; la alarma quedó reducida arriba.');
+      return;
+    }
+    final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String?;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: siteName, onChanged: _load),
+    ));
+    if (mounted) await _load();
+  }
+
+  /// El guarda marcó "fue un error": quien lo recibe lo confirma llamando y cierra el caso con su nota.
+  Future<void> _falseAlarm(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    if (id == null) {
+      if (mounted) _say(e, 'No se pudo abrir el cierre. Revise la señal e intente de nuevo.');
+      return;
+    }
+    if (!mounted) return;
+    // El cierre abre un cuadro de diálogo: la alarma se reduce un momento para que se vea y se pueda escribir.
+    _minimize(e);
+    final ok = await closeCaseFlow(context, id,
+        hasGuard: e['sender_role'] == 'guard',
+        title: 'Falsa alarma confirmada',
+        initialOutcome: 'justified',
+        reasonLabel: 'Nota (obligatoria): con quién habló y por qué es falsa alarma');
+    if (!mounted) return;
+    if (!ok) _restore(e['id'] as String); // no se cerró: la alarma vuelve completa
+    await _load();
+  }
+
   void _syncAlarm() {
     unawaited(_loadPeers());
-    if (_open.isEmpty && !_gapShown) {
+    _minimized.removeWhere((id, _) => !_open.any((e) => e['id'] == id)); // atendido o cerrado: ya no hay qué reducir
+    if (_full.isEmpty && !_gapShown) {
       _alarm?.cancel();
       _alarm = null;
       _firstSeen = null;
       sirenStop();
       // Si el pánico se cerró (otro lo atendió o el administrador cerró el caso) la sirena y la notificación del
       // teléfono también se apagan solas, sin recargar la app.
-      if (_hadOpen || !_loaded) unawaited(NativeAlarm.stopAll());
-      _hadOpen = false;
+      if (_open.isEmpty) {
+        if (_hadOpen || !_loaded) unawaited(NativeAlarm.stopAll());
+        _hadOpen = false;
+      }
       _loaded = true;
       return;
     }
@@ -629,7 +724,7 @@ class _PanicHostState extends State<PanicHost> {
 
     beep();
     _alarm = Timer.periodic(const Duration(seconds: 2), (t) {
-      if (_open.isEmpty && !_gapShown) return;
+      if (_full.isEmpty && !_gapShown) return;
       beep();
       // Después de 2 minutos sin atender, más insistente.
       final waited = DateTime.now().difference(_firstSeen ?? DateTime.now());
@@ -643,7 +738,7 @@ class _PanicHostState extends State<PanicHost> {
 
   /// Números de emergencia del sitio del pánico (se cargan una vez).
   List<EmergencyNumber> _numsFor(String? siteId) {
-    if (siteId == null) return const [];
+    if (siteId == null || widget.testOpen != null) return const [];
     final have = _siteNums[siteId];
     if (have != null) return have;
     _siteNums[siteId] = const [];
@@ -716,13 +811,16 @@ class _PanicHostState extends State<PanicHost> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => widget.testOpen == null
+      ? widget.child
+      : Stack(fit: StackFit.expand, children: [widget.child, _layer(context)]);
 
   /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
   Widget _layer(BuildContext context) {
-    final showGap = _open.isEmpty && _mine.isEmpty && _gapShown;
+    final showGap = _full.isEmpty && _mine.isEmpty && _gapShown;
     final showMine = _mine.isNotEmpty;
-    final current = _open.isNotEmpty ? _open.first : (showMine ? _mine.values.first : null);
+    final current = _full.isNotEmpty ? _full.first : (showMine ? _mine.values.first : null);
+    final reduced = [for (final e in _open) if (_minimized.containsKey(e['id'])) e];
     final isMine = current != null && _mine.containsKey(current['id']);
     return Stack(
       children: [
@@ -772,6 +870,41 @@ class _PanicHostState extends State<PanicHost> {
             child: Material(
               color: isMine ? Colors.orange.shade900 : _red,
               child: SafeArea(child: _alertView(current, isMine)),
+            ),
+          ),
+        // Pánico reducido: pastilla roja fija arriba, al centro (no tapa los botones de las esquinas). Toca para volver.
+        if (current == null && reduced.isNotEmpty)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Material(
+                    color: _red,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => _restore(reduced.first['id'] as String),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.warning_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text('PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
       ],
@@ -847,7 +980,16 @@ class _PanicHostState extends State<PanicHost> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.w800)),
                 ),
-              if (!mine) btn(widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO', () => _attend(e)),
+              // Si quien lo envió marcó "fue un error": primero confirmar llamándolo y cerrar como falsa alarma.
+              if (!mine && e['guard_cancel_at'] != null) btn('LLAMÉ Y ES FALSA ALARMA', () => _falseAlarm(e)),
+              if (!mine)
+                btn(
+                  e['guard_cancel_at'] != null
+                      ? 'SIGUE EN PELIGRO · ${widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'}'
+                      : (widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'),
+                  () => _attend(e),
+                  solid: e['guard_cancel_at'] == null,
+                ),
               if (mine && !_arrived.contains(e['id']) && widget.profile.role != AppRole.monitoreo)
                 btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
                   if (!_arriving) _arrive(e);
@@ -860,6 +1002,7 @@ class _PanicHostState extends State<PanicHost> {
                 MapButtons(lat: lat, lng: lng, big: true, light: true),
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
+              if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada
               if (mine) btn('OCULTAR', () => setState(() => _mine.remove(e['id'])), solid: false), // no cierra el caso
             ],
           ),
