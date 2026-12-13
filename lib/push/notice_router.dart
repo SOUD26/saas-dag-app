@@ -51,4 +51,7 @@ class NoticeRouter with WidgetsBindingObserver {
   /// Relevo o alerta del sitio: se abre la ficha del sitio (supervisor o administrador).
   static bool isRelief(Map<String, String> m) =>
       ((m['kind'] ?? '').startsWith('relief') || m['kind'] == 'alert') && (m['site_id'] ?? '').isNotEmpty;
+
+  /// Un guarda pidió registrar su teléfono: el administrador abre la pantalla para aprobarlo o rechazarlo.
+  static bool isPhoneRequest(Map<String, String> m) => m['kind'] == 'phone_request';
 }

@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/push/notice_router.dart';
 import 'package:saas_dag_app/screens/admin/phones_card.dart';
 import 'package:saas_dag_app/screens/guard/phone_gate.dart';
 
@@ -46,4 +48,25 @@ void main() {
       );
     });
   }
+
+  for (final w in [360.0, 1280.0]) {
+    testWidgets('Pantalla a la que lleva el aviso del pedido (${w.toInt()} px): se dibuja sin errores', (tester) async {
+      tester.view.physicalSize = Size(w, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: PhonesPage(companyId: 'x', initialRows: [_p('pending', 'Teléfono de Guarda Aviso')], initialRequired: true),
+      ));
+      await tester.pump();
+      expect(find.text('Teléfonos de la empresa'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('el aviso de pedido de teléfono se reconoce solo por su tipo', () {
+    expect(NoticeRouter.isPhoneRequest({'kind': 'phone_request'}), isTrue);
+    expect(NoticeRouter.isPhoneRequest({'kind': 'alert', 'site_id': 's'}), isFalse);
+    expect(NoticeRouter.isRelief({'kind': 'phone_request'}), isFalse);
+    expect(NoticeRouter.isCase({'kind': 'phone_request'}), isFalse);
+  });
 }
