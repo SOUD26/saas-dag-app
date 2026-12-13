@@ -7,9 +7,10 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../sites/site_data.dart' show kYellow;
 import 'admin_ui.dart' show kOk;
+import '../../util/clock.dart';
 
 String coverHm(DateTime? d) =>
-    d == null ? '' : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    d == null ? '' : timeOf(d);
 
 /// Texto corto de urgencia que debe coincidir con el estado de cubrir (null = alerta sin cubrir).
 ({String label, Color color, String hint})? coverHeadline(String? state, DateTime? eta) {

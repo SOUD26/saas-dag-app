@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../sites/case_panel.dart' show changeCaseFlow, roleLabel;
 import 'admin_ui.dart';
+import '../../util/clock.dart';
 
 /// Una justificación de una alerta de presencia (fuera del puesto, GPS apagado, sin señales) hecha por una persona.
 /// Vale 30 minutos; si la condición sigue, sale una alerta nueva. Aquí el administrador las ve con calma, una a una.
@@ -226,7 +227,7 @@ class _JustCard extends StatelessWidget {
       case 'reaparecio':
         return 'Venció y la alerta volvió a salir';
       case 'vigente':
-        return 'Vigente hasta las ${j.expires.hour.toString().padLeft(2, '0')}:${j.expires.minute.toString().padLeft(2, '0')}';
+        return 'Vigente hasta las ${timeOf(j.expires)}';
       default:
         return 'Venció; la condición ya había terminado';
     }

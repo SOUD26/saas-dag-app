@@ -9,6 +9,7 @@ import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/site_data.dart' show kOrange;
 import 'shift_cover.dart';
+import '../../util/clock.dart';
 
 /// Tarjeta de estado de un sitio (de `supervisor_overview`): quién está de turno, si llegó a
 /// tiempo, próximo turno, alertas, números de emergencia, reportes con foto y visitas dentro.
@@ -20,7 +21,7 @@ abstract final class _Board {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
     if (d == null) return '';
     final t =
-        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+        timeOf(d);
     final now = DateTime.now();
     if (d.year == now.year && d.month == now.month && d.day == now.day)
       return t;
@@ -64,7 +65,7 @@ abstract final class _Board {
     ];
     final now = DateTime.now();
     final t =
-        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+        timeOf(d);
     final diff = DateTime(d.year, d.month, d.day)
         .difference(DateTime(now.year, now.month, now.day))
         .inDays;

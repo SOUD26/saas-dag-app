@@ -8,6 +8,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import '../guard/patrol_code.dart';
 import 'patrol_print.dart';
 import 'site_data.dart' show kOrange;
+import '../../util/clock.dart';
 
 // Rondas con puntos QR. Diseño: `plan-rondas-qr-y-sin-senal`.
 // El administrador y el supervisor del sitio crean los puntos (el código se asigna solo), imprimen el QR
@@ -17,7 +18,7 @@ String _two(int n) => n.toString().padLeft(2, '0');
 String _when(String? iso) {
   if (iso == null) return '—';
   final d = DateTime.parse(iso).toLocal();
-  return '${_two(d.day)}/${_two(d.month)} ${_two(d.hour)}:${_two(d.minute)}';
+  return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
 }
 
 String _everyText(int minutes) {

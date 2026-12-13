@@ -7,6 +7,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import 'alert_chat.dart' show AlertChatPage;
 import 'photo_request.dart' show openPhotoRequest;
 import 'site_data.dart' show EditContact, kOrange;
+import '../../util/clock.dart';
 
 // Reportes de punto con foto (fase 1). Diseño en `plan-reportes-foto`.
 // El servidor sortea los avisos, vence los que no se cumplen (pg_cron) y crea las alertas.
@@ -40,7 +41,7 @@ String _two(int n) => n.toString().padLeft(2, '0');
 String _when(String? iso) {
   if (iso == null) return '—';
   final d = DateTime.parse(iso).toLocal();
-  return '${_two(d.day)}/${_two(d.month)} ${_two(d.hour)}:${_two(d.minute)}';
+  return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
 }
 
 const _statusLabel = {
@@ -408,7 +409,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     return TimeOfDay(hour: int.parse(s.substring(0, 2)), minute: int.parse(s.substring(3, 5)));
   }
 
-  String _fmtTime(TimeOfDay? t) => t == null ? 'elegir' : '${_two(t.hour)}:${_two(t.minute)}';
+  String _fmtTime(TimeOfDay? t) => t == null ? 'elegir' : Clock.hm(t.hour, t.minute);
 
   Future<void> _saveSettings() async {
     final data = <String, dynamic>{
@@ -486,7 +487,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
   Future<void> _pickTime(String key) async {
     final t = await showTimePicker(context: context, initialTime: _time(key) ?? const TimeOfDay(hour: 22, minute: 0));
     if (t == null) return;
-    setState(() => _cfg[key] = '${_two(t.hour)}:${_two(t.minute)}:00');
+    setState(() => _cfg[key] = '${Clock.store(t.hour, t.minute)}:00');
   }
 
   void _showPhoto(String url, String title) {

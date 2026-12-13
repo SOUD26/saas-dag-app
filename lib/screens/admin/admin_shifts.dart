@@ -8,6 +8,7 @@ import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
+import '../../util/clock.dart';
 
 String shiftStatusLabel(AShift x) {
   switch (x.status) {
@@ -569,8 +570,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
     }
   }
 
-  String _t(TimeOfDay t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  String _t(TimeOfDay t) => Clock.hm(t.hour, t.minute);
 
   Future<void> _pickDate() async {
     final p = await showDatePicker(

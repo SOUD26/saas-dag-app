@@ -9,6 +9,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'site_data.dart' show EditContact, kOrange;
+import '../../util/clock.dart';
 
 class PhotoAskGuard {
   const PhotoAskGuard({required this.id, required this.name, this.post, this.ready = true});
@@ -504,5 +505,5 @@ String _two(int n) => n.toString().padLeft(2, '0');
 String _when(String? iso) {
   if (iso == null) return '—';
   final d = DateTime.parse(iso).toLocal();
-  return '${_two(d.day)}/${_two(d.month)} ${_two(d.hour)}:${_two(d.minute)}';
+  return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
 }

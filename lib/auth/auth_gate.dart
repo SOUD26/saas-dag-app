@@ -29,6 +29,7 @@ import '../theme.dart';
 import '../widgets/phone.dart';
 import '../update/update_gate.dart';
 import 'profile_cache.dart';
+import '../util/clock.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
 class AuthGate extends StatefulWidget {
@@ -86,6 +87,7 @@ class _AuthGateState extends State<AuthGate> {
     final saved = await ProfileCache.read(userId);
     if (!mounted || userId != _userId) return;
     if (saved != null) {
+      Clock.setFromDb(saved.timeFormat);
       AlertLive.instance.companyId = saved.role == AppRole.superAdmin ? null : saved.companyId;
       if (saved.role != AppRole.superAdmin) await AppModules.loadSaved();
       if (!mounted || userId != _userId) return;
@@ -101,7 +103,7 @@ class _AuthGateState extends State<AuthGate> {
     try {
       final row = await supabase
           .from('profiles')
-          .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
+          .select('id, role, full_name, active, company_id, companies(name, code, time_format), clients(name)')
           .eq('id', userId)
           .maybeSingle();
       final prof = row == null ? null : Profile.fromRow(row);
@@ -111,6 +113,7 @@ class _AuthGateState extends State<AuthGate> {
         await ProfileCache.remove(userId);
       }
       if (!mounted || userId != _userId) return;
+      Clock.setFromDb(prof?.timeFormat);
       AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
       if (prof != null && prof.role != AppRole.superAdmin) {
         await AppModules.load();

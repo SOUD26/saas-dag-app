@@ -52,6 +52,7 @@ class Profile {
     this.companyCode,
     this.clientName,
     this.companyId,
+    this.timeFormat,
   });
 
   final String id;
@@ -62,6 +63,7 @@ class Profile {
   final String? companyCode;
   final String? clientName;
   final String? companyId; // nulo en el súper admin
+  final String? timeFormat; // '12h' o '24h' (formato de hora de la empresa)
 
   String get firstName {
     final parts = fullName.trim().split(RegExp(r'\s+'));
@@ -83,6 +85,7 @@ class Profile {
       companyCode: company is Map ? company['code'] as String? : null,
       clientName: client is Map ? client['name'] as String? : null,
       companyId: row['company_id'] as String?,
+      timeFormat: company is Map ? company['time_format'] as String? : null,
     );
   }
 }

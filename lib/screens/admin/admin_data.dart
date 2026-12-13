@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, 
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'staff_file.dart';
+import '../../util/clock.dart';
 
 const _gt = Duration(hours: 6); // Guatemala = UTC-6 todo el año
 
@@ -23,7 +24,7 @@ DateTime gtLocal(DateTime t) => t.toUtc().subtract(_gt);
 
 String fmtTime(DateTime t) {
   final l = t.toUtc().subtract(_gt);
-  return '${_2(l.hour)}:${_2(l.minute)}';
+  return timeOf(l);
 }
 
 String fmtDay(DateTime t) {

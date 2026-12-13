@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/staff_file.dart' show isoDate, parseIsoDate;
+import '../../util/clock.dart';
 
 // ───────────────────────── Niveles de alerta ─────────────────────────
 // red = actuar ya · orange = revisar hoy · yellow = revisar cuando se pueda.
@@ -556,19 +557,23 @@ Future<List<(String, String)>> loadClientOptions(String? companyId) async {
 // ───────────────────────── Horarios y consignas ─────────────────────────
 
 class SchedulePreset {
-  const SchedulePreset(this.label, this.from, this.to, this.hours);
-  final String label;
+  const SchedulePreset(this.name, this.from, this.to, this.hours, {this.showHours = false});
+  final String name;
   final String from;
   final String to;
   final int hours;
+  final bool showHours;
+
+  /// El texto sigue el formato de hora de la empresa (12 h o 24 h).
+  String get label => showHours ? '$name · ${fmtTimeText(from)} a ${fmtTimeText(to)}' : name;
 }
 
 const schedulePresets = [
   SchedulePreset('24 h · turnos de 24 h (24x24)', '07:00', '07:00', 24),
   SchedulePreset('24 h · día y noche (turnos de 12 h)', '06:00', '06:00', 12),
-  SchedulePreset('Solo de día · 06:00 a 18:00', '06:00', '18:00', 12),
-  SchedulePreset('Solo de noche · 18:00 a 06:00', '18:00', '06:00', 12),
-  SchedulePreset('Oficina · 07:00 a 17:00', '07:00', '17:00', 10),
+  SchedulePreset('Solo de día', '06:00', '18:00', 12, showHours: true),
+  SchedulePreset('Solo de noche', '18:00', '06:00', 12, showHours: true),
+  SchedulePreset('Oficina', '07:00', '17:00', 10, showHours: true),
 ];
 
 int? presetIndexOf(EditPost p) {
@@ -584,8 +589,8 @@ String scheduleText(EditPost p) {
   final base = i != null
       ? schedulePresets[i].label
       : (p.coverFrom == p.coverTo
-          ? '24 h desde ${p.coverFrom} · turnos de ${p.shiftHours} h'
-          : '${p.coverFrom} a ${p.coverTo} · turnos de ${p.shiftHours} h');
+          ? '24 h desde ${fmtTimeText(p.coverFrom)} · turnos de ${p.shiftHours} h'
+          : '${fmtTimeText(p.coverFrom)} a ${fmtTimeText(p.coverTo)} · turnos de ${p.shiftHours} h');
   return '$base · ${daysText(p.days)}';
 }
 

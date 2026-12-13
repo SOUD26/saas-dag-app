@@ -11,6 +11,7 @@ import 'alert_chat.dart';
 import 'alert_history.dart';
 import 'case_panel.dart' show faultLabel;
 import 'site_data.dart' show kOrange, kYellow;
+import '../../util/clock.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
 // - "Por atender": sin respuesta y sin revisar (7 días). Arriba, compactas; al tocar se abren
@@ -25,7 +26,7 @@ String _hm(String? iso) {
   if (d == null) return '';
   final now = DateTime.now();
   final t =
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      timeOf(d);
   if (d.year == now.year && d.month == now.month && d.day == now.day)
     return 'hoy $t';
   final y = now.subtract(const Duration(days: 1));

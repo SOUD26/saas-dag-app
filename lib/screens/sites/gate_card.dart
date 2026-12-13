@@ -10,6 +10,7 @@ import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../gate/gate_link_page.dart';
 import 'site_data.dart' show kOrange;
+import '../../util/clock.dart';
 
 // Modo garita (plan en `plan-garita`). Dos formas de vincular la computadora/tablet de la garita:
 // 1) en el mismo equipo: el supervisor (presente en el sitio) o el admin entra con su cuenta y toca
@@ -230,7 +231,7 @@ class _GateSiteCardState extends State<GateSiteCard> {
               SelectableText('${code.substring(0, 4)} ${code.substring(4)}',
                   style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 4)),
               if (exp != null)
-                Text('Vence a las ${exp.hour.toString().padLeft(2, '0')}:${exp.minute.toString().padLeft(2, '0')} · un solo uso',
+                Text('Vence a las ${timeOf(exp)} · un solo uso',
                     style: const TextStyle(color: AppColors.muted)),
             ],
           ),

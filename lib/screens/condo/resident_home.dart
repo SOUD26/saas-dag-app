@@ -10,6 +10,7 @@ import '../../widgets/app_nav.dart';
 import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show Pill, kWarn, toast;
 import 'condo_data.dart';
+import '../../util/clock.dart';
 
 class ResidentHome extends StatefulWidget {
   const ResidentHome({super.key, required this.profile});
@@ -153,8 +154,8 @@ class _ResidentHomeState extends State<ResidentHome> {
               if (p['valid_from'] == p['valid_to']) fmtDay(p['valid_from']) else '${fmtDay(p['valid_from'])} al ${fmtDay(p['valid_to'])}',
               if (p['kind'] == 'frequent' || p['kind'] == 'worker')
                 [for (final d in (p['days'] as List? ?? const [])) weekDays[(d as int) - 1]].join(' '),
-              if (p['time_from'] != null) '${hhmmOf(p['time_from'])}–${hhmmOf(p['time_to'])}',
-              if (p['exit_by'] != null) 'sale ${hhmmOf(p['exit_by'])}',
+              if (p['time_from'] != null) '${fmtTimeText(hhmmOf(p['time_from']))}–${fmtTimeText(hhmmOf(p['time_to']))}',
+              if (p['exit_by'] != null) 'sale ${fmtTimeText(hhmmOf(p['exit_by']))}',
               if (p['plate'] != null) '${p['plate']}',
             ].where((x) => x.isNotEmpty).join(' · ')),
             trailing: IconButton(
@@ -353,7 +354,7 @@ class _ResidentHomeState extends State<ResidentHome> {
           child: Column(children: [
           ListTile(
             title: Text('${w['description']}'),
-            subtitle: Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${hhmmOf(w['time_from'])}–${hhmmOf(w['time_to'])}\n'
+            subtitle: Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${fmtTimeText(hhmmOf(w['time_from']))}–${fmtTimeText(hhmmOf(w['time_to']))}\n'
                 '${[for (final x in asList(w['workers'])) x['person_name']].join(', ')}'
                 '${w['status'] == 'rejected' ? '\nMotivo: ${(w['review_note'] as String?)?.isNotEmpty == true ? w['review_note'] : 'la administración no dio motivo'}' : ''}'),
             isThreeLine: true,

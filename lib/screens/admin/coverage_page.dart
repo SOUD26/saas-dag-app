@@ -4,6 +4,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'admin_ui.dart';
+import '../../util/clock.dart';
 
 /// Relevos cubiertos: quién cubrió un puesto porque el relevo no llegó, cuánto tiempo y a quién le tocaba.
 /// Base para el futuro módulo de planilla. A propósito no dice "horas extra": la empresa decide si
@@ -74,7 +75,7 @@ class _CoveragePageState extends State<CoveragePage> {
   static String _two(int n) => n.toString().padLeft(2, '0');
   static String _when(String iso) {
     final d = DateTime.parse(iso).toLocal();
-    return '${_two(d.day)}/${_two(d.month)} ${_two(d.hour)}:${_two(d.minute)}';
+    return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
   }
 
   @override
