@@ -51,12 +51,7 @@ class SiteCardInfo {
   /// Arriba siempre ("Requieren atención"): rojo, naranja (p. ej. sin guarda de turno) o con alertas por atender.
   bool get urgent => level == SiteLevel.red || level == SiteLevel.orange || alerts > 0;
 
-  String get stateWord => switch (level) {
-        SiteLevel.red => 'Actuar ya',
-        SiteLevel.orange => 'Revisar hoy',
-        SiteLevel.yellow => 'Revisar',
-        SiteLevel.ok => 'En orden',
-      };
+  String get stateWord => SiteLevels.word(level);
 
   String get guardsText => onDuty == null ? '—' : (posts == null || posts == 0 ? '$onDuty' : '$onDuty de $posts');
 }

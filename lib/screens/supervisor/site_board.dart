@@ -6,7 +6,7 @@ import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
-import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
+import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/site_data.dart' show kOrange;
 import 'shift_cover.dart';
 
@@ -14,35 +14,8 @@ import 'shift_cover.dart';
 /// tiempo, próximo turno, alertas, números de emergencia, reportes con foto y visitas dentro.
 /// Tocar al guarda abre su detalle (llegada, horas en el puesto, fin de turno, relevo).
 /// La usan la pantalla del supervisor y la central de monitoreo.
-class SiteBoardTile extends StatefulWidget {
-  const SiteBoardTile(
-      {super.key,
-      required this.site,
-      required this.onOpen,
-      this.canMarkSeen = false,
-      this.canMarkArrival = false,
-      this.onChanged});
-  final Map<String, dynamic> site;
-  final void Function(String siteId) onOpen;
-
-  /// Supervisor y administrador pueden marcar "Visto" la llegada tarde; monitoreo solo la ve.
-  final bool canMarkSeen;
-
-  /// Marcar la llegada a mano (supervisor, administrador y monitoreo), con motivo.
-  final bool canMarkArrival;
-  final Future<void> Function()? onChanged;
-
-  /// Para ordenar: los sitios con problemas primero.
-  static int trouble(Map<String, dynamic> s) => _SiteBoardTileState.trouble(s);
-
-  @override
-  State<SiteBoardTile> createState() => _SiteBoardTileState();
-}
-
-class _SiteBoardTileState extends State<SiteBoardTile> {
-  @override
-  Widget build(BuildContext context) => _siteTile(widget.site);
-
+/// Piezas comunes de las tarjetas de sitio (horas, hoja del guarda, puntualidad).
+abstract final class _Board {
   static String _hm(String? iso) {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
     if (d == null) return '';
@@ -109,8 +82,8 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
   }
 
   /// Detalle del guarda de turno: llegada, horas en el puesto, fin del turno y del bloque, relevo.
-  static void _guardSheet(
-      BuildContext context, Map<String, dynamic> g, String siteName, String siteId) {
+  static void _guardSheet(BuildContext context, Map<String, dynamic> g,
+      String siteName, String siteId) {
     final duty = (g['duty'] as Map?) ?? const {};
     final shift = duty['shift'] as Map?;
     final relief = duty['relief'] as Map?;
@@ -231,134 +204,6 @@ class _SiteBoardTileState extends State<SiteBoardTile> {
       ),
     );
   }
-
-  Widget _siteTile(Map<String, dynamic> s) {
-    final duty = [
-      for (final x in (s['on_duty'] as List? ?? const []))
-        Map<String, dynamic>.from(x as Map)
-    ];
-    final posts = (s['posts'] as num?)?.toInt() ?? 0;
-    final pend = (s['pending_alerts'] as num?)?.toInt() ?? 0;
-    final red = (s['pending_red'] as num?)?.toInt() ?? 0;
-    final missing = s['missing_emergency'] as String?;
-    final inside = (s['inside'] as num?)?.toInt();
-    final next = s['next_shift'] as Map?;
-    final active = (s['active'] as bool?) ?? true;
-    final punct = s['punctuality'] as Map?;
-    final photos = s['photo_24h'] as Map?;
-    final pDone = (photos?['done'] as num?)?.toInt() ?? 0;
-    final pMiss = (photos?['missed'] as num?)?.toInt() ?? 0;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Panel(
-        breathing: red > 0, // alerta roja pendiente: la tarjeta respira
-        onTap: () => widget.onOpen(s['id'] as String),
-        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Icon(Icons.place_rounded,
-                color: red > 0 ? AppColors.danger : AppColors.navy),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text((s['name'] as String?) ?? 'Sitio',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800, fontSize: 16)),
-            ),
-            if (!active) const Pill('Inactivo', AppColors.muted),
-            const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
-          ]),
-          const SizedBox(height: 6),
-          // Quién está de turno ahora, con llamada directa.
-          if (posts == 0)
-            const Text('Sin puestos configurados.',
-                style: TextStyle(color: AppColors.muted))
-          else if (duty.isEmpty)
-            const Row(children: [
-              Icon(Icons.person_off_rounded, color: kOrange, size: 20),
-              SizedBox(width: 6),
-              Expanded(
-                child: Text('Sin guarda de turno registrado',
-                    style:
-                        TextStyle(color: kOrange, fontWeight: FontWeight.w700)),
-              ),
-            ])
-          else
-            for (final g in duty)
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () =>
-                    _guardSheet(context, g, (s['name'] as String?) ?? 'Sitio', s['id'] as String),
-                child: Row(children: [
-                  const Icon(Icons.shield_rounded, color: kOk, size: 20),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''} · desde ${_hm(g['since'] as String?)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (g['phone'] != null)
-                    IconButton(
-                      tooltip: 'Llamar al guarda',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.call_rounded, color: kOk),
-                      onPressed: () => callNumber(g['phone'] as String),
-                    ),
-                  const Icon(Icons.info_outline_rounded,
-                      color: AppColors.muted, size: 18),
-                ]),
-              ),
-          if (widget.canMarkSeen)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 32)),
-                onPressed: () async {
-                  final ok = await showSiteCoverPicker(context, s['id'] as String);
-                  if (ok) await widget.onChanged?.call();
-                },
-                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                label: const Text('Cubrir turno'),
-              ),
-            ),
-          if (punct != null)
-            _punctLine(punct,
-                canMark: widget.canMarkSeen,
-                canArrive: widget.canMarkArrival,
-                onChanged: widget.onChanged),
-          if (next != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                  'Próximo turno: ${next['name'] ?? 'Guarda'} a las ${_hm(next['starts_at'] as String?)}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-            ),
-          if (pend > 0 ||
-              missing != null ||
-              (inside ?? 0) > 0 ||
-              pDone + pMiss > 0) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              if (pend > 0)
-                Pill('$pend alerta${pend == 1 ? '' : 's'} por atender',
-                    red > 0 ? AppColors.danger : kOrange),
-              if (missing != null) Pill('Falta $missing', AppColors.danger),
-              if (pDone + pMiss > 0)
-                Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}',
-                    pMiss > 0 ? kOrange : kOk),
-              if ((inside ?? 0) > 0)
-                Pill('$inside visita${inside == 1 ? '' : 's'} dentro',
-                    AppColors.navy),
-            ]),
-          ],
-        ]),
-      ),
-    );
-  }
 }
 
 // ───────────────────────── Tablero de sitios para el teléfono ─────────────────────────
@@ -378,9 +223,12 @@ Future<void> attachAttention(List<Map<String, dynamic>> sites) async {
     };
     for (final s in sites) {
       final a = by['${s['id']}'];
-      s['unanswered'] = a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
-      s['unanswered_min'] = a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
-      s['unanswered_escalated'] = a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
+      s['unanswered'] =
+          a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
+      s['unanswered_min'] =
+          a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
+      s['unanswered_escalated'] =
+          a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
     }
   } catch (_) {
     // Sin este dato la tarjeta usa lo que ya tenía.
@@ -398,7 +246,11 @@ class SiteLevels {
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
     if (red > 0 || ps == 'missing') return SiteLevel.red;
     // Un aviso sin respuesta nunca deja el sitio en verde.
-    if (un > 0 || pend >= 3 || (posts > 0 && noDuty) || ps == 'late' || ps == 'covered_way') {
+    if (un > 0 ||
+        pend >= 3 ||
+        (posts > 0 && noDuty) ||
+        ps == 'late' ||
+        ps == 'covered_way') {
       return SiteLevel.orange;
     }
     if (pend > 0 || s['missing_emergency'] != null || missed > 0) {
@@ -420,7 +272,8 @@ class SiteLevels {
     if (un > 0) {
       final esc = ((s['unanswered_escalated'] as num?) ?? 0).toInt();
       final mins = ((s['unanswered_min'] as num?) ?? 0).toInt();
-      parts.add('$un aviso${un == 1 ? '' : 's'} sin respuesta (${agoMinutes(mins)})'
+      parts.add(
+          '$un aviso${un == 1 ? '' : 's'} sin respuesta (${agoMinutes(mins)})'
           '${esc > 0 ? ' · supervisor sin responder' : ''}');
     }
     switch (l) {
@@ -433,7 +286,8 @@ class SiteLevels {
         if (posts > 0 && noDuty && red == 0) parts.add('Sin guarda');
       case SiteLevel.orange:
         if (pend >= 3) parts.add('$pend alertas por atender');
-        if (posts > 0 && noDuty && ps != 'covered_way') parts.add('Sin guarda de turno');
+        if (posts > 0 && noDuty && ps != 'covered_way')
+          parts.add('Sin guarda de turno');
         if (ps == 'late') parts.add('Guarda llegó tarde');
         if (ps == 'covered_way') parts.add('Alguien va en camino a cubrir');
       case SiteLevel.yellow:
@@ -443,10 +297,22 @@ class SiteLevels {
         }
         if (missed > 0) parts.add('Reportes con foto sin hacer');
       case SiteLevel.ok:
-        if (un == 0) parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
+        if (un == 0)
+          parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
     }
     return parts.join(' · ');
   }
+
+  /// Para ordenar: los sitios con problemas primero.
+  static int trouble(Map<String, dynamic> s) => _Board.trouble(s);
+
+  /// La palabra de la etiqueta de estado (igual en la lista del admin y la del supervisor).
+  static String word(SiteLevel l) => switch (l) {
+        SiteLevel.red => 'Actuar ya',
+        SiteLevel.orange => 'Revisar hoy',
+        SiteLevel.yellow => 'Revisar',
+        SiteLevel.ok => 'En orden',
+      };
 
   /// (punto, fondo, borde) de cada nivel.
   static (Color, Color, Color) colors(SiteLevel l) => switch (l) {
@@ -482,7 +348,7 @@ class SiteLevels {
       return pb
           .compareTo(pa); // a igual nivel, el que tiene más alertas va primero
     }
-    final t = SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a));
+    final t = _Board.trouble(b).compareTo(_Board.trouble(a));
     if (t != 0) return t;
     return ((a['name'] as String?) ?? '')
         .compareTo((b['name'] as String?) ?? '');
@@ -509,125 +375,6 @@ Color _guardRing(Map<String, dynamic> site, Map<String, dynamic> g) {
   return const Color(0xFF2E9E5B);
 }
 
-class SiteStatusCard extends StatelessWidget {
-  const SiteStatusCard(
-      {super.key,
-      required this.site,
-      required this.open,
-      required this.onTap,
-      this.photos = const {}});
-  final Map<String, dynamic> site;
-  final bool open;
-  final VoidCallback onTap;
-  final Map<String, String> photos; // id del guarda → foto
-
-  static const double height =
-      168; // cabe nombre de 2 líneas + estado de 2 líneas + fotos
-
-  @override
-  Widget build(BuildContext context) {
-    final level = SiteLevels.of(site);
-    final (dot, bg, border) = SiteLevels.colors(level);
-    final guards = _dutyGuards(site);
-    // Caben 4 lugares: hasta 4 guardas; con más, 3 fotos y un círculo "+N".
-    final shown = (guards.length <= 4 ? guards : guards.take(3)).toList();
-    final extra = guards.length - shown.length;
-    final card = Material(
-      color:
-          Colors.white.withValues(alpha: 0), // el tinte va en el Ink de abajo
-      child: Ink(
-        height: height,
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(
-              bg,
-              Colors
-                  .white), // el tinte sobre blanco: colores limpios, no apagados
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-              color: open ? AppColors.ink : border, width: open ? 2 : 1),
-          boxShadow: kCardShadow,
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  if (level == SiteLevel.red)
-                    BreathingDot(color: dot)
-                  else
-                    Container(
-                        width: 12,
-                        height: 12,
-                        decoration:
-                            BoxDecoration(color: dot, shape: BoxShape.circle)),
-                  const Spacer(),
-                  Icon(
-                      open
-                          ? Icons.expand_less_rounded
-                          : Icons.expand_more_rounded,
-                      size: 22,
-                      color: AppColors.muted),
-                ]),
-                const SizedBox(height: 6),
-                Text((site['name'] as String?) ?? 'Sitio',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.2)),
-                const SizedBox(height: 3),
-                Text(SiteLevels.label(site, level),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 13, height: 1.25, color: AppColors.ink)),
-                const Spacer(),
-                if (guards.isNotEmpty)
-                  SizedBox(
-                    height: 40,
-                    width: double.infinity,
-                    child: Stack(children: [
-                      for (var i = 0; i < shown.length; i++)
-                        Positioned(
-                          left: i * 33.0,
-                          child: RingAvatar(
-                            name: (shown[i]['name'] as String?) ?? 'Guarda',
-                            url: photos['${shown[i]['guard_id']}'],
-                            color: _guardRing(site, shown[i]),
-                          ),
-                        ),
-                      if (extra > 0)
-                        Positioned(
-                          left: shown.length * 33.0,
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            alignment: Alignment.center,
-                            decoration: const BoxDecoration(
-                                color: Colors.white, shape: BoxShape.circle),
-                            child: Text('+$extra',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.muted)),
-                          ),
-                        ),
-                    ]),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return BreathingSurface(active: level == SiteLevel.red, child: card);
-  }
-}
-
 /// Detalle de un sitio: quién está de turno (con llamada), puntualidad, próximo turno y avisos.
 class SiteDetailsPanel extends StatelessWidget {
   const SiteDetailsPanel(
@@ -636,17 +383,20 @@ class SiteDetailsPanel extends StatelessWidget {
       required this.onOpen,
       this.canMarkSeen = false,
       this.canMarkArrival = false,
+      this.photos = const {},
       this.onChanged});
   final Map<String, dynamic> site;
   final void Function(String siteId) onOpen;
   final bool canMarkSeen;
   final bool canMarkArrival;
+  final Map<String, String> photos; // id del guarda → foto
   final Future<void> Function()? onChanged;
 
   @override
   Widget build(BuildContext context) {
     final level = SiteLevels.of(site);
-    final (_, _, border) = SiteLevels.colors(level);
+    final (dot, tint, border) = SiteLevels.colors(level);
+    final reason = SiteLevels.label(site, level);
     final duty = _dutyGuards(site);
     final posts = ((site['posts'] as num?) ?? 0).toInt();
     final pend = ((site['pending_alerts'] as num?) ?? 0).toInt();
@@ -655,12 +405,14 @@ class SiteDetailsPanel extends StatelessWidget {
     final inside = (site['inside'] as num?)?.toInt();
     final next = site['next_shift'] as Map?;
     final punct = site['punctuality'] as Map?;
-    final photos = site['photo_24h'] as Map?;
-    final pDone = (photos?['done'] as num?)?.toInt() ?? 0;
-    final pMiss = (photos?['missed'] as num?)?.toInt() ?? 0;
+    final photo24 = site['photo_24h'] as Map?;
+    final pDone = (photo24?['done'] as num?)?.toInt() ?? 0;
+    final pMiss = (photo24?['missed'] as num?)?.toInt() ?? 0;
     final name = (site['name'] as String?) ?? 'Sitio';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 14),
+    // Misma tarjeta que la lista de Sitios del admin: franja de color, nombre, estado con palabras
+    // y, debajo, lo que el supervisor hace desde aquí (guardas con llamada, Visto, Llegué, Abrir).
+    final card = Container(
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(18),
@@ -668,126 +420,168 @@ class SiteDetailsPanel extends StatelessWidget {
         boxShadow: kCardShadow,
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(name,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        if (posts == 0)
-          const Text('Sin puestos configurados.',
-              style: TextStyle(color: AppColors.muted))
-        else if (duty.isEmpty)
-          const Text('Sin guarda de turno registrado',
-              style: TextStyle(color: kOrange, fontWeight: FontWeight.w700))
-        else
-          for (final g in duty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(children: [
-                // Botón que abre las opciones del guarda (llamar, relevo, etc.): se ve como botón.
-                Expanded(
-                  child: Material(
-                    color: const Color(0xFFF1F2F5),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: AppColors.line),
-                    ),
-                    child: InkWell(
-                      customBorder: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                      onTap: () =>
-                          _SiteBoardTileState._guardSheet(context, g, name, site['id'] as String),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
-                        child: Row(children: [
-                          RingAvatar(
-                              name: (g['name'] as String?) ?? 'Guarda',
-                              color: _guardRing(site, g),
-                              size: 36),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    'desde ${_SiteBoardTileState._hm(g['since'] as String?)} · ver opciones',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: AppColors.muted, fontSize: 12.5),
-                                  ),
-                                ]),
+        Container(height: 5, color: dot),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Text(name,
+                    style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        height: 1.25)),
+              ),
+              if (site['active'] == false) ...[
+                const SizedBox(width: 8),
+                const Pill('Inactivo', AppColors.muted),
+              ],
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                    color: tint, borderRadius: BorderRadius.circular(12)),
+                child: Text(SiteLevels.word(level),
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w800)),
+              ),
+            ]),
+            if (reason.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(reason,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(height: 10),
+            if (posts == 0)
+              const Text('Sin puestos configurados.',
+                  style: TextStyle(color: AppColors.muted))
+            else if (duty.isEmpty)
+              const Text('Sin guarda de turno registrado',
+                  style: TextStyle(color: kOrange, fontWeight: FontWeight.w700))
+            else
+              for (final g in duty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    // Botón que abre las opciones del guarda (llamar, relevo, etc.): se ve como botón.
+                    Expanded(
+                      child: Material(
+                        color: const Color(0xFFF1F2F5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: const BorderSide(color: AppColors.line),
+                        ),
+                        child: InkWell(
+                          customBorder: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                          onTap: () => _Board._guardSheet(
+                              context, g, name, site['id'] as String),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
+                            child: Row(children: [
+                              RingAvatar(
+                                  name: (g['name'] as String?) ?? 'Guarda',
+                                  url: photos['${g['guard_id']}'],
+                                  color: _guardRing(site, g),
+                                  size: 36),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${g['name'] ?? 'Guarda'}${posts > 1 ? ' · ${g['post'] ?? ''}' : ''}',
+                                        maxLines:
+                                            2, // nombres largos: dos líneas, no cortados
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600),
+                                      ),
+                                      Text(
+                                        'desde ${_Board._hm(g['since'] as String?)} · ver opciones',
+                                        maxLines:
+                                            2, // nombres largos: dos líneas, no cortados
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            color: AppColors.muted,
+                                            fontSize: 12.5),
+                                      ),
+                                    ]),
+                              ),
+                              const Icon(Icons.chevron_right_rounded,
+                                  color: AppColors.ink),
+                            ]),
                           ),
-                          const Icon(Icons.chevron_right_rounded,
-                              color: AppColors.ink),
-                        ]),
+                        ),
                       ),
                     ),
-                  ),
+                    if (g['phone'] != null) ...[
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: 'Llamar al guarda',
+                        style: IconButton.styleFrom(
+                            backgroundColor: AppColors.ink,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(44, 44)),
+                        icon: const Icon(Icons.call_rounded, size: 20),
+                        onPressed: () => callNumber(g['phone'] as String),
+                      ),
+                    ],
+                  ]),
                 ),
-                if (g['phone'] != null) ...[
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    tooltip: 'Llamar al guarda',
-                    style: IconButton.styleFrom(
-                        backgroundColor: AppColors.ink,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(44, 44)),
-                    icon: const Icon(Icons.call_rounded, size: 20),
-                    onPressed: () => callNumber(g['phone'] as String),
-                  ),
-                ],
+            if (punct != null)
+              _Board._punctLine(punct,
+                  canMark: canMarkSeen,
+                  canArrive: canMarkArrival,
+                  onChanged: onChanged),
+            if (next != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                    'Próximo turno: ${next['name'] ?? 'Guarda'} a las ${_Board._hm(next['starts_at'] as String?)}',
+                    style:
+                        const TextStyle(color: AppColors.muted, fontSize: 13)),
+              ),
+            if (pend > 0 ||
+                missing != null ||
+                (inside ?? 0) > 0 ||
+                pDone + pMiss > 0) ...[
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                if (pend > 0)
+                  Pill('$pend alerta${pend == 1 ? '' : 's'} por atender',
+                      red > 0 ? AppColors.danger : kOrange),
+                if (missing != null) Pill('Falta $missing', AppColors.danger),
+                if (pDone + pMiss > 0)
+                  Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}',
+                      pMiss > 0 ? kOrange : kOk),
+                if ((inside ?? 0) > 0)
+                  Pill('$inside visita${inside == 1 ? '' : 's'} dentro',
+                      AppColors.navy),
               ]),
+            ],
+            const SizedBox(height: 10),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46)),
+              onPressed: () => onOpen(site['id'] as String),
+              child: const Text('Abrir el sitio'),
             ),
-        if (punct != null)
-          _SiteBoardTileState._punctLine(punct,
-              canMark: canMarkSeen,
-              canArrive: canMarkArrival,
-              onChanged: onChanged),
-        if (next != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-                'Próximo turno: ${next['name'] ?? 'Guarda'} a las ${_SiteBoardTileState._hm(next['starts_at'] as String?)}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-          ),
-        if (pend > 0 ||
-            missing != null ||
-            (inside ?? 0) > 0 ||
-            pDone + pMiss > 0) ...[
-          const SizedBox(height: 8),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            if (pend > 0)
-              Pill('$pend alerta${pend == 1 ? '' : 's'} por atender',
-                  red > 0 ? AppColors.danger : kOrange),
-            if (missing != null) Pill('Falta $missing', AppColors.danger),
-            if (pDone + pMiss > 0)
-              Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}',
-                  pMiss > 0 ? kOrange : kOk),
-            if ((inside ?? 0) > 0)
-              Pill('$inside visita${inside == 1 ? '' : 's'} dentro',
-                  AppColors.navy),
           ]),
-        ],
-        const SizedBox(height: 10),
-        FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-          onPressed: () => onOpen(site['id'] as String),
-          child: const Text('Abrir el sitio'),
         ),
       ]),
     );
+    return BreathingSurface(active: level == SiteLevel.red, child: card);
   }
 }
 
-/// Dos tarjetas por fila; el detalle del sitio tocado se abre debajo de su fila, a todo el ancho.
-/// Las tarjetas nunca cambian de tamaño ni de lugar.
-class SiteGrid extends StatefulWidget {
+/// Lista de sitios del supervisor: una tarjeta por sitio, ya abierta (sin tocar para ver el detalle).
+/// En teléfono una columna; en pantalla ancha dos o tres, como la lista del admin.
+class SiteGrid extends StatelessWidget {
   const SiteGrid(
       {super.key,
       required this.sites,
@@ -804,51 +598,27 @@ class SiteGrid extends StatefulWidget {
   final Future<void> Function()? onChanged;
 
   @override
-  State<SiteGrid> createState() => _SiteGridState();
-}
-
-class _SiteGridState extends State<SiteGrid> {
-  String? _open;
-
-  @override
   Widget build(BuildContext context) {
-    final sites = widget.sites;
-    final rows = <Widget>[];
-    Widget card(Map<String, dynamic> s) => SiteStatusCard(
-          site: s,
-          open: _open == s['id'],
-          photos: widget.photos,
-          onTap: () => setState(
-              () => _open = _open == s['id'] ? null : s['id'] as String),
-        );
-    for (var i = 0; i < sites.length; i += 2) {
-      final a = sites[i];
-      final b = i + 1 < sites.length ? sites[i + 1] : null;
-      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: card(a)),
-        const SizedBox(width: 10),
-        Expanded(child: b == null ? const SizedBox.shrink() : card(b)),
-      ]));
-      for (final s in <Map<String, dynamic>>[a, if (b != null) b]) {
-        if (_open == s['id']) {
-          rows.add(SiteDetailsPanel(
-              site: s,
-              onOpen: widget.onOpen,
-              canMarkSeen: widget.canMarkSeen,
-              canMarkArrival: widget.canMarkArrival,
-              onChanged: widget.onChanged));
-        }
-      }
-    }
-    return Column(children: [
-      for (var i = 0; i < rows.length; i++) ...[
-        if (i > 0) const SizedBox(height: 10),
-        rows[i]
-      ],
-    ]);
+    return LayoutBuilder(builder: (context, c) {
+      final cols = c.maxWidth >= 960 ? 3 : (c.maxWidth >= 620 ? 2 : 1);
+      const gap = 14.0;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(spacing: gap, runSpacing: gap, children: [
+        for (final s in sites)
+          SizedBox(
+            width: w,
+            child: SiteDetailsPanel(
+                site: s,
+                onOpen: onOpen,
+                photos: photos,
+                canMarkSeen: canMarkSeen,
+                canMarkArrival: canMarkArrival,
+                onChanged: onChanged),
+          ),
+      ]);
+    });
   }
 }
-
 
 /// Línea de puntualidad del turno.
 /// - Llegó tarde: quien puede (supervisor del sitio o administrador) la cierra con "Visto": la tarjeta
@@ -882,8 +652,11 @@ class _PunctualityLineState extends State<PunctualityLine> {
       await widget.onChanged?.call();
     } catch (e) {
       if (mounted) {
-        toast(context,
-            '$e'.contains('ya no está activo') ? 'Ese aviso ya no está activo.' : failMsg);
+        toast(
+            context,
+            '$e'.contains('ya no está activo')
+                ? 'Ese aviso ya no está activo.'
+                : failMsg);
       }
     }
     if (mounted) setState(() => _busy = false);
@@ -938,7 +711,8 @@ class _PunctualityLineState extends State<PunctualityLine> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
           FilledButton(
               onPressed: () => Navigator.pop(ctx, c.text.trim()),
               child: const Text('Marcar llegada')),
@@ -961,15 +735,16 @@ class _PunctualityLineState extends State<PunctualityLine> {
   Widget build(BuildContext context) {
     final p = widget.p;
     final who = (p['name'] as String?) ?? 'Guarda';
-    final at = _SiteBoardTileState._hm(p['scheduled'] as String?);
+    final at = _Board._hm(p['scheduled'] as String?);
     final late = (p['late_min'] as num?)?.toInt() ?? 0;
     final seenBy = (p['seen_by'] as String?) ?? 'el supervisor';
-    final seenAt = _SiteBoardTileState._hm(p['seen_at'] as String?);
-    final started = _SiteBoardTileState._hm(p['started_at'] as String?);
+    final seenAt = _Board._hm(p['seen_at'] as String?);
+    final started = _Board._hm(p['started_at'] as String?);
     final via = p['via'] as String?;
     // Cómo se supo que llegó (cuando no fue iniciando turno en la app).
     final how = switch (via) {
-      'handover' => ' · recibió el puesto a las $started sin iniciar turno en la app',
+      'handover' =>
+        ' · recibió el puesto a las $started sin iniciar turno en la app',
       'manual' =>
         ' · llegada marcada por $seenBy a las $seenAt (${p['arrival_reason'] ?? 'sin motivo'})',
       _ => '',
@@ -1005,15 +780,15 @@ class _PunctualityLineState extends State<PunctualityLine> {
       'covered_way' => (
           Icons.directions_walk_rounded,
           kOrange,
-          'En camino: ${p['covered_by'] ?? 'otra persona'} · salió ${_SiteBoardTileState._hm(p['cover_at'] as String?)}'
+          'En camino: ${p['covered_by'] ?? 'otra persona'} · salió ${_Board._hm(p['cover_at'] as String?)}'
               '${(p['covered_by'] != null && p['covered_by'] == p['name']) ? '' : ' (turno de $who, ${at.isEmpty ? '' : 'de las $at'})'}'
         ),
       'covered' => (
           Icons.swap_horiz_rounded,
           kOk,
           p['cover_arrived_at'] != null
-              ? 'Cubriendo: ${p['covered_by'] ?? 'otra persona'} · en el sitio desde las ${_SiteBoardTileState._hm(p['cover_arrived_at'] as String?)}'
-              : '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_SiteBoardTileState._hm(p['covered_from'] as String?)}'
+              ? 'Cubriendo: ${p['covered_by'] ?? 'otra persona'} · en el sitio desde las ${_Board._hm(p['cover_arrived_at'] as String?)}'
+              : '$who (turno de las $at) · cubierto por ${p['covered_by'] ?? 'otra persona'} desde las ${_Board._hm(p['covered_from'] as String?)}'
         ),
       'clock' => (
           Icons.watch_later_outlined,
@@ -1032,45 +807,52 @@ class _PunctualityLineState extends State<PunctualityLine> {
         : (widget.canMark && status == 'clock'
             ? _reviewClock
             : (widget.canArrive && status == 'missing' ? _arrived : null));
-    final label = status == 'late' ? 'Visto' : (status == 'clock' ? 'Revisar hora' : 'Marcar llegada');
+    final label = status == 'late'
+        ? 'Visto'
+        : (status == 'clock' ? 'Revisar hora' : 'Marcar llegada');
     // Cubrir: el guarda no llega, se enfermó o se retiró (no aplica a turnos ya terminados o cerrados).
-    final canCover = widget.canMark && canCoverState(p['state'] as String?) && status != 'covered_way';
+    final canCover = widget.canMark &&
+        canCoverState(p['state'] as String?) &&
+        status != 'covered_way';
     return Padding(
       padding: const EdgeInsets.only(top: 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (status == 'covered_way')
-          CoverArriveButton(shiftId: '${p['shift_id']}', onChanged: widget.onChanged),
+          CoverArriveButton(
+              shiftId: '${p['shift_id']}', onChanged: widget.onChanged),
         Row(children: [
-        Icon(icon, color: color, size: 18),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(text,
-              style: TextStyle(
-                  color: color, fontSize: 13, fontWeight: FontWeight.w600),
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis),
-        ),
-        if (action != null) ...[
-          const SizedBox(width: 8),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 38),
-                padding: const EdgeInsets.symmetric(horizontal: 14)),
-            onPressed: _busy ? null : action,
-            child: _busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(label),
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text,
+                style: TextStyle(
+                    color: color, fontSize: 13, fontWeight: FontWeight.w600),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis),
           ),
-        ],
-      ]),
+          if (action != null) ...[
+            const SizedBox(width: 8),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 14)),
+              onPressed: _busy ? null : action,
+              child: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(label),
+            ),
+          ],
+        ]),
         if (canCover)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 32)),
+              style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 32)),
               onPressed: _busy ? null : _cover,
               icon: const Icon(Icons.swap_horiz_rounded, size: 18),
               label: const Text('Cubrir turno'),
@@ -1097,7 +879,8 @@ class _PhoneRowState extends State<_PhoneRow> {
 
   Future<Map<String, dynamic>?> _load() async {
     try {
-      final rows = await supabase.rpc('site_guard_presence', params: {'p_site': widget.siteId});
+      final rows = await supabase
+          .rpc('site_guard_presence', params: {'p_site': widget.siteId});
       for (final r in (rows as List<dynamic>)) {
         final m = Map<String, dynamic>.from(r as Map);
         if (m['guard_id'] == widget.guardId) return m;
@@ -1111,7 +894,8 @@ class _PhoneRowState extends State<_PhoneRow> {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _f,
       builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) return const SizedBox.shrink();
+        if (snap.connectionState != ConnectionState.done)
+          return const SizedBox.shrink();
         final p = snap.data;
         String text;
         Color? color;
@@ -1122,12 +906,20 @@ class _PhoneRowState extends State<_PhoneRow> {
           final seen = DateTime.tryParse('${p['seen_at']}')?.toLocal();
           final ago = seen == null ? null : DateTime.now().difference(seen);
           final parts = <String>[
-            ago == null ? 'visto hace ?' : (ago.inMinutes < 1 ? 'visto ahora' : 'visto hace ${_SiteBoardTileState._dur(ago)}'),
-            if (p['battery'] != null) 'batería ${p['battery']} %${p['charging'] == true ? ' (cargando)' : ''}',
+            ago == null
+                ? 'visto hace ?'
+                : (ago.inMinutes < 1
+                    ? 'visto ahora'
+                    : 'visto hace ${_Board._dur(ago)}'),
+            if (p['battery'] != null)
+              'batería ${p['battery']} %${p['charging'] == true ? ' (cargando)' : ''}',
             if (p['inside_site'] == true) 'en el sitio',
-            if (p['inside_site'] == false) 'fuera del sitio${p['distance_m'] != null ? ' (a ${p['distance_m']} m)' : ''}',
+            if (p['inside_site'] == false)
+              'fuera del sitio${p['distance_m'] != null ? ' (a ${p['distance_m']} m)' : ''}',
           ];
-          final missing = [for (final m in (p['missing'] as List? ?? const [])) '$m'];
+          final missing = [
+            for (final m in (p['missing'] as List? ?? const [])) '$m'
+          ];
           if (missing.isNotEmpty) parts.add('falta: ${missing.join(', ')}');
           text = parts.join(' · ');
           if (missing.isNotEmpty || p['inside_site'] == false) color = kOrange;
@@ -1135,13 +927,21 @@ class _PhoneRowState extends State<_PhoneRow> {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.smartphone_rounded, color: color ?? AppColors.navy, size: 22),
+            Icon(Icons.smartphone_rounded,
+                color: color ?? AppColors.navy, size: 22),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Teléfono', style: TextStyle(color: AppColors.muted, fontSize: 13)),
-                Text(text, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: color)),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Teléfono',
+                        style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                    Text(text,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            color: color)),
+                  ]),
             ),
           ]),
         );
