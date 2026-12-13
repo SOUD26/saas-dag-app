@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import '../admin/admin_ui.dart' show toast;
+import '../../util/clock.dart';
 
 /// Verde de "todo en orden" (el tema aún no tiene uno).
 const kOk = Color(0xFF2E7D32);
@@ -56,7 +57,7 @@ String fmtLocal(Object? iso) {
   final d = DateTime.tryParse(iso)?.toLocal();
   if (d == null) return '';
   String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+  return '${two(d.day)}/${two(d.month)} ${timeOf(d)}';
 }
 
 String isoDay(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -152,13 +153,13 @@ class TimeButton extends StatelessWidget {
           helpText: label,
           initialTime: TimeOfDay(hour: int.tryParse(parts[0]) ?? 7, minute: int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0),
           builder: (ctx, child) =>
-              MediaQuery(data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true), child: child!),
+              MediaQuery(data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: Clock.use24h), child: child!),
         );
-        if (t != null) onChanged('${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+        if (t != null) onChanged(Clock.store(t.hour, t.minute));
       },
       style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
       icon: const Icon(Icons.schedule_rounded),
-      label: Text('$label ${value ?? '—'}'),
+      label: Text('$label ${value == null ? '—' : fmtTimeText(value)}'),
     );
   }
 }

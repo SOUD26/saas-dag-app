@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast;
+import '../../util/clock.dart';
 
 /// Mensaje en español de un error del servidor (las funciones del turno ya explican en claro).
 String _msg(Object e, String fallback) =>
@@ -15,7 +16,7 @@ String _msg(Object e, String fallback) =>
 
 String _hm(DateTime d) {
   final l = d.toLocal();
-  return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  return timeOf(l);
 }
 
 /// ¿Se puede cubrir un turno en este estado? (lo mismo que valida el servidor)

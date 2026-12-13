@@ -1,4 +1,5 @@
 import '../place.dart';
+import '../util/clock.dart';
 
 /// Texto del SMS de respaldo del pánico: cabe en un solo mensaje (160 caracteres) y sin tildes,
 /// que obligarían a partirlo. La ubicación nunca se recorta; si falta espacio se acortan los nombres.
@@ -12,7 +13,8 @@ String panicSmsText({
   String? phone,
 }) {
   final l = start.toLocal();
-  final hm = '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  // El SMS de pánico siempre va en 24 h: más corto y sin AM/PM que se preste a confusión (lo leen personas fuera de la app).
+  final hm = Clock.store(l.hour, l.minute);
   final age = pos.at == null ? null : now.difference(pos.at!);
   // Una posición de más de 12 horas puede ser de otro puesto: se dice que no hay.
   final where = !pos.hasFix || (age != null && age.inHours >= 12)

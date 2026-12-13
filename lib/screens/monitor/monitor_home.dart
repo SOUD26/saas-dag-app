@@ -19,6 +19,7 @@ import '../../modules.dart';
 import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
+import '../../util/clock.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
 /// alertas de todos los sitios de la empresa y relevo por código.
@@ -431,7 +432,7 @@ class _MonitorHomeState extends State<MonitorHome> {
 
   String _hhmm(DateTime? d) => d == null
       ? ''
-      : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      : timeOf(d);
 
   Widget _dutyCard() {
     final st = _status;

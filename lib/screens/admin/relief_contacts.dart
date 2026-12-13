@@ -7,6 +7,7 @@ import '../../theme.dart';
 import '../sites/alert_chat.dart' show openAlertChat;
 import '../supervisor/shift_cover.dart' show showCoverDialog;
 import 'admin_ui.dart' show Panel, toast;
+import '../../util/clock.dart';
 
 /// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
 /// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
@@ -46,7 +47,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
   static String _hm(String? iso) {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
     if (d == null) return '';
-    return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    return timeOf(d);
   }
 
   List<Map<String, dynamic>> _list(String k) =>

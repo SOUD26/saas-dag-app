@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import 'site_data.dart' show siteDbError;
+import '../../util/clock.dart';
 
 // "Tiempos de alertas" del sitio: cuánto debe pasar para que las alertas de presencia del guarda
 // (GPS apagado, fuera del puesto, sin señales) pasen a naranja y a roja. Solo administrador y súper admin
@@ -154,7 +155,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
   String _when(String iso) {
     final d = DateTime.parse(iso).toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+    return '${two(d.day)}/${two(d.month)} ${timeOf(d)}';
   }
 
   @override

@@ -38,6 +38,7 @@ import '../../gps_status.dart';
 import 'guard_beat.dart';
 import 'guard_ui.dart';
 import 'pending_report_banner.dart';
+import 'phone_gate.dart';
 import 'readers.dart' show newId;
 import '../supervisor/shift_cover.dart' show coverArrive;
 
@@ -569,6 +570,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
     if (!s.store.recentlyVerified(siteId)) {
+      // Si la empresa exige teléfonos registrados, este debe estarlo (solo el inicio de turno).
+      if (!await ensurePhoneAllowed(context)) return;
+      if (!mounted) return;
       final pos = await _locate();
       if (!mounted) return;
       final id = newId();
@@ -590,6 +594,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           'p_fallback_reason': 'reconocimiento facial no instalado',
           'p_photo_path': null,
           'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+          'p_phone_key': await PhoneId.get(),
         },
       ));
       await s.store.markVerified(siteId);

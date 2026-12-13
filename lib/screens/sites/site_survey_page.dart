@@ -5,6 +5,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'site_data.dart' show surveyQuestions, surveyAnswered, surveyValueText;
+import '../../util/clock.dart';
 
 /// Levantamiento de seguridad de un sitio, en su propia pantalla. Lo llenan el supervisor
 /// (en el lugar) o el admin, también en un sitio ya aprobado (`save_site_survey`).
@@ -65,8 +66,6 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
 
   static final _hoursRe = RegExp(r'^(\d{2}:\d{2}) a (\d{2}:\d{2})$');
 
-  String _two(int n) => n.toString().padLeft(2, '0');
-
   Future<void> _pickHour(bool from) async {
     final cur = _hoursRe.firstMatch((_a['horario'] as String?) ?? '');
     final txt = cur == null ? (from ? '07:00' : '18:00') : cur.group(from ? 1 : 2)!;
@@ -76,12 +75,12 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
       initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
       helpText: from ? 'Abre a las' : 'Cierra a las',
       builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: Clock.use24h),
         child: child!,
       ),
     );
     if (t == null) return;
-    final v = '${_two(t.hour)}:${_two(t.minute)}';
+    final v = Clock.store(t.hour, t.minute);
     setState(() {
       final a = cur?.group(1) ?? '07:00';
       final b = cur?.group(2) ?? '18:00';
@@ -114,7 +113,7 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
             child: OutlinedButton.icon(
               onPressed: () => _pickHour(true),
               icon: const Icon(Icons.schedule_rounded),
-              label: Text('Abre ${m.group(1)}'),
+              label: Text('Abre ${fmtTimeText(m.group(1))}'),
             ),
           ),
           const SizedBox(width: 8),
@@ -122,7 +121,7 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
             child: OutlinedButton.icon(
               onPressed: () => _pickHour(false),
               icon: const Icon(Icons.schedule_rounded),
-              label: Text('Cierra ${m.group(2)}'),
+              label: Text('Cierra ${fmtTimeText(m.group(2))}'),
             ),
           ),
         ]),

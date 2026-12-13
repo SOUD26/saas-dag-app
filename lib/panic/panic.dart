@@ -22,6 +22,7 @@ import '../screens/sites/case_panel.dart' show closeCaseFlow;
 import '../screens/sites/site_location.dart' show MapButtons;
 import '../supabase.dart';
 import '../widgets/line_icons.dart';
+import '../util/clock.dart';
 
 const _red = Color(0xFFC62828);
 const _darkRed = Color(0xFF8E0000);
@@ -44,7 +45,7 @@ Future<Place> _quickPosition() => readPlace(limit: const Duration(milliseconds: 
 
 String _hhmm(DateTime d) {
   final l = d.toLocal();
-  return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  return timeOf(l);
 }
 
 Future<void> _call(String phone) async {

@@ -17,6 +17,8 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'escalation_card.dart';
+import 'phones_card.dart';
+import 'time_format_card.dart';
 import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
 import '../../modules.dart';
@@ -483,6 +485,8 @@ class _Dashboard extends StatelessWidget {
         SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        TimeFormatCard(key: ValueKey(d.companyId), companyId: d.companyId, onChanged: reload),
+        PhonesCard(key: ValueKey(d.companyId), companyId: d.companyId),
         const AppErrorsCard(),
         PhotoOverviewCard(
           key: ValueKey(d.companyId),

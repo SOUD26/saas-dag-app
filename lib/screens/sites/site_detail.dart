@@ -31,6 +31,7 @@ import 'site_supervisors_card.dart';
 import 'visit_history.dart';
 import 'visitor_photos.dart';
 import '../guard/readers.dart' show fmtPlate;
+import '../../util/clock.dart';
 
 /// Ficha del sitio. El administrador aprueba, devuelve, edita y activa/desactiva.
 /// El supervisor ve sus sitios y edita sus propuestas mientras no estén aprobadas.
@@ -1519,8 +1520,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final today =
         d.year == now.year && d.month == now.month && d.day == now.day;
     return today
-        ? '${two(d.hour)}:${two(d.minute)}'
-        : '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+        ? timeOf(d)
+        : '${two(d.day)}/${two(d.month)} ${timeOf(d)}';
   }
 
   Widget _entriesCard(SiteFull s) {

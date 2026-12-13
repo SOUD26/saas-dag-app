@@ -14,6 +14,7 @@ import 'case_panel.dart';
 import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show MapButtons, SiteMapButtons;
+import '../../util/clock.dart';
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
 /// la administración y monitoreo (y es el mismo modelo que ve el guarda): burbujas grandes por
@@ -48,7 +49,7 @@ String chatTime(String? iso) {
   if (d == null) return '';
   final now = DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
-  final t = '${two(d.hour)}:${two(d.minute)}';
+  final t = timeOf(d);
   if (d.year == now.year && d.month == now.month && d.day == now.day) return 'hoy $t';
   return '${two(d.day)}/${two(d.month)} $t';
 }
@@ -159,7 +160,7 @@ bool alertNeedsCover(Map<String, dynamic>? a) =>
 String _hmLocal(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
   if (d == null) return '';
-  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  return timeOf(d);
 }
 
 /// Tarjeta "quién va a cubrir y cuándo llega" de una alerta con cobertura. Con [onArrive], quien cubre
