@@ -124,7 +124,12 @@ class _Cell extends StatelessWidget {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) => _build(c.maxWidth));
+
+  Widget _build(double width) {
+    // Con muchas opciones (administrador: 6) la celda es angosta: el círculo se achica para caber.
+    final circle = width.isFinite ? (width - 2).clamp(40.0, 62.0) : 62.0;
+    final ring = circle < 56 ? 4.0 : 5.0;
     if (selected) {
       return Semantics(
         button: true,
@@ -141,16 +146,16 @@ class _Cell extends StatelessWidget {
                   clipBehavior: Clip.none,
                   children: [
                     Container(
-                      width: 62,
-                      height: 62,
+                      width: circle,
+                      height: circle,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [AppColors.navyLight, AppColors.ink]),
-                        border: Border.all(color: AppColors.bgBottom, width: 5),
+                        border: Border.all(color: AppColors.bgBottom, width: ring),
                         boxShadow: const [BoxShadow(color: Color(0x5914161A), blurRadius: 14, offset: Offset(0, 6))],
                       ),
-                      child: LineIcon(item.icon, size: 28, color: Colors.white),
+                      child: LineIcon(item.icon, size: circle < 56 ? 24 : 28, color: Colors.white),
                     ),
                     if (item.badge > 0) Positioned(top: -4, right: -4, child: _badge()),
                   ],

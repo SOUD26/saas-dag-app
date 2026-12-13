@@ -30,6 +30,19 @@ class LineIcons {
   static const door = LineIconData(paths: ['M6 21V4a1 1 0 011-1h10a1 1 0 011 1v17', 'M4 21h16', 'M14 12v.5']);
   static const bell = LineIconData(paths: ['M6 16v-4.5a6 6 0 0112 0V16l1.5 2h-15z', 'M10 20.5a2 2 0 004 0']);
   static const more = LineIconData(circles: [(5, 12, 1.3), (12, 12, 1.3), (19, 12, 1.3)]);
+  static const panel = LineIconData(rects: [(4, 4, 7, 7, 1.5), (13, 4, 7, 7, 1.5), (4, 13, 7, 7, 1.5), (13, 13, 7, 7, 1.5)]);
+  static const flag = LineIconData(paths: ['M5 21V4', 'M5 4h12l-2.5 4 2.5 4H5']);
+  static const pin = LineIconData(
+    paths: ['M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z'],
+    circles: [(12, 9.5, 2.5)],
+  );
+  static const calendar = LineIconData(paths: ['M4 10h16', 'M8 3v4M16 3v4'], rects: [(4, 5, 16, 15, 2)]);
+  static const building = LineIconData(paths: [
+    'M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16',
+    'M15 9h4a1 1 0 011 1v11',
+    'M3 21h18',
+    'M8 8h3M8 12h3M8 16h3',
+  ]);
   static const supervisor = LineIconData(
     paths: ['M4 14v-2a8 8 0 0116 0v2'],
     rects: [(3, 14, 4, 5, 1.5), (17, 14, 4, 5, 1.5)],

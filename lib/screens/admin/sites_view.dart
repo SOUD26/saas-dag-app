@@ -282,29 +282,12 @@ class _SitesViewState extends State<SitesView> {
     final others = d.sites.where((s) => s.status == 'returned' || s.status == 'draft').toList();
     final shown = activeCards.where((s) => matchesQuery(s, _q)).toList();
     final groups = groupSites(shown, _sort);
-    final onDuty = activeCards.fold<int>(0, (n, s) => n + (s.onDuty ?? 0));
-    final open = activeCards.fold<int>(0, (n, s) => n + s.alerts);
     final canReorder = _sort == SitesSort.mine && d.companyId != null && _extra.isNotEmpty;
 
     return AdminPage(
       onRefresh: widget.reload,
       children: [
-        SectionHead(
-          'Sitios (${approved.length})',
-          trailing: FilledButton.icon(
-            style: smallBtn(),
-            onPressed: _new,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Nuevo sitio'),
-          ),
-        ),
-        Text(
-          '${activeCards.length} activos · $onDuty guarda${onDuty == 1 ? '' : 's'} en turno · '
-          '$open alerta${open == 1 ? '' : 's'} por atender',
-          style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
-        ),
-        const SizedBox(height: 6),
-        const SizedBox(height: 10),
+        // Sin título ni resumen (Isaac, 2026-12-12): lo importante son las tarjetas.
         _searchRow(activeCards),
         const SizedBox(height: 10),
         _sortRow(canReorder),
@@ -376,35 +359,19 @@ class _SitesViewState extends State<SitesView> {
         onQuery: (v) => setState(() => _q = v),
         onMap: () => openSitesMap(context, sites: cards, onOpen: _open),
         menu: _menu(),
+        onNew: _new,
       );
 
-  Widget _sortRow(bool canReorder) {
-    Widget chip(SitesSort v, String label) => ChoiceChip(
-          label: Text(label),
-          selected: _sort == v,
-          onSelected: (_) => setState(() {
-            _sort = v;
-            if (v != SitesSort.mine) _reorder = false;
-          }),
-        );
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        const Text('Ordenar el resto por:', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.muted)),
-        chip(SitesSort.mine, 'Mi orden'),
-        chip(SitesSort.supervisor, 'Supervisor'),
-        chip(SitesSort.region, 'Provincia'),
-        if (canReorder)
-          TextButton.icon(
-            onPressed: () => setState(() => _reorder = !_reorder),
-            icon: Icon(_reorder ? Icons.check_rounded : Icons.swap_vert_rounded),
-            label: Text(_reorder ? 'Listo' : 'Cambiar orden'),
-          ),
-      ],
-    );
-  }
+  Widget _sortRow(bool canReorder) => SitesSortBar(
+        sort: _sort,
+        onSort: (v) => setState(() {
+          _sort = v;
+          if (v != SitesSort.mine) _reorder = false;
+        }),
+        canReorder: canReorder,
+        reordering: _reorder,
+        onReorder: () => setState(() => _reorder = !_reorder),
+      );
 
   /// Accesos que antes ocupaban una fila arriba de la lista (Isaac, 2026-12-12): ahora en "Más".
   List<SitesMenuItem> _menu() {

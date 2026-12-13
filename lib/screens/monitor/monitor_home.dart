@@ -24,7 +24,11 @@ import 'wake.dart';
 /// alertas de todos los sitios de la empresa y relevo por código.
 /// También la usa un supervisor que cubre monitoreo con un código ([covering]).
 class MonitorHome extends StatefulWidget {
-  const MonitorHome({super.key, required this.profile, this.covering = false, this.asAdmin = false});
+  const MonitorHome(
+      {super.key,
+      required this.profile,
+      this.covering = false,
+      this.asAdmin = false});
   final Profile profile;
   final bool covering;
 
@@ -127,7 +131,8 @@ class _MonitorHomeState extends State<MonitorHome> {
         _status = Map<String, dynamic>.from(s as Map);
         _loadError = null;
         _onDuty = open != null;
-        _since = DateTime.tryParse((open?['started_at'] as String?) ?? '')?.toLocal();
+        _since = DateTime.tryParse((open?['started_at'] as String?) ?? '')
+            ?.toLocal();
       });
       if (_onDuty) {
         _startTimers();
@@ -147,10 +152,12 @@ class _MonitorHomeState extends State<MonitorHome> {
     try {
       final r = await supabase.rpc('supervisor_overview');
       if (!mounted) return;
-      final list = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)]
-        ..removeWhere((x) => x['status'] != 'approved');
+      final list = [
+        for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
+      ]..removeWhere((x) => x['status'] != 'approved');
       await attachAttention(list);
-      list.sort((a, b) => SiteBoardTile.trouble(b).compareTo(SiteBoardTile.trouble(a)));
+      list.sort(SiteLevels
+          .compare); // mismo orden que el supervisor: lo más grave arriba
       if (!mounted) return;
       setState(() => _sites = list);
     } catch (_) {
@@ -165,45 +172,53 @@ class _MonitorHomeState extends State<MonitorHome> {
       _siteActions(id);
       return;
     }
-    openSiteDetail(context, siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
+    openSiteDetail(context,
+        siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
   }
 
   /// Monitoreo no abre la ficha del sitio, pero sí pide fotos al guarda y ve las que pidió.
   void _siteActions(String id) {
-    final name = '${(_sites ?? const <Map<String, dynamic>>[]).firstWhere((x) => x['id'] == id, orElse: () => const {})['name'] ?? 'Sitio'}';
+    final name =
+        '${(_sites ?? const <Map<String, dynamic>>[]).firstWhere((x) => x['id'] == id, orElse: () => const {})['name'] ?? 'Sitio'}';
     final fotos = AppModules.on('fotos');
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
-            child: Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          ),
-          if (fotos) ...[
-            ListTile(
-              leading: const Icon(Icons.add_a_photo_outlined),
-              title: const Text('Pedir foto al guarda'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                openPhotoRequest(context, siteId: id);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Fotos que pedí'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                openMyPhotoRequests(context, siteId: id, siteName: name);
-              },
-            ),
-          ],
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
-            child: Text('La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.',
-                style: TextStyle(color: AppColors.muted)),
-          ),
-        ]),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+                child: Text(name,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              if (fotos) ...[
+                ListTile(
+                  leading: const Icon(Icons.add_a_photo_outlined),
+                  title: const Text('Pedir foto al guarda'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    openPhotoRequest(context, siteId: id);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined),
+                  title: const Text('Fotos que pedí'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    openMyPhotoRequests(context, siteId: id, siteName: name);
+                  },
+                ),
+              ],
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+                child: Text(
+                    'La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.',
+                    style: TextStyle(color: AppColors.muted)),
+              ),
+            ]),
       ),
     );
   }
@@ -288,12 +303,17 @@ class _MonitorHomeState extends State<MonitorHome> {
     final present = _activeSinceBeat && !_lost && !_prompt && !missed;
     _activeSinceBeat = false;
     try {
-      final r = await supabase.rpc('monitor_beat', params: {'p_present': present, 'p_missed': missed});
+      final r = await supabase.rpc('monitor_beat',
+          params: {'p_present': present, 'p_missed': missed});
       if (!mounted) return;
       if (r is Map && r['on_duty'] == false) {
         _stopTimers();
         setState(() => _onDuty = false);
-        toast(context, r['reason'] == 'sin_permiso' ? 'Tu relevo terminó.' : 'Tu turno ya no está activo.');
+        toast(
+            context,
+            r['reason'] == 'sin_permiso'
+                ? 'Tu relevo terminó.'
+                : 'Tu turno ya no está activo.');
         await _load();
         return;
       }
@@ -303,7 +323,8 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  String _err(Object e) => e is PostgrestException ? e.message : 'Revisa tu conexión.';
+  String _err(Object e) =>
+      e is PostgrestException ? e.message : 'Revisa tu conexión.';
 
   Future<void> _start() async {
     sirenUnlock(); // el navegador deja sonar solo después de un toque
@@ -331,8 +352,12 @@ class _MonitorHomeState extends State<MonitorHome> {
             ? 'Si nadie más está de turno, la alarma de "Sin monitoreo" volverá a sonar a los 5 minutos.'
             : 'Si nadie más está de turno, la administración recibirá una alarma a los 5 minutos.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Seguir de turno')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terminar')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Seguir de turno')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Terminar')),
         ],
       ),
     );
@@ -362,7 +387,8 @@ class _MonitorHomeState extends State<MonitorHome> {
 
   Future<void> _makeCode() async {
     try {
-      final r = await supabase.rpc('monitor_code_create', params: {'p_cover_hours': 12});
+      final r = await supabase
+          .rpc('monitor_code_create', params: {'p_cover_hours': 12});
       final code = (r as Map)['code'] as String;
       if (!mounted) return;
       await showDialog<void>(
@@ -375,7 +401,10 @@ class _MonitorHomeState extends State<MonitorHome> {
             children: [
               Center(
                 child: SelectableText(code,
-                    style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900, letterSpacing: 4)),
+                    style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 4)),
               ),
               const SizedBox(height: 12),
               const Text(
@@ -389,7 +418,9 @@ class _MonitorHomeState extends State<MonitorHome> {
               onPressed: () => Clipboard.setData(ClipboardData(text: code)),
               child: const Text('Copiar'),
             ),
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Listo')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Listo')),
           ],
         ),
       );
@@ -398,8 +429,9 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  String _hhmm(DateTime? d) =>
-      d == null ? '' : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  String _hhmm(DateTime? d) => d == null
+      ? ''
+      : '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   Widget _dutyCard() {
     final st = _status;
@@ -419,16 +451,23 @@ class _MonitorHomeState extends State<MonitorHome> {
         children: [
           Row(
             children: [
-              Icon(_onDuty ? Icons.verified_user_rounded : Icons.shield_outlined,
-                  color: _onDuty ? kOk : AppColors.muted, size: 30),
+              Icon(
+                  _onDuty ? Icons.verified_user_rounded : Icons.shield_outlined,
+                  color: _onDuty ? kOk : AppColors.muted,
+                  size: 30),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  _onDuty ? 'Estás de turno desde las ${_hhmm(_since)}' : 'No estás de turno',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  _onDuty
+                      ? 'Estás de turno desde las ${_hhmm(_since)}'
+                      : 'No estás de turno',
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
                 ),
               ),
-              if (_onDuty) Pill(_offline ? 'Sin conexión' : 'Conectado', _offline ? AppColors.danger : kOk),
+              if (_onDuty)
+                Pill(_offline ? 'Sin conexión' : 'Conectado',
+                    _offline ? AppColors.danger : kOk),
             ],
           ),
           const SizedBox(height: 10),
@@ -441,10 +480,12 @@ class _MonitorHomeState extends State<MonitorHome> {
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54)),
               onPressed: _busy ? null : _start,
               icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('Iniciar turno de monitoreo', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              label: const Text('Iniciar turno de monitoreo',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ),
           ] else ...[
             if (_offline)
@@ -452,7 +493,8 @@ class _MonitorHomeState extends State<MonitorHome> {
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
                   'Sin conexión con el servidor. Si dura más de 2 minutos dejas de contar como de turno.',
-                  style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                      color: AppColors.danger, fontWeight: FontWeight.w700),
                 ),
               ),
             Row(
@@ -461,7 +503,8 @@ class _MonitorHomeState extends State<MonitorHome> {
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _makeCode,
                     icon: const Icon(Icons.vpn_key_rounded),
-                    label: const Text('Código de relevo', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: const Text('Código de relevo',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -469,7 +512,8 @@ class _MonitorHomeState extends State<MonitorHome> {
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _end,
                     icon: const Icon(Icons.stop_circle_outlined),
-                    label: const Text('Terminar turno', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: const Text('Terminar turno',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
               ],
@@ -477,16 +521,20 @@ class _MonitorHomeState extends State<MonitorHome> {
           ],
           const SizedBox(height: 12),
           Text(
-            nobody ? 'De turno ahora: nadie' : 'De turno ahora: ${onDuty.join(', ')}',
+            nobody
+                ? 'De turno ahora: nadie'
+                : 'De turno ahora: ${onDuty.join(', ')}',
             style: TextStyle(
               color: nobody && required ? AppColors.danger : AppColors.muted,
-              fontWeight: nobody && required ? FontWeight.w800 : FontWeight.w500,
+              fontWeight:
+                  nobody && required ? FontWeight.w800 : FontWeight.w500,
             ),
           ),
           if (required && nobody)
             const Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text('Esta empresa exige monitoreo: sin nadie de turno se avisa a la administración.',
+              child: Text(
+                  'Esta empresa exige monitoreo: sin nadie de turno se avisa a la administración.',
                   style: TextStyle(color: AppColors.danger)),
             ),
         ],
@@ -505,15 +553,22 @@ class _MonitorHomeState extends State<MonitorHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('No confirmaste tu presencia',
-                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900)),
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900)),
                 const SizedBox(height: 4),
-                const Text('Dejaste de contar como de turno. Vuelve para que el monitoreo siga cubierto.',
+                const Text(
+                    'Dejaste de contar como de turno. Vuelve para que el monitoreo siga cubierto.',
                     style: TextStyle(color: Colors.white)),
                 const SizedBox(height: 10),
                 FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppColors.danger),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: AppColors.danger),
                   onPressed: _backToDuty,
-                  child: const Text('Volver al turno', style: TextStyle(fontWeight: FontWeight.w900)),
+                  child: const Text('Volver al turno',
+                      style: TextStyle(fontWeight: FontWeight.w900)),
                 ),
               ],
             ),
@@ -531,13 +586,20 @@ class _MonitorHomeState extends State<MonitorHome> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 84),
+                    const Icon(Icons.notifications_active_rounded,
+                        color: Colors.white, size: 84),
                     const SizedBox(height: 12),
                     const Text('¿Sigue ahí?',
-                        style: TextStyle(color: Colors.white, fontSize: 38, fontWeight: FontWeight.w900)),
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 38,
+                            fontWeight: FontWeight.w900)),
                     const SizedBox(height: 8),
-                    Text('Confirme en $_promptLeft s o dejará de contar como de turno.',
-                        textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 20)),
+                    Text(
+                        'Confirme en $_promptLeft s o dejará de contar como de turno.',
+                        textAlign: TextAlign.center,
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 20)),
                     const SizedBox(height: 24),
                     FilledButton(
                       style: FilledButton.styleFrom(
@@ -546,7 +608,9 @@ class _MonitorHomeState extends State<MonitorHome> {
                         minimumSize: const Size(260, 72),
                       ),
                       onPressed: _confirmPresence,
-                      child: const Text('SIGO AQUÍ', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                      child: const Text('SIGO AQUÍ',
+                          style: TextStyle(
+                              fontSize: 26, fontWeight: FontWeight.w900)),
                     ),
                   ],
                 ),
@@ -569,19 +633,22 @@ class _MonitorHomeState extends State<MonitorHome> {
                       children: [
                         Text(_loadError!, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
-                        FilledButton(onPressed: _load, child: const Text('Reintentar')),
+                        FilledButton(
+                            onPressed: _load, child: const Text('Reintentar')),
                       ],
                     ),
                   ),
           )
         : LayoutBuilder(
             builder: (context, c) {
-              final side = ((c.maxWidth - 900) / 2).clamp(16.0, double.infinity);
+              final side =
+                  ((c.maxWidth - 900) / 2).clamp(16.0, double.infinity);
               return ListView(
                 padding: EdgeInsets.fromLTRB(side, 16, side, 32),
                 children: [
                   Text('Hola, ${widget.profile.firstName}',
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
                   if (_lost) _lostBanner(),
                   _dutyCard(),
@@ -592,22 +659,24 @@ class _MonitorHomeState extends State<MonitorHome> {
                   const SizedBox(height: 16),
                   if (_sites != null) ...[
                     Text('Sitios (${_sites!.length})',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16)),
                     const SizedBox(height: 4),
-                    const Text('Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
+                    const Text(
+                        'Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
                         style: TextStyle(color: AppColors.muted, fontSize: 13)),
                     const SizedBox(height: 8),
                     if (_sites!.isEmpty)
-                      const Text('No hay sitios activos.', style: TextStyle(color: AppColors.muted))
+                      const Text('No hay sitios activos.',
+                          style: TextStyle(color: AppColors.muted))
                     else
-                      for (final s in _sites!)
-                        SiteBoardTile(
-                            site: s,
-                            onOpen: _openSite,
-                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
-                            canMarkSeen: widget.profile.role.name != 'monitoreo',
-                            canMarkArrival: true,
-                            onChanged: _loadSites),
+                      SiteGrid(
+                          sites: _sites!,
+                          onOpen: _openSite,
+                          // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
+                          canMarkSeen: widget.profile.role.name != 'monitoreo',
+                          canMarkArrival: true,
+                          onChanged: _loadSites),
                   ],
                 ],
               );
@@ -621,12 +690,15 @@ class _MonitorHomeState extends State<MonitorHome> {
       onPointerSignal: (_) => _touch(),
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.covering || widget.asAdmin ? 'Cubriendo monitoreo' : 'Monitoreo'),
+          title: Text(widget.covering || widget.asAdmin
+              ? 'Cubriendo monitoreo'
+              : 'Monitoreo'),
           actions: [
             if (widget.covering)
               TextButton(
                 onPressed: _endCover,
-                child: const Text('Terminar relevo', style: TextStyle(color: Colors.white)),
+                child: const Text('Terminar relevo',
+                    style: TextStyle(color: Colors.white)),
               )
             else if (!widget.asAdmin)
               IconButton(
