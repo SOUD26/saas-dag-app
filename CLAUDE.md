@@ -50,6 +50,11 @@ Valen para Claude y para cualquiera que toque el código.
 - **Toda pantalla nueva o cambiada lleva prueba de diseño** (`test/support/layout_check.dart`, ejemplo `test/alert_timings_layout_test.dart`): la pinta a 360 px (teléfono) y 1280 px (escritorio) en cada estado (normal, con cambio sin guardar, apagado, listas largas) y falla si hay desborde o un texto más angosto que su palabra más larga. Para probarla sin servidor, el widget acepta datos de prueba (`@visibleForTesting`).
 - "Hecho" en pantallas = captura real en web **y** en teléfono, mirando también el estado con botones activos (no solo el estado inicial).
 
+## Horas en pantalla (2026-12-13)
+- **Toda hora que se muestra pasa por `lib/util/clock.dart`** (`timeOf`, `fmtDayTime`, `fmtFullDateTime`, `fmtTimeText`, `Clock.hm`): la empresa elige 12 h o 24 h (`companies.time_format`, por defecto 12 h). Prohibido armar una hora a mano con `padLeft`.
+- Lo que se GUARDA va siempre en 24 h ("07:05", `Clock.store`); el formato solo cambia cómo se ve. El SMS de pánico se queda en 24 h a propósito.
+- Textos que arma el servidor (títulos de alertas y push con `HH24:MI` en SQL) siguen en 24 h; llevarlos al formato de la empresa es un cambio aparte.
+
 ## Cómo trabajar
 - **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
 - Pendiente fusionar `app-login` a `main`.

@@ -4,12 +4,13 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
+import '../../util/clock.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _hm(String? iso) {
   if (iso == null) return '—';
   final d = DateTime.parse(iso).toLocal();
-  return '${_two(d.day)}/${_two(d.month)} ${_two(d.hour)}:${_two(d.minute)}';
+  return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
 }
 
 /// "El relevo no llegó": aparece en la ficha del sitio solo cuando hay un puesto esperando relevo

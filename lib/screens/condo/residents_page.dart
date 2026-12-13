@@ -12,6 +12,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
 import '../sites/photo_request.dart' show openMyPhotoRequests;
 import 'client_visits.dart';
 import 'condo_data.dart';
+import '../../util/clock.dart';
 
 /// [showVisits]: solo la cuenta del cliente ve el historial de visitas de su sitio (el administrador de la empresa ya lo tiene en su panel).
 Future<void> openResidents(BuildContext context,
@@ -800,7 +801,7 @@ class _WorksTabState extends State<_WorksTab> {
                   w['status'] == 'pending' ? kWarn : (w['status'] == 'approved' ? kOk : AppColors.muted),
                 ),
               ]),
-              Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${hhmmOf(w['time_from'])} a ${hhmmOf(w['time_to'])}'
+              Text('${fmtDay(w['starts_on'])} al ${fmtDay(w['ends_on'])} · ${fmtTimeText(hhmmOf(w['time_from']))} a ${fmtTimeText(hhmmOf(w['time_to']))}'
                   ' · ${[for (final d in (w['days'] as List? ?? const [])) weekDays[(d as int) - 1]].join(' ')}'),
               if (w['requested_by'] != null) Text('Pidió: ${w['requested_by']}', style: const TextStyle(color: AppColors.muted)),
               const SizedBox(height: 4),

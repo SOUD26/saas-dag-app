@@ -14,7 +14,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: TimeField(controller: c, label: 'Desde', onChanged: (v) => got = v)),
     ));
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(TimeField));
     await tester.pumpAndSettle();
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();

@@ -12,6 +12,7 @@ import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'plates.dart';
 import 'readers.dart';
+import '../../util/clock.dart';
 
 /// Ingreso en pocos toques: qué entra → placa (foto) → documento (foto) → de dónde viene → guardar.
 /// La fecha y la hora se ponen solas. Queda "dentro" hasta que se marque la salida.
@@ -79,7 +80,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     'works': 'Obra',
   };
 
-  String _t(Object? v) => v is String && v.length >= 5 ? v.substring(0, 5) : '';
+  String _t(Object? v) => v is String ? fmtTimeText(v) : '';
 
   Future<void> _pickPass() async {
     final q = TextEditingController();

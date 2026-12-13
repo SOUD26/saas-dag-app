@@ -8,6 +8,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'site_data.dart' show kYellow;
+import '../../util/clock.dart';
 
 // Segundo reloj de las alertas (Tanda A): "Voy en camino" con hora, "Llegué al sitio" con GPS y el estado
 // en pantalla (en camino / tomada / en el sitio / no llegó a la hora). La lógica vive en el servidor
@@ -21,7 +22,7 @@ const attendOrFilter = 'severity.in.(red,orange,yellow),cover_state.in.(en_camin
 String attendHm(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
   if (d == null) return '';
-  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  return timeOf(d);
 }
 
 /// ¿Se resuelve yendo al lugar? (igual que private.attend_needs_presence en el servidor)

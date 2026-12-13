@@ -5,6 +5,7 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import '../admin/staff_file.dart' show fmtDpi;
 import '../guard/readers.dart' show fmtPlate;
+import '../../util/clock.dart';
 
 /// Fotos del DPI o licencia de los visitantes. Solo el administrador de la empresa (y el súper
 /// admin) las ve y las borra. Cada borrado queda en la bitácora.
@@ -248,6 +249,6 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
   String _when(String iso) {
     final d = DateTime.parse(iso).toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(d.day)}/${two(d.month)}/${d.year} ${two(d.hour)}:${two(d.minute)}';
+    return '${two(d.day)}/${two(d.month)}/${d.year} ${timeOf(d)}';
   }
 }

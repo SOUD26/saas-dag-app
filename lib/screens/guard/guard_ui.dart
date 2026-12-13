@@ -4,6 +4,7 @@ import '../../models/profile.dart' show AppRole;
 import '../../panic/panic.dart';
 import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
+import '../../util/clock.dart';
 
 // Pantallas del guarda: la app es blanco, negro y gris; el color queda SOLO para las alertas
 // (rojo = actuar ya, naranja = revisar hoy, amarillo = revisar cuando se pueda), para que
@@ -579,7 +580,7 @@ Future<bool> askYesNo(BuildContext context, String title,
 
 String hhmm(DateTime d) {
   final l = d.toLocal();
-  return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  return timeOf(l);
 }
 
 String dayHhmm(DateTime d) {

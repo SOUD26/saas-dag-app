@@ -10,6 +10,7 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill;
 import '../guard/readers.dart' show fmtPlate;
 import 'condo_data.dart';
+import '../../util/clock.dart';
 
 class ClientVisitsTab extends StatefulWidget {
   const ClientVisitsTab({super.key, required this.siteId});
@@ -88,12 +89,12 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
     final d = DateTime.parse(iso).toLocal();
     final now = DateTime.now();
     final today = d.year == now.year && d.month == now.month && d.day == now.day;
-    return '${today ? 'hoy' : '${_two(d.day)}/${_two(d.month)}/${d.year}'} ${_two(d.hour)}:${_two(d.minute)}';
+    return '${today ? 'hoy' : '${_two(d.day)}/${_two(d.month)}/${d.year}'} ${timeOf(d)}';
   }
 
   String _hm(String iso) {
     final d = DateTime.parse(iso).toLocal();
-    return '${_two(d.hour)}:${_two(d.minute)}';
+    return timeOf(d);
   }
 
   String _doc(Map<String, dynamic> r) {

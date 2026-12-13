@@ -8,6 +8,7 @@ import '../admin/admin_ui.dart' show Panel, Pill;
 import '../admin/staff_file.dart' show fmtDpi;
 import '../guard/readers.dart' show fmtPlate;
 import 'visitor_photos.dart' show showVisitorPhoto;
+import '../../util/clock.dart';
 
 /// Historial de visitas: un solo buscador por placa, DPI, nombre o empresa. Lo que cada quien ve lo
 /// decide la base de datos: el admin su empresa, el supervisor sus sitios.
@@ -149,12 +150,12 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
     final d = DateTime.parse(iso).toLocal();
     final now = DateTime.now();
     final today = d.year == now.year && d.month == now.month && d.day == now.day;
-    return '${today ? 'hoy' : _date(d)} ${_two(d.hour)}:${_two(d.minute)}';
+    return '${today ? 'hoy' : _date(d)} ${timeOf(d)}';
   }
 
   String _hm(String iso) {
     final d = DateTime.parse(iso).toLocal();
-    return '${_two(d.hour)}:${_two(d.minute)}';
+    return timeOf(d);
   }
 
   String _stay(String inIso, String outIso) {
