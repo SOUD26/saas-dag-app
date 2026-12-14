@@ -91,6 +91,30 @@ class GuardBeat {
     }
   }
 
+  /// Pide alta precisión (GPS) y, si la lectura llega con más de 100 m, espera hasta 30 s por una mejor.
+  /// Si no llega, manda la primera.
+  Future<Position> _bestPosition() async {
+    var p = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 15)));
+    if (p.accuracy > 100) {
+      // Se escucha el GPS como mucho 30 s en total y la suscripción SIEMPRE se cancela (también al vencer el plazo).
+      final done = Completer<Position?>();
+      final sub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high))
+          .listen((x) {
+        if (x.accuracy <= 100 && !done.isCompleted) done.complete(x);
+      }, onError: (_) {
+        if (!done.isCompleted) done.complete(null);
+      });
+      try {
+        final better = await done.future.timeout(const Duration(seconds: 30), onTimeout: () => null);
+        if (better != null) p = better;
+      } finally {
+        await sub.cancel();
+      }
+    }
+    return p;
+  }
+
   Future<Map<String, dynamic>> _collect() async {
     // Permiso y GPS
     var location = 'ok';
@@ -108,8 +132,7 @@ class GuardBeat {
         location = 'denied';
       }
       if (location == 'ok' && gpsOn) {
-        final p = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 15)));
+        final p = await _bestPosition();
         lat = p.latitude;
         lng = p.longitude;
         acc = p.accuracy;
