@@ -132,6 +132,18 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     final points = _points;
     final h = code == null ? null : patrolHash(code);
     final hit = h == null ? null : points.where((p) => p['h'] == h).firstOrNull;
+    // Rondas por zona: el QR es de otra zona del sitio (se avisa cuál; no se envía).
+    final other = h == null || hit != null
+        ? null
+        : ((_round!['others'] as List?) ?? const []).cast<Map>().where((o) => o['h'] == h).firstOrNull;
+    if (other != null) {
+      await showDone(context,
+          title: 'Ese punto es de ${other['post']}',
+          sub: 'No es de su ronda. Busque los puntos de la lista.',
+          color: gOrange,
+          icon: Icons.qr_code_2_rounded);
+      return;
+    }
     if (hit == null) {
       await showDone(context,
           title: 'Ese QR no es de este sitio',
@@ -202,7 +214,8 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
             Icon(Icons.qr_code_scanner_rounded, color: color, size: 34),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(all ? 'Ronda completa' : 'Toca la ronda',
+              child: Text(
+                  [all ? 'Ronda completa' : 'Toca la ronda', if (r['post_name'] is String) '· ${r['post_name']}'].join(' '),
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color)),
             ),
             Text('$done de ${points.length}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color)),

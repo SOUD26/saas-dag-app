@@ -20,6 +20,7 @@ import 'novelties.dart';
 import 'site_phones_card.dart';
 import 'alert_history.dart';
 import 'alert_timings_card.dart';
+import 'cover_patrol.dart';
 import 'patrol.dart';
 import 'photo_reports.dart';
 import 'photo_request.dart' show openPhotoRequest;
@@ -1318,6 +1319,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final pst = o?['punctuality'] is Map ? (o!['punctuality'] as Map)['status'] : null;
     final covering = pst == 'covered_way' || pst == 'covered';
     return [
+      // Quien cubre un puesto (supervisor o administrador) ve aquí la ronda QR de ese puesto; si no cubre nada, no se ve.
+      if (s.id != null && AppModules.on('rondas')) CoverPatrolCard(siteId: s.id!),
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
         child: Row(children: [
