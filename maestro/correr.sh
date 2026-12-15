@@ -11,6 +11,11 @@ adb install -r "$APK"
 adb shell pm grant $APP android.permission.ACCESS_FINE_LOCATION || true
 adb shell pm grant $APP android.permission.ACCESS_COARSE_LOCATION || true
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
+# Pantalla "Preparar este teléfono": se dan por adb los permisos que pide (batería, No molestar, pantalla completa).
+adb shell dumpsys deviceidle whitelist +$APP || true
+adb shell cmd notification allow_dnd $APP || true
+adb shell appops set $APP USE_FULL_SCREEN_INTENT allow || true
+adb shell appops set $APP SYSTEM_ALERT_WINDOW allow || true
 adb shell settings put secure location_mode 3 || true
 adb emu geo fix -90.5069 14.6349 || true
 

@@ -18,3 +18,11 @@ appId: com.saasdag.saas_dag_app
 - inputText: ${E2E_PASSWORD}
 - hideKeyboard
 - tapOn: "Ingresar"
+# Si Android aún deja algo sin dar en "Preparar este teléfono", la app permite seguir (decisión de Isaac).
+- runFlow:
+    when:
+      visible: "Preparar este teléfono"
+    commands:
+      - scrollUntilVisible:
+          element: "Continuar de todos modos"
+      - tapOn: "Continuar de todos modos"
