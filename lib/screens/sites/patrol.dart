@@ -10,9 +10,11 @@ import 'patrol_print.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/clock.dart';
 
-// Rondas con puntos QR. Diseño: `plan-rondas-qr-y-sin-senal`.
+// Rondas con puntos QR. Diseño: `plan-rondas-qr-y-sin-senal` y `rondas-por-zona` (2026-12-15).
 // El administrador y el supervisor del sitio crean los puntos (el código se asigna solo), imprimen el QR
 // y fijan cada cuánto toca la ronda. El servidor crea las rondas, vence las que no se hacen y avisa al supervisor.
+// "Rondas por zona" (apagado por defecto): cada punto pertenece a un puesto (zona) y cada puesto tiene su ronda,
+// con su horario o el del sitio; la hace quien tiene ese puesto. Los puntos sin zona son "Todo el sitio".
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _when(String? iso) {
@@ -37,14 +39,26 @@ class PatrolPoint {
         name = m['name'] as String,
         instructions = m['instructions'] as String?,
         code = m['code'] as String,
+        postId = m['post_id'] as String?,
         active = (m['active'] as bool?) ?? true;
   final String id;
   String name;
   String? instructions;
   String code;
+  String? postId;
   bool active;
 
-  Map<String, dynamic> toSave() => {'id': id, 'name': name, 'instructions': instructions, 'active': active};
+  Map<String, dynamic> toSave() =>
+      {'id': id, 'name': name, 'instructions': instructions, 'active': active, 'post_id': postId};
+}
+
+/// Puesto del sitio (zona de ronda) y su horario propio (null = el del sitio).
+class PatrolZone {
+  PatrolZone(this.id, this.name, {this.every, this.window});
+  final String id;
+  final String name;
+  int? every;
+  int? window;
 }
 
 /// Tarjeta de la ficha del sitio.
@@ -92,6 +106,16 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
         line = 'No se pudo cargar';
       } else if (!enabled) {
         line = points == 0 ? 'Sin puntos · toque para crear los QR' : 'Apagadas · $points puntos';
+      } else if (st['by_zone'] == true) {
+        final zones = [for (final z in (st['zones'] as List? ?? const [])) Map<String, dynamic>.from(z as Map)]
+            .where((z) => ((z['points'] as num?)?.toInt() ?? 0) > 0)
+            .toList();
+        final missed = zones.where((z) => z['last_status'] == 'missed').map((z) => z['name']).toList();
+        line = 'Por zona · ${zones.length} ${zones.length == 1 ? 'zona' : 'zonas'} · $points puntos';
+        if (missed.isNotEmpty) {
+          line += ' · última no hecha: ${missed.join(', ')}';
+          color = kOrange;
+        }
       } else {
         line = 'Cada ${_everyText((st['every_minutes'] as num).toInt())} · $points puntos';
         if (last == 'missed') {
@@ -130,9 +154,13 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
 }
 
 class PatrolPage extends StatefulWidget {
-  const PatrolPage({super.key, required this.siteId, required this.siteName});
+  const PatrolPage({super.key, required this.siteId, required this.siteName, this.testData});
   final String siteId;
   final String siteName;
+
+  /// Datos de prueba (sin servidor) para la prueba de diseño: points, posts, settings, zones, rounds, scanned.
+  @visibleForTesting
+  final Map<String, dynamic>? testData;
 
   @override
   State<PatrolPage> createState() => _PatrolPageState();
@@ -144,29 +172,88 @@ class _PatrolPageState extends State<PatrolPage> {
   String? _error;
   List<PatrolPoint> _points = [];
   bool _enabled = false;
+  bool _byZone = false;
   int _every = 120;
   int _window = 30;
+  List<PatrolZone> _zones = [];
   List<Map<String, dynamic>> _rounds = [];
   Map<String, int> _scanned = {};
 
   @override
   void initState() {
     super.initState();
+    final t = widget.testData;
+    if (t != null) {
+      _apply(
+        pts: t['points'] as List? ?? const [],
+        set: t['settings'] as Map<String, dynamic>?,
+        posts: t['posts'] as List? ?? const [],
+        zoneSet: t['zones'] as List? ?? const [],
+        rounds: t['rounds'] as List? ?? const [],
+        scanned: Map<String, int>.from(t['scanned'] as Map? ?? const {}),
+      );
+      return;
+    }
     _load();
+  }
+
+  void _apply({
+    required List pts,
+    required Map<String, dynamic>? set,
+    required List posts,
+    required List zoneSet,
+    required List rounds,
+    required Map<String, int> scanned,
+  }) {
+    final own = {for (final z in zoneSet) (z as Map)['post_id'] as String: z};
+    _points = [for (final p in pts) PatrolPoint(Map<String, dynamic>.from(p as Map))];
+    _enabled = set?['enabled'] == true;
+    _byZone = set?['by_zone'] == true;
+    _every = (set?['every_minutes'] as num?)?.toInt() ?? 120;
+    _window = (set?['window_minutes'] as num?)?.toInt() ?? 30;
+    _zones = [
+      for (final p in posts)
+        PatrolZone((p as Map)['id'] as String, p['name'] as String,
+            every: (own[p['id']]?['every_minutes'] as num?)?.toInt(), window: (own[p['id']]?['window_minutes'] as num?)?.toInt())
+    ];
+    _rounds = [for (final r in rounds) Map<String, dynamic>.from(r as Map)];
+    _scanned = scanned;
+    _loading = false;
+    _error = null;
+  }
+
+  String? _zoneName(String? postId) {
+    if (postId == null) return null;
+    for (final z in _zones) {
+      if (z.id == postId) return z.name;
+    }
+    return 'Puesto quitado';
   }
 
   Future<void> _load() async {
     try {
       final pts = await supabase
           .from('patrol_points')
-          .select('id, name, instructions, code, active')
+          .select('id, name, instructions, code, active, post_id')
           .eq('site_id', widget.siteId)
           .order('sort_order')
           .order('created_at').limit(kMaxRows);
       final set = await supabase.from('patrol_settings').select().eq('site_id', widget.siteId).maybeSingle();
+      final posts = await supabase
+          .from('site_posts')
+          .select('id, name')
+          .eq('site_id', widget.siteId)
+          .eq('active', true)
+          .order('sort_order')
+          .limit(kMaxRows);
+      final zoneSet = await supabase
+          .from('patrol_post_settings')
+          .select('post_id, every_minutes, window_minutes')
+          .eq('site_id', widget.siteId)
+          .limit(kMaxRows);
       final rounds = await supabase
           .from('patrol_rounds')
-          .select('id, due_at, expires_at, status, points_total')
+          .select('id, due_at, expires_at, status, points_total, post_id, zoned')
           .eq('site_id', widget.siteId)
           .neq('status', 'cancelled')
           .order('due_at', ascending: false)
@@ -180,16 +267,14 @@ class _PatrolPageState extends State<PatrolPage> {
         (per[s['round_id'] as String] ??= {}).add(s['point_id'] as String);
       }
       if (!mounted) return;
-      setState(() {
-        _points = [for (final p in pts) PatrolPoint(Map<String, dynamic>.from(p))];
-        _enabled = set?['enabled'] == true;
-        _every = (set?['every_minutes'] as num?)?.toInt() ?? 120;
-        _window = (set?['window_minutes'] as num?)?.toInt() ?? 30;
-        _rounds = [for (final r in rounds) Map<String, dynamic>.from(r)];
-        _scanned = {for (final e in per.entries) e.key: e.value.length};
-        _loading = false;
-        _error = null;
-      });
+      setState(() => _apply(
+            pts: pts,
+            set: set,
+            posts: posts,
+            zoneSet: zoneSet,
+            rounds: rounds,
+            scanned: {for (final e in per.entries) e.key: e.value.length},
+          ));
     } catch (e) {
       if (mounted) setState(() {
         _error = 'No se pudo cargar. Jale hacia abajo para reintentar.';
@@ -218,20 +303,95 @@ class _PatrolPageState extends State<PatrolPage> {
         await _load();
       }, ok: ok);
 
-  Future<void> _saveSettings({bool? enabled}) => _run(() async {
+  Future<void> _saveSettings({bool? enabled, bool? byZone}) => _run(() async {
         await supabase.rpc('save_patrol_settings', params: {
           'p_site': widget.siteId,
-          'p_data': {'enabled': enabled ?? _enabled, 'every_minutes': _every, 'window_minutes': _window},
+          'p_data': {
+            'enabled': enabled ?? _enabled,
+            'by_zone': byZone ?? _byZone,
+            'every_minutes': _every,
+            'window_minutes': _window,
+          },
         });
         await _load();
       }, ok: 'Guardado');
 
-  Future<void> _editPoint(PatrolPoint? p) async {
-    final name = TextEditingController(text: p?.name ?? '');
-    final ins = TextEditingController(text: p?.instructions ?? '');
+  Future<void> _setByZone(bool v) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        title: Text(v ? '¿Encender rondas por zona?' : '¿Volver a una sola ronda?'),
+        content: Text(v
+            ? 'Cada puesto tendrá su propia ronda con sus puntos, y la hará el guarda que tenga ese puesto. '
+                'Asigne cada punto a su zona con "Editar". Los puntos sin zona quedan como "Todo el sitio". '
+                'La ronda que esté en curso se cancela sin alerta.'
+            : 'Todos los puntos vuelven a una sola ronda del sitio. Las zonas asignadas se guardan por si las vuelve a encender. '
+                'Las rondas en curso se cancelan sin alerta.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(v ? 'Encender' : 'Apagar')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _saveSettings(byZone: v);
+  }
+
+  Future<void> _editZone(PatrolZone z) async {
+    int? every = z.every;
+    int? window = z.window;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('Horario de ${z.name}'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            DropdownButtonFormField<int?>(
+              initialValue: _everyOptions.contains(every) ? every : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Cada cuánto'),
+              items: [
+                DropdownMenuItem(value: null, child: Text('Igual que el sitio (${_everyText(_every)})')),
+                for (final m in _everyOptions) DropdownMenuItem(value: m, child: Text(_everyText(m))),
+              ],
+              onChanged: (v) => set(() => every = v),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<int?>(
+              initialValue: _windowOptions.contains(window) ? window : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Plazo para hacerla'),
+              items: [
+                DropdownMenuItem(value: null, child: Text('Igual que el sitio ($_window min)')),
+                for (final m in _windowOptions) DropdownMenuItem(value: m, child: Text('$m min')),
+              ],
+              onChanged: (v) => set(() => window = v),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(() async {
+      await supabase.rpc('save_patrol_post_settings', params: {
+        'p_post': z.id,
+        'p_data': {'every_minutes': every, 'window_minutes': window},
+      });
+      await _load();
+    }, ok: 'Guardado');
+  }
+
+  Future<void> _editPoint(PatrolPoint? p) async {
+    final name = TextEditingController(text: p?.name ?? '');
+    final ins = TextEditingController(text: p?.instructions ?? '');
+    String? zone = p?.postId;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setZone) => AlertDialog(
         title: Text(p == null ? 'Nuevo punto de ronda' : 'Editar punto'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
@@ -246,6 +406,20 @@ class _PatrolPageState extends State<PatrolPage> {
             maxLines: 2,
             decoration: const InputDecoration(labelText: 'Indicación para el guarda (opcional)'),
           ),
+          if (_zones.isNotEmpty)
+            DropdownButtonFormField<String?>(
+              initialValue: _zones.any((z) => z.id == zone) ? zone : null,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Zona (puesto)',
+                helperText: _byZone ? null : 'Solo se usa con "Rondas por zona" encendido.',
+              ),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('Todo el sitio')),
+                for (final z in _zones) DropdownMenuItem(value: z.id, child: Text(z.name, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setZone(() => zone = v),
+            ),
           if (p == null)
             const Padding(
               padding: EdgeInsets.only(top: 8),
@@ -263,6 +437,7 @@ class _PatrolPageState extends State<PatrolPage> {
           ),
         ],
       ),
+      ),
     );
     final n = name.text.trim();
     final i = ins.text.trim();
@@ -271,11 +446,11 @@ class _PatrolPageState extends State<PatrolPage> {
     if (ok != true || !mounted) return;
     final list = [for (final x in _points) x.toSave()];
     if (p == null) {
-      list.add({'name': n, 'instructions': i.isEmpty ? null : i, 'active': true});
+      list.add({'name': n, 'instructions': i.isEmpty ? null : i, 'active': true, 'post_id': zone});
       await _savePoints(list, ok: 'Punto creado. Toque "Ver QR" para imprimirlo.');
     } else {
       final idx = list.indexWhere((x) => x['id'] == p.id);
-      list[idx] = {'id': p.id, 'name': n, 'instructions': i.isEmpty ? null : i, 'active': p.active};
+      list[idx] = {'id': p.id, 'name': n, 'instructions': i.isEmpty ? null : i, 'active': p.active, 'post_id': zone};
       await _savePoints(list, ok: 'Guardado');
     }
   }
@@ -365,10 +540,25 @@ class _PatrolPageState extends State<PatrolPage> {
             value: _enabled,
             onChanged: _busy || (!hasActive && !_enabled) ? null : (v) => _saveSettings(enabled: v),
           ),
+          if (_zones.isNotEmpty)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Rondas por zona'),
+              subtitle: const Text('Cada puesto tiene su ronda con sus puntos y la hace el guarda de ese puesto.'),
+              value: _byZone,
+              onChanged: _busy ? null : _setByZone,
+            ),
+          if (_byZone)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text('Horario por defecto de cada zona (cada una puede tener el suyo abajo):',
+                  style: TextStyle(color: AppColors.muted)),
+            ),
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<int>(
                 initialValue: _everyOptions.contains(_every) ? _every : 120,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Cada cuánto'),
                 items: [for (final m in _everyOptions) DropdownMenuItem(value: m, child: Text(_everyText(m)))],
                 onChanged: _busy ? null : (v) => setState(() => _every = v ?? _every),
@@ -378,7 +568,8 @@ class _PatrolPageState extends State<PatrolPage> {
             Expanded(
               child: DropdownButtonFormField<int>(
                 initialValue: _windowOptions.contains(_window) ? _window : 30,
-                decoration: const InputDecoration(labelText: 'Plazo para hacerla'),
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Plazo'),
                 items: [for (final m in _windowOptions) DropdownMenuItem(value: m, child: Text('$m min'))],
                 onChanged: _busy ? null : (v) => setState(() => _window = v ?? _window),
               ),
@@ -394,6 +585,99 @@ class _PatrolPageState extends State<PatrolPage> {
     );
   }
 
+  Widget _zonesCard() {
+    final used = [
+      for (final z in _zones)
+        if (_points.any((p) => p.active && p.postId == z.id)) z
+    ];
+    final general = _points.where((p) => p.active && p.postId == null).length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SectionHead('Zonas'),
+          if (used.isEmpty)
+            const Text('Ninguna zona tiene puntos todavía. Edite cada punto y elija su zona.',
+                style: TextStyle(color: AppColors.muted)),
+          for (final z in used)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.place_rounded, color: AppColors.navy),
+              title: Text(z.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text([
+                '${_points.where((p) => p.active && p.postId == z.id).length} puntos',
+                'cada ${_everyText(z.every ?? _every)}${z.every == null ? ' (del sitio)' : ''}',
+                'plazo ${z.window ?? _window} min${z.window == null ? ' (del sitio)' : ''}',
+              ].join(' · ')),
+              trailing: TextButton(onPressed: _busy ? null : () => _editZone(z), child: const Text('Cambiar')),
+            ),
+          if (general > 0)
+            Text('Todo el sitio: $general ${general == 1 ? 'punto' : 'puntos'} con el horario del sitio '
+                '(los hace el guarda que entró primero).',
+                style: const TextStyle(color: AppColors.muted)),
+          const SizedBox(height: 6),
+          const Text('La ronda es del puesto: si hay relevo o cambio de puesto, quien llega la sigue con el mismo plazo. '
+              'Un puesto sin guarda no tiene ronda.',
+              style: TextStyle(color: AppColors.muted)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _pointTile(PatrolPoint p) => ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.qr_code_2_rounded, color: p.active ? AppColors.navy : AppColors.muted),
+        title: Text(p.name, style: TextStyle(fontWeight: FontWeight.w700, color: p.active ? null : AppColors.muted)),
+        subtitle: Text([
+          if (!p.active) 'Desactivado',
+          if (!_byZone && _zones.isNotEmpty) _zoneName(p.postId) ?? 'Todo el sitio',
+          if (p.instructions != null && p.instructions!.isNotEmpty) p.instructions!,
+        ].join(' · ')),
+        onTap: () => _showQr(p),
+        trailing: PopupMenuButton<String>(
+          onSelected: (v) {
+            switch (v) {
+              case 'qr':
+                _showQr(p);
+              case 'edit':
+                _editPoint(p);
+              case 'code':
+                _regenerate(p);
+              case 'toggle':
+                _toggle(p);
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'qr', child: Text('Ver QR')),
+            PopupMenuItem(value: 'edit', child: Text(_zones.isEmpty ? 'Editar nombre' : 'Editar nombre o zona')),
+            const PopupMenuItem(value: 'code', child: Text('Cambiar código (QR nuevo)')),
+            PopupMenuItem(value: 'toggle', child: Text(p.active ? 'Desactivar' : 'Activar')),
+          ],
+        ),
+      );
+
+  List<Widget> _groupedPoints() {
+    Widget head(String t) => Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 2),
+          child: Text(t, style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
+        );
+    final out = <Widget>[];
+    for (final z in _zones) {
+      final mine = _points.where((p) => p.postId == z.id).toList();
+      if (mine.isEmpty) continue;
+      out
+        ..add(head(z.name))
+        ..addAll(mine.map(_pointTile));
+    }
+    final rest = _points.where((p) => p.postId == null || !_zones.any((z) => z.id == p.postId)).toList();
+    if (rest.isNotEmpty) {
+      out
+        ..add(head('Todo el sitio'))
+        ..addAll(rest.map(_pointTile));
+    }
+    return out;
+  }
+
   Widget _pointsCard() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -405,37 +689,7 @@ class _PatrolPageState extends State<PatrolPage> {
           if (_points.isEmpty)
             const Text('Aún no hay puntos. Agregue los lugares que el guarda debe recorrer; cada uno tendrá su QR.',
                 style: TextStyle(color: AppColors.muted)),
-          for (final p in _points)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.qr_code_2_rounded, color: p.active ? AppColors.navy : AppColors.muted),
-              title: Text(p.name, style: TextStyle(fontWeight: FontWeight.w700, color: p.active ? null : AppColors.muted)),
-              subtitle: Text([
-                if (!p.active) 'Desactivado',
-                if (p.instructions != null && p.instructions!.isNotEmpty) p.instructions!,
-              ].join(' · ')),
-              onTap: () => _showQr(p),
-              trailing: PopupMenuButton<String>(
-                onSelected: (v) {
-                  switch (v) {
-                    case 'qr':
-                      _showQr(p);
-                    case 'edit':
-                      _editPoint(p);
-                    case 'code':
-                      _regenerate(p);
-                    case 'toggle':
-                      _toggle(p);
-                  }
-                },
-                itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'qr', child: Text('Ver QR')),
-                  const PopupMenuItem(value: 'edit', child: Text('Editar nombre')),
-                  const PopupMenuItem(value: 'code', child: Text('Cambiar código (QR nuevo)')),
-                  PopupMenuItem(value: 'toggle', child: Text(p.active ? 'Desactivar' : 'Activar')),
-                ],
-              ),
-            ),
+          if (_byZone) ..._groupedPoints() else ..._points.map(_pointTile),
           if (_points.any((p) => p.active)) ...[
             const SizedBox(height: 8),
             qrPrintSupported
@@ -468,10 +722,11 @@ class _PatrolPageState extends State<PatrolPage> {
       'missed' => (scanned == 0 ? 'No hecha' : 'Incompleta', AppColors.danger),
       _ => ('En curso', AppColors.muted),
     };
+    final zone = r['zoned'] == true ? (_zoneName(r['post_id'] as String?) ?? 'Todo el sitio') : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
-        Expanded(child: Text(_when(r['due_at'] as String?))),
+        Expanded(child: Text([_when(r['due_at'] as String?), if (zone != null) zone].join(' · '))),
         Text('$scanned de $total  '),
         Pill(label, color),
       ]),
@@ -496,6 +751,7 @@ class _PatrolPageState extends State<PatrolPage> {
                         if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_error!)),
                         _pointsCard(),
                         _settingsCard(),
+                        if (_byZone) _zonesCard(),
                         _historyCard(),
                       ]),
                     ),
