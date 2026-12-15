@@ -43,7 +43,7 @@ class _PendingReportBannerState extends State<PendingReportBanner> {
     return GuardAlertBanner(
       level: GuardAlertLevel.red,
       icon: Icons.assignment_late_rounded,
-      title: _n > 1 ? 'Tiene $_n partes del incidente pendientes' : 'Llenar el parte del incidente',
+      title: _n > 1 ? 'Tiene $_n informes del guarda pendientes' : 'Llenar el informe del guarda',
       sub: _n > 1
           ? 'Se piden de uno en uno. Si fueron pruebas, toque "Falsa alarma" en cada uno.'
           : 'Cuando ya esté a salvo: qué pasó después del pánico',

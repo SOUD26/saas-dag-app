@@ -16,6 +16,8 @@ import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLeve
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
+import 'novelties.dart';
+import 'site_phones_card.dart';
 import 'alert_history.dart';
 import 'alert_timings_card.dart';
 import 'patrol.dart';
@@ -813,6 +815,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
+      if (s.approved && s.id != null) NoveltiesCard(siteId: s.id!, canManage: true),
+      if (s.approved && s.id != null && widget.asAdmin) SitePhonesCard(siteId: s.id!),
       if (s.approved && s.id != null)
         SiteSupervisorsCard(
             siteId: s.id!, companyId: s.companyId, asAdmin: widget.asAdmin),
@@ -1209,6 +1213,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             : 'última ${_hm(_log.first['happened_at'] as String)}',
         onTap: () => _sub('Bitácora', (s) => [_logCard()]),
       ),
+      if (s.id != null && s.approved)
+        _hubRow(
+          icon: Icons.edit_note_rounded,
+          title: 'Novedades del guarda',
+          small: 'Notas sin alarma · el cliente solo ve las que marque',
+          onTap: () => _sub('Novedades del guarda', (s) => [NoveltiesCard(siteId: s.id!, canManage: true)]),
+        ),
       if (s.id != null && AppModules.on('rondas'))
         _hubRow(
           icon: Icons.qr_code_scanner_rounded,
@@ -1247,6 +1258,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           small: _alertsOff.isEmpty ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+        ),
+      if (s.id != null && widget.asAdmin)
+        _hubRow(
+          icon: Icons.phonelink_lock_outlined,
+          title: 'Teléfonos personales',
+          small: 'Heredar de la empresa, permitir o solo registrados',
+          onTap: () => _sub('Teléfonos personales', (s) => [SitePhonesCard(siteId: s.id!)]),
         ),
       if (s.id != null && (s.visitorControl || widget.asAdmin))
         _hubRow(

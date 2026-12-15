@@ -21,6 +21,8 @@ begin
     (g2, co, 'guard', 'Guarda D2', null, 'despertar2');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- Esta prueba recorre la línea de 10 min (despertar a los 8): el sitio la fija a mano; el por defecto es 6 min (sin_senales_6_min.sql).
+  insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s) values (s, 'silent', co, 600, 1800);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);
   insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita D'), (po2, co, s, 'Garita D2');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g, now() - interval '1 hour', now() + interval '6 hours');

@@ -40,8 +40,8 @@ begin
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
   values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba') returning id into al;
 
-  r := pg_temp.t(r, 'S1 sin señales salta a los 10 min y es roja a los 30',
-       (select orange_s = 600 and red_s = 1800 from private.presence_rule('silent')));
+  r := pg_temp.t(r, 'S1 sin señales salta a los 6 min (por defecto) y es roja a los 30',
+       (select orange_s = 360 and red_s = 1800 from private.presence_rule('silent')));
   perform pg_temp.as_user(u_admin);
   select * into rr from public.alert_guard_location(al);
   r := pg_temp.t(r, 'S2 el administrador ve ubicación, batería y teléfono', rr.lat = 14.61 and rr.battery_pct = 77 and rr.phone = '55512345');

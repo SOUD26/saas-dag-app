@@ -41,10 +41,13 @@ class PhoneState {
 
 /// Pregunta al servidor. Sin señal o ante cualquier falla devuelve null y NUNCA se bloquea (regla de la app:
 /// un fallo del sistema no deja sin turno al guarda; el servidor tampoco rechaza lo que llega atrasado).
-Future<PhoneState?> checkPhone() async {
+Future<PhoneState?> checkPhone({String? siteId}) async {
   try {
     final key = await PhoneId.get();
-    final r = await supabase.rpc('phone_check', params: {'p_phone_key': key}).timeout(const Duration(seconds: 6));
+    // Con el sitio, el servidor aplica la regla del sitio (heredar de la empresa / permitir / solo registrados).
+    final r = await supabase
+        .rpc('phone_check', params: {'p_phone_key': key, if (siteId != null) 'p_site': siteId})
+        .timeout(const Duration(seconds: 6));
     if (r is Map) return PhoneState.fromJson(Map<String, dynamic>.from(r));
   } catch (_) {}
   return null;
@@ -52,8 +55,8 @@ Future<PhoneState?> checkPhone() async {
 
 /// Antes de iniciar turno. true = puede seguir. Si la empresa exige teléfonos registrados y este no lo está,
 /// explica qué pasa y deja pedir el registro. Solo el inicio de turno; nunca pánico, login ni cierre de sesión.
-Future<bool> ensurePhoneAllowed(BuildContext context) async {
-  final st = await checkPhone();
+Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
+  final st = await checkPhone(siteId: siteId);
   if (st == null || st.canStart) return true;
   if (!context.mounted) return false;
   if (st.status == 'pending') {
@@ -70,7 +73,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context) async {
       ctx,
       AlertDialog(
         title: const Text('Este teléfono no está registrado'),
-        content: const Text('Su empresa solo permite iniciar turno desde teléfonos registrados. '
+        content: const Text('Este sitio solo permite iniciar turno desde teléfonos registrados. '
             'Pida el registro y su administrador lo aprueba. Mientras tanto, si hay una emergencia, el botón de pánico sigue funcionando.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),

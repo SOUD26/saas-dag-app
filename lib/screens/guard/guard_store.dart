@@ -20,6 +20,7 @@ class GuardOp {
     required this.label,
     required this.at,
     this.error,
+    this.reported = false,
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
@@ -29,6 +30,10 @@ class GuardOp {
   final DateTime at;
   String? error;
 
+  /// Un registro que el servidor rechazó ya se le avisó al supervisor/administrador (queda como alerta allá).
+  /// Hasta que eso pase, el guarda no puede quitarlo de su pantalla.
+  bool reported;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'kind': kind,
@@ -36,6 +41,7 @@ class GuardOp {
         'label': label,
         'at': at.toIso8601String(),
         'error': error,
+        'reported': reported,
       };
 
   static GuardOp fromJson(Map<String, dynamic> j) => GuardOp(
@@ -45,6 +51,7 @@ class GuardOp {
         label: (j['label'] as String?) ?? '',
         at: DateTime.parse(j['at'] as String),
         error: j['error'] as String?,
+        reported: j['reported'] == true,
       );
 }
 
@@ -118,6 +125,8 @@ class GuardStore {
   final String uid;
   bool _syncing = false;
   final Map<String, dynamic> results = {}; // respuesta del servidor por id de registro
+  /// Tipos de registro que el servidor aceptó en la última pasada (para saber si hay que releer el turno).
+  final Set<String> sentKinds = {};
 
   static Future<GuardStore> open(String uid) async => GuardStore._(await SharedPreferences.getInstance(), uid);
 
@@ -258,7 +267,50 @@ class GuardStore {
   List<GuardOp> get outbox => [for (final j in _list('outbox')) GuardOp.fromJson(j)];
   Future<void> _saveOutbox(List<GuardOp> l) => _put('outbox', [for (final o in l) o.toJson()]);
   List<GuardOp> get rejected => [for (final j in _list('rejected')) GuardOp.fromJson(j)];
-  Future<void> clearRejected() => _p.remove(_k('rejected'));
+
+  /// Quita de la pantalla del guarda SOLO los rechazados que ya quedaron avisados en el servidor (alerta para
+  /// supervisor/administrador). Los que aún no se pudieron avisar se quedan. Devuelve cuántos quedaron.
+  Future<int> clearReported() async {
+    final keep = rejected.where((o) => !o.reported).toList();
+    if (keep.isEmpty) {
+      await _p.remove(_k('rejected'));
+    } else {
+      await _put('rejected', [for (final o in keep) o.toJson()]);
+    }
+    return keep.length;
+  }
+
+  /// Avisa al servidor de cada registro rechazado (queda como alerta "Registro no aceptado"). Sin señal se
+  /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
+  Future<void> reportRejected() async {
+    final pendingIds = [for (final o in rejected) if (!o.reported) o.id];
+    if (pendingIds.isEmpty) return;
+    final done = <String>{};
+    for (final o in rejected.where((o) => !o.reported)) {
+      final site = o.params['p_site_id'] ?? o.params['_site'];
+      try {
+        await supabase.rpc('report_rejected_op', params: {
+          'p_id': o.id,
+          'p_site_id': site is String ? site : null,
+          'p_kind': o.kind,
+          'p_label': o.label,
+          'p_error': o.error,
+          'p_happened_at': o.at.toUtc().toIso8601String(),
+        });
+        done.add(o.id);
+      } on PostgrestException catch (e) {
+        // El servidor ya no quiere recibirlo (p. ej. el guarda dejó de estar asignado): no se reintenta para siempre.
+        if (_isHeld(e) || _isInvalid(e)) done.add(o.id);
+      } catch (_) {
+        break; // sin señal
+      }
+    }
+    if (done.isEmpty) return;
+    // Se vuelve a leer: pudo entrar otro rechazado mientras se avisaba.
+    await _put('rejected', [
+      for (final o in rejected) (o..reported = o.reported || done.contains(o.id)).toJson(),
+    ]);
+  }
 
   // ── Latido del teléfono (cada 5 min en turno). No va en la cola de registros: no se muestra como "pendiente"
   // ni impide cerrar sesión. Solo se guarda el último (los viejos ya no sirven); el id evita duplicados.
@@ -379,6 +431,7 @@ class GuardStore {
         }
         try {
           results[op.id] = await _send(op);
+          sentKinds.add(op.kind);
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);

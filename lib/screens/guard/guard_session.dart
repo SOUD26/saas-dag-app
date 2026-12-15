@@ -271,13 +271,38 @@ class GuardSession extends ChangeNotifier {
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
   bool staleReception = false;
 
+  /// El servidor reconoce este turno (puesto recibido y vigente). Hasta entonces el teléfono NO dice "En turno":
+  /// dice "Pendiente de enviar" (Isaac 2026-12-15: un teléfono no puede creerse de turno si el servidor no lo sabe).
+  bool get dutyConfirmed {
+    final id = store.dutyPostId;
+    final d = ctx?['duty'];
+    return id != null && d is Map && d['post_id'] == id && d['stale'] != true;
+  }
+
+  /// Hay turno en el teléfono que el servidor aún no confirma.
+  bool get dutyPending => store.dutyPostId != null && !dutyConfirmed;
+
+  /// El inicio de turno de este teléfono no llegó al servidor y no queda nada por enviar: se avisa al guarda.
+  bool startLost = false;
+
   /// Dónde está de turno este guarda lo decide el servidor (una sola regla, `guard_context.duty`):
   /// recibió el puesto, no lo entregó y fue hace poco o tiene un turno programado ahora.
   /// Una recepción vieja no es un turno: debe iniciar turno.
   void _adoptServerDuty(Map<String, dynamic> s) {
     staleReception = false;
+    if (store.context?['duty'] != null) startLost = false;
     if (store.dutyPostId != null) {
       final handoverPending = store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate');
+      // El teléfono cree estar de turno, no queda nada por enviar y el servidor recién consultado no sabe de
+      // ese turno: el inicio se perdió. Se suelta el turno local y se le dice (nunca se queda "en turno" falso).
+      final since = store.dutySince;
+      if (!handoverPending && store.context?['duty'] == null && since != null &&
+          DateTime.now().difference(since) > const Duration(minutes: 2) &&
+          !store.outbox.any((o) => o.kind == 'verification')) {
+        store.setDuty(null);
+        startLost = true;
+        return;
+      }
       // Otro guarda recibió este puesto lleno y lo reemplazó: el teléfono deja de decir que lo tiene.
       final lost = store.context?['duty_lost'];
       if (!handoverPending && store.context?['duty'] == null && lost is Map && lost['post_id'] == store.dutyPostId) {
@@ -317,9 +342,24 @@ class GuardSession extends ChangeNotifier {
     }
   }
 
+  bool _confirming = false;
+
   Future<SyncResult> sync() async {
+    store.sentKinds.clear();
     final r = await store.sync();
     if (r.online != null) online = r.online!;
+    // Todo rechazo queda avisado en el servidor (alerta para supervisor/administrador); nunca en silencio.
+    await store.reportRejected();
+    // Si salió un inicio de turno o un puesto, se relee el turno al servidor para confirmarlo.
+    final duty = {'verification', 'handover', 'rotate'};
+    if (!_confirming && store.sentKinds.any(duty.contains)) {
+      _confirming = true;
+      try {
+        await refresh();
+      } finally {
+        _confirming = false;
+      }
+    }
     notifyListeners();
     return r;
   }

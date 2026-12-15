@@ -50,8 +50,15 @@ begin
   r := pg_temp.t(r, 'C2 caso cerrado: el parte queda en el expediente',
     exists (select 1 from public.alert_messages where alert_id = a1 and author_role = 'guard' and body like '%falsa alarma%'));
   r := pg_temp.t(r, 'C3 el caso sigue cerrado', exists (select 1 from public.alerts where id = a1 and resolved_at is not null));
-  r := pg_temp.t(r, 'C4 con disparos sí avisa aunque esté cerrado',
-    exists (select 1 from public.alerts where source_id = r2 and severity = 'red'));
-  r := pg_temp.t(r, 'C5 caso abierto: nace la alerta del parte', exists (select 1 from public.alerts where source_id = r3));
+  -- Isaac 2026-12-15: nunca otro número ni reabrir, ni siquiera con disparos: se adjunta al MISMO caso.
+  r := pg_temp.t(r, 'C4 con disparos tampoco nace otro número de caso', not exists (select 1 from public.alerts where source_id = r2));
+  r := pg_temp.t(r, 'C4b el informe con disparos queda en el mismo caso cerrado',
+    exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
+             where a.source_id = p2 and m.body like '%Me dispararon%') and
+    exists (select 1 from public.alerts where source_id = p2 and resolved_at is not null));
+  r := pg_temp.t(r, 'C5 caso abierto: el informe se adjunta, no nace otra alerta',
+    not exists (select 1 from public.alerts where source_id = r3)
+    and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
+                 where a.source_id = p3 and m.body like '%Sigo revisando%'));
   raise exception E'\nINFORME:\n%', r;
 end $$;
