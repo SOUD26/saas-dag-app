@@ -24,9 +24,14 @@ for f in maestro/guarda/[0-9]*.yaml; do
   echo "=== $n ==="
   maestro test -e E2E_PASSWORD="$E2E_PASSWORD" -e CODIGO_EMPRESA="$CODIGO_EMPRESA" \
     --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
+  # Captura y árbol de la pantalla al terminar cada flujo (para ver dónde se quedó si falla).
+  adb exec-out screencap -p > "$OUT/$n-final.png" 2>/dev/null || true
+  maestro hierarchy > "$OUT/$n-final.json" 2>/dev/null || true
 done
 
-kill $REC 2>/dev/null; sleep 3
+# Se cierra con Ctrl+C (SIGINT) para que el video quede completo.
+adb shell pkill -2 screenrecord 2>/dev/null || true
+kill $REC 2>/dev/null; sleep 4
 for i in 0 1 2 3 4 5 6 7; do adb pull /sdcard/rec$i.mp4 "$OUT/" 2>/dev/null || true; done
 adb logcat -d -s flutter:V AndroidRuntime:E > "$OUT/logcat.txt" 2>/dev/null || true
 exit $fallo
