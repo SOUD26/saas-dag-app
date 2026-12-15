@@ -122,7 +122,7 @@ begin
   perform pg_temp.as_user(u_admin);
   perform public.set_site_alert_timing(s, 'silent', null, null);
   reset role;
-  r := pg_temp.t(r, 'T22 volver al normal la enciende', (select enabled and orange_s = 600 from private.presence_rule('silent', s)));
+  r := pg_temp.t(r, 'T22 volver al normal la enciende', (select enabled and orange_s = 360 from private.presence_rule('silent', s)));
   reset role;
   raise exception E'\nINFORME:\n%', r;
 end $$;

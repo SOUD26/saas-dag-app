@@ -295,6 +295,12 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
               child: Text('Con menos de 5 minutos puede haber falsas alarmas: el GPS del teléfono se mueve unos metros aunque el guarda esté quieto.',
                   style: TextStyle(color: AppColors.orange, fontSize: 13)),
             ),
+          if (kind == 'silent' && enabled && cur.$1 < 240)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Con menos de 4 minutos puede avisar por señal débil o ahorro de batería, y el teléfono no alcanza a "despertarse" antes. Úselo para pruebas.',
+                  style: TextStyle(color: AppColors.orange, fontSize: 13)),
+            ),
           if (invalid)
             const Padding(
               padding: EdgeInsets.only(top: 4),

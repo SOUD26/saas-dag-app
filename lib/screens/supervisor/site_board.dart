@@ -7,6 +7,7 @@ import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
+import '../sites/novelties.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'shift_cover.dart';
 import '../../util/clock.dart';
@@ -385,12 +386,16 @@ class SiteDetailsPanel extends StatelessWidget {
       this.canMarkSeen = false,
       this.canMarkArrival = false,
       this.photos = const {},
+      this.noveltyCount = 0,
+      this.onNoveltiesChanged,
       this.onChanged});
   final Map<String, dynamic> site;
   final void Function(String siteId) onOpen;
   final bool canMarkSeen;
   final bool canMarkArrival;
   final Map<String, String> photos; // id del guarda → foto
+  final int noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso)
+  final Future<void> Function()? onNoveltiesChanged;
   final Future<void> Function()? onChanged;
 
   @override
@@ -565,7 +570,30 @@ class SiteDetailsPanel extends StatelessWidget {
                       AppColors.navy),
               ]),
             ],
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
+            // Novedades del guarda: nota de bitácora, sin sonido ni aviso. Solo un contador discreto.
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => openNovelties(context,
+                  siteId: site['id'] as String,
+                  siteName: name,
+                  canManage: canMarkSeen,
+                  onChanged: onNoveltiesChanged),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                child: Row(children: [
+                  const Icon(Icons.edit_note_rounded, size: 20, color: AppColors.muted),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('Novedades del guarda',
+                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.muted)),
+                  ),
+                  NoveltyBadge(noveltyCount),
+                  const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 4),
             FilledButton(
               style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(46)),
@@ -582,7 +610,7 @@ class SiteDetailsPanel extends StatelessWidget {
 
 /// Lista de sitios del supervisor: una tarjeta por sitio, ya abierta (sin tocar para ver el detalle).
 /// En teléfono una columna; en pantalla ancha dos o tres, como la lista del admin.
-class SiteGrid extends StatelessWidget {
+class SiteGrid extends StatefulWidget {
   const SiteGrid(
       {super.key,
       required this.sites,
@@ -599,22 +627,49 @@ class SiteGrid extends StatelessWidget {
   final Future<void> Function()? onChanged;
 
   @override
+  State<SiteGrid> createState() => _SiteGridState();
+}
+
+class _SiteGridState extends State<SiteGrid> {
+  Map<String, int> _novelties = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNovelties();
+  }
+
+  @override
+  void didUpdateWidget(covariant SiteGrid old) {
+    super.didUpdateWidget(old);
+    // Cada recarga del tablero (los padres cargan solos) vuelve a contar las novedades.
+    if (!identical(old.sites, widget.sites)) _loadNovelties();
+  }
+
+  Future<void> _loadNovelties() async {
+    final c = await loadNoveltyCounts();
+    if (mounted) setState(() => _novelties = c);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, c) {
       final cols = c.maxWidth >= 960 ? 3 : (c.maxWidth >= 620 ? 2 : 1);
       const gap = 14.0;
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(spacing: gap, runSpacing: gap, children: [
-        for (final s in sites)
+        for (final s in widget.sites)
           SizedBox(
             width: w,
             child: SiteDetailsPanel(
                 site: s,
-                onOpen: onOpen,
-                photos: photos,
-                canMarkSeen: canMarkSeen,
-                canMarkArrival: canMarkArrival,
-                onChanged: onChanged),
+                onOpen: widget.onOpen,
+                photos: widget.photos,
+                canMarkSeen: widget.canMarkSeen,
+                canMarkArrival: widget.canMarkArrival,
+                noveltyCount: _novelties[s['id']] ?? 0,
+                onNoveltiesChanged: _loadNovelties,
+                onChanged: widget.onChanged),
           ),
       ]);
     });

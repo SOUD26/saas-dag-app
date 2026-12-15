@@ -142,7 +142,9 @@ class _GuardLogPageState extends State<GuardLogPage> {
     await showDone(
       context,
       title: 'Anotado en la bitácora',
-      sub: '${_cats[cat]!.$1} · ${hhmm(now)}${cat == 'incidente' ? ' · Se avisó al supervisor.' : ''}${s.pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
+      sub: '${_cats[cat]!.$1} · ${s.store.outbox.any((o) => o.id == id) ? 'guardada a las ${hhmm(now)}' : 'enviada a las ${hhmm(now)}'}'
+          '${cat == 'incidente' ? ' · Se avisó al supervisor.' : (cat == 'novedad' ? ' · Queda en la bitácora para su supervisor.' : '')}'
+          '${s.store.outbox.any((o) => o.id == id) ? '\nSin señal: se enviará sola.' : ''}',
       color: cat == 'incidente' ? gRed : gGreen,
     );
     if (!mounted) return;

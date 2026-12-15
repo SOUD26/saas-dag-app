@@ -58,9 +58,11 @@ begin
   perform public.submit_incident_report(ir, s, pe, '{"what":"repetido"}', now());
   r := pg_temp.t(r, 'I1 el parte se guarda una sola vez', (select count(*) from public.incident_reports where id = ir) = 1);
   reset role;
-  select severity into v from public.alerts where source_id = ir;
-  r := pg_temp.t(r, 'I2 con disparos la alerta es roja', v = 'red');
-  select count(*) into n from public.push_outbox where data->>'alert_id' = (select id::text from public.alerts where source_id = ir);
-  r := pg_temp.t(r, 'I3 hay aviso al supervisor', n >= 1);
+  -- Un solo número por incidente: el informe se adjunta al caso del pánico (ya rojo), sin tarjeta nueva.
+  r := pg_temp.t(r, 'I2 el informe no abre otro caso', not exists (select 1 from public.alerts where source_id = ir));
+  select severity into v from public.alerts where id = a;
+  r := pg_temp.t(r, 'I3 el caso del pánico sigue rojo', v = 'red');
+  r := pg_temp.t(r, 'I4 el informe queda en el caso del pánico',
+    exists (select 1 from public.alert_messages where alert_id = a and body like 'Informe del guarda%'));
   raise exception E'\nINFORME:\n%', r;
 end $$;

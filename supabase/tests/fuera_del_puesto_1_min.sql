@@ -30,8 +30,9 @@ begin
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F2 menos de 1 minuto se rechaza', true); end;
   begin perform public.set_site_alert_timing(s, 'outside', 60, 300); r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', true); end;
-  begin perform public.set_site_alert_timing(s, 'silent', 60, 420); r := pg_temp.t(r, 'F4 sin señales NO baja de 10 min', false);
-  exception when sqlstate '22023' then r := pg_temp.t(r, 'F4 sin señales NO baja de 10 min', true); end;
+  -- 2026-12-15: sin señales ahora baja hasta 1 minuto (antes 10); menos de 1 minuto se sigue rechazando.
+  begin perform public.set_site_alert_timing(s, 'silent', 30, 420); r := pg_temp.t(r, 'F4 sin señales no baja de 1 min', false);
+  exception when sqlstate '22023' then r := pg_temp.t(r, 'F4 sin señales no baja de 1 min', true); end;
   begin perform public.set_site_alert_timing(s, 'gps', 20, 600); r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', true); end;
   reset role;

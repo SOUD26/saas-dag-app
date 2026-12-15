@@ -558,6 +558,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final site = s?.site;
     if (s == null || site == null) return;
     if (!await _ensureGps()) return;
+    s.startLost = false;
     final posts = s.posts;
     if (posts.isEmpty) {
       await showDone(context,
@@ -571,7 +572,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
     if (!s.store.recentlyVerified(siteId)) {
       // Si la empresa exige teléfonos registrados, este debe estarlo (solo el inicio de turno).
-      if (!await ensurePhoneAllowed(context)) return;
+      if (!await ensurePhoneAllowed(context, siteId: siteId)) return;
       if (!mounted) return;
       final pos = await _locate();
       if (!mounted) return;
@@ -597,8 +598,32 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           'p_phone_key': await PhoneId.get(),
         },
       ));
-      await s.store.markVerified(siteId);
-      unawaited(s.sync());
+      await s.sync();
+      if (!mounted) return;
+      // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
+      final refusedOp = [...s.store.rejected, ...s.store.held].where((o) => o.id == id).toList();
+      if (refusedOp.isNotEmpty) {
+        final why = refusedOp.first.error ?? '';
+        if (why.contains('teléfono no registrado')) {
+          await showDone(context,
+              title: 'Este teléfono no puede iniciar turno aquí',
+              sub: 'Este sitio solo acepta teléfonos registrados. Su administrador ya fue avisado. '
+                  'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
+              color: gRed,
+              icon: Icons.phonelink_lock_rounded);
+          if (mounted) await ensurePhoneAllowed(context, siteId: siteId);
+          return;
+        }
+        await showDone(context,
+            title: 'El inicio de turno no se aceptó',
+            sub: '$why\nSu supervisor ya fue avisado. Puede seguir y recibir su puesto.',
+            color: gOrange,
+            icon: Icons.error_rounded);
+        if (!mounted) return;
+      } else {
+        // Aceptado o guardado esperando señal: no se repite durante 2 horas. Un rechazo NO se anota como hecho.
+        await s.store.markVerified(siteId);
+      }
     }
     if (!mounted) return;
 
@@ -955,7 +980,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final shiftText = coverText != null
         ? coverText
         : duty != null
-        ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
+        ? (s.dutyConfirmed
+            ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
+            : 'Pendiente de enviar · el servidor aún no confirma su turno')
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
             : 'Turno sin iniciar');
@@ -983,7 +1010,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 ),
               ),
               const SizedBox(width: 10),
-              GuardChip(text: duty != null ? 'En turno' : 'Sin iniciar', on: duty != null),
+              GuardChip(text: duty == null ? 'Sin iniciar' : (s.dutyConfirmed ? 'En turno' : 'Pendiente'), on: duty != null && s.dutyConfirmed),
             ],
           ),
         ),
@@ -1193,6 +1220,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final pending = s.pending;
     final bad = s.rejectedCount;
     final held = s.heldCount;
+    if (s.startLost) {
+      return GuardCard(
+        color: const Color(0xFFFDECEA),
+        border: gRed,
+        child: const Text(
+            'Su inicio de turno no quedó registrado en el servidor. Toque "Iniciar turno" otra vez. '
+            'Mientras tanto no está contado como de turno.',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
+      );
+    }
     if (held > 0) {
       return GuardCard(
         color: const Color(0xFFFDECEA),
@@ -1212,7 +1249,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         border: gRed,
         child: InkWell(
           onTap: _showRejected,
-          child: Text('$bad registros no se aceptaron. Toque aquí y avise a su supervisor.',
+          child: Text('${bad == 1 ? '1 registro no se aceptó' : '$bad registros no se aceptaron'}. Toque aquí para ver cuál. Su supervisor ya recibe el aviso.',
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
         ),
       );
@@ -1311,19 +1348,26 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 for (final o in list)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}', style: const TextStyle(fontSize: 17)),
+                    child: Text(
+                        '${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}\n'
+                        '${o.reported ? 'Ya quedó avisado a su supervisor y a su administrador.' : 'Avisando a su supervisor (necesita señal)…'}',
+                        style: const TextStyle(fontSize: 17)),
                   ),
               ],
             ),
           ),
           actions: [
+            // Nunca se borra en silencio: solo se quita de esta pantalla lo que ya quedó guardado y avisado en el servidor.
             TextButton(
-              onPressed: () async {
-                await s.store.clearRejected();
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                _changed();
-              },
-              child: const Text('Ya avisé, borrar la lista', style: TextStyle(fontSize: 17)),
+              onPressed: list.every((o) => o.reported)
+                  ? () async {
+                      await s.store.clearReported();
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      _changed();
+                    }
+                  : null,
+              child: Text(list.every((o) => o.reported) ? 'Ya está avisado, quitar de mi pantalla' : 'Se podrá quitar cuando se avise',
+                  style: const TextStyle(fontSize: 17)),
             ),
             FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar', style: TextStyle(fontSize: 17))),
           ],

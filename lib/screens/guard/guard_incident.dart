@@ -5,7 +5,7 @@ import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
-/// Parte del incidente: lo llena el guarda cuando ya está a salvo (normalmente después del pánico).
+/// Informe del guarda (antes "parte"): lo llena el guarda cuando ya está a salvo (normalmente después del pánico).
 /// Reemplaza el mensaje de WhatsApp: queda en la bitácora, avisa al supervisor y sirve de evidencia.
 class GuardIncidentPage extends StatefulWidget {
   const GuardIncidentPage({super.key, required this.session, this.panicId});
@@ -84,7 +84,7 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
     await s.enqueue(GuardOp(
       id: id,
       kind: 'incident',
-      label: test ? 'Pánico de prueba' : 'Parte del incidente',
+      label: test ? 'Pánico de prueba' : 'Informe del guarda',
       at: now,
       params: {
         'p_id': id,
@@ -109,7 +109,7 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
     if (!mounted) return;
     await showDone(
       context,
-      title: test ? 'Anotado como prueba' : 'Parte enviado',
+      title: test ? 'Anotado como prueba' : 'Informe enviado',
       sub: '${test ? 'Queda en la bitácora.' : 'Su supervisor ya lo tiene.'}${s.pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
     );
     if (mounted) Navigator.of(context).pop(true);
@@ -119,11 +119,11 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
   Widget build(BuildContext context) {
     final ok = _what.text.trim().length >= 3;
     return GuardPage(
-      title: 'Parte del incidente',
+      title: 'Informe del guarda',
       bottom: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          GuardMainButton(label: 'Enviar parte', color: gRed, busy: _busy, onTap: ok && !_busy ? _send : null),
+          GuardMainButton(label: 'Enviar informe', color: gRed, busy: _busy, onTap: ok && !_busy ? _send : null),
           if (widget.panicId != null)
             TextButton(
               onPressed: _busy ? null : () => _send(test: true),
