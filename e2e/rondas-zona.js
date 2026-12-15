@@ -1,5 +1,6 @@
 // Prueba de punta a punta de "Rondas por zona" (PR 97) contra la web publicada y la base real,
-// SOLO en la empresa de prueba ("PRUEBA Claude (borrar)", sitio "PRUEBA Sitio B").
+// SOLO en la empresa de prueba ("PRUEBA Claude (borrar)"), en un sitio propio "PRUEBA Rondas por zona" con 2 puestos
+// (lo crea la primera vez; el "PRUEBA Sitio B" del simulacro no tiene puestos y no se toca).
 // Enciende las rondas por zona, crea puntos en 2 zonas, el guarda de prueba recibe su puesto, espera a que
 // nazca su ronda (30 min, el mínimo), escanea un punto suyo y uno de otra zona, y toma capturas del
 // administrador y del guarda. Al final lo deja todo apagado (no afecta al simulacro).
@@ -7,12 +8,19 @@ const fs = require('fs');
 const path = require('path');
 const api = require('./api');
 const ui = require('./ui');
-const { createShift } = require('./setup');
 
-const SITE = api.SITE;
+const SITE_NAME = 'PRUEBA Rondas por zona';
+const LAT = 14.6407;
+const LNG = -90.5133;
+let SITE = null;
+let shiftId = null;
+let failed = false;
 const lines = [];
 const log = (s) => { console.log(s); lines.push(s); };
-const ok = (name, cond, extra = '') => log(`- ${cond ? '✅' : '❌'} ${name}${extra ? ' · ' + extra : ''}`);
+const ok = (name, cond, extra = '') => {
+  if (!cond) failed = true;
+  log(`- ${cond ? '✅' : '❌'} ${name}${extra ? ' · ' + extra : ''}`);
+};
 
 async function intento(nombre, f) {
   try { return await f(); } catch (e) { log(`- ⚠️ ${nombre}: ${e.message.slice(0, 200)}`); return null; }
@@ -46,7 +54,7 @@ async function admin() {
 async function abrirRondas(p, etiqueta) {
   await intento(`${etiqueta}: abrir Sitios`, () => ui.tapText(p, /^Sitios$/, { wait: 3000 }));
   await ui.screenshot(p, `${etiqueta}-1-sitios`);
-  await intento(`${etiqueta}: abrir PRUEBA Sitio B`, () => ui.tapText(p, /PRUEBA Sitio B/, { wait: 4000 }));
+  await intento(`${etiqueta}: abrir ${SITE_NAME}`, () => ui.tapText(p, /PRUEBA Rondas por zona/, { wait: 4000 }));
   await ui.screenshot(p, `${etiqueta}-2-ficha`);
   await intento(`${etiqueta}: pestaña Registros`, () => ui.tapText(p, /^Registros/, { wait: 2500 }));
   await intento(`${etiqueta}: Rondas con QR`, () => ui.tapText(p, /Rondas con QR/, { wait: 3000 }));
@@ -62,8 +70,31 @@ async function abrirRondas(p, etiqueta) {
   return ui.text(p);
 }
 
+// Sitio propio de la prueba con 2 puestos (zonas). Se crea una vez y se reactiva en cada corrida.
+async function sitioDePrueba() {
+  const found = await api.rest('admin', `sites?company_id=eq.${api.COMPANY}&name=eq.${encodeURIComponent(SITE_NAME)}&select=id`);
+  let id = found[0] && found[0].id;
+  if (!id) {
+    id = await api.rpc('admin', 'save_site', {
+      p_site_id: null, p_submit: false,
+      p_payload: {
+        name: SITE_NAME, lat: LAT, lng: LNG, radius_m: 300, address: 'Sitio de prueba automática (no es real)',
+        posts: [
+          { name: 'E2E Zona 1', cover_from: '06:00', shift_hours: 12, guards_required: 1 },
+          { name: 'E2E Zona 2', cover_from: '06:00', shift_hours: 12, guards_required: 1 },
+        ],
+      },
+    });
+    await api.rpc('admin', 'save_site_emergency', { p_site_id: id, p_items: [{ kind: 'police', label: 'Policía', phone: '110' }] });
+  } else {
+    await api.rest('admin', `sites?id=eq.${id}`, { method: 'PATCH', body: { active: true } });
+  }
+  return id;
+}
+
 (async () => {
-  log('## Rondas por zona: prueba en la empresa de prueba (PRUEBA Sitio B)');
+  log(`## Rondas por zona: prueba en la empresa de prueba (${SITE_NAME})`);
+  SITE = await sitioDePrueba();
   const g = (await api.rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
   const posts = await api.rest('admin', `site_posts?site_id=eq.${SITE}&active=eq.true&select=id,name&order=sort_order`);
   log(`Puestos del sitio: ${posts.map((x) => x.name).join(', ') || '(ninguno)'}`);
@@ -71,7 +102,13 @@ async function abrirRondas(p, etiqueta) {
   const z2 = posts[1] || null;
   if (!z1) throw new Error('El sitio de prueba no tiene puestos');
 
-  await intento('turno del guarda', () => createShift(5));
+  await intento('turno del guarda', async () => {
+    const now = Date.now();
+    const r = await api.rest('admin', 'shifts', { method: 'POST', body: {
+      company_id: api.COMPANY, site_id: SITE, guard_id: g, notes: 'E2E rondas por zona',
+      starts_at: new Date(now - 5 * 60e3).toISOString(), ends_at: new Date(now + 2 * 3600e3).toISOString() } });
+    shiftId = r[0].id;
+  });
   await intento('asignar el guarda a la zona 1', () =>
     api.rpc('admin', 'set_site_guards', { p_site: SITE, p_items: [{ guard_id: g, post_id: z1.id }] }));
 
@@ -124,11 +161,11 @@ async function abrirRondas(p, etiqueta) {
       ok('El guarda ve "Toca la ronda · ' + z1.name + '"', t.includes('Toca la ronda') && t.includes(z1.name));
     }
     const r1 = await api.rpc('guard', 'patrol_scan', {
-      p_id: api.uuid(), p_code: mine.code, p_lat: 14.6407, p_lng: -90.5133, p_happened_at: new Date().toISOString(), p_accuracy_m: 8, p_is_mocked: false });
+      p_id: api.uuid(), p_code: mine.code, p_lat: LAT, p_lng: LNG, p_happened_at: new Date().toISOString(), p_accuracy_m: 8, p_is_mocked: false });
     ok(`Escanea un punto de su zona (${mine.name}): cuenta`, r1.in_round === true, `${r1.scanned} hecho(s), faltan ${r1.missing}`);
     if (other) {
       const r2 = await api.rpc('guard', 'patrol_scan', {
-        p_id: api.uuid(), p_code: other.code, p_lat: 14.6407, p_lng: -90.5133, p_happened_at: new Date().toISOString(), p_accuracy_m: 8, p_is_mocked: false });
+        p_id: api.uuid(), p_code: other.code, p_lat: LAT, p_lng: LNG, p_happened_at: new Date().toISOString(), p_accuracy_m: 8, p_is_mocked: false });
       ok(`Escanea un punto de otra zona (${other.name}): no cuenta y dice cuál es`, r2.in_round === false, `respuesta: zona "${r2.other_zone}"`);
     }
     if (gw) {
@@ -139,19 +176,23 @@ async function abrirRondas(p, etiqueta) {
     await abrirRondas(adm, 'admin-despues');
   }
 })()
-  .catch((e) => log(`- ❌ Falló: ${e.message.slice(0, 300)}`))
+  .catch((e) => { failed = true; log(`- ❌ Falló: ${e.message.slice(0, 300)}`); })
   .finally(async () => {
-    // Todo apagado otra vez: el sitio queda como estaba para el simulacro.
-    await intento('entregar el puesto', async () => {
-      const posts = await api.rest('admin', `site_posts?site_id=eq.${SITE}&active=eq.true&select=id&order=sort_order`);
-      await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: posts[0].id, p_kind: 'delivery', p_items: [] });
-    });
-    await intento('apagar rondas', () => api.rpc('admin', 'save_patrol_settings', { p_site: SITE, p_data: { enabled: false, by_zone: false } }));
-    await intento('quitar el puesto fijo del guarda', async () => {
-      const g = (await api.rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
-      await api.rpc('admin', 'set_site_guards', { p_site: SITE, p_items: [{ guard_id: g, post_id: null }] });
-    });
-    log('Al final: rondas apagadas en PRUEBA Sitio B.');
+    // Todo apagado otra vez y el sitio de prueba desactivado (no deja alertas ni guardas colgados).
+    if (SITE) {
+      await intento('entregar el puesto', async () => {
+        const posts = await api.rest('admin', `site_posts?site_id=eq.${SITE}&active=eq.true&select=id&order=sort_order`);
+        await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: posts[0].id, p_kind: 'delivery', p_items: [] });
+      });
+      await intento('apagar rondas', () => api.rpc('admin', 'save_patrol_settings', { p_site: SITE, p_data: { enabled: false, by_zone: false } }));
+      if (shiftId) {
+        await intento('cerrar el turno de prueba', () => api.rest('admin', `shifts?id=eq.${shiftId}`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } }));
+      }
+      await intento('quitar al guarda del sitio de prueba', () => api.rpc('admin', 'set_site_guards', { p_site: SITE, p_items: [] }));
+      await intento('desactivar el sitio de prueba', () => api.rest('admin', `sites?id=eq.${SITE}`, { method: 'PATCH', body: { active: false } }));
+      log(`Al final: rondas apagadas y ${SITE_NAME} desactivado.`);
+    }
     fs.writeFileSync(path.join(__dirname, 'informe-rondas.md'), lines.join('\n') + '\n');
     await ui.close();
+    if (failed) process.exitCode = 1;
   });
