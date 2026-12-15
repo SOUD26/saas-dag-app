@@ -6,6 +6,11 @@ appId: com.saasdag.saas_dag_app
     clearState: true
     permissions:
       all: allow
+- runFlow:
+    when:
+      visible: "Wait"
+    commands:
+      - tapOn: "Wait"
 - extendedWaitUntil:
     visible: "Soy guarda de seguridad"
     timeout: 60000

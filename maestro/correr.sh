@@ -6,6 +6,9 @@ mkdir -p "$OUT"
 APK=$(ls build/app/outputs/flutter-apk/app-release.apk)
 APP=com.saasdag.saas_dag_app
 
+# El emulador de GitHub es lento: sin esto Android muestra "no responde" encima de la app.
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put global show_first_crash_dialog 0 || true
 adb install -r "$APK"
 # Permisos y GPS fijo (el emulador no tiene GPS real: se simula un punto en Ciudad de Guatemala).
 adb shell pm grant $APP android.permission.ACCESS_FINE_LOCATION || true
