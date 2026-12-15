@@ -23,11 +23,26 @@ appId: com.saasdag.saas_dag_app
 - inputText: ${E2E_PASSWORD}
 - hideKeyboard
 - tapOn: "Ingresar"
-# Si Android aún deja algo sin dar en "Preparar este teléfono", la app permite seguir (decisión de Isaac).
-- runFlow:
-    when:
-      visible: "Preparar este teléfono"
+# Pantallas de primera vez (la app se abre desde cero cada vez): aviso del latido, términos y "Preparar este teléfono".
+# Cada paso solo corre si esa pantalla aparece; el orden puede variar.
+- repeat:
+    times: 3
     commands:
-      - scrollUntilVisible:
-          element: "Continuar de todos modos"
-      - tapOn: "Continuar de todos modos"
+      - runFlow:
+          when:
+            visible: "Entendido"
+          commands:
+            - tapOn: "Entendido"
+      - runFlow:
+          when:
+            visible: "Aceptar y continuar"
+          commands:
+            - tapOn: "Leí y acepto estos términos."
+            - tapOn: "Aceptar y continuar"
+      - runFlow:
+          when:
+            visible: "Preparar este teléfono"
+          commands:
+            - scrollUntilVisible:
+                element: "Continuar de todos modos"
+            - tapOn: "Continuar de todos modos"
