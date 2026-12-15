@@ -22,7 +22,7 @@ final _sites = [
     posts: 2,
     alerts: 2,
     photos: 2,
-    problems: ['Sin verificación hoy'],
+    problems: ['Ningún guarda verificó hoy'],
     lat: 14.6,
     lng: -90.48,
   ),

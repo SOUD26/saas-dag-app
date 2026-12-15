@@ -138,11 +138,17 @@ class AlertLive with WidgetsBindingObserver {
     try {
       final r = await supabase.rpc('alert_unread');
       final list = [for (final x in (r as List)) UnreadChat(Map<String, dynamic>.from(x as Map))];
-      unread.value = list;
+      unread.value = freshOnly(list, DateTime.now());
     } catch (_) {
       // Sin señal: se queda lo último que se vio.
     }
   }
+
+  /// Regla: un mensaje de más de 24 horas ya no cuenta como "nuevo" (sigue en la conversación de la alerta).
+  static List<UnreadChat> freshOnly(List<UnreadChat> list, DateTime now) => [
+        for (final u in list)
+          if (u.lastAt == null || now.difference(u.lastAt!).inHours < 24) u,
+      ];
 
   /// Mensajes nuevos de una alerta (0 = ninguno).
   int unreadOf(String alertId) {

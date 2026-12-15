@@ -11,6 +11,7 @@ import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show Pill, kWarn, toast;
 import 'condo_data.dart';
 import '../../util/clock.dart';
+import '../../util/time_text.dart';
 
 class ResidentHome extends StatefulWidget {
   const ResidentHome({super.key, required this.profile});
@@ -287,14 +288,14 @@ class _ResidentHomeState extends State<ResidentHome> {
     final household = asList(home['household']);
     final permits = asList(_act?['permits']);
     return _page([
-      Text('${home['unit']}${home['area'] != null ? ' · ${home['area']}' : ''}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+      Text('${home['unit']}${home['area'] != null ? ' · ${dedupeFirstWord('${home['area']}')}' : ''}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
       Text('${home['condo'] ?? home['site']} · ${holder ? 'Titular' : (relationLabels[home['relation']] ?? '')}',
           style: const TextStyle(color: AppColors.muted)),
       const SizedBox(height: 16),
       if (holder) ...[
         Row(children: [
-          const Expanded(child: Text('Quienes viven aquí', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-          Text('${household.length} de ${home['max_accounts']}', style: const TextStyle(color: AppColors.muted)),
+          const Expanded(child: Text('Quiénes viven aquí', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+          Text('${household.length} de ${home['max_accounts']} cuentas', style: const TextStyle(color: AppColors.muted)),
         ]),
         for (final m in household)
           ListTile(
