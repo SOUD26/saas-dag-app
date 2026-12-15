@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Corre los flujos del guarda dentro del emulador (lo llama el flujo de GitHub).
+set -uo pipefail
+OUT="$PWD/maestro-out"
+mkdir -p "$OUT"
+APK=$(ls build/app/outputs/flutter-apk/app-release.apk)
+APP=com.saasdag.saas_dag_app
+
+adb install -r "$APK"
+# Permisos y GPS fijo (el emulador no tiene GPS real: se simula un punto en Ciudad de Guatemala).
+adb shell pm grant $APP android.permission.ACCESS_FINE_LOCATION || true
+adb shell pm grant $APP android.permission.ACCESS_COARSE_LOCATION || true
+adb shell pm grant $APP android.permission.POST_NOTIFICATIONS || true
+adb shell settings put secure location_mode 3 || true
+adb emu geo fix -90.5069 14.6349 || true
+
+# Video de toda la corrida (el límite de adb es 180 s por archivo: se parte en trozos).
+( i=0; while true; do adb shell screenrecord --time-limit 170 /sdcard/rec$i.mp4 2>/dev/null; i=$((i+1)); done ) &
+REC=$!
+
+fallo=0
+for f in maestro/guarda/[0-9]*.yaml; do
+  n=$(basename "$f" .yaml)
+  echo "=== $n ==="
+  maestro test -e E2E_PASSWORD="$E2E_PASSWORD" -e CODIGO_EMPRESA="$CODIGO_EMPRESA" \
+    --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
+done
+
+kill $REC 2>/dev/null; sleep 3
+for i in 0 1 2 3 4 5 6 7; do adb pull /sdcard/rec$i.mp4 "$OUT/" 2>/dev/null || true; done
+adb logcat -d -s flutter:V AndroidRuntime:E > "$OUT/logcat.txt" 2>/dev/null || true
+exit $fallo

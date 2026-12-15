@@ -1,0 +1,20 @@
+# Ayuda compartida: abre la app desde cero y entra como el guarda de la empresa de PRUEBA.
+# Necesita las variables E2E_PASSWORD y CODIGO_EMPRESA (las pone el flujo de GitHub, nunca van aquí).
+appId: com.saasdag.saas_dag_app
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- extendedWaitUntil:
+    visible: "Soy guarda de seguridad"
+    timeout: 60000
+- tapOn: "Soy guarda de seguridad"
+- tapOn: "Código de empresa"
+- inputText: ${CODIGO_EMPRESA}
+- tapOn: "Usuario"
+- inputText: e2eguarda
+- tapOn: "Contraseña"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn: "Ingresar"
