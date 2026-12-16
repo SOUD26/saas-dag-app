@@ -2,9 +2,7 @@
 # El aviso de pánico sale en pantalla y el registro queda guardado en el teléfono, sin perderse.
 appId: com.saasdag.saas_dag_app
 ---
-# Sin clearState: es la misma sesión del guarda de la parte A.
-- launchApp:
-    clearState: false
+# La app sigue abierta con la misma sesión del guarda de la parte A (no se relanza).
 - longPressOn:
     point: "14%,89%"
 - extendedWaitUntil:

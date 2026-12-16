@@ -64,11 +64,12 @@ const SITIO_A = 'b7ceab2d-c350-43a2-ac98-d08eaa755104'; // "PRUEBA Sitio A", emp
   }
   console.log('limpieza', JSON.stringify(await reset()));
   console.log('informes cerrados', await cerrarInformesPendientes());
-  await entregarPuesto(guarda);
-  await cancelarTurnos(guarda);
+  // Primero se asigna (si no, el servidor no deja entregar), luego entrega el puesto y se cancelan turnos viejos.
   const items = await guardasDeA(guarda);
   items.push({ guard_id: guarda, post_id: null });
   await rpc('admin', 'set_site_guards', { p_site: SITIO_A, p_items: items });
+  await entregarPuesto(guarda);
+  await cancelarTurnos(guarda);
   const ahora = Date.now();
   const t = await rest('admin', 'shifts', { method: 'POST', body: { company_id: COMPANY, site_id: SITIO_A, guard_id: guarda,
     starts_at: new Date(ahora - 10 * 60e3).toISOString(), ends_at: new Date(ahora + 7 * 3600e3).toISOString(), notes: 'Maestro' } });

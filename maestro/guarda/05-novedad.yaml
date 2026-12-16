@@ -3,7 +3,9 @@ appId: com.saasdag.saas_dag_app
 ---
 - runFlow: _entrar.yaml
 - runFlow: _iniciar-turno.yaml
-- tapOn: "Bitácora"
+# Pestaña "Bitácora" de la barra de abajo.
+- tapOn:
+    point: "69%,87%"
 - tapOn: ".*Algo que el supervisor debe saber.*"
 - tapOn: "Escriba aquí"
 - inputText: "Prueba Maestro, novedad sin alarma"

@@ -1,11 +1,7 @@
-# Flujo 4: el administrador pide una foto y el guarda responde desde su pantalla de inicio.
-# La cámara real no se prueba en emulador: el guarda contesta con "No puedo tomar la foto ahora" y su razón.
+# Flujo 4, parte B: la solicitud llega a la pantalla del guarda y la contesta. La cámara real no se prueba en emulador:
+# el guarda responde con "No puedo tomar la foto ahora" y su razón.
 appId: com.saasdag.saas_dag_app
 ---
-- runFlow: _entrar.yaml
-- runFlow: _iniciar-turno.yaml
-- runScript: scripts/pedir-foto.js
-# La solicitud llega sola (la pantalla de inicio la busca cada pocos segundos).
 - repeat:
     while:
       notVisible: ".*Piden una foto.*"

@@ -4,7 +4,7 @@ Corren en GitHub (`.github/workflows/maestro-guarda.yml`) con la empresa "PRUEBA
 y el guarda `e2eguarda`. La clave sale del secreto `E2E_PASSWORD`; aquí no hay ninguna.
 
 Flujos: 1 login · 2 iniciar turno (solo dice "En turno" cuando el servidor lo confirmó) · 3 pánico sin señal
-(queda en cola y sale al volver) · 4 pedir foto (el guarda contesta) · 5 novedad (sin alarma, con hora).
+(queda en cola y sale al volver) · 4 pedir foto (la pide el administrador) (el guarda contesta) · 5 novedad (sin alarma, con hora).
 
 ## Lo que el emulador NO prueba (queda para teléfono real)
 GPS real (aquí es un punto fijo), SMS de respaldo del pánico, pánico con pantalla apagada o bloqueada,

@@ -50,6 +50,12 @@ for f in maestro/guarda/[0-9]*.yaml; do
   correr "$(basename "$f" .yaml)" "$f"
 done
 
+# Flujo 4 (pedir foto): el administrador pide la foto por la misma puerta que su pantalla, con el guarda ya en turno.
+preparar
+correr 04a-turno-iniciado maestro/foto/a-turno-iniciado.yaml
+timeout 60 node maestro/pedir-foto.js || fallo=1
+correr 04b-guarda-responde maestro/foto/b-guarda-responde.yaml
+
 # Flujo 3 (pánico sin señal): tres partes, con la señal cortada y devuelta por adb entre ellas.
 preparar
 correr 03a-turno-iniciado maestro/panico/a-turno-iniciado.yaml

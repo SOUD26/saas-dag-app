@@ -1,8 +1,7 @@
 # Flujo 3, parte C: volvió la señal (la corrida reactivó wifi y datos). El pánico guardado sale solo.
 appId: com.saasdag.saas_dag_app
 ---
-- launchApp:
-    clearState: false
+# La app sigue abierta con la misma sesión del guarda de la parte A (no se relanza).
 - repeat:
     while:
       notVisible: "Todo enviado"
