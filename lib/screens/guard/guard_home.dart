@@ -16,6 +16,7 @@ import '../../panic/panic_voy.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../push/notice_router.dart';
+import '../../push/push.dart' show ensureAlarmReady;
 import '../../panic/panic_sms.dart';
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
@@ -558,6 +559,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final site = s?.site;
     if (s == null || site == null) return;
     if (!await _ensureGps()) return;
+    // Xiaomi/Redmi/Poco: sin "Otros permisos" y la prueba de alarma no se inicia turno (#1). Solo aquí.
+    if (!mounted || !await ensureAlarmReady(context) || !mounted) return;
     s.startLost = false;
     final posts = s.posts;
     if (posts.isEmpty) {

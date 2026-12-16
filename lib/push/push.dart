@@ -65,7 +65,15 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
 
   // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
   bool get _smsOk => !widget.needsLocation || _sms == true || _dndSkipped;
-  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk;
+  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && (_miuiDone || _miuiSkipped);
+  static bool _miuiSkipped = false;
+
+  /// Vuelve a mostrar la preparación del teléfono (lo pide "Iniciar turno" si falta lo de Xiaomi).
+  static final reopen = ValueNotifier<int>(0);
+  void _onReopen() {
+    _miuiSkipped = false;
+    _check();
+  }
 
   bool get _requiredOk =>
       _notif == true &&
@@ -73,8 +81,11 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _fullScreen == true &&
       _overlay == true &&
       (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
-      (!_needsAutostart || _autostartOk) &&
-      (!_isMiui || (_miuiOk && _alarmTested));
+      (!_needsAutostart || _autostartOk);
+
+  // Xiaomi: "Otros permisos" y la prueba de alarma se pueden dejar para después al entrar (nunca bloquean
+  // pánico ni el inicio de sesión), pero SÍ bloquean "Iniciar turno" (ver ensureAlarmReady).
+  bool get _miuiDone => !_isMiui || (_miuiOk && _alarmTested);
 
   bool get _gpsPermitted => _gps == GpsState.ok || _gps == GpsState.serviceOff;
 
@@ -83,12 +94,14 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     super.initState();
     if (!_isAndroid) return;
     WidgetsBinding.instance.addObserver(this);
+    reopen.addListener(_onReopen);
     _check();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    reopen.removeListener(_onReopen);
     _refreshSub?.cancel();
     super.dispose();
   }
@@ -151,7 +164,10 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   }
 
   Future<void> _continueWithoutDnd() async {
-    setState(() => _dndSkipped = true);
+    setState(() {
+      _dndSkipped = true;
+      _miuiSkipped = true;
+    });
     await _check();
   }
 
@@ -305,7 +321,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
-            if (_requiredOk && (_dnd != true || !_smsOk)) ...[
+            if (_requiredOk && (_dnd != true || !_smsOk || !_miuiDone)) ...[
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
@@ -313,13 +329,14 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 onPressed: _continueWithoutDnd,
                 child: const Text('Continuar de todos modos'),
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(4, 6, 4, 14),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 14),
                 child: Text(
                   'Puede entrar sin lo que falta. Sin "No molestar" la alarma podría no sonar y sin SMS no hay '
-                  'respaldo si se cae el internet. Su administrador recibirá un aviso.',
+                  'respaldo si se cae el internet. Su administrador recibirá un aviso.'
+                  '${!_miuiDone ? ' En este teléfono no podrá iniciar turno hasta completar "Otros permisos" y la prueba de la alarma.' : ''}',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35),
+                  style: const TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35),
                 ),
               ),
             ],
@@ -485,4 +502,35 @@ class _Step extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Antes de "Iniciar turno" o recibir puesto: en Xiaomi/Redmi/Poco exige "Otros permisos" y la prueba de
+/// la alarma (sin eso el pánico suena pero la pantalla roja no se enciende). Nunca se usa para pánico ni login.
+Future<bool> ensureAlarmReady(BuildContext context) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+  final maker = await NativeAlarm.manufacturer();
+  if (!['xiaomi', 'redmi', 'poco'].any(maker.contains)) return true;
+  final prefs = await SharedPreferences.getInstance();
+  final miui = await NativeAlarm.miuiPerms();
+  final permsOk = miui.lock == false || miui.bg == false
+      ? false
+      : (miui.lock == true && miui.bg == true) || (prefs.getBool('miui_perms_ok') ?? false);
+  if (permsOk && (prefs.getBool('alarm_test_ok') ?? false)) return true;
+  if (!context.mounted) return false;
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Falta preparar la alarma'),
+      content: const Text(
+          'Antes de iniciar turno active "Otros permisos" y haga la prueba de la alarma (1 minuto). '
+          'Sin eso, si alguien presiona pánico, su teléfono podría sonar sin abrir la pantalla roja.',
+          style: TextStyle(fontSize: 16)),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
+        FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Preparar ahora')),
+      ],
+    ),
+  );
+  if (go == true) _PushGateState.reopen.value++;
+  return false;
 }
