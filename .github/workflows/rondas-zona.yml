@@ -24,7 +24,7 @@ concurrency:
 jobs:
   rondas:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
@@ -34,13 +34,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 30); do
-            n=$(gh api "repos/${{ github.repository }}/actions/runs?status=in_progress&per_page=50" \
-                --jq '[.workflow_runs[] | select(.name == "simulacro" or .name == "maestro-guarda")] | length')
+          sleep 90  # deja que el simulacro del mismo empuje entre primero a la cola
+          for i in $(seq 1 40); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
+                --jq '[.workflow_runs[] | select((.name == "simulacro" or .name == "maestro-guarda") and .status != "completed")] | length')
             [ "$n" = "0" ] && exit 0
-            echo "Hay $n prueba(s) de punta a punta corriendo; espero 1 min ($i/30)"; sleep 60
+            echo "Hay $n prueba(s) de punta a punta corriendo; espero 1 min ($i/40)"; sleep 60
           done
-          echo "Sigo de todos modos tras 30 min de espera"
+          echo "Sigo de todos modos tras 40 min de espera"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

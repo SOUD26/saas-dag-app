@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const api = require('./api');
 const ui = require('./ui');
+const { chromium } = require('playwright');
 
 const SITE_NAME = 'PRUEBA Rondas por zona';
 const LAT = 14.6407;
@@ -15,6 +16,7 @@ const LNG = -90.5133;
 let SITE = null;
 let shiftId = null;
 let failed = false;
+let gwBrowser = null; // navegador aparte para el guarda (ui.launch reemplazaría el del admin y el proceso no terminaría)
 const lines = [];
 const log = (s) => { console.log(s); lines.push(s); };
 const ok = (name, cond, extra = '') => {
@@ -27,7 +29,8 @@ async function intento(nombre, f) {
 }
 
 async function guardWeb(email) {
-  const ctx = await (await ui.launch()).newContext({
+  gwBrowser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const ctx = await gwBrowser.newContext({
     viewport: { width: 412, height: 900 }, locale: 'es-GT', timezoneId: 'America/Guatemala',
     geolocation: { latitude: 14.6407, longitude: -90.5133, accuracy: 10 }, permissions: ['geolocation'],
   });
@@ -51,6 +54,8 @@ async function guardWeb(email) {
   for (const b of [/^Acepto/, /^Aceptar/, /^Entendido/, /^Continuar de todos modos/]) {
     await ui.tap(p, b, { timeout: 2500, wait: 2500 }).catch(() => {});
   }
+  // El guarda tiene dos sitios de prueba: elige el de esta prueba.
+  await ui.tapText(p, new RegExp(SITE_NAME), { wait: 8000 }).catch(() => log('- ⚠️ el guarda no vio la lista de sitios'));
   return p;
 }
 
@@ -201,6 +206,7 @@ async function sitioDePrueba() {
       log(`Al final: rondas apagadas y ${SITE_NAME} desactivado.`);
     }
     fs.writeFileSync(path.join(__dirname, 'informe-rondas.md'), lines.join('\n') + '\n');
-    await ui.close();
-    if (failed) process.exitCode = 1;
+    if (gwBrowser) await gwBrowser.close().catch(() => {});
+    await ui.close().catch(() => {});
+    process.exit(failed ? 1 : 0);
   });
