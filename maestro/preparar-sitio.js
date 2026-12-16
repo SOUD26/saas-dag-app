@@ -5,10 +5,32 @@
 const { rest, rpc, COMPANY } = require('../e2e/api');
 const { reset } = require('../e2e/setup');
 
+// Cada pánico de una corrida anterior deja un "informe del guarda pendiente" que la app abre solo y tapa el inicio.
+// Se cierran como "prueba / falsa alarma", igual que lo haría el guarda con su botón.
+async function cerrarInformesPendientes() {
+  const guarda = (await rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
+  const desde = new Date(Date.now() - 36 * 3600e3).toISOString();
+  const panicos = await rest('admin', `panic_events?sender_id=eq.${guarda}&site_id=not.is.null&created_at=gt.${desde}&select=id,site_id`);
+  const hechos = await rest('admin', `incident_reports?panic_event_id=in.(${panicos.map((p) => p.id).join(',') || '00000000-0000-0000-0000-000000000000'})&select=panic_event_id`);
+  const ya = new Set(hechos.map((h) => h.panic_event_id));
+  let n = 0;
+  for (const p of panicos.filter((x) => !ya.has(x.id))) {
+    await rpc('guard', 'submit_incident_report', {
+      p_id: require('crypto').randomUUID(), p_site_id: p.site_id, p_panic_id: p.id,
+      p_data: { what: 'Fue una prueba o se presionó sin querer (falsa alarma).', injured: false, shots: false },
+      p_happened_at: new Date().toISOString(),
+    });
+    n++;
+  }
+  return n;
+}
+
 const SITIO_A = 'b7ceab2d-c350-43a2-ac98-d08eaa755104'; // "PRUEBA Sitio A", empresa "PRUEBA Claude (borrar)"
 
 (async () => {
+  if (process.argv[2] === 'cerrar-informes') { console.log('informes cerrados', await cerrarInformesPendientes()); return; }
   console.log('limpieza', JSON.stringify(await reset()));
+  console.log('informes cerrados', await cerrarInformesPendientes());
   const guarda = (await rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
   const actuales = await rest('admin', `guard_sites?site_id=eq.${SITIO_A}&active=eq.true&select=guard_id,post_id`);
   const items = actuales.filter((g) => g.guard_id !== guarda).map((g) => ({ guard_id: g.guard_id, post_id: g.post_id }));
