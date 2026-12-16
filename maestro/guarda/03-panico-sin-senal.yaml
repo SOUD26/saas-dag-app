@@ -1,0 +1,45 @@
+# Flujo 3: sin señal el pánico NO se pierde: queda en la cola del teléfono y sale solo al volver la señal.
+# (El SMS de respaldo y el pánico con pantalla apagada no se prueban en emulador: ver maestro/README.md.)
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _entrar.yaml
+- runFlow: _iniciar-turno.yaml
+- setAirplaneMode: enabled
+- longPressOn: "SOS"
+- extendedWaitUntil:
+    visible: "PÁNICO ENVIADO"
+    timeout: 60000
+- takeScreenshot: maestro-out/03-panico-enviado-sin-senal
+# La cuenta regresiva del aviso termina sola (no se toca "FUE UN ERROR").
+- extendedWaitUntil:
+    notVisible: "PÁNICO ENVIADO"
+    timeout: 60000
+# Sin señal el pánico queda guardado en el teléfono, no se pierde.
+- extendedWaitUntil:
+    visible: ".*por enviar.*"
+    timeout: 60000
+- takeScreenshot: maestro-out/03-panico-en-cola
+- setAirplaneMode: disabled
+# Al volver la señal sale solo: la cola queda vacía.
+- repeat:
+    while:
+      notVisible: "Todo enviado"
+    times: 40
+    commands:
+      - runFlow:
+          when:
+            visible: "Fue una prueba / falsa alarma"
+          commands:
+            - tapOn: "Fue una prueba / falsa alarma"
+      - runFlow:
+          when:
+            visible: "Aceptar"
+          commands:
+            - tapOn: "Aceptar"
+      - runFlow:
+          when:
+            visible: "Intentar ahora"
+          commands:
+            - tapOn: "Intentar ahora"
+- assertVisible: "Todo enviado"
+- takeScreenshot: maestro-out/03-panico-enviado-al-volver

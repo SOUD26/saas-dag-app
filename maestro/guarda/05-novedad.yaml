@@ -1,0 +1,21 @@
+# Flujo 5: la novedad del guarda queda en la bitácora con su hora, sin alarma (no es una alerta).
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _entrar.yaml
+- runFlow: _iniciar-turno.yaml
+- tapOn: "Bitácora"
+- tapOn: ".*Algo que el supervisor debe saber.*"
+- tapOn: "Escriba aquí"
+- inputText: "Prueba Maestro, novedad sin alarma"
+- hideKeyboard
+- tapOn: "Guardar"
+- extendedWaitUntil:
+    visible: "Anotado en la bitácora"
+    timeout: 30000
+# La confirmación trae la hora y dice que queda en la bitácora (no que se avisó como alerta).
+- assertVisible: ".*enviada a las.*"
+- assertVisible: ".*Queda en la bitácora para su supervisor.*"
+- assertNotVisible: ".*Se avisó al supervisor.*"
+- takeScreenshot: maestro-out/05-novedad-anotada
+- tapOn: "Aceptar"
+- assertVisible: ".*Prueba Maestro, novedad sin alarma.*"
