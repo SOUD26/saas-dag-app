@@ -54,6 +54,13 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     'infinix', 'itel', 'meizu', 'zte', 'nubia',
   ];
   bool get _needsAutostart => _strictMakers.any(_maker.contains);
+
+  // Xiaomi/Redmi/Poco (MIUI/HyperOS) tienen permisos propios ("Otros permisos") sin los cuales la
+  // sirena suena pero la pantalla roja no se abre con el teléfono bloqueado (falla #1 de las pruebas).
+  static const _miuiMakers = ['xiaomi', 'redmi', 'poco'];
+  bool get _isMiui => _miuiMakers.any(_maker.contains);
+  bool _miuiOk = false;
+  bool _alarmTested = false;
   StreamSubscription<String>? _refreshSub;
 
   // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
@@ -66,7 +73,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _fullScreen == true &&
       _overlay == true &&
       (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
-      (!_needsAutostart || _autostartOk);
+      (!_needsAutostart || _autostartOk) &&
+      (!_isMiui || (_miuiOk && _alarmTested));
 
   bool get _gpsPermitted => _gps == GpsState.ok || _gps == GpsState.serviceOff;
 
@@ -101,6 +109,12 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final maker = await NativeAlarm.manufacturer();
     final prefs = await SharedPreferences.getInstance();
     final autostart = prefs.getBool('autostart_ok') ?? false;
+    final miui = await NativeAlarm.miuiPerms();
+    // Si el teléfono dice que ambos están permitidos, listo; si no lo dice (null), vale la confirmación a mano.
+    final miuiOk = miui.lock == false || miui.bg == false
+        ? false
+        : (miui.lock == true && miui.bg == true) || (prefs.getBool('miui_perms_ok') ?? false);
+    final tested = prefs.getBool('alarm_test_ok') ?? false;
     final gps = widget.needsLocation ? await readGpsState() : GpsState.ok;
     if (!mounted) return;
     setState(() {
@@ -112,6 +126,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _sms = sms;
       _maker = maker;
       _autostartOk = autostart;
+      _miuiOk = miuiOk;
+      _alarmTested = tested;
       _gps = gps;
     });
     if (_allOk && widget.needsLocation) _gpsCleared = true;
@@ -145,6 +161,64 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final status = await p.request();
     if (!status.isGranted && p != Permission.accessNotificationPolicy) {
       await openAppSettings();
+    }
+    await _check();
+  }
+
+  Future<bool?> _confirm(String title, String body, String yes) => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(body, style: const TextStyle(fontSize: 16)),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Todavía no')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(yes)),
+          ],
+        ),
+      );
+
+  Future<void> _openMiui() async {
+    await NativeAlarm.openMiuiPerms();
+    if (!mounted) return;
+    final done = await _confirm(
+      '¿Ya los activaste?',
+      'Confirma solo si en "Otros permisos" de SaaS-DAG quedaron en "Permitir": '
+          '"Mostrar en pantalla de bloqueo" y "Abrir ventanas nuevas mientras se ejecuta en segundo plano".',
+      'Sí, ya los activé',
+    );
+    if (done == true) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('miui_perms_ok', true);
+      await _check();
+    }
+  }
+
+  // Prueba real: la sirena suena a los 10 s; el guarda bloquea el teléfono y mira si la pantalla roja se enciende sola.
+  Future<void> _testAlarm() async {
+    final go = await _confirm(
+      'Probar la alarma',
+      'Al tocar "Probar", bloquee el teléfono (botón de apagar) y espere. En 10 segundos sonará la sirena '
+          'y la pantalla roja debe encenderse sola. Luego toque "SOLO CALLAR ESTE TELÉFONO" y vuelva a la app.',
+      'Probar',
+    );
+    if (go != true) return;
+    await Future<void>.delayed(const Duration(seconds: 10));
+    await NativeAlarm.test();
+    // Se pregunta cuando el guarda vuelve a la app (después de callar la sirena).
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (!mounted) return;
+    final ok = await _confirm(
+      '¿Se encendió sola la pantalla roja?',
+      'Responda "Sí" solo si, con el teléfono bloqueado, sonó la sirena Y se encendió la pantalla roja sin tocar nada. '
+          'Si solo sonó, revise "Otros permisos" y pruebe otra vez.',
+      'Sí, se encendió sola',
+    );
+    final prefs = await SharedPreferences.getInstance();
+    if (ok == true) {
+      await prefs.setBool('alarm_test_ok', true);
+    } else {
+      // Si falló, se vuelve a pedir la confirmación de los permisos de Xiaomi.
+      await prefs.setBool('miui_perms_ok', false);
     }
     await _check();
   }
@@ -318,6 +392,25 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                     await _check();
                   }
                 },
+              ),
+            if (_isMiui)
+              _Step(
+                ok: _miuiOk,
+                title: '8. Otros permisos (Xiaomi)',
+                body: 'Sin esto la sirena suena pero la pantalla roja NO se abre con el teléfono bloqueado. '
+                    'Toca el botón, entra a "Otros permisos" y deja en "Permitir": "Mostrar en pantalla de bloqueo", '
+                    '"Abrir ventanas nuevas mientras se ejecuta en segundo plano" y "Mostrar ventanas emergentes".',
+                action: 'Abrir Otros permisos',
+                onTap: _openMiui,
+              ),
+            if (_isMiui)
+              _Step(
+                ok: _alarmTested,
+                title: '9. Probar la alarma',
+                body: 'Una prueba de 10 segundos con el teléfono bloqueado para confirmar que la pantalla roja se enciende sola. '
+                    'No avisa a nadie.',
+                action: 'Probar la alarma',
+                onTap: _testAlarm,
               ),
             const SizedBox(height: 8),
             const Text(

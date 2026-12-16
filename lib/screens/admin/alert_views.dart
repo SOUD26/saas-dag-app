@@ -635,8 +635,19 @@ class _AlertSheetState extends State<_AlertSheet> {
   Widget build(BuildContext context) {
     final a = widget.a;
     final d = widget.d;
-    final head = coverHeadline(a.coverState, a.coverEta);
-    final color = head?.color ?? sevColor(a.severity);
+    // La ficha dice lo mismo que la lista: cerrado = solo "Cerrado" (#15); pasada al admin = urgente (#14).
+    final closed = a.caseState == 'closed' || a.reviewedAt != null;
+    final head = closed ? null : coverHeadline(a.coverState, a.coverEta);
+    final urgent = !closed && head == null && a.escalated;
+    final color = closed
+        ? AppColors.muted
+        : head?.color ?? (urgent ? AppColors.danger : sevColor(a.severity));
+    final label = closed ? 'Cerrado' : head?.label ?? (urgent ? 'Urgente' : sevLabel(a.severity));
+    final hint = closed
+        ? (a.reviewPending
+            ? 'Caso cerrado. Solo falta que revises la consecuencia.'
+            : 'Caso cerrado. Queda en el historial.')
+        : head?.hint ?? (urgent ? 'Te la pasaron: actuar ya.' : sevHint(a.severity));
     final isIdle = a.title.startsWith('Supervisor sin actividad');
     final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
     AAlert? related;
@@ -664,11 +675,11 @@ class _AlertSheetState extends State<_AlertSheet> {
               Expanded(
                 child: Text(a.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               ),
-              Pill(head?.label ?? sevLabel(a.severity), color),
+              Pill(label, color),
             ],
           ),
           const SizedBox(height: 4),
-          Text(head?.hint ?? sevHint(a.severity), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          Text(hint, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
           if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
             CoverNowBlock(

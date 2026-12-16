@@ -18,7 +18,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
 
-/** Pantalla roja que se enciende sobre el bloqueo. La alarma sigue hasta tocar DETENER. */
+/** Pantalla roja que se enciende sobre el bloqueo. La alarma sigue hasta atender o callar este teléfono. */
 class PanicAlarmActivity : Activity() {
     private var eventId: String? = null
 
@@ -116,11 +116,21 @@ class PanicAlarmActivity : Activity() {
                 finish()
             })
         } else {
-            root.addView(big("DETENER", Color.rgb(120, 20, 20), Color.WHITE) {
+            // Supervisor, monitoreo o administración: atender desde aquí mismo (la app lo avisa al servidor y abre
+            // "Ayuda en camino"). Callar solo apaga ESTE teléfono: se dice claro para que nadie crea que lo atendió.
+            root.addView(big("ATENDER: VOY EN CAMINO", Color.WHITE, Color.rgb(198, 40, 40)) { attend(eventId) })
+            root.addView(big("ABRIR LA APP", Color.rgb(120, 20, 20), Color.WHITE) { stopAndOpen() })
+            root.addView(TextView(this).apply {
+                text = "Callar no atiende el pánico: sigue sonando a los demás y a usted le vuelve a sonar."
+                setTextColor(Color.WHITE)
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setPadding(0, 32, 0, 0)
+            })
+            root.addView(big("SOLO CALLAR ESTE TELÉFONO", Color.rgb(120, 20, 20), Color.WHITE) {
                 PanicAlarm.stopAll(this)
                 finish()
             })
-            root.addView(big("DETENER Y ABRIR", Color.WHITE, Color.rgb(198, 40, 40)) { stopAndOpen() })
         }
         if (!phone.isNullOrBlank()) {
             root.addView(big("LLAMAR", Color.rgb(120, 20, 20), Color.WHITE) {
@@ -168,6 +178,21 @@ class PanicAlarmActivity : Activity() {
         finish()
     }
 
+    /** "Atender": calla aquí y abre la app con el pánico elegido; la app llama a attend_panic (con su señal). */
+    private fun attend(eventId: String?) {
+        PanicAlarm.stopAll(this)
+        val km = getSystemService(KeyguardManager::class.java)
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(GuardNotice.EXTRA_KIND, "panic_attend")
+            .putExtra(GuardNotice.EXTRA_EVENT, eventId ?: "")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null && km.isKeyguardLocked) {
+            km.requestDismissKeyguard(this, null)
+        }
+        startActivity(open)
+        finish()
+    }
+
     private fun stopAndOpen() {
         PanicAlarm.stopAll(this)
         val km = getSystemService(KeyguardManager::class.java)
@@ -180,7 +205,7 @@ class PanicAlarmActivity : Activity() {
         finish()
     }
 
-    // El botón "atrás" no calla la alarma: hay que tocar DETENER.
+    // El botón "atrás" no calla la alarma: hay que atender o callar.
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {}
 

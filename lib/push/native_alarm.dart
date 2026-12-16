@@ -71,6 +71,25 @@ class NativeAlarm {
     } catch (_) {}
   }
 
+  /// "Otros permisos" de Xiaomi/Redmi/Poco: pantalla de bloqueo y ventanas en segundo plano.
+  /// true = permitido, false = negado, null = el teléfono no lo dice (se confirma a mano y con la prueba).
+  static Future<({bool? lock, bool? bg})> miuiPerms() async {
+    if (!available) return (lock: null, bg: null);
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('miuiPerms');
+      bool? v(Object? x) => x == 1 ? true : (x == 0 ? false : null);
+      return (lock: v(m?['lock']), bg: v(m?['bg']));
+    } catch (_) {
+      return (lock: null, bg: null);
+    }
+  }
+
+  static Future<void> openMiuiPerms() async {
+    try {
+      await _ch.invokeMethod<bool>('openMiuiPerms');
+    } catch (_) {}
+  }
+
   /// Aviso de trabajo que se tocó para abrir la app (foto, relevo). Se entrega una sola vez.
   static Future<Map<String, String>?> takeNotice() async {
     if (!available) return null;
@@ -170,7 +189,7 @@ class TestAlarmButton extends StatelessWidget {
             title: const Text('Probar alarma'),
             content: const Text(
               'La sirena sonará fuerte en este teléfono durante 10 segundos y se abrirá la pantalla roja. '
-              'Toca DETENER para callarla. Para probarla con el teléfono bloqueado: bloquéalo en esos 10 segundos.',
+              'Toca "SOLO CALLAR ESTE TELÉFONO" para callarla. Para probarla con el teléfono bloqueado: bloquéalo en esos 10 segundos.',
               style: TextStyle(fontSize: 16),
             ),
             actions: [

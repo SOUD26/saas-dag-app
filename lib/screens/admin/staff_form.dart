@@ -21,7 +21,7 @@ const _newRoles = <(String, String)>[
   ('company_admin', 'Administrador'),
   ('monitoreo', 'Monitoreo (central 24/7)'),
   ('client', 'Cliente (condominio u oficina)'),
-  ('resident', 'Usuario (condómino o residente)'),
+  // Los condóminos NO se crean aquí: se agregan desde su casa (Sitio > Condóminos), así nunca quedan sin casa (#48).
 ];
 
 bool _isStaffRole(String r) => r == 'guard' || r == 'supervisor' || r == 'company_admin';
@@ -376,6 +376,9 @@ class _StaffFormPageState extends State<StaffFormPage> {
       final nro = number ?? _t(e.number);
       final exp = parseDmy(e.expires.text);
       if (nro == null && exp == null) return;
+      // Sin fecha de vencimiento el servidor rechaza el documento y la persona quedaba a medias (#44).
+      // El número de DPI ya va en la ficha; el documento se agrega cuando haya fecha.
+      if (exp == null && e.id == null) return;
       final cur = e.current;
       final asNew = e.id == null || e.renew;
       if (!asNew && cur != null && cur.number == nro && cur.expiresOn == exp) return; // sin cambios

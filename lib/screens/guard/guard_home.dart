@@ -620,8 +620,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             color: gOrange,
             icon: Icons.error_rounded);
         if (!mounted) return;
-      } else {
-        // Aceptado o guardado esperando señal: no se repite durante 2 horas. Un rechazo NO se anota como hecho.
+      } else if (s.store.results[id] != null) {
+        // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
+        // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
         await s.store.markVerified(siteId);
       }
     }
