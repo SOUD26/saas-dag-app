@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../supabase.dart';
+import '../../util/clock.dart';
 
 import 'guard_faults_page.dart';
 import 'guard_session.dart';
@@ -261,6 +262,15 @@ class GuardClosedCasesPage extends StatelessWidget {
   const GuardClosedCasesPage({super.key, required this.session});
   final GuardSession session;
 
+  static String _caseLine(Map<String, dynamic> t) {
+    final no = t['case_no'];
+    final at = DateTime.tryParse('${t['created_at'] ?? t['resolved_at'] ?? ''}')?.toLocal();
+    return [
+      if (no != null) 'Caso $no',
+      if (at != null) fmtDayTime(at),
+    ].join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = session.closedThreads;
@@ -274,10 +284,14 @@ class GuardClosedCasesPage extends StatelessWidget {
             child: InkWell(
               onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: session, thread: t))),
-              child: Text(
-                '${t['title'] ?? 'Alerta'}\nResuelto${t['resolved_name'] != null ? ' por ${t['resolved_name']}' : ''}',
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // Número de caso y fecha para poder nombrarlo al hablar con el supervisor (#10/M23).
+                Text(_caseLine(t), style: const TextStyle(fontSize: 15, color: gSoft, fontWeight: FontWeight.w600)),
+                Text(
+                  '${t['title'] ?? 'Alerta'}\nResuelto${t['resolved_name'] != null ? ' por ${t['resolved_name']}' : ''}',
+                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                ),
+              ]),
             ),
           ),
       ],

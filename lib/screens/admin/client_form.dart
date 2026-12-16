@@ -263,11 +263,9 @@ class _ClientFormPageState extends State<ClientFormPage> {
                           hint: '1234567-8',
                           helper: nit.length >= 2 && !nitLooksValid(nit) ? 'Revise el NIT: el dígito verificador no cuadra.' : null),
                       _text('address', 'Dirección'),
-                      Row(children: [
-                        Expanded(child: _text('department', 'Departamento')),
-                        const SizedBox(width: 12),
-                        Expanded(child: _text('municipality', 'Municipio')),
-                      ]),
+                      // Uno debajo del otro: a 360 px "Departamento" se cortaba (#49).
+                      _text('department', 'Departamento'),
+                      _text('municipality', 'Municipio'),
                     ],
                   ),
                   FormCard(

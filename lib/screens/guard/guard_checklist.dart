@@ -227,7 +227,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Cuéntelas y escriba cuántas hay:', style: TextStyle(fontSize: 17, color: gSoft)),
+        const Text('Cuente cuántas unidades hay y escriba el número:', style: TextStyle(fontSize: 17, color: gSoft)),
         const SizedBox(height: 8),
         Row(
           children: [

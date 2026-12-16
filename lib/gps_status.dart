@@ -29,7 +29,7 @@ extension GpsStateText on GpsState {
   /// Qué hacer, en palabras simples.
   String get how => switch (this) {
         GpsState.ok => '',
-        GpsState.serviceOff => 'Su supervisor y la administración se enteran si sigue apagada. Toque aquí para activarla.',
+        GpsState.serviceOff => 'Sin ubicación su supervisor no puede ver que usted está en el sitio. Toque aquí para activarla.',
         GpsState.needsPermission => 'Toque aquí y elija "Permitir" para que su supervisor sepa que está bien.',
         GpsState.blockedPermission =>
           'Toque aquí, entre a Permisos y active Ubicación para esta app.',

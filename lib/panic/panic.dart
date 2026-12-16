@@ -1089,7 +1089,14 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                 ),
                 big('Esto no detiene el aviso: sigue su curso.', 14, w: FontWeight.w600),
               ],
-              if (more > 0) ...[const SizedBox(height: 8), big('y $more pánico${more == 1 ? '' : 's'} más', 20)],
+              // Dos pánicos (aunque sean de la misma persona) nunca se ven iguales: "Pánico 1 de 2" y la hora del otro (#7/M8).
+              if (more > 0) ...[
+                const SizedBox(height: 8),
+                big('Pánico ${_open.indexWhere((x) => x['id'] == e['id']) + 1} de ${_open.length}', 22),
+                for (final o in _open)
+                  if (o['id'] != e['id'] && o['sender_id'] != null && o['sender_id'] == e['sender_id'])
+                    big('$name envió otro a las ${_hhmm(DateTime.tryParse('${o['happened_at']}') ?? DateTime.now())}', 17, w: FontWeight.w700),
+              ],
               const SizedBox(height: 10),
               if (_notice != null && _notice!.id == e['id'])
                 Container(
