@@ -63,9 +63,9 @@ jobs:
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro
           ls -la build/app/outputs/flutter-apk/
 
-      # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy.
-      - name: Preparar el escenario en PRUEBA Sitio B
-        run: node e2e/setup.js
+      # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
+      - name: Preparar el escenario en PRUEBA Sitio A
+        run: node maestro/preparar-sitio.js
 
       - name: Activar aceleración del emulador (KVM)
         run: |

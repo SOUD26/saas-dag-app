@@ -46,10 +46,10 @@ appId: com.saasdag.saas_dag_app
             - scrollUntilVisible:
                 element: "Continuar de todos modos"
             - tapOn: "Continuar de todos modos"
-# El guarda de prueba puede tener varios sitios: si la app los pregunta, siempre se elige "PRUEBA Sitio B"
-# (el del simulacro; comparten candado en GitHub). Si no pregunta, ya entró directo.
+# El guarda de prueba puede tener varios sitios: si la app los pregunta, siempre se elige "PRUEBA Sitio A"
+# (tiene el puesto "Garita principal"; el Sitio B del simulacro no tiene puestos). Si no pregunta, ya entró directo.
 - runFlow:
     when:
       visible: "Elija su sitio"
     commands:
-      - tapOn: "PRUEBA Sitio B"
+      - tapOn: "PRUEBA Sitio A"
