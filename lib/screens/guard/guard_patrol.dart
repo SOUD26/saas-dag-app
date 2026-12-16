@@ -291,7 +291,7 @@ class _PatrolScanPageState extends State<PatrolScanPage> {
     return guardFrame(
       context,
       Scaffold(
-        appBar: AppBar(title: const Text('Escanee el QR del punto'), backgroundColor: gNavy, foregroundColor: Colors.white),
+        // Título y flecha DENTRO de la imagen (no en una barra aparte): así siempre se ven sobre la cámara.
         body: Stack(children: [
           MobileScanner(
             controller: _ctrl,
@@ -305,6 +305,33 @@ class _PatrolScanPageState extends State<PatrolScanPage> {
                       : 'No se pudo abrir la cámara. Avise a su supervisor.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: Material(
+              color: Colors.black.withValues(alpha: 0.65),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
+                  child: Row(children: [
+                    IconButton(
+                      tooltip: 'Volver',
+                      iconSize: 28,
+                      color: Colors.white,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
+                    const Expanded(
+                      child: Text('Escanee el QR del punto',
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
+                    ),
+                  ]),
                 ),
               ),
             ),

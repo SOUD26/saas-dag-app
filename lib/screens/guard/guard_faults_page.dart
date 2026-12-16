@@ -43,29 +43,55 @@ class GuardFaultsPage extends StatefulWidget {
 class _GuardFaultsPageState extends State<GuardFaultsPage> {
   bool _busy = false;
 
-  Future<void> _reply(Map<String, dynamic> f) async {
+  /// Pide un texto de al menos 3 letras. Si el guarda toca "Enviar" con la caja vacía, la ventana NO se cierra:
+  /// le dice que falta escribir (antes se cerraba sin decir nada y parecía que se había enviado).
+  Future<String?> _askText({required String title, required String hint}) async {
     final c = TextEditingController();
+    String? error;
     final text = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Mi versión'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 4,
-          maxLength: 600,
-          style: const TextStyle(fontSize: 19),
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(hintText: 'Cuente qué pasó. Quedará guardado junto a la falta.'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            maxLines: 4,
+            maxLength: 600,
+            style: const TextStyle(fontSize: 19),
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(hintText: hint, errorText: error),
+            onChanged: (_) {
+              if (error != null) set(() => error = null);
+            },
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: () {
+                final t = c.text.trim();
+                if (t.length < 3) {
+                  set(() => error = 'Escriba qué pasó antes de enviar.');
+                  return;
+                }
+                Navigator.pop(ctx, t);
+              },
+              child: const Text('Enviar'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
-        ],
       ),
     );
     c.dispose();
-    if (text == null || text.length < 3 || !mounted) return;
+    return text;
+  }
+
+  Future<void> _reply(Map<String, dynamic> f) async {
+    final text = await _askText(
+      title: 'Mi versión',
+      hint: 'Cuente qué pasó. Quedará guardado junto a la falta.',
+    );
+    if (text == null || !mounted) return;
     setState(() => _busy = true);
     final s = widget.session;
     final id = newId();
@@ -106,28 +132,11 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
       );
       if (ok != true || !mounted) return;
     } else {
-      final c = TextEditingController();
-      comment = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('No estoy de acuerdo'),
-          content: TextField(
-            controller: c,
-            autofocus: true,
-            maxLines: 4,
-            maxLength: 600,
-            style: const TextStyle(fontSize: 19),
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(hintText: 'Cuente su versión. Quedará guardada junto a la consecuencia.'),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enviar')),
-          ],
-        ),
+      comment = await _askText(
+        title: 'No estoy de acuerdo',
+        hint: 'Cuente su versión. Quedará guardada junto a la consecuencia.',
       );
-      c.dispose();
-      if (comment == null || comment.length < 3 || !mounted) return;
+      if (comment == null || !mounted) return;
     }
     setState(() => _busy = true);
     final s = widget.session;

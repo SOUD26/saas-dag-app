@@ -221,7 +221,10 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
   }
 
   /// ¿Todo en orden? Si hay novedad, el guarda la escribe y la foto se conserva.
-  Future<({bool ok, String? issue})?> _askIssue(String point) async {
+  ///
+  /// Si la foto la PIDIÓ alguien con una nota libre (`request`), el nombre del punto puede ser una frase entera
+  /// ("prueba: foto del portón principal"): se pregunta "¿Todo en orden?" y esa frase queda abajo.
+  Future<({bool ok, String? issue})?> _askIssue(String point, {bool request = false}) async {
     final ctrl = TextEditingController();
     var withIssue = false;
     final r = await showDialog<({bool ok, String? issue})>(
@@ -231,7 +234,10 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
         ctx,
         StatefulBuilder(
           builder: (ctx, set) => AlertDialog(
-            title: Text(withIssue ? '¿Qué pasa en $point?' : '¿Todo en orden en $point?',
+            title: Text(
+                withIssue
+                    ? (request ? '¿Qué pasa?' : '¿Qué pasa en $point?')
+                    : (request ? '¿Todo en orden?' : '¿Todo en orden en $point?'),
                 style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
             content: withIssue
                 ? TextField(
@@ -242,7 +248,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                     style: const TextStyle(fontSize: 19),
                     decoration: const InputDecoration(hintText: 'Ej.: portón sin candado'),
                   )
-                : null,
+                : (request ? Text(point, style: const TextStyle(fontSize: 19, color: gSoft)) : null),
             actionsOverflowDirection: VerticalDirection.down,
             actions: withIssue
                 ? [
@@ -305,7 +311,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
     try {
       final pos = await _where();
       if (!mounted) return;
-      final answer = await _askIssue(point);
+      final answer = await _askIssue(point, request: t['kind'] == 'request');
       if (answer == null || !mounted) return;
       final kept = await keepPhoto(x.path, 'reporte_$id');
       if (kept == null) {
@@ -383,6 +389,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       'Hay una situación en el sitio',
     ];
     final other = TextEditingController();
+    final error = ValueNotifier<String?>(null); // "Enviar mi razón" con la caja vacía dice qué falta (antes no hacía nada)
     return showDialog<String>(
       context: context,
       builder: (ctx) => guardFrame(
@@ -417,15 +424,19 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                     ),
                   ),
                 const SizedBox(height: 4),
-                TextField(
-                  controller: other,
-                  minLines: 2,
-                  maxLines: 4,
-                  maxLength: 300,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: const TextStyle(fontSize: 18),
-                  decoration: const InputDecoration(
-                      labelText: 'Otra razón', hintText: 'Escriba qué está pasando', border: OutlineInputBorder()),
+                ValueListenableBuilder<String?>(
+                  valueListenable: error,
+                  builder: (_, msg, __) => TextField(
+                    controller: other,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 300,
+                    textCapitalization: TextCapitalization.sentences,
+                    style: const TextStyle(fontSize: 18),
+                    decoration: InputDecoration(
+                        labelText: 'Otra razón', hintText: 'Escriba qué está pasando', border: const OutlineInputBorder(), errorText: msg),
+                    onChanged: (_) => error.value = null,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 GuardMainButton(
@@ -433,7 +444,10 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                   color: gAmber,
                   onTap: () {
                     final v = other.text.trim();
-                    if (v.length < 3) return;
+                    if (v.length < 3) {
+                      error.value = 'Escriba su razón, o escoja una de arriba.';
+                      return;
+                    }
                     Navigator.of(ctx).pop(v);
                   },
                 ),
@@ -451,7 +465,10 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
           ),
         ),
       ),
-    ).whenComplete(other.dispose);
+    ).whenComplete(() {
+      other.dispose();
+      error.dispose();
+    });
   }
 
   Future<void> _cannotLeave(Map<String, dynamic> t) async {

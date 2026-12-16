@@ -453,6 +453,7 @@ class _Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         const UnreadAlertsBanner(),
+        PhonesRequestBanner(key: ValueKey(d.companyId), companyId: d.companyId),
         LayoutBuilder(
           builder: (context, c) {
             const gap = 12.0;

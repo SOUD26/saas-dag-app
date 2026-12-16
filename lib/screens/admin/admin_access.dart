@@ -14,11 +14,12 @@ import 'staff_file.dart' show DocAlert;
 import 'staff_form.dart';
 import 'supervisor_file_page.dart';
 
-const _roleOrder = ['guard', 'supervisor', 'company_admin', 'client', 'resident'];
+const _roleOrder = ['guard', 'supervisor', 'monitoreo', 'company_admin', 'client', 'resident'];
 
 const _rolePlural = <String, String>{
   'guard': 'Guardas',
   'supervisor': 'Supervisores',
+  'monitoreo': 'Monitoreo',
   'company_admin': 'Administradores',
   'client': 'Clientes',
   'resident': 'Usuarios',
@@ -30,6 +31,8 @@ IconData _roleIcon(String role) {
       return Icons.badge_rounded;
     case 'supervisor':
       return Icons.visibility_rounded;
+    case 'monitoreo':
+      return Icons.monitor_heart_rounded;
     case 'company_admin':
       return Icons.admin_panel_settings_rounded;
     case 'client':
