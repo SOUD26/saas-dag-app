@@ -46,7 +46,8 @@ preparar() { timeout 120 node maestro/preparar-sitio.js || true; }
 # Señal del emulador: se apaga wifi y datos (no el modo avión, que desconecta a adb).
 # Sin señal también se quita el permiso de SMS: en el emulador el SMS de respaldo del pánico tumba al emulador
 # (en un teléfono real sí se prueba; ver README).
-sin_senal() { adb shell pm revoke com.saasdag.saas_dag_app android.permission.SEND_SMS || true; adb shell svc wifi disable; adb shell svc data disable; sleep 5; }
+# Sin permiso de SMS desde el inicio (panico/a): quitarlo aquí con pm revoke cierra la app.
+sin_senal() { adb shell svc wifi disable; adb shell svc data disable; sleep 5; }
 con_senal() { timeout 20 adb shell svc wifi enable; timeout 20 adb shell svc data enable; sleep 8; }
 
 for f in maestro/guarda/[0-9]*.yaml; do

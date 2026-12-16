@@ -6,6 +6,8 @@ appId: com.saasdag.saas_dag_app
     clearState: true
     permissions:
       all: allow
+      # El flujo de pánico lo niega: en el emulador el SMS de respaldo lo tumba.
+      sms: ${PERMISO_SMS || 'allow'}
 - runFlow:
     when:
       visible: "Wait"
