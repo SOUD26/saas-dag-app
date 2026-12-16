@@ -6,14 +6,14 @@ appId: com.saasdag.saas_dag_app
 - longPressOn:
     point: "14%,89%"
 - extendedWaitUntil:
-    visible: "PÁNICO ENVIADO"
+    visible: "(?s).*PÁNICO ENVIADO.*"
     timeout: 60000
 - takeScreenshot: maestro-out/03-panico-enviado-sin-senal
 # La cuenta regresiva del aviso termina sola (no se toca "FUE UN ERROR").
 - extendedWaitUntil:
-    notVisible: "PÁNICO ENVIADO"
+    notVisible: "(?s).*PÁNICO ENVIADO.*"
     timeout: 60000
 - extendedWaitUntil:
-    visible: ".*por enviar.*"
+    visible: "(?s).*por enviar.*"
     timeout: 60000
 - takeScreenshot: maestro-out/03-panico-en-cola

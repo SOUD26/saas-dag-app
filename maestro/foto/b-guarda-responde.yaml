@@ -4,7 +4,7 @@ appId: com.saasdag.saas_dag_app
 ---
 - repeat:
     while:
-      notVisible: ".*Piden una foto.*"
+      notVisible: "(?s).*Piden una foto.*"
     times: 30
     commands:
       - runFlow:
@@ -13,21 +13,21 @@ appId: com.saasdag.saas_dag_app
           commands:
             - tapOn: "Después.*"
       - extendedWaitUntil:
-          visible: ".*Piden una foto.*"
+          visible: "(?s).*Piden una foto.*"
           timeout: 10000
           optional: true
-- assertVisible: ".*Prueba Maestro: foto de la puerta.*"
+- assertVisible: "(?s).*Prueba Maestro: foto de la puerta.*"
 - takeScreenshot: maestro-out/04-foto-pedida
 - scrollUntilVisible:
     element: "No puedo tomar la foto ahora"
 - tapOn: "No puedo tomar la foto ahora"
 - tapOn: "Estoy solo en la garita"
 - extendedWaitUntil:
-    visible: "Enviado"
+    visible: "(?s)Enviado.*"
     timeout: 30000
 - takeScreenshot: maestro-out/04-razon-enviada
 - tapOn: "Aceptar"
 # Contestada: la tarjeta desaparece de la pantalla de inicio.
 - extendedWaitUntil:
-    notVisible: ".*Piden una foto.*"
+    notVisible: "(?s).*Piden una foto.*"
     timeout: 30000

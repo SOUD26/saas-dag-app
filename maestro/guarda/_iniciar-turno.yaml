@@ -5,7 +5,7 @@ appId: com.saasdag.saas_dag_app
 - tapOn: "Iniciar turno"
 - repeat:
     while:
-      notVisible: ".*En turno.*"
+      notVisible: "(?s).*En turno.*"
     times: 20
     commands:
       - runFlow:

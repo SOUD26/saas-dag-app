@@ -23,7 +23,7 @@ adb shell settings put secure location_mode 3 || true
 adb emu geo fix -90.5069 14.6349 || true
 
 # Video de toda la corrida (el límite de adb es 180 s por archivo: se parte en trozos).
-( i=0; while true; do adb shell screenrecord --time-limit 170 /sdcard/rec$i.mp4 2>/dev/null; i=$((i+1)); done ) &
+( i=0; while true; do timeout 200 adb shell screenrecord --time-limit 170 /sdcard/rec$i.mp4 2>/dev/null; i=$((i+1)); done ) &
 REC=$!
 
 fallo=0
@@ -33,6 +33,8 @@ M="maestro test -e E2E_PASSWORD=$E2E_PASSWORD -e CODIGO_EMPRESA=$CODIGO_EMPRESA"
 correr() {
   local n="$1" f="$2"
   echo "=== $n ==="
+  # Si el emulador se cayó, no tiene sentido seguir: se marca la falla y se salta.
+  if ! timeout 20 adb get-state >/dev/null 2>&1; then echo "El emulador ya no responde: se salta $n"; fallo=1; return; fi
   timeout 600 $M --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
   timeout 30 adb exec-out screencap -p > "$OUT/$n-final.png" 2>/dev/null || true
   timeout 60 maestro hierarchy > "$OUT/$n-final.json" 2>/dev/null || true
@@ -42,8 +44,10 @@ correr() {
 preparar() { timeout 120 node maestro/preparar-sitio.js || true; }
 
 # Señal del emulador: se apaga wifi y datos (no el modo avión, que desconecta a adb).
-sin_senal() { adb shell svc wifi disable; adb shell svc data disable; sleep 5; }
-con_senal() { adb shell svc wifi enable; adb shell svc data enable; sleep 8; }
+# Sin señal también se quita el permiso de SMS: en el emulador el SMS de respaldo del pánico tumba al emulador
+# (en un teléfono real sí se prueba; ver README).
+sin_senal() { adb shell pm revoke com.saasdag.saas_dag_app android.permission.SEND_SMS || true; adb shell svc wifi disable; adb shell svc data disable; sleep 5; }
+con_senal() { timeout 20 adb shell svc wifi enable; timeout 20 adb shell svc data enable; sleep 8; }
 
 for f in maestro/guarda/[0-9]*.yaml; do
   preparar
@@ -65,8 +69,8 @@ con_senal
 correr 03c-sale-al-volver maestro/panico/c-sale-al-volver.yaml
 
 # Se cierra con Ctrl+C (SIGINT) para que el video quede completo.
-adb shell pkill -2 screenrecord 2>/dev/null || true
+timeout 20 adb shell pkill -2 screenrecord 2>/dev/null || true
 kill $REC 2>/dev/null; sleep 4
-for i in 0 1 2 3 4 5 6 7; do adb pull /sdcard/rec$i.mp4 "$OUT/" 2>/dev/null || true; done
-adb logcat -d -s flutter:V AndroidRuntime:E > "$OUT/logcat.txt" 2>/dev/null || true
+for i in 0 1 2 3 4 5 6 7; do timeout 60 adb pull /sdcard/rec$i.mp4 "$OUT/" 2>/dev/null || true; done
+timeout 60 adb logcat -d -s flutter:V AndroidRuntime:E > "$OUT/logcat.txt" 2>/dev/null || true
 exit $fallo

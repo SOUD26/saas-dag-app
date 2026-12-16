@@ -52,4 +52,4 @@ appId: com.saasdag.saas_dag_app
     when:
       visible: "Elija su sitio"
     commands:
-      - tapOn: ".*PRUEBA Sitio A.*"
+      - tapOn: "(?s).*PRUEBA Sitio A.*"
