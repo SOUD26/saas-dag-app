@@ -63,6 +63,15 @@ void main() {
     });
   }
 
+  for (final n in [0, 1, 3]) {
+    testWidgets('Aviso de pedidos arriba del Panel ($n): sin desbordes ni textos partidos (360 y 1280 px)', (tester) async {
+      await checkLayout(tester, () => PhonesRequestBanner(companyId: 'x', initialPending: n), label: 'Aviso de pedidos $n');
+      if (n == 0) expect(find.byType(InkWell), findsNothing);
+      if (n == 1) expect(find.text('Un guarda pide registrar su teléfono'), findsOneWidget);
+      if (n == 3) expect(find.text('3 guardas piden registrar su teléfono'), findsOneWidget);
+    });
+  }
+
   test('el aviso de pedido de teléfono se reconoce solo por su tipo', () {
     expect(NoticeRouter.isPhoneRequest({'kind': 'phone_request'}), isTrue);
     expect(NoticeRouter.isPhoneRequest({'kind': 'alert', 'site_id': 's'}), isFalse);

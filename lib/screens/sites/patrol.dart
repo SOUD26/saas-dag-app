@@ -33,6 +33,13 @@ String _everyText(int minutes) {
 const _everyOptions = [60, 120, 180, 240, 360, 480];
 const _windowOptions = [15, 30, 45, 60];
 
+/// Las opciones de la lista MÁS el valor guardado si no está entre ellas (p. ej. 90 min puesto desde otro lado):
+/// así la pantalla muestra lo que de verdad hay y guardar no lo cambia sin avisar.
+List<int> _withCurrent(List<int> options, int? current) =>
+    current == null || options.contains(current) ? options : ([...options, current]..sort());
+
+String _pointsText(int n) => '$n ${n == 1 ? 'punto' : 'puntos'}';
+
 class PatrolPoint {
   PatrolPoint(Map<String, dynamic> m)
       : id = m['id'] as String,
@@ -105,19 +112,19 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
       if (st == null) {
         line = 'No se pudo cargar';
       } else if (!enabled) {
-        line = points == 0 ? 'Sin puntos · toque para crear los QR' : 'Apagadas · $points puntos';
+        line = points == 0 ? 'Sin puntos · toque para crear los QR' : 'Apagadas · ${_pointsText(points)}';
       } else if (st['by_zone'] == true) {
         final zones = [for (final z in (st['zones'] as List? ?? const [])) Map<String, dynamic>.from(z as Map)]
             .where((z) => ((z['points'] as num?)?.toInt() ?? 0) > 0)
             .toList();
         final missed = zones.where((z) => z['last_status'] == 'missed').map((z) => z['name']).toList();
-        line = 'Por zona · ${zones.length} ${zones.length == 1 ? 'zona' : 'zonas'} · $points puntos';
+        line = 'Por zona · ${zones.length} ${zones.length == 1 ? 'zona' : 'zonas'} · ${_pointsText(points)}';
         if (missed.isNotEmpty) {
           line += ' · última no hecha: ${missed.join(', ')}';
           color = kOrange;
         }
       } else {
-        line = 'Cada ${_everyText((st['every_minutes'] as num).toInt())} · $points puntos';
+        line = 'Cada ${_everyText((st['every_minutes'] as num).toInt())} · ${_pointsText(points)}';
         if (last == 'missed') {
           line += ' · última: no hecha (${st['last_scanned']} de ${st['last_total']})';
           color = kOrange;
@@ -346,23 +353,23 @@ class _PatrolPageState extends State<PatrolPage> {
           title: Text('Horario de ${z.name}'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             DropdownButtonFormField<int?>(
-              initialValue: _everyOptions.contains(every) ? every : null,
+              initialValue: every,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Cada cuánto'),
               items: [
                 DropdownMenuItem(value: null, child: Text('Igual que el sitio (${_everyText(_every)})')),
-                for (final m in _everyOptions) DropdownMenuItem(value: m, child: Text(_everyText(m))),
+                for (final m in _withCurrent(_everyOptions, every)) DropdownMenuItem(value: m, child: Text(_everyText(m))),
               ],
               onChanged: (v) => set(() => every = v),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<int?>(
-              initialValue: _windowOptions.contains(window) ? window : null,
+              initialValue: window,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Plazo para hacerla'),
               items: [
                 DropdownMenuItem(value: null, child: Text('Igual que el sitio ($_window min)')),
-                for (final m in _windowOptions) DropdownMenuItem(value: m, child: Text('$m min')),
+                for (final m in _withCurrent(_windowOptions, window)) DropdownMenuItem(value: m, child: Text('$m min')),
               ],
               onChanged: (v) => set(() => window = v),
             ),
@@ -557,20 +564,20 @@ class _PatrolPageState extends State<PatrolPage> {
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<int>(
-                initialValue: _everyOptions.contains(_every) ? _every : 120,
+                initialValue: _every,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Cada cuánto'),
-                items: [for (final m in _everyOptions) DropdownMenuItem(value: m, child: Text(_everyText(m)))],
+                items: [for (final m in _withCurrent(_everyOptions, _every)) DropdownMenuItem(value: m, child: Text(_everyText(m)))],
                 onChanged: _busy ? null : (v) => setState(() => _every = v ?? _every),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: DropdownButtonFormField<int>(
-                initialValue: _windowOptions.contains(_window) ? _window : 30,
+                initialValue: _window,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Plazo'),
-                items: [for (final m in _windowOptions) DropdownMenuItem(value: m, child: Text('$m min'))],
+                items: [for (final m in _withCurrent(_windowOptions, _window)) DropdownMenuItem(value: m, child: Text('$m min'))],
                 onChanged: _busy ? null : (v) => setState(() => _window = v ?? _window),
               ),
             ),
@@ -605,7 +612,7 @@ class _PatrolPageState extends State<PatrolPage> {
               leading: const Icon(Icons.place_rounded, color: AppColors.navy),
               title: Text(z.name, style: const TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text([
-                '${_points.where((p) => p.active && p.postId == z.id).length} puntos',
+                _pointsText(_points.where((p) => p.active && p.postId == z.id).length),
                 'cada ${_everyText(z.every ?? _every)}${z.every == null ? ' (del sitio)' : ''}',
                 'plazo ${z.window ?? _window} min${z.window == null ? ' (del sitio)' : ''}',
               ].join(' · ')),
