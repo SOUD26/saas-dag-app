@@ -7,12 +7,14 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/date_field.dart';
+import '../../modules.dart';
 import '../super/super_data.dart' show nitLooksValid;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'staff_file.dart';
 import 'staff_form.dart';
+import '../condo/residents_page.dart' show openResidents;
 
 const clientTypes = <String, String>{
   'condominium': 'Condominio',
@@ -341,23 +343,40 @@ class _ClientFormPageState extends State<ClientFormPage> {
                             ),
                         const SizedBox(height: 8),
                         Wrap(spacing: 8, runSpacing: 8, children: [
-                          for (final role in const ['client', 'resident'])
-                            OutlinedButton.icon(
-                              onPressed: _busy
-                                  ? null
-                                  : () => Navigator.of(context).push(MaterialPageRoute<void>(
-                                        builder: (_) => StaffFormPage(
-                                          d: d,
-                                          companyId: widget.companyId,
-                                          reload: widget.reload,
-                                          initialRole: role,
-                                          initialClientId: _id,
-                                        ),
-                                      )),
-                              icon: const Icon(Icons.person_add_alt_1_rounded),
-                              label: Text(role == 'client' ? 'Nueva cuenta de administrador' : 'Nuevo condómino'),
-                            ),
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                      builder: (_) => StaffFormPage(
+                                        d: d,
+                                        companyId: widget.companyId,
+                                        reload: widget.reload,
+                                        initialRole: 'client',
+                                        initialClientId: _id,
+                                      ),
+                                    )),
+                            icon: const Icon(Icons.person_add_alt_1_rounded),
+                            label: const Text('Nueva cuenta de administrador'),
+                          ),
                         ]),
+                        // Un condómino siempre queda ligado a su casa: se agrega desde el sitio, no aquí (#48).
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Los condóminos se agregan desde su casa: abra el sitio, en "Condóminos" toque "Abrir", elija la casa '
+                          'y toque "Agregar persona". Así quedan ligados a su casa y les llega la invitación por SMS.',
+                          style: TextStyle(color: AppColors.muted),
+                        ),
+                        if (AppModules.on('condominos'))
+                          for (final id in _sites)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                                onPressed: _busy ? null : () => openResidents(context, siteId: id, siteName: d.siteName(id)),
+                                icon: const Icon(Icons.house_rounded),
+                                label: Text('Casas de ${d.siteName(id)}'),
+                              ),
+                            ),
                       ],
                     ),
                   ],

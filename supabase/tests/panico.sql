@@ -79,7 +79,7 @@ begin
   select count(*) into n from public.alerts where company_id = co and source = 'panic';
   r := r || E'\nP11 cada pánico crea su propia alerta (2): ' || case when n = 2 then 'ok' else 'FALLA ' || n end;
   select severity into st from public.alerts where source = 'panic' and source_id = e1;
-  r := r || E'\nP11b el pánico atendido baja a amarilla: ' || case when st = 'yellow' then 'ok' else 'FALLA ' || coalesce(st, 'null') end;
+  r := r || E'\nP11b el pánico atendido sigue roja hasta la llegada: ' || case when st = 'red' then 'ok' else 'FALLA ' || coalesce(st, 'null') end;
   select severity into st from public.alerts where source = 'panic' and source_id = e2;
   r := r || E'\nP11c el pánico nuevo nace roja: ' || case when st = 'red' then 'ok' else 'FALLA ' || coalesce(st, 'null') end;
   reset role;

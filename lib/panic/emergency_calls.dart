@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../supabase.dart';
+import '../util/clock.dart';
 
 /// Números de emergencia nacionales de Guatemala (gratis desde cualquier teléfono, aun sin saldo).
 const nationalEmergency = <EmergencyNumber>[
@@ -56,26 +61,106 @@ Future<void> showEmergencyCalls(
   List<EmergencyNumber> local = const [],
   String? supervisorName,
   String? supervisorPhone,
+  String? panicId,
 }) {
   return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
     fullscreenDialog: true,
-    builder: (ctx) => _EmergencyCallsPage(
+    builder: (ctx) => EmergencyCallsPage(
       queued: queued,
       local: local,
       supervisorName: supervisorName,
       supervisorPhone: supervisorPhone,
+      panicId: panicId,
     ),
   ));
 }
 
-class _EmergencyCallsPage extends StatelessWidget {
-  const _EmergencyCallsPage({required this.queued, required this.local, this.supervisorName, this.supervisorPhone});
+/// Quién atiende el pánico del guarda, tal como lo sabe el servidor (se consulta cada pocos segundos).
+class PanicHelpStatus {
+  const PanicHelpStatus({this.attendedName, this.eta, this.arrivedName, this.closed = false, this.received = false});
+  final String? attendedName;
+  final DateTime? eta;
+  final String? arrivedName;
+  final bool closed;
+  final bool received; // el servidor ya tiene el pánico
+
+  static PanicHelpStatus fromRow(Map<String, dynamic>? r) => r == null
+      ? const PanicHelpStatus()
+      : PanicHelpStatus(
+          received: true,
+          attendedName: r['attended_at'] == null ? null : (r['attended_name'] as String? ?? 'Alguien'),
+          eta: DateTime.tryParse('${r['help_eta']}')?.toLocal(),
+          arrivedName: r['help_arrived_at'] == null ? null : (r['help_arrived_name'] as String? ?? 'Alguien'),
+          closed: r['closed_at'] != null,
+        );
+
+  /// (título, detalle) que ve el guarda. Nunca dice que alguien lo recibió si el servidor no lo sabe.
+  (String, String) text({required bool queued}) {
+    if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya está en el sitio.');
+    if (attendedName != null) {
+      return ('AYUDA EN CAMINO', '$attendedName va hacia usted${eta == null ? '' : ' · llega a las ${timeOf(eta!)}'}. Mantenga la calma.');
+    }
+    if (closed) return ('PÁNICO CERRADO', 'Su supervisor cerró el caso.');
+    if (queued && !received) {
+      return ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.');
+    }
+    return ('PÁNICO ENVIADO',
+        'Su alarma ya salió. Aquí verá quién la atiende en cuanto alguien responda. Póngase a salvo y llame si puede.');
+  }
+}
+
+class EmergencyCallsPage extends StatefulWidget {
+  const EmergencyCallsPage(
+      {super.key, required this.queued, required this.local, this.supervisorName, this.supervisorPhone, this.panicId, this.testStatus});
   final bool queued;
   final List<EmergencyNumber> local;
   final String? supervisorName;
   final String? supervisorPhone;
+  final String? panicId;
+  @visibleForTesting
+  final PanicHelpStatus? testStatus;
 
+  @override
+  State<EmergencyCallsPage> createState() => _EmergencyCallsPageState();
+}
+
+class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   static const _red = Color(0xFFB3261E);
+  late PanicHelpStatus _st = widget.testStatus ?? const PanicHelpStatus();
+  Timer? _poll;
+
+  bool get queued => widget.queued;
+  List<EmergencyNumber> get local => widget.local;
+  String? get supervisorName => widget.supervisorName;
+  String? get supervisorPhone => widget.supervisorPhone;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.panicId != null && widget.testStatus == null) {
+      _load();
+      _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase
+          .from('panic_events')
+          .select('attended_at, attended_name, help_eta, help_arrived_at, help_arrived_name, closed_at')
+          .eq('id', widget.panicId!)
+          .maybeSingle();
+      if (mounted) setState(() => _st = PanicHelpStatus.fromRow(r));
+    } catch (_) {
+      // Sin señal: se queda lo último que se supo.
+    }
+  }
 
   Widget _btn(IconData icon, String label, String phone, {bool main = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -96,6 +181,8 @@ class _EmergencyCallsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sp = supervisorPhone;
+    final (head, detail) = _st.text(queued: queued);
+    final helped = _st.attendedName != null || _st.arrivedName != null;
     return Scaffold(
       backgroundColor: _red,
       appBar: AppBar(
@@ -112,17 +199,21 @@ class _EmergencyCallsPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
               children: [
                 Text(
-                  queued ? 'PÁNICO EN COLA' : 'PÁNICO ENVIADO',
+                  head,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  queued
-                      ? 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.'
-                      : 'Su supervisor y los administradores ya recibieron la alarma. Póngase a salvo y llame si puede.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 19, height: 1.3),
+                Container(
+                  padding: helped ? const EdgeInsets.all(12) : EdgeInsets.zero,
+                  decoration: helped
+                      ? BoxDecoration(color: const Color(0xFF1B5E20), borderRadius: BorderRadius.circular(14))
+                      : null,
+                  child: Text(
+                    detail,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: helped ? 21 : 19, height: 1.3, fontWeight: helped ? FontWeight.w800 : FontWeight.w400),
+                  ),
                 ),
                 const SizedBox(height: 18),
                 _btn(Icons.local_police_rounded, 'Policía', '110', main: true),

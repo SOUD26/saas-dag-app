@@ -146,9 +146,9 @@ begin
   set local role authenticated;
   perform public.attend_panic(pe);
   reset role;
-  r := r || ' | P1 atender = ayuda en camino con hora y alerta amarilla: ' ||
+  r := r || ' | P1 atender = ayuda en camino con hora y alerta sigue roja hasta la llegada: ' ||
        case when (select help_eta > now() and attended_by = sup from public.panic_events where id = pe)
-                 and (select attend_state = 'en_camino' and severity = 'yellow' from public.alerts where source = 'panic' and source_id = pe) then 'ok' else 'FALLA' end;
+                 and (select attend_state = 'en_camino' and severity = 'red' from public.alerts where source = 'panic' and source_id = pe) then 'ok' else 'FALLA' end;
   r := r || ' | P1b aviso "Ayuda en camino" al guarda: ' ||
        case when exists (select 1 from public.push_outbox where user_id = g and title like '%Ayuda en camino%') then 'ok' else 'FALLA' end;
 

@@ -231,6 +231,9 @@ Future<void> attachAttention(List<Map<String, dynamic>> sites) async {
           a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
       s['unanswered_escalated'] =
           a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
+      // Casos abiertos (aunque la alerta ya no esté activa): el sitio no puede decir "Todo en orden" (#29).
+      s['open_cases'] = a == null ? 0 : ((a['open_cases'] as num?) ?? 0).toInt();
+      s['held_cases'] = a == null ? 0 : ((a['held'] as num?) ?? 0).toInt();
     }
   } catch (_) {
     // Sin este dato la tarjeta usa lo que ya tenía.
@@ -255,7 +258,8 @@ class SiteLevels {
         ps == 'covered_way') {
       return SiteLevel.orange;
     }
-    if (pend > 0 || s['missing_emergency'] != null || missed > 0) {
+    final cases = ((s['open_cases'] as num?) ?? 0).toInt();
+    if (pend > 0 || s['missing_emergency'] != null || missed > 0 || cases > 0) {
       return SiteLevel.yellow;
     }
     return SiteLevel.ok;
@@ -298,6 +302,12 @@ class SiteLevels {
           parts.add('Falta ${s['missing_emergency']}');
         }
         if (missed > 0) parts.add('Reportes con foto sin hacer');
+        final cases = ((s['open_cases'] as num?) ?? 0).toInt();
+        final held = ((s['held_cases'] as num?) ?? 0).toInt();
+        if (pend == 0 && cases > 0) {
+          parts.add('$cases caso${cases == 1 ? '' : 's'} abierto${cases == 1 ? '' : 's'}'
+              '${held > 0 ? ' · $held con el administrador' : ''}');
+        }
       case SiteLevel.ok:
         if (un == 0)
           parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');

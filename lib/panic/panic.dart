@@ -14,6 +14,7 @@ import '../widgets/top_layer.dart';
 import '../errors/error_reporter.dart';
 import '../place.dart';
 import '../push/native_alarm.dart';
+import '../push/notice_router.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import '../screens/sites/alert_attend.dart' show lastGpsPlace, readGps;
@@ -171,6 +172,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
           local: info?.local ?? const [],
           supervisorName: info?.supName,
           supervisorPhone: info?.supPhone,
+          panicId: id,
         );
       } else {
         await _info('No se pudo enviar', 'Primero elija su sitio. Si es una emergencia, llame a su supervisor.', bad: true);
@@ -245,7 +247,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         await _info(status == 'queued' ? 'Pánico en cola' : 'Pánico enviado',
             status == 'queued'
                 ? 'Todavía no llega: se sigue intentando y sale un SMS de respaldo. Si es una emergencia, llame.'
-                : 'Le llegó al supervisor y a los administradores.');
+                : 'La alarma ya salió. Si nadie la atiende en 2 minutos, pasa a la administración.');
       }
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico');
@@ -469,6 +471,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   // Compañeros del sitio que dijeron "Voy" por pánico (no frena nada: solo informa). Por id de pánico.
   final Map<String, List<Map<String, dynamic>>> _peers = {};
   final Set<String> _arrived = {};
+  // "Ayuda en camino" que la persona redujo con OCULTAR: queda como pastilla naranja hasta marcar la llegada.
+  final Set<String> _mineHidden = {};
   bool _arriving = false;
   // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
   ({String id, String text})? _notice;
@@ -502,7 +506,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     }
     TopLayer.attach(this, _layer);
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_attendNotice);
+    _load().then((_) => _attendNotice());
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
       unawaited(_warmContacts());
@@ -545,6 +551,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     if (widget.testOpen == null) {
       TopLayer.detach(this);
       WidgetsBinding.instance.removeObserver(this);
+      NoticeRouter.instance.pending.removeListener(_attendNotice);
     }
     _poll?.cancel();
     _reshowT?.cancel();
@@ -599,11 +606,70 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       for (final e in _open) {
         _mine.remove(e['id']);
         _arrived.remove(e['id']);
+        _mineHidden.remove(e['id']);
       }
+      await _loadMine(since);
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.
     }
+  }
+
+  /// "Ayuda en camino" vive en el servidor, no solo en la memoria de la app: si quien atendió sale de la app (o
+  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". Monitoreo no marca
+  /// llegada (atiende a distancia), así que a ellos no se les devuelve.
+  Future<void> _loadMine(String since) async {
+    final me = supabase.auth.currentUser?.id;
+    if (me == null || widget.profile.role == AppRole.monitoreo) return;
+    try {
+      final rows = await supabase
+          .from('panic_events')
+          .select('*, sites(name, lat, lng)')
+          .eq('attended_by', me)
+          .isFilter('help_arrived_at', null)
+          .isFilter('closed_at', null)
+          .gt('created_at', since)
+          .order('created_at', ascending: false)
+          .limit(kMaxRows);
+      if (!mounted) return;
+      final ids = <String>{};
+      for (final e in List<Map<String, dynamic>>.from(rows as List)) {
+        final id = e['id'] as String;
+        ids.add(id);
+        _mine[id] = e;
+      }
+      // Cerrado o atendido por otro: ya no es "mío". Lo que ya llegó se deja hasta que la persona lo oculte.
+      setState(() => _mine.removeWhere((id, _) => !ids.contains(id) && !_arrived.contains(id)));
+      _mineHidden.removeWhere((id) => !_mine.containsKey(id));
+    } catch (_) {
+      // Sin señal: se queda lo que había.
+    }
+  }
+
+  /// "ATENDER: VOY EN CAMINO" desde la pantalla roja del teléfono bloqueado (nativa): la app lo envía aquí.
+  Future<void> _attendNotice() async {
+    final m = NoticeRouter.instance.take((m) => m['kind'] == 'panic_attend');
+    if (m == null || !mounted) return;
+    final id = m['event_id'] ?? '';
+    if (id.isEmpty) return;
+    if (id == 'prueba') {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Era una prueba: la alarma de pánico funciona en este teléfono.')));
+      return;
+    }
+    await _load();
+    if (!mounted) return;
+    Map<String, dynamic>? e;
+    for (final x in _open) {
+      if (x['id'] == id) e = x;
+    }
+    if (e == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Ese pánico ya lo atiende otra persona o ya se cerró.')));
+      return;
+    }
+    _minimized.remove(id);
+    await _attend(e);
   }
 
   /// Quién dijo "Voy" en los pánicos que se están mostrando. Consulta aparte: si falla, la alarma sigue igual.
@@ -834,9 +900,11 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
 
   /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
   Widget _layer(BuildContext context) {
-    final showGap = _full.isEmpty && _mine.isEmpty && _gapShown;
-    final showMine = _mine.isNotEmpty;
-    final current = _full.isNotEmpty ? _full.first : (showMine ? _mine.values.first : null);
+    final mineShown = [for (final e in _mine.entries) if (!_mineHidden.contains(e.key)) e.value];
+    final mineHidden = [for (final e in _mine.entries) if (_mineHidden.contains(e.key)) e.value];
+    final showGap = _full.isEmpty && mineShown.isEmpty && _gapShown;
+    final showMine = mineShown.isNotEmpty;
+    final current = _full.isNotEmpty ? _full.first : (showMine ? mineShown.first : null);
     final reduced = [for (final e in _open) if (_minimized.containsKey(e['id'])) e];
     final isMine = current != null && _mine.containsKey(current['id']);
     return Stack(
@@ -887,6 +955,41 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             child: Material(
               color: isMine ? Colors.orange.shade900 : _red,
               child: SafeArea(child: _alertView(current, isMine)),
+            ),
+          ),
+        // "Ayuda en camino" oculta: pastilla naranja arriba. Toca para volver y marcar "Llegué al sitio".
+        if (current == null && reduced.isEmpty && mineHidden.isNotEmpty)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Material(
+                    color: Colors.orange.shade900,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => setState(() => _mineHidden.remove(mineHidden.first['id'])),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.directions_run_rounded, color: Colors.white, size: 20),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text('AYUDA EN CAMINO · MARCAR LLEGADA',
+                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         // Pánico reducido: pastilla roja fija arriba, al centro (no tapa los botones de las esquinas). Toca para volver.
@@ -1020,7 +1123,16 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
               if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada
-              if (mine) btn('OCULTAR', () => setState(() => _mine.remove(e['id'])), solid: false), // no cierra el caso
+              // No cierra el caso. Sin llegada marcada queda como pastilla naranja (no se pierde el "Llegué al sitio").
+              if (mine)
+                btn('OCULTAR', () => setState(() {
+                      final id = e['id'] as String;
+                      if (_arrived.contains(id)) {
+                        _mine.remove(id);
+                      } else {
+                        _mineHidden.add(id);
+                      }
+                    }), solid: false),
             ],
           ),
         ),

@@ -235,7 +235,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -386,7 +386,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -416,6 +416,16 @@ class _AlertChatPageState extends State<AlertChatPage> {
       try {
         await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
         AlertLive.instance.refresh();
+        // Pedido de foto: verla cierra el caso ("Foto recibida y vista"). Se muestra al momento, sin
+        // esperar la próxima recarga, para no dejar botones ni "En atención" en un caso ya cerrado (#39/#40).
+        if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
+          final again = await supabase
+              .from('alerts')
+              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+              .eq('id', widget.alertId)
+              .maybeSingle();
+          if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
+        }
       } catch (_) {}
     } catch (_) {
       if (mounted && !_loaded) setState(() => _failed = true);
@@ -508,8 +518,13 @@ class _AlertChatPageState extends State<AlertChatPage> {
     widget.onChanged?.call();
   }
 
+  static String _closeNote(Map<String, dynamic>? a) =>
+      ((a?['case_note'] as String?) ?? (a?['resolved_note'] as String?) ?? '').trim();
+
   bool _isNew(Map<String, dynamic> m, String? me) {
     if (m['author_id'] == me) return false;
+    // Caso cerrado: nada queda "NUEVO" (#39).
+    if (_alert?['case_state'] == 'closed' || _alert?['resolved_at'] != null) return false;
     final at = DateTime.tryParse((m['created_at'] as String?) ?? '');
     if (at == null) return false;
     return _cut == null || at.isAfter(_cut!);
@@ -568,7 +583,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
           attendCard(a,
               busy: _busy,
               onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
-          CasePanel(alertId: widget.alertId, onChanged: _changed),
+          CasePanel(
+              // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
+              key: ValueKey('${widget.alertId}:${a?['case_state']}'),
+              alertId: widget.alertId,
+              onChanged: _changed),
           if (_msgs.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -592,10 +611,14 @@ class _AlertChatPageState extends State<AlertChatPage> {
                 last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me),
           ],
           if (resolved)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('Este caso está cerrado. Un caso cerrado solo se cambia reabriéndolo desde administración.',
-                  style: TextStyle(color: AppColors.muted)),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                  'Este caso está cerrado'
+                  '${a?['resolved_name'] is String ? ' por ${a!['resolved_name']}' : ''}'
+                  '${_closeNote(a).isEmpty ? '' : ': ${_closeNote(a)}'}. '
+                  'Un caso cerrado solo se cambia reabriéndolo desde administración.',
+                  style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
             ),
         ],
       );

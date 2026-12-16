@@ -4,6 +4,7 @@ import '../../supabase.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
+import 'phone_gate.dart' show PhoneId, ensurePhoneAllowed;
 import 'readers.dart' show newId;
 
 /// Relevo: el que entra recibe y el que sale entrega. Cada uno marca por su lado, sin ver lo que
@@ -95,14 +96,34 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
         'p_lat': null,
         'p_lng': null,
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+        // Recibir el puesto pasa por el mismo candado que el inicio de turno (un teléfono no registrado no queda de turno).
+        if (_reception) 'p_phone_key': await PhoneId.get(),
       },
     ));
+    // Al entregar, el teléfono deja de tener el puesto YA (antes de enviar): si no, al confirmar con el servidor
+    // parecía un turno perdido y salía el aviso rojo falso "Su inicio de turno no quedó registrado".
+    final prevDuty = _reception ? null : s.store.dutyRaw;
+    if (!_reception) await s.store.setDuty(null);
     await s.sync();
     if (!mounted) return;
 
     final res = s.store.results[id];
     final refused = s.store.rejected.where((o) => o.id == id).toList();
     final held = s.store.held.where((o) => o.id == id).toList();
+    if ((held.isNotEmpty || refused.isNotEmpty) && prevDuty != null) await s.store.restoreDuty(prevDuty);
+    if (!mounted) return;
+    final why = [...held, ...refused].firstOrNull?.error ?? '';
+    if (refused.isNotEmpty && why.contains('teléfono no registrado')) {
+      await showDone(context,
+          title: 'Este teléfono no puede recibir el puesto aquí',
+          sub: 'Este sitio solo acepta teléfonos registrados. Su supervisor ya fue avisado. '
+              'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
+          color: gRed,
+          icon: Icons.phonelink_lock_rounded);
+      if (mounted) await ensurePhoneAllowed(context, siteId: s.siteId);
+      if (mounted) Navigator.of(context).pop(false);
+      return;
+    }
     if (held.isNotEmpty) {
       await showDone(context,
           title: 'Aún no se acepta',

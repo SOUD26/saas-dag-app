@@ -1,7 +1,9 @@
 package com.saasdag.saas_dag_app
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.NotificationManager
+import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -128,6 +130,9 @@ class MainActivity : FlutterActivity() {
                         .putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
                     result.success(tryStart(Intent.createChooser(send, call.argument<String>("title") ?: "Compartir")))
                 }
+                // Xiaomi / Redmi / Poco esconden en "Otros permisos" lo que la pantalla roja necesita.
+                "miuiPerms" -> result.success(mapOf("lock" to miuiOp(10020), "bg" to miuiOp(10021)))
+                "openMiuiPerms" -> result.success(openMiuiPerms())
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
                     result.success(true)
@@ -143,6 +148,35 @@ class MainActivity : FlutterActivity() {
 
     private fun openAppDetails() {
         tryStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    /**
+     * Permisos propios de MIUI/HyperOS (no son de Android): 10020 = mostrar en pantalla de bloqueo,
+     * 10021 = abrir ventanas en segundo plano. 1 = permitido, 0 = negado, -1 = no se pudo saber (otro teléfono
+     * o versión que no lo dice): entonces la app pide confirmarlo a mano y probar la alarma.
+     */
+    private fun miuiOp(op: Int): Int = try {
+        val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val m = AppOpsManager::class.java.getMethod(
+            "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
+        )
+        val r = m.invoke(ops, op, android.os.Process.myUid(), packageName) as Int
+        if (r == AppOpsManager.MODE_ALLOWED) 1 else 0
+    } catch (_: Exception) { -1 }
+
+    /** Abre "Otros permisos" de la app en Xiaomi; si no existe, la ficha de la app. */
+    private fun openMiuiPerms(): Boolean {
+        val editor = Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", packageName)
+        val candidates = listOf(
+            Intent(editor).setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity"),
+            Intent(editor).setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.AppPermissionsEditorActivity"),
+            editor,
+        )
+        for (c in candidates) {
+            if (tryStart(c)) return true
+        }
+        openAppDetails()
+        return false
     }
 
     // Cada fabricante esconde el "inicio automático" en un lugar distinto: se prueban los conocidos.

@@ -49,7 +49,9 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
   bool _reloading = false;
 
   String get _alertId => widget.thread['alert_id'] as String;
-  bool get _closed => widget.thread['resolved_at'] != null || widget.thread['case_state'] == 'closed';
+  late Map<String, dynamic> _thread = widget.thread;
+  // Se vuelve a leer en cada recarga: si el supervisor cierra el caso con el chat abierto, se nota aquí.
+  bool get _closed => _thread['resolved_at'] != null || _thread['case_state'] == 'closed';
 
   @override
   void initState() {
@@ -88,6 +90,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
       if (!mounted) return;
       final fresh = widget.session.alertThreads.where((t) => t['alert_id'] == _alertId);
       if (fresh.isEmpty) return;
+      _thread = fresh.first;
       final server = [for (final m in (fresh.first['messages'] as List? ?? const [])) Map<String, dynamic>.from(m as Map)];
       final serverGuardBodies = {for (final m in server) if (m['role'] == 'guard') m['body']};
       final pending = [
@@ -133,7 +136,20 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
     });
     await s.sync();
     await s.refresh();
-    if (mounted) setState(() => _sending = false);
+    if (!mounted) return;
+    setState(() => _sending = false);
+    // El supervisor ya había cerrado el caso: el mensaje SÍ quedó guardado y se le avisó, pero el guarda debe saberlo.
+    final res = s.store.results[id];
+    if (res is Map && res['closed'] == true) {
+      await _reload();
+      if (!mounted) return;
+      await showDone(context,
+          title: 'Este caso ya estaba cerrado',
+          sub: 'Su mensaje quedó guardado en el caso y se avisó a su supervisor. '
+              'Si pasa algo nuevo, repórtelo desde Inicio o use el botón de pánico.',
+          color: gOrange,
+          icon: Icons.info_rounded);
+    }
   }
 
   String _time(String? iso) {
@@ -181,11 +197,10 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
   Widget build(BuildContext context) {
     return GuardPage(
       title: 'Mi supervisor',
-      showPanic: false,
       children: [
-        Text(widget.thread['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-        if (widget.thread['site'] != null)
-          Text(widget.thread['site'] as String, style: const TextStyle(fontSize: 17, color: gSoft)),
+        Text(_thread['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        if (_thread['site'] != null)
+          Text(_thread['site'] as String, style: const TextStyle(fontSize: 17, color: gSoft)),
         const SizedBox(height: 10),
         for (var i = 0; i < _msgs.length; i++) _bubble(_msgs[i], i == _msgs.length - 1),
         if (_closed)
@@ -193,7 +208,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
             padding: EdgeInsets.only(top: 8),
             child: Text('Este caso ya está cerrado.', style: TextStyle(fontSize: 18, color: gSoft)),
           ),
-        if (widget.thread['case_outcome'] == 'fault')
+        if (_thread['case_outcome'] == 'fault')
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: FilledButton.icon(

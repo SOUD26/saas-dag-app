@@ -206,6 +206,10 @@ class GuardStore {
     }
   }
 
+  /// El puesto tal como está guardado (para devolverlo si una entrega no se aceptó).
+  Map<String, dynamic>? get dutyRaw => _map('duty');
+  Future<void> restoreDuty(Map<String, dynamic> raw) => _put('duty', raw);
+
   /// Si ya inició turno (verificación con GPS) en este sitio en las últimas 2 horas, no se repite.
   bool recentlyVerified(String siteId) {
     final v = _map('ver');
