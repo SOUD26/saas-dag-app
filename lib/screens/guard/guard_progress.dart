@@ -23,7 +23,9 @@ class GuardProgress {
 }
 
 class ShiftProgressBar extends StatefulWidget {
-  const ShiftProgressBar({super.key, required this.reportId, this.docs = 0});
+  const ShiftProgressBar({super.key, required this.reportId, this.docs = 0, this.unsent = 0});
+  /// Registros en cola, retenidos o rechazados: con alguno nunca dice "Al día" (#8/M12).
+  final int unsent;
   /// Pánico sin parte del incidente (cuenta como 1 pendiente), o null.
   final String? reportId;
   /// Documentos que le faltan o vencen al guarda (lo que debe entregar a su supervisor).
@@ -54,7 +56,7 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
         final open = GuardProgress.pending.value + (widget.reportId != null ? 1 : 0) + widget.docs;
         final total = done + open;
         final f = total == 0 ? 1.0 : done / total;
-        final full = open == 0;
+        final full = open == 0 && widget.unsent == 0;
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Container(
@@ -71,11 +73,15 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
                   children: [
                     Expanded(
                       child: Text(
-                        full ? 'Al día, sin pendientes' : 'Tareas del turno: $done de $total',
+                        full
+                            ? 'Al día, sin pendientes'
+                            : open == 0
+                                ? 'Tareas hechas · falta enviar ${widget.unsent == 1 ? '1 registro' : '${widget.unsent} registros'}'
+                                : 'Tareas del turno: $done de $total',
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: gInk),
                       ),
                     ),
-                    Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: gInk)),
+                    if (open > 0 || full) Text('${(f * 100).round()}%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: gInk)),
                   ],
                 ),
                 const SizedBox(height: 6),

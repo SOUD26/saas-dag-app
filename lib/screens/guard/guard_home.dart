@@ -872,7 +872,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     await s.sync();
     if (!mounted) return;
     if (s.pending == 0) {
-      await _signOut();
+      // Confirmar antes de salir (#M27): un toque sin querer no debe cerrar la sesión.
+      final out = await askYesNo(context, '¿Cerrar sesión?',
+          sub: 'Para volver a entrar necesitará su usuario y contraseña.', yes: 'Cerrar sesión', no: 'Cancelar', color: gSoft);
+      if (out && mounted) await _signOut();
       return;
     }
     final wait = await askYesNo(context, 'Hay ${s.pending} registros sin enviar',
@@ -1104,7 +1107,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty != null) ..._nextWhenOnDuty(s),
         // Los mensajes juntos en una sola tarjeta con su contador.
         ..._messages(s),
-        if (duty != null) ShiftProgressBar(reportId: s.pendingReport?['panic_id'] as String?, docs: s.docs.length),
+        if (duty != null) ShiftProgressBar(
+            reportId: s.pendingReport?['panic_id'] as String?,
+            docs: s.docs.length,
+            unsent: s.pending + s.heldCount + s.rejectedCount),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null && AppModules.on('fotos')) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null && AppModules.on('rondas')) PatrolPanel(session: s, siteId: site['site_id'] as String),
@@ -1172,6 +1178,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               child: const Text('Casos anteriores', style: TextStyle(fontSize: 16, color: gSoft)),
             ),
           ),
+        // Sin señal (p. ej. al abrir fuera de turno) no se pueden bajar casos ni faltas: se dice, no desaparecen sin más (#M29).
+        if (s.onlineKnown && !s.online && s.faults.isEmpty && s.closedThreads.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Text('Sin señal: sus conversaciones y faltas aparecen cuando vuelva la señal.',
+                style: TextStyle(fontSize: 16, color: gSoft)),
+          ),
         if (s.sites.length > 1 && duty == null)
           TextButton(
             onPressed: () => s.store.setSiteId(null).then((_) => _changed()),
@@ -1211,11 +1224,18 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     ];
     return guardFrame(
       context,
-      Scaffold(
-        backgroundColor: gBg,
-        extendBody: true,
-        body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
-        bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+      // "Atrás" en otra pestaña vuelve a Inicio en vez de cerrar la app (#19/M15).
+      PopScope(
+        canPop: _tab == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _tab != 0) setState(() => _tab = 0);
+        },
+        child: Scaffold(
+          backgroundColor: gBg,
+          extendBody: true,
+          body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
+          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+        ),
       ),
     );
   }

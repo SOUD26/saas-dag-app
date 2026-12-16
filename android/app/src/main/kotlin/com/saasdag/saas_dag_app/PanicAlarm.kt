@@ -104,7 +104,7 @@ object PanicAlarm {
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(if (data["peer"] == "1") "PÁNICO DE UN COMPAÑERO" else "PÁNICO")
-            .setContentText("$body · toca para abrir")
+            .setContentText("$body · toque para abrir")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setColor(Color.RED)
@@ -145,7 +145,7 @@ object PanicAlarm {
             idFor(data["event_id"]) + 1,
             builder.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Pánico atendido")
-                .setContentText("$who lo está atendiendo")
+                .setContentText("$who lo está atendiendo (desde la web u otro teléfono). Por eso la sirena se calló aquí.")
                 .setAutoCancel(true)
                 .build()
         )

@@ -197,8 +197,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     await NativeAlarm.openMiuiPerms();
     if (!mounted) return;
     final done = await _confirm(
-      '¿Ya los activaste?',
-      'Confirma solo si en "Otros permisos" de SaaS-DAG quedaron en "Permitir": '
+      '¿Ya los activó?',
+      'Confirme solo si en "Otros permisos" de SaaS-DAG quedaron en "Permitir": '
           '"Mostrar en pantalla de bloqueo" y "Abrir ventanas nuevas mientras se ejecuta en segundo plano".',
       'Sí, ya los activé',
     );
@@ -317,7 +317,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               ok: _dnd == true,
               title: '3. Acceso a "No molestar"',
               body: 'Para que la alarma suene aunque el teléfono esté en silencio. '
-                  'El botón abre la lista: toca SaaS-DAG y activa el interruptor.',
+                  'El botón abre la lista: toque SaaS-DAG y active el interruptor.',
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
@@ -344,7 +344,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               ok: _fullScreen == true,
               title: '4. Alarma en pantalla completa',
               body: 'Para que la pantalla roja se encienda sola con el teléfono bloqueado. '
-                  'Activa el interruptor de SaaS-DAG.',
+                  'Active el interruptor de SaaS-DAG.',
               action: 'Permitir pantalla completa',
               onTap: () async {
                 await NativeAlarm.openFullScreenSettings();
@@ -354,7 +354,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               ok: _overlay == true,
               title: '5. Mostrar sobre otras apps',
               body: 'Para que la pantalla roja de pánico se abra sola encima de todo, '
-                  'incluso con el teléfono bloqueado. Activa el interruptor de SaaS-DAG.',
+                  'incluso con el teléfono bloqueado. Active el interruptor de SaaS-DAG.',
               action: 'Permitir mostrar encima',
               onTap: () async {
                 await NativeAlarm.openOverlaySettings();
@@ -385,9 +385,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               _Step(
                 ok: _autostartOk,
                 title: '7. Inicio automático',
-                body: 'Este teléfono cierra apps para "ahorrar". Busca SaaS-DAG y activa '
-                    '"Inicio automático". En la lista de apps recientes, mantén presionada SaaS-DAG '
-                    'y toca el candado.',
+                body: 'Este teléfono cierra apps para "ahorrar". Busque SaaS-DAG y active '
+                    '"Inicio automático". En la lista de apps recientes, mantenga presionada SaaS-DAG '
+                    'y toque el candado.',
                 action: 'Abrir inicio automático',
                 onTap: () async {
                   await NativeAlarm.openAutostart();
@@ -395,8 +395,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                   final done = await showDialog<bool>(
                     context: context,
                     builder: (ctx) => AlertDialog(
-                      title: const Text('¿Ya lo activaste?'),
-                      content: const Text('Confirma solo si activaste "Inicio automático" para SaaS-DAG.'),
+                      title: const Text('¿Ya lo activó?'),
+                      content: const Text('Confirme solo si activó "Inicio automático" para SaaS-DAG.'),
                       actions: [
                         TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Todavía no')),
                         FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Sí, ya lo activé')),
@@ -415,7 +415,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 ok: _miuiOk,
                 title: '8. Otros permisos (Xiaomi)',
                 body: 'Sin esto la sirena suena pero la pantalla roja NO se abre con el teléfono bloqueado. '
-                    'Toca el botón, entra a "Otros permisos" y deja en "Permitir": "Mostrar en pantalla de bloqueo", '
+                    'Toque el botón, entre a "Otros permisos" y deje en "Permitir": "Mostrar en pantalla de bloqueo", '
                     '"Abrir ventanas nuevas mientras se ejecuta en segundo plano" y "Mostrar ventanas emergentes".',
                 action: 'Abrir Otros permisos',
                 onTap: _openMiui,
@@ -431,8 +431,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               ),
             const SizedBox(height: 8),
             const Text(
-              'Importante: nunca uses "Forzar detención" en esta app. Android la bloquea por completo '
-              'y no llega ninguna alarma hasta que la vuelvas a abrir.',
+              'Importante: nunca use "Forzar detención" en esta app. Android la bloquea por completo '
+              'y no llega ninguna alarma hasta que la vuelva a abrir.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.danger, fontSize: 15, fontWeight: FontWeight.w700, height: 1.35),
             ),

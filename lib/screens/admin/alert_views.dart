@@ -56,6 +56,33 @@ class AlertTile extends StatelessWidget {
     // Reincidente solo se marca en casos abiertos: en uno ya cerrado no hay nada que accionar.
     final repeat = a.pending && a.guardId != null && d.repeatGuards.contains(a.guardId);
     final firstLine = (a.detail ?? '').split('\n').first;
+    // Etiquetas del caso. En pantalla angosta van debajo del texto, no en una columna al lado (#46).
+    final unreadBadge = unread > 0
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(12)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
+              const SizedBox(width: 4),
+              Text(unread == 1 ? 'Mensaje nuevo' : '$unread nuevos',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+            ]),
+          )
+        : null;
+    final badges = <Widget>[
+      if (unreadBadge != null) unreadBadge,
+      if (a.pending) ...[
+        Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
+        if (a.escalated)
+          Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger)
+        else if (a.reviewPending)
+          const Pill('Por revisar', AppColors.warn),
+      ] else
+        Pill(a.caseOutcome == 'fault' ? 'Falta del guarda' : 'Justificada',
+            a.caseOutcome == 'fault' ? AppColors.danger : AppColors.muted),
+      if (repeat) const Pill('Reincidente', AppColors.danger),
+    ];
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
@@ -98,47 +125,30 @@ class AlertTile extends StatelessWidget {
                             style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w700)),
                       if (firstLine.isNotEmpty)
                         Text(firstLine, style: const TextStyle(fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      if (narrow && badges.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(spacing: 6, runSpacing: 4, children: badges),
+                      ],
                     ],
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (unread > 0)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(12)),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
-                          const SizedBox(width: 4),
-                          Text(unread == 1 ? 'Mensaje nuevo' : '$unread nuevos',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
-                        ]),
-                      ),
-                    if (a.pending) ...[
-                      Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
-                      if (a.escalated) ...[
-                        const SizedBox(height: 6),
-                        Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger),
-                      ] else if (a.reviewPending) ...[
-                        const SizedBox(height: 6),
-                        Pill('Por revisar', AppColors.warn),
+              if (!narrow) ...[
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < badges.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 6),
+                        badges[i],
                       ],
-                    ] else
-                      Pill(a.caseOutcome == 'fault' ? 'Falta del guarda' : 'Justificada',
-                          a.caseOutcome == 'fault' ? AppColors.danger : AppColors.muted),
-                    if (repeat) ...[
-                      const SizedBox(height: 6),
-                      const Pill('Reincidente', AppColors.danger),
                     ],
-                  ],
+                  ),
                 ),
-              ),
+              ] else
+                const SizedBox(width: 12),
             ],
           ),
         ),

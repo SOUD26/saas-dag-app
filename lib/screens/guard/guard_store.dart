@@ -284,7 +284,7 @@ class GuardStore {
     return keep.length;
   }
 
-  /// Avisa al servidor de cada registro rechazado (queda como alerta "Registro no aceptado"). Sin señal se
+  /// Avisa al servidor de cada registro rechazado (queda como alerta "No se guardó: …"). Sin señal se
   /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
   Future<void> reportRejected() async {
     final pendingIds = [for (final o in rejected) if (!o.reported) o.id];

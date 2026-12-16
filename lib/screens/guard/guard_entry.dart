@@ -782,7 +782,12 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           textCapitalization: TextCapitalization.characters,
           style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 2),
           textAlign: TextAlign.center,
-          decoration: const InputDecoration(hintText: 'P-123ABC'),
+          // Ejemplo claramente de ayuda (gris y con "Ej."), para que no parezca una placa ya escrita (#M31).
+          decoration: const InputDecoration(
+            labelText: 'Placa',
+            hintText: 'Ej.: P-123ABC',
+            hintStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, letterSpacing: 0, color: gSoft),
+          ),
           onChanged: (_) => setState(_deduceKind),
         ),
         const SizedBox(height: 12),

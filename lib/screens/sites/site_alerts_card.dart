@@ -544,20 +544,20 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   child: Text(widget.title,
                       style: const TextStyle(
                           fontSize: 16, fontWeight: FontWeight.w800))),
-              if (pending.isNotEmpty)
-                Pill('${pending.length} por atender', AppColors.danger),
-              if (pending.any((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0))
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Pill(
-                      '${pending.where((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0).length} con mensaje nuevo',
-                      AppColors.danger),
-                ),
               IconButton(
                   tooltip: 'Actualizar',
                   onPressed: reload,
                   icon: const Icon(Icons.refresh_rounded)),
             ]),
+            // Las etiquetas van debajo del título: en 360 px el título no se parte letra por letra (#43).
+            if (pending.isNotEmpty)
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                Pill('${pending.length} por atender', AppColors.danger),
+                if (pending.any((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0))
+                  Pill(
+                      '${pending.where((a) => AlertLive.instance.unreadOf(a['id'] as String) > 0).length} con mensaje nuevo',
+                      AppColors.danger),
+              ]),
             const SizedBox(height: 4),
             if (!_loaded)
               const LinearProgressIndicator()
