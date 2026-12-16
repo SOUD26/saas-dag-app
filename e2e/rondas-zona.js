@@ -116,9 +116,17 @@ async function sitioDePrueba() {
 
   await intento('turno del guarda', async () => {
     const now = Date.now();
+    const from = new Date(now - 5 * 60e3).toISOString();
+    const to = new Date(now + 2 * 3600e3).toISOString();
+    // Otra prueba que quedó a medias puede dejar un turno abierto del mismo guarda (no se pueden solapar):
+    // se cancela, igual que hace el simulacro en su sitio. Esta prueba ya esperó a que no corra ninguna otra.
+    const viejos = await api.rest('admin', `shifts?guard_id=eq.${g}&cancelled=eq.false&starts_at=lt.${to}&ends_at=gt.${from}&select=id,notes`);
+    for (const v of viejos) {
+      await api.rest('admin', `shifts?id=eq.${v.id}`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
+      log(`- (se canceló un turno sobrante del guarda de prueba: ${v.notes || v.id})`);
+    }
     const r = await api.rest('admin', 'shifts', { method: 'POST', body: {
-      company_id: api.COMPANY, site_id: SITE, guard_id: g, notes: 'E2E rondas por zona',
-      starts_at: new Date(now - 5 * 60e3).toISOString(), ends_at: new Date(now + 2 * 3600e3).toISOString() } });
+      company_id: api.COMPANY, site_id: SITE, guard_id: g, notes: 'E2E rondas por zona', starts_at: from, ends_at: to } });
     shiftId = r[0].id;
   });
   await intento('asignar el guarda a la zona 1', () =>
@@ -143,6 +151,10 @@ async function sitioDePrueba() {
   ok('El admin enciende "Rondas por zona" y asigna zonas', st.by_zone === true,
     `zonas con puntos: ${(st.zones || []).filter((z) => z.points > 0).map((z) => `${z.name} (${z.points})`).join(', ')} · todo el sitio: ${st.general_points}`);
 
+  await intento('el guarda inicia su turno', () => api.rpc('guard', 'record_verification', {
+    p_client_id: api.uuid(), p_site_id: SITE, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+    p_face_score: null, p_matched_guard_id: null, p_lat: LAT, p_lng: LNG,
+    p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString() }));
   await intento('el guarda recibe su puesto', () => api.rpc('guard', 'record_handover', {
     p_client_id: api.uuid(), p_post_id: z1.id, p_kind: 'reception', p_items: [] }));
 
