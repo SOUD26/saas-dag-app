@@ -27,17 +27,36 @@ adb emu geo fix -90.5069 14.6349 || true
 REC=$!
 
 fallo=0
-for f in maestro/guarda/[0-9]*.yaml; do
-  n=$(basename "$f" .yaml)
+M="maestro test -e E2E_PASSWORD=$E2E_PASSWORD -e CODIGO_EMPRESA=$CODIGO_EMPRESA"
+
+# Corre un flujo (con tope de tiempo) y deja captura y árbol de la pantalla para ver dónde quedó si falla.
+correr() {
+  local n="$1" f="$2"
   echo "=== $n ==="
-  # Cada flujo empieza con el guarda sin puesto recibido y con un turno nuevo (el servidor guarda lo del flujo anterior).
-  node maestro/preparar-sitio.js || true
-  maestro test -e E2E_PASSWORD="$E2E_PASSWORD" -e CODIGO_EMPRESA="$CODIGO_EMPRESA" \
-    --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
-  # Captura y árbol de la pantalla al terminar cada flujo (para ver dónde se quedó si falla).
-  adb exec-out screencap -p > "$OUT/$n-final.png" 2>/dev/null || true
-  maestro hierarchy > "$OUT/$n-final.json" 2>/dev/null || true
+  timeout 600 $M --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
+  timeout 30 adb exec-out screencap -p > "$OUT/$n-final.png" 2>/dev/null || true
+  timeout 60 maestro hierarchy > "$OUT/$n-final.json" 2>/dev/null || true
+}
+
+# Cada flujo empieza con el guarda sin puesto recibido y con un turno nuevo (el servidor guarda lo del flujo anterior).
+preparar() { timeout 120 node maestro/preparar-sitio.js || true; }
+
+# Señal del emulador: se apaga wifi y datos (no el modo avión, que desconecta a adb).
+sin_senal() { adb shell svc wifi disable; adb shell svc data disable; sleep 5; }
+con_senal() { adb shell svc wifi enable; adb shell svc data enable; sleep 8; }
+
+for f in maestro/guarda/[0-9]*.yaml; do
+  preparar
+  correr "$(basename "$f" .yaml)" "$f"
 done
+
+# Flujo 3 (pánico sin señal): tres partes, con la señal cortada y devuelta por adb entre ellas.
+preparar
+correr 03a-turno-iniciado maestro/panico/a-turno-iniciado.yaml
+sin_senal
+correr 03b-panico-sin-senal maestro/panico/b-panico-sin-senal.yaml
+con_senal
+correr 03c-sale-al-volver maestro/panico/c-sale-al-volver.yaml
 
 # Se cierra con Ctrl+C (SIGINT) para que el video quede completo.
 adb shell pkill -2 screenrecord 2>/dev/null || true

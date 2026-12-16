@@ -1,0 +1,5 @@
+# Flujo 3, parte A: el guarda entra e inicia el turno (todavía con señal).
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: ../guarda/_entrar.yaml
+- runFlow: ../guarda/_iniciar-turno.yaml
