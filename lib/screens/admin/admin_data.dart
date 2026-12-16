@@ -244,6 +244,7 @@ class APerm {
 const roleLabels = <String, String>{
   'company_admin': 'Administrador',
   'supervisor': 'Supervisor',
+  'monitoreo': 'Monitoreo',
   'guard': 'Guarda',
   'client': 'Cliente',
   'resident': 'Usuario',

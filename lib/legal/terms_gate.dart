@@ -221,7 +221,8 @@ class _TermsGateState extends State<TermsGate> {
     final sections = termsFor(widget.role);
     return Scaffold(
       appBar: AppBar(
-        title: const Text(kTermsTitle),
+        // Con el botón de pánico y "Salir" al lado, el título se parte en dos renglones en vez de cortarse.
+        title: const Text(kTermsTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, height: 1.15)),
         automaticallyImplyLeading: false,
         actions: [
           if (widget.showPanic) PanicButton(role: widget.role, size: 44),

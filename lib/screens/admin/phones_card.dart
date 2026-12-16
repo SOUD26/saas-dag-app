@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -21,6 +23,85 @@ class PhonesCard extends StatefulWidget {
 
   @override
   State<PhonesCard> createState() => _PhonesCardState();
+}
+
+/// Cada cuánto se revisa si llegó un pedido nuevo.
+const kPhonesRefresh = Duration(seconds: 30);
+
+/// Aviso arriba del Panel del administrador: "N guardas piden registrar su teléfono". Se revisa solo cada
+/// [kPhonesRefresh]; si no hay pedidos (o no se pudo leer) no ocupa lugar. Al tocarlo abre la pantalla de teléfonos.
+class PhonesRequestBanner extends StatefulWidget {
+  const PhonesRequestBanner({super.key, required this.companyId, @visibleForTesting this.initialPending});
+  final String? companyId;
+  final int? initialPending;
+
+  @override
+  State<PhonesRequestBanner> createState() => _PhonesRequestBannerState();
+}
+
+class _PhonesRequestBannerState extends State<PhonesRequestBanner> {
+  int _pending = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    final injected = widget.initialPending;
+    if (injected != null) {
+      _pending = injected;
+      return;
+    }
+    _check();
+    _timer = Timer.periodic(kPhonesRefresh, (_) => _check());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    final cid = widget.companyId;
+    if (cid == null) return;
+    try {
+      final rows = await supabase.rpc('phones_list', params: {'p_company': cid}).limit(kMaxRows);
+      final n = (rows as List).where((r) => (r as Map)['status'] == 'pending').length;
+      if (mounted && n != _pending) setState(() => _pending = n);
+    } catch (_) {
+      // sin red: se queda lo último que se vio
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_pending == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: AppColors.warn.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => PhonesPage(companyId: widget.companyId)))
+              .then((_) => _check()),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(children: [
+              const Icon(Icons.phone_android_rounded, color: AppColors.warn),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(
+                      _pending == 1 ? 'Un guarda pide registrar su teléfono' : '$_pending guardas piden registrar su teléfono',
+                      style: const TextStyle(fontWeight: FontWeight.w700))),
+              const Icon(Icons.chevron_right_rounded),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Pantalla completa con la tarjeta de teléfonos: a donde lleva el aviso "Un guarda pide registrar su teléfono".
@@ -47,13 +128,26 @@ class _PhonesCardState extends State<PhonesCard> {
   bool? _required;
   bool _failed = false; // no se pudo leer: NO se dibuja como "sin teléfonos" ni como "apagado"
   bool _busy = false;
+  Timer? _refresh;
 
   @override
   void initState() {
     super.initState();
     _rows = widget.initialRows;
     _required = widget.initialRequired;
-    if (_rows == null) _load();
+    if (_rows == null) {
+      _load();
+      // Un pedido nuevo aparece solo, sin recargar la página.
+      _refresh = Timer.periodic(kPhonesRefresh, (_) {
+        if (!_busy) _load();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -91,6 +185,7 @@ class _PhonesCardState extends State<PhonesCard> {
 
   Future<void> _approve(Map<String, dynamic> p) async {
     final c = TextEditingController(text: '${p['label'] ?? ''}');
+    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length); // al teclear se reemplaza, no se mezcla
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(

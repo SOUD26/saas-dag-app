@@ -74,12 +74,12 @@ class _LoginScreenState extends State<LoginScreen> {
           : 'Correo o contraseña incorrectos.';
     }
     if (msg.contains('rate limit') || e.code == 'over_request_rate_limit') {
-      return 'Demasiados intentos. Espera un momento e intenta de nuevo.';
+      return 'Demasiados intentos. Espere un momento e intente de nuevo.';
     }
     if (msg.contains('not confirmed')) {
-      return 'Tu correo aún no está confirmado.';
+      return 'Su correo aún no está confirmado.';
     }
-    return 'No se pudo iniciar sesión. Intenta de nuevo.';
+    return 'No se pudo iniciar sesión. Intente de nuevo.';
   }
 
   Future<void> _submit() async {
@@ -104,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) setState(() => _error = _friendly(e));
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'No hay conexión. Revisa tu internet e intenta de nuevo.');
+        setState(() => _error = 'No hay conexión. Revise su internet e intente de nuevo.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -193,8 +193,8 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 6),
             Text(
               guard
-                  ? 'Ingresa con el código de tu empresa y tu usuario.'
-                  : 'Ingresa para continuar.',
+                  ? 'Ingrese con el código de su empresa y su usuario.'
+                  : 'Ingrese para continuar.',
               style: const TextStyle(color: AppColors.muted),
             ),
             const SizedBox(height: 24),
@@ -218,7 +218,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 validator: (v) {
                   final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Escribe tu correo';
+                  if (t.isEmpty) return 'Escriba su correo';
                   if (!t.contains('@') || !t.contains('.')) return 'Correo no válido';
                   return null;
                 },
@@ -234,7 +234,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   prefixIcon: Icon(Icons.business_rounded),
                 ),
                 validator: (v) =>
-                    (v?.trim().isEmpty ?? true) ? 'Escribe el código de tu empresa' : null,
+                    (v?.trim().isEmpty ?? true) ? 'Escriba el código de su empresa' : null,
               ),
               const SizedBox(height: 14),
               TextFormField(
@@ -247,7 +247,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   prefixIcon: Icon(Icons.badge_outlined),
                 ),
                 validator: (v) =>
-                    (v?.trim().isEmpty ?? true) ? 'Escribe tu usuario' : null,
+                    (v?.trim().isEmpty ?? true) ? 'Escriba su usuario' : null,
               ),
             ],
             const SizedBox(height: 14),
@@ -270,7 +270,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: () => setState(() => _hidePassword = !_hidePassword),
                 ),
               ),
-              validator: (v) => (v?.isEmpty ?? true) ? 'Escribe tu contraseña' : null,
+              validator: (v) => (v?.isEmpty ?? true) ? 'Escriba su contraseña' : null,
             ),
             if (_error != null) ...[
               const SizedBox(height: 14),
@@ -423,7 +423,7 @@ class _OrDivider extends StatelessWidget {
         Expanded(child: Divider(color: AppColors.line)),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text('o con tu correo', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          child: Text('o con su correo', style: TextStyle(color: AppColors.muted, fontSize: 13)),
         ),
         Expanded(child: Divider(color: AppColors.line)),
       ],

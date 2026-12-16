@@ -138,7 +138,7 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
           maxLines: 4,
           textCapitalization: TextCapitalization.sentences,
           style: const TextStyle(fontSize: 20),
-          decoration: const InputDecoration(hintText: 'Ej. el guarda de la bodega 4 me disparó desde el portón'),
+          decoration: const InputDecoration(hintText: 'Ej. un vehículo desconocido estuvo parado frente al portón'),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 16),

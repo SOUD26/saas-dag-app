@@ -171,7 +171,7 @@ class SiteCard extends StatelessWidget {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               stat(s.guardsText, 'guardas en turno'),
               stat('${s.alerts}', s.alerts == 1 ? 'alerta' : 'alertas', color: s.alerts > 0 ? AppColors.danger : null),
-              if (s.photos != null) stat('${s.photos}', 'fotos pendientes'),
+              if (s.photos != null) stat('${s.photos}', s.photos == 1 ? 'foto pendiente' : 'fotos pendientes'),
             ]),
             if (s.problems.isNotEmpty) ...[
               const SizedBox(height: 10),
