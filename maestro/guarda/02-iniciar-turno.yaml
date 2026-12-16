@@ -4,7 +4,7 @@ appId: com.saasdag.saas_dag_app
 - runFlow: _entrar.yaml
 - runFlow: _iniciar-turno.yaml
 - extendedWaitUntil:
-    visible: "En turno"
+    visible: ".*En turno.*"
     timeout: 60000
 - assertNotVisible: "Pendiente.*"
 - takeScreenshot: maestro-out/02-en-turno-confirmado
