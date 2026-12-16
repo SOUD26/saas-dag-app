@@ -1,0 +1,10 @@
+# Flujo 2: el guarda inicia el turno. La pantalla solo dice "En turno" cuando el servidor lo confirmó.
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _entrar.yaml
+- runFlow: _iniciar-turno.yaml
+- extendedWaitUntil:
+    visible: "En turno desde.*"
+    timeout: 60000
+- assertNotVisible: "Pendiente de enviar.*"
+- takeScreenshot: maestro-out/02-en-turno-confirmado

@@ -63,6 +63,10 @@ jobs:
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro
           ls -la build/app/outputs/flutter-apk/
 
+      # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy.
+      - name: Preparar el escenario en PRUEBA Sitio B
+        run: node e2e/setup.js
+
       - name: Activar aceleración del emulador (KVM)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -84,6 +88,11 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -memory 4096 -cores 4 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash maestro/correr.sh
+
+      # Deja la empresa de PRUEBA limpia para quien venga después (simulacro web).
+      - name: Limpiar el escenario
+        if: always()
+        run: node -e "require('./e2e/setup').reset().then(console.log)"
 
       - name: Guardar capturas y registros
         if: always()

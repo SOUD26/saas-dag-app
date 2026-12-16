@@ -1,0 +1,20 @@
+# Ayuda compartida: desde la pantalla de inicio del guarda, inicia el turno y recibe el puesto.
+appId: com.saasdag.saas_dag_app
+---
+- tapOn: "Iniciar turno"
+# Si el sitio pide consignas, el guarda las acepta.
+- runFlow:
+    when:
+      visible: "Entendido, las cumpliré"
+    commands:
+      - tapOn: "Entendido, las cumpliré"
+- extendedWaitUntil:
+    visible: "Recibir puesto"
+    timeout: 60000
+- takeScreenshot: maestro-out/shot-recepcion
+- tapOn: "Recibir el puesto"
+- runFlow:
+    when:
+      visible: "Aceptar"
+    commands:
+      - tapOn: "Aceptar"
