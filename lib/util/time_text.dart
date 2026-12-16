@@ -20,6 +20,13 @@ String agoFrom(DateTime? d) {
 /// "1 casa" / "3 casas".
 String casasText(num n) => n == 1 ? '1 casa' : '$n casas';
 
+/// "Fase Fase A" → "Fase A": quita la primera palabra si se repite (el servidor une tipo + nombre).
+String dedupeFirstWord(String s) {
+  final w = s.trim().split(RegExp(r'\s+'));
+  if (w.length > 1 && w[0].toLowerCase() == w[1].toLowerCase()) return w.sublist(1).join(' ');
+  return s.trim();
+}
+
 /// "Fase A" aunque el tipo y el nombre ya lo digan (evita "Fase Fase A").
 String areaTitle(Object? kind, Object? name) {
   final k = '${kind ?? ''}'.trim();

@@ -498,27 +498,27 @@ class _MonitorHomeState extends State<MonitorHome> {
                       color: AppColors.danger, fontWeight: FontWeight.w700),
                 ),
               ),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _busy ? null : _makeCode,
-                    icon: const Icon(Icons.vpn_key_rounded),
-                    label: const Text('Código de relevo',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                ),
+            LayoutBuilder(builder: (context, box) {
+              final code = OutlinedButton.icon(
+                onPressed: _busy ? null : _makeCode,
+                icon: const Icon(Icons.vpn_key_rounded),
+                label: const Text('Código de relevo'),
+              );
+              final end = OutlinedButton.icon(
+                onPressed: _busy ? null : _end,
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: const Text('Terminar turno'),
+              );
+              // En teléfono angosto cada botón ocupa su fila completa: así el texto se lee entero.
+              if (box.maxWidth < 440) {
+                return Column(children: [code, const SizedBox(height: 10), end]);
+              }
+              return Row(children: [
+                Expanded(child: code),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _busy ? null : _end,
-                    icon: const Icon(Icons.stop_circle_outlined),
-                    label: const Text('Terminar turno',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                ),
-              ],
-            ),
+                Expanded(child: end),
+              ]);
+            }),
           ],
           const SizedBox(height: 12),
           Text(

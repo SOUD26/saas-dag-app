@@ -567,10 +567,14 @@ class _TabBtn extends StatelessWidget {
             else
               Text(value ?? '',
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: alert && !selected ? AppColors.danger : fg)),
-            Text(label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: fg)),
+            // Una sola línea que se encoge si falta ancho: nunca se parte a media palabra.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5, color: fg)),
+            ),
           ]),
         ),
       ),

@@ -43,6 +43,16 @@ const _respLabel = {
   'text': 'Mensaje',
 };
 
+/// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
+/// lo que está en manos del administrador o por decidir sigue abierto y se dice.
+String emptyPendingText({required int held, required int decide}) {
+  final open = held + decide;
+  if (open == 0) return 'Todo atendido.';
+  return open == 1
+      ? 'Nada por atender por ti, pero 1 sigue abierta.'
+      : 'Nada por atender por ti, pero $open siguen abiertas.';
+}
+
 class SiteAlertsCard extends StatefulWidget {
   /// [siteId] null = todos los sitios que ve el usuario (pantalla del supervisor o monitoreo).
   /// [onOpenSite] abre la ficha del sitio (para alertas que se resuelven ahí, como los números
@@ -54,7 +64,11 @@ class SiteAlertsCard extends StatefulWidget {
     this.onOpenSite,
     this.onChanged,
     this.includeEscalated = false,
+    @visibleForTesting this.testRows,
   });
+
+  /// Solo para pruebas de diseño: filas ya cargadas, sin servidor.
+  final List<Map<String, dynamic>>? testRows;
 
   /// Administrador: lo que le pasaron cuenta como suyo (pendiente). Supervisor y monitoreo lo ven aparte,
   /// como "En manos del administrador", y no lo cuentan como por atender.
@@ -80,6 +94,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   void initState() {
     super.initState();
+    if (widget.testRows != null) {
+      _rows = widget.testRows!;
+      _loaded = true;
+      return;
+    }
     AlertLive.instance.start();
     AlertLive.instance.tick.addListener(reload);
     AlertLive.instance.unread.addListener(_onUnread);
@@ -88,9 +107,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   @override
   void dispose() {
-    AlertLive.instance.tick.removeListener(reload);
-    AlertLive.instance.unread.removeListener(_onUnread);
-    AlertLive.instance.stop();
+    if (widget.testRows == null) {
+      AlertLive.instance.tick.removeListener(reload);
+      AlertLive.instance.unread.removeListener(_onUnread);
+      AlertLive.instance.stop();
+    }
     super.dispose();
   }
 
@@ -440,7 +461,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                       : (unread > 0
                                           ? '$sub · El guarda respondió'
                                           : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
-                          maxLines: 1,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: AppColors.muted, fontSize: 13),
@@ -541,14 +562,21 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
             if (!_loaded)
               const LinearProgressIndicator()
             else if (pending.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(children: [
-                  Icon(Icons.verified_rounded, color: kOk),
-                  SizedBox(width: 8),
+                  // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
+                  Icon(
+                      held.isEmpty && decide.isEmpty
+                          ? Icons.verified_rounded
+                          : Icons.info_outline_rounded,
+                      color: held.isEmpty && decide.isEmpty
+                          ? kOk
+                          : AppColors.danger),
+                  const SizedBox(width: 8),
                   Expanded(
-                      child: Text('Todo atendido.',
-                          style: TextStyle(fontWeight: FontWeight.w600))),
+                      child: Text(emptyPendingText(held: held.length, decide: decide.length),
+                          style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               )
             else ...[

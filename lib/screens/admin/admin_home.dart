@@ -200,7 +200,10 @@ class _AdminHomeState extends State<AdminHome> {
                       },
                     ),
                   )
-                : Text(widget.profile.companyName ?? 'Administración'),
+                : Text(widget.profile.companyName ?? 'Administración',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, height: 1.15)),
             actions: [
               if (!widget.preview && AppModules.on('monitoreo'))
                 IconButton(
@@ -415,7 +418,7 @@ class _Dashboard extends StatelessWidget {
         onTap: () => go(3),
       ),
       Kpi(
-        label: 'Sitios sin verificación hoy',
+        label: 'Sitios donde ningún guarda verificó hoy',
         value: '${uncovered.length}',
         icon: Icons.location_off_rounded,
         color: uncovered.isEmpty ? kOk : kWarn,

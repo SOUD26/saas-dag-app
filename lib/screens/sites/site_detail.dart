@@ -524,7 +524,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         Row(children: [
           Expanded(
               child: Text(
-                  n == null ? 'Cargando casas…' : '$n casas / apartamentos')),
+                  n == null ? 'Cargando casas…' : (n == 1 ? '1 casa / apartamento' : '$n casas / apartamentos'))),
           FilledButton.tonal(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
             onPressed: n == null ? null : () => _editUnits(s),
@@ -655,7 +655,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       final fresh = await loadSiteUnits(s.id!);
       if (!mounted) return;
       setState(() => _units = fresh);
-      toast(context, 'Guardadas $n casas / apartamentos');
+      toast(context, (n == 1 ? 'Guardada 1 casa / apartamento' : 'Guardadas $n casas / apartamentos'));
     } catch (_) {
       if (mounted)
         toast(context, 'No se pudo guardar la lista. Revisa tu conexión.');

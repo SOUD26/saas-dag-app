@@ -20,9 +20,8 @@ class UnreadAlertsBanner extends StatelessWidget {
       builder: (context, list, _) {
         if (list.isEmpty) return const SizedBox.shrink();
         final n = list.fold<int>(0, (a, u) => a + u.count);
-        // Un mensaje de hace más de un día ya no es "nuevo": se muestra tranquilo (ámbar), no en rojo.
-        final fresh = list.any((u) => u.lastAt == null || DateTime.now().difference(u.lastAt!).inHours < 24);
-        final tone = fresh ? AppColors.danger : const Color(0xFFB45309);
+        // AlertLive ya deja fuera los mensajes de más de 24 h: todo lo que llega aquí es nuevo.
+        const tone = AppColors.danger;
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
@@ -37,9 +36,7 @@ class UnreadAlertsBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  fresh
-                      ? (n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas')
-                      : (n == 1 ? '1 mensaje del guarda sin leer' : '$n mensajes de guardas sin leer'),
+                  n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: tone),
                 ),
               ),

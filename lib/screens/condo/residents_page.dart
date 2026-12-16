@@ -53,6 +53,8 @@ class ResidentsPage extends StatelessWidget {
               ),
           ],
           bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: AppColors.navy,
             unselectedLabelColor: AppColors.muted,
             indicatorColor: AppColors.navy,
@@ -306,7 +308,7 @@ class _HousesTabState extends State<_HousesTab> {
     }
     if (ok != true || !mounted) return;
     if (await condoRun(context, () async => supabase.rpc('save_area_units', params: {'p_area': a['id'], 'p_labels': labels}),
-        done: '${labels.length} casas guardadas.')) {
+        done: (labels.length == 1 ? '1 casa guardada.' : '${labels.length} casas guardadas.'))) {
       await _load();
     }
   }
@@ -988,7 +990,7 @@ class _NoticesTabState extends State<_NoticesTab> {
               if ((n['body'] as String?)?.isNotEmpty ?? false) Text('${n['body']}'),
               const SizedBox(height: 4),
               Text(
-                '${fmtLocal(n['created_at'])} · ${n['by'] ?? ''} · leído por ${n['units_read']} de ${n['units_total']} casas'
+                '${fmtLocal(n['created_at'])} · ${n['by'] ?? ''} · leído por ${n['units_read']} de ${casasText((n['units_total'] as num?) ?? 0)}'
                 '${n['active'] == true ? '' : ' · retirado'}',
                 style: const TextStyle(color: AppColors.muted, fontSize: 13),
               ),
