@@ -38,12 +38,19 @@ async function guardWeb(email) {
   await page.waitForTimeout(1500);
   await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
   await page.waitForTimeout(1000);
-  await page.getByRole('textbox').first().fill(email);
-  await page.getByRole('textbox').nth(1).click();
+  // Igual que ui.person: los campos se buscan por su nombre (el de la contraseña no es el 2.º textbox).
+  await page.getByRole('textbox', { name: 'Correo electrónico' }).fill(email);
+  await page.getByRole('textbox', { name: 'Contraseña' }).click();
   await page.waitForTimeout(700);
   await page.keyboard.type(api.password(), { delay: 12 });
   await page.getByRole('button', { name: 'Ingresar' }).click();
-  await page.waitForTimeout(12000);
+  await page.waitForFunction(() => !document.body.innerText.includes('Ingresa para continuar'), null, { timeout: 45000 })
+    .catch(() => log('- ⚠️ el guarda no pasó de la pantalla de entrada'));
+  await page.waitForTimeout(8000);
+  // Términos de uso (primer ingreso) y avisos: se aceptan si aparecen.
+  for (const b of [/^Acepto/, /^Aceptar/, /^Entendido/, /^Continuar de todos modos/]) {
+    await ui.tap(p, b, { timeout: 2500, wait: 2500 }).catch(() => {});
+  }
   return p;
 }
 
@@ -52,11 +59,11 @@ async function admin() {
 }
 
 async function abrirRondas(p, etiqueta) {
-  await intento(`${etiqueta}: abrir Sitios`, () => ui.tapText(p, /^Sitios$/, { wait: 3000 }));
+  await intento(`${etiqueta}: abrir Sitios`, () => ui.tap(p, /^Sitios/, { wait: 3000 }));
   await ui.screenshot(p, `${etiqueta}-1-sitios`);
   await intento(`${etiqueta}: abrir ${SITE_NAME}`, () => ui.tapText(p, /PRUEBA Rondas por zona/, { wait: 4000 }));
   await ui.screenshot(p, `${etiqueta}-2-ficha`);
-  await intento(`${etiqueta}: pestaña Registros`, () => ui.tapText(p, /^Registros/, { wait: 2500 }));
+  await intento(`${etiqueta}: pestaña Registros`, () => ui.tap(p, /Registros/, { wait: 2500 }));
   await intento(`${etiqueta}: Rondas con QR`, () => ui.tapText(p, /Rondas con QR/, { wait: 3000 }));
   await ui.screenshot(p, `${etiqueta}-3-tarjeta`);
   await intento(`${etiqueta}: abrir la pantalla de rondas`, () => ui.tapText(p, /Por zona|Cada|Apagadas|Sin puntos/, { wait: 4000 }));
@@ -166,7 +173,8 @@ async function sitioDePrueba() {
     if (other) {
       const r2 = await api.rpc('guard', 'patrol_scan', {
         p_id: api.uuid(), p_code: other.code, p_lat: LAT, p_lng: LNG, p_happened_at: new Date().toISOString(), p_accuracy_m: 8, p_is_mocked: false });
-      ok(`Escanea un punto de otra zona (${other.name}): no cuenta y dice cuál es`, r2.in_round === false, `respuesta: zona "${r2.other_zone}"`);
+      ok(`Escanea un punto de otra zona (${other.name}): no cuenta`, r2.in_round === false,
+        r2.other_zone ? `el servidor dice que es de "${r2.other_zone}"` : 'esa zona no tiene ronda abierta (nadie la tiene)');
     }
     if (gw) {
       await ui.recargar(gw);

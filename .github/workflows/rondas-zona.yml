@@ -24,7 +24,7 @@ concurrency:
 jobs:
   rondas:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
