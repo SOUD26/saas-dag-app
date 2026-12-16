@@ -95,7 +95,7 @@ jobs:
         if: always()
         run: |
           node -e "require('./e2e/setup').reset().then(console.log)"
-          node maestro/preparar-sitio.js cerrar-informes
+          node maestro/preparar-sitio.js salir
 
       - name: Guardar capturas y registros
         if: always()

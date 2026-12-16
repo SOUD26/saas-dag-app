@@ -30,6 +30,8 @@ fallo=0
 for f in maestro/guarda/[0-9]*.yaml; do
   n=$(basename "$f" .yaml)
   echo "=== $n ==="
+  # Cada flujo empieza con el guarda sin puesto recibido y con un turno nuevo (el servidor guarda lo del flujo anterior).
+  node maestro/preparar-sitio.js || true
   maestro test -e E2E_PASSWORD="$E2E_PASSWORD" -e CODIGO_EMPRESA="$CODIGO_EMPRESA" \
     --format junit --output "$OUT/$n.xml" --debug-output "$OUT/debug-$n" "$f" || fallo=1
   # Captura y árbol de la pantalla al terminar cada flujo (para ver dónde se quedó si falla).

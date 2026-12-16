@@ -5,7 +5,9 @@ appId: com.saasdag.saas_dag_app
 - runFlow: _entrar.yaml
 - runFlow: _iniciar-turno.yaml
 - setAirplaneMode: enabled
-- longPressOn: "SOS"
+# El botón SOS (abajo a la izquierda) se mantiene apretado.
+- longPressOn:
+    point: "14%,89%"
 - extendedWaitUntil:
     visible: "PÁNICO ENVIADO"
     timeout: 60000
