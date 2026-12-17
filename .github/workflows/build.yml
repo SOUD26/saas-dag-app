@@ -48,6 +48,8 @@ jobs:
       PROJECT_REF: tkjgavqmiyinhnvvckvo
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: supabase/setup-cli@v1
         with:
@@ -78,6 +80,29 @@ jobs:
             cat /tmp/dry.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Funciones de servidor: solo las que cambiaron en este push, DESPUÉS de las migraciones
+      # (el staging ya las probó antes). Antes esto se hacía a mano y se olvidaba.
+      - name: Publicar funciones de servidor cambiadas
+        if: ${{ github.event_name == 'push' }}
+        env:
+          ANTES: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          if ! git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
+            echo "::warning::No se pudo comparar con el push anterior; no se publicó ninguna función."
+            exit 0
+          fi
+          cambiadas=$(git diff --name-only "$ANTES" "$GITHUB_SHA" -- supabase/functions | cut -d/ -f3 | sort -u)
+          if [ -z "$cambiadas" ]; then echo "Ninguna función cambió."; exit 0; fi
+          echo "## Funciones publicadas en la base real" >> "$GITHUB_STEP_SUMMARY"
+          for n in $cambiadas; do
+            [ -d "supabase/functions/$n" ] || { echo "$n: carpeta borrada, no se toca la publicada."; continue; }
+            flag=""
+            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
+            supabase functions deploy "$n" --project-ref "$PROJECT_REF" $flag
+            echo "- $n" >> "$GITHUB_STEP_SUMMARY"
+          done
 
   # 3) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
   comparar-esquemas:
