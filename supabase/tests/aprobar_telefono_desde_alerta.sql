@@ -92,8 +92,17 @@ begin
   r := pg_temp.t(r, 'P5 phone_check: ya no exige registro', (public.phone_check(k_any, s1) ->> 'required') = 'false');
   select * into h from public.record_verification(gen_random_uuid(), s1, null, 'shift_start', 'password_fallback', null, null, lat, lng, 'x', null, now(), k_any);
   r := pg_temp.t(r, 'P5b primer uso: inicia turno', h.r_id is not null);
+  reset role;
+  r := pg_temp.t(r, 'P5b2 recibir puesto justo después (misma llegada) es gratis y no gasta otro uso',
+    private.phone_grant_ok(c1, u_guard, true) and (select sum(uses_left) from public.phone_grants where alert_id = al1) = 1);
+  -- Pasan 1 h: ahora recibir el puesto SÍ gasta un uso.
+  update public.phone_grants set last_used_at = now() - interval '1 hour' where alert_id = al1;
+  perform pg_temp.as_user(u_guard);
   select * into h from public.record_verification(gen_random_uuid(), s1, null, 'shift_start', 'password_fallback', null, null, lat, lng, 'x', null, now(), k_any);
   r := pg_temp.t(r, 'P5c segundo uso: inicia turno', h.r_id is not null);
+  reset role;
+  update public.phone_grants set last_used_at = now() - interval '1 hour' where alert_id = al1;
+  perform pg_temp.as_user(u_guard);
   r := pg_temp.t(r, 'P5d tercer intento: vuelve a pedir (22023)', pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, %s, %s, 'x', null, now(), %L)$q$, gen_random_uuid(), s1, lat, lng, k_any), '22023'));
   r := pg_temp.t(r, 'P5e phone_check vuelve a exigir', (public.phone_check(k_any, s1) ->> 'required') = 'true');
   -- Reenviar el MISMO registro (cola) no gasta otro uso.
