@@ -79,8 +79,7 @@ jobs:
       # Solo a pedido (reiniciar): vacía el staging. Se hace sin migraciones para poder poner los permisos
       # por defecto ANTES de crear nada; luego el 'db push' de abajo lo reconstruye todo.
       - name: Vaciar el staging (solo si se pidió reiniciar)
-        # TEMPORAL (esta puesta en marcha): también se vacía en la corrida de la rama de trabajo. Se quita en el commit siguiente.
-        if: ${{ inputs.reiniciar == true || github.ref == 'refs/heads/claude/project-thread-93jstk' }}
+        if: ${{ inputs.reiniciar == true }}
         run: |
           mv supabase/migrations /tmp/migraciones-guardadas && mkdir supabase/migrations
           supabase db reset --linked --no-seed --yes

@@ -5,7 +5,8 @@
 companies_code_u[qk]
 # 2) Una variable declarada y sin usar en una función de la real (v_name).
 ^[[:space:]]*v_name text;$
-# 3) En la real, anon NO puede ejecutar reopen_verification ni review_verification (se le quitó a mano fuera de las
+# 3) En la real, anon y PUBLIC NO pueden ejecutar reopen_verification ni review_verification (se les quitó a mano fuera de las
 #    migraciones); en el staging, que sigue las migraciones, sí. Pendiente: una migración que lo quite también en los
 #    archivos (en la real no cambia nada).
 GRANT ALL ON FUNCTION "public"."re(open|view)_verification".*TO "anon"
+REVOKE ALL ON FUNCTION "public"."re(open|view)_verification".*FROM PUBLIC
