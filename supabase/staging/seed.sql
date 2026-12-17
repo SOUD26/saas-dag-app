@@ -40,8 +40,8 @@ begin
       values (gen_random_uuid(), uid, uid::text, 'email',
               jsonb_build_object('sub', uid::text, 'email', u.email, 'email_verified', true), now(), now(), now());
     end if;
-    insert into public.profiles (id, company_id, role, full_name)
-    values (uid, u.company, u.rol::public.app_role, u.nombre)
+    insert into public.profiles (id, company_id, role, full_name, email)
+    values (uid, u.company, u.rol::public.app_role, u.nombre, u.email)
     on conflict (id) do nothing;
   end loop;
 end $$;
