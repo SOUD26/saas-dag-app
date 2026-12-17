@@ -172,6 +172,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       a['reviewed_at'] == null &&
       a['case_state'] == 'escalated';
 
+  /// Motor nuevo: alguien ya la tomó ("Voy a cubrir", "Asigné a…") o está en el sitio.
+  /// Se ve abierta con quién va y a qué hora llega, pero no suma al número (contrato v2).
+  bool _inProgress(Map<String, dynamic> a) {
+    final m = a['alert_motor_estado'] as String?;
+    return (m == 'tomada' || m == 'en_sitio') && !_held(a);
+  }
+
   int get pendingCount => _rows.where(_pending).length;
 
   Future<void> reload() async {
@@ -197,6 +204,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           if (_pending(r) ||
               _whenPossible(r) ||
               _toDecide(r) ||
+              _inProgress(r) ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
@@ -542,7 +550,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final held = _rows.where(_held).toList();
     final decide = _rows.where(_toDecide).toList();
     final maybe = _rows.where(_whenPossible).toList();
-    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r)).toList();
+    final going = _rows.where(_inProgress).toList();
+    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r) && !_inProgress(r)).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -593,6 +602,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
+            ],
+            if (going.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('En curso (${going.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
+              const SizedBox(height: 2),
+              const Text('Alguien ya va o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in going) _tile(a, done: false),
             ],
             if (decide.isNotEmpty) ...[
               const SizedBox(height: 4),
