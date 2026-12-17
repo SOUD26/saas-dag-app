@@ -5,9 +5,14 @@ name: staging-datos
 #  - Anonimiza en un Postgres temporal del propio runner: los datos reales nunca llegan al staging.
 #  - Si queda una columna sin clasificar (ci/anonimizar-reglas.tsv) o se detecta una fuga, FALLA y no carga nada.
 # Repo público: no sube artefactos ni cachés y nunca imprime filas (solo nombres de columnas y conteos).
-# Solo se lanza a mano (Run workflow) desde la rama app-login.
+# Se lanza (a) a mano con Run workflow, o (b) al fusionar en app-login un cambio de ci/staging-datos-lanzar.txt:
+# GitHub solo muestra "Run workflow" para archivos que ya están en main, así que este archivo marcador es el botón
+# desde app-login (cada corrida queda como una fusión revisada). Cualquier otro cambio NO lo lanza.
 on:
   workflow_dispatch:
+  push:
+    branches: [app-login]
+    paths: ['ci/staging-datos-lanzar.txt']
 
 permissions:
   contents: read
