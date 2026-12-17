@@ -15,6 +15,17 @@ const json = (status: number, body: unknown) =>
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
 
+// Freno de intentos (S8): la base cuenta por IP y por puerta; pasado el tope responde 429.
+async function puertaAbierta(
+  // deno-lint-ignore no-explicit-any
+  admin: any, req: Request, door: string,
+): Promise<boolean> {
+  const ip = req.headers.get("cf-connecting-ip") ?? (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+  const { data, error } = await admin.rpc("door_attempt", { p_door: door, p_ip: ip });
+  if (error) { console.error("door_attempt", error.message); return true; } // si falla el contador no se cierra la puerta a todos
+  return data !== false;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "Método no permitido" });
@@ -23,6 +34,7 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  if (!(await puertaAbierta(admin, req, "resident-invite"))) return new Response(JSON.stringify({ error: "Demasiados intentos. Espere unos minutos." }), { status: 429, headers: { ...cors, "Content-Type": "application/json", "Retry-After": "600" } });
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return json(400, { error: "Datos inválidos" }); }
   const token = String(b.token ?? "");
