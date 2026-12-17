@@ -1,5 +1,5 @@
 # tabla	columna	accion  (acciones: keep name username org phone email digits last4 addr plate text path code secret ip json arr_empty)
-private.door_attempts	door	text
+private.door_attempts	door	keep
 private.door_attempts	ip	ip
 private.push_tickets	fn	keep
 private.push_tickets	kind	keep
@@ -211,7 +211,7 @@ public.post_handovers	kind	keep
 public.post_handovers	note	text
 public.post_handovers	result	keep
 public.post_handovers	severity	keep
-public.post_holder_ends	reason	text
+public.post_holder_ends	reason	keep
 public.presence_justifications	justified_name	name
 public.presence_justifications	justified_role	keep
 public.presence_justifications	kind	keep
@@ -304,7 +304,7 @@ public.staff_records	municipality	keep
 public.terms_acceptances	version	keep
 public.unit_members	full_name	name
 public.unit_members	phone	phone
-public.unit_members	relation	text
+public.unit_members	relation	keep
 public.user_permissions	permission	keep
 public.visit_passes	days	keep
 public.visit_passes	doc_last4	last4

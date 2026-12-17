@@ -1,3 +1,3 @@
 Marcador: cambiar este archivo y fusionar en app-login lanza el workflow staging-datos
 (copia anonimizada de la base real al staging). No guardar nada más aquí.
-Última petición: 2026-12-17 (cuarta corrida: errores de anonimización ahora visibles sin iniciar sesión)
+Última petición: 2026-12-17 (quinta corrida: columnas con valores fijos se dejan como están)
