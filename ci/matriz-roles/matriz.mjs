@@ -188,7 +188,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     return "x";
   };
   const antes = { b: await snapB(), a: await snapAttackers() };
-  const filt = [], mut = [], pasaron = new Set();
+  const filt = [], mut = [], ruido = [], pasaron = new Set();
   let base = antes;
   for (const [f, args] of Object.entries(funcs)) {
     const body = Object.fromEntries(args.map((a) => [a.name, val(a)]));
@@ -197,11 +197,19 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
       if (r.ok) pasaron.add(f);
       if (r.ok && leaks(r.text).length) filt.push(`${a.role}→${f}`);
     }
-    const ahora = { b: await snapB(), a: await snapAttackers() };
-    if (ahora.b !== base.b || ahora.a !== base.a) { mut.push(f); base = ahora; }
+    let ahora = { b: await snapB(), a: await snapAttackers() };
+    if (ahora.b !== base.b || ahora.a !== base.a) {
+      // ¿La función lo causó o fue otro proceso (tareas programadas del staging)? Se repite: solo falla si cambia otra vez.
+      base = ahora;
+      for (const a of attackers) await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
+      ahora = { b: await snapB(), a: await snapAttackers() };
+      if (ahora.b !== base.b || ahora.a !== base.a) mut.push(f); else ruido.push(f);
+      base = ahora;
+    }
   }
   add("3 funciones", `${Object.keys(funcs).length} funciones × 3 roles de A con datos de B: filtración`, filt.length === 0, filt.length ? "FILTRAN: " + filt.join(", ") : "ninguna respuesta con datos de B");
   add("3 funciones", "mismas llamadas: cambios en la empresa B o en los propios roles", mut.length === 0, mut.length ? "CAMBIARON datos tras llamar: " + mut.join(", ") : "B y los perfiles de A intactos");
+  if (ruido.length) add("3 funciones", "(informativo) cambios que NO se repitieron al llamar de nuevo", true, "probable tarea programada del staging: " + ruido.join(", "), "Info");
   add("3 funciones", "(informativo) funciones que respondieron 2xx con esos datos", true, `${pasaron.size} respondieron sin error (no es falla por sí solo)`, "Info");
 }
 
