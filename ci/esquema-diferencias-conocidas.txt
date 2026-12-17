@@ -1,0 +1,7 @@
+# Líneas (expresiones regulares) que la comparación real vs staging ignora a propósito.
+# Cada una es una diferencia YA ANALIZADA: la base real se salió de sus migraciones (cambios hechos a mano
+# fuera de supabase/migrations). El staging sigue las migraciones. Si algo se corrige en la real, quitar la línea.
+# 1) Índice renombrado a mano en la real (la migración dice companies_code_uk, la real tiene companies_code_uq).
+companies_code_u[qk]
+# 2) Una variable declarada y sin usar en una función de la real (v_name).
+^v_name text;$

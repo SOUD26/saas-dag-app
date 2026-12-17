@@ -18,6 +18,10 @@ on:
         type: choice
         options: [aplicar, comparar]
         default: aplicar
+      reiniciar:
+        description: 'BORRAR todo el staging y reconstruirlo desde las migraciones (solo staging; no toca la real)'
+        type: boolean
+        default: false
       sembrar:
         description: 'Crear la empresa y los 2 usuarios de prueba del staging (solo staging)'
         type: boolean
@@ -29,6 +33,7 @@ on:
     paths:
       - '.github/workflows/staging.yml'
       - 'ci/staging-*'
+      - 'ci/esquema-*'
       - 'ci/comparar-esquemas.sh'
       - 'supabase/staging/**'
 
@@ -70,6 +75,21 @@ jobs:
 
       - name: Conectar con el staging
         run: supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+
+      # Solo a pedido (reiniciar): vacía el staging. Se hace sin migraciones para poder poner los permisos
+      # por defecto ANTES de crear nada; luego el 'db push' de abajo lo reconstruye todo.
+      - name: Vaciar el staging (solo si se pidió reiniciar)
+        # TEMPORAL (esta puesta en marcha): también se vacía en la corrida de la rama de trabajo. Se quita en el commit siguiente.
+        if: ${{ inputs.reiniciar == true || github.ref == 'refs/heads/claude/project-thread-93jstk' }}
+        run: |
+          mv supabase/migrations /tmp/migraciones-guardadas && mkdir supabase/migrations
+          supabase db reset --linked --no-seed --yes
+          rmdir supabase/migrations && mv /tmp/migraciones-guardadas supabase/migrations
+
+      - name: Permisos por defecto como en la real
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -f ci/staging-permisos.sql
 
       - name: Migraciones pendientes
         run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
