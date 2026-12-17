@@ -4,7 +4,7 @@ name: staging
 #  - aplicar:   pone en el staging las mismas migraciones (y las funciones de servidor) que irán a la real.
 #  - comparar:  lee (solo lectura) las dos bases y avisa si sus esquemas no son iguales.
 # build.yml lo llama ANTES de tocar la base real: si falla aquí, la real no se toca.
-# Nunca escribe en la base real.
+# Nunca escribe en la base real. Se puede lanzar a mano (Run workflow) o lo llama build.yml.
 on:
   workflow_call:
     inputs:
@@ -22,16 +22,6 @@ on:
         description: 'BORRAR todo el staging y reconstruirlo desde las migraciones (solo staging; no toca la real)'
         type: boolean
         default: false
-  # Primera puesta en marcha desde la rama de trabajo: solo si cambian estos archivos.
-  # (Quitar esta rama del filtro cuando se fusione el PR.)
-  push:
-    branches: [claude/project-thread-93jstk]
-    paths:
-      - '.github/workflows/staging.yml'
-      - 'ci/staging-*'
-      - 'ci/esquema-*'
-      - 'ci/comparar-esquemas.sh'
-      - 'supabase/staging/**'
 
 permissions:
   contents: read
