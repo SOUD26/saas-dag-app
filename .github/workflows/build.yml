@@ -109,10 +109,21 @@ jobs:
           flutter-version: 3.50.1
           cache: true
 
-      - name: Llave de firma estable (para que el APK se actualice sin desinstalar)
+      - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          mkdir -p ~/.android
-          cp ci/debug.keystore ~/.android/debug.keystore
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "Faltan los secretos de la llave de firma (ANDROID_KEYSTORE_*): no se publica un APK sin firma propia." >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/saas-dag-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/saas-dag-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
 
       - name: Carpetas android y web
         run: |
@@ -289,10 +300,20 @@ jobs:
           flutter-version: 3.50.1
           cache: true
 
-      - name: Llave de firma estable
+      - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          mkdir -p ~/.android
-          cp ci/debug.keystore ~/.android/debug.keystore
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "Faltan los secretos de la llave de firma (ANDROID_KEYSTORE_*): no se publica un APK sin firma propia." >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/saas-dag-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/saas-dag-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
 
       - name: Ajustar Android para staging (otro paquete y nombre)
         run: python3 ci/patch_android.py

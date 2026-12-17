@@ -29,11 +29,24 @@ android {
         versionName = flutter.versionName
     }
 
+    // Llave de firma propia: el CI la arma desde secretos de GitHub (ANDROID_KEYSTORE_*). La llave NO vive en el repo.
+    // Sin esas variables (compilación local) se firma con la llave de depuración, que no sirve para publicar.
+    val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")
+    if (!keystorePath.isNullOrEmpty()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (!keystorePath.isNullOrEmpty()) signingConfigs.getByName("release")
+                            else signingConfigs.getByName("debug")
         }
     }
 }
