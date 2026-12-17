@@ -719,7 +719,7 @@ class _AlertSheetState extends State<_AlertSheet> {
                     showAlertSheet(nav.context, d, related!, widget.reload);
                   },
                   icon: const Icon(Icons.link_rounded, size: 18),
-                  label: Text('Ver el caso #${related.caseNo ?? '?'}: ${related.title}'),
+                  label: Text('Ver el caso${related.caseNo != null ? ' #${related.caseNo}' : ''}: ${related.title}'),
                 ),
               ),
             ),
