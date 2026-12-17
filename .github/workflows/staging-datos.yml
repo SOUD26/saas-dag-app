@@ -84,6 +84,8 @@ jobs:
           set -e
           [ -n "$STAGING_TEST_PASSWORD" ] || { echo "::error::Falta el secreto STAGING_TEST_PASSWORD"; exit 1; }
           DB="${TMP_URL%/*}/copia"
+          # La real es Postgres 17 y la copia temporal 16: se quitan los ajustes que solo existen en 17.
+          sed -i -E '/^SET (transaction_timeout|idle_session_timeout) = /d' /tmp/real-datos.sql
           psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -f /tmp/real-datos.sql \
             || { echo "::error::No se pudo restaurar la copia: $(grep -m1 '^psql:.*ERROR' /tmp/rest.err | sed 's/^psql:[^ ]* //' | cut -c1-160)"; exit 1; }
           psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -c "\copy auth.users (id, instance_id, aud, role, email, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data, phone, last_sign_in_at, banned_until, is_anonymous) from '/tmp/real-auth.csv' csv" \
