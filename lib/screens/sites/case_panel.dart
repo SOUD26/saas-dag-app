@@ -514,6 +514,21 @@ class _CasePanelState extends State<CasePanel> {
     }
   }
 
+  Future<bool> _openCase(BuildContext context) async {
+    try {
+      final n = await supabase.rpc('alert_open_case', params: {'p_alert': widget.alertId});
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Se abrió el caso #$n')));
+      }
+      return true;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso. Intenta de nuevo.')));
+      }
+      return false;
+    }
+  }
+
   String _outcomeText(String? o, String? f) => o == 'fault' ? 'Falta: ${faultLabel(f)}' : 'Justificada';
 
   String _eventText(Map<String, dynamic> e) {
@@ -740,6 +755,16 @@ class _CasePanelState extends State<CasePanel> {
           ),
         if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
+        // Paso 3 del motor nuevo: un aviso suelto no tiene número; se vuelve caso a mano.
+        if (canAct && state != 'closed' && a['case_no'] == null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+            onPressed: _busy ? null : () => _act(() => _openCase(context)),
+            icon: const Icon(Icons.create_new_folder_rounded),
+            label: const Text('Abrir caso (darle número)'),
+          ),
+        ],
         if (canClose || canEscalate || (state == 'closed' && isAdmin)) const SizedBox(height: 8),
         if (canClose)
           FilledButton.icon(
