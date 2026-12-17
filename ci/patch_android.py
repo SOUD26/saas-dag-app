@@ -1,5 +1,6 @@
 """Ajusta lo generado por `flutter create` (idempotente): permisos de internet y ubicación,
 retorno de Google (deep link), reglas del lector de texto, nombre visible y título web."""
+import os
 import pathlib
 import re
 
@@ -104,7 +105,16 @@ if "login-callback" not in text:
     )
     text = text.replace("</activity>", intent, 1)
 
-text = re.sub(r'android:label="[^"]*"', 'android:label="SaaS-DAG"', text, count=1)
+# STAGING=1 (solo el CI de staging): otro paquete, nombre y retorno de Google para instalarlo
+# junto a la app real sin pisarla. Sin esa variable, no cambia nada (app real).
+staging = os.environ.get("STAGING") == "1"
+if staging:
+    text = text.replace('android:scheme="com.saasdag.app"', 'android:scheme="com.saasdag.staging"')
+    gradle = pathlib.Path("android/app/build.gradle.kts")
+    g = gradle.read_text()
+    g = g.replace('applicationId = "com.saasdag.saas_dag_app"', 'applicationId = "com.saasdag.saas_dag_app.staging"')
+    gradle.write_text(g)
+text = re.sub(r'android:label="[^"]*"', 'android:label="%s"' % ("SaaS-DAG STAGING" if staging else "SaaS-DAG"), text, count=1)
 manifest.write_text(text)
 
 # Lector de placas y DPI (ML Kit): solo se usa el alfabeto latino. R8 se queja de los otros
