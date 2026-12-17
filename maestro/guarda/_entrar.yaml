@@ -30,6 +30,7 @@ appId: com.saasdag.saas_dag_app
 - repeat:
     times: 3
     commands:
+      - runFlow: _negar-sms.yaml
       - runFlow:
           when:
             visible: "Entendido"
@@ -55,3 +56,4 @@ appId: com.saasdag.saas_dag_app
       visible: "Elija su sitio"
     commands:
       - tapOn: "(?s).*PRUEBA Sitio A.*"
+- runFlow: _negar-sms.yaml
