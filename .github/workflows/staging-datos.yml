@@ -84,6 +84,8 @@ jobs:
           set -e
           [ -n "$STAGING_TEST_PASSWORD" ] || { echo "::error::Falta el secreto STAGING_TEST_PASSWORD"; exit 1; }
           DB="${TMP_URL%/*}/copia"
+          # Las migraciones dejan datos de catálogo (países, permisos...) que ya vienen en el volcado de la real: se vacía todo antes.
+          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null -c "do \$\$ begin execute (select 'truncate table '||string_agg(format('%I.%I', schemaname, tablename), ', ')||' restart identity cascade' from pg_tables where schemaname in ('public','private')); end \$\$"
           # La real es Postgres 17 y la copia temporal 16: se quitan los ajustes que solo existen en 17.
           sed -i -E '/^SET (transaction_timeout|idle_session_timeout) = /d' /tmp/real-datos.sql
           psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -f /tmp/real-datos.sql \
