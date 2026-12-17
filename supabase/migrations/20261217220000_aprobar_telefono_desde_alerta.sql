@@ -148,7 +148,9 @@ begin
    where company_id = v_co and phone_key = p_phone_key
    returning status into v_status;
   v_req := private.phones_required_for(v_co, p_site);
-  if v_req and v_status is distinct from 'approved' and private.phone_grant_ok(v_co, v_uid, false) then
+  if v_req and v_status is distinct from 'approved'
+     and exists (select 1 from public.phone_grants g
+                  where g.company_id = v_co and g.guard_id = v_uid and g.uses_left > 0 and g.expires_at > now()) then
     v_req := false;
   end if;
   return jsonb_build_object('required', v_req, 'status', v_status);
