@@ -60,7 +60,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   static const _miuiMakers = ['xiaomi', 'redmi', 'poco'];
   bool get _isMiui => _miuiMakers.any(_maker.contains);
   bool _miuiOk = false;
-  bool _alarmTested = false;
   StreamSubscription<String>? _refreshSub;
 
   // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
@@ -83,9 +82,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
       (!_needsAutostart || _autostartOk);
 
-  // Xiaomi: "Otros permisos" y la prueba de alarma se pueden dejar para después al entrar (nunca bloquean
-  // pánico ni el inicio de sesión), pero SÍ bloquean "Iniciar turno" (ver ensureAlarmReady).
-  bool get _miuiDone => !_isMiui || (_miuiOk && _alarmTested);
+  // Xiaomi: "Otros permisos" se puede dejar para después al entrar (nunca bloquea pánico ni el inicio
+  // de sesión), pero SÍ bloquea "Iniciar turno" (ver ensureAlarmReady).
+  bool get _miuiDone => !_isMiui || _miuiOk;
 
   bool get _gpsPermitted => _gps == GpsState.ok || _gps == GpsState.serviceOff;
 
@@ -127,7 +126,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final miuiOk = miui.lock == false || miui.bg == false
         ? false
         : (miui.lock == true && miui.bg == true) || (prefs.getBool('miui_perms_ok') ?? false);
-    final tested = prefs.getBool('alarm_test_ok') ?? false;
     final gps = widget.needsLocation ? await readGpsState() : GpsState.ok;
     if (!mounted) return;
     setState(() {
@@ -140,7 +138,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _maker = maker;
       _autostartOk = autostart;
       _miuiOk = miuiOk;
-      _alarmTested = tested;
       _gps = gps;
     });
     if (_allOk && widget.needsLocation) _gpsCleared = true;
@@ -207,36 +204,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       await prefs.setBool('miui_perms_ok', true);
       await _check();
     }
-  }
-
-  // Prueba real: la sirena suena a los 10 s; el guarda bloquea el teléfono y mira si la pantalla roja se enciende sola.
-  Future<void> _testAlarm() async {
-    final go = await _confirm(
-      'Probar la alarma',
-      'Al tocar "Probar", bloquee el teléfono (botón de apagar) y espere. En 10 segundos sonará la sirena '
-          'y la pantalla roja debe encenderse sola. Luego toque "SOLO CALLAR ESTE TELÉFONO" y vuelva a la app.',
-      'Probar',
-    );
-    if (go != true) return;
-    await Future<void>.delayed(const Duration(seconds: 10));
-    await NativeAlarm.test();
-    // Se pregunta cuando el guarda vuelve a la app (después de callar la sirena).
-    await Future<void>.delayed(const Duration(seconds: 3));
-    if (!mounted) return;
-    final ok = await _confirm(
-      '¿Se encendió sola la pantalla roja?',
-      'Responda "Sí" solo si, con el teléfono bloqueado, sonó la sirena Y se encendió la pantalla roja sin tocar nada. '
-          'Si solo sonó, revise "Otros permisos" y pruebe otra vez.',
-      'Sí, se encendió sola',
-    );
-    final prefs = await SharedPreferences.getInstance();
-    if (ok == true) {
-      await prefs.setBool('alarm_test_ok', true);
-    } else {
-      // Si falló, se vuelve a pedir la confirmación de los permisos de Xiaomi.
-      await prefs.setBool('miui_perms_ok', false);
-    }
-    await _check();
   }
 
   Future<void> _register() async {
@@ -420,15 +387,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 action: 'Abrir Otros permisos',
                 onTap: _openMiui,
               ),
-            if (_isMiui)
-              _Step(
-                ok: _alarmTested,
-                title: '9. Probar la alarma',
-                body: 'Una prueba de 10 segundos con el teléfono bloqueado para confirmar que la pantalla roja se enciende sola. '
-                    'No avisa a nadie.',
-                action: 'Probar la alarma',
-                onTap: _testAlarm,
-              ),
             const SizedBox(height: 8),
             const Text(
               'Importante: nunca use "Forzar detención" en esta app. Android la bloquea por completo '
@@ -504,8 +462,8 @@ class _Step extends StatelessWidget {
   }
 }
 
-/// Antes de "Iniciar turno" o recibir puesto: en Xiaomi/Redmi/Poco exige "Otros permisos" y la prueba de
-/// la alarma (sin eso el pánico suena pero la pantalla roja no se enciende). Nunca se usa para pánico ni login.
+/// Antes de "Iniciar turno" o recibir puesto: en Xiaomi/Redmi/Poco exige "Otros permisos"
+/// (sin eso el pánico suena pero la pantalla roja no se enciende). Nunca se usa para pánico ni login.
 Future<bool> ensureAlarmReady(BuildContext context) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
   final maker = await NativeAlarm.manufacturer();
@@ -515,14 +473,14 @@ Future<bool> ensureAlarmReady(BuildContext context) async {
   final permsOk = miui.lock == false || miui.bg == false
       ? false
       : (miui.lock == true && miui.bg == true) || (prefs.getBool('miui_perms_ok') ?? false);
-  if (permsOk && (prefs.getBool('alarm_test_ok') ?? false)) return true;
+  if (permsOk) return true;
   if (!context.mounted) return false;
   final go = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Falta preparar la alarma'),
+      title: const Text('Falta preparar el teléfono'),
       content: const Text(
-          'Antes de iniciar turno active "Otros permisos" y haga la prueba de la alarma (1 minuto). '
+          'Antes de iniciar turno active "Otros permisos" (1 minuto). '
           'Sin eso, si alguien presiona pánico, su teléfono podría sonar sin abrir la pantalla roja.',
           style: TextStyle(fontSize: 16)),
       actions: [
