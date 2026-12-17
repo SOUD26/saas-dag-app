@@ -22,10 +22,6 @@ on:
         description: 'BORRAR todo el staging y reconstruirlo desde las migraciones (solo staging; no toca la real)'
         type: boolean
         default: false
-      sembrar:
-        description: 'Crear la empresa y los 2 usuarios de prueba del staging (solo staging)'
-        type: boolean
-        default: false
   # Primera puesta en marcha desde la rama de trabajo: solo si cambian estos archivos.
   # (Quitar esta rama del filtro cuando se fusione el PR.)
   push:
@@ -118,10 +114,10 @@ jobs:
             supabase functions deploy "$n" --project-ref "$STG_REF" $flag
           done
 
+      # Idempotente (no repite nada si ya existe): corre en cada aplicación, así el staging siempre tiene sus cuentas.
       - name: Sembrar datos de prueba (solo staging)
-        if: ${{ inputs.sembrar == true }}
+        if: ${{ env.STG_TEST_PASSWORD != '' }}
         run: |
-          if [ -z "$STG_TEST_PASSWORD" ]; then echo "::error::Falta el secreto STAGING_TEST_PASSWORD"; exit 1; fi
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -v pw="$STG_TEST_PASSWORD" -f supabase/staging/seed.sql
 
