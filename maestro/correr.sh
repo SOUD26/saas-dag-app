@@ -23,6 +23,10 @@ adb shell settings put secure location_mode 3 || true
 adb emu geo fix -90.5069 14.6349 || true
 
 # Video de toda la corrida (el límite de adb es 180 s por archivo: se parte en trozos).
+# Registro continuo del teléfono (si el emulador muere, queda lo anterior) y memoria del runner.
+adb logcat -c 2>/dev/null || true
+( adb logcat -v time > "$OUT/logcat-continuo.txt" 2>/dev/null ) &
+( while true; do date -u +%T; free -m | sed -n 2p; sleep 15; done > "$OUT/memoria.txt" ) &
 ( i=0; while true; do timeout 200 adb shell screenrecord --time-limit 170 /sdcard/rec$i.mp4 2>/dev/null; i=$((i+1)); done ) &
 REC=$!
 
@@ -74,4 +78,6 @@ timeout 20 adb shell pkill -2 screenrecord 2>/dev/null || true
 kill $REC 2>/dev/null; sleep 4
 for i in 0 1 2 3 4 5 6 7; do timeout 60 adb pull /sdcard/rec$i.mp4 "$OUT/" 2>/dev/null || true; done
 timeout 60 adb logcat -d -s flutter:V AndroidRuntime:E > "$OUT/logcat.txt" 2>/dev/null || true
+pkill -f 'adb logcat -v time' || true
+pkill -f 'free -m' || true
 exit $fallo
