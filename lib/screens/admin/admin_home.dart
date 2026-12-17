@@ -16,6 +16,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
+import 'alert_catalog_card.dart';
 import 'escalation_card.dart';
 import 'phones_card.dart';
 import 'time_format_card.dart';
@@ -142,7 +143,7 @@ class _AdminHomeState extends State<AdminHome> {
   @override
   Widget build(BuildContext context) {
     final d = _data;
-    final pendingCount = d?.pendingAlerts.length ?? 0;
+    final pendingCount = d?.alertBadge ?? 0;
 
     final dests = <(IconData, String)>[
       (Icons.dashboard_rounded, 'Panel'),
@@ -357,7 +358,7 @@ class _Dashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pending = d.pendingAlerts;
-    final worst = pending.isEmpty ? null : pending.first.severity;
+    final worst = pending.isEmpty ? null : pending.first.shownSeverity;
     final toApprove = d.sitesToApprove;
     final repeat = d.repeatGuards;
     final activeGuards = d.guards.where((g) => g.active).length;
@@ -370,13 +371,13 @@ class _Dashboard extends StatelessWidget {
     final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
     final noSup = live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
 
-    final reds = pending.where((a) => a.severity == 'red').length;
+    final reds = pending.where((a) => a.counts && a.shownSeverity == 'red').length;
     final kpis = [
       Kpi(
         label: reds > 0 ? 'Alertas pendientes ($reds rojas)' : 'Alertas pendientes',
-        value: '${pending.length}',
+        value: '${d.alertBadge}',
         icon: Icons.flag_rounded,
-        color: pending.isEmpty ? kOk : sevColor(worst),
+        color: d.alertBadge == 0 ? kOk : sevColor(worst),
         onTap: () => go(1, filter: reds > 0 ? 'red' : 'pending'),
       ),
       if (toApprove.isNotEmpty)
@@ -493,6 +494,7 @@ class _Dashboard extends StatelessWidget {
         SupervisorsStatusCard(companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
         EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        AlertCatalogCard(key: ValueKey('catalog-${d.companyId}')),
         TimeFormatCard(key: ValueKey(d.companyId), companyId: d.companyId, onChanged: reload),
         PhonesCard(key: ValueKey(d.companyId), companyId: d.companyId),
         const AppErrorsCard(),

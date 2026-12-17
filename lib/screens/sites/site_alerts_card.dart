@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -122,6 +123,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
   /// o con una contestación del guarda más nueva que la última respuesta.
   bool _pending(Map<String, dynamic> a) {
+    // Motor nuevo (interruptor de la empresa): el estado lo da el servidor; mismo número que las demás pantallas.
+    final motor = a['alert_motor_estado'] as String?;
+    if (motor != null) {
+      if (motor != 'nueva' && motor != 'tomada_vencida') return false;
+      return a['case_state'] != 'escalated' || widget.includeEscalated;
+    }
     if (a['reviewed_at'] != null) return false;
     if (_whenPossible(a)) return false;
     if (a['case_state'] == 'escalated') return widget.includeEscalated;
@@ -139,8 +146,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   }
 
   /// Amarillas abiertas ("revisar cuando se pueda"): se ven, pero no cuentan como por atender.
-  static bool _whenPossible(Map<String, dynamic> a) =>
-      a['severity'] == 'yellow' &&
+  static bool _whenPossible(Map<String, dynamic> a) => a['alert_motor_estado'] != null
+      ? a['alert_motor_estado'] == 'cuando_se_pueda'
+      : a['severity'] == 'yellow' &&
       a['reviewed_at'] == null &&
       a['case_state'] != 'closed' &&
       a['case_state'] != 'escalated' &&
@@ -151,8 +159,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
 
   /// La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-  static bool _toDecide(Map<String, dynamic> a) =>
-      a['review_pending'] == true &&
+  static bool _toDecide(Map<String, dynamic> a) => a['alert_motor_estado'] != null
+      ? a['alert_motor_estado'] == 'por_decidir'
+      : a['review_pending'] == true &&
       a['resolved_at'] != null &&
       a['reviewed_at'] == null &&
       a['case_state'] == 'open';
@@ -167,18 +176,19 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   Future<void> reload() async {
     try {
+      final engine = await AlertEngine.load();
+      final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
       var q = supabase
           .from('alerts')
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, $attendColumns, sites(name)')
-          .or(attendOrFilter).gte(
-              'created_at',
-              DateTime.now()
-                  .toUtc()
-                  .subtract(const Duration(days: 7))
-                  .toIso8601String());
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
+              '${engine ? ', alert_motor_estado' : ''}');
+      // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
+      q = engine
+          ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
+          : q.or(attendOrFilter).gte('created_at', since);
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
       final rows = await q.order('created_at', ascending: false).limit(80);
       final cut = DateTime.now().subtract(const Duration(hours: 48));
