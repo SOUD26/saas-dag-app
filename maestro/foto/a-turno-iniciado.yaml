@@ -1,0 +1,5 @@
+# Flujo 4, parte A: el guarda entra e inicia el turno. Después la corrida le pide una foto como administrador.
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: ../guarda/_entrar.yaml
+- runFlow: ../guarda/_iniciar-turno.yaml

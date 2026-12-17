@@ -1,0 +1,28 @@
+# Ayuda compartida: desde la pantalla de inicio del guarda, inicia el turno y recibe el puesto.
+# Sigue las pantallas que aparezcan (consignas, recibir el puesto, avisos) hasta que el inicio diga "En turno".
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _negar-sms.yaml
+- tapOn: "Iniciar turno"
+- repeat:
+    while:
+      notVisible: "(?s).*En turno.*"
+    times: 20
+    commands:
+      - runFlow: _negar-sms.yaml
+      - runFlow:
+          when:
+            visible: "Entendido, las cumpliré"
+          commands:
+            - tapOn: "Entendido, las cumpliré"
+      - runFlow:
+          when:
+            visible: "Recibir el puesto"
+          commands:
+            - takeScreenshot: maestro-out/shot-recepcion
+            - tapOn: "Recibir el puesto"
+      - runFlow:
+          when:
+            visible: "Aceptar"
+          commands:
+            - tapOn: "Aceptar"
