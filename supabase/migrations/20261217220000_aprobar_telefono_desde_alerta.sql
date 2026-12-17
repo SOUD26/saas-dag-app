@@ -1,4 +1,4 @@
--- Aprobar el teléfono de un guarda DESDE la alerta "Registro no aceptado" (Isaac, 2026-12-17).
+-- Aprobar el teléfono de un guarda DESDE la alerta "No se guardó: ..." (antes "Registro no aceptado") (Isaac, 2026-12-17).
 -- Caso: se contrata un guarda y se manda a cubrir un sitio sin teléfono registrado disponible; en vez de reconfigurar
 -- el sitio, el administrador (o el súper admin) le da permiso temporal: N veces (1 a 5) o aprueba el teléfono para siempre.
 -- Solo agrega. Pánico, login y cierre de sesión siguen sin bloquearse nunca. No cambia colores ni escalera de alertas.
@@ -173,7 +173,7 @@ begin
    where f.company_id = a.company_id and f.requested_by = a.guard_id and f.status = 'pending'
    order by f.requested_at desc limit 1;
   return jsonb_build_object(
-    'applies', a.guard_id is not null and a.source = 'other' and a.title like 'Registro no aceptado%'
+    'applies', a.guard_id is not null and a.source = 'other' and (a.title like 'No se guardó:%' or a.title like 'Registro no aceptado%')
                and coalesce(a.detail, '') like '%teléfono no registrado%',
     'guard_name', v_name,
     'has_pending_phone', v_pending is not null,
@@ -201,7 +201,7 @@ begin
   if not found or not coalesce(private.is_admin_of(a.company_id), false) then
     raise exception 'no autorizado' using errcode = '42501';
   end if;
-  if a.guard_id is null or a.source <> 'other' or a.title not like 'Registro no aceptado%'
+  if a.guard_id is null or a.source <> 'other' or (a.title not like 'No se guardó:%' and a.title not like 'Registro no aceptado%')
      or coalesce(a.detail, '') not like '%teléfono no registrado%' then
     raise exception 'esta alerta no es de un teléfono no registrado' using errcode = '22023';
   end if;

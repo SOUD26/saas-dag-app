@@ -738,7 +738,7 @@ class _CasePanelState extends State<CasePanel> {
               ],
             ),
           ),
-        if (isAdmin && state != 'closed' && a['source'] == 'other' && ((a['title'] as String?) ?? '').startsWith('Registro no aceptado'))
+        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         if (canClose || canEscalate || (state == 'closed' && isAdmin)) const SizedBox(height: 8),
         if (canClose)
