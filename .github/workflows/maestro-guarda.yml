@@ -18,6 +18,11 @@ on:
   schedule:
     - cron: '0 8 * * *' # 02:00 hora de Guatemala
   workflow_dispatch:
+    inputs:
+      probar_panico:
+        description: 'Intentar también el pánico sin señal (en el emulador suele caerse)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
     timeout-minutes: 60
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      CORRER_PANICO: ${{ inputs.probar_panico || false }}
       CODIGO_EMPRESA: AB3F3C # código de "PRUEBA Claude (borrar)"; no es secreto
     steps:
       - uses: actions/checkout@v4

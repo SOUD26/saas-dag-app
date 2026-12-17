@@ -67,13 +67,17 @@ correr 04a-turno-iniciado maestro/foto/a-turno-iniciado.yaml
 timeout 60 node maestro/pedir-foto.js || fallo=1
 correr 04b-guarda-responde maestro/foto/b-guarda-responde.yaml
 
-# Flujo 3 (pánico sin señal): tres partes, con la señal cortada y devuelta por adb entre ellas.
-preparar
-correr 03a-turno-iniciado maestro/panico/a-turno-iniciado.yaml
-sin_senal
-correr 03b-panico-sin-senal maestro/panico/b-panico-sin-senal.yaml
-con_senal
-correr 03c-sale-al-volver maestro/panico/c-sale-al-volver.yaml
+# Flujo 3 (pánico sin señal): APAGADO por defecto. En el emulador de GitHub, apretar SOS tumba el emulador
+# entero (sin error de la app ni falta de memoria; visto 3 veces el 2026-12-16). El pánico se prueba en teléfono real.
+# Para intentarlo: correr el workflow a mano con "probar_panico" marcado.
+if [ "${CORRER_PANICO:-false}" = "true" ]; then
+  preparar
+  correr 03a-turno-iniciado maestro/panico/a-turno-iniciado.yaml
+  sin_senal
+  correr 03b-panico-sin-senal maestro/panico/b-panico-sin-senal.yaml
+  con_senal
+  correr 03c-sale-al-volver maestro/panico/c-sale-al-volver.yaml
+fi
 
 # Se cierra con Ctrl+C (SIGINT) para que el video quede completo.
 timeout 20 adb shell pkill -2 screenrecord 2>/dev/null || true
