@@ -15,6 +15,7 @@ begin
     select p.oid, p.proname
     from pg_proc p join pg_namespace s on s.oid = p.pronamespace
     where s.nspname in ('public', 'private')
+      and p.prokind in ('f', 'p') -- pg_get_functiondef falla con agregadas (array_agg, etc.)
       and pg_get_functiondef(p.oid) like '%' || current_setting('staging.real_ref') || '.supabase.co%'
   loop
     def := pg_get_functiondef(f.oid);
