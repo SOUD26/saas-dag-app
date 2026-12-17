@@ -85,7 +85,8 @@ jobs:
           [ -n "$STAGING_TEST_PASSWORD" ] || { echo "::error::Falta el secreto STAGING_TEST_PASSWORD"; exit 1; }
           DB="${TMP_URL%/*}/copia"
           # Las migraciones dejan datos de catálogo (países, permisos...) que ya vienen en el volcado de la real: se vacía todo antes.
-          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null -c "do \$\$ begin execute (select 'truncate table '||string_agg(format('%I.%I', schemaname, tablename), ', ')||' restart identity cascade' from pg_tables where schemaname in ('public','private')); end \$\$"
+          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null -c "do \$\$ begin execute (select 'truncate table '||string_agg(format('%I.%I', schemaname, tablename), ', ')||' restart identity cascade' from pg_tables where schemaname in ('public','private')); end \$\$" 2>/tmp/trunc.err \
+            || { echo "::error::No se pudo vaciar la base temporal: $(grep -m1 ERROR /tmp/trunc.err | cut -c1-160)"; exit 1; }
           # La real es Postgres 17 y la copia temporal 16: se quitan los ajustes que solo existen en 17.
           sed -i -E '/^SET (transaction_timeout|idle_session_timeout) = /d' /tmp/real-datos.sql
           psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -f /tmp/real-datos.sql \
@@ -95,8 +96,13 @@ jobs:
           rm -f /tmp/real-datos.sql /tmp/real-auth.csv
           grep -v '^#' ci/anonimizar-reglas.tsv > /tmp/reglas.tsv
           psql "$DB" -v ON_ERROR_STOP=1 -q -c "create schema anon; create table anon.reglas(tabla text, columna text, accion text)" -c "\copy anon.reglas from /tmp/reglas.tsv" >/dev/null
-          psql "$DB" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f ci/anonimizar.sql 2>&1 | grep -E 'NOTICE|ERROR|COLUMNAS|^  public|^  private' | sed 's/^psql:[^ ]* //' \
-            | tee -a "$GITHUB_STEP_SUMMARY" ; test "${PIPESTATUS[0]}" -eq 0
+          if psql "$DB" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f ci/anonimizar.sql >/tmp/anon.out 2>&1; then
+            grep -E 'NOTICE' /tmp/anon.out | sed 's/^psql:[^ ]* //' >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            # Solo salen mensajes de las propias reglas (nombres de columnas y conteos); se muestran como error visible.
+            MSG="$(grep -E 'ERROR|COLUMNAS|FUGA|^  public|^  private' /tmp/anon.out | sed 's/^psql:[^ ]* //' | grep -v -E 'DETAIL|CONTEXT' | head -15 | cut -c1-200 | paste -sd'|')"
+            echo "::error::Falló la anonimización: ${MSG}"; exit 1
+          fi
           # Copia ya anonimizada (solo datos). Sin triggers al cargar, como hace el CLI.
           { echo "set session_replication_role = replica;"; pg_dump "$DB" --data-only --no-owner -n public -n private; pg_dump "$DB" --data-only --no-owner -t auth.users; } > /tmp/copia-anonima.sql
 
