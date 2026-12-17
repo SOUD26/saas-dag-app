@@ -157,6 +157,10 @@ async function escribir(p, textoNota) {
     await ui.see(adm, /En camino: PRUEBA Supervisor/);
     await ui.see(adm, /llega|Llega/);
     await cerrarHoja(adm);
+    // Monitoreo (motor nuevo, decisión de Isaac): una alerta ya tomada y "En camino" NO cuenta como "por atender", así que su
+    // lista dice "Todo atendido" y el caso queda en "Atendidas". Lo ve en la tarjeta del sitio y, con la hora de llegada, al abrir "Atendidas".
+    await verRefrescando(mon, /En camino: PRUEBA Supervisor/);
+    await ui.tap(mon, /Atendidas en 48 h/, { wait: 2500 });
     await verRefrescando(mon, /En camino: PRUEBA Supervisor · llega/);
   });
 
