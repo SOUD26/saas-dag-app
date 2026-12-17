@@ -65,11 +65,11 @@ begin
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E7 tiempo propio del sitio (5 min): ' || case when p.audience = 'monitoreo' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
-  -- E8 pánico: supervisor 2 min, monitoreo 2 min, administración
+  -- E8 pánico (tiempos reales desde 2026-12-17): supervisor y monitoreo al instante, administración a los 2 min
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s1, g, 'panic', gen_random_uuid(), 'red', 'Pánico', 'x', now() - interval '3 minutes') returning id into a;
-  select * into p from private.alert_alarm_plan(a);
-  r := r || ' | E8 pánico a los 3 min: monitoreo: ' || case when p.audience = 'monitoreo' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
+  values (co, s1, g, 'panic', gen_random_uuid(), 'red', 'Pánico', 'x', now() - interval '1 minute') returning id into a;
+  select string_agg(x.audience, ',' order by x.step) into sev_before from private.alert_alarm_plan(a) x;
+  r := r || ' | E8 pánico al minuto: supervisor y monitoreo a la vez: ' || case when sev_before = 'supervisor,monitoreo' then 'ok' else 'FALLA ' || coalesce(sev_before, 'nada') end;
   update public.alerts set created_at = now() - interval '5 minutes' where id = a;
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E9 pánico a los 5 min: administración: ' || case when p.audience = 'admin' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
