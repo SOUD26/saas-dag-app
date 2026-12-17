@@ -13,10 +13,11 @@ on:
     paths-ignore:
       - 'README.md'
   # Revisión rápida de cada pull request (no compila ni publica nada).
+  # Sin 'supabase/**' aquí tampoco: la regla de rama exige el chequeo `build`, y un PR solo de base de datos
+  # se quedaba esperándolo para siempre (2026-12-17).
   pull_request:
     branches: [app-login, main]
     paths-ignore:
-      - 'supabase/**'
       - 'README.md'
 
 permissions:

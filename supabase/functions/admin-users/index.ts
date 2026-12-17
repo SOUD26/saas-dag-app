@@ -46,6 +46,11 @@ Deno.serve(async (req) => {
     let body: Record<string, unknown>;
     try { body = await req.json(); } catch { throw new HttpError(400, "JSON inválido"); }
 
+    // Freno de uso: máx. 20 acciones cada 10 min por quien llama (lo decide la base).
+    const gate = await admin.rpc("admin_action_attempt", { p_caller: caller });
+    if (gate.error) { console.error("admin_action_attempt", gate.error.message); throw new HttpError(500, "Error interno"); }
+    if (gate.data === false) throw new HttpError(429, "Demasiados intentos. Espera unos minutos.");
+
     if (body.action === "create_user") return json(200, await createUser(admin, caller, body));
     if (body.action === "reset_password") return json(200, await resetPassword(admin, caller, body));
     throw new HttpError(400, "Acción desconocida");
@@ -132,6 +137,10 @@ async function resetPassword(admin: any, caller: string, b: Record<string, unkno
 
   const upd = await admin.auth.admin.updateUserById(target, { password });
   if (upd.error) throw new HttpError(400, "No se pudo cambiar la contraseña");
+
+  // La clave cambió: se cierran todas las sesiones abiertas de esa persona (si falla, se anota; la clave ya cambió).
+  const out = await admin.rpc("revoke_user_sessions", { p_user: target });
+  if (out.error) console.error("revoke_user_sessions", out.error.message);
 
   const log = await admin.rpc("log_password_reset", { p_caller: caller, p_target: target });
   if (log.error) console.error("log_password_reset", log.error.message);
