@@ -356,7 +356,7 @@ class _AlertsViewState extends State<AlertsView> {
     final escalated = pending.where((a) => a.escalated).toList();
     final review = pending.where((a) => a.reviewPending).toList();
     final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
-    final urgent = pending.where((a) => a.escalated || a.severity == 'red').length;
+    final urgent = pending.where((a) => a.counts && (a.escalated || a.shownSeverity == 'red')).length;
     final tab = _forced ?? (filter == 'escalated' ? 1 : 0);
     final justPending = (_just ?? const <Justification>[]).where((j) => j.toReview).length;
 
@@ -367,7 +367,7 @@ class _AlertsViewState extends State<AlertsView> {
     }
 
     final tabs = Row(children: [
-      Expanded(child: _TabBtn(value: '${pending.length}', label: 'Por atender', selected: tab == 0, alert: urgent > 0, onTap: () => goTab(0))),
+      Expanded(child: _TabBtn(value: '${d.alertBadge}', label: 'Por atender', selected: tab == 0, alert: urgent > 0, onTap: () => goTab(0))),
       const SizedBox(width: 6),
       Expanded(child: _TabBtn(value: '${escalated.length}', label: 'Pasadas a ti', selected: tab == 1, alert: escalated.isNotEmpty, onTap: () => goTab(1))),
       const SizedBox(width: 6),

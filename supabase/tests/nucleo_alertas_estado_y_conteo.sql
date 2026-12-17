@@ -222,10 +222,13 @@ begin
   select string_agg(audience || ':' || extract(epoch from due_at - (select created_at from public.alerts where id = p3))::int / 60, ',') into aud
     from private.alert_alarm_plan(p3);
   r := pg_temp.t(r, 'P8 la escalera de "Puesto sin guarda" no cambió (supervisor 15 min)', aud = 'supervisor:15');
-  r := pg_temp.t(r, 'P9 sin cambios de comportamiento: ningún reloj viejo ni pantalla lee lo nuevo',
+  -- Desde el paso 2 las PANTALLAS leen lo nuevo detrás del interruptor; los RELOJES todavía no (paso 4).
+  r := pg_temp.t(r, 'P9 ningún reloj ni aviso lee lo nuevo (solo las funciones de pantalla del paso 2)',
                  not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
                               where s.nspname in ('public', 'private') and p.prokind = 'f'
-                                and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner')
+                                and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
+                                                      'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado',
+                                                      'alert_engine_on', 'counts_role')
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));
 
   raise exception E'\nINFORME:%', r;

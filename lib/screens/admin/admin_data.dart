@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
 
+import '../../alerts/alert_engine.dart';
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'staff_file.dart';
@@ -124,7 +125,16 @@ class AAlert {
     this.coverName,
     this.coverEta,
     this.coverSince,
+    this.motor,
+    this.origSeverity,
   });
+
+  /// Estado del motor nuevo de alertas (`alert_motor_estado`): solo viene si la empresa tiene el interruptor
+  /// encendido. Vacío = la regla de siempre. Ver contrato v2 §3 y §9.
+  final String? motor;
+
+  /// Nivel con que nació (las respuestas de hoy la repintan amarilla y guardan el original aquí).
+  final String? origSeverity;
   final String? coverState; // en_camino | cubierto | tarde
   final String? coverName;
   final DateTime? coverEta;
@@ -155,8 +165,17 @@ class AAlert {
   final DateTime? reviewedAt;
   final String? outcome;
   final String? note;
-  bool get pending => reviewedAt == null;
-  int get rank => severity == 'red' ? 3 : (severity == 'orange' ? 2 : 1);
+  /// Sigue abierta (se ve en la bandeja). Motor nuevo: todo lo que no está cerrado ni resuelto, sin ventana de tiempo.
+  bool get pending => motor == null ? reviewedAt == null : motor != 'cerrada' && motor != 'resuelta';
+
+  /// Suma en el número rojo del administrador. Motor nuevo: sin tomar (o compromiso vencido), pasadas a él y por decidir;
+  /// lo tomado y "cuando se pueda" se ven pero no suman (decisión de Isaac 2026-12-16).
+  bool get counts => motor == null ? pending : const {'nueva', 'tomada_vencida', 'por_decidir'}.contains(motor);
+
+  /// Color con que se muestra: con el motor nuevo, "Entendido" no la vuelve amarilla (sigue con su nivel de nacimiento).
+  String get shownSeverity =>
+      (motor == 'nueva' || motor == 'tomada_vencida') && severity == 'yellow' ? (origSeverity ?? severity) : severity;
+  int get rank => shownSeverity == 'red' ? 3 : (shownSeverity == 'orange' ? 2 : 1);
 }
 
 class AGuard {
@@ -327,16 +346,19 @@ class AdminData {
     return l;
   }
 
-  int pendingAlertsAt(String siteId) => alerts.where((a) => a.pending && a.siteId == siteId).length;
+  /// Número rojo de la pestaña Alertas (con el motor nuevo, el mismo que dan las demás pantallas).
+  int get alertBadge => alerts.where((a) => a.counts).length;
+
+  int pendingAlertsAt(String siteId) => alerts.where((a) => a.counts && a.siteId == siteId).length;
 
   /// Peor nivel pendiente en un sitio (o null).
   String? worstAt(String siteId) {
     String? w;
     var r = 0;
     for (final a in alerts) {
-      if (a.pending && a.siteId == siteId && a.rank > r) {
+      if (a.counts && a.siteId == siteId && a.rank > r) {
         r = a.rank;
-        w = a.severity;
+        w = a.shownSeverity;
       }
     }
     return w;
@@ -539,11 +561,15 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .gte('created_at', since.toIso8601String())
       .order('created_at', ascending: false)
       .limit(1000));
+  // Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la
+  // empresa tiene el interruptor encendido (si no se pudo preguntar, la regla de siempre).
+  final engine = await AlertEngine.load(company: selectedCompanyId);
   final alertF = _run(supabase
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since')
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
+          'attend_orig_sev${engine ? ', alert_motor_estado' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
@@ -725,6 +751,8 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           coverName: r['cover_name'] as String?,
           coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
           coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
+          motor: r['alert_motor_estado'] as String?,
+          origSeverity: r['attend_orig_sev'] as String?,
         ),
     ],
     guards: [
