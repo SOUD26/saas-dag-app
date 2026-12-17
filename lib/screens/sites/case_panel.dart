@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
+import 'phone_grant_box.dart';
 import 'site_data.dart' show kOrange;
 
 /// Expediente de una alerta: estado del caso, resultado, registro de cambios y las acciones que
@@ -737,6 +738,8 @@ class _CasePanelState extends State<CasePanel> {
               ],
             ),
           ),
+        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
+          PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         if (canClose || canEscalate || (state == 'closed' && isAdmin)) const SizedBox(height: 8),
         if (canClose)
           FilledButton.icon(
