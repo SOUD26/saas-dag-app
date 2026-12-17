@@ -137,9 +137,9 @@ begin
   begin perform public.my_alert_counts(); ok := false; exception when insufficient_privilege then ok := true; end;
   reset role;
   r := pg_temp.t(r, 'T5 el guarda no pide números de alertas', ok);
-  r := pg_temp.t(r, 'T6 PRUEBA Claude queda encendida si existe; ninguna otra empresa real',
+  r := pg_temp.t(r, 'T6 solo PRUEBA Claude y Seguridad Guatemala (pruebas) quedan encendidas',
                  not exists (select 1 from public.company_alert_engine e join public.companies c on c.id = e.company_id
-                              where e.new_engine and c.name not in ('PRUEBA Claude (borrar)', 'Empresa Motor Nuevo')));
+                              where e.new_engine and c.name not in ('PRUEBA Claude (borrar)', 'Seguridad Guatemala', 'Empresa Motor Nuevo')));
 
   raise exception E'\nINFORME:%', r;
 end $$;
