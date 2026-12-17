@@ -73,6 +73,18 @@ begin
   if sobra is not null then raise notice 'Reglas de columnas que ya no existen (limpiar el archivo): %', sobra; end if;
 end $$;
 
+-- La base temporal se descarta al terminar y solo sale de ella el CONTENIDO (volcado de datos, sin estructura):
+-- se quitan sus restricciones CHECK para que un valor falso nunca choque con reglas de formato. Las del staging siguen intactas
+-- y son las que vigilan la carga.
+do $$
+declare r record;
+begin
+  for r in select n.nspname, c.relname, k.conname from pg_constraint k join pg_class c on c.oid = k.conrelid
+           join pg_namespace n on n.oid = c.relnamespace where k.contype = 'c' and n.nspname in ('public','private') loop
+    execute format('alter table %I.%I drop constraint %I', r.nspname, r.relname, r.conname);
+  end loop;
+end $$;
+
 -- ============ 2) tablas que no se copian (sin push/SMS/biometría en staging) ============
 delete from public.device_tokens;  delete from public.push_outbox;  delete from private.push_tickets;
 delete from private.door_attempts; delete from public.face_templates; delete from public.gate_link_codes;
