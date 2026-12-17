@@ -104,6 +104,8 @@ async function escribir(p, textoNota) {
 
 (async () => {
   console.log('Preparando…');
+  // Parte de cero: sin casos abiertos viejos (los de Maestro u otras corridas) que cuenten en las pantallas.
+  console.log('  limpieza inicial:', JSON.stringify(await setup.reset()));
   await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 5 }); // la empresa de prueba espera 5 min (no 45)
   await ui.launch();
   const sup = await ui.person('supervisor', { geo: SITE_GEO });
