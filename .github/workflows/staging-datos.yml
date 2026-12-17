@@ -147,3 +147,6 @@ jobs:
             psql "$STG" -At -F ' | ' -c "select role, email from (select role::text, email, row_number() over (partition by role order by email) n from profiles where email like '%@staging.example.com') x where n <= 2 order by 1, 2"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Resultado visible sin iniciar sesión (solo cantidades, nunca datos)
+          CUENTAS="$(psql "$STG" -At -F '=' -c "select 'usuarios', count(*) from auth.users union all select 'empresas', count(*) from companies union all select 'sitios', count(*) from sites union all select 'turnos', count(*) from shifts union all select 'alertas', count(*) from alerts" | paste -sd' ')"
+          echo "::notice::Staging cargado. Filas: ${CUENTAS}"
