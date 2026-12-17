@@ -97,7 +97,7 @@ jobs:
       - name: Aplicar migraciones al staging
         run: |
           set -o pipefail
-          supabase db push 2>&1
+          supabase db push --yes 2>&1
           { echo "## Migraciones aplicadas al STAGING"; echo '```'; cat /tmp/dry.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # Las migraciones traen escrita la dirección y la llave de la base REAL: aquí se apuntan al staging.
