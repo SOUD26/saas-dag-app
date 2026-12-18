@@ -76,6 +76,7 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,8 +103,9 @@ jobs:
         working-directory: e2e
         run: node simulacro.js
 
+      # Usa la empresa de PRUEBA: solo si esta corrida tuvo su turno en la fila (si no, pisaría a otra).
       - name: Fase nueva - no bloquea - mira lo que falta ver con las otras cuentas
-        if: always()
+        if: always() && steps.fila.outcome == 'success'
         continue-on-error: true
         working-directory: e2e
         run: node fase-nueva.js

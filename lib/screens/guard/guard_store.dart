@@ -352,7 +352,7 @@ class GuardStore {
     ]);
   }
 
-  // ── Latido del teléfono (cada 5 min en turno). No va en la cola de registros: no se muestra como "pendiente"
+  // ── Latido del teléfono (cada 3 min en turno). No va en la cola de registros: no se muestra como "pendiente"
   // ni impide cerrar sesión. Solo se guarda el último (los viejos ya no sirven); el id evita duplicados.
   Map<String, dynamic>? get pendingBeat {
     final raw = _p.getString(_k('beat'));
