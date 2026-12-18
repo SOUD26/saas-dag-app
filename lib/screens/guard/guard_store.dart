@@ -9,6 +9,7 @@ import '../../errors/error_reporter.dart';
 import '../../panic/panic_ticket.dart';
 import '../../place.dart';
 import '../../supabase.dart';
+import 'duty_phone.dart';
 import 'files.dart';
 import 'readers.dart' show newId;
 
@@ -371,8 +372,9 @@ class GuardStore {
     final b = pendingBeat;
     if (b == null) return;
     try {
-      await supabase.rpc('guard_beat', params: b);
+      final r = await supabase.rpc('guard_beat', params: b);
       await _p.remove(_k('beat'));
+      DutyPhone.apply(r); // de turno en otro teléfono: el servidor no lo cuenta y la pantalla lo dice
     } on PostgrestException catch (e) {
       // El servidor lo rechazó (no es un problema de señal): no tiene caso reintentarlo.
       if (_isHeld(e) || _isInvalid(e)) await _p.remove(_k('beat'));

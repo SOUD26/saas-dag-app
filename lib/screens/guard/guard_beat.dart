@@ -7,6 +7,7 @@ import '../../push/native_alarm.dart';
 import '../../gps_status.dart';
 import '../../place.dart';
 import 'guard_session.dart';
+import 'phone_gate.dart';
 import 'readers.dart' show newId;
 
 /// Latido del teléfono: mientras el guarda está de turno, cada 3 minutos avisa al servidor que el teléfono
@@ -170,6 +171,7 @@ class GuardBeat {
       'p_battery': level?.pct,
       'p_charging': level?.charging,
       'p_perms': {'location': location, 'gps_on': gpsOn, 'notifications': notifications, 'battery_ok': batteryOk},
+      'p_phone_key': await PhoneId.get(), // el puesto manda: el servidor sabe desde qué teléfono reporta
     };
   }
 }

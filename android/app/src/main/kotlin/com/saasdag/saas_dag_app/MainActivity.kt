@@ -79,6 +79,8 @@ class MainActivity : FlutterActivity() {
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
                 "stopRoundAlarm" -> { RoundAlarm.stop(this); result.success(true) }
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
+                // Identidad estable del teléfono (sobrevive a borrar datos y reinstalar; la app doble tiene otra).
+                "androidId" -> result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID))
                 "canFullScreen" -> {
                     val nm = getSystemService(NotificationManager::class.java)
                     result.success(if (Build.VERSION.SDK_INT >= 34) nm?.canUseFullScreenIntent() ?: false else true)
