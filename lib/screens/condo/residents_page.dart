@@ -11,6 +11,7 @@ import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
 import '../sites/photo_request.dart' show openMyPhotoRequests;
 import 'client_novelties.dart';
+import 'client_patrol.dart';
 import 'client_visits.dart';
 import 'condo_data.dart';
 import '../../util/clock.dart';
@@ -39,8 +40,10 @@ class ResidentsPage extends StatelessWidget {
     final visits = showVisits && AppModules.on('ingresos');
     // "Novedades": solo la cuenta del cliente, y solo lo que supervisor/administrador marcaron visible.
     final news = showVisits;
+    // "Rondas": solo la cuenta del cliente; resumen o detalle según lo que eligió el administrador del sitio.
+    final rounds = showVisits && AppModules.on('rondas');
     return DefaultTabController(
-      length: 3 + (visits ? 1 : 0) + (news ? 1 : 0),
+      length: 3 + (visits ? 1 : 0) + (news ? 1 : 0) + (rounds ? 1 : 0),
       child: Scaffold(
         appBar: AppBar(
           title: Text(siteName),
@@ -64,6 +67,7 @@ class ResidentsPage extends StatelessWidget {
               const Tab(text: 'Avisos'),
               if (visits) const Tab(text: 'Visitas'),
               if (news) const Tab(text: 'Novedades'),
+              if (rounds) const Tab(text: 'Rondas'),
             ],
           ),
         ),
@@ -73,6 +77,7 @@ class ResidentsPage extends StatelessWidget {
           _NoticesTab(siteId: siteId),
           if (visits) ClientVisitsTab(siteId: siteId),
           if (news) ClientNoveltiesTab(siteId: siteId),
+          if (rounds) ClientPatrolTab(siteId: siteId),
         ]),
       ),
     );

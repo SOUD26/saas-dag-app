@@ -1,5 +1,6 @@
 // Borra las fotos cuyo plazo de conservación venció (sites.photo_retention_days, 180 días por defecto):
-// fotos de reporte de punto (salvo las ligadas a una novedad: keep = true) y fotos del documento del visitante.
+// fotos de reporte de punto (salvo las ligadas a una novedad: keep = true), fotos del documento del visitante y
+// fotos de ronda (patrol_settings.photo_retention_days, 30 días por defecto; el escaneo y su ubicación se conservan).
 // La despierta pg_cron una vez al día (private.photo_cleanup_tick). Supabase no deja borrar archivos
 // desde SQL, por eso se hace aquí con la API de Storage. Qué borrar lo decide la base
 // (photo_cleanup_batch); al terminar se marca con photo_cleanup_done (queda en audit_log).
@@ -12,7 +13,7 @@ const json = (body: unknown, status = 200) =>
 const BATCH = 200;
 const MAX_ROUNDS = 10;
 
-type Row = { kind: "report" | "visitor_doc"; id: string; bucket: string; path: string };
+type Row = { kind: "report" | "visitor_doc" | "patrol"; id: string; bucket: string; path: string };
 
 // Candado: la llamada tiene que traer el "boleto" de un solo uso que emitió la base (cabecera x-push-ticket) para ESTA
 // función. Se canjea con la llave de servicio; la llave pública sola no basta (401).
@@ -40,14 +41,17 @@ Deno.serve(async (req: Request) => {
 
     const reports: string[] = [];
     const entries: string[] = [];
-    for (const bucket of ["photo_reports", "visitor_docs"]) {
+    const patrols: string[] = [];
+    for (const bucket of ["photo_reports", "visitor_docs", "patrol_photos"]) {
       const mine = rows.filter((r) => r.bucket === bucket);
       if (mine.length === 0) continue;
       const { error: rmErr } = await db.storage.from(bucket).remove(mine.map((r) => r.path));
       if (rmErr) return json({ ok: false, deleted, error: rmErr.message }, 500);
-      for (const r of mine) (r.kind === "report" ? reports : entries).push(r.id);
+      for (const r of mine) (r.kind === "report" ? reports : r.kind === "patrol" ? patrols : entries).push(r.id);
     }
-    const { error: doneErr } = await db.rpc("photo_cleanup_done", { p_reports: reports, p_entries: entries });
+    const { error: doneErr } = await db.rpc("photo_cleanup_done", {
+      p_reports: reports, p_entries: entries, p_patrols: patrols,
+    });
     if (doneErr) return json({ ok: false, deleted, error: doneErr.message }, 500);
     deleted += rows.length;
     if (rows.length < BATCH) break;

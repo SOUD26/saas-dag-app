@@ -69,7 +69,7 @@ async function abrirRondas(p, etiqueta) {
   await intento(`${etiqueta}: abrir ${SITE_NAME}`, () => ui.tapText(p, /PRUEBA Rondas por zona/, { wait: 4000 }));
   await ui.screenshot(p, `${etiqueta}-2-ficha`);
   await intento(`${etiqueta}: pestaña Registros`, () => ui.tap(p, /Registros/, { wait: 2500 }));
-  await intento(`${etiqueta}: Rondas con QR`, () => ui.tapText(p, /Rondas con QR/, { wait: 3000 }));
+  await intento(`${etiqueta}: Rondas con QR`, () => ui.tapText(p, /^Rondas( con QR)?$/, { wait: 3000 }));
   await ui.screenshot(p, `${etiqueta}-3-tarjeta`);
   await intento(`${etiqueta}: abrir la pantalla de rondas`, () => ui.tapText(p, /Por zona|Cada|Apagadas|Sin puntos/, { wait: 4000 }));
   await ui.screenshot(p, `${etiqueta}-4-rondas`);

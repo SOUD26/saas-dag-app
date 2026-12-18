@@ -8,6 +8,7 @@ import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn;
 import '../../modules.dart';
 import '../sites/photo_request.dart' show openMyPhotoRequests;
+import 'client_patrol.dart';
 import 'condo_data.dart';
 import 'residents_page.dart';
 
@@ -100,6 +101,12 @@ class _ClientHomeState extends State<ClientHome> {
                         ]),
                       ),
                       if ((s['pending_works'] as num? ?? 0) > 0) Pill('${s['pending_works']} obras por aprobar', kWarn),
+                      if (AppModules.on('rondas'))
+                        IconButton(
+                          tooltip: 'Rondas',
+                          onPressed: () => openClientPatrol(context, siteId: s['id'] as String, siteName: '${s['name']}'),
+                          icon: const Icon(Icons.directions_walk_rounded),
+                        ),
                       if (AppModules.on('fotos'))
                         IconButton(
                           tooltip: 'Fotos del guarda',
