@@ -185,7 +185,10 @@ class _PhonesCardState extends State<PhonesCard> {
 
   Future<void> _approve(Map<String, dynamic> p) async {
     final c = TextEditingController(text: '${p['label'] ?? ''}');
-    c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length); // al teclear se reemplaza, no se mezcla
+    // Al teclear se reemplaza, no se mezcla. Se marca TAMBIÉN al abrir el cuadro: el foco automático puede mover el cursor.
+    void selectAll() => c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+    selectAll();
+    WidgetsBinding.instance.addPostFrameCallback((_) => selectAll());
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
