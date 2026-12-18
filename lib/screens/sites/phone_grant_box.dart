@@ -125,7 +125,7 @@ class _PhoneGrantBoxState extends State<PhoneGrantBox> {
           const Icon(Icons.phone_android_rounded, color: AppColors.warn),
           const SizedBox(width: 8),
           Expanded(
-              child: Text('$name no pudo iniciar turno: su teléfono no está registrado',
+              child: Text('$name no pudo entrar al puesto: su teléfono no está registrado',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
         ]),
         const SizedBox(height: 6),

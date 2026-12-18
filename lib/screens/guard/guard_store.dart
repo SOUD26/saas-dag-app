@@ -284,6 +284,19 @@ class GuardStore {
     return keep.length;
   }
 
+  /// Un inicio de turno / recepción aceptado reemplaza a los rechazados anteriores del mismo tipo que ya quedaron
+  /// avisados al servidor: si no, la franja roja "no se aceptó" se queda aunque el administrador ya resolvió todo.
+  /// Nunca quita uno que no se haya avisado.
+  Future<void> _dropSuperseded(GuardOp op) async {
+    final keep = rejected.where((o) => !(o.reported && o.kind == op.kind && o.at.isBefore(op.at))).toList();
+    if (keep.length == rejected.length) return;
+    if (keep.isEmpty) {
+      await _p.remove(_k('rejected'));
+    } else {
+      await _put('rejected', [for (final o in keep) o.toJson()]);
+    }
+  }
+
   /// Avisa al servidor de cada registro rechazado (queda como alerta "No se guardó: …"). Sin señal se
   /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
   Future<void> reportRejected() async {
@@ -436,6 +449,7 @@ class GuardStore {
         try {
           results[op.id] = await _send(op);
           sentKinds.add(op.kind);
+          if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
