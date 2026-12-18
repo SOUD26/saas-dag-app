@@ -139,7 +139,9 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 
 // ---------- 1. ANÓNIMO ----------
 {
-  const abiertasOk = new Set(["member_invite_info", "review_verification", "reopen_verification"]);
+  // trigger_panic_ticket: abierta a anon a propósito (pánico sin sesión, PR 141); el permiso es la llave de pánico
+  // y una llave inventada da 42501 (prueba SQL cuenta_desactivada K5). Sin llave responde 400 (22023).
+  const abiertasOk = new Set(["member_invite_info", "review_verification", "reopen_verification", "trigger_panic_ticket"]);
   const pool = async (items, fn, n = 8) => { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; };
   const tabs = await pool(tables, async (t) => ({ t, r: await rest("GET", `${t}?select=*&limit=1`, { key: AN }) }));
   const abiertas = tabs.filter((x) => x.r.ok && x.r.text.trim() !== "[]");
