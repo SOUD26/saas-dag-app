@@ -24,7 +24,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | verif_photo | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit
+  final String kind; // verification | verif_photo | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit | patrol_scan | patrol_photo
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -262,6 +262,9 @@ class GuardStore {
       {for (final x in (_map('pdone:$roundId')?['ids'] as List<dynamic>? ?? const [])) x as String};
   Future<void> addPatrolLocalDone(String roundId, String pointId) =>
       _put('pdone:$roundId', {'ids': {...patrolLocalDone(roundId), pointId}.toList()});
+  /// El servidor no contó el punto (estaba fuera del lugar con "Validar GPS"): vuelve a aparecer pendiente.
+  Future<void> removePatrolLocalDone(String roundId, String pointId) =>
+      _put('pdone:$roundId', {'ids': patrolLocalDone(roundId).where((x) => x != pointId).toList()});
 
   // ───── Cola de envío ─────
   /// Retenidos que se le muestran al guarda (la evidencia y el "fue un error" son anexos internos).
@@ -501,7 +504,11 @@ class GuardStore {
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
-    if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo' || op.kind == 'verif_photo') && local is String) await deletePhoto(local);
+    if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo' || op.kind == 'verif_photo' ||
+            op.kind == 'patrol_photo') &&
+        local is String) {
+      await deletePhoto(local);
+    }
     if (op.kind == 'log') {
       // Si el reporte se rechaza, su foto no se sube (quedaría huérfana).
       final photos = q.where((o) => o.kind == 'log_photo' && o.params['p_log_id'] == op.id).toList();
@@ -628,6 +635,8 @@ class GuardStore {
         return supabase.rpc('case_consequence_answer', params: op.params);
       case 'patrol_scan':
         return supabase.rpc('patrol_scan', params: op.params);
+      case 'patrol_photo':
+        return _sendPatrolPhoto(op);
       case 'clock_jump':
         return supabase.rpc('report_clock_jump', params: op.params);
     }
@@ -730,6 +739,35 @@ class GuardStore {
       'p_lng': op.params['p_lng'],
       'p_issue': op.params['p_issue'],
       'p_happened_at': op.params['p_happened_at'],
+    });
+    await deletePhoto(local);
+    return r;
+  }
+}
+
+extension on GuardStore {
+  /// Ronda con foto: sube la foto (bucket privado patrol_photos) y después la registra (patrol_photo).
+  /// Si ya estaba arriba (se cortó la señal), sigue; el servidor no duplica (mismo id).
+  Future<dynamic> _sendPatrolPhoto(GuardOp op) async {
+    final local = op.params['local_path'] as String;
+    final path = op.params['path'] as String;
+    final bytes = await readPhoto(local);
+    if (bytes == null) throw const _PhotoGone();
+    try {
+      await supabase.storage.from('patrol_photos').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+    } on StorageException catch (e) {
+      final m = e.message.toLowerCase();
+      final duplicate = e.statusCode == '409' || m.contains('exists') || m.contains('duplicate');
+      // 403 al reintentar: la foto ya quedó registrada en el servidor. patrol_photo responde "duplicate".
+      if (!duplicate && e.statusCode != '403') rethrow;
+    }
+    final r = await supabase.rpc('patrol_photo', params: {
+      for (final e in op.params.entries)
+        if (e.key.startsWith('p_')) e.key: e.value,
     });
     await deletePhoto(local);
     return r;

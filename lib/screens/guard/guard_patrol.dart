@@ -2,19 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator;
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../place.dart';
 import '../../supabase.dart';
+import 'files.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'patrol_code.dart';
 import 'readers.dart' show newId;
 
-/// Ronda con puntos QR en la pantalla de inicio del guarda. Diseño: `plan-rondas-qr-y-sin-senal`.
-/// El servidor decide cuándo toca la ronda (cada N horas, con plazo). El guarda escanea cada punto;
-/// funciona sin señal: el teléfono valida el QR con el md5 que bajó y el escaneo sale por la cola.
+/// Ronda en la pantalla de inicio del guarda. Diseño: `plan-rondas-qr-y-sin-senal` y contrato de rondas v1.2.
+/// El servidor decide cuándo toca la ronda (fija o al azar, con plazo). Según el sitio, el guarda escanea el QR de
+/// cada punto o le toma una foto con la cámara. Funciona sin señal: el QR se valida con el md5 que bajó, la foto se
+/// guarda en el teléfono, y todo sale por la cola con su hora y su ubicación.
+/// Con "Validar GPS" y el lugar del punto marcado, el teléfono avisa ANTES de enviar si el guarda está lejos.
 class PatrolPanel extends StatefulWidget {
   const PatrolPanel({super.key, required this.session, required this.siteId});
   final GuardSession session;
@@ -26,6 +31,9 @@ class PatrolPanel extends StatefulWidget {
 
 class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
   Map<String, dynamic>? _round;
+  String _method = 'qr';
+  bool _validate = true;
+  String? _prefix; // carpeta de las fotos de ronda: <empresa>/<sitio>
   Duration _skew = Duration.zero; // hora del servidor − hora del teléfono
   bool _busy = false;
   bool _rang = false;
@@ -75,6 +83,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     if (c == null) return;
     final r = c['round'];
     _round = r is Map ? Map<String, dynamic>.from(r) : null;
+    _settings(c);
     final saved = DateTime.tryParse(c['server_time'] as String? ?? '');
     final at = DateTime.tryParse(c['saved_at'] as String? ?? '');
     if (saved != null && at != null) _skew = saved.difference(at.toUtc());
@@ -91,8 +100,11 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
       if (!mounted) return;
       final round = m['round'];
       final isNew = round is Map && (_round == null || _round!['id'] != round['id']);
+      if (round is Map) await _dropRejected(Map<String, dynamic>.from(round));
+      if (!mounted) return;
       setState(() {
         _round = round is Map ? Map<String, dynamic>.from(round) : null;
+        _settings(m);
         if (server != null) _skew = server.difference(DateTime.now().toUtc());
       });
       if (isNew && !_rang) {
@@ -106,7 +118,47 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     }
   }
 
+  void _settings(Map<String, dynamic> m) {
+    _method = m['method'] == 'photo' ? 'photo' : 'qr';
+    _validate = m['gps_mode'] != 'record';
+    _prefix = m['photo_prefix'] as String? ?? _prefix;
+  }
+
+  /// El servidor no contó un punto (fuera del lugar con "Validar GPS"): si no queda otro intento en la cola,
+  /// el punto vuelve a pendiente en el teléfono para que el guarda lo repita.
+  Future<void> _dropRejected(Map<String, dynamic> round) async {
+    final id = round['id'] as String?;
+    if (id == null) return;
+    for (final raw in (round['points'] as List<dynamic>? ?? const [])) {
+      final p = Map<String, dynamic>.from(raw as Map);
+      if (p['retry'] != true || p['done'] == true) continue;
+      final queued = _store.outbox.any((o) =>
+          (o.kind == 'patrol_photo' && o.params['p_point'] == p['id']) ||
+          (o.kind == 'patrol_scan' && patrolHash('${o.params['p_code']}') == p['h']));
+      if (!queued) await _store.removePatrolLocalDone(id, p['id'] as String);
+    }
+  }
+
   DateTime get _now => DateTime.now().toUtc().add(_skew);
+
+  /// Con "Validar GPS" y el lugar del punto marcado: ¿está el guarda lo bastante cerca? (el servidor decide igual).
+  Future<bool> _nearEnough(Map<String, dynamic> point, Place pos) async {
+    final lat = (point['lat'] as num?)?.toDouble();
+    final lng = (point['lng'] as num?)?.toDouble();
+    if (!_validate || lat == null || lng == null || !pos.hasFix) return true;
+    final radius = (point['radius_m'] as num?)?.toDouble() ?? 30;
+    final d = Geolocator.distanceBetween(lat, lng, pos.lat!, pos.lng!);
+    final slack = (pos.accuracyM ?? 0).clamp(0, 50);
+    if (d - slack <= radius) return true;
+    if (mounted) {
+      await showDone(context,
+          title: 'Está a ${d.round()} m de ${point['name']}',
+          sub: 'Acérquese al punto (máximo ${radius.round()} m) y repita.',
+          color: gOrange,
+          icon: Icons.location_searching_rounded);
+    }
+    return false;
+  }
 
   List<Map<String, dynamic>> get _points {
     final r = _round;
@@ -160,7 +212,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     setState(() => _busy = true);
     try {
       final pos = await _where();
-      if (!mounted) return;
+      if (!mounted || !await _nearEnough(hit, pos)) return;
       final id = newId();
       final roundId = _round!['id'] as String;
       await widget.session.enqueue(GuardOp(
@@ -178,14 +230,89 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
           'p_happened_at': scannedAt.toIso8601String(),
         },
       ));
-      await _store.addPatrolLocalDone(roundId, hit['id'] as String);
-      if (!mounted) return;
-      setState(() {});
-      unawaited(widget.session.sync().then((_) => _load()));
-      final left = _points.where((p) => p['done'] != true).length;
+      await _pointDone(roundId, hit);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pointDone(String roundId, Map<String, dynamic> point) async {
+    await _store.addPatrolLocalDone(roundId, point['id'] as String);
+    if (!mounted) return;
+    setState(() {});
+    unawaited(widget.session.sync().then((_) => _load()));
+    final left = _points.where((p) => p['done'] != true).length;
+    await showDone(context,
+        title: left == 0 ? '¡Ronda completa!' : 'Punto hecho: ${point['name']}',
+        sub: left == 0 ? null : (left == 1 ? 'Falta 1 punto' : 'Faltan $left puntos'));
+  }
+
+  /// Método foto: el guarda toca el punto, toma la foto con la cámara (sin galería) y sale por la cola.
+  Future<void> _photo(Map<String, dynamic> point) async {
+    if (_busy || _round == null) return;
+    if (point['done'] == true) {
       await showDone(context,
-          title: left == 0 ? '¡Ronda completa!' : 'Punto hecho: ${hit['name']}',
-          sub: left == 0 ? null : (left == 1 ? 'Falta 1 punto' : 'Faltan $left puntos'));
+          title: 'Ese punto ya está hecho', sub: point['name'] as String?, color: gOrange, icon: Icons.info_rounded);
+      return;
+    }
+    final prefix = _prefix;
+    if (prefix == null) {
+      await showDone(context,
+          title: 'Falta conectarse una vez',
+          sub: 'Abra la app con señal para bajar la ronda y vuelva a intentar.',
+          color: gOrange,
+          icon: Icons.wifi_off_rounded);
+      return;
+    }
+    XFile? x;
+    try {
+      x = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1280,
+        imageQuality: 60,
+        preferredCameraDevice: CameraDevice.rear,
+      );
+    } catch (_) {
+      if (mounted) {
+        await showDone(context,
+            title: 'No se pudo abrir la cámara', sub: 'Avise a su supervisor.', color: gOrange, icon: Icons.no_photography_rounded);
+      }
+      return;
+    }
+    if (x == null || !mounted) return;
+    final takenAt = DateTime.now().toUtc();
+    setState(() => _busy = true);
+    try {
+      final pos = await _where();
+      if (!mounted || !await _nearEnough(point, pos)) return;
+      final id = newId();
+      final kept = await keepPhoto(x.path, 'ronda_$id');
+      if (kept == null) {
+        if (mounted) {
+          await showDone(context, title: 'No se pudo guardar la foto', sub: 'Tómela otra vez.', color: gRed, icon: Icons.error_rounded);
+        }
+        return;
+      }
+      final roundId = _round!['id'] as String;
+      await widget.session.enqueue(GuardOp(
+        id: id,
+        kind: 'patrol_photo',
+        label: 'Ronda · ${point['name']}',
+        at: DateTime.now(),
+        params: {
+          'local_path': kept,
+          'path': '$prefix/$id.jpg',
+          'p_id': id,
+          'p_point': point['id'],
+          'p_lat': pos.lat,
+          'p_lng': pos.lng,
+          'p_accuracy_m': pos.accuracyM,
+          'p_is_mocked': pos.mocked,
+          'p_happened_at': takenAt.toIso8601String(),
+        },
+      ));
+      if (!mounted) return;
+      await _pointDone(roundId, point);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -204,6 +331,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     final all = points.isNotEmpty && done == points.length;
     final late = left <= 0;
     final color = all ? gGreen : (late ? gRed : gBlue);
+    final photo = _method == 'photo';
     return GuardCard(
       color: late && !all ? const Color(0xFFFDECEA) : Colors.white, // solo el atraso lleva color (alerta)
       border: color,
@@ -211,7 +339,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(children: [
-            Icon(Icons.qr_code_scanner_rounded, color: color, size: 34),
+            Icon(photo ? Icons.photo_camera_rounded : Icons.qr_code_scanner_rounded, color: color, size: 34),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -235,21 +363,41 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
                     color: p['done'] == true ? gGreen : gSoft, size: 28),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    [p['name'], if ((p['instructions'] as String?)?.trim().isNotEmpty ?? false) '· ${p['instructions']}']
-                        .join(' '),
-                    style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        decoration: p['done'] == true ? TextDecoration.lineThrough : null),
-                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                      [p['name'], if ((p['instructions'] as String?)?.trim().isNotEmpty ?? false) '· ${p['instructions']}']
+                          .join(' '),
+                      style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          decoration: p['done'] == true ? TextDecoration.lineThrough : null),
+                    ),
+                    if (p['retry'] == true && p['done'] != true)
+                      const Text('No contó: estaba lejos del punto. Repítalo ahí.',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: gOrange)),
+                  ]),
                 ),
+                if (photo && p['done'] != true)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: gBlue, minimumSize: const Size(0, 48)),
+                      onPressed: _busy ? null : () => _photo(p),
+                      icon: const Icon(Icons.photo_camera_rounded),
+                      label: const Text('Foto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
               ]),
             ),
-          if (!all) ...[
+          if (!all && !photo) ...[
             const SizedBox(height: 10),
             GuardMainButton(label: 'Escanear un punto', busy: _busy, color: gBlue, onTap: _scan),
           ],
+          if (!all && photo)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Vaya a cada punto y toque "Foto".', style: TextStyle(fontSize: 15, color: gSoft)),
+            ),
         ],
       ),
     );
