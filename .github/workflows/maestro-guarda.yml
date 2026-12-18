@@ -64,7 +64,8 @@ jobs:
 
       - name: Preparar Android y compilar el APK para emulador
         run: |
-          mkdir -p ~/.android && cp ci/debug.keystore ~/.android/debug.keystore
+          # Sin ANDROID_KEYSTORE_* el build firma con la llave de depuración que Android crea sola en la corrida (solo para el
+          # emulador; no es la de firma real ni usa sus secretos). El archivo ci/debug.keystore se quitó en el PR 108.
           python3 ci/patch_android.py
           flutter pub get
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro

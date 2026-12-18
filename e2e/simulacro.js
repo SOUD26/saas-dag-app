@@ -115,11 +115,13 @@ async function escribir(p, textoNota) {
   console.log('Esperando que nazca el aviso del turno sin llegada…');
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
   console.log(`  alerta #${alerta.case_no} (${alerta.severity})`);
-  const N = alerta.case_no;
+  // Motor nuevo (paso 3): un aviso nace SIN número de caso; lo recibe al pasar al administrador.
+  if (alerta.case_no != null) throw new Error(`El aviso nació con número de caso #${alerta.case_no}; con el motor nuevo solo los casos llevan número`);
 
   await paso('1. Puesto sin guarda: UNA alerta roja, la ven los tres', todos, async () => {
     await ui.tap(adm, /Alertas/, { wait: 3000 });
-    const a = await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda`));
+    const a = await verRefrescando(adm, /El puesto sigue sin guarda/);
+    if (/#null/.test(a)) throw new Error('La pantalla muestra "#null" en un aviso sin número de caso');
     if (cuenta(a, /El puesto sigue sin guarda/g) !== 1) throw new Error('El administrador ve la alerta repetida');
     // "Supervisor sin actividad" es otro hecho (el supervisor de prueba espera ~14 min sin tocar la app): no cuenta aquí.
     const abiertas = (await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`))
@@ -136,6 +138,7 @@ async function escribir(p, textoNota) {
   });
 
   await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: pasa a amarillo "En camino"', [sup], async () => {
+    const antes = await api.rpc('supervisor', 'my_alert_counts', {});
     await ui.tapText(sup, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
     await ui.see(sup, /¿En cuántos minutos llega al sitio\?/);
@@ -146,6 +149,10 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /Llegué al sitio/);
     const a = await alertaAbierta();
     if (a.severity !== 'yellow' || a.cover_state !== 'en_camino') throw new Error(`En la base la alerta quedó ${a.severity}/${a.cover_state}, debía ser yellow/en_camino`);
+    // Contrato v2: tomada ("Voy a cubrir") = en curso, ya no suma al número rojo del supervisor.
+    const despues = await api.rpc('supervisor', 'my_alert_counts', {});
+    if (!(despues.numero < antes.numero)) throw new Error(`El número del supervisor no bajó al tomar la alerta (${antes.numero} → ${despues.numero})`);
+    if (!(despues.en_curso >= 1)) throw new Error('La alerta tomada no quedó contada como "en curso"');
   });
 
   await paso('3. Administrador y monitoreo ven quién va y a qué hora llega', [adm, mon], async () => {
@@ -156,8 +163,16 @@ async function escribir(p, textoNota) {
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /En camino: PRUEBA Supervisor/);
     await ui.see(adm, /llega|Llega/);
+    // Paso 3 del núcleo: el aviso no tiene número; "Abrir caso" se lo da a mano.
+    await ui.tap(adm, /Abrir caso/, { wait: 3000 });
+    const conNumero = await esperarAPI('"Abrir caso" le da número en la base', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 20000, cada: 2000 });
+    // El expediente se recarga y muestra el número nuevo.
+    await ui.see(adm, new RegExp(`Expediente #${conNumero.case_no}`), { timeout: 15000 });
     await cerrarHoja(adm);
-    await verRefrescando(mon, /En camino: PRUEBA Supervisor · llega/);
+    await verRefrescando(mon, /En curso[\s\S]*En camino: PRUEBA Supervisor · llega/);
   });
 
   // Mientras el reloj corre (5 min), se ve que el supervisor no pierde la alerta ni se duplica.
@@ -169,6 +184,11 @@ async function escribir(p, textoNota) {
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
     await ui.see(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
+    // Al pasar al administrador se vuelve caso: ahora sí lleva número.
+    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 120000 })).case_no;
     await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda[\\s\\S]*Pasada a ti|#${N} · El puesto sigue sin guarda[\\s\\S]*Por revisar|#${N} · El puesto sigue sin guarda[\\s\\S]*Sin responder`));
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
@@ -263,6 +283,14 @@ async function escribir(p, textoNota) {
     if (!r[0] || !r[0].help_arrived_at) throw new Error('La llegada de la ayuda no quedó anotada en la base');
     await ui.tap(sup, /^OCULTAR/, { wait: 1500 }).catch(() => {});
     await ui.see(mon, /Hola, PRUEBA|Código de relevo/, { timeout: 20000 });
+    // Paso 3 del núcleo: el pánico es caso desde que nace (lleva número) y lo cierra el administrador.
+    const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${panico}&select=id,case_no,case_state`);
+    if (!pa || pa.case_no == null) throw new Error('El pánico no tiene número de caso');
+    if (pa.case_state !== 'closed') {
+      await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: la ayuda llego, caso cerrado por el administrador' });
+      const [c] = await api.rest('admin', `alerts?id=eq.${pa.id}&select=case_state`);
+      if (!c || c.case_state !== 'closed') throw new Error('El administrador no pudo cerrar el caso del pánico');
+    }
   });
 
   // La pantalla de pánico no encierra a nadie (2026-12-12): tiene salida y se va sola al confirmar la falsa alarma.
