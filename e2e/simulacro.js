@@ -165,9 +165,12 @@ async function escribir(p, textoNota) {
     await ui.see(adm, /llega|Llega/);
     // Paso 3 del núcleo: el aviso no tiene número; "Abrir caso" se lo da a mano.
     await ui.tap(adm, /Abrir caso/, { wait: 3000 });
-    await ui.see(adm, /Se abrió el caso #\d+/, { timeout: 15000 });
-    const conNumero = await alertaAbierta();
-    if (conNumero.case_no == null) throw new Error('"Abrir caso" no le dio número en la base');
+    const conNumero = await esperarAPI('"Abrir caso" le da número en la base', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 20000, cada: 2000 });
+    // El expediente se recarga y muestra el número nuevo.
+    await ui.see(adm, new RegExp(`Expediente #${conNumero.case_no}`), { timeout: 15000 });
     await cerrarHoja(adm);
     await verRefrescando(mon, /En curso[\s\S]*En camino: PRUEBA Supervisor · llega/);
   });
