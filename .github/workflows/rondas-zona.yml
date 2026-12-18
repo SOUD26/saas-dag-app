@@ -15,34 +15,27 @@ permissions:
   contents: read
   actions: read
 
-# Grupo propio: en el grupo del simulacro, cada simulacro nuevo de otro PR cancelaba esta corrida mientras esperaba.
-# Usa su propio sitio, pero el mismo guarda de prueba: por eso espera a que no haya otra prueba de punta a punta corriendo.
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre pruebas distintas se espera en la fila
+# común (ci/fila-e2e.sh): comparten empresa y el guarda e2eguarda con el simulacro y Maestro.
 concurrency:
-  group: rondas-zona-e2e
-  cancel-in-progress: false
+  group: rondas-zona-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rondas:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 330
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
       E2E_BASE: https://saas-dag.pages.dev/
     steps:
-      - name: Esperar a que no corra otra prueba de punta a punta
+      - uses: actions/checkout@v4
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          sleep 90  # deja que el simulacro del mismo empuje entre primero a la cola
-          for i in $(seq 1 40); do
-            n=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
-                --jq '[.workflow_runs[] | select((.name == "simulacro" or .name == "maestro-guarda") and .status != "completed")] | length')
-            [ "$n" = "0" ] && exit 0
-            echo "Hay $n prueba(s) de punta a punta corriendo; espero 1 min ($i/40)"; sleep 60
-          done
-          echo "Sigo de todos modos tras 40 min de espera"
-      - uses: actions/checkout@v4
+        run: bash ci/fila-e2e.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -52,6 +45,7 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
       - name: Correr la prueba de rondas por zona
+        timeout-minutes: 90
         working-directory: e2e
         run: node rondas-zona.js
       - name: Capturas

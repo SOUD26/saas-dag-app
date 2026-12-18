@@ -27,15 +27,16 @@ on:
 permissions:
   contents: read
 
-# Comparte el candado con el simulacro web: los dos usan el mismo sitio de prueba.
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre pruebas distintas se espera en la fila
+# común (ci/fila-e2e.sh): comparten empresa y el guarda e2eguarda con el simulacro y rondas-zona.
 concurrency:
-  group: simulacro-e2e
-  cancel-in-progress: false
+  group: maestro-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   maestro:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
       CORRER_PANICO: ${{ inputs.probar_panico || false }}
@@ -70,6 +71,13 @@ jobs:
           flutter pub get
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro
           ls -la build/app/outputs/flutter-apk/
+
+      # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
 
       # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
       - name: Preparar el escenario en PRUEBA Sitio A
