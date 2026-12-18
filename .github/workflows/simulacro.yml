@@ -19,15 +19,38 @@ permissions:
   contents: read
   pull-requests: write
 
-# Un solo simulacro a la vez: todos usan el mismo sitio de prueba ("PRUEBA Sitio B").
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre PRs distintos no se cancela nada:
+# cada corrida espera su turno en la fila común (ci/fila-e2e.sh) porque comparten empresa y guarda de prueba.
 concurrency:
-  group: simulacro-e2e
-  cancel-in-progress: false
+  group: simulacro-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  simulacro:
+  # Compilar la web no toca la base: corre YA, en paralelo, aunque la fila de pruebas esté ocupada.
+  compilar:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la web de este PR
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-simulacro
+          path: build/web
+          retention-days: 1
+
+  simulacro:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 180 # incluye la espera en la fila; la prueba en sí tiene su propio límite de 40 min
     env:
       E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
@@ -52,22 +75,22 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
 
-      # Se prepara el escenario YA: el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min)
-      # mientras se compila la web.
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
+
+      # Se prepara el escenario justo antes de probar: el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min)
+      # y el simulacro espera hasta 10 min a que aparezca.
       - name: Preparar el escenario (turno sin llegada en PRUEBA Sitio B)
         working-directory: e2e
         run: node setup.js | tee preparar.txt
 
-      - uses: subosito/flutter-action@v2
+      - uses: actions/download-artifact@v4
         with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
-
-      - name: Compilar la web de este PR
-        run: |
-          flutter pub get
-          flutter build web --release --pwa-strategy=none
+          name: web-simulacro
+          path: build/web
 
       - name: Servir la web
         run: |
@@ -75,6 +98,7 @@ jobs:
           for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
 
       - name: Correr el simulacro
+        timeout-minutes: 40
         working-directory: e2e
         run: node simulacro.js
 
