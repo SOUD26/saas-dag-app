@@ -16,6 +16,37 @@ bool dutyExpired(Object? serverDuty, {required DateTime? localSince, required bo
   return since != null && localSince.difference(since) < const Duration(hours: 1);
 }
 
+/// Estado del turno tal como lo puede afirmar el teléfono. Una sola regla para toda la pantalla del guarda.
+enum DutyState {
+  /// Sin puesto en el teléfono.
+  none,
+
+  /// El teléfono recibió el puesto pero el servidor todavía no lo sabe (sale cuando haya señal).
+  pending,
+
+  /// El servidor confirmó este turno hace poco.
+  confirmed,
+
+  /// El servidor lo confirmó, pero hace rato que no responde (sin señal): puede haber cambiado allá.
+  unconfirmed,
+}
+
+/// Cuánto vale una confirmación del servidor. La app lo vuelve a preguntar cada 10 min; más 5 de margen.
+const kDutyConfirmFor = Duration(minutes: 15);
+
+/// El servidor manda: "En turno" solo si su última respuesta (de hace [kDutyConfirmFor] o menos) tiene este puesto.
+DutyState dutyStateOf({
+  required String? localPost,
+  required Object? serverDuty,
+  required DateTime? serverAt,
+  required DateTime now,
+}) {
+  if (localPost == null) return DutyState.none;
+  if (serverDuty is! Map || serverDuty['post_id'] != localPost || serverDuty['stale'] == true) return DutyState.pending;
+  if (serverAt == null || now.difference(serverAt) > kDutyConfirmFor) return DutyState.unconfirmed;
+  return DutyState.confirmed;
+}
+
 /// Estado del guarda en el teléfono: lo que bajó del servidor, el sitio elegido y la cola de envío.
 /// Con señal se actualiza solo; sin señal trabaja con lo guardado.
 class GuardSession extends ChangeNotifier {
@@ -206,6 +237,7 @@ class GuardSession extends ChangeNotifier {
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
       fresh['shift_rules'] = await loadShiftRules() ?? ctx?['shift_rules'];
       await store.setContext(fresh);
+      await store.markContextFresh(DateTime.now());
       online = true;
       lastRefresh = DateTime.now();
       await _loadThreads();
@@ -279,14 +311,11 @@ class GuardSession extends ChangeNotifier {
 
   /// El servidor reconoce este turno (puesto recibido y vigente). Hasta entonces el teléfono NO dice "En turno":
   /// dice "Pendiente de enviar" (Isaac 2026-12-15: un teléfono no puede creerse de turno si el servidor no lo sabe).
-  bool get dutyConfirmed {
-    final id = store.dutyPostId;
-    final d = ctx?['duty'];
-    return id != null && d is Map && d['post_id'] == id && d['stale'] != true;
-  }
+  DutyState get dutyState => dutyStateOf(
+      localPost: store.dutyPostId, serverDuty: ctx?['duty'], serverAt: store.contextAt, now: DateTime.now());
 
-  /// Hay turno en el teléfono que el servidor aún no confirma.
-  bool get dutyPending => store.dutyPostId != null && !dutyConfirmed;
+  /// El servidor confirmó este turno hace poco (ver [dutyStateOf]).
+  bool get dutyConfirmed => dutyState == DutyState.confirmed;
 
   /// El inicio de turno de este teléfono no llegó al servidor y no queda nada por enviar: se avisa al guarda.
   bool startLost = false;
@@ -329,7 +358,12 @@ class GuardSession extends ChangeNotifier {
       return;
     }
     final postId = duty['post_id'] as String?;
-    if (postId != null && postById(postId) != null) store.setDuty(postId);
+    if (postId != null && postById(postId) != null) {
+      // El teléfono no tenía el turno y el servidor sí: se recupera con la hora real de recepción (no la de ahora) y
+      // se le dice al guarda que lo que anotó sin señal antes pudo perderse.
+      store.setDuty(postId, since: DateTime.tryParse('${duty['since']}'));
+      store.setRecovered(DateTime.now());
+    }
   }
 
   Future<List<InsideEntry>> refreshInside() async {
