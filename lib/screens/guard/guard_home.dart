@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app_version.dart';
+import '../../panic/panic_ticket.dart';
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
 import '../../errors/error_reporter.dart';
@@ -288,6 +290,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     await s.refresh();
     if (!mounted) return;
     setState(() => _loading = false);
+    // Llave de pánico sin sesión: si después le cambian la clave, el pánico sigue saliendo.
+    unawaited(PhoneId.get().then((k) => PanicTicket.refresh(widget.profile.id, phoneKey: k)));
     _syncDutyService();
     // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
     if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
@@ -1294,6 +1298,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         const SizedBox(height: 8),
         GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _closeSession),
+        const AppVersionText(),
       ],
     );
 

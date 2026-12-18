@@ -294,6 +294,54 @@ class _AccessBodyState extends State<_AccessBody> {
     }
   }
 
+  /// Antes de desactivar: qué va a pasar. Si es un guarda en turno, se dice dónde (el servidor cierra su turno y
+  /// abre «Puesto sin guarda» si el puesto queda sin nadie).
+  Future<bool> _confirmDeactivate() async {
+    final duty = await _dutyPosts();
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Desactivar a ${widget.s.name}?'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (duty.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFDECEC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.danger),
+                  ),
+                  child: Text(
+                    'Este guarda está en turno en ${duty.join(' y ')}. Al desactivarlo se cierra su turno y, si nadie '
+                    'más tiene el puesto, su supervisor recibe en el acto la alerta roja «Puesto sin guarda».',
+                    style: const TextStyle(fontWeight: FontWeight.w700, height: 1.35),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              const Text('Se cierra su sesión en todos sus teléfonos y no podrá volver a entrar. Su historial se conserva.'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
+          FilledButton(
+            style: smallBtn().copyWith(backgroundColor: const WidgetStatePropertyAll(AppColors.danger)),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Desactivar'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   Future<void> _password() async {
     final duty = await _dutyPosts();
     if (!mounted) return;
@@ -363,10 +411,13 @@ class _AccessBodyState extends State<_AccessBody> {
           value: _active,
           onChanged: (_busy || !_canManage)
               ? null
-              : (v) => _run(() async {
+              : (v) async {
+                  if (!v && !await _confirmDeactivate()) return;
+                  await _run(() async {
                     await setUserActive(s.id, v);
                     if (mounted) setState(() => _active = v);
-                  }),
+                  });
+                },
         ),
         if (s.role == 'guard') ...[
           const Divider(),
