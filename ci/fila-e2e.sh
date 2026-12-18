@@ -22,8 +22,11 @@ for i in $(seq 1 170); do
   n=0
   for estado in queued in_progress waiting pending; do
     c=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?status=${estado}&per_page=100" \
-        --jq "[.workflow_runs[] | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\"))] | length" 2>/dev/null || echo 0)
-    n=$((n + ${c:-0}))
+        --jq "[.workflow_runs[] | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\"))] | length" 2>/dev/null)
+    # GitHub sin respuesta (5xx) devuelve un JSON de error, no un número: NO cuenta como fila libre (antes daba 0 y
+    # se colaba; o rompía la suma y salía del bucle "tras 170 min"). Se cuenta como ocupada y se vuelve a mirar.
+    [[ "$c" =~ ^[0-9]+$ ]] || { echo "GitHub no respondió la consulta de la fila (${estado}); la doy por ocupada."; c=1; }
+    n=$((n + c))
   done
   if [ "$n" = "0" ]; then echo "Mi turno (corrida ${YO}) tras ${i} revisiones."; exit 0; fi
   echo "Hay ${n} prueba(s) de punta a punta más antiguas; espero 1 min (${i}/170)"; sleep 60
