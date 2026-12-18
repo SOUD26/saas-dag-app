@@ -37,3 +37,7 @@
 - Con la sesión cerrada (clave cambiada) el pánico no puede esperar a que el guarda vuelva a entrar. Al abrir su pantalla, el guarda pide `panic_ticket_issue` (llave secreta del teléfono; en la base solo la huella, `private.panic_tickets`, 3 por guarda, 30 días). Sin sesión o con el boleto rechazado, la cola (`guard_store`) y la pantalla de entrar mandan el pánico con `trigger_panic_ticket` (anon; la llave es el permiso; solo sitios del guarda; tope 5 en 10 min). Cuenta desactivada: rechazado y su llave borrada.
 - `panic_events.late_reason`: `atraso` (el teléfono no pudo enviarlo a tiempo) o `sesion_cerrada`. La alarma muestra "Presionado a las HH:MM · HACE N MIN" y la causa real (ya no "enviado al volver la señal").
 - `trigger_panic` y `trigger_panic_ticket` comparten `private.panic_create`.
+
+### Pánico presionado con la cuenta desactivada no revive (2026-12-18)
+- `private.panic_create` rechaza con 22023 un pánico cuya hora CRUDA del teléfono cae en un periodo de baja (última alta/baja de `audit_log` antes de esa hora = `user_deactivated`). No usa `device_time` porque su tope de 2 h movería un pánico de hace un mes después del alta.
+- La app saca de la cola un pánico rechazado con 22023 y lo muestra como no enviado. Un APK viejo lo reintenta, pero el servidor lo rechaza siempre.
