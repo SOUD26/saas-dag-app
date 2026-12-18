@@ -25,7 +25,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Las reglas de permisos viven en SQL (RLS y funciones), no solo en la app. Cambios de permisos = migración + prueba de aislamiento.
 - Quitar acceso = `active=false`; nunca borrar. Todo cambio sensible va a `audit_log`.
 - Guarda: usuario + contraseña + cara + GPS, sin prueba de vida (decisión de Isaac). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
-- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno por una falla del sistema; la única excepción es el GPS del teléfono del guarda (decisión de Isaac, 2026-12-05): sin ubicación activa y con permiso no se inicia turno.
+- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno por una falla del sistema. Excepciones decididas por Isaac: sin GPS activo no se inicia turno (2026-12-05), y el candado de teléfonos registrados también bloquea iniciar turno y recibir puesto en un teléfono no registrado. El candado NUNCA bloquea pánico, login ni cierre de sesión.
 - Supervisor: cara 1:1 contra su propia plantilla (por construir).
 - Panel de accesos: cada módulo nuevo que tenga funciones delegables debe insertar sus permisos en la tabla `permissions` (key, label, module, description, grantable_to) en su migración; aparecen solos en el panel. Nunca agregar un permiso que el SQL (RLS/funciones) no haga cumplir: una casilla que no hace nada da falsa seguridad.
 - Cada módulo que recolecta datos personales debe registrarlos en el documento `registro-datos-legal` del Project de claude.ai.
@@ -36,6 +36,19 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - **El guarda trabaja con el teléfono de la empresa y el APK** (Isaac, 2026-11-27), no en la web; en última instancia con su propio teléfono y su propio usuario. Los avisos con pantalla bloqueada solo existen en el APK.
 - App del guarda: todo registro lleva id creado en el teléfono y su hora (`p_happened_at`); se envía por la cola de `guard_store.dart`. Una función nueva que use el guarda debe ser idempotente por ese id.
 
+## Política anti-parches (obligatoria)
+Prohibido tapar el síntoma: `try/catch` que se traga el error, timers o esperas arbitrarias, filtros solo en la pantalla para esconder un fallo de SQL/RLS/cola, forzar un estado a mano. Antes de arreglar, diagnosticar la causa raíz y escribirla: en qué capa nace (pantalla, cola/Edge, SQL/RLS), cuál es la corrección estructural y por qué no reaparece. Si descubres otro problema estructural fuera del alcance del PR, va en OTRO PR, no se mezcla.
+
+## Cuándo detenerse y avisar al coordinador
+Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantalla + cola/Edge + SQL/RLS), toca pánico, escalamiento, turnos o cierres, o reincide tras un arreglo anterior. El coordinador decide si abre un hilo en Opus. Un hilo no cambia de modelo por su cuenta ni sigue adelante "a ver si sale".
+
+## Cierre obligatorio de cada PR (en el cuerpo del PR y en el aviso final)
+1. Causa raíz y capas tocadas.
+2. Qué cambia, y si necesita migración, función de servidor o APK nuevo.
+3. Supuestos (lista corta).
+4. Estado textual: **"verificado en pantalla"** o **"compila, sin ver en pantalla"**.
+5. Pasos cortos y exactos para probarlo.
+
 ## Cuándo pedir permiso (Isaac, 2026-12-18)
 Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque para fusionar. Los demás permisos no tienen sentido.
 - **NO pedir permiso** para: subir ramas, abrir PR (en borrador), correr pruebas, leer archivos o la base.
@@ -44,27 +57,31 @@ Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque 
 
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
 Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
-- `docs/pantallas-y-diseno.md` — texto en filas, botones, prueba de diseño a 360/1280 px, horas 12/24 h. Al tocar cualquier pantalla.
-- `docs/guarda-y-rondas.md` — app del guarda, puestos, varios guardas, relevo, rondas por zona, fotos, garita, teléfonos registrados, novedades, caso único.
-- `docs/alertas-y-panico.md` — avisos push, pánico, presencia/GPS, núcleo nuevo de alertas (pasos 0-3, contrato v2).
-- `docs/supervisor-y-monitoreo.md` — pantallas y funciones del supervisor y de la central de monitoreo.
-- `docs/admin-y-personal.md` — fichas, personal, documentos, súper admin.
-- `docs/modulos-y-turnos.md` — módulos por empresa, estado del turno, cubrir, reloj.
-- `docs/estabilidad.md` — cola sin señal, tareas programadas, versión mínima, límites de consultas.
-- `docs/ci-y-entorno.md` — instalar Flutter, logs del CI, consultas a Supabase, datos demo, despliegue de funciones.
-- `docs/estado-y-pendientes.md` — qué falta antes del lanzamiento (histórico).
-- `docs/mapa-de-pantallas.md` — qué hace cada pantalla y qué datos usa (actualizar la fila al cambiar una pantalla).
+- `docs/pantallas-y-diseno.md` — léelo cuando toques cualquier pantalla (texto en filas, botones, prueba a 360/1280 px, horas 12/24 h).
+- `docs/guarda-y-rondas.md` — léelo cuando toques la app del guarda (puestos, relevo, rondas por zona, fotos, garita, teléfonos registrados, novedades, caso único).
+- `docs/alertas-y-panico.md` — léelo cuando toques avisos push, pánico, presencia/GPS o el núcleo de alertas (contrato v2).
+- `docs/supervisor-y-monitoreo.md` — léelo cuando toques pantallas o funciones del supervisor o de monitoreo.
+- `docs/admin-y-personal.md` — léelo cuando toques fichas, personal, documentos o súper admin.
+- `docs/modulos-y-turnos.md` — léelo cuando toques módulos por empresa, estado del turno, cubrir o el reloj.
+- `docs/estabilidad.md` — léelo cuando toques la cola sin señal, tareas programadas, versión mínima o límites de consultas.
+- `docs/ci-y-entorno.md` — léelo cuando necesites instalar Flutter, leer logs del CI, consultar Supabase, datos demo o desplegar funciones.
+- `docs/estado-y-pendientes.md` — léelo cuando vayas a planear qué falta antes del lanzamiento (histórico).
+- `docs/mapa-de-pantallas.md` — léelo cuando cambies una pantalla (actualiza su fila: qué hace y qué datos usa).
 
 ## Flujo y reglas de CI/migraciones (siempre)
 - **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
 - **CI** (`.github/workflows/build.yml`): en un pull request solo instala dependencias, corre `flutter analyze` y `flutter test` (sin compilar ni publicar); si falla, el error exacto (archivo y línea) sale en la página del PR y en el resumen del build. Al subir a `app-login` o `main` hace todo: compila web y APK y publica. Flutter está fijado en 3.50.1; para cambiarlo, hacerlo en su propio PR. El registro de los PR queda en la rama `ci-logs-pr`.
-- Cada migración SQL se aplica en Supabase y se guarda también en `supabase/migrations`, **con la misma versión (fecha) que quedó en la base** (`list_migrations` o `select version, name from supabase_migrations.schema_migrations`). Si el archivo lleva otra fecha, `supabase db push` intentaría aplicarla otra vez (pasó con 19 archivos, corregido el 2026-12-01).
+- **Las migraciones solo las aplica el CI al fusionar** (primero staging, luego la real). Nunca aplicarlas a mano ni por MCP en la base real. El archivo en `supabase/migrations` lleva una fecha posterior a la última existente; no se renombra una migración ya aplicada.
 - Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
-- Fechas de migración: antes de fusionar, revisar que ninguna otra migración de `app-login` tenga la misma versión (2026-12-17: el paso 2 chocó dos veces, con `20261217140000` y `20261217150000`; staging frenó ambas). Usar una hora poco común (p. ej. `…193000`). Un PR que solo toca `supabase/` no corre el chequeo `build` que exige la protección de `app-login`.
+- Fechas de migración: antes de fusionar, revisar que ninguna otra migración de `app-login` tenga la misma versión (2026-12-17: el paso 2 chocó dos veces, con `20261217140000` y `20261217150000`; staging frenó ambas). Usar una hora poco común (p. ej. `…193000`).
+
+## Datos y contraseñas
+- El historial (`audit_log`, alertas, bitácoras, expedientes) NUNCA se borra ni se limpia; lo viejo se cierra con nota.
+- Los hilos no escriben contraseñas (ni de prueba) en chats, archivos ni PR. Las cuentas de prueba viven fuera del repo.
 
 ## Reglas de trabajo (2026-12-01)
 Valen para Claude y para cualquiera que toque el código.
-1. **Nunca dejar un botón sin función.** Si la función no está lista, el botón no se muestra, o se muestra deshabilitado diciendo por qué ("Próximamente"). Prohibido `onPressed: () {}` o `onPressed: null` sin motivo. Un switch que no hace nada tampoco (misma lógica que las casillas del panel de accesos).
+1. **Nunca dejar un botón o interruptor muerto.** Si la función no está lista, el botón no se muestra, o se muestra deshabilitado diciendo por qué ("Próximamente"). Prohibido `onPressed: () {}` o `onPressed: null` sin motivo. Un switch que no hace nada tampoco (misma lógica que las casillas del panel de accesos).
 2. **Correr `flutter analyze` antes de dar algo por terminado**, y `flutter test` si hay pruebas. Los *warnings* rompen el CI; los *infos* no.
 3. **"Hecho" = visto funcionando en pantalla.** Si solo se compiló o pasó el analizador, se dice textualmente: **"compila, sin ver en pantalla"**. Nada de "listo" a secas.
 4. **Avisar qué se asumió.** Toda suposición que no se pudo verificar (una regla del producto, el estado de la base, el comportamiento de un teléfono) va escrita en la respuesta, en una lista corta al final.
