@@ -1082,6 +1082,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     }
 
     final duty = s.dutyPost;
+    final state = s.dutyState;
     final shift = s.shift;
     final sup = s.supervisors.isEmpty ? null : s.supervisors.first;
     if (sup != null && s.online) _photo(sup['avatar_path'] as String?);
@@ -1099,9 +1100,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final shiftText = coverText != null
         ? coverText
         : duty != null
-        ? (s.dutyConfirmed
-            ? 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}'
-            : 'Pendiente de enviar · el servidor aún no confirma su turno')
+        ? switch (state) {
+            DutyState.confirmed => 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}',
+            DutyState.unconfirmed =>
+              'En turno · sin confirmar${s.store.contextAt != null ? ' desde las ${hhmm(s.store.contextAt!)}' : ''} (sin señal)',
+            _ => 'Pendiente de enviar · el servidor aún no confirma su turno',
+          }
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
             : 'Turno sin iniciar');
@@ -1129,11 +1133,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 ),
               ),
               const SizedBox(width: 10),
-              GuardChip(text: duty == null ? 'Sin iniciar' : (s.dutyConfirmed ? 'En turno' : 'Pendiente'), on: duty != null && s.dutyConfirmed),
+              GuardChip(
+                  text: duty == null
+                      ? 'Sin iniciar'
+                      : switch (state) {
+                          DutyState.confirmed => 'En turno',
+                          DutyState.unconfirmed => 'Sin confirmar',
+                          _ => 'Pendiente',
+                        },
+                  on: duty != null && state == DutyState.confirmed),
             ],
           ),
         ),
         _syncCard(s),
+        if (duty != null && s.store.recoveredAt != null) _recoveredCard(s),
         if (coverWaiting)
           GuardCard(
             color: const Color(0xFFFFF4E5),
@@ -1349,6 +1362,23 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
           bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
         ),
+      ),
+    );
+  }
+
+  /// El turno se recuperó del servidor (el teléfono lo había perdido): lo anotado sin señal antes pudo no llegar.
+  Widget _recoveredCard(GuardSession s) {
+    final since = s.store.dutySince;
+    return GuardCard(
+      color: const Color(0xFFFFF4E5),
+      border: gAmber,
+      child: InkWell(
+        onTap: () => s.store.setRecovered(null).then((_) => _changed()),
+        child: Text(
+            'Su turno se recuperó del servidor${since != null ? ' (recibió el puesto a las ${hhmm(since)})' : ''}. '
+            'Si anotó algo sin señal antes de que el teléfono se reiniciara, pudo no llegar: avise a su supervisor. '
+            'Toque aquí para quitar este aviso.',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: gAmber)),
       ),
     );
   }
