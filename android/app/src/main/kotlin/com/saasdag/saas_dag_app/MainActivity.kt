@@ -57,6 +57,7 @@ class MainActivity : FlutterActivity() {
         current = this
         PanicAlarm.ensureChannels(this)
         GuardNotice.ensureChannel(this)
+        RoundAlarm.ensureChannel(this)
         GuardNotice.capture(intent)
     }
 
@@ -76,6 +77,7 @@ class MainActivity : FlutterActivity() {
                 "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
                 "takeNotice" -> result.success(GuardNotice.take())
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
+                "stopRoundAlarm" -> { RoundAlarm.stop(this); result.success(true) }
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
                 "canFullScreen" -> {
                     val nm = getSystemService(NotificationManager::class.java)
