@@ -47,3 +47,9 @@
 - R10: ronda vencida con "Sin señales" abierta del guarda a cargo = espera (`held_at`, nota una vez en esa alerta, tope 12 h); si al volver todos los puntos llegaron, queda hecha sin alerta.
 - Cliente: `client_patrol_day(p_site, p_day)`. Prueba `supabase/tests/rondas_contrato.sql`.
 - NO incluido: ronda no hecha dentro de la cadena de "nadie responde" (PR 2, con el núcleo de alertas), foto de referencia del punto, monitoreo, condómino.
+
+## El puesto manda e identidad estable del teléfono (2026-12-18)
+- `phone_key` en Android = hash de `ANDROID_ID` (`PhoneId`, canal `saasdag/alarm` → `androidId`): sobrevive a borrar datos y reinstalar; la app doble de Xiaomi tiene otra. Web: UUID guardado como antes. La llave vieja (`phone_key1`) se pasa una vez con `phone_key_link` (registro aprobado, turno y llave de pánico la siguen).
+- De turno, solo el teléfono del puesto (`private.guard_duty_phone`) trabaja: otro teléfono no manda latidos válidos, no inicia turno ni recibe puesto, y ve "Está de turno en otro teléfono" (pánico sí). Aviso amarillo "Guarda en otro teléfono". Si el del puesto calla ≥ Sin señales (mín. 6 min) y el otro reporta dentro del sitio, lo toma (aviso amarillo).
+- Sin turno, `guard_phone_claim` cierra las otras sesiones del guarda. Si el teléfono del turno vuelve sin datos, aviso amarillo "Teléfono del guarda se reinició".
+- Las rondas no tienen el candado en el servidor (solo la pantalla); pendiente si se quiere.

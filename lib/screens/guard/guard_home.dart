@@ -25,6 +25,7 @@ import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'guard_alert_chat.dart';
 import 'guard_faults_page.dart';
+import 'duty_phone.dart';
 import 'guard_checklist.dart';
 import 'guard_entry.dart';
 import 'guard_incident.dart';
@@ -93,6 +94,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     NoticeRouter.instance.pending.removeListener(_openCaseNotice);
     NoticeRouter.instance.pending.removeListener(_voyNotice);
+    DutyPhone.otherSince.removeListener(_changed);
     PanicContext.guardSend = null;
     PanicContext.guardCancel = null;
     PanicContext.guardInfo = null;
@@ -239,6 +241,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   final Set<String> _cancelledPanics = {};
 
+  Future<void> _claimPhone() async {
+    try {
+      await DutyPhone.claim(widget.profile.id);
+    } catch (e) {
+      // Sin señal: el latido (cada 3 min) y "Reintentar" vuelven a preguntar; nunca bloquea por falta de respuesta.
+      debugPrint('El puesto manda: sin respuesta del servidor ($e)');
+    }
+  }
+
   void _changed() {
     if (mounted) setState(() {});
     _syncDutyService();
@@ -292,6 +303,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     setState(() => _loading = false);
     // Llave de pánico sin sesión: si después le cambian la clave, el pánico sigue saliendo.
     unawaited(PhoneId.get().then((k) => PanicTicket.refresh(widget.profile.id, phoneKey: k)));
+    // El puesto manda: ¿este teléfono es el del turno? (sin turno gana este y las otras sesiones se cierran).
+    DutyPhone.otherSince.addListener(_changed);
+    unawaited(_claimPhone());
     _syncDutyService();
     // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
     if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
@@ -1000,13 +1014,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Pantalla ─────────────────────────
 
-  Widget _simple(String title, String sub, {List<Widget> extra = const []}) {
+  Widget _simple(String title, String sub, {List<Widget> extra = const [], Future<void> Function()? onRetry}) {
     return GuardPage(
       title: 'Guarda',
       children: [
         GuardTitle(title, sub: sub),
         ...extra,
-        GuardButton(icon: Icons.refresh_rounded, label: 'Reintentar', color: gNavy, onTap: () => _s?.refresh()),
+        GuardButton(icon: Icons.refresh_rounded, label: 'Reintentar', color: gNavy, onTap: onRetry ?? () => _s?.refresh()),
         GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _signOut),
       ],
     );
@@ -1024,6 +1038,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         for (final n in nationalEmergency)
           GuardButton(icon: n.icon, label: 'Llamar: ${n.label} · ${n.phone}', color: gRed, onTap: () => callNumber(n.phone)),
       ]);
+    }
+    final other = DutyPhone.otherSince.value;
+    if (other != null) {
+      // El pánico sigue en la página (GuardPage lo muestra); cerrar sesión también.
+      return _simple(
+          'Está de turno en otro teléfono',
+          'Su turno está en otro teléfono desde las ${hhmm(other)}. Desde este no puede trabajar el turno. '
+              'Entregue el puesto en ese teléfono o pida a su supervisor que lo pase. Si es una emergencia, el pánico funciona aquí.',
+          onRetry: _claimPhone);
     }
     if (s.sites.isEmpty) {
       return _simple('No tiene sitio asignado', 'Llame a su supervisor para que lo asignen a un sitio.');
