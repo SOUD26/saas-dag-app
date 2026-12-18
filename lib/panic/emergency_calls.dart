@@ -1,18 +1,64 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../supabase.dart';
 import '../util/clock.dart';
 
-/// Números de emergencia nacionales de Guatemala (gratis desde cualquier teléfono, aun sin saldo).
-const nationalEmergency = <EmergencyNumber>[
-  EmergencyNumber('police', 'Policía (PNC)', '110'),
-  EmergencyNumber('fire', 'Bomberos Voluntarios (ambulancia)', '122'),
-  EmergencyNumber('fire', 'Bomberos Municipales', '123'),
-  EmergencyNumber('medical', 'Cruz Roja', '125'),
-];
+/// Números de emergencia nacionales del país de la empresa (columna `countries.emergency_numbers`, llega con `my_country`).
+/// Mientras no se sepa el país se usan los de Guatemala (gratis desde cualquier teléfono, aun sin saldo).
+/// Lo último que llegó queda guardado en el teléfono: sin señal, y en la pantalla de entrar, se siguen mostrando.
+class EmergencyRules {
+  static const _prefsKey = 'emergency_numbers1';
+  static const _guatemala = <EmergencyNumber>[
+    EmergencyNumber('police', 'Policía (PNC)', '110'),
+    EmergencyNumber('fire', 'Bomberos Voluntarios (ambulancia)', '122'),
+    EmergencyNumber('fire', 'Bomberos Municipales', '123'),
+    EmergencyNumber('medical', 'Cruz Roja', '125'),
+  ];
+
+  static List<EmergencyNumber> current = _guatemala;
+
+  /// Lee la lista del país (`emergency_numbers` dentro de la respuesta de `my_country`). Vacía o dañada = no cambia nada.
+  static List<EmergencyNumber>? parse(Object? raw) {
+    if (raw is! List) return null;
+    final out = <EmergencyNumber>[
+      for (final m in raw)
+        if (m is Map && '${m['phone'] ?? ''}'.trim().isNotEmpty) EmergencyNumber.fromMap(m),
+    ];
+    return out.isEmpty ? null : out;
+  }
+
+  /// Aplica el país de quien entró y lo guarda para la próxima vez.
+  static Future<void> apply(Object? raw) async {
+    final list = parse(raw);
+    if (list == null) return;
+    current = list;
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_prefsKey, jsonEncode(raw));
+    } catch (_) {}
+  }
+
+  /// Al abrir la app: los últimos números conocidos (la pantalla de entrar no tiene empresa todavía).
+  static Future<void> restore() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final saved = p.getString(_prefsKey);
+      final list = saved == null ? null : parse(jsonDecode(saved));
+      if (list != null) current = list;
+    } catch (_) {}
+  }
+
+  /// La policía (primer número de tipo policía, o el primero de la lista): el botón grande del pánico.
+  static EmergencyNumber get police =>
+      current.firstWhere((n) => n.kind == 'police', orElse: () => current.first);
+}
+
+List<EmergencyNumber> get nationalEmergency => EmergencyRules.current;
 
 class EmergencyNumber {
   const EmergencyNumber(this.kind, this.label, this.phone);
@@ -54,7 +100,7 @@ Future<void> callNumber(String phone) async {
 }
 
 /// Pantalla después de enviar el pánico (guarda): llamar a un toque. Funciona sin internet
-/// (la llamada usa la línea del teléfono; 110, 122, 123 y 125 no necesitan saldo).
+/// (la llamada usa la línea del teléfono; los números nacionales no necesitan saldo).
 Future<void> showEmergencyCalls(
   BuildContext context, {
   required bool queued,
@@ -107,6 +153,12 @@ class PanicHelpStatus {
     return ('PÁNICO ENVIADO',
         'Su alarma ya salió. Aquí verá quién la atiende en cuanto alguien responda. Póngase a salvo y llame si puede.');
   }
+}
+
+/// «110, 122, 123 y 125»
+String _phonesText(List<EmergencyNumber> l) {
+  final p = [for (final n in l) n.phone];
+  return p.length < 2 ? p.join() : '${p.sublist(0, p.length - 1).join(', ')} y ${p.last}';
 }
 
 class EmergencyCallsPage extends StatefulWidget {
@@ -216,14 +268,14 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
                   ),
                 ),
                 const SizedBox(height: 18),
-                _btn(Icons.local_police_rounded, 'Policía', '110', main: true),
+                _btn(Icons.local_police_rounded, 'Policía', EmergencyRules.police.phone, main: true),
                 if (sp != null && sp.isNotEmpty)
                   _btn(Icons.support_agent_rounded, supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName!.split(' ').first}', sp,
                       main: true),
                 for (final n in local) _btn(n.icon, n.label, n.phone),
-                for (final n in nationalEmergency.skip(1)) _btn(n.icon, n.label, n.phone),
+                for (final n in nationalEmergency.where((n) => n != EmergencyRules.police)) _btn(n.icon, n.label, n.phone),
                 const SizedBox(height: 8),
-                const Text('110, 122, 123 y 125 son gratis, aún sin saldo.',
+                Text('${_phonesText(nationalEmergency)} son gratis, aún sin saldo.',
                     textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 16)),
                 const SizedBox(height: 14),
                 OutlinedButton(

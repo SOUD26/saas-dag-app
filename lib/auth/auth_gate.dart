@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../alerts/alert_live.dart';
 import '../legal/terms_gate.dart';
 import '../models/profile.dart';
+import '../panic/emergency_calls.dart' show EmergencyRules;
 import '../panic/panic.dart';
 import '../push/push.dart';
 import '../screens/admin/admin_home.dart';
@@ -54,6 +55,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _verifyTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(_verifySession()));
+    unawaited(EmergencyRules.restore()); // últimos números de emergencia del país (también para la pantalla de entrar)
     unawaited(_verifySession());
     _load();
     // Invitación pendiente: si entró con Google, la dirección de vuelta puede perder el código.
