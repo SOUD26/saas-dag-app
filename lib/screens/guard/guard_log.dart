@@ -225,7 +225,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
         // 1) Un solo toque: todo en orden. Manda el mensaje "Sin novedad" con la hora; no hay que escribir.
         SizedBox(
           height: 76,
-          child: GuardMainButton(label: 'Sin novedad', color: gGreen, busy: _busy, onTap: _busy ? null : () => _save('sin_novedad')),
+          child: GuardMainButton(label: 'SIN NOVEDAD', color: gOkFill, busy: _busy, onTap: _busy ? null : () => _save('sin_novedad')),
         ),
         const Padding(
           padding: EdgeInsets.fromLTRB(4, 8, 4, 20),

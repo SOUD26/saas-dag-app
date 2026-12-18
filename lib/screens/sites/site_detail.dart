@@ -837,7 +837,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         PhotoReportsSiteCard(
             siteId: s.id!, contacts: s.contacts, asAdmin: widget.asAdmin),
       if (s.approved && s.id != null && AppModules.on('rondas'))
-        PatrolSiteCard(siteId: s.id!, siteName: s.name),
+        PatrolSiteCard(siteId: s.id!, siteName: s.name, asAdmin: widget.asAdmin),
       if (s.approved) _logCard(),
       _contactsCard(s),
       _surveyCard(s),
@@ -872,7 +872,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         if (s.lat != null && s.lng != null)
           _row('Ubicación',
               '${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)}'),
-        _row('Rondas con QR',
+        _row('El cliente pide rondas',
             s.roundsRequired ? 'Sí · ${_every(s.roundsEvery)}' : 'No'),
         _row('Control de visitas', s.visitorControl ? 'Sí' : 'No'),
         if (s.visitorControl && !widget.asAdmin)
@@ -1224,10 +1224,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.id != null && AppModules.on('rondas'))
         _hubRow(
           icon: Icons.qr_code_scanner_rounded,
-          title: 'Rondas con QR',
-          small: s.roundsRequired ? _every(s.roundsEvery) : 'No',
-          onTap: () => _sub('Rondas con QR',
-              (s) => [PatrolSiteCard(siteId: s.id!, siteName: s.name)]),
+          title: 'Rondas',
+          small: 'Puntos con foto o QR, horario y lo que ve el cliente',
+          onTap: () => _sub('Rondas',
+              (s) => [PatrolSiteCard(siteId: s.id!, siteName: s.name, asAdmin: widget.asAdmin)]),
         ),
     ];
     final missingEmergency = o?['missing_emergency'] as String?;

@@ -56,7 +56,7 @@ String chatTime(String? iso) {
 
 /// Una burbuja del chat. [isNew] = mensaje que la persona aún no había leído; [mine] = lo escribió ella.
 Widget alertChatBubble(BuildContext context, Map<String, dynamic> m,
-    {required bool last, required bool isNew, required bool mine}) {
+    {required bool last, required bool isNew, required bool mine, PhotoLink? photo}) {
   final role = (m['author_role'] as String?) ?? 'staff';
   final info = _roles[role] ?? _roles['staff']!;
   final label = mine ? 'Yo · ${info.label}' : '${info.label}${m['author_name'] != null ? ' · ${m['author_name']}' : ''}';
@@ -109,10 +109,82 @@ Widget alertChatBubble(BuildContext context, Map<String, dynamic> m,
         ]),
         const SizedBox(height: 4),
         Text(m['body'] as String? ?? '', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        if (m['kind'] == 'photo_done' && photo != null) ...[
+          const SizedBox(height: 8),
+          _photoThumb(context, photo),
+        ],
         const SizedBox(height: 4),
         Text(chatTime(m['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
       ]),
     ),
+  );
+}
+
+/// La foto que mandó el guarda para un pedido de foto: enlace firmado o la razón de por qué no se ve.
+class PhotoLink {
+  const PhotoLink({this.url, this.note});
+  final String? url;
+  final String? note;
+}
+
+/// Busca la foto de un pedido de foto (alerta con source = 'photo'). La foto vive en el depósito
+/// `photo_reports` y su ruta está en photo_tasks (no en alerts.photo_path, que es de las fotos de
+/// incidente): por eso antes el expediente decía "Foto enviada" y no la mostraba.
+Future<PhotoLink?> loadRequestPhoto(Map<String, dynamic>? a) async {
+  if (a == null || a['source'] != 'photo' || a['source_id'] == null) return null;
+  final id = a['source_id'] as String;
+  // Ruta con la que el guarda la sube (empresa/sitio/pedido.jpg). Monitoreo y cliente no leen photo_tasks,
+  // pero el depósito sí les deja ver la foto que ellos pidieron.
+  var path = '${a['company_id']}/${a['site_id']}/$id.jpg';
+  try {
+    final t = await supabase.from('photo_tasks').select('photo_path, photo_deleted_at').eq('id', id).maybeSingle();
+    if (t != null) {
+      if (t['photo_deleted_at'] != null) return const PhotoLink(note: 'La foto ya se borró por el tiempo de guardado.');
+      final pp = t['photo_path'] as String?;
+      if (pp == null) return const PhotoLink(note: 'La foto todavía no llega al servidor.');
+      path = pp;
+    }
+  } catch (_) {}
+  try {
+    final url = await supabase.storage.from('photo_reports').createSignedUrl(path, 3600);
+    return PhotoLink(url: url);
+  } catch (_) {
+    return const PhotoLink(note: 'No se pudo cargar la foto ahora. Vuelva a abrir el caso.');
+  }
+}
+
+Widget _photoThumb(BuildContext context, PhotoLink p) {
+  final url = p.url;
+  if (url == null) return Text(p.note ?? 'Sin foto.', style: const TextStyle(color: AppColors.muted, fontSize: 15));
+  return GestureDetector(
+    onTap: () => showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        child: Stack(children: [
+          InteractiveViewer(child: Image.network(url, fit: BoxFit.contain)),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IconButton.filled(
+                tooltip: 'Cerrar', onPressed: () => Navigator.of(ctx).pop(), icon: const Icon(Icons.close_rounded)),
+          ),
+        ]),
+      ),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.network(url,
+            height: 220,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) =>
+                const Text('No se pudo cargar la foto.', style: TextStyle(color: AppColors.muted))),
+      ),
+      const SizedBox(height: 4),
+      const Text('Toque la foto para verla grande', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+    ]),
   );
 }
 
@@ -220,6 +292,20 @@ class AlertChat extends StatefulWidget {
 }
 
 class _AlertChatState extends State<AlertChat> {
+
+  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
+  bool _photoAsked = false;
+
+  void _askPhoto() {
+    if (_photoAsked || !_msgs.any((m) => m['kind'] == 'photo_done')) return;
+    _photoAsked = true;
+    loadRequestPhoto(_alert).then((p) {
+      if (!mounted) return;
+      // Sin enlace (sin señal o aún subiendo): se vuelve a intentar en la próxima recarga.
+      if (p?.url == null) _photoAsked = false;
+      setState(() => _photo = p);
+    });
+  }
   Map<String, dynamic>? _alert;
   List<Map<String, dynamic>> _msgs = [];
   bool _loaded = false;
@@ -235,7 +321,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -251,6 +337,7 @@ class _AlertChatState extends State<AlertChat> {
         _loaded = true;
         _failed = false;
       });
+      _askPhoto();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -286,7 +373,7 @@ class _AlertChatState extends State<AlertChat> {
           ),
         for (var i = 0; i < _msgs.length; i++)
           alertChatBubble(context, _msgs[i],
-              last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me),
+              last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me, photo: _photo),
         if (widget.canAct && _alert?['guard_id'] != null) ...[
           const SizedBox(height: 10),
           FilledButton.icon(
@@ -320,6 +407,20 @@ class AlertChatPage extends StatefulWidget {
 }
 
 class _AlertChatPageState extends State<AlertChatPage> {
+
+  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
+  bool _photoAsked = false;
+
+  void _askPhoto() {
+    if (_photoAsked || !_msgs.any((m) => m['kind'] == 'photo_done')) return;
+    _photoAsked = true;
+    loadRequestPhoto(_alert).then((p) {
+      if (!mounted) return;
+      // Sin enlace (sin señal o aún subiendo): se vuelve a intentar en la próxima recarga.
+      if (p?.url == null) _photoAsked = false;
+      setState(() => _photo = p);
+    });
+  }
   Map<String, dynamic>? _alert;
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
   bool _locAsked = false;
@@ -386,7 +487,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -407,6 +508,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         _loaded = true;
         _failed = false;
       });
+      _askPhoto();
       if (grew) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -421,7 +523,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, site_id, source, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
@@ -608,7 +710,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                 ]),
               ),
             alertChatBubble(context, _msgs[i],
-                last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me),
+                last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me, photo: _photo),
           ],
           if (resolved)
             Padding(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../place.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
@@ -10,7 +11,9 @@ import 'patrol_print.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/clock.dart';
 
-// Rondas con puntos QR. Diseño: `plan-rondas-qr-y-sin-senal` y `rondas-por-zona` (2026-12-15).
+// Rondas. Diseño: `plan-rondas-qr-y-sin-senal`, `rondas-por-zona` (2026-12-15) y contrato de rondas v1.2 (2026-12-18):
+// método por sitio (foto o QR), horario fijo o aleatorio con garantía, "Validar GPS" medido al punto marcado,
+// y lo que ve el cliente (resumen o detalle; solo lo cambia el administrador).
 // El administrador y el supervisor del sitio crean los puntos (el código se asigna solo), imprimen el QR
 // y fijan cada cuánto toca la ronda. El servidor crea las rondas, vence las que no se hacen y avisa al supervisor.
 // "Rondas por zona" (apagado por defecto): cada punto pertenece a un puesto (zona) y cada puesto tiene su ronda,
@@ -32,6 +35,10 @@ String _everyText(int minutes) {
 
 const _everyOptions = [60, 120, 180, 240, 360, 480];
 const _windowOptions = [15, 30, 45, 60];
+const _minRoundOptions = [2, 3, 4, 5, 6, 8, 10, 12];
+const _gapOptions = [30, 45, 60, 90, 120, 180];
+const _shiftOptions = [8, 12, 24];
+const _keepOptions = [15, 30, 60, 90, 180];
 
 /// Las opciones de la lista MÁS el valor guardado si no está entre ellas (p. ej. 90 min puesto desde otro lado):
 /// así la pantalla muestra lo que de verdad hay y guardar no lo cambia sin avisar.
@@ -47,8 +54,12 @@ class PatrolPoint {
         instructions = m['instructions'] as String?,
         code = m['code'] as String,
         postId = m['post_id'] as String?,
-        active = (m['active'] as bool?) ?? true;
+        active = (m['active'] as bool?) ?? true,
+        located = m['lat'] != null && m['lng'] != null,
+        radius = (m['radius_m'] as num?)?.toInt() ?? 30;
   final String id;
+  final bool located; // tiene su lugar marcado: la distancia se mide al punto
+  final int radius;
   String name;
   String? instructions;
   String code;
@@ -70,9 +81,10 @@ class PatrolZone {
 
 /// Tarjeta de la ficha del sitio.
 class PatrolSiteCard extends StatefulWidget {
-  const PatrolSiteCard({super.key, required this.siteId, required this.siteName});
+  const PatrolSiteCard({super.key, required this.siteId, required this.siteName, this.asAdmin = false});
   final String siteId;
   final String siteName;
+  final bool asAdmin;
 
   @override
   State<PatrolSiteCard> createState() => _PatrolSiteCardState();
@@ -112,7 +124,7 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
       if (st == null) {
         line = 'No se pudo cargar';
       } else if (!enabled) {
-        line = points == 0 ? 'Sin puntos · toque para crear los QR' : 'Apagadas · ${_pointsText(points)}';
+        line = points == 0 ? 'Apagadas · toque para crear los puntos' : 'Apagadas · ${_pointsText(points)}';
       } else if (st['by_zone'] == true) {
         final zones = [for (final z in (st['zones'] as List? ?? const [])) Map<String, dynamic>.from(z as Map)]
             .where((z) => ((z['points'] as num?)?.toInt() ?? 0) > 0)
@@ -124,7 +136,10 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
           color = kOrange;
         }
       } else {
-        line = 'Cada ${_everyText((st['every_minutes'] as num).toInt())} · ${_pointsText(points)}';
+        line = st['schedule_mode'] == 'random'
+            ? 'Al azar, mínimo ${st['min_rounds_per_shift']} por turno · ${_pointsText(points)}'
+            : 'Cada ${_everyText((st['every_minutes'] as num).toInt())} · ${_pointsText(points)}';
+        if (st['method'] == 'photo') line = 'Con foto · $line';
         if (last == 'missed') {
           line += ' · última: no hecha (${st['last_scanned']} de ${st['last_total']})';
           color = kOrange;
@@ -140,16 +155,16 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
         onTap: () async {
-          await Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => PatrolPage(siteId: widget.siteId, siteName: widget.siteName)));
+          await Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => PatrolPage(siteId: widget.siteId, siteName: widget.siteName, asAdmin: widget.asAdmin)));
           await _load();
         },
         child: Row(children: [
-          Icon(Icons.qr_code_2_rounded, color: color),
+          Icon(st?['method'] == 'photo' ? Icons.photo_camera_rounded : Icons.qr_code_2_rounded, color: color),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Rondas con QR', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const Text('Rondas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               Text(line, style: TextStyle(color: color)),
             ]),
           ),
@@ -161,9 +176,12 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
 }
 
 class PatrolPage extends StatefulWidget {
-  const PatrolPage({super.key, required this.siteId, required this.siteName, this.testData});
+  const PatrolPage({super.key, required this.siteId, required this.siteName, this.asAdmin = false, this.testData});
   final String siteId;
   final String siteName;
+
+  /// Solo el administrador cambia lo que ve el cliente y cuánto se guardan las fotos (el servidor lo hace cumplir).
+  final bool asAdmin;
 
   /// Datos de prueba (sin servidor) para la prueba de diseño: points, posts, settings, zones, rounds, scanned.
   @visibleForTesting
@@ -182,6 +200,14 @@ class _PatrolPageState extends State<PatrolPage> {
   bool _byZone = false;
   int _every = 120;
   int _window = 30;
+  String? _method; // null = todavía no se eligió (sitio que nunca tuvo rondas)
+  String _mode = 'fixed';
+  int _minRounds = 4;
+  int _gap = 60;
+  int _shiftHours = 12;
+  bool _validateGps = true;
+  String _clientView = 'summary';
+  int _keepDays = 30;
   List<PatrolZone> _zones = [];
   List<Map<String, dynamic>> _rounds = [];
   Map<String, int> _scanned = {};
@@ -218,6 +244,14 @@ class _PatrolPageState extends State<PatrolPage> {
     _byZone = set?['by_zone'] == true;
     _every = (set?['every_minutes'] as num?)?.toInt() ?? 120;
     _window = (set?['window_minutes'] as num?)?.toInt() ?? 30;
+    _method = set?['method'] as String?;
+    _mode = set?['schedule_mode'] == 'random' ? 'random' : 'fixed';
+    _minRounds = (set?['min_rounds_per_shift'] as num?)?.toInt() ?? 4;
+    _gap = (set?['min_gap_minutes'] as num?)?.toInt() ?? 60;
+    _shiftHours = (set?['shift_hours'] as num?)?.toInt() ?? 12;
+    _validateGps = set?['gps_mode'] != 'record';
+    _clientView = set?['client_view'] == 'detail' ? 'detail' : 'summary';
+    _keepDays = (set?['photo_retention_days'] as num?)?.toInt() ?? 30;
     _zones = [
       for (final p in posts)
         PatrolZone((p as Map)['id'] as String, p['name'] as String,
@@ -241,7 +275,7 @@ class _PatrolPageState extends State<PatrolPage> {
     try {
       final pts = await supabase
           .from('patrol_points')
-          .select('id, name, instructions, code, active, post_id')
+          .select('id, name, instructions, code, active, post_id, lat, lng, radius_m')
           .eq('site_id', widget.siteId)
           .order('sort_order')
           .order('created_at').limit(kMaxRows);
@@ -310,7 +344,7 @@ class _PatrolPageState extends State<PatrolPage> {
         await _load();
       }, ok: ok);
 
-  Future<void> _saveSettings({bool? enabled, bool? byZone}) => _run(() async {
+  Future<void> _saveSettings({bool? enabled, bool? byZone, String? method}) => _run(() async {
         await supabase.rpc('save_patrol_settings', params: {
           'p_site': widget.siteId,
           'p_data': {
@@ -318,10 +352,119 @@ class _PatrolPageState extends State<PatrolPage> {
             'by_zone': byZone ?? _byZone,
             'every_minutes': _every,
             'window_minutes': _window,
+            if ((method ?? _method) != null) 'method': method ?? _method,
+            'schedule_mode': _mode,
+            if (_mode == 'random') 'min_rounds_per_shift': _minRounds,
+            if (_mode == 'random') 'min_gap_minutes': _gap,
+            'shift_hours': _shiftHours,
+            'gps_mode': _validateGps ? 'validate' : 'record',
+            // Lo del cliente y las fotos solo lo manda el administrador (el servidor rechaza al supervisor).
+            if (widget.asAdmin) 'client_view': _clientView,
+            if (widget.asAdmin) 'photo_retention_days': _keepDays,
           },
         });
         await _load();
       }, ok: 'Guardado');
+
+  /// Encender por primera vez: no hay método por defecto, se elige (contrato R7).
+  Future<String?> _askMethod({String? current}) => showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Cómo se marca cada punto?'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.photo_camera_rounded, color: AppColors.navy),
+              title: const Text('Foto'),
+              subtitle: const Text('El guarda toma una foto en cada punto. Nada que imprimir. '
+                  'Marque el lugar de cada punto parado ahí. Necesita la app nueva en el teléfono del guarda.'),
+              selected: current == 'photo',
+              onTap: () => Navigator.pop(ctx, 'photo'),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.qr_code_2_rounded, color: AppColors.navy),
+              title: const Text('Código QR'),
+              subtitle: const Text('Se imprime un QR por punto y el guarda lo escanea.'),
+              selected: current == 'qr',
+              onTap: () => Navigator.pop(ctx, 'qr'),
+            ),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar'))],
+        ),
+      );
+
+  Future<void> _setEnabled(bool v) async {
+    if (v && _method == null) {
+      final m = await _askMethod();
+      if (m == null || !mounted) return;
+      await _saveSettings(enabled: true, method: m);
+      return;
+    }
+    await _saveSettings(enabled: v);
+  }
+
+  Future<void> _changeMethod() async {
+    final m = await _askMethod(current: _method);
+    if (m == null || m == _method || !mounted) return;
+    if (_enabled) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(m == 'photo' ? '¿Pasar a rondas con foto?' : '¿Pasar a rondas con QR?'),
+          content: const Text('La ronda que esté en curso se cancela sin alerta; la siguiente ya sale con el método nuevo.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Cambiar')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    await _saveSettings(method: m);
+  }
+
+  /// "Marcar este lugar": el GPS del teléfono, parado en el punto. Desde ahí la distancia se mide al punto.
+  Future<void> _locate(PatrolPoint p) async {
+    int radius = p.radius;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('Marcar el lugar de ${p.name}'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Párese en el punto, al aire libre si se puede, y toque "Marcar aquí". '
+                'Con "Validar GPS", una foto o escaneo más lejos que el radio no cuenta.'),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<int>(
+              initialValue: radius,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Radio del punto'),
+              items: [for (final m in _withCurrent(const [20, 30, 50, 80, 120], radius)) DropdownMenuItem(value: m, child: Text('$m m'))],
+              onChanged: (v) => set(() => radius = v ?? radius),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Marcar aquí')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(() async {
+      final pos = await readPlace(limit: const Duration(seconds: 15));
+      if (!pos.hasFix) throw PostgrestException(message: 'El teléfono no dio ubicación. Active el GPS y vuelva a intentar.');
+      await supabase.rpc('patrol_point_locate', params: {
+        'p_point': p.id,
+        'p_lat': pos.lat,
+        'p_lng': pos.lng,
+        'p_accuracy_m': pos.accuracyM,
+        'p_radius_m': radius,
+      });
+      await _load();
+    }, ok: 'Lugar marcado');
+  }
 
   Future<void> _setByZone(bool v) async {
     final ok = await showDialog<bool>(
@@ -427,7 +570,7 @@ class _PatrolPageState extends State<PatrolPage> {
               ],
               onChanged: (v) => setZone(() => zone = v),
             ),
-          if (p == null)
+          if (p == null && _usesQr)
             const Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text('El código del QR se asigna solo al guardar.', style: TextStyle(color: AppColors.muted)),
@@ -454,7 +597,8 @@ class _PatrolPageState extends State<PatrolPage> {
     final list = [for (final x in _points) x.toSave()];
     if (p == null) {
       list.add({'name': n, 'instructions': i.isEmpty ? null : i, 'active': true, 'post_id': zone});
-      await _savePoints(list, ok: 'Punto creado. Toque "Ver QR" para imprimirlo.');
+      await _savePoints(list,
+          ok: _usesQr ? 'Punto creado. Toque "Ver QR" para imprimirlo.' : 'Punto creado. Toque el punto para marcar su lugar.');
     } else {
       final idx = list.indexWhere((x) => x['id'] == p.id);
       list[idx] = {'id': p.id, 'name': n, 'instructions': i.isEmpty ? null : i, 'active': p.active, 'post_id': zone};
@@ -537,7 +681,7 @@ class _PatrolPageState extends State<PatrolPage> {
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const SectionHead('Horario de rondas'),
+          const SectionHead('Cómo son las rondas'),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Rondas encendidas'),
@@ -545,7 +689,20 @@ class _PatrolPageState extends State<PatrolPage> {
                 ? 'Si una ronda no se hace a tiempo, el supervisor recibe una alerta.'
                 : 'Cree al menos un punto para encenderlas.'),
             value: _enabled,
-            onChanged: _busy || (!hasActive && !_enabled) ? null : (v) => _saveSettings(enabled: v),
+            onChanged: _busy || (!hasActive && !_enabled) ? null : _setEnabled,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(_method == 'photo' ? Icons.photo_camera_rounded : Icons.qr_code_2_rounded, color: AppColors.navy),
+            title: const Text('Método'),
+            subtitle: Text(switch (_method) {
+              'photo' => 'Foto en cada punto',
+              'qr' => 'Código QR en cada punto',
+              _ => 'Se elige al encender las rondas',
+            }),
+            trailing: _method == null
+                ? null
+                : TextButton(onPressed: _busy ? null : _changeMethod, child: const Text('Cambiar')),
           ),
           if (_zones.isNotEmpty)
             SwitchListTile(
@@ -561,6 +718,18 @@ class _PatrolPageState extends State<PatrolPage> {
               child: Text('Horario por defecto de cada zona (cada una puede tener el suyo abajo):',
                   style: TextStyle(color: AppColors.muted)),
             ),
+          const SizedBox(height: 4),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'fixed', label: Text('Horario fijo')),
+              ButtonSegment(value: 'random', label: Text('Al azar')),
+            ],
+            selected: {_mode},
+            onSelectionChanged: _busy ? null : (v) => setState(() => _mode = v.first),
+          ),
+          const SizedBox(height: 10),
+          if (_mode == 'random') ..._randomFields(),
+          if (_mode == 'fixed')
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<int>(
@@ -582,14 +751,131 @@ class _PatrolPageState extends State<PatrolPage> {
               ),
             ),
           ]),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Validar GPS en cada punto'),
+            subtitle: Text(_validateGps
+                ? 'Si el guarda está lejos del punto (o del sitio, si el punto no tiene lugar marcado), no cuenta y avisa.'
+                : 'Cuenta siempre, pero queda guardada la ubicación de cada ${_method == 'photo' ? 'foto' : 'escaneo'}.'),
+            value: _validateGps,
+            onChanged: _busy ? null : (v) => setState(() => _validateGps = v),
+          ),
+          ..._clientFields(),
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton(onPressed: _busy ? null : () => _saveSettings(), child: const Text('Guardar horario')),
+            child: FilledButton(onPressed: _busy ? null : () => _saveSettings(), child: const Text('Guardar')),
           ),
         ]),
       ),
     );
+  }
+
+  List<Widget> _randomFields() {
+    final tramo = _shiftHours * 60 ~/ _minRounds;
+    return [
+      Row(children: [
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: _shiftHours,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Turno de'),
+            items: [for (final h in _shiftOptions) DropdownMenuItem(value: h, child: Text('$h h'))],
+            onChanged: _busy ? null : (v) => setState(() => _shiftHours = v ?? _shiftHours),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: _minRounds,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Mínimo'),
+            items: [for (final m in _withCurrent(_minRoundOptions, _minRounds)) DropdownMenuItem(value: m, child: Text('$m rondas'))],
+            onChanged: _busy ? null : (v) => setState(() => _minRounds = v ?? _minRounds),
+          ),
+        ),
+      ]),
+      Row(children: [
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: _gap,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Separación'),
+            items: [for (final m in _withCurrent(_gapOptions, _gap)) DropdownMenuItem(value: m, child: Text(_everyText(m)))],
+            onChanged: _busy ? null : (v) => setState(() => _gap = v ?? _gap),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: _window,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Plazo'),
+            items: [for (final m in _withCurrent(_windowOptions, _window)) DropdownMenuItem(value: m, child: Text('$m min'))],
+            onChanged: _busy ? null : (v) => setState(() => _window = v ?? _window),
+          ),
+        ),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+          _gap > tramo || _window > tramo
+              ? 'No cabe: con $_minRounds rondas en $_shiftHours h cada tramo dura ${_everyText(tramo)}. '
+                  'Baje la separación o el plazo, o el mínimo de rondas.'
+              : 'Una ronda a una hora al azar en cada tramo de ${_everyText(tramo)} (turnos desde las 6:00), '
+                  'nunca a menos de ${_everyText(_gap)} de la anterior. El guarda no puede saber la hora.',
+          style: TextStyle(color: _gap > tramo || _window > tramo ? AppColors.danger : AppColors.muted),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _clientFields() {
+    final viewText = _clientView == 'detail'
+        ? 'Detalle: hora, punto${_method == 'photo' ? ' y foto' : ''} de cada ronda (sin el nombre del guarda).'
+        : 'Resumen: cuántas rondas se hicieron hoy (por ejemplo, 5 de 6).';
+    if (!widget.asAdmin) {
+      return [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Lo que ve el cliente'),
+          subtitle: Text('$viewText Solo el administrador lo cambia.'),
+        ),
+      ];
+    }
+    return [
+      const Padding(
+        padding: EdgeInsets.only(top: 4, bottom: 6),
+        child: Text('Lo que ve el cliente', style: TextStyle(fontWeight: FontWeight.w700)),
+      ),
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'summary', label: Text('Resumen')),
+          ButtonSegment(value: 'detail', label: Text('Detalle')),
+        ],
+        selected: {_clientView},
+        onSelectionChanged: _busy ? null : (v) => setState(() => _clientView = v.first),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(
+            _clientView == 'detail' && _method == 'photo'
+                ? '$viewText El cliente verá fotos tomadas por los guardas: avíseles (aviso de privacidad).'
+                : viewText,
+            style: const TextStyle(color: AppColors.muted)),
+      ),
+      if (_method == 'photo') ...[
+        const SizedBox(height: 8),
+        DropdownButtonFormField<int>(
+          initialValue: _keepDays,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Las fotos de ronda se borran a los'),
+          items: [for (final d in _withCurrent(_keepOptions, _keepDays)) DropdownMenuItem(value: d, child: Text('$d días'))],
+          onChanged: _busy ? null : (v) => setState(() => _keepDays = v ?? _keepDays),
+        ),
+      ],
+    ];
   }
 
   Widget _zonesCard() {
@@ -631,21 +917,27 @@ class _PatrolPageState extends State<PatrolPage> {
     );
   }
 
+  bool get _usesQr => _method != 'photo';
+
   Widget _pointTile(PatrolPoint p) => ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.qr_code_2_rounded, color: p.active ? AppColors.navy : AppColors.muted),
+        leading: Icon(_usesQr ? Icons.qr_code_2_rounded : Icons.photo_camera_rounded,
+            color: p.active ? AppColors.navy : AppColors.muted),
         title: Text(p.name, style: TextStyle(fontWeight: FontWeight.w700, color: p.active ? null : AppColors.muted)),
         subtitle: Text([
           if (!p.active) 'Desactivado',
           if (!_byZone && _zones.isNotEmpty) _zoneName(p.postId) ?? 'Todo el sitio',
+          p.located ? 'Lugar marcado (${p.radius} m)' : 'Sin lugar marcado: se mide al centro del sitio',
           if (p.instructions != null && p.instructions!.isNotEmpty) p.instructions!,
         ].join(' · ')),
-        onTap: () => _showQr(p),
+        onTap: _usesQr ? () => _showQr(p) : () => _locate(p),
         trailing: PopupMenuButton<String>(
           onSelected: (v) {
             switch (v) {
               case 'qr':
                 _showQr(p);
+              case 'place':
+                _locate(p);
               case 'edit':
                 _editPoint(p);
               case 'code':
@@ -655,9 +947,10 @@ class _PatrolPageState extends State<PatrolPage> {
             }
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'qr', child: Text('Ver QR')),
+            if (_usesQr) const PopupMenuItem(value: 'qr', child: Text('Ver QR')),
+            PopupMenuItem(value: 'place', child: Text(p.located ? 'Volver a marcar el lugar' : 'Marcar este lugar')),
             PopupMenuItem(value: 'edit', child: Text(_zones.isEmpty ? 'Editar nombre' : 'Editar nombre o zona')),
-            const PopupMenuItem(value: 'code', child: Text('Cambiar código (QR nuevo)')),
+            if (_usesQr) const PopupMenuItem(value: 'code', child: Text('Cambiar código (QR nuevo)')),
             PopupMenuItem(value: 'toggle', child: Text(p.active ? 'Desactivar' : 'Activar')),
           ],
         ),
@@ -694,10 +987,13 @@ class _PatrolPageState extends State<PatrolPage> {
               trailing: TextButton.icon(
                   onPressed: _busy ? null : () => _editPoint(null), icon: const Icon(Icons.add_rounded), label: const Text('Agregar'))),
           if (_points.isEmpty)
-            const Text('Aún no hay puntos. Agregue los lugares que el guarda debe recorrer; cada uno tendrá su QR.',
-                style: TextStyle(color: AppColors.muted)),
+            Text(
+                _usesQr
+                    ? 'Aún no hay puntos. Agregue los lugares que el guarda debe recorrer; cada uno tendrá su QR.'
+                    : 'Aún no hay puntos. Agregue los lugares que el guarda debe fotografiar y marque cada lugar parado ahí.',
+                style: const TextStyle(color: AppColors.muted)),
           if (_byZone) ..._groupedPoints() else ..._points.map(_pointTile),
-          if (_points.any((p) => p.active)) ...[
+          if (_usesQr && _points.any((p) => p.active)) ...[
             const SizedBox(height: 8),
             qrPrintSupported
                 ? OutlinedButton.icon(
@@ -730,20 +1026,94 @@ class _PatrolPageState extends State<PatrolPage> {
       _ => ('En curso', AppColors.muted),
     };
     final zone = r['zoned'] == true ? (_zoneName(r['post_id'] as String?) ?? 'Todo el sitio') : null;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(child: Text([_when(r['due_at'] as String?), if (zone != null) zone].join(' · '))),
-        Text('$scanned de $total  '),
-        Pill(label, color),
-      ]),
+    return InkWell(
+      onTap: widget.testData != null ? null : () => _roundDetail(r),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(child: Text([_when(r['due_at'] as String?), if (zone != null) zone].join(' · '))),
+          Text('$scanned de $total  '),
+          Pill(label, color),
+        ]),
+      ),
+    );
+  }
+
+  /// Qué se hizo en una ronda: cada punto con su hora, distancia y foto (si es con foto). Incluye los intentos fuera
+  /// del lugar que no contaron.
+  Future<void> _roundDetail(Map<String, dynamic> r) async {
+    List<Map<String, dynamic>> scans;
+    try {
+      final rows = await supabase
+          .from('patrol_scans')
+          .select('id, point_id, scanned_at, method, photo_path, photo_deleted_at, distance_m, point_distance_m, outside, '
+              'round_id, offline, time_review, is_mocked')
+          .or('round_id.eq.${r['id']},attempt_round_id.eq.${r['id']}')
+          .order('scanned_at')
+          .limit(200);
+      scans = [for (final x in rows) Map<String, dynamic>.from(x)];
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo cargar la ronda. Revise la señal.');
+      return;
+    }
+    final urls = <String, String>{};
+    for (final x in scans) {
+      final path = x['photo_path'] as String?;
+      if (path == null || x['photo_deleted_at'] != null) continue;
+      try {
+        urls[x['id'] as String] = await supabase.storage.from('patrol_photos').createSignedUrl(path, 600);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final names = {for (final p in _points) p.id: p.name};
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ronda ${_when(r['due_at'] as String?)}'),
+        content: SizedBox(
+          width: 420,
+          child: scans.isEmpty
+              ? const Text('No se marcó ningún punto.')
+              : ListView(shrinkWrap: true, children: [
+                  for (final x in scans)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(names[x['point_id']] ?? 'Punto', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(
+                          [
+                            timeOf(DateTime.parse(x['scanned_at'] as String).toLocal()),
+                            x['method'] == 'photo' ? 'foto' : 'QR',
+                            if ((x['point_distance_m'] ?? x['distance_m']) != null)
+                              'a ${((x['point_distance_m'] ?? x['distance_m']) as num).round()} m'
+                                  '${x['point_distance_m'] != null ? ' del punto' : ' del sitio'}',
+                            if (x['round_id'] == null) 'NO CONTÓ (fuera del lugar)',
+                            if (x['offline'] == true) 'enviado sin señal',
+                            if (x['photo_deleted_at'] != null) 'foto ya borrada por antigüedad',
+                          ].join(' · '),
+                          style: TextStyle(color: x['round_id'] == null ? AppColors.danger : AppColors.muted),
+                        ),
+                        if (urls[x['id']] != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.network(urls[x['id']]!, height: 180, fit: BoxFit.cover),
+                            ),
+                          ),
+                      ]),
+                    ),
+                ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar'))],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Rondas con QR')),
+      appBar: AppBar(title: const Text('Rondas')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
