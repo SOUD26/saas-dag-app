@@ -151,9 +151,11 @@ begin
   values (co, s, f1, true, g3, now() - interval '19 minutes', now() - interval '9 minutes', 2) returning * into x;
   update public.patrol_rounds set status = 'cancelled' where site_id = s and post_id = f1 and status = 'pending' and id <> x.id;
   perform private.patrol_tick();
-  r := pg_temp.t(r, 'V3 dos seguidas sin hacer en la misma zona: roja con la zona',
-     exists (select 1 from public.alerts where source = 'round' and source_id = md5(x.id::text || '|red')::uuid
-              and severity = 'red' and title = 'Dos rondas seguidas sin hacer · Fase 1'));
+  -- Desde 2026-12-18 (caso único por guarda y sitio): la segunda se suma al MISMO caso y lo sube a rojo.
+  r := pg_temp.t(r, 'V3 dos seguidas sin hacer en la misma zona: el mismo caso pasa a rojo con la zona',
+     exists (select 1 from public.alerts where id = y.id and severity = 'red' and title = 'Rondas seguidas sin hacer (2) · Fase 1')
+     and (select alert_id from public.patrol_rounds where id = x.id) = y.id
+     and not exists (select 1 from public.alerts where source = 'round' and source_id = md5(x.id::text || '|red')::uuid));
 
   -- ===== Rotación: Ana pasa de Fase 2 a Fase 3; hereda la ronda de Fase 3, no se lleva la de Fase 2 =====
   update public.patrol_rounds set status = 'cancelled' where site_id = s and status = 'pending';
