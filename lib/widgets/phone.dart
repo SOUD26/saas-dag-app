@@ -1,6 +1,7 @@
 // Teléfonos con código de país según el país de la empresa (tabla countries: dial_code y phone_digits).
 // Se escribe el número local (8 dígitos) o completo con "+"; se GUARDA siempre con "+código".
 // Los números viejos (8 dígitos sin código) se siguen leyendo y marcando igual; no se tocó la base.
+import '../panic/emergency_calls.dart' show EmergencyRules;
 import '../supabase.dart';
 
 String _digits(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
@@ -25,6 +26,7 @@ class PhoneRules {
       final r = await supabase.rpc('my_country').timeout(const Duration(seconds: 6));
       final x = _from(r is Map ? r : null);
       if (x != null) current = x;
+      if (r is Map) await EmergencyRules.apply(r['emergency_numbers']);
     } catch (_) {}
   }
 

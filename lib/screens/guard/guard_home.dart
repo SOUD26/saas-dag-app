@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -37,6 +38,7 @@ import 'guard_session.dart';
 import 'guard_store.dart';
 import '../../gps_status.dart';
 import 'guard_beat.dart';
+import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
 import 'pending_report_banner.dart';
 import 'phone_gate.dart';
@@ -399,7 +401,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Iniciar turno ─────────────────────────
 
-  Future<({double? lat, double? lng})> _locate() async {
+  Future<({double? lat, double? lng, double? acc})> _locate() async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -422,6 +424,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
     double? lat;
     double? lng;
+    double? acc;
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -432,12 +435,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         );
         lat = p.latitude;
         lng = p.longitude;
+        acc = p.accuracy;
       }
     } catch (_) {
       // Sin GPS: el servidor lo marca como alerta "sin GPS".
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    return (lat: lat, lng: lng);
+    return (lat: lat, lng: lng, acc: acc);
   }
 
   /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
@@ -554,11 +558,59 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     return false;
   }
 
+  /// Inicio de turno estricto y sin ubicación: se puede iniciar con una selfie en el puesto (turno "sin ubicación":
+  /// el supervisor recibe aviso y el turno se confirma con la primera ubicación del teléfono). Sin interruptor: como siempre.
+  /// Devuelve (seguir, conSelfie).
+  Future<({bool go, bool selfie})> _gpsOrSelfie(GuardSession s) async {
+    final g = await readGpsState();
+    if (g.isOk) return (go: true, selfie: false);
+    if (!s.strictStart) return (go: await _ensureGps(), selfie: false);
+    if (!mounted) return (go: false, selfie: false);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => guardFrame(
+        ctx,
+        AlertDialog(
+          title: Text(g.title),
+          content: const Text('Lo mejor es activar la ubicación (GPS). Si está en un lugar sin señal de GPS, puede iniciar con una '
+              'selfie en el puesto: su supervisor recibe un aviso y el turno se confirma cuando el teléfono mande su ubicación '
+              'dentro del puesto (si pasan 10 minutos sin ubicación, el aviso pasa a rojo).'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop('no'), child: const Text('Ahora no')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop('selfie'), child: const Text('Iniciar con selfie')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop('gps'), child: Text(g.action)),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'selfie') return (go: true, selfie: true);
+    if (choice == 'gps') return (go: await _ensureGps(), selfie: false);
+    return (go: false, selfie: false);
+  }
+
+  /// Selfie en el puesto: solo cámara (frontal), comprimida. Se guarda en el teléfono hasta que se pueda enviar.
+  Future<String?> _takeSelfie(String id) async {
+    try {
+      final x = await ImagePicker().pickImage(
+          source: ImageSource.camera, maxWidth: 1280, imageQuality: 60, preferredCameraDevice: CameraDevice.front);
+      if (x == null) return null;
+      return await keepPhoto(x.path, 'inicio_$id');
+    } on Exception {
+      if (mounted) {
+        await showDone(context,
+            title: 'No se pudo abrir la cámara', sub: 'Sin ubicación y sin selfie no se puede iniciar el turno.', color: gRed, icon: Icons.no_photography_rounded);
+      }
+      return null;
+    }
+  }
+
   Future<void> _startShift() async {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null) return;
-    if (!await _ensureGps()) return;
+    final gate = await _gpsOrSelfie(s);
+    if (!gate.go) return;
+    final withSelfie = gate.selfie;
     // Xiaomi/Redmi/Poco: sin "Otros permisos" y la prueba de alarma no se inicia turno (#1). Solo aquí.
     if (!mounted || !await ensureAlarmReady(context) || !mounted) return;
     s.startLost = false;
@@ -577,9 +629,24 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       // Si la empresa exige teléfonos registrados, este debe estarlo (solo el inicio de turno).
       if (!await ensurePhoneAllowed(context, siteId: siteId)) return;
       if (!mounted) return;
-      final pos = await _locate();
-      if (!mounted) return;
       final id = newId();
+      String? selfie;
+      final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+      if (withSelfie) {
+        if (companyId == null) return;
+        selfie = await _takeSelfie(id);
+        if (selfie == null || !mounted) return;
+      }
+      var pos = (lat: null as double?, lng: null as double?, acc: null as double?);
+      if (!withSelfie) pos = await _locate();
+      if (!mounted) return;
+      // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
+      if (selfie == null && s.strictStart && (pos.lat == null || (pos.acc ?? 0) > 100)) {
+        if (companyId == null) return;
+        selfie = await _takeSelfie(id);
+        if (selfie == null || !mounted) return;
+        pos = (lat: null, lng: null, acc: null);
+      }
       await s.enqueue(GuardOp(
         id: id,
         kind: 'verification',
@@ -595,12 +662,27 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           'p_matched_guard_id': null,
           'p_lat': pos.lat,
           'p_lng': pos.lng,
+          'p_accuracy_m': pos.acc,
           'p_fallback_reason': 'reconocimiento facial no instalado',
-          'p_photo_path': null,
+          'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
           'p_happened_at': DateTime.now().toUtc().toIso8601String(),
           'p_phone_key': await PhoneId.get(),
         },
       ));
+      if (selfie != null) {
+        // Va después del inicio (la cola envía en orden): sube la selfie a la ruta que el servidor ya anotó.
+        await s.enqueue(GuardOp(
+          id: newId(),
+          kind: 'verif_photo',
+          label: 'Selfie de inicio de turno',
+          at: DateTime.now(),
+          params: {
+            'local_path': selfie,
+            'path': '$companyId/$siteId/$id.jpg',
+            'p_verification_id': id,
+          },
+        ));
+      }
       await s.sync();
       if (!mounted) return;
       // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
@@ -619,10 +701,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         }
         await showDone(context,
             title: 'El inicio de turno no se aceptó',
-            sub: '$why\nSu supervisor ya fue avisado. Puede seguir y recibir su puesto.',
+            sub: s.strictStart
+                ? '$why\nSu supervisor ya fue avisado. Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'
+                : '$why\nSu supervisor ya fue avisado. Puede seguir y recibir su puesto.',
             color: gOrange,
             icon: Icons.error_rounded);
         if (!mounted) return;
+        if (s.strictStart) return;
       } else if (s.store.results[id] != null) {
         // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
         // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
