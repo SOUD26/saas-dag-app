@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../place.dart';
+import '../../push/native_alarm.dart';
 import '../../supabase.dart';
 import 'files.dart';
 import 'guard_session.dart';
@@ -20,6 +21,8 @@ import 'readers.dart' show newId;
 /// cada punto o le toma una foto con la cámara. Funciona sin señal: el QR se valida con el md5 que bajó, la foto se
 /// guarda en el teléfono, y todo sale por la cola con su hora y su ubicación.
 /// Con "Validar GPS" y el lugar del punto marcado, el teléfono avisa ANTES de enviar si el guarda está lejos.
+/// Ronda no hecha: la tarjeta roja sigue a la vista mientras la alerta que ve el admin esté abierta (misma fuente:
+/// patrol_guard_state → 'missed'). Al tener la app abierta se calla la alarma de ronda y la alerta anota "vio el aviso".
 class PatrolPanel extends StatefulWidget {
   const PatrolPanel({super.key, required this.session, required this.siteId});
   final GuardSession session;
@@ -31,6 +34,8 @@ class PatrolPanel extends StatefulWidget {
 
 class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
   Map<String, dynamic>? _round;
+  List<Map<String, dynamic>> _missed = const [];
+  final Set<String> _seenSent = {};
   String _method = 'qr';
   bool _validate = true;
   String? _prefix; // carpeta de las fotos de ronda: <empresa>/<sitio>
@@ -59,6 +64,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     if (old.siteId != widget.siteId) {
       _round = null;
+      _missed = const [];
       _rang = false;
       _fromCache();
       _load();
@@ -67,7 +73,33 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _load();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(NativeAlarm.stopRoundAlarm()); // el guarda ya está mirando su pantalla
+      _load();
+    }
+  }
+
+  bool get _onScreen => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  static List<Map<String, dynamic>> _missedOf(Map<String, dynamic> m) => [
+        for (final x in (m['missed'] as List<dynamic>? ?? const []))
+          if (x is Map) Map<String, dynamic>.from(x),
+      ];
+
+  /// Con la app a la vista: calla la alarma y anota en la alerta que el guarda vio la ronda no hecha
+  /// (no cuenta como respuesta: la escalera al supervisor sigue igual).
+  Future<void> _ack() async {
+    if (!_onScreen || (_round == null && _missed.isEmpty)) return;
+    unawaited(NativeAlarm.stopRoundAlarm());
+    for (final m in _missed) {
+      final id = m['id'] as String?;
+      if (id == null || m['seen'] == true || !_seenSent.add(id)) continue;
+      try {
+        await supabase.rpc('patrol_missed_seen', params: {'p_round': id}).timeout(const Duration(seconds: 12));
+      } catch (_) {
+        _seenSent.remove(id); // sin señal: se intenta en la próxima consulta
+      }
+    }
   }
 
   @override
@@ -83,6 +115,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     if (c == null) return;
     final r = c['round'];
     _round = r is Map ? Map<String, dynamic>.from(r) : null;
+    _missed = _missedOf(c);
     _settings(c);
     final saved = DateTime.tryParse(c['server_time'] as String? ?? '');
     final at = DateTime.tryParse(c['saved_at'] as String? ?? '');
@@ -104,6 +137,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _round = round is Map ? Map<String, dynamic>.from(round) : null;
+        _missed = _missedOf(m);
         _settings(m);
         if (server != null) _skew = server.difference(DateTime.now().toUtc());
       });
@@ -113,6 +147,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
         HapticFeedback.heavyImpact();
       }
       if (_round == null) _rang = false;
+      unawaited(_ack());
     } catch (_) {
       // Sin señal: se queda con lo último que bajó.
     }
@@ -320,12 +355,63 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final round = _roundCard();
+    if (_missed.isEmpty) return round ?? const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _missedCard(),
+      if (round != null) round,
+    ]);
+  }
+
+  /// Ronda(s) no hecha(s) de este guarda con la alerta todavía abierta: lo mismo que ve el admin.
+  Widget _missedCard() {
+    final red = _missed.any((m) => m['red'] == true);
+    String when(Map<String, dynamic> m) {
+      final a = DateTime.tryParse(m['due_at'] as String? ?? '');
+      final b = DateTime.tryParse(m['expires_at'] as String? ?? '');
+      return a == null || b == null ? '' : '${hhmm(a)} a ${hhmm(b)}';
+    }
+
+    return GuardCard(
+      color: const Color(0xFFFDECEA),
+      border: gRed,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Icon(Icons.warning_amber_rounded, color: gRed, size: 34),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+                red ? 'Dos rondas seguidas sin hacer' : (_missed.length == 1 ? 'Ronda no hecha' : '${_missed.length} rondas no hechas'),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: gRed)),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        for (final m in _missed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              [
+                'Ronda de ${when(m)}',
+                if (m['post_name'] is String) m['post_name'],
+                '${m['scanned'] ?? 0} de ${m['total'] ?? 0} puntos',
+              ].join(' · '),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          ),
+        const SizedBox(height: 6),
+        const Text('Su supervisor ya recibió la alerta. Haga la próxima ronda a tiempo.',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: gRed)),
+      ]),
+    );
+  }
+
+  Widget? _roundCard() {
     final r = _round;
-    if (r == null) return const SizedBox.shrink();
+    if (r == null) return null;
     final exp = DateTime.tryParse(r['expires_at'] as String? ?? '');
     final left = exp == null ? 0 : (exp.difference(_now).inSeconds / 60).ceil();
-    // Venció hace rato: la alerta ya salió; la tarjeta se va cuando el servidor lo confirme.
-    if (left < -10) return const SizedBox.shrink();
+    // Venció hace rato: la alerta ya salió; la tarjeta roja de "no hecha" la reemplaza cuando el servidor lo confirme.
+    if (left < -10) return null;
     final points = _points;
     final done = points.where((p) => p['done'] == true).length;
     final all = points.isNotEmpty && done == points.length;

@@ -85,6 +85,11 @@ object GuardNotice {
     }
 
     fun show(context: Context, data: Map<String, String>) {
+        // Ronda no hecha / sin empezar: suena como despertador hasta que la abran (no es un aviso que suena una vez).
+        if (data["kind"] == "patrol_alarm") {
+            RoundAlarm.show(context, data)
+            return
+        }
         ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val open = Intent(context, MainActivity::class.java).apply {

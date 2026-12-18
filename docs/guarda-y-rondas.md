@@ -46,4 +46,14 @@
 - Push `patrol` al abrir la ronda y a la mitad del plazo (`private.patrol_notify`, `patrol_rounds.notified_at`/`reminded_at`).
 - R10: ronda vencida con "Sin señales" abierta del guarda a cargo = espera (`held_at`, nota una vez en esa alerta, tope 12 h); si al volver todos los puntos llegaron, queda hecha sin alerta.
 - Cliente: `client_patrol_day(p_site, p_day)`. Prueba `supabase/tests/rondas_contrato.sql`.
-- NO incluido: ronda no hecha dentro de la cadena de "nadie responde" (PR 2, con el núcleo de alertas), foto de referencia del punto, monitoreo, condómino.
+- NO incluido: registrar la ronda como tipo propio en el núcleo de alertas (PR 2; hoy cae en «otro» y escala con `case_escalate_tick` como cualquier naranja), foto de referencia del punto, monitoreo, condómino.
+
+## Ronda vencida: el guarda la ve y le suena (2026-12-18)
+- Causa de la falla de Isaac: `patrol_guard_state` solo devolvía la ronda `pending`; al pasar a `missed` desaparecía del teléfono mientras el admin veía la alerta. Ahora devuelve también `missed` (`private.patrol_my_missed`): rondas no hechas del guarda (`guard_id`), últimas 12 h, con su alerta `round` abierta. Se van cuando supervisor/admin cierran la alerta.
+- Push `patrol_alarm` (`push_outbox.kind`; send-push lo manda como `notice` con `kind`): a la mitad del plazo SOLO si no marcó ningún punto (`patrol_notify`), y al vencer (`private.patrol_alarm_missed`, dedupe `patrol:<id>:vencida`; solo si el guarda sigue con un puesto del sitio). APK viejo: aviso normal.
+- Teléfono: `RoundAlarm.kt`, canal `ronda_alarma_v1`, tono de DESPERTADOR del teléfono (`USAGE_ALARM`), naranja, `FLAG_INSISTENT` hasta que lo toquen o abran la app (máx. 30 min). Distinto del pánico (sirena, pantalla roja, servicio). `PatrolPanel` lo calla con la app a la vista (`stopRoundAlarm`).
+- `public.patrol_missed_seen(round)`: con la app a la vista anota «el guarda vio el aviso HH:MM» en la alerta (`patrol_rounds.alarm_seen_at`). No es respuesta: no toca `first_response_at` ni mensajes del guarda, la escalera sigue. Prueba `supabase/tests/ronda_vencida_alarma.sql`.
+
+## Rondas no hechas: un caso por guarda y sitio; avisos al guarda (2026-12-18)
+- `private.patrol_missed_alert`: si el guarda ya tiene un caso de rondas abierto en el sitio (y zona), la ronda se suma (`patrol_rounds.alert_id`, título «Rondas no hechas (N)» / «Rondas seguidas sin hacer (N)», detalle con cada ronda, aviso al supervisor). «Dos seguidas» sube ese caso a rojo; ya no se crea la alerta roja aparte (`md5(ronda|red)`). Caso cerrado no se reabre: la siguiente abre otro.
+- Avisos al guarda: `case_close` solo le avisa con falta; `alert_respond`/`alert_arrive` solo si `private.guard_in_alert(a)` (pánico, incidente, foto no tomada, o él escribió en la alerta); un mensaje escrito (`text`) siempre. Pánico sin cambios. Prueba `supabase/tests/rondas_caso_unico_avisos.sql`.
