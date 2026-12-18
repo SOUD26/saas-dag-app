@@ -233,50 +233,65 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       builder: (ctx) => guardFrame(
         ctx,
         StatefulBuilder(
-          builder: (ctx, set) => AlertDialog(
-            title: Text(
-                withIssue
-                    ? (request ? '¿Qué pasa?' : '¿Qué pasa en $point?')
-                    : (request ? '¿Todo en orden?' : '¿Todo en orden en $point?'),
-                style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
-            content: withIssue
-                ? TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    maxLines: 3,
-                    maxLength: 300,
-                    style: const TextStyle(fontSize: 19),
-                    decoration: const InputDecoration(hintText: 'Ej.: portón sin candado'),
-                  )
-                : (request ? Text(point, style: const TextStyle(fontSize: 19, color: gSoft)) : null),
-            actionsOverflowDirection: VerticalDirection.down,
-            actions: withIssue
-                ? [
-                    TextButton(
-                      onPressed: () => set(() => withIssue = false),
-                      child: const Text('Volver', style: TextStyle(fontSize: 18)),
+          builder: (ctx, set) => Dialog(
+            insetPadding: const EdgeInsets.all(20),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                      withIssue
+                          ? (request ? '¿Qué pasa?' : '¿Qué pasa en $point?')
+                          : (request ? '¿Todo en orden?' : '¿Todo en orden en $point?'),
+                      style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                  const SizedBox(height: 10),
+                  if (withIssue) ...[
+                    TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      maxLines: 3,
+                      maxLength: 300,
+                      style: const TextStyle(fontSize: 19),
+                      decoration: const InputDecoration(hintText: 'Ej.: portón sin candado'),
                     ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: gOrange),
-                      onPressed: () {
+                    const SizedBox(height: 8),
+                    GuardMainButton(
+                      label: 'Enviar con novedad',
+                      color: gRed,
+                      onTap: () {
                         final txt = ctrl.text.trim();
                         if (txt.isEmpty) return;
                         Navigator.of(ctx).pop((ok: false, issue: txt));
                       },
-                      child: const Text('Enviar con novedad', style: TextStyle(fontSize: 18)),
                     ),
-                  ]
-                : [
+                    const SizedBox(height: 6),
                     TextButton(
-                      onPressed: () => set(() => withIssue = true),
-                      child: const Text('Hay una novedad', style: TextStyle(fontSize: 18, color: gOrange)),
+                      onPressed: () => set(() => withIssue = false),
+                      child: const Text('Volver', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                     ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: gGreen),
-                      onPressed: () => Navigator.of(ctx).pop((ok: true, issue: null)),
-                      child: const Text('Sí, sin novedad', style: TextStyle(fontSize: 18)),
+                  ] else ...[
+                    if (request) Text(point, style: const TextStyle(fontSize: 19, color: gSoft)),
+                    const SizedBox(height: 18),
+                    // Dos botones grandes del mismo tamaño (pedido de Isaac 2026-12-18): SIN NOVEDAD en verde y
+                    // HAY NOVEDAD en rojo. Antes "Hay una novedad" era un enlace de texto fácil de pasar por alto.
+                    GuardMainButton(
+                      label: 'SIN NOVEDAD',
+                      color: gOkFill,
+                      onTap: () => Navigator.of(ctx).pop((ok: true, issue: null)),
+                    ),
+                    const SizedBox(height: 12),
+                    GuardMainButton(
+                      label: 'HAY NOVEDAD',
+                      color: gRed,
+                      onTap: () => set(() => withIssue = true),
                     ),
                   ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -337,8 +352,6 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
         },
       ));
       setState(() => _done.add(id));
-    GuardProgress.markDone(id);
-    GuardProgress.setPending(_tasks.where((x) => !_done.contains(x['id'])).length);
       GuardProgress.markDone(id);
       GuardProgress.setPending(_tasks.where((x) => !_done.contains(x['id'])).length);
       unawaited(s.sync());
