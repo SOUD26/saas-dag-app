@@ -18,16 +18,17 @@ class SessionGuard {
   /// Quién era (para mandar, sin sesión, los pánicos que le quedaron en la cola).
   static String? lastUserId;
 
-  /// ¿Este error de `getUser()` significa "el servidor ya no reconoce la sesión"?
-  /// Falta de señal o fallo del servidor (5xx, tiempo agotado) NO cuentan.
+  /// ¿Este error significa "el servidor ya no reconoce la sesión"?
+  /// Falta de señal o fallo del servidor (5xx, tiempo agotado) NO cuentan. Tampoco `bad_jwt`: el servidor lo da
+  /// también cuando el boleto solo VENCIÓ (app quieta más de una hora), y eso se arregla renovándolo, no saliendo.
+  /// La prueba de verdad es la renovación: si cerraron la sesión, falla con `refresh_token_not_found`/`session_not_found`.
   static bool isRevokedError(Object e) {
     if (e is AuthRetryableFetchException) return false;
     if (e is AuthSessionMissingException) return false;
     if (e is! AuthException) return false;
     final code = (e.code ?? '').toLowerCase();
-    if (code == 'session_not_found' || code == 'refresh_token_not_found' || code == 'bad_jwt' || code == 'user_not_found') {
-      return true;
-    }
+    if (code == 'session_not_found' || code == 'refresh_token_not_found' || code == 'user_not_found') return true;
+    if (code.isNotEmpty) return false; // bad_jwt y cualquier otro motivo con nombre: no es "sesión cerrada"
     final status = int.tryParse(e.statusCode ?? '');
     return status == 401 || status == 403;
   }
@@ -40,7 +41,7 @@ class SessionGuard {
     if (_checking || supabase.auth.currentSession == null) return;
     _checking = true;
     try {
-      await supabase.auth.getUser();
+      await _ask();
     } catch (e) {
       if (isRevokedError(e)) {
         wasGuard = isGuard;
@@ -53,6 +54,19 @@ class SessionGuard {
       }
     } finally {
       _checking = false;
+    }
+  }
+
+  /// Boleto vencido: primero se renueva (si la sesión fue cerrada, la renovación lo dice). Si el servidor dice
+  /// `bad_jwt` (venció justo entre medio), se renueva y se pregunta una sola vez más.
+  static Future<void> _ask() async {
+    if (supabase.auth.currentSession?.isExpired ?? false) await supabase.auth.refreshSession();
+    try {
+      await supabase.auth.getUser();
+    } on AuthException catch (e) {
+      if ((e.code ?? '').toLowerCase() != 'bad_jwt') rethrow;
+      await supabase.auth.refreshSession();
+      await supabase.auth.getUser();
     }
   }
 }

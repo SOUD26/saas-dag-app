@@ -16,4 +16,10 @@ void main() {
     expect(SessionGuard.isRevokedError(Exception('SocketException')), isFalse);
     expect(SessionGuard.isRevokedError(AuthSessionMissingException()), isFalse);
   });
+
+  test('boleto vencido (bad_jwt) NO cierra la sesión: se renueva', () {
+    // Caso real 18/12: app quieta 70 min, al abrir /user respondió 403 bad_jwt "token is expired" y la app sacó al guarda.
+    expect(SessionGuard.isRevokedError(const AuthException('token is expired', statusCode: '403', code: 'bad_jwt')), isFalse);
+    expect(SessionGuard.isRevokedError(const AuthException('x', statusCode: '403', code: 'otro_motivo')), isFalse);
+  });
 }

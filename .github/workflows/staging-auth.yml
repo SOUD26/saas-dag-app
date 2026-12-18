@@ -1,0 +1,51 @@
+name: staging-auth
+
+# Ajustes de Auth SOLO del STAGING (vculwfdymwjfekrhwiwj), leídos de ci/staging-auth.json.
+# Hoy: permiso de entrada (JWT) de 5 min, para probar rápido lo que pasa cuando vence (Isaac, 2026-12-18).
+# La base real NO se toca: el ref está fijo aquí y el paso se niega si fuera el de la real.
+# Se lanza al subir un cambio de ci/staging-auth.json (o de este archivo) a app-login o a una rama claude/*, o a mano.
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-login, 'claude/**']
+    paths: ['ci/staging-auth.json', '.github/workflows/staging-auth.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-auth
+  cancel-in-progress: false
+
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      REAL_REF: tkjgavqmiyinhnvvckvo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aplicar ajustes de Auth al staging
+        env:
+          STG_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$STG_REF" = "$REAL_REF" ]; then echo "::error::El ref es el de la base real: no se toca."; exit 1; fi
+          if [ -z "${STG_TOKEN:-}" ]; then echo "::error::Falta el secreto STAGING_SUPABASE_ACCESS_TOKEN."; exit 1; fi
+          jq -e 'type == "object" and (keys - ["jwt_exp"] | length == 0)' ci/staging-auth.json >/dev/null \
+            || { echo "::error::ci/staging-auth.json solo admite jwt_exp."; exit 1; }
+          code=$(curl -sS -o /tmp/r.json -w '%{http_code}' -X PATCH \
+            "https://api.supabase.com/v1/projects/$STG_REF/config/auth" \
+            -H "Authorization: Bearer $STG_TOKEN" -H 'Content-Type: application/json' \
+            --data @ci/staging-auth.json)
+          if [ "$code" != "200" ]; then echo "::error::La Management API respondió $code"; jq -r '.message? // empty' /tmp/r.json; exit 1; fi
+          echo "Respuesta del cambio: $(jq -c '{jwt_exp}' /tmp/r.json)"
+          want=$(jq -r .jwt_exp ci/staging-auth.json)
+          # El cambio tarda en verse: se comprueba hasta 2 min y FALLA si no quedó (nunca se da por hecho).
+          for i in $(seq 1 12); do
+            got=$(curl -sS "https://api.supabase.com/v1/projects/$STG_REF/config/auth" -H "Authorization: Bearer $STG_TOKEN" | jq -r .jwt_exp)
+            echo "intento $i: jwt_exp=$got"
+            if [ "$got" = "$want" ]; then echo "Staging: permiso de entrada = $got s" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::El staging sigue con jwt_exp=$got (se pidió $want)."; exit 1
