@@ -34,6 +34,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - La bitácora anota qué columnas cambiaron en datos personales, nunca los valores.
 - Visitantes: la foto del DPI/licencia se guarda (decisión de Isaac, asume el riesgo) en el bucket privado `visitor_docs`; el guarda la sube pero no la ve; solo el admin de la empresa y el súper admin la ven y la borran (borrado a `audit_log`). El guarda no ve el historial de visitas ni el número completo del documento (solo los últimos 4).
 - **El guarda trabaja con el teléfono de la empresa y el APK** (Isaac, 2026-11-27), no en la web; en última instancia con su propio teléfono y su propio usuario. Los avisos con pantalla bloqueada solo existen en el APK.
+- **Sesión y turno (Isaac, 2026-12-18):** todo cambio que pueda sacar al guarda de la app o cerrarle el turno se prueba también con la app quieta MÁS tiempo del que dura el permiso de entrada (JWT; en staging dura 5 min, en la real 1 h) y sin señal. Un permiso vencido (`bad_jwt`) nunca es "sesión cerrada": solo lo es si la renovación falla (`SessionGuard`).
 - App del guarda: todo registro lleva id creado en el teléfono y su hora (`p_happened_at`); se envía por la cola de `guard_store.dart`. Una función nueva que use el guarda debe ser idempotente por ese id.
 
 ## Política anti-parches (obligatoria)
