@@ -167,5 +167,33 @@ begin
     pg_temp.fails(format('select public.trigger_panic_ticket(%L, %L, %L)', tk, gen_random_uuid(), s), '42501'));
   reset role;
 
+  -- Pánico presionado con la cuenta desactivada que se queda en la cola: al reactivar NO revive.
+  -- Bitácora simulada: baja hace 2 h, alta hace 1 h (en una transacción todas las horas serían iguales).
+  perform set_config('request.jwt.claims', '{}', true);
+  update public.profiles set active = true where id = a;
+  update public.audit_log set at = now() - interval '2 hours' where target_user = a and action = 'user_deactivated';
+  update public.audit_log set at = now() - interval '1 hour' where target_user = a and action = 'user_activated';
+  perform pg_temp.como(a);
+  r := pg_temp.t(r, 'K12 reactivada: el pánico presionado mientras estaba desactivada se rechaza para siempre (22023)',
+    pg_temp.fails(format('select public.trigger_panic(%L, %L, null, null, null, %L)',
+                         gen_random_uuid(), s, now() - interval '90 minutes'), '22023'));
+  perform public.trigger_panic(gen_random_uuid(), s, null, null, null, now() - interval '10 minutes');
+  perform public.trigger_panic(gen_random_uuid(), s, null, null, null, now() - interval '3 hours');
+  reset role;
+  r := pg_temp.t(r, 'K13 reactivada: el pánico presionado después del alta sí llega',
+    exists (select 1 from public.panic_events where sender_id = a and happened_at > now() - interval '11 minutes'));
+  r := pg_temp.t(r, 'K14 el presionado ANTES de la baja (sin señal) también llega',
+    exists (select 1 from public.panic_events where sender_id = a and happened_at <= now() - interval '2 hours'));
+  r := pg_temp.t(r, 'K15 el rechazado no dejó pánico ni alerta',
+    (select count(*) from public.panic_events where sender_id = a) = 2);
+  -- El caso que preguntó Isaac: baja hace 40 días, alta ayer, pánico de la cola presionado hace 35 días.
+  update public.audit_log set at = now() - interval '40 days' where target_user = a and action = 'user_deactivated';
+  update public.audit_log set at = now() - interval '1 day' where target_user = a and action = 'user_activated';
+  perform pg_temp.como(a);
+  r := pg_temp.t(r, 'K16 reactivada un mes después: el pánico viejo de la cola NO suena',
+    pg_temp.fails(format('select public.trigger_panic(%L, %L, null, null, null, %L)',
+                         gen_random_uuid(), s, now() - interval '35 days'), '22023'));
+  reset role;
+
   raise exception E'\nINFORME:%', r;
 end $$;

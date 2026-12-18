@@ -47,7 +47,8 @@ begin
   select count(*) into n from public.push_outbox where dedupe_key like 'case_closed:' || y::text || '%';
   r := pg_temp.t(r, 'C1 cerrar una marca amarilla no avisa al guarda', n = 0);
   select title || ' | ' || body into v from public.push_outbox where dedupe_key like 'case_closed:' || o::text || '%';
-  r := pg_temp.t(r, 'C2 el aviso del caso naranja dice número, sitio y quién', v like 'Se cerró el caso #%' and v like '%Sitio Cierre%' and v like '%Administración%');
+  -- Desde 2026-12-18 (Isaac): un cierre justificado no le pide nada al guarda: no se le avisa.
+  r := pg_temp.t(r, 'C2 cerrar un caso naranja justificado NO avisa al guarda', v is null);
 
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
   values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'vieja', now() - interval '30 hours') returning id into y;

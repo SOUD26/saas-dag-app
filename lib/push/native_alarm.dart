@@ -110,6 +110,14 @@ class NativeAlarm {
     } catch (_) {}
   }
 
+  /// Calla la alarma de ronda (la ronda ya está a la vista en la pantalla del guarda).
+  static Future<void> stopRoundAlarm() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('stopRoundAlarm');
+    } catch (_) {}
+  }
+
   /// Turno activo: notificación fija "Turno activo en Sitio X" que evita que Android duerma la app (solo APK).
   static Future<void> dutyStart(String site) async {
     if (!available) return;
