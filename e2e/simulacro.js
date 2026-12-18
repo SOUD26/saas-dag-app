@@ -115,11 +115,13 @@ async function escribir(p, textoNota) {
   console.log('Esperando que nazca el aviso del turno sin llegada…');
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
   console.log(`  alerta #${alerta.case_no} (${alerta.severity})`);
-  const N = alerta.case_no;
+  // Motor nuevo (paso 3): un aviso nace SIN número de caso; lo recibe al pasar al administrador.
+  if (alerta.case_no != null) throw new Error(`El aviso nació con número de caso #${alerta.case_no}; con el motor nuevo solo los casos llevan número`);
 
   await paso('1. Puesto sin guarda: UNA alerta roja, la ven los tres', todos, async () => {
     await ui.tap(adm, /Alertas/, { wait: 3000 });
-    const a = await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda`));
+    const a = await verRefrescando(adm, /El puesto sigue sin guarda/);
+    if (/#null/.test(a)) throw new Error('La pantalla muestra "#null" en un aviso sin número de caso');
     if (cuenta(a, /El puesto sigue sin guarda/g) !== 1) throw new Error('El administrador ve la alerta repetida');
     // "Supervisor sin actividad" es otro hecho (el supervisor de prueba espera ~14 min sin tocar la app): no cuenta aquí.
     const abiertas = (await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`))
@@ -169,6 +171,11 @@ async function escribir(p, textoNota) {
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
     await ui.see(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
+    // Al pasar al administrador se vuelve caso: ahora sí lleva número.
+    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 120000 })).case_no;
     await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda[\\s\\S]*Pasada a ti|#${N} · El puesto sigue sin guarda[\\s\\S]*Por revisar|#${N} · El puesto sigue sin guarda[\\s\\S]*Sin responder`));
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
