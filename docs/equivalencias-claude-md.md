@@ -5,7 +5,7 @@ Líneas se refieren al `CLAUDE.md` anterior (159 líneas). Cero pérdida: cada l
 | Sección original | Líneas | Ahora en |
 |---|---|---|
 | # SaaS-DAG — contexto para Claude | 1-19 | `CLAUDE.md` |
-| Reglas que no se rompen | 21-37 | `docs/reglas-que-no-se-rompen.md` |
+| Reglas que no se rompen | 21-37 | `CLAUDE.md` (se queda; decisión del coordinador) |
 | Reglas de trabajo (2026-12-01) | 39-45 | `CLAUDE.md` |
 | Diseño de pantallas: texto en filas (2026-12-12, error repetido) | 47-51 | `docs/pantallas-y-diseno.md` |
 | Horas en pantalla (2026-12-13) | 53-56 | `docs/pantallas-y-diseno.md` |
