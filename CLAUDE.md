@@ -75,6 +75,7 @@ Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. 
 - **Las migraciones solo las aplica el CI al fusionar** (primero staging, luego la real). Nunca aplicarlas a mano ni por MCP en la base real. El archivo en `supabase/migrations` lleva una fecha posterior a la última existente; no se renombra una migración ya aplicada.
 - Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
 - Fechas de migración: antes de fusionar, revisar que ninguna otra migración de `app-login` tenga la misma versión (2026-12-17: el paso 2 chocó dos veces, con `20261217140000` y `20261217150000`; staging frenó ambas). Usar una hora poco común (p. ej. `…193000`).
+- **Clave cambiada = sesión cerrada en el teléfono (2026-12-18):** un disparador en `auth.users` sube `session_epochs.epoch` cada vez que cambia `encrypted_password` (quien la cambie) y al guarda le manda un aviso de datos `wake`; la app (`lib/auth/session_guard.dart`, desde `AuthGate`) compara `my_session_epoch()` al abrir, al volver a primer plano, cada minuto y con el aviso, y si cambió muestra «Su clave cambió» (`NoAccessScreen`, «Entrar de nuevo» + llamadas de emergencia) SIN cerrar el turno. Sin señal no decide nada. Prueba `sesion_revocada_al_cambiar_clave.sql`. Pendiente aparte: alerta al admin si el guarda no vuelve a entrar.
 
 ## Datos y contraseñas
 - El historial (`audit_log`, alertas, bitácoras, expedientes) NUNCA se borra ni se limpia; lo viejo se cierra con nota.
