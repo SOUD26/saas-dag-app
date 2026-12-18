@@ -78,6 +78,14 @@ begin
   r := pg_temp.t(r, 'A9c sin GPS con una selfie que no es de este inicio: rechazado',
     pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, null, null, 'x', %L, now(), %L)$q$,
       v_cid, s1, c1::text || '/' || s1::text || '/otra.jpg', k1), '22023'));
+  r := pg_temp.t(r, 'A9a2 a ~120 m con precisión de 5 m: fuera, rechazado',
+    pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, 14.60108, -90.5, 'x', null, now(), %L, 5)$q$,
+      gen_random_uuid(), s1, k1), '22023'));
+  r := pg_temp.t(r, 'A9a3 a ~120 m pero el GPS dice ±50 m: distancia menos precisión cae dentro del radio, se acepta',
+    (select r_id from public.record_verification(gen_random_uuid(), s1, null, 'shift_start', 'password_fallback', null, null, 14.60108, -90.5, 'x', null, now(), k1, 50)) is not null);
+  r := pg_temp.t(r, 'A9a4 precisión peor que 100 m sin selfie: cuenta como sin GPS y se rechaza',
+    pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now(), %L, 150)$q$,
+      gen_random_uuid(), s1, k1), '22023'));
   select * into h from public.record_verification(gen_random_uuid(), s1, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now() - interval '3 minutes', k1);
   r := pg_temp.t(r, 'A9d registrado y dentro del perímetro: inicia', h.r_id is not null and h.r_within);
   reset role;
@@ -105,6 +113,19 @@ begin
   r := pg_temp.t(r, 'A9i primer latido dentro del perímetro: se confirma solo y cierra el aviso',
     (select location_state from public.shift_verifications where id = v_id) = 'confirmed'
     and (select reviewed_at is not null from public.alerts where source = 'verification' and source_id = v_id));
+
+  -- A9: precisión peor que 100 m + selfie = "sin ubicación" (se guarda sin coordenadas).
+  v_cid := gen_random_uuid(); v_path := c1::text || '/' || s1::text || '/' || v_cid::text || '.jpg';
+  perform pg_temp.as_user(g4);
+  reset role;
+  update public.guard_sites set active = true where guard_id = g3;
+  perform pg_temp.as_user(g3);
+  select * into h from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, 14.9, -90.9, 'x', v_path, now(), k1, 400);
+  reset role;
+  r := pg_temp.t(r, 'A9l precisión de 400 m + selfie: queda "sin ubicación" sin coordenadas malas',
+    (select location_state from public.shift_verifications where id = h.r_id) = 'pending'
+    and (select lat from public.shift_verifications where id = h.r_id) is null);
+  delete from public.shift_verifications where id = h.r_id;
 
   -- A9: primer latido FUERA = roja.
   v_cid := gen_random_uuid(); v_path := c1::text || '/' || s1::text || '/' || v_cid::text || '.jpg';

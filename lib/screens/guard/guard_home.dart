@@ -401,7 +401,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Iniciar turno ─────────────────────────
 
-  Future<({double? lat, double? lng})> _locate() async {
+  Future<({double? lat, double? lng, double? acc})> _locate() async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -424,6 +424,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
     double? lat;
     double? lng;
+    double? acc;
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -434,12 +435,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         );
         lat = p.latitude;
         lng = p.longitude;
+        acc = p.accuracy;
       }
     } catch (_) {
       // Sin GPS: el servidor lo marca como alerta "sin GPS".
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    return (lat: lat, lng: lng);
+    return (lat: lat, lng: lng, acc: acc);
   }
 
   /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
@@ -635,8 +637,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         selfie = await _takeSelfie(id);
         if (selfie == null || !mounted) return;
       }
-      final ({double? lat, double? lng}) pos = withSelfie ? (lat: null, lng: null) : await _locate();
+      var pos = (lat: null as double?, lng: null as double?, acc: null as double?);
+      if (!withSelfie) pos = await _locate();
       if (!mounted) return;
+      // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
+      if (selfie == null && s.strictStart && (pos.lat == null || (pos.acc ?? 0) > 100)) {
+        if (companyId == null) return;
+        selfie = await _takeSelfie(id);
+        if (selfie == null || !mounted) return;
+        pos = (lat: null, lng: null, acc: null);
+      }
       await s.enqueue(GuardOp(
         id: id,
         kind: 'verification',
@@ -652,6 +662,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           'p_matched_guard_id': null,
           'p_lat': pos.lat,
           'p_lng': pos.lng,
+          'p_accuracy_m': pos.acc,
           'p_fallback_reason': 'reconocimiento facial no instalado',
           'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
           'p_happened_at': DateTime.now().toUtc().toIso8601String(),

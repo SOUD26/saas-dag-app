@@ -97,13 +97,19 @@ $$;
 
 -- ───────────────────────── Inicio de turno (A3 + A9) ─────────────────────────
 -- Misma firma de siempre. Interruptor apagado = idéntico a la versión anterior.
+-- Se reemplaza la firma anterior por una con un parámetro más AL FINAL y con valor por defecto (precisión del GPS en metros):
+-- los APK viejos siguen llamando con los 13 de antes y funcionan igual.
+drop function if exists public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid);
 create or replace function public.record_verification(
   p_client_id uuid, p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real,
   p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text,
-  p_photo_path text, p_happened_at timestamptz default null, p_phone_key uuid default null)
+  p_photo_path text, p_happened_at timestamptz default null, p_phone_key uuid default null,
+  p_accuracy_m real default null)
 returns table (r_id uuid, r_within boolean, r_flagged boolean, r_reason text)
 language plpgsql security definer set search_path = '' as $$
 declare
+  v_lat double precision := p_lat;
+  v_lng double precision := p_lng;
   v public.shift_verifications%rowtype;
   rec record;
   v_co uuid;
@@ -141,17 +147,21 @@ begin
       from public.sites s join public.guard_sites gs on gs.site_id = s.id
      where s.id = p_site_id and s.active and gs.guard_id = (select auth.uid()) and gs.active;
     if found then   -- si no está asignado, register_verification lo rechaza con su mensaje de siempre
-      if p_lat is null or p_lng is null then
+      -- Precisión del GPS (en metros) peor que 100 = no sirve: se trata como "sin GPS" (selfie).
+      if v_lat is null or v_lng is null or coalesce(p_accuracy_m, 0) > 100 then
         v_nogps := true;
+        v_lat := null;
+        v_lng := null;
         if p_photo_path is null or p_client_id is null
            or p_photo_path <> v_site.company_id::text || '/' || p_site_id::text || '/' || p_client_id::text || '.jpg' then
           raise exception 'sin ubicación: tome una selfie en el puesto para iniciar el turno' using errcode = '22023';
         end if;
       else
         v_dist := 6371000 * 2 * asin(least(1, sqrt(
-            power(sin(radians(p_lat - v_site.lat) / 2), 2)
-            + cos(radians(v_site.lat)) * cos(radians(p_lat)) * power(sin(radians(p_lng - v_site.lng) / 2), 2))));
-        if v_dist > v_site.radius_m then
+            power(sin(radians(v_lat - v_site.lat) / 2), 2)
+            + cos(radians(v_site.lat)) * cos(radians(v_lat)) * power(sin(radians(v_lng - v_site.lng) / 2), 2))));
+        -- Se descuenta la precisión que reporta el propio GPS: un error de unos metros no deja el puesto sin abrir.
+        if v_dist - greatest(coalesce(p_accuracy_m, 0), 0) > v_site.radius_m then
           raise exception 'fuera del perímetro del sitio (a % m): debe estar en el puesto para iniciar el turno', round(v_dist)
             using errcode = '22023';
         end if;
@@ -160,7 +170,7 @@ begin
   end if;
 
   select * into rec from public.register_verification(p_site_id, p_device_id, p_kind, p_method, p_face_score,
-                                                     p_matched_guard_id, p_lat, p_lng, p_fallback_reason, p_photo_path);
+                                                     p_matched_guard_id, v_lat, v_lng, p_fallback_reason, p_photo_path);
   update public.shift_verifications
      set client_id = p_client_id, happened_at = private.device_time(p_happened_at), offline = private.is_offline(p_happened_at),
          location_state = case when v_nogps then 'pending' end
@@ -168,14 +178,14 @@ begin
   if v_nogps then
     update public.alerts
        set photo_path = p_photo_path,
-           detail = 'Inició turno SIN ubicación (GPS apagado o sin señal), con selfie en el puesto. Se confirma con su primera ubicación; '
+           detail = 'Inició turno SIN ubicación (GPS apagado, sin señal o muy impreciso), con selfie en el puesto. Se confirma con su primera ubicación; '
                     || 'si pasan 10 minutos sin ubicación pasa a roja.'
      where source = 'verification' and source_id = rec.r_id;
   end if;
   return query select rec.r_id, rec.r_within, rec.r_flagged, rec.r_reason;
 end $$;
-revoke all on function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid) from public, anon;
-grant execute on function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid) to authenticated;
+revoke all on function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real) from public, anon;
+grant execute on function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real) to authenticated;
 
 -- Recibir el puesto (A3): estricto = siempre se valida el teléfono (atrasado o sin llave también). Cambiar de puesto
 -- (rotate_post) no se revisa, como siempre: el guarda ya está en turno.
