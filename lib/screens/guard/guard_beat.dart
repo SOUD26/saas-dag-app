@@ -9,7 +9,7 @@ import '../../place.dart';
 import 'guard_session.dart';
 import 'readers.dart' show newId;
 
-/// Latido del teléfono: mientras el guarda está de turno, cada 5 minutos avisa al servidor que el teléfono
+/// Latido del teléfono: mientras el guarda está de turno, cada 3 minutos avisa al servidor que el teléfono
 /// sigue vivo, con batería, permisos y ubicación aproximada. Fuera del turno NO se manda nada (la ubicación
 /// tampoco): el servidor lo vuelve a comprobar. Si el GPS o el permiso cambian, sale un latido de inmediato (y otro
 /// de confirmación ~35 s después si sigue sin ubicación): así la alerta salta, o se quita, en segundos.
@@ -17,7 +17,11 @@ class GuardBeat {
   GuardBeat(this.session);
 
   final GuardSession session;
-  static const every = Duration(minutes: 5);
+  /// Cada 3 min (antes 5). El reloj de la pantalla revisa cada 45 s y la ubicación puede tardar hasta 45 s, así que
+  /// un latido "de 5 min" llegaba entre 5:00 y 6:30 y la alerta "Sin señales" del sitio salta a los 6:00: bastaba un
+  /// atraso para una alerta falsa (2026-12-18). Con 3 min el peor caso es ~4:30 y "Sin señales" (6 min) significa
+  /// dos latidos perdidos seguidos, como pide el contrato v2 (Sin señales >= 2 x latido).
+  static const every = Duration(minutes: 3);
   DateTime? _lastAt;
   bool _busy = false;
 
@@ -53,7 +57,7 @@ class GuardBeat {
     await sendNow();
   }
 
-  /// Manda un latido ya, sin esperar los 5 min.
+  /// Manda un latido ya, sin esperar los 3 min.
   Future<void> sendNow() async {
     if (_busy || !enabled || !session.onDuty) return;
     _busy = true;
@@ -67,7 +71,7 @@ class GuardBeat {
     }
   }
 
-  /// Se llama en cada vuelta del reloj de la pantalla (45 s). Manda un latido si ya pasaron 5 min.
+  /// Se llama en cada vuelta del reloj de la pantalla (45 s). Manda un latido si ya pasaron 3 min.
   Future<void> tick() async {
     if (_busy || !enabled) return;
     if (!session.onDuty) {
