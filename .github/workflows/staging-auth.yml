@@ -39,5 +39,13 @@ jobs:
             -H "Authorization: Bearer $STG_TOKEN" -H 'Content-Type: application/json' \
             --data @ci/staging-auth.json)
           if [ "$code" != "200" ]; then echo "::error::La Management API respondió $code"; jq -r '.message? // empty' /tmp/r.json; exit 1; fi
-          curl -sS "https://api.supabase.com/v1/projects/$STG_REF/config/auth" -H "Authorization: Bearer $STG_TOKEN" \
-            | jq '{jwt_exp}' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Respuesta del cambio: $(jq -c '{jwt_exp}' /tmp/r.json)"
+          want=$(jq -r .jwt_exp ci/staging-auth.json)
+          # El cambio tarda en verse: se comprueba hasta 2 min y FALLA si no quedó (nunca se da por hecho).
+          for i in $(seq 1 12); do
+            got=$(curl -sS "https://api.supabase.com/v1/projects/$STG_REF/config/auth" -H "Authorization: Bearer $STG_TOKEN" | jq -r .jwt_exp)
+            echo "intento $i: jwt_exp=$got"
+            if [ "$got" = "$want" ]; then echo "Staging: permiso de entrada = $got s" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::El staging sigue con jwt_exp=$got (se pidió $want)."; exit 1
