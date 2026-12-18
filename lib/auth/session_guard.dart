@@ -15,6 +15,9 @@ class SessionGuard {
   /// La persona que perdió la sesión era guarda: la pantalla de entrar abre en "Acceso de guardas".
   static bool wasGuard = false;
 
+  /// Quién era (para mandar, sin sesión, los pánicos que le quedaron en la cola).
+  static String? lastUserId;
+
   /// ¿Este error de `getUser()` significa "el servidor ya no reconoce la sesión"?
   /// Falta de señal o fallo del servidor (5xx, tiempo agotado) NO cuentan.
   static bool isRevokedError(Object e) {
@@ -41,6 +44,7 @@ class SessionGuard {
     } catch (e) {
       if (isRevokedError(e)) {
         wasGuard = isGuard;
+        lastUserId = supabase.auth.currentUser?.id;
         revoked.value = true;
         // Solo borra la sesión de este teléfono; el turno y lo pendiente por enviar quedan guardados.
         try {

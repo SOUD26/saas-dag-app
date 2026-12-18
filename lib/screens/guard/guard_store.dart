@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException, StorageException;
 
+import '../../auth/session_guard.dart';
 import '../../errors/error_reporter.dart';
+import '../../panic/panic_ticket.dart';
 import '../../place.dart';
 import '../../supabase.dart';
 import 'files.dart';
@@ -427,12 +429,17 @@ class GuardStore {
       // Después de horas sin señal la sesión vence: se renueva antes de enviar, para que el servidor
       // no rechace (ni se pierda) nada por eso.
       final session = supabase.auth.currentSession;
-      if (session == null) return SyncResult(sent: 0, pending: outbox.length);
+      // Sin sesión (o sin poder renovarla: clave cambiada) lo demás espera, pero el PÁNICO sale con la llave de pánico.
+      if (session == null) {
+        final n = await _sendPanicsByTicket();
+        return SyncResult(sent: n, pending: outbox.length, online: n > 0 ? true : null);
+      }
       if (session.isExpired) {
         try {
           await supabase.auth.refreshSession();
         } catch (_) {
-          return SyncResult(sent: 0, pending: outbox.length, online: false);
+          final n = await _sendPanicsByTicket();
+          return SyncResult(sent: n, pending: outbox.length, online: n > 0 ? true : false);
         }
       }
       while (true) {
@@ -454,8 +461,18 @@ class GuardStore {
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
+          // Boleto vencido o rechazado (sesión cerrada): el pánico no espera a que el guarda vuelva a entrar.
+          if (op.kind == 'panic' && _isAuthFailure(e) && await PanicTicket.send(uid, op.params) == 'sent') {
+            await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
+            sentKinds.add(op.kind);
+            sent++;
+            continue;
+          }
           final panic = op.kind == 'panic' || op.kind == 'panic_cancel';
           if (panic || _isHeld(e)) {
+            // "No autorizado" puede ser que la empresa desactivó la cuenta o cambió la clave: se pregunta al servidor
+            // si la sesión sigue viva (si no, SessionGuard la cierra en este teléfono; la cola queda guardada).
+            if (e.code == '42501') unawaited(SessionGuard.verify(isGuard: true));
             await _hold(op, e.message);
             waiting.add(op.id);
             continue;
@@ -541,6 +558,30 @@ class GuardStore {
       }
     }
   }
+
+  /// El servidor no reconoce el boleto (vencido, sesión cerrada).
+  bool _isAuthFailure(PostgrestException e) =>
+      e.code == 'PGRST301' || e.code == 'PGRST302' || e.code == 'PGRST303' || e.code == '401' ||
+      e.message.toLowerCase().contains('jwt');
+
+  /// Pánicos de la cola enviados con la llave de pánico (sin sesión). Devuelve cuántos salieron.
+  Future<int> _sendPanicsByTicket() async {
+    var n = 0;
+    for (final op in outbox.where((o) => o.kind == 'panic').toList()) {
+      if (await PanicTicket.send(uid, op.params) != 'sent') continue;
+      await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
+      sentKinds.add(op.kind);
+      n++;
+    }
+    return n;
+  }
+
+  /// Desde la pantalla de entrar (sesión cerrada): manda los pánicos que quedaron en la cola de este guarda.
+  static Future<int> flushPanicsWithoutSession(String uid) async => (await GuardStore.open(uid))._sendPanicsByTicket();
+
+  /// ¿Le queda algún pánico sin enviar a este guarda?
+  static Future<bool> hasPendingPanic(String uid) async =>
+      (await GuardStore.open(uid)).outbox.any((o) => o.kind == 'panic');
 
   /// Sin permiso o fuera de regla: puede cambiar (reactivan al guarda, lo asignan, prenden el módulo).
   bool _isHeld(PostgrestException e) => const {'42501', 'P0001'}.contains(e.code);

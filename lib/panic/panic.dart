@@ -1075,7 +1075,11 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               const SizedBox(height: 14),
               big(name, 30),
               big(siteName, 24, w: FontWeight.w700),
-              if (at != null) big('${_hhmm(at)}${e['offline'] == true ? ' · enviado al volver la señal' : ''}', 20, w: FontWeight.w600),
+              if (at != null) big(_panicWhen(e, at), 20, w: FontWeight.w600),
+              if (_lateWhy(e) != null) ...[
+                const SizedBox(height: 6),
+                big(_lateWhy(e)!, 17, w: FontWeight.w800),
+              ],
               if (e['guard_cancel_at'] != null) ...[
                 const SizedBox(height: 8),
                 big('Quien lo envió marcó "fue un error". Confirme llamándolo antes de bajar la guardia.', 17, w: FontWeight.w800),
@@ -1147,3 +1151,19 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     );
   }
 }
+
+/// Hora del pánico y, si llegó con atraso, "hace N min" bien visible (la hora sola engaña: 12:25 visto a las 12:40).
+String _panicWhen(Map<String, dynamic> e, DateTime at) {
+  final arrived = DateTime.tryParse('${e['created_at'] ?? ''}');
+  final late = arrived != null && arrived.difference(at).inMinutes >= 2;
+  if (!late) return _hhmm(at);
+  final ago = DateTime.now().difference(at).inMinutes;
+  return 'Presionado a las ${_hhmm(at)} · HACE $ago MIN';
+}
+
+/// Por qué llegó tarde, con la causa real que anotó el servidor (antes decía siempre "al volver la señal").
+String? _lateWhy(Map<String, dynamic> e) => switch (e['late_reason']) {
+      'sesion_cerrada' => 'Llegó sin sesión: el teléfono tenía la sesión cerrada (clave cambiada).',
+      'atraso' => 'Llegó con atraso: el teléfono no pudo enviarlo a tiempo (sin señal o sin conexión).',
+      _ => e['offline'] == true ? 'Llegó con atraso: el teléfono no pudo enviarlo a tiempo.' : null,
+    };
