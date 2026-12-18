@@ -4,6 +4,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
+import 'shift_rules.dart' show loadShiftRules;
 import 'readers.dart' show newId;
 
 /// El teléfono guarda "estoy en el puesto" al recibirlo y antes no lo volvía a preguntar: el guarda seguía
@@ -33,6 +34,10 @@ class GuardSession extends ChangeNotifier {
   DateTime? lastRefresh;
 
   Map<String, dynamic>? get ctx => store.context;
+
+  /// Inicio de turno estricto (interruptor de la empresa, `company_shift_rules`): sin GPS solo se inicia con selfie en el puesto.
+  /// Sin señal se queda el último valor conocido; sin dato, apagado (como siempre).
+  bool get strictStart => (ctx?['shift_rules'] as Map?)?['strict_start'] == true;
 
   List<Map<String, dynamic>> get sites => [
         for (final s in (ctx?['sites'] as List<dynamic>? ?? const []))
@@ -199,6 +204,7 @@ class GuardSession extends ChangeNotifier {
       final fresh = Map<String, dynamic>.from(c as Map);
       await _checkClock(fresh['server_time'], t0, t1);
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
+      fresh['shift_rules'] = await loadShiftRules() ?? ctx?['shift_rules'];
       await store.setContext(fresh);
       online = true;
       lastRefresh = DateTime.now();

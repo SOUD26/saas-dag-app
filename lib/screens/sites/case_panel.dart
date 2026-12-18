@@ -753,7 +753,7 @@ class _CasePanelState extends State<CasePanel> {
               ],
             ),
           ),
-        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
+        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Teléfono no registrado:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         // Paso 3 del motor nuevo: un aviso suelto no tiene número; se vuelve caso a mano.
         if (canAct && state != 'closed' && a['case_no'] == null) ...[

@@ -114,13 +114,13 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
     if (!mounted) return;
     final why = [...held, ...refused].firstOrNull?.error ?? '';
     if (refused.isNotEmpty && why.contains('teléfono no registrado')) {
-      await showDone(context,
-          title: 'Este teléfono no puede recibir el puesto aquí',
-          sub: 'Este sitio solo acepta teléfonos registrados. Su supervisor ya fue avisado. '
-              'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
-          color: gRed,
-          icon: Icons.phonelink_lock_rounded);
-      if (mounted) await ensurePhoneAllowed(context, siteId: s.siteId);
+      // Un solo mensaje: el que explica qué hacer y trae "Pedir registro".
+      if (mounted && await ensurePhoneAllowed(context, siteId: s.siteId) && mounted) {
+        await showDone(context,
+            title: 'Ya puede intentarlo de nuevo',
+            sub: 'Su administrador ya permitió este teléfono. Vuelva a recibir el puesto.',
+            icon: Icons.check_circle_rounded);
+      }
       if (mounted) Navigator.of(context).pop(false);
       return;
     }

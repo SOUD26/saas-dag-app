@@ -24,7 +24,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit
+  final String kind; // verification | verif_photo | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -284,6 +284,19 @@ class GuardStore {
     return keep.length;
   }
 
+  /// Un inicio de turno / recepción aceptado reemplaza a los rechazados anteriores del mismo tipo que ya quedaron
+  /// avisados al servidor: si no, la franja roja "no se aceptó" se queda aunque el administrador ya resolvió todo.
+  /// Nunca quita uno que no se haya avisado.
+  Future<void> _dropSuperseded(GuardOp op) async {
+    final keep = rejected.where((o) => !(o.reported && o.kind == op.kind && o.at.isBefore(op.at))).toList();
+    if (keep.length == rejected.length) return;
+    if (keep.isEmpty) {
+      await _p.remove(_k('rejected'));
+    } else {
+      await _put('rejected', [for (final o in keep) o.toJson()]);
+    }
+  }
+
   /// Avisa al servidor de cada registro rechazado (queda como alerta "No se guardó: …"). Sin señal se
   /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
   Future<void> reportRejected() async {
@@ -436,6 +449,7 @@ class GuardStore {
         try {
           results[op.id] = await _send(op);
           sentKinds.add(op.kind);
+          if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
@@ -487,12 +501,24 @@ class GuardStore {
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
-    if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo') && local is String) await deletePhoto(local);
+    if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo' || op.kind == 'verif_photo') && local is String) await deletePhoto(local);
     if (op.kind == 'log') {
       // Si el reporte se rechaza, su foto no se sube (quedaría huérfana).
       final photos = q.where((o) => o.kind == 'log_photo' && o.params['p_log_id'] == op.id).toList();
       if (photos.isNotEmpty) {
         q.removeWhere((o) => o.kind == 'log_photo' && o.params['p_log_id'] == op.id);
+        await _saveOutbox(q);
+        for (final ph in photos) {
+          final path = ph.params['local_path'];
+          if (path is String) await deletePhoto(path);
+        }
+      }
+    }
+    if (op.kind == 'verification') {
+      // Si el inicio de turno se rechaza, su selfie no se sube (quedaría huérfana).
+      final photos = q.where((o) => o.kind == 'verif_photo' && o.params['p_verification_id'] == op.id).toList();
+      if (photos.isNotEmpty) {
+        q.removeWhere((o) => o.kind == 'verif_photo' && o.params['p_verification_id'] == op.id);
         await _saveOutbox(q);
         for (final ph in photos) {
           final path = ph.params['local_path'];
@@ -582,6 +608,8 @@ class GuardStore {
         return _sendPhoto(op);
       case 'log_photo':
         return _sendLogPhoto(op);
+      case 'verif_photo':
+        return _sendVerifPhoto(op);
       case 'incident':
         return supabase.rpc('submit_incident_report', params: op.params);
       case 'gate_entry':
@@ -651,6 +679,28 @@ class GuardStore {
       if (!duplicate) rethrow;
     }
     await supabase.rpc('set_log_photo', params: {'p_log_id': op.params['p_log_id'], 'p_path': path});
+    await deletePhoto(local);
+    return true;
+  }
+
+  /// Selfie de un inicio de turno sin GPS: va después del inicio (la cola envía en orden) y se sube al bucket privado de
+  /// fotos de incidente, en la ruta que el servidor ya anotó en el inicio de turno. El servidor solo la acepta del dueño.
+  Future<bool> _sendVerifPhoto(GuardOp op) async {
+    final local = op.params['local_path'] as String;
+    final path = op.params['path'] as String;
+    final bytes = await readPhoto(local);
+    if (bytes == null) throw const _PhotoGone();
+    try {
+      await supabase.storage.from('incident_photos').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+    } on StorageException catch (e) {
+      // Ya estaba arriba (se cortó la señal justo después de subirla): sigue normal.
+      final duplicate = e.statusCode == '409' || e.message.toLowerCase().contains('exists');
+      if (!duplicate) rethrow;
+    }
     await deletePhoto(local);
     return true;
   }

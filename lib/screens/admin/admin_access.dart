@@ -282,10 +282,24 @@ class _AccessBodyState extends State<_AccessBody> {
     }
   }
 
+  /// Si es un guarda con puesto recibido y sin entregar: «Sitio · Puesto» de cada uno. Si no se puede consultar, vacío
+  /// (el cambio de clave no depende de esto).
+  Future<List<String>> _dutyPosts() async {
+    if (widget.s.role != 'guard') return const [];
+    try {
+      final rows = await supabase.rpc('guard_duty_for_admin', params: {'p_user': widget.s.id}) as List;
+      return [for (final r in rows) '${(r as Map)['site_name']} · ${r['post_name']}'];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _password() async {
+    final duty = await _dutyPosts();
+    if (!mounted) return;
     final pw = await showDialog<String>(
       context: context,
-      builder: (_) => const _PasswordDialog(),
+      builder: (_) => _PasswordDialog(duty: duty),
     );
     if (pw == null || !mounted) return;
     await _run(() async {
@@ -480,7 +494,10 @@ class _AccessBodyState extends State<_AccessBody> {
 }
 
 class _PasswordDialog extends StatefulWidget {
-  const _PasswordDialog();
+  const _PasswordDialog({this.duty = const []});
+
+  /// Puestos donde el guarda está en turno ahora («Sitio · Puesto»); vacío si no está en turno.
+  final List<String> duty;
 
   @override
   State<_PasswordDialog> createState() => _PasswordDialogState();
@@ -502,15 +519,37 @@ class _PasswordDialogState extends State<_PasswordDialog> {
       title: const Text('Nueva contraseña'),
       content: SizedBox(
         width: 360,
-        child: TextField(
-          controller: _pw,
-          autofocus: true,
-          autocorrect: false,
-          decoration: InputDecoration(
-            labelText: 'Contraseña',
-            helperText: 'Mínimo 8 caracteres. Entrégasela a la persona.',
-            errorText: _error,
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.duty.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF4E0),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE8A33D)),
+                ),
+                child: Text(
+                  'Este guarda está en turno en ${widget.duty.join(' y ')}. Al cambiar la clave su teléfono le pedirá '
+                  'entrar de nuevo (el turno no se cierra) y su supervisor recibirá un aviso para confirmar quién cubre.',
+                  style: const TextStyle(fontWeight: FontWeight.w600, height: 1.35),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: _pw,
+              autofocus: true,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: 'Contraseña',
+                helperText: 'Mínimo 8 caracteres. Entrégasela a la persona.',
+                errorText: _error,
+              ),
+            ),
+          ],
         ),
       ),
       actions: [

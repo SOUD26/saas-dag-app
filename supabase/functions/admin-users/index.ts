@@ -142,6 +142,10 @@ async function resetPassword(admin: any, caller: string, b: Record<string, unkno
   const out = await admin.rpc("revoke_user_sessions", { p_user: target });
   if (out.error) console.error("revoke_user_sessions", out.error.message);
 
+  // Aviso al teléfono ("su clave cambió") y, si es un guarda en turno, aviso a su supervisor. Solo avisa: no cierra el turno.
+  const fx = await admin.rpc("password_reset_effects", { p_caller: caller, p_target: target });
+  if (fx.error) console.error("password_reset_effects", fx.error.message);
+
   const log = await admin.rpc("log_password_reset", { p_caller: caller, p_target: target });
   if (log.error) console.error("log_password_reset", log.error.message);
   return { ok: true };

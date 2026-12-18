@@ -2,14 +2,9 @@ name: revision-gemini
 
 # Revisión automática de cada PR con Gemini (solo lectura de código; solo escribe UN comentario).
 # Necesita el secreto GEMINI_API_KEY (clave gratis de Google AI Studio).
-# - 'pull_request' (no 'pull_request_target'): en PR de forks GitHub NO entrega secretos,
-#   y además se omite el trabajo si el PR viene de otro repositorio.
-# - Solo al abrir / reabrir / marcar listo: no gasta cuota en cada commit.
-# - A mano: Actions > revision-gemini > Run workflow con el número del PR.
+# 2026-12-18 (Isaac): APAGADA del flujo normal. Aportó poco (PR 61: 3 de 4 hallazgos falsos) y frenaba PR si Google fallaba.
+# Opcional y solo a mano: Actions > revision-gemini > Run workflow con el número del PR.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review]
-    branches: [app-login, main]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -27,7 +22,7 @@ concurrency:
 
 jobs:
   revisar:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

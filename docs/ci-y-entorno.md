@@ -1,0 +1,20 @@
+# CI, entorno y datos de prueba
+
+> Cuándo leer: Leer al correr Flutter/analizador en el entorno, depurar el CI, o desplegar funciones de servidor.
+> Texto movido tal cual desde `CLAUDE.md` (sin resumir). Índice: `CLAUDE.md`.
+
+## Cómo trabajar (detalle de entorno)
+- Flutter 3.50.1 se puede instalar en el entorno de trabajo (descarga desde storage.googleapis.com) para correr `flutter analyze` y `flutter test` ahí; compilar el APK y la web sigue siendo cosa del CI. Desde el entorno no se ve la app funcionando ni se llega a Supabase.
+- Si Flutter no se puede instalar, compilar vía GitHub Actions y leer el resultado con `gh run list --branch <rama>` y `gh run view <id> --log | grep "error •"`.
+- Mapa de pantallas (qué hace cada una y qué datos usa): `docs/mapa-de-pantallas.md`. Si se cambia una pantalla, se actualiza su fila en el mismo PR.
+
+## Cómo trabajar (CI, consultas y datos demo)
+- El CI usa bash con `pipefail`; el registro completo de cada build queda en la rama `ci-logs` (`git fetch origin ci-logs`, `git show FETCH_HEAD:logs/04-build-apk.txt`). Un plugin nativo nuevo puede romper solo el APK: reglas de R8 en `android/app/proguard-rules.pro` (las regenera `ci/patch_android.py`).
+- Desde la terminal no se llega a `*.supabase.co`: probar almacenamiento por SQL (insertar en `storage.objects` como cada rol).
+- **Datos demo BORRADOS (2026-11-28, pedido de Isaac):** se eliminó la empresa "Seguridad Demo" con sus 14 usuarios (admin@dag.test, supervisor@dag.test, guardas, cuentas Gmail de prueba), sitios, turnos, visitas, alertas, bitácora y archivos. Solo queda el súper admin `dagcostarica@gmail.com`; Isaac crea todo desde cero. Ya no existen los usuarios de prueba que citan los planes viejos. Archivos sin dueño: Edge Function `storage-orphans` (`private.storage_orphans_tick()`, falta programarla a diario).
+
+## Núcleo nuevo de alertas: funciones de servidor
+- **Funciones de servidor (2026-12-17):** al fusionar a `app-login`, el job `migrate` publica en la base REAL solo las carpetas de `supabase/functions/` que cambiaron en ese push (después de las migraciones y de que el staging las publicó todas). `gate-link` y `resident-invite` van sin verificación de JWT; el resto con ella. Antes se hacía a mano y se olvidaba. Si una función nueva necesita otra bandera, agregarla al `case` de `build.yml` y de `staging.yml`.
+
+## Auditoría de Gemini (workflow `revision-gemini`)
+- **Opcional y solo a mano (2026-12-18, Isaac):** ya no corre sola en cada PR. Aportó poco (PR 61: 3 de 4 hallazgos falsos) y frenaba PR cuando Google fallaba. Para usarla: Actions > revision-gemini > Run workflow con el número del PR. Gemini solo audita, nunca escribe. No es chequeo requerido (los rulesets exigen solo `build`).
