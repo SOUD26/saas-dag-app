@@ -15,7 +15,8 @@ class UnreadChat {
         count = ((m['unread'] as num?) ?? 0).toInt(),
         lastAt = DateTime.tryParse((m['last_at'] as String?) ?? ''),
         lastName = m['last_name'] as String?,
-        lastBody = (m['last_body'] as String?) ?? '';
+        lastBody = (m['last_body'] as String?) ?? '',
+        dispute = (m['dispute'] as bool?) ?? false;
   final String alertId;
   final String? siteId;
   final String? siteName;
@@ -24,6 +25,10 @@ class UnreadChat {
   final DateTime? lastAt;
   final String? lastName;
   final String lastBody;
+
+  /// Lo nuevo es solo la versión del guarda sobre una falta (desacuerdo con la consecuencia): no es una emergencia.
+  /// Solo le llega a quien decide sobre la falta (administración y quien la registró o decidió la consecuencia).
+  final bool dispute;
 }
 
 /// Avisos en vivo de alertas para supervisor, administración y monitoreo.

@@ -371,7 +371,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           AlertDialog(
             title: const Text('Su teléfono avisa durante el turno'),
             content: const Text(
-                'Mientras tenga el turno iniciado, este teléfono avisa cada 5 minutos: su ubicación aproximada, '
+                'Mientras tenga el turno iniciado, este teléfono avisa cada 3 minutos: su ubicación aproximada, '
                 'la batería y si falta algún permiso. Lo ven su supervisor y la administración de su empresa.\n\n'
                 'Fuera del turno no se envía nada.'),
             actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido'))],
