@@ -33,6 +33,8 @@ const gOrange = Color(0xFFC25100); // texto naranja sobre fondo claro
 const gAmber = Color(0xFF8A5A00); // texto de aviso sobre fondo claro
 const gOrangeFill = Color(0xFFF28C28);
 const gYellowFill = Color(0xFFF2C94C);
+// Verde solo para la respuesta "SIN NOVEDAD" (pedido de Isaac 2026-12-18): con texto blanco pasa el contraste AA.
+const gOkFill = Color(0xFF1E7B34);
 
 /// Envuelve cada pantalla del guarda: letra al menos 20 % más grande y tema de alto contraste.
 Widget guardFrame(BuildContext context, Widget child) {

@@ -961,7 +961,7 @@ void showPhotoReportsHelp(BuildContext context) {
           p('2. Cada cuánto',
               'La app elige al azar un momento entre el mínimo y el máximo de minutos, así el guarda no sabe cuándo llega el siguiente aviso. Cada aviso pide un punto: el que lleva más tiempo sin foto.'),
           p('3. El guarda',
-              'Le suena un aviso en el teléfono (aunque esté bloqueado). Tiene los "minutos para responder" para tomar la foto y marcar "Todo en orden" o "Hay una novedad". Puede posponer las veces que usted permita.'),
+              'Le suena un aviso en el teléfono (aunque esté bloqueado). Tiene los "minutos para responder" para tomar la foto y marcar "SIN NOVEDAD" o "HAY NOVEDAD". Puede posponer las veces que usted permita.'),
           p('4. Si no responde', 'Queda alerta naranja y les llega a usted y al supervisor. Si el sitio pasa mucho tiempo sin fotos, sube a roja.'),
           p('5. Solicitudes del cliente',
               'El supervisor o el administrador pueden pedir una foto en ese momento, de un punto de la lista o de cualquier lugar que escriban, aunque el sitio no tenga rondas con foto. Si la pide un contacto del cliente, se elige y queda anotado.'),
