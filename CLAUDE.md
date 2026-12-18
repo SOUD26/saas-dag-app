@@ -56,6 +56,16 @@ Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque 
 - **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: fusionar, cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
 - Los PR que SOLO tocan pruebas (`supabase/tests`, CI de pruebas) o documentos se fusionan solos con el chequeo verde.
 
+## Módulos separados: Condominios no toca Seguridad (Isaac, 2026-12-18)
+Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (residentes, administradores del condominio, garita del condominio y demás) NO puede dañar, romper ni modificar lo que ya funciona en Seguridad. Dos personas trabajan en él (Isaac y su hermano, que además lleva el front end); el código debe quedar limpio, bien estructurado y escalable.
+- **Carpeta propia:** todo lo nuevo de Condominios vive en `lib/condominio/` (pantallas, datos, widgets propios). Lo que ya existe en `lib/screens/condo/` (cliente, condómino, visitas) se queda donde está y solo se mueve en un PR aparte dedicado a eso, nunca mezclado con funciones nuevas.
+- **Base de datos propia:** tablas, funciones y vistas nuevas con prefijo `condo_` (p. ej. `condo_units`, `condo_notice_publish`). Migraciones con el nombre `<fecha>_condo_<tema>.sql`. Cada tabla con RLS y su prueba de aislamiento (una empresa o condominio nunca ve a otro). Sus permisos van a `permissions` con `module = 'condominio'`.
+- **Prohibido en un PR de Condominios:** editar archivos de Seguridad (guarda, supervisor, monitoreo, alertas, turnos, rondas, pánico) ni funciones/tablas de Seguridad. Si hace falta algo de ahí, se detiene y se avisa al coordinador (va en su propio PR con contrato).
+- **Lo compartido** (login, empresas, roles, sitios, módulos por empresa, `permissions`, `audit_log`) solo se cambia con contrato escrito y con las pruebas de Seguridad (simulacro y aislamiento) en verde. Cambio compartido = PR aparte, pequeño, que no trae funciones de Condominios.
+- **Conexión con Seguridad:** solo a través de funciones SQL con nombre claro o de la tabla `sites`; nada de leer tablas internas de alertas o turnos desde Condominios. El módulo se enciende por empresa como los demás y apagado no debe cambiar ni una pantalla de Seguridad.
+- **Ramas (dos personas):** `condo/<quien>/<tema>` para Condominios (p. ej. `condo/isaac/visitas`, `condo/hermano/pases`) y `front/<quien>/<tema>` para trabajo solo de pantallas/diseño. Una rama = un tema = un PR hacia `app-login`. Nadie sube a la rama de otro; si se necesita lo del otro, se espera a que fusione y se hace `git merge app-login`. Cada quien toca su carpeta: el front no edita migraciones y Condominios-backend no edita el tema/diseño global (`lib/theme.dart`, `lib/widgets/`) sin avisar.
+- **Código:** archivos cortos, un tema por archivo, sin copiar y pegar de Seguridad (si algo se repite, se pide extraerlo a lo compartido en un PR aparte). Aplica la política anti-parches de arriba.
+
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
 Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
 - `docs/pantallas-y-diseno.md` — léelo cuando toques cualquier pantalla (texto en filas, botones, prueba a 360/1280 px, horas 12/24 h).
