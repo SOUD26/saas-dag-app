@@ -20,8 +20,13 @@ class UnreadAlertsBanner extends StatelessWidget {
       builder: (context, list, _) {
         if (list.isEmpty) return const SizedBox.shrink();
         final n = list.fold<int>(0, (a, u) => a + u.count);
-        // AlertLive ya deja fuera los mensajes de más de 24 h: todo lo que llega aquí es nuevo.
-        const tone = AppColors.danger;
+        // El servidor ya deja fuera los mensajes de más de 24 h: todo lo que llega aquí es nuevo.
+        // Rojo solo si hay mensajes de alertas vivas; la versión del guarda sobre una falta ya cerrada va en naranja.
+        final live = list.any((u) => !u.dispute);
+        final tone = live ? AppColors.danger : AppColors.warn;
+        final header = live
+            ? (n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas')
+            : (n == 1 ? '1 respuesta del guarda sobre una falta' : '$n respuestas de guardas sobre faltas');
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
@@ -32,11 +37,11 @@ class UnreadAlertsBanner extends StatelessWidget {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
-              Icon(Icons.mark_chat_unread_rounded, color: tone),
+              Icon(live ? Icons.mark_chat_unread_rounded : Icons.gavel_rounded, color: tone),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas',
+                  header,
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: tone),
                 ),
               ),
@@ -72,7 +77,8 @@ class UnreadAlertsBanner extends StatelessWidget {
                       Container(
                         margin: const EdgeInsets.only(left: 8),
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(10)),
+                        decoration: BoxDecoration(
+                            color: u.dispute ? AppColors.warn : AppColors.danger, borderRadius: BorderRadius.circular(10)),
                         child: Text('${u.count}',
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
                       ),
