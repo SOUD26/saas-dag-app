@@ -521,7 +521,7 @@ begin
                                 order by x.scanned_at)
       into v_cnt, v_list
       from public.patrol_scans x join public.patrol_points p on p.id = x.point_id
-     where x.outside and ((v_try is not null and x.attempt_round_id = v_try) or x.id = p_id);
+     where x.outside and x.round_id is null and ((v_try is not null and x.attempt_round_id = v_try) or x.id = p_id);
     insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
     values (pp.company_id, pp.site_id, v_uid, 'round',
             case when v_try is null then p_id else md5(v_try::text || '|outside')::uuid end, 'orange',
