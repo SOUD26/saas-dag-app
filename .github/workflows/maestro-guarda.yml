@@ -74,6 +74,7 @@ jobs:
 
       # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
       - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,8 +111,11 @@ jobs:
           script: bash maestro/correr.sh
 
       # Deja la empresa de PRUEBA limpia para quien venga después (simulacro web).
+      # Solo si esta corrida tuvo su turno en la fila: una corrida cancelada mientras compilaba o esperaba NO debe
+      # limpiar, porque pisaría a la que está probando en ese momento (2026-12-18: sacó al guarda del Sitio A a mitad
+      # de la prueba de otra corrida).
       - name: Limpiar el escenario
-        if: always()
+        if: always() && steps.fila.outcome == 'success'
         run: |
           node -e "require('./e2e/setup').reset().then(console.log)"
           node maestro/preparar-sitio.js salir
