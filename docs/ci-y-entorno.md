@@ -15,3 +15,6 @@
 
 ## Núcleo nuevo de alertas: funciones de servidor
 - **Funciones de servidor (2026-12-17):** al fusionar a `app-login`, el job `migrate` publica en la base REAL solo las carpetas de `supabase/functions/` que cambiaron en ese push (después de las migraciones y de que el staging las publicó todas). `gate-link` y `resident-invite` van sin verificación de JWT; el resto con ella. Antes se hacía a mano y se olvidaba. Si una función nueva necesita otra bandera, agregarla al `case` de `build.yml` y de `staging.yml`.
+
+## Auditoría de Gemini (workflow `revision-gemini`)
+- **Opcional y solo a mano (2026-12-18, Isaac):** ya no corre sola en cada PR. Aportó poco (PR 61: 3 de 4 hallazgos falsos) y frenaba PR cuando Google fallaba. Para usarla: Actions > revision-gemini > Run workflow con el número del PR. Gemini solo audita, nunca escribe. No es chequeo requerido (los rulesets exigen solo `build`).
