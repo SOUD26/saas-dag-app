@@ -1,0 +1,15 @@
+# Pantallas, diseño y horas
+
+> Cuándo leer: Leer al crear o cambiar cualquier pantalla (Flutter), texto en filas, pruebas de diseño o cualquier hora mostrada.
+> Texto movido tal cual desde `CLAUDE.md` (sin resumir). Índice: `CLAUDE.md`.
+
+## Diseño de pantallas: texto en filas (2026-12-12, error repetido)
+- **Todo `Text` dentro de un `Row` va en `Expanded`/`Flexible`** (o con ancho definido). Sin eso, un texto largo desborda o, peor, queda con ancho casi cero y se parte letra por letra (pasó en «Tiempos de alertas», PR 77).
+- **El tema da a `FilledButton` y `OutlinedButton` ancho mínimo infinito** (`Size.fromHeight(52)`): dentro de un `Row` o `Wrap` hay que ponerles `style: ButtonStyle(minimumSize: ...Size(0, 44))` o envolverlos en `Expanded`; si no, se comen todo el ancho y dejan sin espacio al texto de al lado.
+- **Toda pantalla nueva o cambiada lleva prueba de diseño** (`test/support/layout_check.dart`, ejemplo `test/alert_timings_layout_test.dart`): la pinta a 360 px (teléfono) y 1280 px (escritorio) en cada estado (normal, con cambio sin guardar, apagado, listas largas) y falla si hay desborde o un texto más angosto que su palabra más larga. Para probarla sin servidor, el widget acepta datos de prueba (`@visibleForTesting`).
+- "Hecho" en pantallas = captura real en web **y** en teléfono, mirando también el estado con botones activos (no solo el estado inicial).
+
+## Horas en pantalla (2026-12-13)
+- **Toda hora que se muestra pasa por `lib/util/clock.dart`** (`timeOf`, `fmtDayTime`, `fmtFullDateTime`, `fmtTimeText`, `Clock.hm`): la empresa elige 12 h o 24 h (`companies.time_format`, por defecto 12 h). Prohibido armar una hora a mano con `padLeft`.
+- Lo que se GUARDA va siempre en 24 h ("07:05", `Clock.store`); el formato solo cambia cómo se ve. El SMS de pánico se queda en 24 h a propósito.
+- Textos que arma el servidor (títulos de alertas y push con `HH24:MI` en SQL) siguen en 24 h; llevarlos al formato de la empresa es un cambio aparte.
