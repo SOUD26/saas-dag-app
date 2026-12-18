@@ -114,8 +114,21 @@ if staging:
     g = gradle.read_text()
     g = g.replace('applicationId = "com.saasdag.saas_dag_app"', 'applicationId = "com.saasdag.saas_dag_app.staging"')
     gradle.write_text(g)
-text = re.sub(r'android:label="[^"]*"', 'android:label="%s"' % ("SaaS-DAG STAGING" if staging else "SaaS-DAG"), text, count=1)
+text = re.sub(r'android:label="[^"]*"', 'android:label="%s"' % ("SaaS-DAG PRUEBAS" if staging else "SaaS-DAG"), text, count=1)
 manifest.write_text(text)
+
+# Ícono del APK de pruebas: naranja con una franja, para no confundirlo con la app real en el mismo teléfono.
+if staging:
+    from PIL import Image, ImageDraw  # el paso del CI instala Pillow
+
+    for icon in pathlib.Path("android/app/src/main/res").glob("mipmap-*/ic_launcher*.png"):
+        img = Image.open(icon).convert("RGBA")
+        w, h = img.size
+        out = Image.new("RGBA", img.size, (245, 124, 0, 255))  # fondo naranja entero
+        out.alpha_composite(img)
+        draw = ImageDraw.Draw(out)
+        draw.rectangle([0, int(h * 0.74), w, h], fill=(183, 28, 28, 255))  # franja roja abajo
+        out.save(icon)
 
 # Lector de placas y DPI (ML Kit): solo se usa el alfabeto latino. R8 se queja de los otros
 # alfabetos que el plugin menciona pero no trae; se le dice que no los busque.

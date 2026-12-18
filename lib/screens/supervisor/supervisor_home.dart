@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app_version.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
@@ -415,6 +416,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           child: _moreRow(Icons.logout_rounded, 'Cerrar sesión',
               () => supabase.auth.signOut()),
         ),
+        const AppVersionText(),
       ]);
     }
 

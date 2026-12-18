@@ -6,6 +6,7 @@ do $$ begin create role service_role nologin bypassrls; exception when duplicate
 do $$ begin create role supabase_auth_admin nologin; exception when duplicate_object then null; end $$;
 create schema extensions; create extension pgcrypto with schema extensions; create extension btree_gist with schema extensions;
 create schema auth;
+create table auth.sessions(id uuid primary key default gen_random_uuid(), user_id uuid not null, created_at timestamptz default now());
 create table auth.users(id uuid primary key, instance_id uuid, aud text, role text, email text, encrypted_password text, email_confirmed_at timestamptz, created_at timestamptz, updated_at timestamptz, raw_app_meta_data jsonb, raw_user_meta_data jsonb, phone text, last_sign_in_at timestamptz, banned_until timestamptz, is_anonymous bool default false);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claims',true)::json->>'sub','')::uuid $$;
 create function auth.role() returns text language sql stable as $$ select coalesce(current_setting('request.jwt.claims',true)::json->>'role','anon') $$;

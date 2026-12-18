@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../app_version.dart';
 import '../auth/session_guard.dart';
+import 'guard/guard_store.dart' show GuardStore;
 import '../config.dart';
 import '../panic/emergency_calls.dart';
 import '../supabase.dart';
@@ -37,8 +41,28 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    if (SessionGuard.revoked.value && SessionGuard.wasGuard) _mode = _Mode.guard;
+    if (SessionGuard.revoked.value && SessionGuard.wasGuard) {
+      _mode = _Mode.guard;
+      _flushPanics();
+    }
     _restoreCompany();
+  }
+
+  /// La sesión se cerró con un pánico todavía en la cola: sale con la llave de pánico (no necesita sesión).
+  /// Se reintenta cada 15 s mientras quede alguno (p. ej. sin señal).
+  Timer? _panicRetry;
+  Future<void> _flushPanics() async {
+    final uid = SessionGuard.lastUserId;
+    if (uid == null) return;
+    await GuardStore.flushPanicsWithoutSession(uid);
+    if (!mounted || !await GuardStore.hasPendingPanic(uid)) return;
+    _panicRetry ??= Timer.periodic(const Duration(seconds: 15), (_) async {
+      await GuardStore.flushPanicsWithoutSession(uid);
+      if (!await GuardStore.hasPendingPanic(uid)) {
+        _panicRetry?.cancel();
+        _panicRetry = null;
+      }
+    });
   }
 
   Future<void> _restoreCompany() async {
@@ -53,6 +77,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _panicRetry?.cancel();
     _email.dispose();
     _password.dispose();
     _company.dispose();
@@ -310,6 +335,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 icon: const Icon(Icons.meeting_room_outlined),
                 label: const Text('Es la computadora de la garita: vincular con código'),
               ),
+            const SizedBox(height: 10),
+            const AppVersionText(),
           ],
         ),
       ),
@@ -337,8 +364,8 @@ class _PasswordChangedBox extends StatelessWidget {
               border: Border.all(color: const Color(0xFFE8A33D)),
             ),
             child: const Text(
-              'Su clave cambió, vuelva a entrar con la clave nueva. '
-              'Su turno sigue abierto y lo pendiente se envía al entrar.',
+              'La empresa cerró su sesión en este teléfono: le cambiaron la clave o desactivaron su cuenta. '
+              'Si tiene clave nueva, entre con ella; lo pendiente se envía al entrar. Si no, llame a su supervisor.',
               style: TextStyle(fontWeight: FontWeight.w700, height: 1.35),
             ),
           ),

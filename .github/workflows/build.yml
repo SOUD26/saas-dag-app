@@ -214,11 +214,11 @@ jobs:
 
       - name: Compilar web
         if: ${{ github.event_name != 'pull_request' }}
-        run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} 2>&1 | tee ci-logs/03-build-web.txt
+        run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
         if: ${{ github.event_name != 'pull_request' }}
-        run: flutter build apk --release --split-per-abi --dart-define=APP_BUILD=${GITHUB_SHA::7} 2>&1 | tee ci-logs/04-build-apk.txt
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
       # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
@@ -349,19 +349,21 @@ jobs:
           echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
 
-      - name: Ajustar Android para staging (otro paquete y nombre)
-        run: python3 ci/patch_android.py
+      - name: Ajustar Android para staging (otro paquete, nombre "SaaS-DAG PRUEBAS" e ícono naranja)
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 ci/patch_android.py
 
       - name: Dependencias
         run: flutter pub get
 
       - name: Compilar web y APK de staging
         run: |
-          DEFS="--dart-define=APP_BUILD=staging-${GITHUB_SHA::7} --dart-define=APP_NAME=SaaS-DAG-STAGING \
+          DEFS="--dart-define=APP_BUILD=staging-${GITHUB_SHA::7} --dart-define=APP_NAME=SaaS-DAG-PRUEBAS --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
             --dart-define=SUPABASE_URL=$STG_URL --dart-define=SUPABASE_KEY=$STG_KEY \
             --dart-define=APK_URL=$STG_SITE/descargas/saas-dag.apk --dart-define=MOBILE_REDIRECT=com.saasdag.staging://login-callback"
           flutter build web --release --pwa-strategy=none $DEFS
-          flutter build apk --release --split-per-abi $DEFS
+          flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} $DEFS
 
       - name: Publicar APK de staging en GitHub Releases
         env:
