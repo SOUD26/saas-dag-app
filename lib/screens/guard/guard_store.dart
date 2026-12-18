@@ -173,6 +173,22 @@ class GuardStore {
   Map<String, dynamic>? get context => _map('ctx');
   Future<void> setContext(Map<String, dynamic> c) => _put('ctx', c);
 
+  /// Cuándo respondió el servidor por última vez con el estado del guarda (`guard_context`). Con esto el teléfono
+  /// sabe si su "En turno" está confirmado ahora o es una copia vieja de cuando hubo señal.
+  DateTime? get contextAt => DateTime.tryParse(_p.getString(_k('ctx_at')) ?? '')?.toLocal();
+  Future<void> markContextFresh(DateTime at) => _p.setString(_k('ctx_at'), at.toUtc().toIso8601String());
+
+  /// El teléfono no tenía el turno y lo recuperó del servidor (datos borrados, app reinstalada, otro teléfono):
+  /// lo que el guarda anotó sin señal antes de eso pudo perderse. Queda hasta que el guarda lo lee.
+  DateTime? get recoveredAt => DateTime.tryParse(_p.getString(_k('recovered_at')) ?? '')?.toLocal();
+  Future<void> setRecovered(DateTime? at) async {
+    if (at == null) {
+      await _p.remove(_k('recovered_at'));
+    } else {
+      await _p.setString(_k('recovered_at'), at.toUtc().toIso8601String());
+    }
+  }
+
   // ───── Lista del relevo por puesto (a ciegas) ─────
   List<Map<String, dynamic>> checklist(String postId) => _list('chk:$postId');
   Future<void> setChecklist(String postId, List<Map<String, dynamic>> items) => _put('chk:$postId', items);
@@ -199,12 +215,14 @@ class GuardStore {
   }
 
   /// [keepSince]: al cambiar de puesto el turno sigue, así que "En turno desde" no cambia.
-  Future<void> setDuty(String? postId, {bool keepSince = false}) async {
+  /// [since]: la hora en que de verdad recibió el puesto (la del servidor, al recuperar el turno). Sin ella, ahora.
+  Future<void> setDuty(String? postId, {bool keepSince = false, DateTime? since}) async {
     if (postId == null) {
       await _p.remove(_k('duty'));
+      await _p.remove(_k('recovered_at'));
     } else {
-      final since = keepSince ? (_map('duty')?['since'] as String?) : null;
-      await _put('duty', {'post_id': postId, 'since': since ?? DateTime.now().toIso8601String()});
+      final kept = keepSince ? (_map('duty')?['since'] as String?) : null;
+      await _put('duty', {'post_id': postId, 'since': kept ?? (since ?? DateTime.now()).toLocal().toIso8601String()});
     }
   }
 
