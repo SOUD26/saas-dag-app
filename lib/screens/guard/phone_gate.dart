@@ -62,7 +62,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
   if (st.status == 'pending') {
     await showDone(context,
         title: 'Esperando a su administrador',
-        sub: 'Ya pidió el registro de este teléfono. Cuando su administrador lo apruebe, vuelva aquí y toque "Iniciar turno".',
+        sub: 'Ya pidió el registro de este teléfono. Cuando su administrador lo apruebe, vuelva aquí y vuelva a intentarlo.',
         color: gOrange,
         icon: Icons.hourglass_top_rounded);
     return false;
@@ -73,7 +73,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
       ctx,
       AlertDialog(
         title: const Text('Este teléfono no está registrado'),
-        content: const Text('Este sitio solo permite iniciar turno desde teléfonos registrados. '
+        content: const Text('Este sitio solo permite iniciar turno o recibir el puesto desde teléfonos registrados. '
             'Pida el registro y su administrador lo aprueba. Mientras tanto, si hay una emergencia, el botón de pánico sigue funcionando.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
@@ -89,7 +89,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
     if (context.mounted) {
       await showDone(context,
           title: 'Pedido enviado',
-          sub: 'Avise a su administrador para que apruebe este teléfono. Después vuelva aquí y toque "Iniciar turno".',
+          sub: 'Avise a su administrador para que apruebe este teléfono. Después vuelva aquí y vuelva a intentarlo.',
           icon: Icons.send_rounded);
     }
   } catch (_) {
