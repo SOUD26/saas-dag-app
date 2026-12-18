@@ -127,6 +127,14 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
+      # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
+      - name: Fechas de migraciones (las nuevas deben ser posteriores a la última de la rama base)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: ci/revisar-fechas-migraciones.sh "origin/${{ github.base_ref }}"
 
       - uses: subosito/flutter-action@v2
         with:
