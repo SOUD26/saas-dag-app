@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../auth/session_guard.dart';
 import '../config.dart';
+import '../panic/emergency_calls.dart';
 import '../supabase.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
@@ -35,6 +37,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    if (SessionGuard.revoked.value && SessionGuard.wasGuard) _mode = _Mode.guard;
     _restoreCompany();
   }
 
@@ -198,6 +201,10 @@ class _LoginScreenState extends State<LoginScreen> {
               style: const TextStyle(color: AppColors.muted),
             ),
             const SizedBox(height: 24),
+            ValueListenableBuilder<bool>(
+              valueListenable: SessionGuard.revoked,
+              builder: (_, revoked, __) => revoked ? const _PasswordChangedBox() : const SizedBox.shrink(),
+            ),
             if (!guard) ...[
               OutlinedButton.icon(
                 onPressed: _busy ? null : _google,
@@ -305,6 +312,48 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Se muestra cuando el servidor cerró la sesión (cambio de clave). El turno y lo pendiente quedan guardados;
+/// las llamadas de emergencia siguen a un toque (nunca se bloquea una emergencia por falta de sesión).
+class _PasswordChangedBox extends StatelessWidget {
+  const _PasswordChangedBox();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF4E0),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE8A33D)),
+            ),
+            child: const Text(
+              'Su clave cambió, vuelva a entrar con la clave nueva. '
+              'Su turno sigue abierto y lo pendiente se envía al entrar.',
+              style: TextStyle(fontWeight: FontWeight.w700, height: 1.35),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text('Si es una emergencia, llame:', style: TextStyle(fontWeight: FontWeight.w800)),
+          for (final n in nationalEmergency) ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(52)),
+              onPressed: () => callNumber(n.phone),
+              icon: Icon(n.icon),
+              label: Text('${n.label} · ${n.phone}'),
+            ),
+          ],
+        ],
       ),
     );
   }

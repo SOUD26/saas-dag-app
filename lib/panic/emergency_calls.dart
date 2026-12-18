@@ -100,7 +100,7 @@ class PanicHelpStatus {
     if (attendedName != null) {
       return ('AYUDA EN CAMINO', '$attendedName va hacia usted${eta == null ? '' : ' · llega a las ${timeOf(eta!)}'}. Mantenga la calma.');
     }
-    if (closed) return ('PÁNICO CERRADO', 'Su supervisor cerró el caso.');
+    if (closed) return ('PÁNICO CERRADO', 'El caso fue cerrado.');
     if (queued && !received) {
       return ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.');
     }

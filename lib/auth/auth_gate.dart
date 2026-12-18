@@ -29,6 +29,7 @@ import '../theme.dart';
 import '../widgets/phone.dart';
 import '../update/update_gate.dart';
 import 'profile_cache.dart';
+import 'session_guard.dart';
 import '../util/clock.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
@@ -39,17 +40,21 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   late final StreamSubscription<AuthState> _sub;
   String? _userId = supabase.auth.currentUser?.id;
   Profile? _profile;
   bool _loading = true;
   Object? _error;
+  Timer? _verifyTimer; // pregunta al servidor cada 5 min si la sesión sigue viva (la app no se entera sola)
   Timer? _again; // se abrió con la ficha guardada: se vuelve a pedir hasta que el servidor conteste
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _verifyTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(_verifySession()));
+    unawaited(_verifySession());
     _load();
     // Invitación pendiente: si entró con Google, la dirección de vuelta puede perder el código.
     SharedPreferences.getInstance().then((p) {
@@ -62,12 +67,29 @@ class _AuthGateState extends State<AuthGate> {
       final old = _userId;
       if (newId == null && old != null) unawaited(ProfileCache.remove(old));
       _userId = newId;
+      if (newId != null) SessionGuard.revoked.value = false; // volvió a entrar
       _load();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_verifySession());
+  }
+
+  /// Al abrir la app, al volver a ella y cada 5 min: ¿el servidor sigue reconociendo la sesión?
+  /// (La garita no tiene perfil ni clave que cambiar: se salta.)
+  Future<void> _verifySession() async {
+    final id = _userId;
+    if (id == null || _isGate) return;
+    final role = _profile?.role ?? (await ProfileCache.read(id))?.role;
+    await SessionGuard.verify(isGuard: role == AppRole.guard);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _verifyTimer?.cancel();
     _again?.cancel();
     _sub.cancel();
     super.dispose();
