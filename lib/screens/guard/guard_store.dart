@@ -491,6 +491,13 @@ class GuardStore {
             sent++;
             continue;
           }
+          // Rechazo definitivo (p. ej. se presionó con la cuenta desactivada): no se reintenta nunca, se le muestra
+          // al guarda como no enviado. Sin esto quedaba retenido y sonaba al reactivar la cuenta días después.
+          if (op.kind == 'panic' && _isInvalid(e)) {
+            await _reject(op, e.message);
+            bad++;
+            continue;
+          }
           final panic = op.kind == 'panic' || op.kind == 'panic_cancel';
           if (panic || _isHeld(e)) {
             // "No autorizado" puede ser que la empresa desactivó la cuenta o cambió la clave: se pregunta al servidor
