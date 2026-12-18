@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../auth/session_guard.dart';
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
 import '../../errors/error_reporter.dart';
@@ -281,7 +282,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = GuardSession(store, widget.profile)..addListener(_changed);
     if (!mounted) return;
     _beat = GuardBeat(s);
-    NativeAlarm.setWakeHandler(() async => _beat?.wake());
+    NativeAlarm.setWakeHandler(() async {
+      // El mismo aviso "despertar" sirve para comprobar al instante si le cambiaron la clave (SessionGuard).
+      unawaited(SessionGuard.instance.check());
+      await _beat?.wake();
+    });
     setState(() => _s = s);
     await s.refresh();
     if (!mounted) return;

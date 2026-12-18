@@ -13,6 +13,7 @@ class NoAccessScreen extends StatelessWidget {
     this.onRetry,
     this.emergency = false,
     this.canSignOut = true,
+    this.signOutLabel = 'Cerrar sesión',
   });
 
   final String title;
@@ -20,6 +21,7 @@ class NoAccessScreen extends StatelessWidget {
   final VoidCallback? onRetry;
   final bool emergency; // la app no pudo abrir: las llamadas de emergencia quedan a un toque
   final bool canSignOut;
+  final String signOutLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +55,7 @@ class NoAccessScreen extends StatelessWidget {
                 if (canSignOut)
                   OutlinedButton(
                     onPressed: () => supabase.auth.signOut(),
-                    child: const Text('Cerrar sesión'),
+                    child: Text(signOutLabel),
                   ),
                 if (emergency) ...[
                   const SizedBox(height: 24),

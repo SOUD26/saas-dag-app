@@ -29,6 +29,7 @@ import '../theme.dart';
 import '../widgets/phone.dart';
 import '../update/update_gate.dart';
 import 'profile_cache.dart';
+import 'session_guard.dart';
 import '../util/clock.dart';
 
 /// Decide qué pantalla se ve: login, "sin acceso" o la pantalla del rol.
@@ -39,8 +40,9 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   late final StreamSubscription<AuthState> _sub;
+  Timer? _sessionTimer; // pregunta cada minuto si le cambiaron la clave (ver SessionGuard)
   String? _userId = supabase.auth.currentUser?.id;
   Profile? _profile;
   bool _loading = true;
@@ -51,6 +53,11 @@ class _AuthGateState extends State<AuthGate> {
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addObserver(this);
+    SessionGuard.instance.revoked.addListener(_onRevoked);
+    unawaited(SessionGuard.instance.restore());
+    _sessionTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkSession());
+    unawaited(_checkSession());
     // Invitación pendiente: si entró con Google, la dirección de vuelta puede perder el código.
     SharedPreferences.getInstance().then((p) {
       final t = p.getString(kPendingInvite);
@@ -60,14 +67,37 @@ class _AuthGateState extends State<AuthGate> {
       final newId = data.session?.user.id;
       if (newId == _userId) return;
       final old = _userId;
-      if (newId == null && old != null) unawaited(ProfileCache.remove(old));
+      if (newId == null && old != null) {
+        unawaited(ProfileCache.remove(old));
+        unawaited(SessionGuard.instance.clear(old));
+      }
+      // Entró con su clave: el número de sesión del servidor es el de ESTA sesión.
+      if (newId != null) unawaited(SessionGuard.instance.adopt());
       _userId = newId;
       _load();
     });
   }
 
+  void _onRevoked() {
+    if (mounted) setState(() {});
+  }
+
+  /// La garita no tiene clave de persona: no se revisa. Sin sesión tampoco.
+  Future<void> _checkSession() async {
+    if (_userId == null || _isGate) return;
+    await SessionGuard.instance.check();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_checkSession());
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SessionGuard.instance.revoked.removeListener(_onRevoked);
+    _sessionTimer?.cancel();
     _again?.cancel();
     _sub.cancel();
     super.dispose();
@@ -218,6 +248,16 @@ class _AuthGateState extends State<AuthGate> {
       );
     }
     if (_userId == null) return const LoginScreen();
+    // Le cambiaron la clave: se pide entrar de nuevo. El turno NO se cierra (es del servidor) y las llamadas
+    // de emergencia quedan a un toque.
+    if (SessionGuard.instance.revoked.value && !_isGate) {
+      return const NoAccessScreen(
+        title: 'Su clave cambió',
+        message: 'Por seguridad, entre de nuevo con su clave nueva. Su turno no se cierra.',
+        emergency: true,
+        signOutLabel: 'Entrar de nuevo',
+      );
+    }
     // La garita no tiene perfil: abre directo (también sin señal, con lo guardado).
     if (_isGate) return UpdateGate(key: ValueKey(_userId), child: GateHome(key: ValueKey(_userId)));
 
