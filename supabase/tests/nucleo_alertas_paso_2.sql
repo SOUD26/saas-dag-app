@@ -121,7 +121,7 @@ begin
   perform pg_temp.as_user(adm);
   j := public.alert_catalog();
   reset role;
-  r := pg_temp.t(r, 'T1 el admin lee el catálogo (20 tipos visibles)', jsonb_array_length(j) = 20);
+  r := pg_temp.t(r, 'T1 el admin lee el catálogo (21 tipos visibles)', jsonb_array_length(j) = 21);
   r := pg_temp.t(r, 'T2 rojas: actuar en 5 min por defecto, piso 5, súper admin baja a 1 (decisión de Isaac)',
                  (select bool_and((s ->> 'minutes')::numeric = 5 and (s ->> 'floor_min')::numeric = 5 and (s ->> 'super_floor_min')::numeric = 1)
                     from jsonb_array_elements(j) e, jsonb_array_elements(e -> 'steps') s

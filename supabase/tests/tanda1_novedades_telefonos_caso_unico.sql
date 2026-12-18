@@ -227,7 +227,7 @@ begin
   perform public.report_rejected_op(rej, s1, 'verification', 'Inicio de turno', 'teléfono no registrado', now());
   reset role;
   r := pg_temp.t(r, 'R1 el rechazo queda como alerta naranja visible',
-    exists (select 1 from public.alerts where id = al2 and severity = 'orange' and title like 'No se guardó:%' and detail like '%teléfono no registrado%'));
+    exists (select 1 from public.alerts where id = al2 and severity = 'orange' and title like 'Teléfono no registrado:%' and detail like '%teléfono no registrado%'));
   r := pg_temp.t(r, 'R1b avisarlo dos veces no duplica', (select count(*) from public.alerts where source_id = rej) = 1);
   r := pg_temp.t(r, 'R1c avisa al supervisor del sitio', exists (select 1 from public.push_outbox where user_id = u_sup and data->>'alert_id' = al2::text));
   perform pg_temp.as_user(u_sup);
