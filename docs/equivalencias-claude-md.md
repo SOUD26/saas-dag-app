@@ -36,3 +36,5 @@ Líneas se refieren al `CLAUDE.md` anterior (159 líneas). Cero pérdida: cada l
 | Núcleo nuevo de alertas, pasos 0 y 1 (2026-12-17, contrato v2 congelado) | 157-158 | `docs/alertas-y-panico.md` |
 
 Solo se descartaron los encabezados «Cómo trabajar» y «Estado y pendientes» (sus líneas se reparten arriba) y se agregó el índice en `CLAUDE.md`.
+
+Texto nuevo (no estaba antes): sección «Cuándo pedir permiso» en `CLAUDE.md`, pedida por Isaac el 2026-12-18.

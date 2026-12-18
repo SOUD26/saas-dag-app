@@ -36,6 +36,12 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - **El guarda trabaja con el teléfono de la empresa y el APK** (Isaac, 2026-11-27), no en la web; en última instancia con su propio teléfono y su propio usuario. Los avisos con pantalla bloqueada solo existen en el APK.
 - App del guarda: todo registro lleva id creado en el teléfono y su hora (`p_happened_at`); se envía por la cola de `guard_store.dart`. Una función nueva que use el guarda debe ser idempotente por ese id.
 
+## Cuándo pedir permiso (Isaac, 2026-12-18)
+Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque para fusionar. Los demás permisos no tienen sentido.
+- **NO pedir permiso** para: subir ramas, abrir PR (en borrador), correr pruebas, leer archivos o la base.
+- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: fusionar, cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
+- Los PR que SOLO tocan pruebas (`supabase/tests`, CI de pruebas) o documentos se fusionan solos con el chequeo verde.
+
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
 Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
 - `docs/pantallas-y-diseno.md` — texto en filas, botones, prueba de diseño a 360/1280 px, horas 12/24 h. Al tocar cualquier pantalla.
