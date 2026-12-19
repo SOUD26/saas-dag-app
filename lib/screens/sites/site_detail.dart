@@ -1460,7 +1460,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       rows.add(w);
     }
 
-    final grouped = s.posts.length > 1 || s.posts.any((p) => p.guardsRequired > 1);
+    final grouped = s.posts.length > 1 || s.posts.any((p) => p.guardsOnDuty > 1);
     if (!grouped) {
       for (final g in duty) {
         add(_dutyRow(g, false));
@@ -1474,7 +1474,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           if (g['post_id'] != null ? g['post_id'] == p.id : g['post'] == p.name) g,
       ];
       shown.addAll(here);
-      final cupo = p.guardsRequired < 1 ? 1 : p.guardsRequired;
+      final cupo = p.guardsOnDuty < 1 ? 1 : p.guardsOnDuty;
       add(DutyPostHeader(name: p.name, count: here.length, cupo: cupo));
       for (final g in here) {
         rows.add(_dutyRow(g, false));

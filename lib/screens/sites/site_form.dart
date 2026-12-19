@@ -164,6 +164,9 @@ class _SiteFormPageState extends State<SiteFormPage> {
       }
       if (p.shiftHours < 1 || p.shiftHours > 24) return 'El turno de "${p.name}" debe durar de 1 a 24 horas.';
       if (p.days.isEmpty) return 'Elige los días del puesto "${p.name}".';
+      if (p.guardsRequired > 0 && p.guardsOnDuty > p.guardsRequired) {
+        return 'En "${p.name}" la plantilla no alcanza: pide ${p.guardsOnDuty} guardas a la vez y tiene ${p.guardsRequired}.';
+      }
       for (final i in p.implements) {
         if (i.quantity < 1) return 'Revisa las cantidades del puesto "${p.name}".';
       }
@@ -739,7 +742,27 @@ class _SiteFormPageState extends State<SiteFormPage> {
         Row(
           children: [
             const Expanded(
-              child: Text('Guardas requeridos\n(incluye al descansero)',
+              child: Text('Guardas a la vez\n(los que deben estar en el puesto)',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            IconButton(
+              onPressed: p.guardsOnDuty > 1 ? () => setState(() => p.guardsOnDuty--) : null,
+              icon: const Icon(Icons.remove_circle_outline_rounded),
+            ),
+            Text('${p.guardsOnDuty}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            IconButton(
+              onPressed: p.guardsOnDuty < 50 ? () => setState(() => p.guardsOnDuty++) : null,
+              icon: const Icon(Icons.add_circle_outline_rounded),
+            ),
+          ],
+        ),
+        const Text('Si hay menos, sale la alerta "Falta un guarda en el puesto".',
+            style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Plantilla del puesto\n(asignados, incluye al descansero)',
                   style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             IconButton(

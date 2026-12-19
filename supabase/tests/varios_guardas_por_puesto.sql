@@ -40,6 +40,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (b, s, co), (c, s, co), (d, s, co);
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values
     (garita, co, s, 'Garita principal', 2), (entrada, co, s, 'Entrada', 1), (parqueo, co, s, 'Parqueo', 1);
+  -- En estas pruebas el número es el cupo: guardas a la vez.
+  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sha, co, s, a, now() - interval '1 hour', now() + interval '7 hours');
 
