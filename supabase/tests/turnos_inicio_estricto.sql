@@ -49,7 +49,8 @@ begin
   insert into public.company_phones (company_id, phone_key, status, label) values (c1, k1, 'approved', 'Teléfono Garita');
 
   -- Interruptores: apagados por defecto; solo el súper admin los cambia.
-  r := pg_temp.t(r, 'R1 apagados por defecto', not private.shift_rule(c1, 'strict_start') and not private.shift_rule(c1, 'strict_end'));
+  -- Desde 2026-12-19 la empresa nueva nace con fin de turno estricto encendido e inicio estricto apagado (trg_company_birth_rules).
+  r := pg_temp.t(r, 'R1 al nacer: inicio estricto apagado, fin de turno estricto encendido', not private.shift_rule(c1, 'strict_start') and private.shift_rule(c1, 'strict_end'));
   perform pg_temp.as_user(u_admin);
   r := pg_temp.t(r, 'R2 el administrador no los cambia', pg_temp.fails(format('select public.set_company_shift_rules(%L, true, true)', c1), '42501'));
   reset role;

@@ -52,7 +52,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
   String get _alertId => widget.thread['alert_id'] as String;
   late Map<String, dynamic> _thread = widget.thread;
   // Se vuelve a leer en cada recarga: si el supervisor cierra el caso con el chat abierto, se nota aquí.
-  bool get _closed => _thread['resolved_at'] != null || _thread['case_state'] == 'closed';
+  bool get _closed => GuardSession.isThreadClosed(_thread);
 
   @override
   void initState() {
@@ -153,9 +153,10 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
     }
   }
 
+  /// Hora del mensaje; si no es de hoy, con su fecha ("15/12 9:10 PM"): un mensaje viejo no debe parecer de hoy.
   String _time(String? iso) {
     final d = DateTime.tryParse(iso ?? '');
-    return d == null ? '' : hhmm(d.toLocal());
+    return d == null ? '' : fmtWhen(d.toLocal());
   }
 
   Widget _bubble(Map<String, dynamic> m, bool last) {

@@ -52,7 +52,10 @@ declare
   ov_s int; ov_m int; ov_a int; at_a int; my_s int; my_m int; my_a int; app_a int; card_s int; card_a int;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Motor Nuevo'), (off, 'Empresa Motor Apagado');
-  insert into public.company_alert_engine (company_id, new_engine) values (co, true);
+  -- Desde 2026-12-19 las empresas nacen con el motor nuevo: la de "motor apagado" se apaga a propósito.
+  update public.company_alert_engine set new_engine = false where company_id = off;
+  insert into public.company_alert_engine (company_id, new_engine) values (co, true)
+  on conflict (company_id) do update set new_engine = excluded.new_engine;
   adm := pg_temp.mk('company_admin', co, 'Admin P2'); sup := pg_temp.mk('supervisor', co, 'Sup P2');
   mon := pg_temp.mk('monitoreo', co, 'Mon P2'); g := pg_temp.mk('guard', co, 'Guarda P2');
   adm_off := pg_temp.mk('company_admin', off, 'Admin Off'); sup_off := pg_temp.mk('supervisor', off, 'Sup Off');
@@ -137,9 +140,9 @@ begin
   begin perform public.my_alert_counts(); ok := false; exception when insufficient_privilege then ok := true; end;
   reset role;
   r := pg_temp.t(r, 'T5 el guarda no pide números de alertas', ok);
-  r := pg_temp.t(r, 'T6 solo PRUEBA Claude y Seguridad Guatemala (pruebas) quedan encendidas',
-                 not exists (select 1 from public.company_alert_engine e join public.companies c on c.id = e.company_id
-                              where e.new_engine and c.name not in ('PRUEBA Claude (borrar)', 'Seguridad Guatemala', 'Empresa Motor Nuevo')));
+  -- Desde 2026-12-19 la regla ya no es "solo empresas de prueba encendidas": toda empresa NUEVA nace con el motor nuevo.
+  r := pg_temp.t(r, 'T6 empresa nueva nace con el motor nuevo; apagarlo es decisión explícita',
+                 private.new_alert_engine(co) and not private.new_alert_engine(off));
 
   raise exception E'\nINFORME:%', r;
 end $$;

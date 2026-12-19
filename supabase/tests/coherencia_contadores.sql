@@ -51,6 +51,9 @@ declare
   r text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Coherencia');
+  -- Esta prueba mide el motor VIEJO de alertas (numeración y conteos de antes); desde 2026-12-19 las empresas nacen
+  -- con el motor nuevo, así que se apaga a propósito para estas empresas de prueba.
+  update public.company_alert_engine set new_engine = false where company_id in (co);
   adm := pg_temp.mk('company_admin', co, 'Admin C');
   sup := pg_temp.mk('supervisor', co, 'Sup C');
   mon := pg_temp.mk('monitoreo', co, 'Monitoreo C');
@@ -112,7 +115,9 @@ begin
   r := r || E'\n  MOTOR NUEVO alert_counts    = ' || na || ' / ' || ns || ' (monitoreo ' || nm || ')';
 
   -- Lo que se espera HOY (las diferencias quedan escritas para que nadie las "arregle" sin querer en el paso 2):
-  r := pg_temp.t(r, 'H1 app admin cuenta 9: incluye la cerrada sin "revisada", la amarilla, la de por decidir y las tomadas', l1 = 9);
+  -- Desde 2026-12-19 un caso cerrado queda completo (alert_case_sync): ya no existe la "cerrada sin revisada" (#1922),
+  -- así que la app del admin deja de contarla (antes 9).
+  r := pg_temp.t(r, 'H1 app admin cuenta 8: la cerrada ya no cuenta (cerrado = completo); sí la amarilla, la de por decidir y las tomadas', l1 = 8);
   r := pg_temp.t(r, 'H2 tarjeta del sitio: admin 4 / supervisor 3 (pierde la de 10 días y la de "Entendido"; cuenta pánico y "Voy en camino")', l2a = 4 and l2s = 3);
   r := pg_temp.t(r, 'H3 supervisor_overview: 2 para los dos (no cuenta la escalada ni para el admin; la de "Voy en camino" ya quedó pintada amarilla)', l3a = 2 and l3s = 2);
   r := pg_temp.t(r, 'H4 sites_attention: 2 sin respuesta (solo 48 h, sin pánico; "Entendido" ya cuenta como respuesta)', l4 = 2);

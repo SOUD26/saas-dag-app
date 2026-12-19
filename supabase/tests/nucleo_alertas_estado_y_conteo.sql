@@ -150,7 +150,9 @@ begin
   update public.alerts set case_state = 'closed', closed_at = now() where id = n1;  -- cerrada sin "revisada", como #1922
   r := pg_temp.t(r, 'R8 cerrar un caso lo saca del número de los 3 roles al mismo tiempo (resta 3 en total)',
                  pg_temp.cnt(co, 'admin', adm, 'numero') + pg_temp.cnt(co, 'supervisor', sup, 'numero') + pg_temp.cnt(co, 'monitoreo', mon, 'numero') = n - 3);
-  update public.alerts set case_state = 'open', closed_at = null where id = n1;
+  -- Reabrir a mano limpia también las fechas que el cierre completa (desde 2026-12-19 un caso cerrado queda completo).
+  update public.alerts set case_state = 'open', closed_at = null, resolved_at = null, resolved_name = null,
+                           reviewed_at = null, review_outcome = null where id = n1;
   r := pg_temp.t(r, 'R9 otra empresa no ve nada de esta', pg_temp.cnt(co2, 'admin', adm2, 'numero') = 0);
   update public.alert_rules set seen_by = array['supervisor', 'admin'] where kind = 'sitio_sin_emergencia';
   r := pg_temp.t(r, 'R10 quién la ve por tipo: si monitoreo no está en seen_by, no la cuenta (5 → 4)', pg_temp.cnt(co, 'monitoreo', mon, 'numero') = 4);
@@ -171,8 +173,11 @@ begin
   r := pg_temp.t(r, 'R12 nadie con sesión puede llamar el conteo en sombra (solo la base)', ok);
 
   -- ── Interruptor por empresa ──
-  r := pg_temp.t(r, 'I1 motor nuevo APAGADO por defecto', not private.new_alert_engine(co));
-  insert into public.company_alert_engine (company_id, new_engine) values (co2, true);
+  -- Desde 2026-12-19 toda empresa nueva nace con el motor nuevo (trigger trg_company_birth_rules).
+  r := pg_temp.t(r, 'I1 empresa nueva nace con el motor nuevo ENCENDIDO', private.new_alert_engine(co) and private.new_alert_engine(co2));
+  update public.company_alert_engine set new_engine = false where company_id = co;
+  insert into public.company_alert_engine (company_id, new_engine) values (co2, true)
+  on conflict (company_id) do update set new_engine = excluded.new_engine;
   r := pg_temp.t(r, 'I2 se enciende solo para la empresa elegida', private.new_alert_engine(co2) and not private.new_alert_engine(co));
   perform pg_temp.as_user(adm2);
   select count(*) into n from public.company_alert_engine;
@@ -185,7 +190,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'I3 el admin ve su interruptor pero NO lo puede cambiar', ok and private.new_alert_engine(co2));
   perform pg_temp.as_user(adm);
-  select count(*) into n from public.company_alert_engine;
+  select count(*) into n from public.company_alert_engine where company_id = co2;
   reset role;
   r := pg_temp.t(r, 'I4 el admin de otra empresa no ve interruptores ajenos', n = 0);
   perform pg_temp.as_user(adm);

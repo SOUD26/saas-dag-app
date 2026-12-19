@@ -141,11 +141,16 @@ class GuardSession extends ChangeNotifier {
   /// Conversaciones de las alertas del guarda (se bajan con cada actualización; sin señal quedan las últimas).
   List<Map<String, dynamic>> alertThreads = [];
 
+  /// Una sola regla para "caso cerrado" en toda la app del guarda (2026-12-19): el estado del caso manda; la fecha de
+  /// resuelto también cuenta. Antes la lista de inicio miraba solo la fecha y el chat miraba las dos, y un caso
+  /// cerrado por el sistema sin fecha (#280) salía en Inicio como nuevo.
+  static bool isThreadClosed(Map<String, dynamic> t) => t['case_state'] == 'closed' || t['resolved_at'] != null;
+
   /// Casos abiertos: son los únicos que salen en la pantalla de inicio.
-  List<Map<String, dynamic>> get openThreads => [for (final t in alertThreads) if (t['resolved_at'] == null) t];
+  List<Map<String, dynamic>> get openThreads => [for (final t in alertThreads) if (!isThreadClosed(t)) t];
 
   /// Casos cerrados: solo en el historial discreto.
-  List<Map<String, dynamic>> get closedThreads => [for (final t in alertThreads) if (t['resolved_at'] != null) t];
+  List<Map<String, dynamic>> get closedThreads => [for (final t in alertThreads) if (isThreadClosed(t)) t];
 
   Future<void> _loadThreads() async {
     try {
