@@ -643,7 +643,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 label: Text('Para revisar cuando pueda (${maybe.length})'),
               ),
               if (_showMaybe) ...[
-                const Text('Avisos menores, por ejemplo una ubicación imprecisa. Se cierran solos a las 24 horas.',
+                const Text(
+                    'Avisos menores. Los de ubicación imprecisa se cierran solos a las 24 horas; los demás siguen aquí hasta que alguien los revise.',
                     style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
                 const SizedBox(height: 6),
                 for (final a in maybe) _tile(a, done: false),
