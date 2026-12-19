@@ -167,7 +167,9 @@ revoke all on function private.alert_kind(public.alerts) from public, anon, auth
 --   * "No entregó el puesto" es de UN guarda: solo se junta con un caso de ese mismo guarda, y un caso con ese título
 --     solo recibe avisos de ese guarda. Lo demás del puesto (relevo, puesto sin guarda, falta un guarda) se sigue juntando.
 --   * Entre varios casos abiertos se prefiere el del mismo guarda.
---   * El caso sube también de amarillo a naranja (antes solo a rojo).
+--   * "Falta un guarda en el puesto" no se junta con nada ni recibe nada: es el estado del puesto, tiene su propia
+--     llave y la cierra su propio reloj. Si se juntara, cambiaría de título y nadie la cerraría.
+--   * Subir de nivel sigue igual que siempre: solo a roja.
 create or replace function private.alert_one_case()
 returns trigger
 language plpgsql security definer set search_path to '' as $function$
@@ -175,10 +177,9 @@ declare
   m public.alerts%rowtype;
   u uuid;
   v_site text;
-  v_new int;
-  v_old int;
 begin
-  if new.site_id is null or new.source not in ('late_start', 'relief') then
+  if new.site_id is null or new.source not in ('late_start', 'relief')
+     or new.title = 'Falta un guarda en el puesto' then
     return new;
   end if;
   if exists (select 1 from public.alert_merged x where x.source = new.source and x.source_id = new.source_id) then
@@ -192,6 +193,7 @@ begin
      and a.resolved_at is null and a.reviewed_at is null and a.case_state <> 'closed'
      and a.created_at > now() - interval '12 hours'
      and (a.post_id is null or new.post_id is null or a.post_id = new.post_id)
+     and a.title <> 'Falta un guarda en el puesto'
      and ((new.title <> 'No entregó el puesto' and a.title <> 'No entregó el puesto')
           or a.guard_id is not distinct from new.guard_id)
    order by (a.guard_id is not distinct from new.guard_id) desc, a.created_at limit 1;
@@ -203,16 +205,13 @@ begin
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (m.company_id, m.id, m.site_id, 'Sistema', 'system', 'timeline',
             left(new.title || coalesce(' · ' || new.detail, ''), 600));
-    v_new := case new.severity when 'red' then 3 when 'orange' then 2 else 1 end;
-    v_old := case m.severity when 'red' then 3 when 'orange' then 2 else 1 end;
-    if v_new > v_old then
-      update public.alerts set severity = new.severity, title = new.title where id = m.id;
+    if new.severity = 'red' and m.severity <> 'red' then
+      update public.alerts set severity = 'red', title = new.title where id = m.id;
       select name into v_site from public.sites where id = m.site_id;
       for u in select * from private.alert_recipients(m.company_id, m.site_id) loop
-        perform private.push_enqueue(u, m.company_id, 'alert',
-          left(case when new.severity = 'red' then '🔴 ' else '🟠 ' end || new.title, 120),
+        perform private.push_enqueue(u, m.company_id, 'alert', left('🔴 ' || new.title, 120),
           coalesce(v_site || ' · ', '') || coalesce(new.detail, ''),
-          'case_up:' || m.id::text || ':' || new.severity || ':' || u::text,
+          'case_up:' || m.id::text || ':' || u::text,
           jsonb_build_object('site_id', m.site_id, 'alert_id', m.id), interval '6 hours');
       end loop;
     end if;
@@ -381,23 +380,32 @@ begin
 end $$;
 revoke all on function private.shift_end_tick() from public, anon, authenticated;
 
--- Entregar o llegar el relevo cierra los avisos de fin de turno. Antes solo miraba recepciones de 3 días: un guarda que
--- entregaba tarde (o un relevo que llegaba al cuarto día) dejaba la alerta abierta para siempre. Ahora 15 días, que es
--- todo lo que una recepción puede seguir contando.
+-- Entregar o llegar el relevo cierra los avisos de fin de turno.
+--   * Antes solo miraba recepciones de 3 días: un guarda que entregaba tarde (o un relevo que llegaba al cuarto día)
+--     dejaba la alerta abierta para siempre. Ahora 15 días, que es todo lo que una recepción puede seguir contando.
+--   * El cierre ya no depende de que la llave sea la de la fila: cuando la roja "Puesto sin guarda" se juntó con otro
+--     caso del puesto (p. ej. "El relevo no llegó"), su llave quedó en alert_merged y el caso tomó su título; ese caso
+--     también se cierra. Un "No entregó el puesto" solo se cierra por su propia llave (es de UN guarda).
+--   * Las llaves son de las recepciones del que entrega (entrega) o de los demás (llega el relevo).
 create or replace function private.shift_end_close() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  with k as (
+    select md5(h.id::text || '|' || x.suf)::uuid as key
+      from public.post_handovers h cross join (values ('noentrego'), ('left')) x(suf)
+     where h.post_id = new.post_id and h.kind = 'reception' and h.created_at > now() - interval '15 days'
+       and ((new.kind = 'delivery' and h.actor_id = new.actor_id)
+            or (new.kind = 'reception' and h.actor_id is distinct from new.actor_id))
+  )
   update public.alerts a
      set reviewed_at = now(), review_outcome = 'justified',
          review_note = case when new.kind = 'delivery' then 'Resuelta: el guarda entregó el puesto.' else 'Resuelta: llegó el relevo.' end
    where a.source = 'relief' and a.reviewed_at is null and a.post_id = new.post_id
      and a.title in ('No entregó el puesto', 'Puesto sin guarda')
-     and a.source_id in (select md5(h.id::text || '|noentrego')::uuid from public.post_handovers h
-                          where h.post_id = new.post_id and h.kind = 'reception' and h.created_at > now() - interval '15 days'
-                         union all
-                         select md5(h.id::text || '|left')::uuid from public.post_handovers h
-                          where h.post_id = new.post_id and h.kind = 'reception' and h.created_at > now() - interval '15 days')
-     and ((new.kind = 'delivery' and a.guard_id = new.actor_id) or (new.kind = 'reception' and a.guard_id is distinct from new.actor_id));
+     and (a.source_id in (select k.key from k)
+          or (a.title = 'Puesto sin guarda'
+              and exists (select 1 from public.alert_merged g
+                           where g.case_alert = a.id and g.source = 'relief' and g.source_id in (select k.key from k))));
   return null;
 end $$;
 revoke all on function private.shift_end_close() from public, anon, authenticated;
@@ -407,7 +415,9 @@ alter table public.post_holder_ends drop constraint if exists post_holder_ends_r
 alter table public.post_holder_ends add constraint post_holder_ends_reason_check
   check (reason in ('displaced', 'deactivated', 'abandoned'));
 
--- Recepción vencida y teléfono mudo 30 min: ese guarda ya no tiene el puesto. Queda escrito en el historial del puesto,
+-- Recepción vencida, teléfono mudo 30 min y su hora de salida pasada hace 30 min o más (así el amarillo y la roja del fin
+-- de turno ya tuvieron su vuelta: un turno programado largo queda "vencido" en el mismo minuto en que termina):
+-- ese guarda ya no tiene el puesto. Queda escrito en el historial del puesto,
 -- en la bitácora del sitio y, si tiene un aviso abierto, en su expediente (el aviso NO se cierra: alguien debe revisarlo).
 -- Un guarda vencido que sigue reportando dentro del sitio no se toca.
 create or replace function private.post_release_tick() returns int
@@ -425,7 +435,8 @@ begin
      where sp.active
   loop
     for o in select * from private.post_guards(p.id) pg
-              where pg.stale and pg.gone_since is not null and pg.gone_since <= now() - interval '30 minutes' loop
+              where pg.stale and pg.gone_since is not null and pg.gone_since <= now() - interval '30 minutes'
+                and coalesce(pg.ends_at, pg.since) <= now() - interval '30 minutes' loop
       select full_name into v_name from public.profiles where id = o.guard_id;
       v_note := 'El sistema liberó el puesto: ' || coalesce(v_name, 'el guarda') || ' lo recibió a las '
                 || private.hora(p.company_id, o.since) || ', nunca lo entregó y no reporta desde las '
@@ -507,6 +518,40 @@ begin
   return v_n;
 end $$;
 revoke all on function private.post_short_tick() from public, anon, authenticated;
+
+-- "Falta un guarda en el puesto" avisa al teléfono como cualquier naranja. La regla de avisos saltaba todo lo de relevo
+-- salvo "Puesto sin guarda"; se agrega este título. Lo demás, idéntico.
+create or replace function private.alert_notify()
+returns trigger
+language plpgsql security definer set search_path to '' as $function$
+declare
+  v_site text;
+  u uuid;
+begin
+  if new.severity not in ('red', 'orange') or new.source = 'panic'
+     or (new.source = 'relief' and new.title not in ('Puesto sin guarda', 'Falta un guarda en el puesto')) then
+    return new;
+  end if;
+  begin
+  select s.name into v_site from public.sites s where s.id = new.site_id;
+  for u in select * from private.alert_recipients(new.company_id, new.site_id) loop
+    if u is distinct from new.guard_id then
+      perform private.push_enqueue(
+        u, new.company_id, 'alert',
+        case new.severity when 'red' then '🔴 ' else '🟠 ' end || new.title,
+        coalesce(v_site || ' · ', '') || coalesce(left(case when v_site is not null and new.detail like v_site || ': %'
+                                                     then substr(new.detail, length(v_site) + 3) else new.detail end, 300), ''),
+        'alert:' || new.id::text || ':' || u::text,
+        jsonb_build_object('site_id', new.site_id, 'alert_id', new.id),
+        interval '6 hours');
+    end if;
+  end loop;
+  exception when others then
+    raise warning 'alert_notify: %', sqlerrm;
+  end;
+  return new;
+end $function$;
+revoke all on function private.alert_notify() from public, anon, authenticated;
 
 -- ───────────────────────── La misma tarea de cada minuto ─────────────────────────
 -- Orden: primero las alarmas de fin de turno (ven al guarda antes de sacarlo), luego falta un guarda, al final liberar.

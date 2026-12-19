@@ -18,7 +18,9 @@ create function pg_temp.t(r text, nombre text, cond boolean) returns text langua
 do $$
 declare
   co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
-  sup uuid; ga uuid; gb uuid; gc uuid; gd uuid; ge uuid;
+  sup uuid; ga uuid; gb uuid; gc uuid; gd uuid; ge uuid; gf uuid; gh uuid; gi uuid; gj uuid;
+  p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid(); p5 uuid := gen_random_uuid(); p6 uuid := gen_random_uuid();
+  rf uuid := gen_random_uuid(); rj uuid := gen_random_uuid(); host uuid; falta uuid;
   ra uuid := gen_random_uuid(); rb uuid := gen_random_uuid();
   r text := ''; n int; a public.alerts%rowtype; b public.alerts%rowtype; j jsonb;
 begin
@@ -150,6 +152,84 @@ begin
   j := private.shift_end_tick();
   r := pg_temp.t(r, 'G1 los dos se fueron sin entregar: sale UNA roja "Puesto sin guarda"',
     (select count(*) from public.alerts x where x.post_id = p1 and x.title = 'Puesto sin guarda' and x.reviewed_at is null) = 1);
+
+  -- ── Revisión independiente (F1): la roja no se mete dentro de "Falta un guarda" y las dos se cierran solas ──
+  gf := pg_temp.mk('guard', co, 'Guarda Efe', 'reglaunica6');
+  gh := pg_temp.mk('guard', co, 'Guarda Hache', 'reglaunica7');
+  gi := pg_temp.mk('guard', co, 'Guarda I', 'reglaunica8');
+  gj := pg_temp.mk('guard', co, 'Guarda Jota', 'reglaunica9');
+  insert into public.guard_sites (guard_id, site_id, company_id) values (gf, s, co), (gh, s, co), (gi, s, co), (gj, s, co);
+  insert into public.site_posts (id, company_id, site_id, name, shift_hours, guards_required) values
+    (p3, co, s, 'Puesto Tres', 8, 2), (p4, co, s, 'Puesto Cuatro', 8, 1), (p5, co, s, 'Puesto Cinco', 8, 1), (p6, co, s, 'Puesto Seis', 12, 1);
+  -- Pasado de horas pero reportando dentro: cuenta. El puesto pide 2 y hay 1.
+  insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values (rf, co, s, p3, 'reception', gf, now() - interval '9 hours');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (gf, co, s, now(), now(), true);
+  j := private.shift_end_tick();
+  -- Como en la base real: el guarda NO tiene amarillo propio abierto (ya fue revisado).
+  update public.alerts set reviewed_at = now(), review_outcome = 'justified', review_note = 'prueba'
+   where post_id = p3 and title = 'No entregó el puesto';
+  n := private.post_short_tick();
+  update private.post_short set since = now() - interval '11 minutes' where post_id = p3;
+  n := private.post_short_tick();
+  select id into falta from public.alerts x where x.post_id = p3 and x.title = 'Falta un guarda en el puesto' and x.reviewed_at is null;
+  r := pg_temp.t(r, 'I1 "Falta un guarda" abierta y con aviso al teléfono del supervisor',
+    falta is not null and exists (select 1 from public.push_outbox o where o.user_id = sup and o.dedupe_key = 'alert:' || falta || ':' || sup));
+  update public.guard_presence set last_beat_at = now() - interval '7 minutes' where guard_id = gf;
+  j := private.shift_end_tick();
+  r := pg_temp.t(r, 'I2 la roja "Puesto sin guarda" sale como alerta propia, con su llave; "Falta un guarda" no cambia',
+    exists (select 1 from public.alerts x where x.source_id = md5(rf::text || '|left')::uuid and x.severity = 'red' and x.reviewed_at is null)
+    and (select x.title = 'Falta un guarda en el puesto' and x.severity = 'orange' from public.alerts x where x.id = falta)
+    and not exists (select 1 from public.alert_merged g where g.case_alert = falta));
+  n := private.post_short_tick();
+  r := pg_temp.t(r, 'I3 con 0 guardas "Falta un guarda" se cierra sola (queda la roja)',
+    (select x.reviewed_at is not null from public.alerts x where x.id = falta));
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p3, 'delivery', gf);
+  r := pg_temp.t(r, 'I4 al entregar, la roja se cierra sola',
+    (select x.reviewed_at is not null from public.alerts x where x.source_id = md5(rf::text || '|left')::uuid));
+
+  -- ── (F2) Un naranja del mismo guarda se junta con su amarillo SIN cambiarle el título: entregar lo sigue cerrando ──
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p4, 'reception', gh, now() - interval '9 hours');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (gh, co, s, now(), now(), true);
+  j := private.shift_end_tick();
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
+  values (co, s, p4, gh, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cuatro: prueba.')
+  on conflict (source, source_id) do nothing;
+  select count(*) into n from public.alerts x where x.post_id = p4;
+  r := pg_temp.t(r, 'J1 el naranja se junta con el amarillo y el caso conserva título y nivel',
+    n = 1 and (select x.title = 'No entregó el puesto' and x.severity = 'yellow' from public.alerts x where x.post_id = p4));
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p4, 'delivery', gh);
+  r := pg_temp.t(r, 'J2 al entregar se cierra', (select x.reviewed_at is not null from public.alerts x where x.post_id = p4));
+
+  -- ── La roja que se juntó con otro caso del puesto también se cierra (el cierre mira alert_merged) ──
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
+  values (co, s, p5, gi, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cinco: prueba.') returning id into host;
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p5, 'reception', gi, now() - interval '9 hours');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
+  values (gi, co, s, now() - interval '7 minutes', now() - interval '7 minutes', true);
+  j := private.shift_end_tick();
+  r := pg_temp.t(r, 'K1 la roja se juntó con el caso abierto del puesto: una sola fila, roja "Puesto sin guarda"',
+    (select count(*) from public.alerts x where x.post_id = p5) = 1
+    and (select x.severity = 'red' and x.title = 'Puesto sin guarda' from public.alerts x where x.id = host));
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p5, 'delivery', gi);
+  r := pg_temp.t(r, 'K2 al entregar se cierra aunque la llave de la fila sea otra',
+    (select x.reviewed_at is not null from public.alerts x where x.id = host));
+
+  -- ── (F3) Turno programado de 24 h en un puesto de 12: no se libera antes de que salga la roja ──
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (gen_random_uuid(), co, s, p6, gj, now() - interval '24 hours', now() - interval '2 minutes');
+  insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values (rj, co, s, p6, 'reception', gj, now() - interval '24 hours');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
+  values (gj, co, s, now() - interval '40 minutes', now() - interval '40 minutes', true);
+  r := pg_temp.t(r, 'L1 su turno acaba de terminar: vencido y mudo, pero todavía NO se libera',
+    (select pg.stale from private.post_guards(p6) pg where pg.guard_id = gj) and private.post_release_tick() = 0
+    and exists (select 1 from private.post_guards(p6) pg where pg.guard_id = gj));
+  update public.shifts set ends_at = now() - interval '31 minutes' where post_id = p6;
+  j := private.shift_rules_tick();
+  r := pg_temp.t(r, 'L2 pasados 30 min del fin: primero sale la roja con "terminó su turno" y después se libera',
+    exists (select 1 from public.alerts x join public.alert_messages m on m.alert_id = x.id
+             where x.post_id = p6 and x.severity = 'red' and x.title = 'Puesto sin guarda' and x.detail like '%debía terminar a las%'
+               and m.body like '%terminó su turno%')
+    and exists (select 1 from public.post_holder_ends e where e.reception_id = rj and e.reason = 'abandoned'));
 
   -- La tarea de cada minuto corre completa
   j := private.shift_rules_tick();
