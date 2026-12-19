@@ -188,8 +188,24 @@ class SectionHead extends StatelessWidget {
 }
 
 /// Página con ancho máximo y jalar-para-actualizar.
+/// Identidad de una tarjeta del panel: su nombre + la empresa. El nombre la distingue de sus vecinas y la
+/// empresa hace que se reinicie al cambiar de empresa (súper admin). NUNCA usar solo la empresa: dos tarjetas
+/// vecinas con la misma llave dentro de una lista hacen que Flutter las confunda al recargar y una quede sin
+/// dibujar ("Null check operator" / "RenderBox was not laid out", 2026-12-19).
+Key cardKey(String card, String? companyId) => ValueKey('$card-$companyId');
+
+/// Llaves repetidas entre los hijos directos de una lista (vacío = todo bien).
+List<Key> duplicateKeys(List<Widget> children) {
+  final seen = <Key>{};
+  return [
+    for (final w in children)
+      if (w.key != null && !seen.add(w.key!)) w.key!,
+  ];
+}
+
 class AdminPage extends StatelessWidget {
-  const AdminPage({super.key, required this.children, required this.onRefresh});
+  AdminPage({super.key, required this.children, required this.onRefresh})
+      : assert(duplicateKeys(children).isEmpty, 'Tarjetas con la misma llave en el panel: ${duplicateKeys(children)}');
   final List<Widget> children;
   final Future<void> Function() onRefresh;
 
