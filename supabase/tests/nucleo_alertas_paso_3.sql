@@ -35,7 +35,10 @@ declare
   r text := ''; n int; n2 int; ok boolean;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Motor Nuevo'), (off, 'Empresa Motor Apagado');
-  insert into public.company_alert_engine (company_id, new_engine) values (co, true);
+  -- Desde 2026-12-19 las empresas nacen con el motor nuevo: la de "motor apagado" se apaga a propósito.
+  update public.company_alert_engine set new_engine = false where company_id = off;
+  insert into public.company_alert_engine (company_id, new_engine) values (co, true)
+  on conflict (company_id) do update set new_engine = excluded.new_engine;
   adm := pg_temp.mk('company_admin', co, 'Admin P3'); sup := pg_temp.mk('supervisor', co, 'Sup P3');
   mon := pg_temp.mk('monitoreo', co, 'Mon P3'); g := pg_temp.mk('guard', co, 'Guarda P3');
   otro_sup := pg_temp.mk('supervisor', co, 'Otro Sup P3');

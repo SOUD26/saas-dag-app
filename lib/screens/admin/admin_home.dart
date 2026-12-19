@@ -9,7 +9,7 @@ import 'package:latlong2/latlong.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
-import 'app_errors_card.dart';
+import '../../widgets/company_code_line.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
@@ -452,7 +452,13 @@ class _Dashboard extends StatelessWidget {
           'Toca cualquier tarjeta, alerta o sitio para ir directo al detalle.',
           style: TextStyle(color: AppColors.muted),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        // El código que el guarda escribe para entrar. El súper admin mirando una empresa lo lee por su id.
+        CompanyCodeLine(
+          key: ValueKey('code-${d.companyId}'),
+          code: d.isSuper ? null : profile.companyCode,
+          companyId: d.companyId,
+        ),
         const UnreadAlertsBanner(),
         PhonesRequestBanner(key: ValueKey(d.companyId), companyId: d.companyId),
         LayoutBuilder(
@@ -497,7 +503,6 @@ class _Dashboard extends StatelessWidget {
         AlertCatalogCard(key: ValueKey('catalog-${d.companyId}')),
         TimeFormatCard(key: ValueKey(d.companyId), companyId: d.companyId, onChanged: reload),
         PhonesCard(key: ValueKey(d.companyId), companyId: d.companyId),
-        const AppErrorsCard(),
         PhotoOverviewCard(
           key: ValueKey(d.companyId),
           refresh: d,

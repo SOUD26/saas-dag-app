@@ -31,6 +31,9 @@ declare
   r text := ''; n bigint; j jsonb; al uuid; al2 uuid; v text;
 begin
   insert into public.companies (id, name) values (c1, 'Empresa Tanda Uno'), (c2, 'Empresa Tanda Dos');
+  -- Esta prueba mide el motor VIEJO de alertas (numeración y conteos de antes); desde 2026-12-19 las empresas nacen
+  -- con el motor nuevo, así que se apaga a propósito para estas empresas de prueba.
+  update public.company_alert_engine set new_engine = false where company_id in (c1, c2);
   insert into public.clients (id, company_id, name) values (cl1, c1, 'Residencial T1'), (cl2, c1, 'Residencial T2');
   u_admin := pg_temp.mk('company_admin', c1, 'Admin T1');
   u_admin2 := pg_temp.mk('company_admin', c2, 'Admin T2 ajeno');

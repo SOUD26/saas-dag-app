@@ -3,7 +3,7 @@
 -- Se deshace al final.
 do $$
 declare
-  co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid();
+  co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid(); sa uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); pt uuid := gen_random_uuid(); rd uuid := gen_random_uuid(); rd2 uuid := gen_random_uuid();
   sc1 uuid := gen_random_uuid(); sc2 uuid := gen_random_uuid(); sc3 uuid := gen_random_uuid(); sc4 uuid := gen_random_uuid();
   pe uuid := gen_random_uuid(); ev1 uuid := gen_random_uuid(); ev2 uuid := gen_random_uuid(); ev3 uuid := gen_random_uuid();
@@ -13,14 +13,15 @@ begin
   insert into public.companies (id, name) values (co, 'Empresa Evidencia');
   insert into public.company_modules (company_id, module, enabled)
   select co, key, true from public.modules where not always_on on conflict (company_id, module) do update set enabled = true;
-  foreach uid in array array[adm, sup, g] loop
+  foreach uid in array array[adm, sup, g, sa] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, email, username) values
     (adm, co, 'company_admin', 'Admin Ev', adm || '@prueba.invalid', null),
     (sup, co, 'supervisor', 'Sup Ev', sup || '@prueba.invalid', null),
-    (g, co, 'guard', 'Guarda Ev', null, 'evid1');
+    (g, co, 'guard', 'Guarda Ev', null, 'evid1'),
+    (sa, null, 'super_admin', 'Super Ev', sa || '@prueba.invalid', null);
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa Ev', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
@@ -155,11 +156,19 @@ begin
   begin perform public.app_errors_overview(); ok := false; exception when insufficient_privilege then null; end;
   reset role;
   r := r || ' | E19 el guarda no ve los fallos: ' || case when ok then 'ok' else 'FALLA' end;
+  -- La tarjeta "Fallos de la app" es herramienta técnica del súper admin: el administrador de la empresa ya no la ve.
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  ok := true;
+  begin perform public.app_errors_overview(); ok := false; exception when insufficient_privilege then null; end;
+  reset role;
+  r := r || ' | E20a el admin de la empresa ya no ve los fallos: ' || case when ok then 'ok' else 'FALLA' end;
+  perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role', 'authenticated')::text, true);
   set local role authenticated;
   j := public.app_errors_overview();
   reset role;
-  r := r || ' | E20 admin ve el fallo agrupado (2 veces): ' || case when jsonb_array_length(j) = 1 and (j -> 0 ->> 'n')::int = 2 then 'ok' else 'FALLA ' || j::text end;
+  select (e ->> 'n')::int into n from jsonb_array_elements(j) e where e ->> 'message' = 'Bad state: algo' and e ->> 'area' = 'panico' limit 1;
+  r := r || ' | E20 súper admin ve el fallo agrupado (2 veces): ' || case when n = 2 then 'ok' else 'FALLA ' || j::text end;
   insert into public.app_errors (company_id, user_id, fp, message, created_at) values (co, g, 'x', 'viejo', now() - interval '31 days');
   perform private.app_errors_cleanup();
   select count(*) into n from public.app_errors where fp = 'x';

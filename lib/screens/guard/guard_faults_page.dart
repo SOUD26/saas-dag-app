@@ -184,17 +184,27 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
               icon: const Icon(Icons.draw_rounded),
               label: const Text('Firmar / Aceptar', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
             ),
-          if (st == 'notified') const SizedBox(height: 8),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
-            onPressed: _busy ? null : () => _answer(f, sign: false),
-            icon: const Icon(Icons.report_gmailerrorred_rounded),
-            label: Text(st == 'disagreed' ? 'Cambiar mi versión' : 'No estoy de acuerdo',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          ),
+          if (st == 'notified' && _versionsLeft(f) > 0) const SizedBox(height: 8),
+          if (_versionsLeft(f) > 0)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
+              onPressed: _busy ? null : () => _answer(f, sign: false),
+              icon: const Icon(Icons.report_gmailerrorred_rounded),
+              label: Text(st == 'disagreed' ? 'Cambiar mi versión' : 'No estoy de acuerdo',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
         ],
       ]),
     );
+  }
+
+  /// Máximo de versiones del guarda por falta (lo hace cumplir el servidor: fault_reply y case_consequence_answer).
+  static const maxVersions = 3;
+
+  /// Cuántas versiones le quedan: cada "Mi versión" y cada "No estoy de acuerdo" cuentan.
+  static int _versionsLeft(Map<String, dynamic> f) {
+    final n = (f['replies'] as List? ?? const []).length;
+    return n >= maxVersions ? 0 : maxVersions - n;
   }
 
   String _when(String? iso) {
@@ -262,14 +272,25 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
             decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(12)),
             child: Text('Mi versión (${_when(r['at'] as String?)}):\n${r['body']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
           ),
-        if (status != 'annulled')
+        if (status != 'annulled' && _versionsLeft(f) > 0)
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
               onPressed: _busy ? null : () => _reply(f),
               icon: const Icon(Icons.edit_note_rounded),
-              label: Text(replies.isEmpty ? 'Dar mi versión' : 'Agregar a mi versión', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              label: Text(replies.isEmpty ? 'Dar mi versión' : 'Agregar a mi versión (quedan ${_versionsLeft(f)})',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        if (status != 'annulled')
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _versionsLeft(f) > 0
+                  ? 'Su versión le llega a administración y a quien registró la falta. Puede darla hasta $maxVersions veces.'
+                  : 'Ya dio su versión $maxVersions veces (es el máximo). Administración ya la tiene.',
+              style: const TextStyle(fontSize: 16, color: gSoft),
             ),
           ),
       ]),

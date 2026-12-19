@@ -13,6 +13,7 @@ import '../admin/company_license.dart';
 import '../admin/staff_file.dart';
 import '../admin/staff_form.dart';
 import 'company_form.dart';
+import 'company_rules_card.dart';
 import 'super_data.dart';
 
 Future<void> openCompanyPage(BuildContext context, {required String companyId, required Profile profile}) {
@@ -260,6 +261,8 @@ class _CompanyPageState extends State<CompanyPage> {
                   value: m.enabled && !m.expired,
                   onChanged: _busy ? null : (v) => _setModule(m, v),
                 ),
+            const Divider(height: 24),
+            CompanyRulesCard(key: ValueKey('rules-${info.id}'), companyId: info.id),
             const SizedBox(height: 4),
             Wrap(
               spacing: 8,

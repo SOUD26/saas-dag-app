@@ -30,6 +30,14 @@ String timeOf(DateTime d) => Clock.hm(d.hour, d.minute);
 /// "13/12 3:05 PM".
 String fmtDayTime(DateTime d) => '${_dm(d)} ${timeOf(d)}';
 
+/// Solo la hora si es de hoy ("3:05 PM"); si no, con día y mes ("13/12 3:05 PM"). Para mensajes y avisos que pueden
+/// ser de otro día: una hora sola de un mensaje viejo se lee como si fuera de hoy.
+String fmtWhen(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final today = d.year == n.year && d.month == n.month && d.day == n.day;
+  return today ? timeOf(d) : fmtDayTime(d);
+}
+
 /// "13/12/2026 3:05 PM".
 String fmtFullDateTime(DateTime d) => '${_dm(d)}/${d.year} ${timeOf(d)}';
 

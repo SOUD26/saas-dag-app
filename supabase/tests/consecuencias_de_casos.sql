@@ -11,6 +11,9 @@ declare
   e text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Cons A'), (co2, 'Empresa Cons B');
+  -- Esta prueba mide el motor VIEJO de alertas (numeración y conteos de antes); desde 2026-12-19 las empresas nacen
+  -- con el motor nuevo, así que se apaga a propósito para estas empresas de prueba.
+  update public.company_alert_engine set new_engine = false where company_id in (co, co2);
   foreach uid in array array[adm, sup, sup_other, g, g2, adm2] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
