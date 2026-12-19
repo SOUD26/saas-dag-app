@@ -364,8 +364,9 @@ class _PasswordChangedBox extends StatelessWidget {
               border: Border.all(color: const Color(0xFFE8A33D)),
             ),
             child: const Text(
-              'La empresa cerró su sesión en este teléfono: le cambiaron la clave o desactivaron su cuenta. '
-              'Si tiene clave nueva, entre con ella; lo pendiente se envía al entrar. Si no, llame a su supervisor.',
+              'Su sesión se cerró en este teléfono. Pasa si entró con su usuario en otro teléfono, '
+              'si le cambiaron la clave o si desactivaron su cuenta. Entre de nuevo aquí si este es el teléfono '
+              'con que va a trabajar; lo pendiente se envía al entrar. Si no puede entrar, llame a su supervisor.',
               style: TextStyle(fontWeight: FontWeight.w700, height: 1.35),
             ),
           ),
