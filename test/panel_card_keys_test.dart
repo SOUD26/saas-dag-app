@@ -12,7 +12,15 @@ class _Card extends StatefulWidget {
   State<_Card> createState() => _CardState();
 }
 
+int _starts = 0; // cuántas veces una tarjeta arrancó de cero (cada arranque = vuelve a pedir sus datos)
+
 class _CardState extends State<_Card> {
+  @override
+  void initState() {
+    super.initState();
+    _starts++;
+  }
+
   @override
   Widget build(BuildContext context) => SizedBox(height: 60, child: Text(widget.name));
 }
@@ -57,5 +65,21 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.text('Escalado'), findsOneWidget);
     expect(find.text('Teléfonos'), findsOneWidget);
+  });
+
+  // El panel se redibuja con cada aviso de alertas (cada pocos segundos). Con llaves repetidas, cada redibujo
+  // reiniciaba las tarjetas (medido: 3 arranques pasaban a 6 en 5 redibujos) y cada una volvía a pedir sus datos:
+  // por eso Monitoreo, Formato de hora y Teléfonos "se recargaban todo el tiempo" y la página se trababa.
+  testWidgets('las tarjetas no arrancan de cero cuando el panel se redibuja', (t) async {
+    Key k(String name) => cardKey(name, 'e1');
+    _starts = 0;
+    await t.pumpWidget(_panel(false, k));
+    expect(_starts, 3);
+    for (var i = 0; i < 5; i++) {
+      await t.pumpWidget(_panel(i.isEven, k));
+      await t.pump();
+    }
+    expect(t.takeException(), isNull);
+    expect(_starts, 3);
   });
 }
