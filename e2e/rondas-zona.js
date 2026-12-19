@@ -47,7 +47,7 @@ async function guardWeb(email) {
   await page.waitForTimeout(700);
   await page.keyboard.type(api.password(), { delay: 12 });
   await page.getByRole('button', { name: 'Ingresar' }).click();
-  await page.waitForFunction(() => !document.body.innerText.includes('Ingresa para continuar'), null, { timeout: 45000 })
+  await page.waitForFunction(() => !document.body.innerText.includes('Ingrese para continuar'), null, { timeout: 45000 })
     .catch(() => log('- ⚠️ el guarda no pasó de la pantalla de entrada'));
   await page.waitForTimeout(8000);
   // Términos de uso (primer ingreso) y avisos: se aceptan si aparecen.

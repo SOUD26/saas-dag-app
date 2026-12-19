@@ -49,8 +49,11 @@ async function personOnce(role, { geo } = {}) {
   await page.waitForTimeout(700);
   await page.keyboard.type(password(), { delay: 12 });
   await page.getByRole('button', { name: 'Ingresar' }).click();
+  // El texto debe ser EXACTAMENTE el de la pantalla de entrada (lib/screens/login_screen.dart). Del 16 al 19 de
+  // diciembre decía "Ingresa" y la pantalla "Ingrese": la espera pasaba siempre y una entrada fallida seguía
+  // el simulacro con esa persona en la pantalla de entrada (9 pasos en rojo en cadena).
   try {
-    await page.waitForFunction(() => !document.body.innerText.includes('Ingresa para continuar'), null, { timeout: 45000 });
+    await page.waitForFunction(() => !document.body.innerText.includes('Ingrese para continuar'), null, { timeout: 45000 });
   } catch (e) {
     const err = new Error(`No se pudo entrar como ${role}: ` + (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300));
     await page.screenshot({ path: path.join(OUT, `login-${role}-fallo.png`) });
