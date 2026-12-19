@@ -69,7 +69,7 @@ begin
     and not exists (select 1 from private.guard_duty_posts(a)));
   r := pg_temp.t(r, 'D5 queda escrito por qué: baja por el administrador, con hora',
     exists (select 1 from public.post_holder_ends where guard_id = a and reason = 'deactivated' and by_guard_id = adm
-            and note like 'Cuenta desactivada por Admin Baja a las __:__'));
+            and note ~ '^Cuenta desactivada por Admin Baja a las [0-9]{1,2}:[0-9]{2}( [AP]M)?$'));
   r := pg_temp.t(r, 'D6 su turno queda terminado con el motivo',
     private.shift_state(sha) ->> 'delivered_at' is not null
     and exists (select 1 from public.shift_events where shift_id = sha and event = 'delivered' and via = 'manual'

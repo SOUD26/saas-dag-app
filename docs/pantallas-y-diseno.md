@@ -12,7 +12,7 @@
 ## Horas en pantalla (2026-12-13)
 - **Toda hora que se muestra pasa por `lib/util/clock.dart`** (`timeOf`, `fmtDayTime`, `fmtFullDateTime`, `fmtTimeText`, `Clock.hm`): la empresa elige 12 h o 24 h (`companies.time_format`, por defecto 12 h). Prohibido armar una hora a mano con `padLeft`.
 - Lo que se GUARDA va siempre en 24 h ("07:05", `Clock.store`); el formato solo cambia cómo se ve. El SMS de pánico se queda en 24 h a propósito.
-- Textos que arma el servidor (títulos de alertas y push con `HH24:MI` en SQL) siguen en 24 h; llevarlos al formato de la empresa es un cambio aparte.
+- **Textos que arma el servidor (2026-12-19):** toda hora que escribe una función SQL (detalle de alertas, mensajes, push, bitácora) sale de `private.hora(empresa, momento)`: formato de la empresa y fecha `DD/MM` delante si no es de hoy. El formato vive solo en `private.hora_formato`. Prohibido `to_char(... 'HH24:MI')` en una función; la prueba `supabase/tests/una_sola_regla_de_hora.sql` falla si aparece. Si un texto se lee después con un patrón (como hace `presence_check`), el patrón debe aceptar los dos formatos y la fecha.
 
 ## Llaves de las tarjetas en listas (2026-12-19)
 - **Dos hijos vecinos de una lista (`ListView`, `AdminPage`) nunca llevan la misma `key`.** En el Panel del administrador seis tarjetas usaban `ValueKey(d.companyId)`; al recargar y aparecer o quitarse una tarjeta de arriba, Flutter las confundía y una quedaba sin dibujar ("Null check operator used on a null value" + "RenderBox was not laid out", 170 de los fallos de diciembre). Usar `cardKey('nombre', companyId)` de `admin_ui.dart`. `AdminPage` lo comprueba con un `assert` y `test/panel_card_keys_test.dart` lo cubre.
