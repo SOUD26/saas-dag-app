@@ -66,6 +66,12 @@ Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (reside
 - **Ramas (dos personas):** `condo/<quien>/<tema>` para Condominios (p. ej. `condo/isaac/visitas`, `condo/hermano/pases`) y `front/<quien>/<tema>` para trabajo solo de pantallas/diseño. Una rama = un tema = un PR hacia `app-login`. Nadie sube a la rama de otro; si se necesita lo del otro, se espera a que fusione y se hace `git merge app-login`. Cada quien toca su carpeta: el front no edita migraciones y Condominios-backend no edita el tema/diseño global (`lib/theme.dart`, `lib/widgets/`) sin avisar.
 - **Código:** archivos cortos, un tema por archivo, sin copiar y pegar de Seguridad (si algo se repite, se pide extraerlo a lo compartido en un PR aparte). Aplica la política anti-parches de arriba.
 
+## Contrato primero y revisor independiente (Isaac, 2026-12-19)
+Detalle en `docs/contrato-y-revision.md`. Resumen:
+- **Una regla, un lugar:** cada regla de negocio vive en una sola función definida en el contrato del módulo. Antes de escribirla, buscar si ya existe (`grep` en `supabase/migrations` y `lib`) y reutilizarla. Prohibido duplicarla.
+- **Revisor independiente:** todo PR que toque base, alertas o turnos pasa por otro Claude (Fable) que no participó; recibe solo el PR y el contrato. Sin "pasa" por escrito, no se fusiona. El hilo que construye lo pide al coordinador.
+- **Pruebas de coherencia:** todo PR que cambie lo que ve un rol debe dejarlas en verde (qué ve cada rol vs. la base, con datos como Seguridad Guatemala).
+
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
 Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
 - `docs/pantallas-y-diseno.md` — léelo cuando toques cualquier pantalla (texto en filas, botones, prueba a 360/1280 px, horas 12/24 h).
@@ -76,6 +82,7 @@ Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. 
 - `docs/modulos-y-turnos.md` — léelo cuando toques módulos por empresa, estado del turno, cubrir o el reloj.
 - `docs/estabilidad.md` — léelo cuando toques la cola sin señal, tareas programadas, versión mínima o límites de consultas.
 - `docs/ci-y-entorno.md` — léelo cuando necesites instalar Flutter, leer logs del CI, consultar Supabase, datos demo o desplegar funciones.
+- `docs/contrato-y-revision.md` — léelo cuando toques base, alertas o turnos, o vayas a pedir revisión de un PR.
 - `docs/estado-y-pendientes.md` — léelo cuando vayas a planear qué falta antes del lanzamiento (histórico).
 - `docs/mapa-de-pantallas.md` — léelo cuando cambies una pantalla (actualiza su fila: qué hace y qué datos usa).
 
