@@ -38,6 +38,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (ga, s, co), (gb, s, co), (gc, s, co), (gd, s, co), (ge, s, co);
   insert into public.site_posts (id, company_id, site_id, name, shift_hours, guards_required) values
     (p1, co, s, 'Garita Regla', 8, 2), (p2, co, s, 'Portón Regla', 8, 1);
+  -- En estas pruebas el número es el cupo: guardas a la vez.
+  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
 
   -- El fantasma recibió hace 6 días y su teléfono calló hace 5. El real recibió hace 9 h y calló hace 7 h.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values
@@ -129,7 +131,7 @@ begin
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p1, 'reception', gb, now() - interval '1 minute');
   n := private.post_short_tick();
   r := pg_temp.t(r, 'E4 al completarse el puesto se cierra sola',
-    (select x.reviewed_at is not null and x.review_note like '%volvió a tener sus 2 guardas%' from public.alerts x where x.id = a.id)
+    (select x.reviewed_at is not null and x.review_note like '%ya tiene los guardas que pide a la vez (2)%' from public.alerts x where x.id = a.id)
     and not exists (select 1 from private.post_short x where x.post_id = p1));
   r := pg_temp.t(r, 'E5 un puesto de 1 guarda nunca entra en este aviso',
     not exists (select 1 from private.post_short x where x.post_id = p2));
@@ -161,6 +163,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (gf, s, co), (gh, s, co), (gi, s, co), (gj, s, co);
   insert into public.site_posts (id, company_id, site_id, name, shift_hours, guards_required) values
     (p3, co, s, 'Puesto Tres', 8, 2), (p4, co, s, 'Puesto Cuatro', 8, 1), (p5, co, s, 'Puesto Cinco', 8, 1), (p6, co, s, 'Puesto Seis', 12, 1);
+  -- En estas pruebas el número es el cupo: guardas a la vez.
+  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
   -- Pasado de horas pero reportando dentro: cuenta. El puesto pide 2 y hay 1.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values (rf, co, s, p3, 'reception', gf, now() - interval '9 hours');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (gf, co, s, now(), now(), true);

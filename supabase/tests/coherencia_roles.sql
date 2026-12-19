@@ -93,6 +93,8 @@ begin
   delete from public.site_posts where site_id in (casa, bodega);
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, guards_required)
   values (co, casa, 'Garita principal', '06:00', '06:00', 8, 2) returning id into garita;
+  -- En estas pruebas el número es el cupo: guardas a la vez.
+  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = casa;
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, guards_required)
   values (co, bodega, 'Portón', '06:00', '06:00', 12, 1) returning id into porton;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, casa, co);  -- Bodega NO es suya
