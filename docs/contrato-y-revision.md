@@ -22,3 +22,8 @@ Aplica a todo PR que toque **base de datos (migraciones/RLS), alertas o turnos**
 ## 3. Pruebas de coherencia
 - "Pruebas de coherencia" = pruebas que comparan lo que ve cada rol con la verdad de la base, con datos como los de Seguridad Guatemala (interruptores apagados, datos viejos). Se construyen en un hilo aparte.
 - Todo PR que cambie lo que ve un rol debe dejarlas en verde y, si agrega una vista o regla nueva, agregar su caso. Mientras no existan, el PR lo dice textualmente ("pruebas de coherencia: aún no existen") y cumple el punto 2.
+
+## 4. "Persona vigente" está escrita en cuatro funciones (2026-12-19)
+- La condición "persona activa y, si tiene empresa, empresa activa" vive hoy en `private.user_role`, `private.user_company`, `private.user_client` y `private.sees_site` (esta última lee el perfil directo por velocidad, PR 166).
+- Quien agregue una condición nueva (p. ej. otra columna que suspenda a la persona) debe ponerla en las cuatro y sumar su caso a `supabase/tests/permiso_del_sitio_una_lectura.sql`: esa prueba compara `sees_site` con las otras tres, pero solo con los casos que tiene escritos.
+- Pendiente (PR aparte): una sola función "mi perfil vigente" que usen las cuatro.
