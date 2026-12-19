@@ -1,0 +1,424 @@
+// SIMULACRO AUTOMÁTICO. Recorre el ciclo de vida de una alerta con varios roles a la vez, mirando la web
+// de verdad (la compilada de este PR). Cada paso saca capturas y, si algo no se ve, el chequeo falla.
+// Guion completo: docs-proyecto/guion-simulacro.md. Empresa: SOLO "PRUEBA Claude (borrar)", sitio "PRUEBA Sitio B".
+const fs = require('fs');
+const path = require('path');
+const api = require('./api');
+const ui = require('./ui');
+const setup = require('./setup');
+
+const SITE_GEO = { lat: 14.6407, lng: -90.5133 }; // PRUEBA Sitio B (radio 100 m)
+const resultados = [];
+let faseActual = '';
+
+// Un paso = una cosa que una persona debe ver. Si falla se anota con captura y el simulacro sigue
+// con lo que no depende de ese paso (y al final el chequeo queda en rojo).
+async function paso(nombre, personas, fn) {
+  const t0 = Date.now();
+  process.stdout.write(`▶ ${nombre} ... `);
+  try {
+    const r = await fn();
+    // Un paso puede devolver { noProbado: 'motivo' }: no es verde ni rojo, sale marcado en el informe.
+    if (r && r.noProbado) {
+      resultados.push({ nombre, ok: true, noProbado: r.noProbado });
+      console.log(`NO PROBADO: ${r.noProbado}`);
+      return true;
+    }
+    resultados.push({ nombre, ok: true });
+    console.log(`ok (${Math.round((Date.now() - t0) / 1000)} s)`);
+  } catch (e) {
+    resultados.push({ nombre, ok: false, error: e.message, pantalla: (e.screen || '').replace(/\s+/g, ' ').slice(0, 400) });
+    console.log(`FALLÓ: ${e.message}`);
+    for (const p of personas) await ui.screenshot(p, `FALLO-${slug(nombre)}-${p.role}`).catch(() => {});
+    return false;
+  }
+  for (const p of personas) await ui.screenshot(p, `${String(resultados.length).padStart(2, '0')}-${slug(nombre)}-${p.role}`).catch(() => {});
+  return true;
+}
+const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+
+async function esperarAPI(descripcion, fn, { timeout = 600000, cada = 4000 } = {}) {
+  const fin = Date.now() + timeout;
+  let ultimo;
+  while (Date.now() < fin) {
+    ultimo = await fn();
+    if (ultimo) return ultimo;
+    await api.sleep(cada);
+  }
+  throw new Error(`Se esperó ${Math.round(timeout / 1000)} s y no pasó: ${descripcion}`);
+}
+const alertaAbierta = async () => {
+  const r = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&source=eq.late_start&order=created_at.desc&limit=1&select=id,case_no,title,severity,cover_state,case_state`);
+  return r[0];
+};
+const cuenta = (txt, re) => (txt.match(re) || []).length;
+
+// Mira la pantalla de alguien hasta que aparezca lo que debe verse. El administrador y monitoreo
+// se actualizan con el botón "Actualizar": si todavía no está, se vuelve a tocar y se mira otra vez.
+async function verRefrescando(p, re, { timeout = 75000 } = {}) {
+  const fin = Date.now() + timeout;
+  let ultimo = '';
+  let recargado = false;
+  while (Date.now() < fin) {
+    ultimo = await ui.text(p);
+    if (re.test(ultimo)) return ultimo;
+    await ui.tap(p, /^Actualizar/, { wait: 1000, timeout: 3000 }).catch(() => {});
+    await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
+    if (re.test(ultimo)) return ultimo;
+    // Si "Actualizar" no basta, se recarga la página entera una vez a mitad de la espera.
+    if (!recargado && Date.now() > fin - timeout / 2) {
+      recargado = true;
+      await ui.recargar(p).catch(() => {});
+      await ui.tap(p, /^Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
+      ultimo = await ui.text(p);
+      if (re.test(ultimo)) { console.log(`  (a ${p.role} hubo que recargarle la página para ver el cambio)`); return ultimo; }
+    }
+  }
+  const e = new Error(`No se ve ${re} en la pantalla de ${p.role}`);
+  e.screen = ultimo;
+  throw e;
+}
+// Las pantallas que se abren encima (detalle de alerta) tapan el aviso de pánico: se vuelve a Inicio.
+async function irAInicio(p) {
+  await ui.tap(p, /^Atrás/, { wait: 1500, timeout: 2500 }).catch(() => {});
+  await ui.tap(p, /^Inicio/, { wait: 2500, timeout: 8000 }).catch(() => {});
+}
+// La hoja del aviso se cierra tocando la sombra de afuera (Escape no siempre la cierra).
+async function cerrarHoja(p) {
+  for (let i = 0; i < 3; i++) {
+    await p.page.keyboard.press('Escape');
+    await p.page.waitForTimeout(600);
+    if (!/Abrir la conversación con el guarda|Conversación con el guarda/.test(await ui.text(p))) return;
+    await p.page.mouse.click(30, 450);
+    await p.page.waitForTimeout(900);
+    if (!/Abrir la conversación con el guarda|Conversación con el guarda/.test(await ui.text(p))) return;
+  }
+  throw new Error('No se pudo cerrar la hoja del aviso del administrador');
+}
+async function escribir(p, textoNota) {
+  const caja = p.page.getByRole('textbox').last();
+  await caja.click();
+  await p.page.waitForTimeout(500);
+  await p.page.keyboard.type(textoNota, { delay: 15 });
+}
+
+(async () => {
+  console.log('Preparando…');
+  await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 5 }); // la empresa de prueba espera 5 min (no 45)
+  await ui.launch();
+  const sup = await ui.person('supervisor', { geo: SITE_GEO });
+  const adm = await ui.person('admin');
+  const mon = await ui.person('monitoreo');
+  const todos = [adm, sup, mon];
+
+  // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
+  console.log('Esperando que nazca el aviso del turno sin llegada…');
+  const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
+  console.log(`  alerta #${alerta.case_no} (${alerta.severity})`);
+  // Motor nuevo (paso 3): un aviso nace SIN número de caso; lo recibe al pasar al administrador.
+  if (alerta.case_no != null) throw new Error(`El aviso nació con número de caso #${alerta.case_no}; con el motor nuevo solo los casos llevan número`);
+
+  await paso('1. Puesto sin guarda: UNA alerta roja, la ven los tres', todos, async () => {
+    await ui.tap(adm, /Alertas/, { wait: 3000 });
+    const a = await verRefrescando(adm, /El puesto sigue sin guarda/);
+    if (/#null/.test(a)) throw new Error('La pantalla muestra "#null" en un aviso sin número de caso');
+    if (cuenta(a, /El puesto sigue sin guarda/g) !== 1) throw new Error('El administrador ve la alerta repetida');
+    // "Supervisor sin actividad" es otro hecho (el supervisor de prueba espera ~14 min sin tocar la app): no cuenta aquí.
+    const abiertas = (await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`))
+      .filter((x) => !/^Supervisor sin actividad/.test(x.title));
+    if (abiertas.length !== 1) throw new Error(`Un hecho debe ser un solo caso, y hay ${abiertas.length} abiertos: ${abiertas.map((x) => x.title).join(' | ')}`);
+    if (!/Roja|Por revisar|Sin responder/.test(a)) throw new Error('La alerta del administrador no se ve con su estado');
+    await ui.tap(sup, /^Alertas/, { wait: 3000 });
+    // El supervisor entró antes de que naciera el aviso: su lista se actualiza sola cada ~20 s, así que se le da
+    // margen y, si no llega, se le recarga la página (el aviso ya existe en la base).
+    const s = await verRefrescando(sup, /El puesto sigue sin guarda/, { timeout: 70000 });
+    if (cuenta(s, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
+    const m = await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
+    if (cuenta(m, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
+  });
+
+  await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: pasa a amarillo "En camino"', [sup], async () => {
+    const antes = await api.rpc('supervisor', 'my_alert_counts', {});
+    await ui.tapText(sup, /El puesto sigue sin guarda/, { wait: 4000 });
+    await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
+    await ui.see(sup, /¿En cuántos minutos llega al sitio\?/);
+    await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
+    await ui.tap(sup, 'Guardar', { wait: 4000 });
+    await ui.see(sup, /En camino/);
+    await ui.see(sup, /va en camino a cubrir el puesto · llega a las/);
+    await ui.see(sup, /Llegué al sitio/);
+    const a = await alertaAbierta();
+    if (a.severity !== 'yellow' || a.cover_state !== 'en_camino') throw new Error(`En la base la alerta quedó ${a.severity}/${a.cover_state}, debía ser yellow/en_camino`);
+    // Contrato v2: tomada ("Voy a cubrir") = en curso, ya no suma al número rojo del supervisor.
+    const despues = await api.rpc('supervisor', 'my_alert_counts', {});
+    if (!(despues.numero < antes.numero)) throw new Error(`El número del supervisor no bajó al tomar la alerta (${antes.numero} → ${despues.numero})`);
+    if (!(despues.en_curso >= 1)) throw new Error('La alerta tomada no quedó contada como "en curso"');
+  });
+
+  await paso('3. Administrador y monitoreo ven quién va y a qué hora llega', [adm, mon], async () => {
+    // El administrador abre la alerta: arriba debe decir quién va y a qué hora llega.
+    // (La fila compacta de su lista todavía no lo dice; ver informe: se mira dentro de la alerta.)
+    // Primero se espera a que la fila ya diga "En camino" (si no, la hoja se abre con datos viejos).
+    await verRefrescando(adm, /En camino: PRUEBA Supervisor/);
+    await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
+    await ui.see(adm, /En camino: PRUEBA Supervisor/);
+    await ui.see(adm, /llega|Llega/);
+    // Paso 3 del núcleo: el aviso no tiene número; "Abrir caso" se lo da a mano.
+    await ui.tap(adm, /Abrir caso/, { wait: 3000 });
+    const conNumero = await esperarAPI('"Abrir caso" le da número en la base', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 20000, cada: 2000 });
+    // El expediente se recarga y muestra el número nuevo.
+    await ui.see(adm, new RegExp(`Expediente #${conNumero.case_no}`), { timeout: 15000 });
+    await cerrarHoja(adm);
+    await verRefrescando(mon, /En curso[\s\S]*En camino: PRUEBA Supervisor · llega/);
+  });
+
+  // Mientras el reloj corre (5 min), se ve que el supervisor no pierde la alerta ni se duplica.
+  await paso('4. Vence la hora sin llegar: vuelve a ROJO y sube al administrador (misma alerta, sin duplicar)', [adm, sup, mon], async () => {
+    await esperarAPI('la alerta vuelve a rojo', async () => {
+      const a = await alertaAbierta();
+      return a && a.severity === 'red' && a.cover_state === 'tarde' ? a : null;
+    }, { timeout: 540000 });
+    const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
+    if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
+    await ui.see(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
+    // Al pasar al administrador se vuelve caso: ahora sí lleva número.
+    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
+      const x = await alertaAbierta();
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 120000 })).case_no;
+    await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda[\\s\\S]*Pasada a ti|#${N} · El puesto sigue sin guarda[\\s\\S]*Por revisar|#${N} · El puesto sigue sin guarda[\\s\\S]*Sin responder`));
+    await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
+    await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
+    await cerrarHoja(adm);
+    await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
+    if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
+  });
+
+  await paso('5. Supervisor llega y toca "Llegué al sitio" (GPS dentro del sitio): el administrador lo ve', [adm, sup, mon], async () => {
+    await ui.tap(sup, 'Llegué al sitio', { wait: 5000 });
+    await ui.see(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 30000 });
+    // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
+    await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
+    await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
+    await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
+    await ui.see(adm, /En el sitio: PRUEBA Supervisor|Cubierto · falta decidir|Puesto cubierto, por decidir/);
+    await cerrarHoja(adm);
+    await verRefrescando(mon, /Cubierto|En el sitio/);
+  });
+
+  // ---------- Fase B: el guarda llega tarde (un solo aviso; el supervisor lo marca "Visto") ----------
+  await paso('6. Guarda llega 20 min tarde: el supervisor lo ve UNA vez, lo marca "Visto" y el administrador ve la tardanza', [sup, adm], async () => {
+    await setup.reset();
+    await setup.createShift(20);
+    await api.rpc('guard', 'record_verification', {
+      p_client_id: api.uuid(), p_site_id: api.SITE, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+      p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
+      p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
+    });
+    await irAInicio(sup);
+    // Se refresca al supervisor: de Alertas a Inicio vuelve a leer los sitios.
+    let t = '';
+    for (let i = 0; i < 6 && !/Guarda llegó tarde/.test(t); i++) {
+      await ui.tap(sup, /^Alertas/, { wait: 2000, timeout: 4000 }).catch(() => {});
+      await ui.tap(sup, /^Inicio/, { wait: 3000, timeout: 4000 }).catch(() => {});
+      t = await ui.see(sup, /PRUEBA Sitio B/, { timeout: 8000 }).catch(() => '');
+    }
+    // Tarjeta: nombre, palabra de estado (como la lista del admin) y el motivo.
+    t = await ui.see(sup, /PRUEBA Sitio B\s+(?:Actuar ya|Revisar hoy|Revisar)\s+[^\n]*Guarda llegó tarde/, { timeout: 10000 });
+    if (cuenta(t, /Guarda llegó tarde/g) !== 1) throw new Error('El supervisor ve la tardanza repetida');
+    // La tarjeta ya viene abierta; si "Visto" no está a la vista se toca el sitio por si acaso.
+    await ui.tap(sup, /^Visto/, { wait: 4000, timeout: 3000 }).catch(async () => {
+      await ui.tapText(sup, /PRUEBA Sitio B/, { wait: 3000 });
+      await ui.tap(sup, /^Visto/, { wait: 4000 });
+    });
+    // "Visto" se guarda y la tarjeta se vuelve a leer del servidor: se espera a que eso termine, sin plazo fijo corto.
+    let despues = await ui.text(sup);
+    for (let i = 0; i < 30 && /Guarda llegó tarde/.test(despues); i++) {
+      await sup.page.waitForTimeout(1000);
+      despues = await ui.text(sup);
+    }
+    if (/Guarda llegó tarde/.test(despues)) throw new Error('Después de "Visto" la tardanza sigue pidiendo atención al supervisor');
+    await ui.tap(adm, /Turnos/, { wait: 3000 });
+    await verRefrescando(adm, /E2E Guarda[^\n]*PRUEBA Sitio B\s+Tarde \d+ min/);
+  });
+
+  // ---------- Fase C: pánico y "nadie responde" ----------
+  const panico = api.uuid();
+  await paso('7. Pánico del guarda: suena a supervisor y monitoreo al instante', [sup, mon], async () => {
+    await irAInicio(sup);
+    await api.rpc('guard', 'trigger_panic', { p_id: panico, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+    await ui.see(sup, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
+    await ui.see(mon, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*ATENDIENDO/, { timeout: 45000 });
+  });
+
+  await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
+    await esperarAPI('el pánico sube al administrador', async () => {
+      const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=id,escalated_at`);
+      return r.length && r[0].escalated_at ? r[0] : null;
+    }, { timeout: 240000, cada: 5000 });
+    await ui.see(adm, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B/, { timeout: 45000 });
+  });
+
+  await paso('9. Alguien dice "voy en camino" pero NO llega: el pánico vuelve a sonar solo', [sup, mon], async () => {
+    // La hora estimada se pone en "ahora" para no esperar 10 minutos (la pantalla usa 10 y hace lo mismo).
+    await api.rpc('supervisor', 'attend_panic', { p_id: panico, p_eta: new Date().toISOString() });
+    await esperarAPI('el pánico se reabre', async () => {
+      const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=reopen_count,attended_at`);
+      return r.length && r[0].reopen_count >= 1 && !r[0].attended_at ? r[0] : null;
+    }, { timeout: 150000, cada: 4000 });
+    await ui.see(sup, /PÁNICO[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
+    await ui.see(mon, /PÁNICO[\s\S]*ATENDIENDO/, { timeout: 45000 });
+  });
+
+  await paso('10. Supervisor toca "Voy en camino" y luego "Llegué al sitio" (GPS): "La ayuda llegó" y se apaga', [sup, mon, adm], async () => {
+    await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
+    await ui.see(sup, /AYUDA EN CAMINO/);
+    await verRefrescando(mon, /En camino: PRUEBA Supervisor/, { timeout: 40000 }).catch(async () => { await ui.see(mon, /En camino: PRUEBA Supervisor|PÁNICO/); });
+    await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
+    await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
+    const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);
+    if (!r[0] || !r[0].help_arrived_at) throw new Error('La llegada de la ayuda no quedó anotada en la base');
+    await ui.tap(sup, /^OCULTAR/, { wait: 1500 }).catch(() => {});
+    await ui.see(mon, /Hola, PRUEBA|Código de relevo/, { timeout: 20000 });
+    // Paso 3 del núcleo: el pánico es caso desde que nace (lleva número) y lo cierra el administrador.
+    const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${panico}&select=id,case_no,case_state`);
+    if (!pa || pa.case_no == null) throw new Error('El pánico no tiene número de caso');
+    if (pa.case_state !== 'closed') {
+      await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: la ayuda llego, caso cerrado por el administrador' });
+      const [c] = await api.rest('admin', `alerts?id=eq.${pa.id}&select=case_state`);
+      if (!c || c.case_state !== 'closed') throw new Error('El administrador no pudo cerrar el caso del pánico');
+    }
+  });
+
+  // La pantalla de pánico no encierra a nadie (2026-12-12): tiene salida y se va sola al confirmar la falsa alarma.
+  await paso('10b. Pánico con "fue un error": la alarma tiene salida y el supervisor confirma la falsa alarma', [sup, mon], async () => {
+    const p2 = api.uuid();
+    await api.rpc('guard', 'trigger_panic', { p_id: p2, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+    await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 45000 });
+    await ui.tap(sup, /VER CASO Y MÁS OPCIONES/, { wait: 3500 });
+    await ui.see(sup, /PÁNICO ACTIVO/, { timeout: 15000 }); // la alarma quedó reducida a la pastilla roja
+    await irAInicio(sup);
+    // Volver (tocar la pastilla) trae la pantalla grande; se reintenta por si la animación de volver del caso aún corre.
+    let grande = false;
+    for (let i = 0; i < 3 && !grande; i++) {
+      // La pastilla no tiene nodo propio de accesibilidad (cae dentro de uno de pantalla completa): se toca como un dedo, por su posición (arriba al centro).
+      const vp = sup.page.viewportSize() || { width: 1100 };
+      await sup.page.mouse.click(vp.width / 2, 26);
+      await sup.page.waitForTimeout(2500);
+      grande = await ui.see(sup, /PÁNICO[\s\S]*VER CASO Y MÁS OPCIONES/, { timeout: 8000 }).then(() => true, () => false);
+    }
+    if (!grande) {
+      // Diagnóstico: dónde está el nodo de la pastilla y qué elemento queda encima en su centro.
+      const info = await sup.page.evaluate(() => {
+        const n = [...document.querySelectorAll('flt-semantics')].find((e) => /PÁNICO ACTIVO/.test(e.getAttribute('aria-label') || ''));
+        if (!n) return 'sin nodo';
+        const r = n.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return JSON.stringify({ x: r.x, y: r.y, w: r.width, h: r.height, encima: top && (top.tagName + ' ' + (top.getAttribute('aria-label') || '')) });
+      });
+      await ui.screenshot(sup, '10b-pastilla-no-vuelve');
+      throw new Error('Al tocar la pastilla roja no volvió la alarma grande. ' + info);
+    }
+    // El guarda dice "fue un error": la alerta NO se cierra sola, pero el supervisor ya tiene cómo confirmarlo.
+    await api.rpc('guard', 'panic_guard_cancel', { p_id: p2 });
+    await ui.see(sup, /LLAMÉ Y ES FALSA ALARMA/, { timeout: 60000 });
+    await ui.tap(sup, /LLAMÉ Y ES FALSA ALARMA/, { wait: 3000 });
+    await ui.see(sup, /Falsa alarma confirmada/);
+    await escribir(sup, 'Simulacro automatico: hable con el guarda, fue un error');
+    await ui.tap(sup, 'Guardar', { wait: 4000 });
+    const r = await esperarAPI('el pánico se cierra', async () => {
+      const x = await api.rest('admin', `panic_events?id=eq.${p2}&select=closed_at`);
+      return x.length && x[0].closed_at ? x[0] : null;
+    }, { timeout: 30000, cada: 2000 });
+    if (!r) throw new Error('El pánico no se cerró al confirmar la falsa alarma');
+    // La pantalla se va sola en supervisor y monitoreo.
+    for (const per of [sup, mon]) {
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO ACTIVO|VER CASO Y MÁS OPCIONES|LLAMÉ Y ES FALSA|ATENDIENDO/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+    }
+  });
+
+  // ---------- Lista de Sitios y mapa (diseño 2026-12-12) ----------
+  await paso('11. Administrador: lista de Sitios en tarjetas y Mapa con resumen y "Compartir ubicación"', [adm], async () => {
+    await irAInicio(adm);
+    await ui.tap(adm, /^Sitios/, { wait: 3000 });
+    await ui.see(adm, /PRUEBA Sitio B/, { timeout: 30000 });
+    await ui.see(adm, /Ordenar por/);
+    await ui.see(adm, /guardas en turno/);
+    // Los accesos de arriba (catálogo, visitas, fotos de documentos) viven en el menú "Más".
+    await ui.tap(adm, /^Más opciones/, { wait: 1500 });
+    await ui.see(adm, /Fotos de documentos/);
+    await ui.screenshot(adm, '11a-menu-mas-sitios-admin');
+    await adm.page.keyboard.press('Escape');
+    await adm.page.waitForTimeout(800);
+    await ui.tap(adm, /^Mapa$/, { wait: 3000 });
+    await ui.see(adm, /Mapa de sitios/);
+    await ui.see(adm, /Abrir sitio/);
+    await ui.see(adm, /Compartir ubicación/);
+    await ui.screenshot(adm, '11b-mapa-de-sitios-admin');
+    await ui.tap(adm, /^Atrás/, { wait: 1500 }).catch(() => {});
+  });
+
+  // ---------- Pedir foto a un guarda elegido (diseño 2026-12-12) ----------
+  await paso('12. Administrador: ficha del sitio → "Pedir foto" abre la ventana con guarda, qué fotografiar y tiempo', [adm], async () => {
+    await irAInicio(adm);
+    await ui.tap(adm, /^Sitios/, { wait: 3000 });
+    await ui.tapText(adm, /PRUEBA Sitio B/, { wait: 4000 });
+    const hay = await ui.see(adm, /Pedir foto/, { timeout: 15000 }).then(() => true).catch(() => false);
+    if (!hay) {
+      const m = await api.rest('admin', 'company_modules?module=eq.fotos&select=enabled');
+      if (m[0] && m[0].enabled) throw new Error('El módulo de fotos está encendido y no aparece "Pedir foto" en la ficha');
+      console.log('   módulo de fotos apagado en la empresa de prueba: "Pedir foto" no se muestra (correcto)');
+      return;
+    }
+    // La función de la base llega con la migración de este mismo PR, que se aplica AL FUSIONAR:
+    // antes de eso el simulacro (que usa la base real) no puede abrir la ventana.
+    const lista = await api.rpc('admin', 'photo_request_form', { p_site: api.SITE }).then(() => true).catch((e) => {
+      if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return false;
+      throw e;
+    });
+    if (!lista) {
+      return { noProbado: 'la migración de este PR se aplica al fusionar; la ventana se prueba con capturas reales después de fusionar' };
+    }
+    await ui.tap(adm, /^Pedir foto$/, { wait: 3000 });
+    await ui.see(adm, /Pedir foto al guarda/);
+    await ui.see(adm, /¿A cuál guarda\?/);
+    await ui.see(adm, /Qué debe fotografiar/);
+    await ui.see(adm, /Tiempo para responder/);
+    await ui.screenshot(adm, '12-pedir-foto-admin');
+    await ui.tap(adm, /^Cancelar$/, { wait: 1000 });
+  });
+
+  // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
+  await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
+    const r = await setup.reset();
+    await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 45 });
+    console.log('  ', JSON.stringify(r));
+  });
+
+  await ui.close();
+
+  // ---------- Informe ----------
+  const fallas = resultados.filter((r) => !r.ok);
+  const lineas = [
+    '## Simulacro automático',
+    '',
+    fallas.length ? `**FALLÓ: ${fallas.length} de ${resultados.length} pasos no se vieron como debían.**`
+      : resultados.some((r) => r.noProbado) ? `**Sin fallas, pero ${resultados.filter((r) => r.noProbado).length} paso(s) NO PROBADO(S): ver abajo.**`
+      : `**Todo se vio como debía: ${resultados.length} pasos.**`,
+    '',
+    ...resultados.map((r) => `- ${r.noProbado ? '⚠️ NO PROBADO:' : r.ok ? '✅' : '❌'} ${r.nombre}${r.noProbado ? `\n  - ${r.noProbado}` : ''}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
+    '',
+    'Las capturas de cada paso están en el archivo "simulacro-capturas" de esta corrida (se borra en 1 día).',
+  ];
+  fs.writeFileSync(path.join(__dirname, 'informe.md'), lineas.join('\n'));
+  console.log('\n' + lineas.join('\n'));
+  process.exit(fallas.length ? 1 : 0);
+})().catch(async (e) => {
+  console.error('El simulacro se cayó:', e.message);
+  fs.writeFileSync(path.join(__dirname, 'informe.md'), `## Simulacro automático\n\n**Se cayó antes de terminar:** ${e.message}\n`);
+  try { await setup.reset(); await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 45 }); } catch {}
+  process.exit(1);
+});

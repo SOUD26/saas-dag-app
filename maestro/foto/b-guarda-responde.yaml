@@ -1,0 +1,33 @@
+# Flujo 4, parte B: la solicitud llega a la pantalla del guarda y la contesta. La cámara real no se prueba en emulador:
+# el guarda responde con "No puedo tomar la foto ahora" y su razón.
+appId: com.saasdag.saas_dag_app
+---
+- repeat:
+    while:
+      notVisible: "(?s).*Piden una foto.*"
+    times: 30
+    commands:
+      - runFlow:
+          when:
+            visible: "Después.*"
+          commands:
+            - tapOn: "Después.*"
+      - extendedWaitUntil:
+          visible: "(?s).*Piden una foto.*"
+          timeout: 10000
+          optional: true
+- assertVisible: "(?s).*Prueba Maestro: foto de la puerta.*"
+- takeScreenshot: maestro-out/04-foto-pedida
+- scrollUntilVisible:
+    element: "No puedo tomar la foto ahora"
+- tapOn: "No puedo tomar la foto ahora"
+- tapOn: "Estoy solo en la garita"
+- extendedWaitUntil:
+    visible: "(?s)Enviado.*"
+    timeout: 30000
+- takeScreenshot: maestro-out/04-razon-enviada
+- tapOn: "Aceptar"
+# Contestada: la tarjeta desaparece de la pantalla de inicio.
+- extendedWaitUntil:
+    notVisible: "(?s).*Piden una foto.*"
+    timeout: 30000

@@ -1,0 +1,137 @@
+name: staging
+
+# STAGING = copia exacta de la base real, para probar ahí primero.
+#  - aplicar:   pone en el staging las mismas migraciones (y las funciones de servidor) que irán a la real.
+#  - comparar:  lee (solo lectura) las dos bases y avisa si sus esquemas no son iguales.
+# build.yml lo llama ANTES de tocar la base real: si falla aquí, la real no se toca.
+# Nunca escribe en la base real. Se puede lanzar a mano (Run workflow) o lo llama build.yml.
+on:
+  workflow_call:
+    inputs:
+      accion:
+        type: string
+        default: aplicar # aplicar | comparar
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: 'aplicar = poner migraciones en el staging; comparar = comparar esquemas real vs staging'
+        type: choice
+        options: [aplicar, comparar]
+        default: aplicar
+      reiniciar:
+        description: 'BORRAR todo el staging y reconstruirlo desde las migraciones (solo staging; no toca la real)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Una sola corrida a la vez y nunca se cancela a medias (no se corta una migración).
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+env:
+  REAL_REF: tkjgavqmiyinhnvvckvo
+  STG_REF: vculwfdymwjfekrhwiwj
+
+jobs:
+  aplicar:
+    if: ${{ inputs.accion != 'comparar' }}
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      STG_ANON: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      STG_TEST_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Comprobar que están las llaves del staging
+        run: |
+          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD STG_ANON; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Falta el secreto STAGING_* de $v en GitHub (Settings > Secrets and variables > Actions)."
+              exit 1
+            fi
+          done
+
+      - name: Conectar con el staging
+        run: supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+
+      # Solo a pedido (reiniciar): vacía el staging. Se hace sin migraciones para poder poner los permisos
+      # por defecto ANTES de crear nada; luego el 'db push' de abajo lo reconstruye todo.
+      - name: Vaciar el staging (solo si se pidió reiniciar)
+        if: ${{ inputs.reiniciar == true }}
+        run: |
+          mv supabase/migrations /tmp/migraciones-guardadas && mkdir supabase/migrations
+          supabase db reset --linked --no-seed --yes
+          rmdir supabase/migrations && mv /tmp/migraciones-guardadas supabase/migrations
+
+      - name: Permisos por defecto como en la real
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -f ci/staging-permisos.sql
+
+      - name: Migraciones pendientes
+        run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
+
+      - name: Aplicar migraciones al staging
+        run: |
+          set -o pipefail
+          supabase db push --yes 2>&1
+          { echo "## Migraciones aplicadas al STAGING"; echo '```'; cat /tmp/dry.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # Las migraciones traen escrita la dirección y la llave de la base REAL: aquí se apuntan al staging.
+      - name: Apuntar las funciones al staging
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 \
+            -v real_ref="$REAL_REF" -v stg_ref="$STG_REF" -v stg_anon="$STG_ANON" \
+            -f ci/staging-redirigir.sql
+
+      # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
+      # nunca manda mensajes a personas reales.
+      - name: Publicar funciones de servidor en el staging
+        run: |
+          for d in supabase/functions/*/; do
+            n=$(basename "$d")
+            flag=""
+            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
+            supabase functions deploy "$n" --project-ref "$STG_REF" $flag
+          done
+
+      # Idempotente (no repite nada si ya existe): corre en cada aplicación, así el staging siempre tiene sus cuentas.
+      - name: Sembrar datos de prueba (solo staging)
+        if: ${{ env.STG_TEST_PASSWORD != '' }}
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -v pw="$STG_TEST_PASSWORD" -f supabase/staging/seed.sql
+
+  comparar:
+    # Corrida suelta por push a la rama de trabajo (accion vacía): aplica y luego compara.
+    # Desde build.yml: solo con accion 'comparar' (ya con la real migrada).
+    needs: aplicar
+    if: ${{ !cancelled() && (inputs.accion == 'comparar' || inputs.accion == '') && (needs.aplicar.result == 'success' || needs.aplicar.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }} # token de la base real (solo lectura aquí)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Comparar esquemas
+        env:
+          STG_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -o pipefail
+          # Cada volcado usa el token de su propia cuenta.
+          volcar() { SUPABASE_ACCESS_TOKEN="$1" supabase link --project-ref "$2" --password "$3" >/dev/null
+                     SUPABASE_ACCESS_TOKEN="$1" supabase db dump --linked --password "$3" -s public,private,storage > "$4"; }
+          volcar "$SUPABASE_ACCESS_TOKEN" "$REAL_REF" "${{ secrets.SUPABASE_DB_PASSWORD }}" /tmp/esquema-real.sql
+          volcar "$STG_TOKEN" "$STG_REF" "${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}" /tmp/esquema-staging.sql
+          ci/comparar-esquemas.sh /tmp/esquema-real.sql /tmp/esquema-staging.sql 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

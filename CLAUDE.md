@@ -1,0 +1,105 @@
+# SaaS-DAG — contexto para Claude
+
+## Quién es el usuario
+Isaac es el arquitecto del producto. No programa, pero entiende la lógica completa. Habla solo español.
+Claude es el experto técnico. Respuestas directas, en español, con UNA recomendación clara y su razón.
+Si ves un camino mejor que el que propone Isaac, dilo y defiéndelo. Si algo tiene fallas, dilo primero.
+
+## Producto
+SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofrecer a sus clientes
+(condominios, residenciales, ofibodegas) control de ingreso de visitantes y vehículos (módulo de pago aparte).
+
+## Stack
+- App Android + Web: Flutter (código en `lib/`).
+- Base de datos y auth: Supabase, proyecto `tkjgavqmiyinhnvvckvo`. Migraciones en `supabase/migrations`, función `supabase/functions/admin-users`.
+- CI y despliegue: `.github/workflows/build.yml`. Web en https://saas-dag.pages.dev (Cloudflare Pages), se actualiza al subir a la rama `app-login`.
+- APK: pesa más de 25 MiB (límite de Cloudflare Pages), así que el CI lo sube a GitHub Releases (etiqueta `apk`) y https://saas-dag.pages.dev/descargas/saas-dag.apk (y `saas-dag-32bits.apk`) redirige ahí. Si el repo pasa a privado, hay que mover el APK a otro lugar público.
+- Mapas: OpenStreetMap con `flutter_map`. Plano 2D interactivo (3D queda para fase 3).
+- Este repo es PÚBLICO: nunca guardar secretos, contraseñas ni datos reales aquí.
+- El repo `SOUD26/Saas-DAG` es de otra app: no usar.
+
+## Reglas que no se rompen
+- Vocabulario en pantalla: lo que en código/BD se llama `flagged`/`flag_reason` se muestra como **Alerta**. No renombrar lo interno.
+- Roles (nombres de Isaac): Nosotros = `super_admin`, Administradores = `company_admin`, Clientes = `client`, Usuarios = `resident`, más `supervisor` y `guard`.
+- El `super_admin` NO tiene acceso a biometría (decisión de diseño, protege a Isaac legalmente).
+- Las reglas de permisos viven en SQL (RLS y funciones), no solo en la app. Cambios de permisos = migración + prueba de aislamiento.
+- Quitar acceso = `active=false`; nunca borrar. Todo cambio sensible va a `audit_log`.
+- Guarda: usuario + contraseña + cara + GPS, sin prueba de vida (decisión de Isaac). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
+- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno por una falla del sistema. Excepciones decididas por Isaac: sin GPS activo no se inicia turno (2026-12-05), y el candado de teléfonos registrados también bloquea iniciar turno y recibir puesto en un teléfono no registrado. El candado NUNCA bloquea pánico, login ni cierre de sesión.
+- Supervisor: cara 1:1 contra su propia plantilla (por construir).
+- Panel de accesos: cada módulo nuevo que tenga funciones delegables debe insertar sus permisos en la tabla `permissions` (key, label, module, description, grantable_to) en su migración; aparecen solos en el panel. Nunca agregar un permiso que el SQL (RLS/funciones) no haga cumplir: una casilla que no hace nada da falsa seguridad.
+- Cada módulo que recolecta datos personales debe registrarlos en el documento `registro-datos-legal` del Project de claude.ai.
+- Datos de RR. HH. (DPI, nacimiento, dirección, contacto de emergencia) viven en `staff_records`; los vencimientos y escaneos en `documents`. Nunca en `profiles`. Los ven la persona, el admin de su empresa y el súper admin; el supervisor solo ve teléfono, foto y contacto de emergencia (`staff_emergency_contact`) y el estado de documentos (`document_alerts`) de sus guardas.
+- El rol no se cambia nunca (no hay permiso de columna). El admin de empresa no activa/desactiva a otro admin ni a sí mismo (trigger en `profiles`).
+- La bitácora anota qué columnas cambiaron en datos personales, nunca los valores.
+- Visitantes: la foto del DPI/licencia se guarda (decisión de Isaac, asume el riesgo) en el bucket privado `visitor_docs`; el guarda la sube pero no la ve; solo el admin de la empresa y el súper admin la ven y la borran (borrado a `audit_log`). El guarda no ve el historial de visitas ni el número completo del documento (solo los últimos 4).
+- **El guarda trabaja con el teléfono de la empresa y el APK** (Isaac, 2026-11-27), no en la web; en última instancia con su propio teléfono y su propio usuario. Los avisos con pantalla bloqueada solo existen en el APK.
+- **Sesión y turno (Isaac, 2026-12-18):** todo cambio que pueda sacar al guarda de la app o cerrarle el turno se prueba también con la app quieta MÁS tiempo del que dura el permiso de entrada (JWT; en staging dura 5 min, en la real 1 h) y sin señal. Un permiso vencido (`bad_jwt`) nunca es "sesión cerrada": solo lo es si la renovación falla (`SessionGuard`).
+- App del guarda: todo registro lleva id creado en el teléfono y su hora (`p_happened_at`); se envía por la cola de `guard_store.dart`. Una función nueva que use el guarda debe ser idempotente por ese id.
+
+## Política anti-parches (obligatoria)
+Prohibido tapar el síntoma: `try/catch` que se traga el error, timers o esperas arbitrarias, filtros solo en la pantalla para esconder un fallo de SQL/RLS/cola, forzar un estado a mano. Antes de arreglar, diagnosticar la causa raíz y escribirla: en qué capa nace (pantalla, cola/Edge, SQL/RLS), cuál es la corrección estructural y por qué no reaparece. Si descubres otro problema estructural fuera del alcance del PR, va en OTRO PR, no se mezcla.
+
+## Cuándo detenerse y avisar al coordinador
+Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantalla + cola/Edge + SQL/RLS), toca pánico, escalamiento, turnos o cierres, o reincide tras un arreglo anterior. El coordinador decide si abre un hilo en Opus. Un hilo no cambia de modelo por su cuenta ni sigue adelante "a ver si sale".
+
+## Cierre obligatorio de cada PR (en el cuerpo del PR y en el aviso final)
+1. Causa raíz y capas tocadas.
+2. Qué cambia, y si necesita migración, función de servidor o APK nuevo.
+3. Supuestos (lista corta).
+4. Estado textual: **"verificado en pantalla"** o **"compila, sin ver en pantalla"**.
+5. Pasos cortos y exactos para probarlo.
+
+## Cuándo pedir permiso (Isaac, 2026-12-18)
+Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque para fusionar. Los demás permisos no tienen sentido.
+- **NO pedir permiso** para: subir ramas, abrir PR (en borrador), correr pruebas, leer archivos o la base.
+- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: fusionar, cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
+- Los PR que SOLO tocan pruebas (`supabase/tests`, CI de pruebas) o documentos se fusionan solos con el chequeo verde.
+
+## Módulos separados: Condominios no toca Seguridad (Isaac, 2026-12-18)
+Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (residentes, administradores del condominio, garita del condominio y demás) NO puede dañar, romper ni modificar lo que ya funciona en Seguridad. Dos personas trabajan en él (Isaac y su hermano, que además lleva el front end); el código debe quedar limpio, bien estructurado y escalable.
+- **Carpeta propia:** todo lo nuevo de Condominios vive en `lib/condominio/` (pantallas, datos, widgets propios). Lo que ya existe en `lib/screens/condo/` (cliente, condómino, visitas) se queda donde está y solo se mueve en un PR aparte dedicado a eso, nunca mezclado con funciones nuevas.
+- **Base de datos propia:** tablas, funciones y vistas nuevas con prefijo `condo_` (p. ej. `condo_units`, `condo_notice_publish`). Migraciones con el nombre `<fecha>_condo_<tema>.sql`. Cada tabla con RLS y su prueba de aislamiento (una empresa o condominio nunca ve a otro). Sus permisos van a `permissions` con `module = 'condominio'`.
+- **Prohibido en un PR de Condominios:** editar archivos de Seguridad (guarda, supervisor, monitoreo, alertas, turnos, rondas, pánico) ni funciones/tablas de Seguridad. Si hace falta algo de ahí, se detiene y se avisa al coordinador (va en su propio PR con contrato).
+- **Lo compartido** (login, empresas, roles, sitios, módulos por empresa, `permissions`, `audit_log`) solo se cambia con contrato escrito y con las pruebas de Seguridad (simulacro y aislamiento) en verde. Cambio compartido = PR aparte, pequeño, que no trae funciones de Condominios.
+- **Conexión con Seguridad:** solo a través de funciones SQL con nombre claro o de la tabla `sites`; nada de leer tablas internas de alertas o turnos desde Condominios. El módulo se enciende por empresa como los demás y apagado no debe cambiar ni una pantalla de Seguridad.
+- **Ramas (dos personas):** `condo/<quien>/<tema>` para Condominios (p. ej. `condo/isaac/visitas`, `condo/hermano/pases`) y `front/<quien>/<tema>` para trabajo solo de pantallas/diseño. Una rama = un tema = un PR hacia `app-login`. Nadie sube a la rama de otro; si se necesita lo del otro, se espera a que fusione y se hace `git merge app-login`. Cada quien toca su carpeta: el front no edita migraciones y Condominios-backend no edita el tema/diseño global (`lib/theme.dart`, `lib/widgets/`) sin avisar.
+- **Código:** archivos cortos, un tema por archivo, sin copiar y pegar de Seguridad (si algo se repite, se pide extraerlo a lo compartido en un PR aparte). Aplica la política anti-parches de arriba.
+
+## Índice: qué leer según la tarea (lee SOLO lo que toques)
+Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
+- `docs/pantallas-y-diseno.md` — léelo cuando toques cualquier pantalla (texto en filas, botones, prueba a 360/1280 px, horas 12/24 h).
+- `docs/guarda-y-rondas.md` — léelo cuando toques la app del guarda (puestos, relevo, rondas por zona, fotos, garita, teléfonos registrados, novedades, caso único).
+- `docs/alertas-y-panico.md` — léelo cuando toques avisos push, pánico, presencia/GPS o el núcleo de alertas (contrato v2).
+- `docs/supervisor-y-monitoreo.md` — léelo cuando toques pantallas o funciones del supervisor o de monitoreo.
+- `docs/admin-y-personal.md` — léelo cuando toques fichas, personal, documentos o súper admin.
+- `docs/modulos-y-turnos.md` — léelo cuando toques módulos por empresa, estado del turno, cubrir o el reloj.
+- `docs/estabilidad.md` — léelo cuando toques la cola sin señal, tareas programadas, versión mínima o límites de consultas.
+- `docs/ci-y-entorno.md` — léelo cuando necesites instalar Flutter, leer logs del CI, consultar Supabase, datos demo o desplegar funciones.
+- `docs/estado-y-pendientes.md` — léelo cuando vayas a planear qué falta antes del lanzamiento (histórico).
+- `docs/mapa-de-pantallas.md` — léelo cuando cambies una pantalla (actualiza su fila: qué hace y qué datos usa).
+
+## Flujo y reglas de CI/migraciones (siempre)
+- La auditoría de Gemini (`revision-gemini`) es opcional y solo a mano; no corre sola en los PR (2026-12-18).
+- **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
+- **CI** (`.github/workflows/build.yml`): en un pull request solo instala dependencias, corre `flutter analyze` y `flutter test` (sin compilar ni publicar); si falla, el error exacto (archivo y línea) sale en la página del PR y en el resumen del build. Al subir a `app-login` o `main` hace todo: compila web y APK y publica. Flutter está fijado en 3.50.1; para cambiarlo, hacerlo en su propio PR. El registro de los PR queda en la rama `ci-logs-pr`.
+- **Las migraciones solo las aplica el CI al fusionar** (primero staging, luego la real). Nunca aplicarlas a mano ni por MCP en la base real. El archivo en `supabase/migrations` lleva una fecha posterior a la última existente; no se renombra una migración ya aplicada.
+- Nunca imprimir tokens en logs (el repo es público). El workflow ya oculta `cfut_…` y `Bearer …`.
+- Fechas de migración: antes de fusionar, revisar que ninguna otra migración de `app-login` tenga la misma versión (2026-12-17: el paso 2 chocó dos veces, con `20261217140000` y `20261217150000`; staging frenó ambas). Usar una hora poco común (p. ej. `…193000`).
+
+## Datos y contraseñas
+- El historial (`audit_log`, alertas, bitácoras, expedientes) NUNCA se borra ni se limpia; lo viejo se cierra con nota.
+- Los hilos no escriben contraseñas (ni de prueba) en chats, archivos ni PR. Las cuentas de prueba viven fuera del repo.
+
+## Reglas de trabajo (2026-12-01)
+Valen para Claude y para cualquiera que toque el código.
+1. **Nunca dejar un botón o interruptor muerto.** Si la función no está lista, el botón no se muestra, o se muestra deshabilitado diciendo por qué ("Próximamente"). Prohibido `onPressed: () {}` o `onPressed: null` sin motivo. Un switch que no hace nada tampoco (misma lógica que las casillas del panel de accesos).
+2. **Correr `flutter analyze` antes de dar algo por terminado**, y `flutter test` si hay pruebas. Los *warnings* rompen el CI; los *infos* no.
+3. **"Hecho" = visto funcionando en pantalla.** Si solo se compiló o pasó el analizador, se dice textualmente: **"compila, sin ver en pantalla"**. Nada de "listo" a secas.
+   - **Dónde se mira (Isaac, 2026-12-19):** "verificado en pantalla" = captura en la empresa **Seguridad Guatemala** con el **rol real** (admin, supervisor o guarda; el súper admin no cuenta, porque los avisos por rol no le llegan) y con la versión de la app visible. PRUEBA Claude (todo encendido, datos limpios) solo sirve para el simulacro.
+   - El cuerpo del PR dice **de qué interruptores por empresa depende** (motor nuevo, inicio/fin estricto, módulos) y en qué estado están en Seguridad Guatemala. Si el arreglo toca **datos que ya existen**, se prueba también con la copia de datos reales de staging.
+4. **Avisar qué se asumió.** Toda suposición que no se pudo verificar (una regla del producto, el estado de la base, el comportamiento de un teléfono) va escrita en la respuesta, en una lista corta al final.
+5. **Antes de decir "listo": revisar el flujo completo contra la tabla de ciclo de vida de alertas y que el simulacro automático pase.** El simulacro (`e2e/`, workflow `simulacro.yml`) corre solo en cada PR que toca `lib/`, `web/` o `e2e/`: compila la web del PR, entra con las cuentas de la empresa "PRUEBA Claude (borrar)" (sitio "PRUEBA Sitio B") y recorre el ciclo de vida de una alerta con administrador, supervisor y monitoreo mirando la pantalla; falla si algo no se ve y deja las capturas de cada paso como archivo "simulacro-capturas" (1 día). Si cambias un flujo, agrega o ajusta su paso en `e2e/simulacro.js` en el mismo PR. Pide la contraseña de prueba en el secreto `E2E_PASSWORD`; el guarda del simulacro (`e2eguarda`) lo crea `e2e/bootstrap-guard.js`. Solo cubre lo que se ve en la web: el APK del guarda (cámara, GPS real, avisos con pantalla bloqueada) sigue necesitando teléfono.
+
+## Simulacro y paso 3 del núcleo de alertas (2026-12-18)
+- El simulacro exige: el aviso nace sin número de caso; el número del supervisor baja al tocar "Voy a cubrir"; monitoreo lo ve en "En curso"; "Abrir caso" da número (se mira en el expediente: el aviso flotante queda tapado por la hoja); al pasar al administrador recibe número; el pánico nace con número y el administrador lo cierra.

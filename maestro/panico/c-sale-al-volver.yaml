@@ -1,0 +1,26 @@
+# Flujo 3, parte C: volvió la señal (la corrida reactivó wifi y datos). El pánico guardado sale solo.
+appId: com.saasdag.saas_dag_app
+---
+# La app sigue abierta con la misma sesión del guarda de la parte A (no se relanza).
+- repeat:
+    while:
+      notVisible: "Todo enviado"
+    times: 40
+    commands:
+      - runFlow:
+          when:
+            visible: "Fue una prueba / falsa alarma"
+          commands:
+            - tapOn: "Fue una prueba / falsa alarma"
+      - runFlow:
+          when:
+            visible: "Aceptar"
+          commands:
+            - tapOn: "Aceptar"
+      - runFlow:
+          when:
+            visible: "Intentar ahora"
+          commands:
+            - tapOn: "Intentar ahora"
+- assertVisible: "Todo enviado"
+- takeScreenshot: maestro-out/03-panico-enviado-al-volver

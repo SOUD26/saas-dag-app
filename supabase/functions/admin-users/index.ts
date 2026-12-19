@@ -11,7 +11,7 @@ const cors = {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-const ROLES = ["company_admin", "supervisor", "guard", "client"];
+const ROLES = ["company_admin", "supervisor", "guard", "client", "resident", "monitoreo"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME = /^[a-z0-9._-]{3,30}$/;
@@ -46,6 +46,11 @@ Deno.serve(async (req) => {
     let body: Record<string, unknown>;
     try { body = await req.json(); } catch { throw new HttpError(400, "JSON inválido"); }
 
+    // Freno de uso: máx. 20 acciones cada 10 min por quien llama (lo decide la base).
+    const gate = await admin.rpc("admin_action_attempt", { p_caller: caller });
+    if (gate.error) { console.error("admin_action_attempt", gate.error.message); throw new HttpError(500, "Error interno"); }
+    if (gate.data === false) throw new HttpError(429, "Demasiados intentos. Espera unos minutos.");
+
     if (body.action === "create_user") return json(200, await createUser(admin, caller, body));
     if (body.action === "reset_password") return json(200, await resetPassword(admin, caller, body));
     throw new HttpError(400, "Acción desconocida");
@@ -70,26 +75,31 @@ async function createUser(admin: any, caller: string, b: Record<string, unknown>
   if (!fullName) throw new HttpError(400, "Nombre requerido");
   if (password && password.length < 8) throw new HttpError(400, "La contraseña debe tener al menos 8 caracteres");
 
-  let email: string;
+  let email = "";
   let username: string | null = null;
   if (role === "guard") {
-    // Los guardas entran con usuario + contraseña. Auth exige un correo, así que se
-    // construye uno interno que nunca recibe mensajes: usuario@<empresa>.guardas.invalid
     username = String(b.username ?? "").trim().toLowerCase();
     if (!USERNAME.test(username)) throw new HttpError(400, "Usuario inválido (3 a 30 caracteres: letras, números, . _ -)");
     if (!password) throw new HttpError(400, "La contraseña es requerida para guardas");
-    email = `${username}@${company}.guardas.invalid`;
   } else {
     email = String(b.email ?? "").trim().toLowerCase();
     if (!EMAIL.test(email)) throw new HttpError(400, "Correo inválido");
   }
-  const profileEmail = role === "guard" ? null : email;
 
   // 1) ¿Está autorizado quien llama? (antes de crear nada)
   const auth = await admin.rpc("authorize_user_creation", {
     p_caller: caller, p_role: role, p_company: company, p_client: client,
   });
   if (auth.error) throw dbError(auth.error);
+
+  // Los guardas entran con usuario + contraseña. Auth exige un correo, así que se construye
+  // uno interno que nunca recibe mensajes: usuario@<código-de-empresa>.guardas.invalid
+  if (role === "guard") {
+    const co = await admin.from("companies").select("code").eq("id", company).single();
+    if (co.error || !co.data?.code) throw new HttpError(400, "Empresa inválida");
+    email = `${username}@${String(co.data.code).toLowerCase()}.guardas.invalid`;
+  }
+  const profileEmail = role === "guard" ? null : email;
 
   // 2) Crear el usuario en Auth (correo confirmado: entra con Google si el correo coincide, o con contraseña)
   const created = await admin.auth.admin.createUser({
@@ -127,6 +137,14 @@ async function resetPassword(admin: any, caller: string, b: Record<string, unkno
 
   const upd = await admin.auth.admin.updateUserById(target, { password });
   if (upd.error) throw new HttpError(400, "No se pudo cambiar la contraseña");
+
+  // La clave cambió: se cierran todas las sesiones abiertas de esa persona (si falla, se anota; la clave ya cambió).
+  const out = await admin.rpc("revoke_user_sessions", { p_user: target });
+  if (out.error) console.error("revoke_user_sessions", out.error.message);
+
+  // Aviso al teléfono ("su clave cambió") y, si es un guarda en turno, aviso a su supervisor. Solo avisa: no cierra el turno.
+  const fx = await admin.rpc("password_reset_effects", { p_caller: caller, p_target: target });
+  if (fx.error) console.error("password_reset_effects", fx.error.message);
 
   const log = await admin.rpc("log_password_reset", { p_caller: caller, p_target: target });
   if (log.error) console.error("log_password_reset", log.error.message);
