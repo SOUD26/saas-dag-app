@@ -460,7 +460,7 @@ class _Dashboard extends StatelessWidget {
           companyId: d.companyId,
         ),
         const UnreadAlertsBanner(),
-        PhonesRequestBanner(key: ValueKey(d.companyId), companyId: d.companyId),
+        PhonesRequestBanner(key: cardKey('aviso-telefonos', d.companyId), companyId: d.companyId),
         LayoutBuilder(
           builder: (context, c) {
             const gap = 12.0;
@@ -498,13 +498,13 @@ class _Dashboard extends StatelessWidget {
         if (d.companyId != null)
           ProfileGapsCard(d: d, companyId: d.companyId!, reload: reload),
         SupervisorsStatusCard(companyId: d.companyId),
-        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: ValueKey(d.companyId), companyId: d.companyId),
-        EscalationCard(key: ValueKey(d.companyId), companyId: d.companyId),
-        AlertCatalogCard(key: ValueKey('catalog-${d.companyId}')),
-        TimeFormatCard(key: ValueKey(d.companyId), companyId: d.companyId, onChanged: reload),
-        PhonesCard(key: ValueKey(d.companyId), companyId: d.companyId),
+        if (AppModules.on('monitoreo')) MonitorSettingsCard(key: cardKey('monitoreo', d.companyId), companyId: d.companyId),
+        EscalationCard(key: cardKey('escalado', d.companyId), companyId: d.companyId),
+        AlertCatalogCard(key: cardKey('catalogo', d.companyId)),
+        TimeFormatCard(key: cardKey('formato-hora', d.companyId), companyId: d.companyId, onChanged: reload),
+        PhonesCard(key: cardKey('telefonos', d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
-          key: ValueKey(d.companyId),
+          key: cardKey('fotos', d.companyId),
           refresh: d,
           companyId: d.companyId,
           onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),

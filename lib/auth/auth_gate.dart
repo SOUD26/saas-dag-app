@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../alerts/alert_live.dart';
+import '../errors/error_reporter.dart';
+import 'auth_return.dart';
 import '../legal/terms_gate.dart';
 import '../models/profile.dart';
 import '../panic/emergency_calls.dart' show EmergencyRules;
@@ -71,6 +73,15 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       _userId = newId;
       if (newId != null) SessionGuard.revoked.value = false; // volvió a entrar
       _load();
+    }, onError: (Object e, StackTrace st) {
+      // La librería de sesión avisa aquí sus tropiezos (p. ej. volver de Google con una página ya vencida).
+      // Sin este manejo caían como "fallo de la app" sin que la persona viera nada.
+      final notice = authReturnNotice(e);
+      if (notice != null) {
+        if (supabase.auth.currentSession == null) LoginScreen.notice.value = notice;
+        return;
+      }
+      ErrorReporter.reportUnlessOffline(e, st, area: 'sesion');
     });
   }
 

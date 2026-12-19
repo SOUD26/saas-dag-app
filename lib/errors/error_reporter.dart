@@ -22,9 +22,18 @@ abstract class ErrorSink {
   Future<void> send(ErrorReport r);
 }
 
+/// Versiones que NO son de la gente: `dev` (alguien compilando en su máquina) y `maestro` (el robot de pruebas
+/// del CI, en un teléfono simulado sin servicios de Google). Sus fallos no van a la lista real: 173 de los 395
+/// "fallos" de diciembre eran del robot sin poder registrar avisos push, y parecían teléfonos reales.
+bool isTestBuild(String build) => build == 'dev' || build == 'maestro';
+
 class SupabaseErrorSink implements ErrorSink {
   @override
   Future<void> send(ErrorReport r) async {
+    if (isTestBuild(appBuild)) {
+      debugPrint('[fallo:${r.area}] ${r.message}'); // queda en el registro de la prueba, no en la base real
+      return;
+    }
     await supabase.rpc('report_app_error', params: {
       'p_build': appBuild,
       'p_platform': kIsWeb ? 'web' : defaultTargetPlatform.name,

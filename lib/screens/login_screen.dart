@@ -20,6 +20,9 @@ enum _Mode { staff, guard }
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
+  /// Aviso para mostrar al abrir esta pantalla (p. ej. el ingreso con Google caducó). Se muestra una vez.
+  static final ValueNotifier<String?> notice = ValueNotifier(null);
+
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -46,6 +49,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _flushPanics();
     }
     _restoreCompany();
+    _takeNotice();
+    LoginScreen.notice.addListener(_takeNotice);
+  }
+
+  void _takeNotice() {
+    final n = LoginScreen.notice.value;
+    if (n == null || !mounted) return;
+    LoginScreen.notice.value = null;
+    setState(() => _error = n);
   }
 
   /// La sesión se cerró con un pánico todavía en la cola: sale con la llave de pánico (no necesita sesión).
@@ -77,6 +89,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    LoginScreen.notice.removeListener(_takeNotice);
     _panicRetry?.cancel();
     _email.dispose();
     _password.dispose();
