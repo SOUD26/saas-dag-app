@@ -18,3 +18,8 @@
 
 ## Auditoría de Gemini (workflow `revision-gemini`)
 - **Opcional y solo a mano (2026-12-18, Isaac):** ya no corre sola en cada PR. Aportó poco (PR 61: 3 de 4 hallazgos falsos) y frenaba PR cuando Google fallaba. Para usarla: Actions > revision-gemini > Run workflow con el número del PR. Gemini solo audita, nunca escribe. No es chequeo requerido (los rulesets exigen solo `build`).
+
+## Prueba de coherencia entre roles (2026-12-19)
+- `supabase/tests/coherencia_roles.sql` arma datos como los de Seguridad Guatemala (sin turnos programados, puesto de 24 h con cupo 2, guarda fantasma de hace días, alertas viejas, notas del admin, empresa en 12 h) y compara lo que ve cada rol (guarda, supervisor, admin, monitoreo, cliente, condómino) con la verdad de la base: quién tiene el puesto (tarjeta = tablero = teléfono = reloj de alarmas), alertas abiertas y números por rol, cuaderno del guarda, lo que ve el cliente y la hora de los textos del servidor.
+- Línea `PENDIENTE (ref)` = falla real ya conocida (`pg_temp.pend`): no rompe el chequeo y se cuenta en el resumen de `correr_todo.sh`. El PR que la arregla verá esa línea pasar a `FALLA: ya funciona…` y debe cambiar `pend(...)` por `t(...)`, para que quede vigilada.
+- Si un PR cambia quién ve qué, agrega aquí su caso con datos "viejos" (no en una empresa limpia).

@@ -93,11 +93,44 @@ bool shiftIsUpcoming(AShift x, DateTime todayStart) => !x.cancelled && !x.starts
 class _ShiftsViewState extends State<ShiftsView> {
   bool _upcoming = true;
 
+  /// Turnos de días pasados: no vienen con el panel, se piden al abrir "Historial".
+  Future<List<AShift>>? _history;
+
+  void _loadHistory() {
+    _history = loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId);
+  }
+
+  @override
+  void didUpdateWidget(ShiftsView old) {
+    super.didUpdateWidget(old);
+    // El panel se recargó (p. ej. tras cubrir un turno o cerrar una ausencia): el historial también.
+    if (!identical(old.d, widget.d) && _history != null) _loadHistory();
+  }
+
+  Future<void> _reload() async {
+    await widget.reload();
+    if (mounted && _history != null) setState(_loadHistory);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_upcoming) return _page(context, widget.d.shifts, failed: widget.d.shiftsFailed);
+    return FutureBuilder<List<AShift>>(
+      future: _history,
+      builder: (context, snap) => _page(
+        context,
+        [...widget.d.shifts, ...?snap.data],
+        failed: widget.d.shiftsFailed || snap.hasError,
+        loading: snap.connectionState != ConnectionState.done,
+        capped: (snap.data?.length ?? 0) >= kShiftHistoryLimit,
+      ),
+    );
+  }
+
+  Widget _page(BuildContext context, List<AShift> all, {required bool failed, bool loading = false, bool capped = false}) {
     final d = widget.d;
     final t0 = todayStartUtc();
-    final list = d.shifts
+    final list = all
         .where((x) => shiftIsUpcoming(x, t0) == _upcoming)
         .toList()
       ..sort((a, b) => _upcoming
@@ -134,7 +167,10 @@ class _ShiftsViewState extends State<ShiftsView> {
             ChoiceChip(
               label: const Text('Historial'),
               selected: !_upcoming,
-              onSelected: (_) => setState(() => _upcoming = false),
+              onSelected: (_) => setState(() {
+                _upcoming = false;
+                if (_history == null) _loadHistory();
+              }),
             ),
             ActionChip(
               avatar: const Icon(Icons.people_alt_rounded, size: 18),
@@ -146,8 +182,13 @@ class _ShiftsViewState extends State<ShiftsView> {
       ),
     ];
 
-    if (d.shiftsFailed) {
-      children.add(ShiftsFailedNotice(onRetry: widget.reload));
+    if (failed) {
+      children.add(ShiftsFailedNotice(onRetry: _reload));
+    } else if (loading) {
+      children.add(const Padding(
+        padding: EdgeInsets.symmetric(vertical: 32),
+        child: Center(child: CircularProgressIndicator()),
+      ));
     } else if (list.isEmpty) {
       children.add(EmptyState(
         Icons.event_note_outlined,
@@ -170,12 +211,19 @@ class _ShiftsViewState extends State<ShiftsView> {
         }
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: ShiftTile(d: d, x: x, reload: widget.reload),
+          child: ShiftTile(d: d, x: x, reload: _reload),
+        ));
+      }
+      if (capped) {
+        children.add(const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('Se muestran los $kShiftHistoryLimit turnos más recientes de los últimos $kShiftHistoryDays días.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13)),
         ));
       }
     }
 
-    return AdminPage(onRefresh: widget.reload, children: children);
+    return AdminPage(onRefresh: _reload, children: children);
   }
 }
 
@@ -280,15 +328,58 @@ bool fmtTimeIsNight(DateTime t) {
 
 // ───────────────────────── Bitácora del guarda ─────────────────────────
 
-class ShiftLogSection extends StatelessWidget {
+class ShiftLogSection extends StatefulWidget {
   const ShiftLogSection({super.key, required this.d, required this.guardId});
   final AdminData d;
   final String guardId;
 
   @override
+  State<ShiftLogSection> createState() => _ShiftLogSectionState();
+}
+
+class _ShiftLogSectionState extends State<ShiftLogSection> {
+  /// Turnos de días pasados de este guarda: no vienen con el panel, se piden al abrir su ficha.
+  late Future<List<AShift>> _history = _load();
+
+  Future<List<AShift>> _load() =>
+      loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+
+  @override
   Widget build(BuildContext context) {
+    const title = Text('Bitácora de turnos ($kShiftHistoryDays días)', style: TextStyle(fontWeight: FontWeight.w700));
+    return FutureBuilder<List<AShift>>(
+      future: _history,
+      builder: (context, snap) {
+        if (snap.hasError || widget.d.shiftsFailed) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              const SizedBox(height: 8),
+              ShiftsFailedNotice(onRetry: () async => setState(() => _history = _load())),
+            ],
+          );
+        }
+        if (snap.connectionState != ConnectionState.done) {
+          return const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              SizedBox(height: 8),
+              Text('Cargando…', style: TextStyle(color: AppColors.muted)),
+            ],
+          );
+        }
+        return _body(context, title, snap.data ?? const []);
+      },
+    );
+  }
+
+  Widget _body(BuildContext context, Widget title, List<AShift> history) {
+    final d = widget.d;
     final now = DateTime.now().toUtc();
-    final past = d.shiftsOf(guardId)
+    // Los de hoy vienen con el panel; los de días pasados, de la consulta de arriba.
+    final past = [...d.shiftsOf(widget.guardId), ...history]
         .where((x) => !x.cancelled && x.startsAt.isBefore(now))
         .toList()
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
@@ -302,8 +393,7 @@ class ShiftLogSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Bitácora de turnos (30 días)',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+        title,
         const SizedBox(height: 8),
         if (past.isEmpty)
           const Text('Sin turnos registrados.',

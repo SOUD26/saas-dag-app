@@ -221,6 +221,51 @@ class AShift {
   final DateTime? coveredFrom;
   final String? coverNote;
   final DateTime? coverArrivedAt; // cuándo llegó al sitio quien cubre (con GPS)
+
+  /// Una fila de la vista `shift_log` (columnas de [kShiftLogCols]).
+  factory AShift.fromRow(Map<String, dynamic> r) => AShift(
+        id: r['shift_id'] as String,
+        siteId: r['site_id'] as String,
+        guardId: r['guard_id'] as String,
+        startsAt: DateTime.parse(r['starts_at'] as String),
+        endsAt: DateTime.parse(r['ends_at'] as String),
+        grace: (r['grace_minutes'] as num?)?.toInt() ?? 10,
+        cancelled: (r['cancelled'] as bool?) ?? false,
+        status: (r['status'] as String?) ?? 'programado',
+        arrivedAt: r['arrived_at'] == null ? null : DateTime.parse(r['arrived_at'] as String),
+        lateMinutes: (r['late_minutes'] as num?)?.toInt(),
+        flags: (r['flags'] as num?)?.toInt() ?? 0,
+        notes: r['notes'] as String?,
+        coveredBy: r['covered_by_name'] as String?,
+        coveredFrom: r['covered_from'] == null ? null : DateTime.parse(r['covered_from'] as String),
+        coverNote: r['cover_note'] as String?,
+        coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
+      );
+}
+
+/// Columnas que el panel pide a la vista `shift_log`.
+const kShiftLogCols =
+    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at';
+
+/// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
+const kShiftHistoryDays = 30;
+
+/// Tope de turnos que trae una consulta del historial; si se llega, la pantalla lo dice (nunca se corta en silencio).
+const kShiftHistoryLimit = 500;
+
+/// Turnos ya pasados (antes de [before]), del más reciente al más viejo. El panel solo carga hoy y próximos;
+/// esto se pide al abrir el Historial o la ficha de un guarda. [companyId] acota al súper administrador a la
+/// empresa que está mirando (a los demás ya los acota la base).
+Future<List<AShift>> loadShiftLog({required DateTime before, String? companyId, String? guardId}) async {
+  var q = supabase
+      .from('shift_log')
+      .select(kShiftLogCols)
+      .gte('starts_at', before.subtract(const Duration(days: kShiftHistoryDays)).toIso8601String())
+      .lt('starts_at', before.toIso8601String());
+  if (companyId != null) q = q.eq('company_id', companyId);
+  if (guardId != null) q = q.eq('guard_id', guardId);
+  final rows = await q.order('starts_at', ascending: false).limit(kShiftHistoryLimit);
+  return [for (final r in rows) AShift.fromRow(r)];
 }
 
 /// Persona de la empresa (cualquier rol menos súper admin) para el panel de accesos.
@@ -554,8 +599,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final shiftF = runOnce(supabase
       .from('shift_log')
       .select(
-          'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at')
-      .gte('starts_at', nowUtc.subtract(const Duration(days: 30)).toIso8601String())
+          kShiftLogCols)
+      // Solo hoy y próximos: el Historial y la bitácora de cada guarda se piden al abrirlos (loadShiftLog).
+      .gte('starts_at', todayStartUtc().toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
       .limit(2000))
@@ -766,27 +812,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     assign: assign,
     shiftsFailed: shiftRowsAll == null,
     shifts: [
-      for (final r in shiftRows)
-        AShift(
-          id: r['shift_id'] as String,
-          siteId: r['site_id'] as String,
-          guardId: r['guard_id'] as String,
-          startsAt: DateTime.parse(r['starts_at'] as String),
-          endsAt: DateTime.parse(r['ends_at'] as String),
-          grace: (r['grace_minutes'] as num?)?.toInt() ?? 10,
-          cancelled: (r['cancelled'] as bool?) ?? false,
-          status: (r['status'] as String?) ?? 'programado',
-          arrivedAt: r['arrived_at'] == null
-              ? null
-              : DateTime.parse(r['arrived_at'] as String),
-          lateMinutes: (r['late_minutes'] as num?)?.toInt(),
-          flags: (r['flags'] as num?)?.toInt() ?? 0,
-          notes: r['notes'] as String?,
-          coveredBy: r['covered_by_name'] as String?,
-          coveredFrom: r['covered_from'] == null ? null : DateTime.parse(r['covered_from'] as String),
-          coverNote: r['cover_note'] as String?,
-          coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
-        ),
+      for (final r in shiftRows) AShift.fromRow(r),
     ],
     verifs: [
       for (final r in verifRows.where((r) => !isSuper || siteIds.contains(r['site_id'])))
