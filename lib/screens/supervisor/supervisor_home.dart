@@ -13,6 +13,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/app_nav.dart';
+import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
@@ -356,6 +357,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
             mine.isEmpty
                 ? 'Sin sitios asignados.'
                 : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
+        CompanyCodeLine(code: widget.profile.companyCode, companyId: widget.profile.companyId),
         const UnreadAlertsBanner(),
         if (mine.isEmpty)
           const Panel(

@@ -25,6 +25,9 @@ declare
   r text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Uno'), (co2, 'Empresa Dos');
+  -- Esta prueba mide el motor VIEJO de alertas (numeración y conteos de antes); desde 2026-12-19 las empresas nacen
+  -- con el motor nuevo, así que se apaga a propósito para estas empresas de prueba.
+  update public.company_alert_engine set new_engine = false where company_id in (co, co2);
   insert into public.company_modules (company_id, module, enabled)
   select c, key, true from public.modules, unnest(array[co, co2]) c where not always_on
   on conflict (company_id, module) do update set enabled = true;
