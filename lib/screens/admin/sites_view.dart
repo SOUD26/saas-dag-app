@@ -12,7 +12,7 @@ import '../sites/sites_board.dart';
 import '../sites/visit_history.dart';
 import '../sites/visitor_companies.dart';
 import '../sites/visitor_photos.dart';
-import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, attachAttention;
+import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, applyAttention, loadAttention;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
@@ -65,9 +65,11 @@ class _SitesViewState extends State<SitesView> {
   Future<void> _loadExtras() async {
     final ov = <String, Map<String, dynamic>>{};
     try {
+      // El estado de los sitios y sus avisos sin respuesta se piden a la vez.
+      final attention = loadAttention();
       final r = await supabase.rpc('supervisor_overview');
       final l = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
-      await attachAttention(l);
+      applyAttention(l, await attention);
       for (final m in l) {
         ov['${m['id']}'] = m;
       }

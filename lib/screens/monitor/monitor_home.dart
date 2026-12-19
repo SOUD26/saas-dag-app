@@ -20,6 +20,7 @@ import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
 import '../../util/clock.dart';
+import '../../util/run_once.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
 /// alertas de todos los sitios de la empresa y relevo por código.
@@ -120,13 +121,17 @@ class _MonitorHomeState extends State<MonitorHome> {
     final me = supabase.auth.currentUser?.id;
     if (me == null) return;
     try {
-      final s = await supabase.rpc('monitor_status');
-      final open = await supabase
+      // El estado de monitoreo y mi turno abierto se piden a la vez.
+      final sF = runOnce(supabase.rpc('monitor_status'));
+      final openF = runOnce(supabase
           .from('monitor_shifts')
           .select('id, started_at')
           .eq('user_id', me)
           .isFilter('ended_at', null)
-          .maybeSingle();
+          .maybeSingle());
+      await Future.wait<Object?>([sF, openF]);
+      final s = await sF;
+      final open = await openF;
       if (!mounted) return;
       setState(() {
         _status = Map<String, dynamic>.from(s as Map);
@@ -151,12 +156,13 @@ class _MonitorHomeState extends State<MonitorHome> {
   /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
   Future<void> _loadSites() async {
     try {
+      // La lista de sitios y sus avisos sin respuesta se piden a la vez.
+      final attention = loadAttention();
       final r = await supabase.rpc('supervisor_overview');
-      if (!mounted) return;
       final list = [
         for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
       ]..removeWhere((x) => x['status'] != 'approved');
-      await attachAttention(list);
+      applyAttention(list, await attention);
       list.sort(SiteLevels
           .compare); // mismo orden que el supervisor: lo más grave arriba
       if (!mounted) return;

@@ -11,6 +11,7 @@ import '../sites/novelties.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'shift_cover.dart';
 import '../../util/clock.dart';
+import '../../util/run_once.dart';
 
 /// Tarjeta de estado de un sitio (de `supervisor_overview`): quién está de turno, si llegó a
 /// tiempo, próximo turno, alertas, números de emergencia, reportes con foto y visitas dentro.
@@ -217,26 +218,22 @@ enum SiteLevel { ok, yellow, orange, red }
 
 /// Une a cada sitio sus avisos sin respuesta (`sites_attention`): así ninguna tarjeta dice
 /// "todo en orden" mientras haya un aviso sin atender, aunque ya haya pasado al administrador.
-Future<void> attachAttention(List<Map<String, dynamic>> sites) async {
-  try {
-    final r = await supabase.rpc('sites_attention');
-    final by = <String, Map>{
-      for (final x in (r as List)) '${(x as Map)['site_id']}': x,
-    };
-    for (final s in sites) {
-      final a = by['${s['id']}'];
-      s['unanswered'] =
-          a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
-      s['unanswered_min'] =
-          a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
-      s['unanswered_escalated'] =
-          a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
-      // Casos abiertos (aunque la alerta ya no esté activa): el sitio no puede decir "Todo en orden" (#29).
-      s['open_cases'] = a == null ? 0 : ((a['open_cases'] as num?) ?? 0).toInt();
-      s['held_cases'] = a == null ? 0 : ((a['held'] as num?) ?? 0).toInt();
-    }
-  } catch (_) {
-    // Sin este dato la tarjeta usa lo que ya tenía.
+/// Pide los avisos sin respuesta y casos abiertos por sitio. Sale ya, para poder pedirlo a la vez que la lista de
+/// sitios. Sin este dato (null) la tarjeta usa lo que ya tenía.
+Future<Map<String, Map>?> loadAttention() => runOnce(supabase.rpc('sites_attention')).then<Map<String, Map>?>(
+    (r) => {for (final x in (r as List)) '${(x as Map)['site_id']}': x},
+    onError: (_) => null);
+
+void applyAttention(List<Map<String, dynamic>> sites, Map<String, Map>? by) {
+  if (by == null) return;
+  for (final s in sites) {
+    final a = by['${s['id']}'];
+    s['unanswered'] = a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
+    s['unanswered_min'] = a == null ? 0 : ((a['oldest_minutes'] as num?) ?? 0).toInt();
+    s['unanswered_escalated'] = a == null ? 0 : ((a['escalated'] as num?) ?? 0).toInt();
+    // Casos abiertos (aunque la alerta ya no esté activa): el sitio no puede decir "Todo en orden" (#29).
+    s['open_cases'] = a == null ? 0 : ((a['open_cases'] as num?) ?? 0).toInt();
+    s['held_cases'] = a == null ? 0 : ((a['held'] as num?) ?? 0).toInt();
   }
 }
 

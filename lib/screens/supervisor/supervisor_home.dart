@@ -108,12 +108,13 @@ class _SupervisorHomeState extends State<SupervisorHome> {
 
   Future<void> _load() async {
     try {
+      // La lista de sitios y sus avisos sin respuesta se piden a la vez.
+      final attention = loadAttention();
       final r = await supabase.rpc('supervisor_overview');
-      if (!mounted) return;
       final list = [
         for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
       ];
-      await attachAttention(list);
+      applyAttention(list, await attention);
       if (!mounted) return;
       setState(() {
         _sites = list;
@@ -140,16 +141,16 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           .from('profiles')
           .select('id, avatar_path')
           .inFilter('id', ids.toList()).limit(kMaxRows);
+      // Los enlaces de las fotos se piden todos a la vez; la que falle se queda con las iniciales.
       final out = <String, String>{};
-      for (final r in rows) {
-        final path = r['avatar_path'] as String?;
-        if (path == null) continue;
-        try {
-          out['${r['id']}'] = await supabase.storage
-              .from('avatars')
-              .createSignedUrl(path, 3600);
-        } catch (_) {}
-      }
+      await Future.wait<void>([
+        for (final r in rows)
+          if (r['avatar_path'] != null)
+            supabase.storage
+                .from('avatars')
+                .createSignedUrl(r['avatar_path'] as String, 3600)
+                .then<void>((url) => out['${r['id']}'] = url, onError: (_) {}),
+      ]);
       if (mounted) setState(() => _photos = out);
     } catch (_) {}
   }

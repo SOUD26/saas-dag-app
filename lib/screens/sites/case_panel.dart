@@ -8,6 +8,7 @@ import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
 import 'phone_grant_box.dart';
 import 'site_data.dart' show kOrange;
+import '../../util/run_once.dart';
 
 /// Expediente de una alerta: estado del caso, resultado, registro de cambios y las acciones que
 /// le tocan a cada rol (cerrar con resultado, pasar al administrador, reabrir, cambiar resultado).
@@ -437,55 +438,64 @@ class _CasePanelState extends State<CasePanel> {
 
   Future<void> _load() async {
     try {
-      final role = await currentCaseRole();
-      final a = await supabase
+      // Primera tanda, todo a la vez: mi rol, la alerta y la historia del caso.
+      final roleF = currentCaseRole();
+      final aF = runOnce(supabase
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
               'change_reason, reopen_count, resolved_at, source, title, detail, created_at, photo_path, case_no')
           .eq('id', widget.alertId)
-          .maybeSingle();
-      String? guardName;
-      if (a?['guard_id'] != null) {
-        try {
-          // Función del servidor: devuelve solo el nombre, y solo a quien ya puede ver la alerta
-          // (monitoreo no abre perfiles).
-          guardName = await supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId}) as String?;
-        } catch (_) {}
-      }
-      String? photoUrl;
-      final pp = a?['photo_path'] as String?;
-      if (pp != null) {
-        try {
-          photoUrl = await supabase.storage.from('incident_photos').createSignedUrl(pp, 3600);
-        } catch (_) {}
-      }
-      final ev = await supabase
+          .maybeSingle());
+      final evF = runOnce(supabase
           .from('alert_case_events')
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
           .eq('alert_id', widget.alertId)
           .order('created_at', ascending: false)
-          .limit(kHistoryRows);
-      Map<String, dynamic>? cons;
-      var consEv = <Map<String, dynamic>>[];
-      if (role == 'admin' || role == 'supervisor') {
-        try {
-          final c = await supabase
-              .from('case_consequences')
-              .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
-              .eq('alert_id', widget.alertId)
-              .neq('state', 'void')
-              .maybeSingle();
-          cons = c == null ? null : Map<String, dynamic>.from(c);
-          final ce = await supabase
-              .from('case_consequence_events')
-              .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
-              .eq('alert_id', widget.alertId)
-              .order('created_at', ascending: false)
-              .limit(kHistoryRows);
-          consEv = [for (final e in ce.reversed) Map<String, dynamic>.from(e)];
-        } catch (_) {}
-      }
+          .limit(kHistoryRows));
+      await Future.wait<Object?>([roleF, aF, evF]);
+      final role = await roleF;
+      final a = await aF;
+      final ev = await evF;
+
+      // Segunda tanda, también a la vez: lo que depende de la alerta o del rol. Cada dato es opcional.
+      // El nombre lo da una función del servidor, y solo a quien ya puede ver la alerta (monitoreo no abre perfiles).
+      final nameF = a?['guard_id'] == null
+          ? Future<String?>.value()
+          : runOnce(supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId}))
+              .then<String?>((v) => v as String?, onError: (_) => null);
+      final pp = a?['photo_path'] as String?;
+      final photoF = pp == null
+          ? Future<String?>.value()
+          : supabase.storage
+              .from('incident_photos')
+              .createSignedUrl(pp, 3600)
+              .then<String?>((v) => v, onError: (_) => null);
+      final seesCons = role == 'admin' || role == 'supervisor';
+      final consF = !seesCons
+          ? Future<Map<String, dynamic>?>.value()
+          : runOnce(supabase
+                  .from('case_consequences')
+                  .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
+                  .eq('alert_id', widget.alertId)
+                  .neq('state', 'void')
+                  .maybeSingle())
+              .then<Map<String, dynamic>?>((c) => c == null ? null : Map<String, dynamic>.from(c), onError: (_) => null);
+      final consEvF = !seesCons
+          ? Future.value(const <Map<String, dynamic>>[])
+          : runOnce(supabase
+                  .from('case_consequence_events')
+                  .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
+                  .eq('alert_id', widget.alertId)
+                  .order('created_at', ascending: false)
+                  .limit(kHistoryRows))
+              .then<List<Map<String, dynamic>>>((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)],
+                  onError: (_) => const <Map<String, dynamic>>[]);
+      await Future.wait<Object?>([nameF, photoF, consF, consEvF]);
+      final guardName = await nameF;
+      final photoUrl = await photoF;
+      final cons = await consF;
+      final consEv = await consEvF;
       if (!mounted) return;
       setState(() {
         _cons = cons;
