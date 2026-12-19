@@ -158,6 +158,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           .select('id, role, full_name, active, company_id, companies(name, code), clients(name)')
           .eq('id', userId)
           .maybeSingle();
+      // Los módulos de la empresa se piden a la vez que el formato de hora (antes iban uno tras otro).
+      final modules = fetched == null || fetched['role'] == 'super_admin' ? null : AppModules.load();
       final row = fetched == null ? null : await _withTimeFormat(userId, fetched);
       final prof = row == null ? null : Profile.fromRow(row);
       if (prof != null && prof.active) {
@@ -168,10 +170,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (!mounted || userId != _userId) return;
       Clock.setFromDb(prof?.timeFormat);
       AlertLive.instance.companyId = prof?.role == AppRole.superAdmin ? null : prof?.companyId;
-      if (prof != null && prof.role != AppRole.superAdmin) {
-        await AppModules.load();
-        unawaited(PhoneRules.loadMine());
-      }
+      await modules;
+      if (prof != null && prof.role != AppRole.superAdmin) unawaited(PhoneRules.loadMine());
       if (!mounted || userId != _userId) return;
       setState(() {
         _profile = prof;

@@ -5,6 +5,7 @@ import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
+import '../../util/run_once.dart';
 
 const _gt = Duration(hours: 6); // Guatemala = UTC-6 todo el año
 
@@ -504,57 +505,35 @@ class AdminData {
 
 double? _num(dynamic v) => v == null ? null : (v as num).toDouble();
 
-/// Lanza una consulta ya (los constructores de Supabase no arrancan hasta que alguien los espera).
-Future<List<Map<String, dynamic>>> _run(Future<List<Map<String, dynamic>>> q) => q;
-
 Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final uid = supabase.auth.currentUser!.id;
-  final me = await supabase
-      .from('profiles')
-      .select('company_id')
-      .eq('id', uid)
-      .maybeSingle();
   final since = DateTime.now().toUtc().subtract(const Duration(days: 7));
-
-  // El súper administrador no pertenece a una empresa: elige cuál administrar.
-  final isSuper = me?['company_id'] == null;
-  var companies = <(String, String)>[];
-  String? cid = me?['company_id'] as String?;
-  if (isSuper) {
-    final rows = await supabase.from('companies').select('id, name').order('name').limit(kMaxRows);
-    companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
-    cid = companies.any((c) => c.$1 == selectedCompanyId)
-        ? selectedCompanyId
-        : (companies.isNotEmpty ? companies.first.$1 : null);
-  }
-  if (isSuper && cid != null) await PhoneRules.loadForCompany(cid);
-  bool mine(Map<String, dynamic> r) => !isSuper || r['company_id'] == cid;
-
-  // Todas las consultas del panel salen a la vez (antes iban una tras otra: 15 viajes seguidos).
-  // Cada una es independiente; las tres opcionales no tumban el panel si fallan.
   final nowUtc = DateTime.now().toUtc();
-  final clientF = _run(supabase.from('clients').select('id, name, active, company_id').order('name').limit(kMaxRows));
-  final siteF = _run(supabase
+
+  // Todas las consultas del panel salen a la vez y UNA sola vez (ver runOnce): las que no dependen de la empresa
+  // arrancan ya, mientras se averigua quién entró. Las tres opcionales no tumban el panel si fallan.
+  final clientF = runOnce(supabase.from('clients').select('id, name, active, company_id').order('name').limit(kMaxRows));
+  final siteF = runOnce(supabase
       .from('sites')
       .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
       .order('name').limit(kMaxRows));
-  final guardF = _run(supabase
+  final guardF = runOnce(supabase
       .from('profiles')
       .select('id, full_name, active, company_id')
       .eq('role', 'guard')
       .order('full_name').limit(kMaxRows));
-  final staffF = _run(supabase
+  final staffF = runOnce(supabase
       .from('profiles')
       .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
       .neq('role', 'super_admin')
       .order('full_name').limit(kMaxRows));
-  final permF = _run(supabase
+  final permF = runOnce(supabase
       .from('permissions')
       .select('key, description, label, module, grantable_to')
       .order('key').limit(kMaxRows));
-  final upF = _run(supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows));
-  final assignF = _run(supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows));
-  final verifF = _run(supabase
+  final upF = runOnce(supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows));
+  final assignF = runOnce(supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows));
+  final verifF = runOnce(supabase
       .from('shift_verifications')
       .select(
           'id, guard_id, site_id, kind, flagged, flag_reason, distance_m, face_score, created_at, reviewed_at, review_outcome')
@@ -563,8 +542,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .limit(1000));
   // Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la
   // empresa tiene el interruptor encendido (si no se pudo preguntar, la regla de siempre).
-  final engine = await AlertEngine.load(company: selectedCompanyId);
-  final alertF = _run(supabase
+  final alertF = AlertEngine.load(company: selectedCompanyId).then<List<Map<String, dynamic>>>((engine) => supabase
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
@@ -573,7 +551,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
-  final shiftF = _run(supabase
+  final shiftF = runOnce(supabase
       .from('shift_log')
       .select(
           'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at')
@@ -585,21 +563,43 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       // alertas cargan igual; la pestaña Turnos avisa que no cargó.
       .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
   // Opcionales: si fallan, el panel sigue.
-  final supF = _run(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
-  final docF = cid == null
-      ? Future<List<DocAlert>>.value(const [])
-      : loadDocAlerts(cid).then<List<DocAlert>>((v) => v, onError: (_) => const <DocAlert>[]);
-  final repeatF = _run(supabase
+  final supF = runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+  final repeatF = runOnce(supabase
           .from('guard_repeat_reviews')
           .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
           .order('reviewed_at', ascending: false)
           .limit(500))
       .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+  // Quién entró y qué empresa mira, a la vez que lo demás. El súper administrador no pertenece a una empresa:
+  // elige cuál administrar.
+  final whoF = () async {
+    final me = await supabase.from('profiles').select('company_id').eq('id', uid).maybeSingle();
+    var cid = me?['company_id'] as String?;
+    final isSuper = cid == null;
+    var companies = <(String, String)>[];
+    if (isSuper) {
+      final rows = await supabase.from('companies').select('id, name').order('name').limit(kMaxRows);
+      companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
+      cid = companies.any((c) => c.$1 == selectedCompanyId)
+          ? selectedCompanyId
+          : (companies.isNotEmpty ? companies.first.$1 : null);
+      if (cid != null) await PhoneRules.loadForCompany(cid);
+    }
+    return (isSuper: isSuper, cid: cid, companies: companies);
+  }();
+  final docF = whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)).then<List<DocAlert>>(
+      (v) => v,
+      onError: (_) => const <DocAlert>[]);
 
   // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
   await Future.wait<Object?>(
-      [clientF, siteF, guardF, staffF, permF, upF, assignF, verifF, alertF, shiftF, supF, docF, repeatF]);
+      [clientF, siteF, guardF, staffF, permF, upF, assignF, verifF, alertF, shiftF, supF, repeatF, whoF, docF]);
 
+  final who = await whoF;
+  final isSuper = who.isSuper;
+  final cid = who.cid;
+  final companies = who.companies;
+  bool mine(Map<String, dynamic> r) => !isSuper || r['company_id'] == cid;
   final clientRowsAll = await clientF;
   final siteRowsAll = await siteF;
   final guardRowsAll = await guardF;
