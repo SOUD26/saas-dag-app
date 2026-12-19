@@ -52,7 +52,7 @@ begin
              and (ov -> 0) ?& array['id','name','status','on_duty','posts','next_shift','pending_alerts','pending_red','missing_emergency','punctuality','photo_24h','inside']
              and ov -> 0 -> 'punctuality' ->> 'status' is not null then 'ok' else 'FALLA ' || ov::text end;
 
-  -- 3 shift_log: una llamada por turno (antes ≈9)
+  -- 3 shift_log: ya no calcula el estado al leer; lee los hechos guardados (antes una llamada por turno, y antes ≈9)
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform set_config('x.n', '0', false);
@@ -61,7 +61,7 @@ begin
       or covered_from is not null or cover_note is not null or cover_arrived_at is not null;
   reset role;
   r := r || ' | 3 shift_log: 3 turnos, llamadas=' || current_setting('x.n') || ': ' ||
-       case when n = 3 and current_setting('x.n')::int = 3 then 'ok' else 'FALLA filas=' || n end;
+       case when n = 3 and current_setting('x.n')::int = 0 then 'ok' else 'FALLA filas=' || n end;
 
   -- 4 guard_duty: el estado del turno se calcula una vez
   perform set_config('x.n', '0', false);
