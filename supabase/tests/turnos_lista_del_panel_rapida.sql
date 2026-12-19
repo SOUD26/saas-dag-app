@@ -11,7 +11,7 @@ declare
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
   sh uuid := gen_random_uuid(); shb uuid := gen_random_uuid(); shc uuid := gen_random_uuid(); shd uuid := gen_random_uuid();
   ev uuid := gen_random_uuid(); cv uuid := gen_random_uuid();
-  r text := ''; n int; m int; t text; u uuid; b1 boolean; b2 boolean; bad text := '';
+  r text := ''; n int; m int; t text; u uuid; bad text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Lista A'), (co2, 'Empresa Lista B');
   insert into public.clients (id, company_id, name) values (cl, co, 'Cliente Lista');
@@ -134,13 +134,9 @@ begin
                  || (select count(*) from private.shift_snapshots k where k.shift_id in (sh, shb, shc, shd)) || ' guardados, '
                  || (select count(*) from public.shift_events where company_id = co) || ' hechos);';
     end if;
-    -- el conteo de alertas del turno usa la misma regla que sees_site (o ser el guarda del turno)
-    b1 := (select count(*) from private.shift_log_counts(g, s, now() - interval '1 day', now())) = 1;
-    b2 := u = g or private.sees_site(s);
-    if b1 is distinct from b2 then bad := bad || ' ' || t || ' (conteo ' || b1 || ' / sees_site ' || b2 || ');'; end if;
     reset role;
   end loop;
-  r := r || ' | 11 cada rol ve solo lo suyo (admin 4, otra empresa 0, supervisores 3 y 1, monitoreo solo hechos, guarda sus 3, cliente 0, súper 4) y el conteo sigue la regla del sitio: ' ||
+  r := r || ' | 11 cada rol ve solo lo suyo (admin 4, otra empresa 0, supervisores 3 y 1, monitoreo solo hechos, guarda sus 3, cliente 0, súper 4): ' ||
        case when bad = '' then 'ok' else 'FALLA' || bad end;
 
   -- 12 un supervisor desactivado deja de ver

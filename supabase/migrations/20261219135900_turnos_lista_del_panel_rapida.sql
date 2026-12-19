@@ -12,8 +12,9 @@
 --      terminado), así que NO se guarda "el estado": se guardan los hechos y la parte de la hora se resuelve al leer.
 --      La regla sigue escrita en UN solo lugar: private.shift_facts() (hechos) + private.shift_state_name() (regla).
 --      private.shift_state() es la suma de las dos y devuelve exactamente lo mismo que antes.
---   3) EL CONTEO DE ALERTAS DEL TURNO volvía a revisar el permiso del sitio por cada turno (private.sees_site, que
---      pregunta el rol varias veces). Ahora pregunta lo mismo con una sola lectura por llamada.
+--   3) (NO se toca aquí) El conteo de alertas del turno (private.shift_log_counts) sigue preguntando private.sees_site
+--      por cada turno (~2 ms). La regla de "quién ve un sitio" vive solo en sees_site: no se copia. Hacerla barata
+--      va en su propio PR, porque la usan todas las tablas. Con la lista pidiendo solo hoy y próximos pesa poco.
 --
 -- No cambia columnas de la vista, ni datos, ni ninguna regla de turnos. No toca alertas ni pánico.
 
@@ -226,38 +227,7 @@ revoke all on function private.shift_snapshots_rebuild() from public, anon, auth
 
 select private.shift_snapshots_rebuild();
 
--- ───────────────────────── 4) Conteo de alertas del turno con una sola lectura de permiso ─────────────────────────
--- Misma regla que private.sees_site (admin de la empresa del sitio o súper admin, supervisor del sitio, guarda
--- asignado activo, cliente del sitio) o el guarda del turno; se pregunta el rol UNA vez por llamada en vez de cuatro.
-create or replace function private.shift_log_counts(p_guard uuid, p_site uuid, p_from timestamptz, p_to timestamptz)
-returns table (checks bigint, flags bigint, alerts bigint)
-language sql stable security definer set search_path = '' as $$
-  select v.checks, v.flags,
-         (select count(*) from public.alerts x
-           where x.guard_id = p_guard and x.site_id = p_site and x.created_at >= p_from and x.created_at <= p_to)
-    from (select count(*) as checks, count(*) filter (where sv.flagged) as flags
-            from public.shift_verifications sv
-           where sv.guard_id = p_guard and sv.site_id = p_site
-             and sv.happened_at >= p_from - interval '2 hours' and sv.happened_at <= p_to) v
-   where p_guard = (select auth.uid())
-      or exists (
-        select 1
-          from public.profiles p
-          left join public.companies c on c.id = p.company_id
-          join public.sites s on s.id = p_site
-         where p.id = (select auth.uid()) and p.active and (p.company_id is null or c.active)
-           and (p.role = 'super_admin'
-                or (p.role = 'company_admin' and p.company_id = s.company_id)
-                or (p.role = 'supervisor' and exists (
-                      select 1 from public.supervisor_sites ss where ss.site_id = s.id and ss.supervisor_id = p.id))
-                or (p.role = 'guard' and exists (
-                      select 1 from public.guard_sites gs where gs.site_id = s.id and gs.guard_id = p.id and gs.active))
-                or (p.role = 'client' and s.client_id is not null and s.client_id = p.client_id)))
-$$;
-revoke all on function private.shift_log_counts(uuid, uuid, timestamptz, timestamptz) from public, anon;
-grant execute on function private.shift_log_counts(uuid, uuid, timestamptz, timestamptz) to authenticated;
-
--- ───────────────────────── 5) La lista lee los hechos guardados ─────────────────────────
+-- ───────────────────────── 4) La lista lee los hechos guardados ─────────────────────────
 -- Mismas columnas y mismos valores. Si a un turno le faltara su fila guardada (no debería), se calcula en el momento:
 -- nunca sale un estado inventado.
 create or replace view public.shift_log with (security_invoker = true) as
