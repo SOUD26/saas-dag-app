@@ -218,6 +218,7 @@ class EditPost {
     this.shiftHours = 12,
     Set<int>? days,
     this.guardsRequired = 1,
+    this.guardsOnDuty = 1,
     this.orders = '',
     List<EditImplement>? implements,
     Set<String>? guards,
@@ -231,7 +232,8 @@ class EditPost {
   String coverTo; // HH:MM (igual a coverFrom = 24 horas)
   int shiftHours;
   Set<int> days; // 1 = lunes … 7 = domingo
-  int guardsRequired;
+  int guardsRequired; // plantilla del puesto: asignados, incluye al descansero
+  int guardsOnDuty; // cuántos guardas deben estar a la vez (cupo); lo usan alertas, relevo y la tarjeta
   String orders; // consignas
   List<EditImplement> implements;
   Set<String> guards; // guardas asignados (solo el admin los cambia)
@@ -244,6 +246,7 @@ class EditPost {
         'shift_hours': shiftHours,
         'days': (days.toList()..sort()),
         'guards_required': guardsRequired,
+        'guards_on_duty': guardsOnDuty,
         'orders': orders.trim(),
         'implements': [for (final i in implements) i.toJson()],
         if (withGuards) 'guards': guards.toList(),
@@ -377,7 +380,8 @@ Future<SiteFull> loadSiteFull(String id) async {
       .single();
   final posts = await supabase
       .from('site_posts')
-      .select('id, name, cover_from, cover_to, shift_hours, days, guards_required, orders, sort_order')
+      // Todas las columnas (y no una lista): la web puede publicarse antes que la migración de una columna nueva.
+      .select('*')
       .eq('site_id', id)
       .eq('active', true)
       .order('sort_order').limit(kMaxRows);
@@ -414,6 +418,7 @@ Future<SiteFull> loadSiteFull(String id) async {
         shiftHours: (p['shift_hours'] as num?)?.toInt() ?? 12,
         days: {for (final x in (p['days'] as List<dynamic>? ?? const [])) (x as num).toInt()},
         guardsRequired: (p['guards_required'] as num?)?.toInt() ?? 1,
+        guardsOnDuty: (p['guards_on_duty'] as num?)?.toInt() ?? 1,
         orders: (p['orders'] as String?) ?? '',
         implements: [
           for (final i in impl.where((i) => i['post_id'] == p['id']))

@@ -106,6 +106,8 @@ begin
   exception when others then r := r || 'S1 FALLÓ ' || sqlerrm || '; '; end;
 
   select id into p_a from public.site_posts where site_id = s_prop and name = 'Garita';
+  select guards_required || '/' || guards_on_duty into v from public.site_posts where id = p_a;
+  r := r || 'S1b plantilla 3 no es cupo: el puesto nace con 1 guarda a la vez (' || coalesce(v, '?') || '): ' || case when v = '3/1' then 'ok' else 'FALLA' end || '; ';
   select id into p_b from public.site_posts where site_id = s_prop and name = 'Ronda';
   select id into i_radio from public.site_implements where post_id = p_a and type_id = t_radio;
   select id into i_ammo from public.site_implements where post_id = p_a and type_id = t_ammo;
