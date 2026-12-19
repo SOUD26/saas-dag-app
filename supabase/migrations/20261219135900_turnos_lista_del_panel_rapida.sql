@@ -27,13 +27,8 @@ create policy shifts_select on public.shifts for select to authenticated using (
   or site_id = any (((select private.my_supervised_sites()))::uuid[])
 );
 
-drop policy if exists shift_events_select on public.shift_events;
-create policy shift_events_select on public.shift_events for select to authenticated using (
-  (select private.user_role()) = 'super_admin'
-  or company_id = (select private.my_admin_company())
-  or site_id = any (((select private.my_supervised_sites()))::uuid[])
-  or company_id = (select private.monitor_company())
-);
+-- shift_events: su política de lectura se crea más abajo (sección 3), junto con la de los hechos guardados, a partir
+-- de UN solo texto: las dos tablas tienen exactamente la misma audiencia.
 
 -- ───────────────────────── 2) Hechos del turno y regla del estado ─────────────────────────
 -- Los HECHOS: lo mismo que devolvía shift_state, sin la llave 'state'. No depende de la hora actual.
@@ -145,30 +140,52 @@ grant execute on function private.shift_state(uuid) to authenticated;
 -- ───────────────────────── 3) Los hechos, guardados cuando ocurren ─────────────────────────
 create table if not exists private.shift_snapshots (
   shift_id   uuid primary key references public.shifts(id) on delete cascade,
+  company_id uuid not null,
+  site_id    uuid not null,
   facts      jsonb not null,
   updated_at timestamptz not null default now()
 );
 comment on table private.shift_snapshots is
   'Hechos de cada turno (private.shift_facts) guardados al ocurrir. Solo los escriben los disparadores; la lista de turnos (shift_log) los lee. Se reconstruye con private.shift_snapshots_rebuild().';
 
--- Lo ve quien ve el turno: la regla de permisos vive en `shifts`, aquí no se repite.
+-- QUIÉN LEE LOS HECHOS DE UN TURNO: súper admin, admin de la empresa, supervisor del sitio y monitoreo de la empresa.
+-- El guarda NO: ve su turno, pero nunca leyó sus hechos (quién lo cubrió, notas) y sigue sin leerlos; para él la lista
+-- calcula en el momento con sus permisos, como antes. La regla se escribe UNA vez aquí y se aplica igual a los hechos
+-- (shift_events) y a lo guardado de ellos (shift_snapshots); la prueba exige que las dos políticas sean idénticas.
+-- Persona, empresa y sitios se calculan una vez por consulta (subconsultas sin referencia a la fila).
 alter table private.shift_snapshots enable row level security;
-drop policy if exists shift_snapshots_select on private.shift_snapshots;
-create policy shift_snapshots_select on private.shift_snapshots for select to authenticated using (
-  exists (select 1 from public.shifts s where s.id = shift_snapshots.shift_id)
-);
+do $pol$
+declare
+  v_quien constant text := $q$
+    (select private.user_role()) = 'super_admin'
+    or company_id = (select private.my_admin_company())
+    or site_id = any (((select private.my_supervised_sites()))::uuid[])
+    or company_id = (select private.monitor_company())
+  $q$;
+begin
+  drop policy if exists shift_events_select on public.shift_events;
+  execute format('create policy shift_events_select on public.shift_events for select to authenticated using (%s)', v_quien);
+  drop policy if exists shift_snapshots_select on private.shift_snapshots;
+  execute format('create policy shift_snapshots_select on private.shift_snapshots for select to authenticated using (%s)', v_quien);
+end $pol$;
 revoke all on private.shift_snapshots from public, anon, authenticated;
 grant select on private.shift_snapshots to authenticated;
 
+-- Dos hechos del mismo turno pueden llegar a la vez (p. ej. la llegada y el aviso de reloj): sin candado cada uno
+-- calcularía sin ver al otro y el último pisaría al primero. El candado por turno los pone en fila; el segundo
+-- calcula cuando el primero ya terminó y ve sus filas.
 create or replace function private.shift_snapshot_refresh(p_shift uuid)
 returns void
-language sql security definer set search_path = ''
+language plpgsql security definer set search_path = ''
 as $f$
-  insert into private.shift_snapshots as t (shift_id, facts, updated_at)
-  select s.id, private.shift_facts(s.id), now() from public.shifts s where s.id = p_shift
-  on conflict (shift_id) do update set facts = excluded.facts, updated_at = excluded.updated_at
-   where t.facts is distinct from excluded.facts
-$f$;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('shift_snapshot:' || p_shift::text, 0));
+  insert into private.shift_snapshots as t (shift_id, company_id, site_id, facts, updated_at)
+  select s.id, s.company_id, s.site_id, private.shift_facts(s.id), now() from public.shifts s where s.id = p_shift
+  on conflict (shift_id) do update
+     set company_id = excluded.company_id, site_id = excluded.site_id, facts = excluded.facts, updated_at = excluded.updated_at
+   where (t.company_id, t.site_id, t.facts) is distinct from (excluded.company_id, excluded.site_id, excluded.facts);
+end $f$;
 revoke all on function private.shift_snapshot_refresh(uuid) from public, anon, authenticated;
 
 -- Un hecho nuevo (shift_events solo recibe filas nuevas: no se edita ni se borra) refresca los turnos que puede tocar:
@@ -178,21 +195,28 @@ create or replace function private.shift_event_snapshot()
 returns trigger
 language plpgsql security definer set search_path = ''
 as $f$
+declare v_id uuid;
 begin
-  perform private.shift_snapshot_refresh(x.id)
-     from (select new.shift_id as id
-           union
-           select s.id from public.shifts s
-            where s.guard_id = new.guard_id and s.site_id = new.site_id
-              and new.happened_at between s.starts_at - interval '2 hours' and s.ends_at + interval '4 hours'
-           union
-           select r.shift_id from public.shift_events r where r.id = new.ref_id
-           union
-           select s.id from public.shift_events r
-             join public.shifts s on s.guard_id = r.guard_id and s.site_id = r.site_id
-              and r.happened_at between s.starts_at - interval '2 hours' and s.ends_at + interval '4 hours'
-            where r.id = new.ref_id) x
-    where x.id is not null;
+  -- En orden fijo de id: dos hechos que tocan los mismos turnos piden los candados en el mismo orden (sin abrazo mortal).
+  for v_id in
+    select x.id
+      from (select new.shift_id as id
+            union
+            select s.id from public.shifts s
+             where s.guard_id = new.guard_id and s.site_id = new.site_id
+               and new.happened_at between s.starts_at - interval '2 hours' and s.ends_at + interval '4 hours'
+            union
+            select r.shift_id from public.shift_events r where r.id = new.ref_id
+            union
+            select s.id from public.shift_events r
+              join public.shifts s on s.guard_id = r.guard_id and s.site_id = r.site_id
+               and r.happened_at between s.starts_at - interval '2 hours' and s.ends_at + interval '4 hours'
+             where r.id = new.ref_id) x
+     where x.id is not null
+     order by x.id
+  loop
+    perform private.shift_snapshot_refresh(v_id);
+  end loop;
   return null;
 end $f$;
 drop trigger if exists trg_shift_event_snapshot on public.shift_events;
@@ -220,7 +244,7 @@ create or replace function private.shift_snapshots_rebuild()
 returns int
 language sql security definer set search_path = ''
 as $f$
-  with r as (select private.shift_snapshot_refresh(s.id) from public.shifts s)
+  with r as (select private.shift_snapshot_refresh(o.id) from (select id from public.shifts order by id) o)
   select count(*)::int from r
 $f$;
 revoke all on function private.shift_snapshots_rebuild() from public, anon, authenticated;
@@ -228,8 +252,8 @@ revoke all on function private.shift_snapshots_rebuild() from public, anon, auth
 select private.shift_snapshots_rebuild();
 
 -- ───────────────────────── 4) La lista lee los hechos guardados ─────────────────────────
--- Mismas columnas y mismos valores. Si a un turno le faltara su fila guardada (no debería), se calcula en el momento:
--- nunca sale un estado inventado.
+-- Mismas columnas y mismos valores para cada rol. Quien no lee los hechos guardados (el guarda) o un turno sin fila
+-- guardada: se calcula en el momento con sus propios permisos, igual que antes.
 create or replace view public.shift_log with (security_invoker = true) as
  select s.id as shift_id,
     s.company_id,

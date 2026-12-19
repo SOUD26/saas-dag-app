@@ -122,11 +122,12 @@ class _ShiftsViewState extends State<ShiftsView> {
         [...widget.d.shifts, ...?snap.data],
         failed: widget.d.shiftsFailed || snap.hasError,
         loading: snap.connectionState != ConnectionState.done,
+        capped: (snap.data?.length ?? 0) >= kShiftHistoryLimit,
       ),
     );
   }
 
-  Widget _page(BuildContext context, List<AShift> all, {required bool failed, bool loading = false}) {
+  Widget _page(BuildContext context, List<AShift> all, {required bool failed, bool loading = false, bool capped = false}) {
     final d = widget.d;
     final t0 = todayStartUtc();
     final list = all
@@ -211,6 +212,13 @@ class _ShiftsViewState extends State<ShiftsView> {
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: ShiftTile(d: d, x: x, reload: _reload),
+        ));
+      }
+      if (capped) {
+        children.add(const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('Se muestran los $kShiftHistoryLimit turnos más recientes de los últimos $kShiftHistoryDays días.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13)),
         ));
       }
     }

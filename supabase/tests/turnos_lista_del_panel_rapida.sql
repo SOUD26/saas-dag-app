@@ -11,7 +11,7 @@ declare
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
   sh uuid := gen_random_uuid(); shb uuid := gen_random_uuid(); shc uuid := gen_random_uuid(); shd uuid := gen_random_uuid();
   ev uuid := gen_random_uuid(); cv uuid := gen_random_uuid();
-  r text := ''; n int; m int; t text; u uuid; bad text := '';
+  r text := ''; n int; m int; k int; t text; u uuid; bad text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Lista A'), (co2, 'Empresa Lista B');
   insert into public.clients (id, company_id, name) values (cl, co, 'Cliente Lista');
@@ -111,33 +111,62 @@ begin
   select count(*) into m from private.shift_snapshots where shift_id = sh;
   r := r || ' | 10 sin fila guardada la lista sigue correcta y se reconstruye: ' || case when n = 1 and m = 1 then 'ok' else 'FALLA' end;
 
-  -- 11 a 16: quién ve qué (turnos en la lista, hechos del turno, hechos guardados)
-  --        esperado: turnos, eventos, guardados
-  for u, t, n, m in
+  -- 11 quién ve qué: turnos en la lista, hechos del turno (shift_events) y hechos guardados.
+  --    Los guardados los lee exactamente quien lee los hechos; el guarda ve su turno pero no sus hechos.
+  for u, t, n, m, k in
     select * from (values
-      (adm,  'admin de la empresa',        4, 6),
-      (adm2, 'admin de OTRA empresa',      0, 0),
-      (sup,  'supervisor del sitio 1',     3, 4),
-      (sup2, 'supervisor del sitio 2',     1, 2),
-      (mon,  'monitoreo',                  0, 6),
-      (g,    'guarda uno',                 3, 0),
-      (cli,  'cliente',                    0, 0),
-      (sa,   'súper admin',                4, 6)) v
+      (adm,  'admin de la empresa',        4, 6, 4),
+      (adm2, 'admin de OTRA empresa',      0, 0, 0),
+      (sup,  'supervisor del sitio 1',     3, 4, 3),
+      (sup2, 'supervisor del sitio 2',     1, 2, 1),
+      (mon,  'monitoreo',                  0, 6, 4),
+      (g,    'guarda uno',                 3, 0, 0),
+      (cli,  'cliente',                    0, 0, 0),
+      (sa,   'súper admin',                4, 6, 4)) v
   loop
     perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
     set local role authenticated;
     if (select count(*) from public.shift_log where company_id = co) <> n
        or (select count(*) from public.shifts where company_id = co) <> n
-       or (select count(*) from private.shift_snapshots k where k.shift_id in (sh, shb, shc, shd)) <> n
+       or (select count(*) from private.shift_snapshots x where x.shift_id in (sh, shb, shc, shd)) <> k
        or (select count(*) from public.shift_events where company_id = co) <> m then
       bad := bad || ' ' || t || ' (ve ' || (select count(*) from public.shift_log where company_id = co) || ' turnos, '
-                 || (select count(*) from private.shift_snapshots k where k.shift_id in (sh, shb, shc, shd)) || ' guardados, '
+                 || (select count(*) from private.shift_snapshots x where x.shift_id in (sh, shb, shc, shd)) || ' guardados, '
                  || (select count(*) from public.shift_events where company_id = co) || ' hechos);';
     end if;
     reset role;
   end loop;
-  r := r || ' | 11 cada rol ve solo lo suyo (admin 4, otra empresa 0, supervisores 3 y 1, monitoreo solo hechos, guarda sus 3, cliente 0, súper 4): ' ||
+  r := r || ' | 11 cada rol ve solo lo suyo (admin 4, otra empresa 0, supervisores 3 y 1, monitoreo solo hechos, guarda sus 3 turnos y ningún hecho, cliente 0, súper 4): ' ||
        case when bad = '' then 'ok' else 'FALLA' || bad end;
+
+  -- 11a la regla de quién lee los hechos es UNA: la política de shift_events y la de lo guardado son idénticas
+  select count(distinct pg_get_expr(polqual, polrelid)) into n from pg_policy
+   where (polrelid = 'public.shift_events'::regclass and polname = 'shift_events_select')
+      or (polrelid = 'private.shift_snapshots'::regclass and polname = 'shift_snapshots_select');
+  select count(*) into m from pg_policy where polrelid in ('public.shift_events'::regclass, 'private.shift_snapshots'::regclass) and polcmd in ('r', '*');
+  r := r || ' | 11a hechos y hechos guardados tienen la misma política de lectura, y solo esa: ' || case when n = 1 and m = 2 then 'ok' else 'FALLA ' || n || '/' || m end;
+
+  -- 11b el guarda recibe en la lista lo mismo que antes de guardar hechos: como no lee shift_events, su estado sale
+  --     solo de la hora y nunca ve quién cubrió ni las notas (turno A: llegó tarde, pero él lo ve "sin_llegada").
+  perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from public.shift_log l
+   where l.company_id = co
+     and (l.arrived_at is not null or l.covered_by_name is not null or l.cover_note is not null or l.cover_arrived_at is not null
+          or l.status is distinct from (case private.shift_state(l.shift_id) ->> 'state'
+                when 'esperando' then 'por_iniciar' when 'tarde_visto' then 'tarde'
+                when 'en_puesto' then 'a_tiempo' when 'terminado' then 'a_tiempo'
+                else private.shift_state(l.shift_id) ->> 'state' end));
+  select status into t from public.shift_log where shift_id = sh;
+  reset role;
+  r := r || ' | 11b el guarda ve su lista igual que antes, sin hechos (turno A: ' || t || '; filas con algo de más: ' || n || '): ' ||
+       case when n = 0 and t = 'sin_llegada' then 'ok' else 'FALLA' end;
+
+  -- 11c cada refresco toma el candado del turno (dos hechos simultáneos del mismo turno quedan en fila)
+  select count(*) into n from pg_locks
+   where locktype = 'advisory' and pid = pg_backend_pid() and granted
+     and ((classid::bigint << 32) | objid::bigint) = hashtextextended('shift_snapshot:' || sh::text, 0);
+  r := r || ' | 11c el refresco de un turno toma su candado (' || n || '): ' || case when n >= 1 then 'ok' else 'FALLA' end;
 
   -- 12 un supervisor desactivado deja de ver
   update public.profiles set active = false where id = sup;

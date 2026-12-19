@@ -250,10 +250,13 @@ const kShiftLogCols =
 /// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
 const kShiftHistoryDays = 30;
 
+/// Tope de turnos que trae una consulta del historial; si se llega, la pantalla lo dice (nunca se corta en silencio).
+const kShiftHistoryLimit = 500;
+
 /// Turnos ya pasados (antes de [before]), del más reciente al más viejo. El panel solo carga hoy y próximos;
 /// esto se pide al abrir el Historial o la ficha de un guarda. [companyId] acota al súper administrador a la
 /// empresa que está mirando (a los demás ya los acota la base).
-Future<List<AShift>> loadShiftLog({required DateTime before, String? companyId, String? guardId, int limit = 500}) async {
+Future<List<AShift>> loadShiftLog({required DateTime before, String? companyId, String? guardId}) async {
   var q = supabase
       .from('shift_log')
       .select(kShiftLogCols)
@@ -261,7 +264,7 @@ Future<List<AShift>> loadShiftLog({required DateTime before, String? companyId, 
       .lt('starts_at', before.toIso8601String());
   if (companyId != null) q = q.eq('company_id', companyId);
   if (guardId != null) q = q.eq('guard_id', guardId);
-  final rows = await q.order('starts_at', ascending: false).limit(limit);
+  final rows = await q.order('starts_at', ascending: false).limit(kShiftHistoryLimit);
   return [for (final r in rows) AShift.fromRow(r)];
 }
 
