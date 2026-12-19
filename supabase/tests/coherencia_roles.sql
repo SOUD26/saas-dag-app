@@ -154,22 +154,19 @@ begin
   r := pg_temp.t(r, 'P3 tablero del supervisor (on_duty) = tarjeta', tablero is not distinct from tarjeta);
   r := pg_temp.t(r, 'P4 teléfono de cada guarda ("En turno") = tarjeta', en_turno is not distinct from tarjeta);
   r := pg_temp.pend(r, 'P5 el reloj de fin de turno (post_occupants) ve los mismos guardas que la tarjeta',
-    alarma is not distinct from tarjeta, 'auditoría 2026-12-19 falla 1: 3 reglas de "quién tiene el puesto"; hilo Auditar alertas y turnos, PR 1');
-  r := pg_temp.pend(r, 'P6 guarda real sin señales tras pasarse de horas y SIN otro guarda real: sale la roja "Puesto sin guarda"',
-    exists (select 1 from public.alerts a where a.guard_id = g_real and a.title = 'Puesto sin guarda' and a.severity = 'red'),
-    'auditoría falla 1: el fantasma tapa la roja; hilo Auditar alertas y turnos, PR 1');
+    alarma is not distinct from tarjeta, 'PR 162 unificó los relojes en post_guards; falta la tarjeta: site_on_duty esconde al vencido y aún lee post_holders (revisión del PR 162, F5 y F6)');
+  r := pg_temp.t(r, 'P6 guarda real sin señales tras pasarse de horas y SIN otro guarda real: sale la roja "Puesto sin guarda"',
+    exists (select 1 from public.alerts a where a.guard_id = g_real and a.title = 'Puesto sin guarda' and a.severity = 'red'));
   r := pg_temp.t(r, 'P7 sí sale el amarillo "No entregó el puesto" del guarda real (strict_end encendido)',
     exists (select 1 from public.alerts a where a.guard_id = g_real and a.source = 'relief' and a.case_state <> 'closed'));
-  r := pg_temp.pend(r, 'P8 cada aviso de relevo nombra a UN solo guarda (no se mezclan casos de guardas distintos)',
+  r := pg_temp.t(r, 'P8 cada aviso de relevo nombra a UN solo guarda (no se mezclan casos de guardas distintos)',
     not exists (select 1 from public.alerts a where a.site_id = casa and a.source = 'relief'
                   and exists (select 1 from public.alert_messages m where m.alert_id = a.id and m.author_role = 'system'
                                  and m.body ilike '%' || (select full_name from public.profiles p
-                                                           where p.id in (g_real, g_fant) and p.id <> a.guard_id) || '%')),
-    'auditoría falla 2: alert_one_case junta guardas del mismo puesto; hilo Auditar alertas y turnos, PR 1');
+                                                           where p.id in (g_real, g_fant) and p.id <> a.guard_id) || '%')));
 
-  r := pg_temp.pend(r, 'P9 sin turnos programados el aviso no inventa una hora de fin ("debía terminar a las...")',
-    not exists (select 1 from public.alerts a where a.company_id = co and a.source = 'relief' and a.detail ilike '%debía terminar a las%'),
-    'auditoría falla 4: suma las horas del puesto a la recepción; hilo Auditar alertas y turnos, PR 1');
+  r := pg_temp.t(r, 'P9 sin turnos programados el aviso no inventa una hora de fin ("debía terminar a las...")',
+    not exists (select 1 from public.alerts a where a.company_id = co and a.source = 'relief' and a.detail ilike '%debía terminar a las%'));
 
   -- ===== A · Alertas abiertas: cada rol ve las que le tocan, y el número de cada pantalla sale de ellas =====
   select array_agg(a.id order by a.id) into verdad_casa from public.alerts a
@@ -256,9 +253,9 @@ begin
   -- ===== H · Horas en el formato de la empresa (12 h) =====
   select string_agg(coalesce(a.title, '') || ' ' || coalesce(a.detail, ''), ' | ') into txt
     from public.alerts a where a.company_id = co and a.source = 'relief';
-  r := pg_temp.pend(r, 'H1 los textos que arma el servidor usan 12 h (empresa en 12 h) [' || coalesce(txt, '') || ']',
-    txt is not null and txt !~ '\m([01]?[0-9]|2[0-3]):[0-5][0-9]\M(?!\s?[AaPp]\.?\s?[Mm])',
-    'auditoría falla 5: 36 funciones escriben HH24:MI fijo; hilo Auditar alertas y turnos, PR 2');
+  -- Vigila los avisos de relevo y fin de turno (private.hora, PR 162). Las demás funciones con HH24:MI fijo van en el PR de horas.
+  r := pg_temp.t(r, 'H1 los avisos de relevo y fin de turno usan 12 h (empresa en 12 h) [' || coalesce(txt, '') || ']',
+    txt is not null and txt !~ '\m([01]?[0-9]|2[0-3]):[0-5][0-9]\M(?!\s?[AaPp]\.?\s?[Mm])');
 
   raise exception E'\nINFORME:%', r;
 end $$;
