@@ -15,6 +15,7 @@ import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show MapButtons, SiteMapButtons;
 import '../../util/clock.dart';
+import '../../util/run_once.dart';
 
 /// Conversación de una alerta de un guarda, como un chat. La misma pantalla la usan el supervisor,
 /// la administración y monitoreo (y es el mismo modelo que ve el guarda): burbujas grandes por
@@ -475,27 +476,33 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Future<void> _load() async {
     try {
       final me = supabase.auth.currentUser?.id;
-      if (!_cutSet && me != null) {
-        final r = await supabase
-            .from('alert_staff_reads')
-            .select('read_at')
-            .eq('alert_id', widget.alertId)
-            .eq('user_id', me)
-            .maybeSingle();
-        _cut = DateTime.tryParse((r?['read_at'] as String?) ?? '');
-        _cutSet = true;
-      }
-      final a = await supabase
+      // Hasta dónde leí, la alerta y sus mensajes se piden a la vez (antes, uno tras otro).
+      final readF = _cutSet || me == null
+          ? null
+          : runOnce(supabase
+              .from('alert_staff_reads')
+              .select('read_at')
+              .eq('alert_id', widget.alertId)
+              .eq('user_id', me)
+              .maybeSingle());
+      final aF = runOnce(supabase
           .from('alerts')
           .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
           .eq('id', widget.alertId)
-          .maybeSingle();
-      final rows = await supabase
+          .maybeSingle());
+      final rowsF = runOnce(supabase
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
           .order('created_at', ascending: false)
-          .limit(kHistoryRows);
+          .limit(kHistoryRows));
+      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF]);
+      if (readF != null) {
+        _cut = DateTime.tryParse(((await readF)?['read_at'] as String?) ?? '');
+        _cutSet = true;
+      }
+      final a = await aF;
+      final rows = await rowsF;
       if (!mounted) return;
       if (!_locAsked && a?['guard_id'] != null) {
         _locAsked = true;

@@ -5,6 +5,7 @@ import '../../modules.dart';
 import '../../supabase.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../theme.dart';
+import '../../util/run_once.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_data.dart' show AdminData;
@@ -105,59 +106,48 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Future<void> _load() async {
     try {
       final s = await loadSiteFull(widget.siteId);
-      final types = await loadImplTypes(companyId: s.companyId);
-      var inside = <Map<String, dynamic>>[];
-      var entries = <Map<String, dynamic>>[];
-      var log = <Map<String, dynamic>>[];
-      if (s.approved) {
-        try {
-          if (s.visitorControl) {
-            final rows = await supabase
-                .rpc('site_inside', params: {'p_site_id': widget.siteId});
-            inside = [
-              for (final r in (rows as List<dynamic>))
-                Map<String, dynamic>.from(r as Map)
-            ];
-            entries = await supabase
-                .from('access_entries')
-                .select(
-                    'id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
-                    'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
-                .eq('site_id', widget.siteId)
-                .order('entered_at', ascending: false)
-                .limit(30);
-          }
-          log = await supabase
+      // Lo demás depende de la ficha (aprobado, control de visitas) y sale todo a la vez. Cada dato opcional que
+      // falle queda vacío y la ficha se muestra igual.
+      List<Map<String, dynamic>> rows(dynamic r) =>
+          [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+      const none = <Map<String, dynamic>>[];
+      Future<List<Map<String, dynamic>>> optional(bool wanted, Future<dynamic> Function() ask) => !wanted
+          ? Future.value(none)
+          : runOnce(ask()).then<List<Map<String, dynamic>>>(rows, onError: (_) => none);
+      final typesF = loadImplTypes(companyId: s.companyId);
+      final insideF = optional(
+          s.approved && s.visitorControl, () => supabase.rpc('site_inside', params: {'p_site_id': widget.siteId}));
+      final entriesF = optional(
+          s.approved && s.visitorControl,
+          () => supabase
+              .from('access_entries')
+              .select(
+                  'id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
+                  'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
+              .eq('site_id', widget.siteId)
+              .order('entered_at', ascending: false)
+              .limit(30));
+      final logF = optional(
+          s.approved,
+          () => supabase
               .from('site_log')
               .select(
                   'id, category, body, happened_at, offline, author_id, author_name, author_label, profiles(full_name)')
               .eq('site_id', widget.siteId)
               .order('happened_at', ascending: false)
-              .limit(20);
-        } catch (_) {
-          // La ficha se muestra igual, sin la actividad.
-        }
-      }
+              .limit(20));
+      final ovF = optional(s.approved, () => supabase.rpc('supervisor_overview'));
+      final offF = optional(
+          s.approved && s.id != null, () => supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId}));
+      await Future.wait<Object?>([typesF, insideF, entriesF, logF, ovF, offF]);
+      final types = await typesF;
+      final inside = await insideF;
+      final entries = await entriesF;
+      final log = await logF;
+      final off = await offF;
       Map<String, dynamic>? ov;
-      if (s.approved) {
-        try {
-          final r = await supabase.rpc('supervisor_overview');
-          for (final x in (r as List<dynamic>)) {
-            final m = Map<String, dynamic>.from(x as Map);
-            if (m['id'] == widget.siteId) ov = m;
-          }
-        } catch (_) {
-          // Sin el resumen, la ficha se ve igual (sin estado ni guardas de turno).
-        }
-      }
-      var off = <Map<String, dynamic>>[];
-      if (s.approved && s.id != null) {
-        try {
-          final r = await supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId});
-          off = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
-        } catch (_) {
-          // Sin la marca, la ficha se ve igual.
-        }
+      for (final m in await ovF) {
+        if (m['id'] == widget.siteId) ov = m;
       }
       if (!mounted) return;
       setState(() {
@@ -178,8 +168,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 
   Future<void> _afterChange() async {
-    await widget.reload?.call();
-    await _load();
+    // La ficha y la pantalla de atrás se ponen al día a la vez (antes, una después de la otra).
+    await Future.wait<void>([widget.reload?.call() ?? Future<void>.value(), _load()]);
   }
 
   ImplType? _type(String id) {

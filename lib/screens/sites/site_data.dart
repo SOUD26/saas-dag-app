@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/staff_file.dart' show isoDate, parseIsoDate;
 import '../../util/clock.dart';
+import '../../util/run_once.dart';
 
 // ───────────────────────── Niveles de alerta ─────────────────────────
 // red = actuar ya · orange = revisar hoy · yellow = revisar cuando se pueda.
@@ -371,42 +372,51 @@ String _hhmm(Object? v) {
 }
 
 Future<SiteFull> loadSiteFull(String id) async {
-  final s = await supabase
+  // Todo sale a la vez y una sola vez (ver runOnce): antes eran seis viajes seguidos al servidor.
+  final sF = runOnce(supabase
       .from('sites')
       .select(
           'id, company_id, client_id, name, address, lat, lng, radius_m, active, status, proposed_by, review_note, '
           'proposed_client_name, rounds_required, rounds_every_minutes, visitor_control, vehicle_doc_rule, entry_mode, site_mode, survey')
       .eq('id', id)
-      .single();
-  final posts = await supabase
+      .single());
+  final postsF = runOnce(supabase
       .from('site_posts')
       // Todas las columnas (y no una lista): la web puede publicarse antes que la migración de una columna nueva.
       .select('*')
       .eq('site_id', id)
       .eq('active', true)
-      .order('sort_order').limit(kMaxRows);
-  final impl = await supabase
+      .order('sort_order').limit(kMaxRows));
+  final implF = runOnce(supabase
       .from('site_implements')
       .select('id, post_id, type_id, label, serial, quantity, status, status_note, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at').limit(kMaxRows);
-  final contacts = await supabase
+      .order('created_at').limit(kMaxRows));
+  final contactsF = runOnce(supabase
       .from('site_contacts')
       .select('id, full_name, job_title, phone, email, is_admin, trained_at, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at').limit(kMaxRows);
-  List<Map<String, dynamic>> assign = const [];
-  try {
-    assign = await supabase
-        .from('guard_sites')
-        .select('guard_id, post_id')
-        .eq('site_id', id)
-        .eq('active', true).limit(kMaxRows);
-  } catch (_) {
-    // Si el rol no ve las asignaciones, el formulario sigue sin ellas.
-  }
+      .order('created_at').limit(kMaxRows));
+  // Si el rol no ve las asignaciones, el formulario sigue sin ellas.
+  final assignF = runOnce(supabase
+          .from('guard_sites')
+          .select('guard_id, post_id')
+          .eq('site_id', id)
+          .eq('active', true).limit(kMaxRows))
+      .then<List<Map<String, dynamic>>>((v) => v, onError: (_) => const <Map<String, dynamic>>[]);
+  // La provincia va aparte: si la base aún no tiene la columna, la ficha se carga igual.
+  final regionF = runOnce(supabase.from('sites').select('region').eq('id', id).maybeSingle())
+      .then<String?>((r) => r?['region'] as String?, onError: (_) => null);
+
+  await Future.wait<Object?>([sF, postsF, implF, contactsF, assignF, regionF]);
+  final s = await sF;
+  final posts = await postsF;
+  final impl = await implF;
+  final contacts = await contactsF;
+  final assign = await assignF;
+  final region = await regionF;
 
   final postList = <EditPost>[
     for (final p in posts)
@@ -445,13 +455,6 @@ Future<SiteFull> loadSiteFull(String id) async {
       if (!placed.contains(g)) postList.first.guards.add(g);
     }
   }
-
-  // La provincia va aparte: si la base aún no tiene la columna, la ficha se carga igual.
-  String? region;
-  try {
-    final r = await supabase.from('sites').select('region').eq('id', id).maybeSingle();
-    region = r?['region'] as String?;
-  } catch (_) {}
 
   return SiteFull(
     id: s['id'] as String,
