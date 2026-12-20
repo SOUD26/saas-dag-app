@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const { password, EMAILS } = require('./api');
+const candado = require('./candado-auditoria');
 
 const OUT = process.env.E2E_OUT || path.join(__dirname, 'capturas');
 fs.mkdirSync(OUT, { recursive: true });
@@ -29,12 +30,14 @@ async function person(role, opts = {}) {
   throw last;
 }
 async function personOnce(role, { geo, email } = {}) {
+  candado.revisarCuenta(candado.ACTIVO ? email : null); // auditoría: correo explícito y de empresa permitida
   const ctx = await browser.newContext({
     viewport: { width: 1100, height: 900 },
     locale: 'es-GT',
     timezoneId: 'America/Guatemala',
     ...(geo ? { geolocation: { latitude: geo.lat, longitude: geo.lng, accuracy: 10 }, permissions: ['geolocation'] } : {}),
   });
+  await candado.vigilar(ctx); // auditoría: corta otra base y, en modo lectura, toda escritura
   const page = await ctx.newPage();
   const p = { role, ctx, page, log: [] };
   page.on('pageerror', (e) => p.log.push('pageerror: ' + e.message.slice(0, 200)));

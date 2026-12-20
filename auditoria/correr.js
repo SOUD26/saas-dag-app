@@ -7,7 +7,7 @@ if (!nombre || !/^auditoria\/guiones\/[a-z0-9-]+\.js$/.test(nombre)) {
   console.error('Uso: node auditoria/correr.js auditoria/guiones/<nombre>.js'); process.exit(2);
 }
 (async () => {
-  await aud.ui.launch();
+  await aud._lanzar();
   try {
     await require(path.resolve(nombre))(aud);
   } catch (e) {
@@ -15,6 +15,6 @@ if (!nombre || !/^auditoria\/guiones\/[a-z0-9-]+\.js$/.test(nombre)) {
     process.exitCode = 1;
   } finally {
     aud.guardarInforme(path.basename(nombre, '.js'));
-    await aud.ui.close();
+    await aud._cerrar();
   }
 })();

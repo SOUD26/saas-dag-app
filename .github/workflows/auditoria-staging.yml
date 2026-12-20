@@ -24,7 +24,7 @@ jobs:
   guion:
     if: ${{ github.repository == 'SOUD26/saas-dag-app' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 255 # fila (175) + guion (60) + preparación: si no, la espera en la fila mataba el trabajo
     env:
       STG_REF: vculwfdymwjfekrhwiwj
       E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          persist-credentials: false # el guion no hereda el permiso de GitHub
 
       - name: Qué guion corre
         id: guion
@@ -67,7 +68,16 @@ jobs:
               from public.profiles p join auth.users u on u.id = p.id join public.companies c on c.id = p.company_id
              where p.active and (c.id = 'ee8b97e9-8fee-4d09-a290-6018bca79234' or c.name = 'STAGING Seguridad (prueba)')")
           echo "AUD_CUENTAS=$J" >> "$GITHUB_ENV"
-          { echo "### Cuentas permitidas"; echo '```'; echo "$J" | jq -r '.[] | "\(.empresa)  \(.rol)  \(.email)"'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Funciones de LECTURA: las STABLE/IMMUTABLE (Postgres no las deja escribir). Si un nombre tiene alguna versión
+          # VOLATILE, queda fuera. En modo lectura solo estas pasan (e2e/candado-auditoria.js).
+          R=$(PGPASSWORD="$SUPABASE_DB_PASSWORD" PGOPTIONS='-c default_transaction_read_only=on' psql "$STG" -At -v ON_ERROR_STOP=1 -c "
+            select coalesce(json_agg(proname order by proname), '[]') from (
+              select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+               where n.nspname = 'public' group by p.proname having bool_and(p.provolatile <> 'v')) x")
+          [ "$(echo "$R" | jq length)" -gt 0 ] || { echo "::error::No salió la lista de funciones de lectura"; exit 1; }
+          echo "AUD_RPC_LECTURA=$R" >> "$GITHUB_ENV"
+          rm -rf supabase/.temp # el enlace al staging (con su dirección) no queda al alcance del guion
+          { echo "### Cuentas permitidas"; echo '```'; echo "$J" | jq -r '.[] | "\(.empresa)  \(.rol)  \(.email)"'; echo '```'; echo "Funciones de lectura permitidas en modo lectura: $(echo "$R" | jq length)"; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v4
         with:
