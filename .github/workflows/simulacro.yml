@@ -126,6 +126,7 @@ jobs:
       - name: Fase nueva - no bloquea - mira lo que falta ver con las otras cuentas
         if: always() && steps.fila.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 15 # sin límite se colgó 2 h (2026-12-20) y retuvo la fila de todas las pruebas
         working-directory: e2e
         run: node fase-nueva.js
 
