@@ -1,7 +1,7 @@
 name: simulacro
 
 # Prueba automática ("simulacro"): levanta la web de este PR, entra con las cuentas de la empresa de
-# PRUEBA y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
+# PRUEBA en el STAGING (nunca en la base real: escribe turnos, pánicos y casos) y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
 # Solo corre en pull requests que tocan la app (lib/, web/, e2e/): no al fusionar, para ahorrar minutos.
 # Las capturas de cada paso quedan como archivo descargable (1 día).
 on:
@@ -37,10 +37,15 @@ jobs:
           channel: stable
           flutter-version: 3.50.1
           cache: true
-      - name: Compilar la web de este PR
+      # La web del simulacro habla con el STAGING, no con la real.
+      - name: Compilar la web de este PR (apuntando al staging)
+        env:
+          STG_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
         run: |
+          [ -n "$STG_KEY" ] || { echo "::error::Falta el secreto STAGING_SUPABASE_ANON_KEY"; exit 1; }
           flutter pub get
-          flutter build web --release --pwa-strategy=none
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL=https://vculwfdymwjfekrhwiwj.supabase.co --dart-define=SUPABASE_KEY=$STG_KEY
       - uses: actions/upload-artifact@v4
         with:
           name: web-simulacro
@@ -52,7 +57,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180 # incluye la espera en la fila; la prueba en sí tiene su propio límite de 40 min
     env:
-      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      # Todo contra el STAGING: contraseña de sus cuentas de prueba, dirección y llave pública.
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
       E2E_BASE: http://localhost:8080/
     steps:
@@ -60,8 +68,8 @@ jobs:
 
       - name: Comprobar el secreto
         run: |
-          if [ -z "$E2E_PASSWORD" ]; then
-            echo "::error::Falta el secreto E2E_PASSWORD en GitHub (Settings > Secrets and variables > Actions). Es la contraseña de las cuentas de la empresa de PRUEBA."
+          if [ -z "$E2E_PASSWORD" ] || [ -z "$E2E_SUPABASE_KEY" ]; then
+            echo "::error::Faltan los secretos STAGING_TEST_PASSWORD / STAGING_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)."
             exit 1
           fi
 
@@ -81,6 +89,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/fila-e2e.sh
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Dejar lista la empresa de prueba en el staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
 
       # Se prepara el escenario justo antes de probar: el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min)
       # y el simulacro espera hasta 10 min a que aparezca.

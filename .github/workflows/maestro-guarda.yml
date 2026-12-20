@@ -3,7 +3,8 @@ name: maestro-guarda
 # Pruebas automáticas del APK del guarda con Maestro en un emulador Android.
 # Es INFORMATIVA: no bloquea ningún PR (no está marcada como obligatoria).
 # Usa SOLO la empresa "PRUEBA Claude (borrar)" y el guarda `e2eguarda` (los crea e2e/bootstrap-guard.js).
-# La contraseña viene del secreto E2E_PASSWORD; aquí no se escribe ninguna clave.
+# Corre contra el STAGING (nunca la real: escribe turnos y pánicos). La contraseña viene del secreto
+# STAGING_TEST_PASSWORD; aquí no se escribe ninguna clave.
 #
 # Para limitar minutos si el repo pasa a privado (2.000 min/mes): borrar el bloque `pull_request`
 # (queda solo de noche) o dejar `paths` como está (solo cuando cambia el guarda o estas pruebas).
@@ -38,7 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       CORRER_PANICO: ${{ inputs.probar_panico || false }}
       CODIGO_EMPRESA: AB3F3C # código de "PRUEBA Claude (borrar)"; no es secreto
     steps:
@@ -46,8 +49,8 @@ jobs:
 
       - name: Comprobar el secreto
         run: |
-          if [ -z "$E2E_PASSWORD" ]; then
-            echo "::error::Falta el secreto E2E_PASSWORD (Settings > Secrets and variables > Actions)."
+          if [ -z "$E2E_PASSWORD" ] || [ -z "$E2E_SUPABASE_KEY" ]; then
+            echo "::error::Faltan los secretos STAGING_TEST_PASSWORD / STAGING_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)."
             exit 1
           fi
 
@@ -69,7 +72,8 @@ jobs:
           # emulador; no es la de firma real ni usa sus secretos). El archivo ci/debug.keystore se quitó en el PR 108.
           python3 ci/patch_android.py
           flutter pub get
-          flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro
+          flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro \
+            --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
           ls -la build/app/outputs/flutter-apk/
 
       # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
@@ -79,6 +83,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/fila-e2e.sh
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Dejar lista la empresa de prueba en el staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
 
       # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
       - name: Preparar el escenario en PRUEBA Sitio A
