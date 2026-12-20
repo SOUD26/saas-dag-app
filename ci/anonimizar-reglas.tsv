@@ -317,3 +317,17 @@ public.works_permits	days	keep
 public.works_permits	description	text
 public.works_permits	review_note	text
 public.works_permits	status	keep
+private.panic_tickets	token_hash	secret
+private.shift_snapshots	facts	keep
+public.company_shift_rules	note	text
+public.guard_temp_assignments	assigned_by_name	name
+public.guard_temp_assignments	assigned_by_role	keep
+public.panic_events	late_reason	text
+public.patrol_scans	method	keep
+public.patrol_scans	photo_path	path
+public.patrol_settings	client_view	keep
+public.patrol_settings	gps_mode	keep
+public.patrol_settings	method	keep
+public.patrol_settings	schedule_mode	keep
+public.post_holder_ends	note	text
+public.shift_verifications	location_state	keep

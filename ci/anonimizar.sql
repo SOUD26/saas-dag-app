@@ -89,6 +89,9 @@ end $$;
 delete from public.device_tokens;  delete from public.push_outbox;  delete from private.push_tickets;
 delete from private.door_attempts; delete from public.face_templates; delete from public.gate_link_codes;
 delete from public.member_invites; delete from public.app_errors;
+-- Hechos guardados de cada turno (PR 159): copian nombres y notas de los eventos. No se copian; el staging los
+-- vuelve a calcular desde los eventos ya anonimizados (private.shift_snapshots_rebuild, en staging-datos).
+delete from private.shift_snapshots;
 
 -- ============ 3) valores originales sensibles, para la prueba de fuga del final ============
 create table anon.originales(v text);
