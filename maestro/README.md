@@ -1,7 +1,7 @@
 # Pruebas Maestro del guarda (emulador Android)
 
 Corren en GitHub (`.github/workflows/maestro-guarda.yml`) con la empresa "PRUEBA Claude (borrar)", sitio "PRUEBA Sitio A"
-y el guarda `e2eguarda`. La clave sale del secreto `E2E_PASSWORD`; aquí no hay ninguna.
+y el guarda `e2eguarda`. Corre contra el STAGING (nunca la real); la clave sale del secreto `STAGING_TEST_PASSWORD`; aquí no hay ninguna.
 
 Flujos: 1 login · 2 iniciar turno (solo dice "En turno" cuando el servidor lo confirmó) · 4 pedir foto
 (la pide el administrador, el guarda contesta) · 5 novedad (sin alarma, con hora).

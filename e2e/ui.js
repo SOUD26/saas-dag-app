@@ -7,7 +7,7 @@ const { password, EMAILS } = require('./api');
 
 const OUT = process.env.E2E_OUT || path.join(__dirname, 'capturas');
 fs.mkdirSync(OUT, { recursive: true });
-const BASE = process.env.E2E_BASE || 'http://localhost:8080/';
+const BASE = require('./api').webDePrueba(process.env.E2E_BASE || 'http://localhost:8080/');
 
 let browser;
 async function launch() {

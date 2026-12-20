@@ -130,6 +130,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Caché de Gradle: sin ella cada compilación baja todo de Maven Central y, con varias a la vez desde GitHub,
+      # Maven responde 429 "Too Many Requests" (2026-12-19 20:58Z: falló build-staging así). Igual que maestro-guarda.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17 # la misma que el runner trae por defecto: no cambia cómo compila
+          cache: gradle # llave: los archivos de Gradle del repo (android/), como en maestro-guarda
+
       # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
       # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
       - name: Fechas de migraciones (las nuevas deben ser posteriores a la última de la rama base)
@@ -309,6 +317,32 @@ jobs:
           git commit -m "logs del build" --quiet
           git push -f origin HEAD:"$LOGS_BRANCH"
 
+  # Revisión de la base REAL después de publicar: SOLO LECTURA (Isaac, 2026-12-19). Las pruebas que escriben
+  # (simulacro, Maestro, rondas-zona, matriz de roles) corren en el staging; aquí solo se mira que la web publicada
+  # sea la de este commit, que el acceso de la real responda y que el enlace del APK siga vivo. No entra con ninguna cuenta.
+  revision-real:
+    needs: build
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Web publicada, acceso y APK (solo lectura)
+        run: |
+          set -u
+          SHA="${GITHUB_SHA::7}"
+          ok=0
+          for i in $(seq 1 20); do
+            if curl -sf https://saas-dag.pages.dev/main.dart.js | grep -q "$SHA"; then ok=1; break; fi
+            echo "La web aún no muestra ${SHA}; espero 30 s (${i}/20)"; sleep 30
+          done
+          [ "$ok" = 1 ] || { echo "::error::La web publicada no es la de este commit (${SHA}) tras 10 min."; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://tkjgavqmiyinhnvvckvo.supabase.co/auth/v1/health \
+                 -H 'apikey: sb_publishable_MvO7khKCreAcn5rCNVOPOw_4bneumYx')
+          [ "$code" = 200 ] || { echo "::error::El acceso de la base real respondió ${code}."; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://saas-dag.pages.dev/descargas/saas-dag.apk)
+          [ "$code" = 302 ] || { echo "::error::El enlace del APK respondió ${code} (se esperaba 302)."; exit 1; }
+          echo "::notice::Real revisada (solo lectura): web ${SHA} publicada, acceso 200, enlace del APK vivo."
+
   # APK y web de STAGING: misma app, apuntando a la base de staging, con otro paquete y nombre
   # (se instala junto a la real sin pisarla). No toca el APK ni la web reales.
   build-staging:
@@ -327,6 +361,14 @@ jobs:
       STG_SITE: https://saas-dag-staging.pages.dev
     steps:
       - uses: actions/checkout@v4
+
+      # Caché de Gradle: sin ella cada compilación baja todo de Maven Central y, con varias a la vez desde GitHub,
+      # Maven responde 429 "Too Many Requests" (2026-12-19 20:58Z: falló build-staging así). Igual que maestro-guarda.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17 # la misma que el runner trae por defecto: no cambia cómo compila
+          cache: gradle # llave: los archivos de Gradle del repo (android/), como en maestro-guarda
 
       - uses: subosito/flutter-action@v2
         with:

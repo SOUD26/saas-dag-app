@@ -23,3 +23,12 @@
 - `supabase/tests/coherencia_roles.sql` arma datos como los de Seguridad Guatemala (sin turnos programados, puesto de 24 h con cupo 2, guarda fantasma de hace días, alertas viejas, notas del admin, empresa en 12 h) y compara lo que ve cada rol (guarda, supervisor, admin, monitoreo, cliente, condómino) con la verdad de la base: quién tiene el puesto (tarjeta = tablero = teléfono = reloj de alarmas), alertas abiertas y números por rol, cuaderno del guarda, lo que ve el cliente y la hora de los textos del servidor.
 - Línea `PENDIENTE (ref)` = falla real ya conocida (`pg_temp.pend`): no rompe el chequeo y se cuenta en el resumen de `correr_todo.sh`. El PR que la arregla verá esa línea pasar a `FALLA: ya funciona…` y debe cambiar `pend(...)` por `t(...)`, para que quede vigilada.
 - Si un PR cambia quién ve qué, agrega aquí su caso con datos "viejos" (no en una empresa limpia).
+
+## Pruebas que escriben datos: SOLO en el staging (Isaac, 2026-12-19)
+- Motivo: dos simulacros a la vez saturaron la base real; un pánico real en ese momento habría recibido error.
+- `simulacro`, `maestro-guarda`, `rondas-zona` y `matriz-roles` corren contra el staging (`vculwfdymwjfekrhwiwj`). `e2e/api.js` se niega a arrancar si la dirección es la de la real. La web del simulacro y el APK de Maestro se compilan con `--dart-define=SUPABASE_URL/SUPABASE_KEY` del staging; `rondas-zona` usa https://saas-dag-staging.pages.dev.
+- Antes de cada corrida, `ci/sembrar-e2e-staging.sh` corre `supabase/staging/seed-e2e.sql`: devuelve a la empresa "PRUEBA Claude (borrar)" (mismos ids que en la real, vienen en la copia anonimizada) sus nombres, código `AB3F3C` y correos de prueba, con la clave `STAGING_TEST_PASSWORD`. Si el staging no tiene esa empresa, falla con mensaje: relanzar `staging-datos` (que también corre ese archivo al cargar la copia).
+- Los hilos tampoco corren estos scripts desde su contenedor: solo el CI, en la fila `ci/fila-e2e.sh`.
+- En la real queda solo el job `revision-real` de `build.yml`, de solo lectura, tras publicar: la web servida es la del commit, el acceso responde y el enlace del APK vive. No entra con ninguna cuenta.
+- En staging el permiso de entrada dura 5 min: `e2e/api.js` vuelve a entrar antes de que venza.
+- Compilar Android: `build` y `build-staging` guardan la caché de Gradle (`actions/setup-java`, `cache: gradle`). Sin ella, Maven Central respondía 429 y el APK fallaba (2026-12-19 20:58Z).

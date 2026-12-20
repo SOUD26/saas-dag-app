@@ -137,6 +137,8 @@ jobs:
           SQL
           # Cuentas fijas de staging (super@ y admin@) como siempre
           psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed.sql >/dev/null
+          # Empresa de PRUEBA de las pruebas de punta a punta (simulacro, Maestro, rondas-zona) con sus nombres y correos fijos
+          psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed-e2e.sql >/dev/null
           rm -f /tmp/copia-anonima.sql
           {
             echo "## Staging cargado con la copia anonimizada"

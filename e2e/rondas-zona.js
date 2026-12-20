@@ -10,6 +10,8 @@ const api = require('./api');
 const ui = require('./ui');
 const { chromium } = require('playwright');
 
+// Escribe datos: SOLO la web de staging (que habla con la base de staging). Nunca la web real.
+const BASE = api.webDePrueba(process.env.E2E_BASE || 'https://saas-dag-staging.pages.dev/');
 const SITE_NAME = 'PRUEBA Rondas por zona';
 const LAT = 14.6407;
 const LNG = -90.5133;
@@ -36,7 +38,7 @@ async function guardWeb(email) {
   });
   const page = await ctx.newPage();
   const p = { role: 'guarda', ctx, page, log: [] };
-  await page.goto(process.env.E2E_BASE || 'https://saas-dag.pages.dev/');
+  await page.goto(BASE);
   await page.waitForSelector('flt-glass-pane', { state: 'attached', timeout: 90000 });
   await page.waitForTimeout(1500);
   await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());

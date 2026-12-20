@@ -33,7 +33,11 @@ async function reset() {
       catch (e) { if (i === 2) console.log('no se pudo resolver', a.id, e.message.slice(0, 120)); else await new Promise((r) => setTimeout(r, 3000)); }
     }
   }
-  const sh = await rest('admin', `shifts?site_id=eq.${SITE}&cancelled=eq.false&ends_at=gt.${new Date(Date.now() - 864e5).toISOString()}&select=id`);
+  // Turnos vivos del Sitio B y TODOS los del guarda de prueba en la empresa de prueba (cualquier sitio): uno que quedó
+  // en el Sitio A (Maestro, rondas o la copia de datos del staging) choca con el turno nuevo (shifts_no_overlap).
+  // Se puede hacer porque la fila (ci/fila-e2e.sh) garantiza que ninguna otra prueba usa a este guarda ahora.
+  const g = (await rest('admin', `profiles?username=eq.e2eguarda&select=id`))[0].id;
+  const sh = await rest('admin', `shifts?company_id=eq.${COMPANY}&cancelled=eq.false&ends_at=gt.${new Date(Date.now() - 864e5).toISOString()}&or=(site_id.eq.${SITE},guard_id.eq.${g})&select=id`);
   for (const s of sh) await rest('admin', `shifts?id=eq.${s.id}`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
   return { panicosCerrados: panicos, alertasCerradas: open.length, turnosCancelados: sh.length };
 }

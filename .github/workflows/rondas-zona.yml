@@ -1,6 +1,7 @@
 name: rondas-zona
 
-# Prueba de punta a punta de "Rondas por zona" contra la web PUBLICADA (saas-dag.pages.dev) y la base real,
+# Prueba de punta a punta de "Rondas por zona" contra la web de STAGING (saas-dag-staging.pages.dev) y la base de staging
+# (nunca la real: escribe turnos y rondas),
 # solo en la empresa de prueba. Tarda ~40 min porque espera a que nazca una ronda (mínimo cada 30 min).
 # Se corre a mano (Actions > rondas-zona > Run workflow) o en un PR que toque este archivo o el script.
 on:
@@ -26,9 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     env:
-      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
-      E2E_BASE: https://saas-dag.pages.dev/
+      E2E_BASE: https://saas-dag-staging.pages.dev/
     steps:
       - uses: actions/checkout@v4
       - name: Esperar turno en la fila de pruebas de punta a punta
@@ -39,6 +42,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Dejar lista la empresa de prueba en el staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
       - name: Instalar Playwright
         working-directory: e2e
         run: |

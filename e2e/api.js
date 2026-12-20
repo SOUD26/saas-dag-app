@@ -1,7 +1,12 @@
 // Ayudas para hablar con Supabase como cada rol (la misma puerta que usa la app).
-// La clave "publishable" es pública por diseño; la contraseña viene del secreto E2E_PASSWORD.
-const URL_ = 'https://tkjgavqmiyinhnvvckvo.supabase.co';
-const KEY = 'sb_publishable_MvO7khKCreAcn5rCNVOPOw_4bneumYx';
+// Estas pruebas ESCRIBEN datos (turnos, pánicos, casos): corren SOLO contra el STAGING (Isaac, 2026-12-19).
+// Dos simulacros a la vez saturaron la base real y un pánico real habría recibido error.
+// La dirección y la llave pública llegan del flujo de GitHub (E2E_SUPABASE_URL / E2E_SUPABASE_KEY);
+// la contraseña, del secreto E2E_PASSWORD (en el CI = STAGING_TEST_PASSWORD).
+const REAL_REF = 'tkjgavqmiyinhnvvckvo';
+const URL_ = process.env.E2E_SUPABASE_URL || 'https://vculwfdymwjfekrhwiwj.supabase.co';
+const KEY = process.env.E2E_SUPABASE_KEY || '';
+if (URL_.includes(REAL_REF)) throw new Error('Las pruebas de punta a punta no corren contra la base REAL: usar el staging.');
 
 const EMAILS = {
   admin: 'claude.prueba@example.com',
@@ -15,6 +20,20 @@ const COMPANY = '969fe61c-7167-4dab-b902-1d6c5cb23841';
 const SITE = '95cafbd7-8e09-4a7d-a210-52185cd5c954'; // "PRUEBA Sitio B": solo para el simulacro
 const GUARD_USER = 'e2eguarda';
 
+// Solo se permite la web de staging o la web local del PR (compilada contra staging). Cualquier otra
+// (saas-dag.pages.dev, front.saas-dag.pages.dev...) habla con la base real: lo que se haga en pantalla se escribiría ahí.
+function webDePrueba(url) {
+  if (!/^(https:\/\/saas-dag-staging\.pages\.dev|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/|$)/.test(url)) {
+    throw new Error(`Las pruebas solo abren la web de staging o la local, no ${url}`);
+  }
+  return url;
+}
+
+function key() {
+  if (!KEY) throw new Error('Falta E2E_SUPABASE_KEY (llave pública del staging, secreto STAGING_SUPABASE_ANON_KEY)');
+  return KEY;
+}
+
 function password() {
   const p = process.env.E2E_PASSWORD;
   if (!p) throw new Error('Falta el secreto E2E_PASSWORD');
@@ -24,7 +43,7 @@ function password() {
 async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
   const r = await fetch(URL_ + path, {
     method,
-    headers: { apikey: KEY, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
+    headers: { apikey: key(), 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
@@ -39,7 +58,8 @@ async function login(email) {
   for (let i = 0; i < 4; i++) {
     try {
       const j = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: password() } });
-      return { token: j.access_token, id: j.user.id };
+      // Vence en expires_in s (en staging 5 min): `as` vuelve a entrar antes de que venza.
+      return { token: j.access_token, id: j.user.id, until: Date.now() + (j.expires_in || 3600) * 1000 - 60e3 };
     } catch (e) {
       last = e;
       if (!(e.status >= 500)) throw e;
@@ -51,7 +71,7 @@ async function login(email) {
 
 const who = {};
 async function as(role) {
-  if (!who[role]) {
+  if (!who[role] || who[role].until < Date.now()) {
     const email = role === 'guard' ? `${GUARD_USER}@${await companyCode()}.guardas.invalid` : EMAILS[role];
     who[role] = await login(email);
   }
@@ -78,4 +98,4 @@ async function rest(role, path, opts = {}) {
 const uuid = () => crypto.randomUUID();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { URL_, KEY, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };
+module.exports = { URL_, KEY, webDePrueba, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };
