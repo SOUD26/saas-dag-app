@@ -1,0 +1,29 @@
+name: staging-diagnostico
+# SOLO LECTURA sobre el STAGING: mide conexiones, tareas programadas y consultas lentas. Nunca toca la real.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['ci/staging-diagnostico.sql', '.github/workflows/staging-diagnostico.yml']
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      STG_REF: vculwfdymwjfekrhwiwj
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Medir el staging (solo lectura)
+        run: |
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          STG="$(cat supabase/.temp/pooler-url)"
+          case "$STG" in *"$STG_REF"*) ;; *) echo "::error::No es el staging"; exit 1 ;; esac
+          PGPASSWORD="$SUPABASE_DB_PASSWORD" PGOPTIONS='-c default_transaction_read_only=on' psql "$STG" -A -F ' | ' -f ci/staging-diagnostico.sql 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]+/[OCULTO]/g'
+          supabase projects list -o json 2>/dev/null | jq -r '.[] | select(.id=="'"$STG_REF"'") | "proyecto: \(.status) region=\(.region)"' || true
