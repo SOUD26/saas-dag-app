@@ -1,5 +1,6 @@
 // Ejemplo (modo lectura): el administrador y el supervisor de la copia de Seguridad Guatemala abren su inicio
 // y la pestaña de alertas; se guardan capturas y lo que dice la pantalla. Copiar este archivo para un guion nuevo.
+// Ojo: en modo lectura, lo que la pantalla intente guardar se corta y sale en el informe ("Cortado por el modo lectura").
 module.exports = async (aud) => {
   const admin = await aud.entrar('company_admin', 'sg');
   await aud.captura(admin, 'admin-panel');
