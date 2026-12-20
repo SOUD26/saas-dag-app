@@ -25,3 +25,7 @@ select 'cron 10 min' k, j.jobname, round(avg(extract(epoch from d.end_time - d.s
 select 'largas' k, pid, state, now() - query_start dur, left(query, 100) from pg_stat_activity where state <> 'idle' and query_start < now() - interval '5 seconds';
 select 'mas lentas (max)' k, calls, round(mean_exec_time::numeric,0) ms_prom, round(max_exec_time::numeric,0) ms_max, left(regexp_replace(query, '\s+', ' ', 'g'), 110) q
   from extensions.pg_stat_statements where max_exec_time > 4000 order by max_exec_time desc limit 12;
+select 'apuntan a la REAL' k, n.nspname||'.'||p.proname fn from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname in ('public','private') and p.prokind in ('f','p') and pg_get_functiondef(p.oid) like '%tkjgavqmiyinhnvvckvo%';
+select 'cron con la REAL' k, jobname from cron.job where command like '%tkjgavqmiyinhnvvckvo%';
+select 'net a donde' k, substring(url from 'https://([^/]+)') host, count(*) from net.http_request_queue group by 2;
