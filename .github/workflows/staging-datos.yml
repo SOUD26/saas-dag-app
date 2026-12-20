@@ -100,7 +100,7 @@ jobs:
             grep -E 'NOTICE' /tmp/anon.out | sed 's/^psql:[^ ]* //' >> "$GITHUB_STEP_SUMMARY" || true
           else
             # Solo salen mensajes de las propias reglas (nombres de columnas y conteos); se muestran como error visible.
-            MSG="$(grep -E 'ERROR|COLUMNAS|FUGA|^  public|^  private' /tmp/anon.out | sed 's/^psql:[^ ]* //' | grep -v -E 'DETAIL|CONTEXT' | head -15 | cut -c1-200 | paste -sd'|')"
+            MSG="$(grep -E 'ERROR|COLUMNAS|FUGA|^  public|^  private' /tmp/anon.out | sed 's/^psql:[^ ]* //' | grep -v -E 'DETAIL|CONTEXT' | head -40 | cut -c1-200 | paste -sd'|')"
             echo "::error::Falló la anonimización: ${MSG}"; exit 1
           fi
           # Copia ya anonimizada (solo datos). Sin triggers al cargar, como hace el CLI.
@@ -137,6 +137,8 @@ jobs:
           SQL
           # Cuentas fijas de staging (super@ y admin@) como siempre
           psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed.sql >/dev/null
+          # Hechos de turnos: se recalculan aquí desde los eventos ya anonimizados (no se copian, ver ci/anonimizar.sql)
+          psql "$STG" -v ON_ERROR_STOP=1 -q -At -c "select 'hechos de turnos recalculados: ' || private.shift_snapshots_rebuild()"
           # Empresa de PRUEBA de las pruebas de punta a punta (simulacro, Maestro, rondas-zona) con sus nombres y correos fijos
           psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed-e2e.sql >/dev/null
           rm -f /tmp/copia-anonima.sql
