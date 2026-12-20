@@ -20,9 +20,12 @@ const COMPANY = '969fe61c-7167-4dab-b902-1d6c5cb23841';
 const SITE = '95cafbd7-8e09-4a7d-a210-52185cd5c954'; // "PRUEBA Sitio B": solo para el simulacro
 const GUARD_USER = 'e2eguarda';
 
-// La web real (saas-dag.pages.dev) habla con la base real: lo que se haga en pantalla se escribiría ahí.
+// Solo se permite la web de staging o la web local del PR (compilada contra staging). Cualquier otra
+// (saas-dag.pages.dev, front.saas-dag.pages.dev...) habla con la base real: lo que se haga en pantalla se escribiría ahí.
 function webDePrueba(url) {
-  if (/\/\/saas-dag\.pages\.dev/.test(url)) throw new Error('Las pruebas no abren la web REAL: usar https://saas-dag-staging.pages.dev/ o la web local del PR.');
+  if (!/^(https:\/\/saas-dag-staging\.pages\.dev|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/|$)/.test(url)) {
+    throw new Error(`Las pruebas solo abren la web de staging o la local, no ${url}`);
+  }
   return url;
 }
 
