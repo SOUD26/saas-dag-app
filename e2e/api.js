@@ -20,6 +20,12 @@ const COMPANY = '969fe61c-7167-4dab-b902-1d6c5cb23841';
 const SITE = '95cafbd7-8e09-4a7d-a210-52185cd5c954'; // "PRUEBA Sitio B": solo para el simulacro
 const GUARD_USER = 'e2eguarda';
 
+// La web real (saas-dag.pages.dev) habla con la base real: lo que se haga en pantalla se escribiría ahí.
+function webDePrueba(url) {
+  if (/\/\/saas-dag\.pages\.dev/.test(url)) throw new Error('Las pruebas no abren la web REAL: usar https://saas-dag-staging.pages.dev/ o la web local del PR.');
+  return url;
+}
+
 function key() {
   if (!KEY) throw new Error('Falta E2E_SUPABASE_KEY (llave pública del staging, secreto STAGING_SUPABASE_ANON_KEY)');
   return KEY;
@@ -89,4 +95,4 @@ async function rest(role, path, opts = {}) {
 const uuid = () => crypto.randomUUID();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { URL_, KEY, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };
+module.exports = { URL_, KEY, webDePrueba, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };

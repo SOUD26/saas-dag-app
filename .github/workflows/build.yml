@@ -136,8 +136,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17 # la misma que el runner trae por defecto: no cambia cómo compila
-          cache: gradle
-          cache-dependency-path: pubspec.lock
+          cache: gradle # llave: los archivos de Gradle del repo (android/), como en maestro-guarda
 
       # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
       # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
@@ -369,8 +368,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17 # la misma que el runner trae por defecto: no cambia cómo compila
-          cache: gradle
-          cache-dependency-path: pubspec.lock
+          cache: gradle # llave: los archivos de Gradle del repo (android/), como en maestro-guarda
 
       - uses: subosito/flutter-action@v2
         with:
