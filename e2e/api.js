@@ -52,7 +52,11 @@ async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
   return json;
 }
 
+// En el flujo auditoria-staging solo se entra con las cuentas de las empresas permitidas (AUD_CUENTAS).
+const AUD = process.env.AUD_CUENTAS ? new Set(JSON.parse(process.env.AUD_CUENTAS).map((c) => String(c.email).toLowerCase())) : null;
+
 async function login(email) {
+  if (AUD && !AUD.has(String(email).toLowerCase())) throw new Error(`Auditoría: ${email} no es de una empresa permitida`);
   // El servicio de acceso de Supabase a veces responde 5xx un instante (504): se reintenta.
   let last;
   for (let i = 0; i < 4; i++) {

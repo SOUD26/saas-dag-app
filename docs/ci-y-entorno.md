@@ -32,3 +32,6 @@
 - En la real queda solo el job `revision-real` de `build.yml`, de solo lectura, tras publicar: la web servida es la del commit, el acceso responde y el enlace del APK vive. No entra con ninguna cuenta.
 - En staging el permiso de entrada dura 5 min: `e2e/api.js` vuelve a entrar antes de que venza.
 - Compilar Android: `build` y `build-staging` guardan la caché de Gradle (`actions/cache` en ~/.gradle; sin cambiar el Java del runner: con setup-java 17 falló el lint). Sin ella, Maven Central respondía 429 y el APK fallaba (2026-12-19 20:58Z).
+
+## Auditoría en staging (2026-12-20)
+- Flujo `auditoria-staging`: un guion en `auditoria/guiones/<nombre>.js` subido a una rama `claude/**` corre en el CI contra staging, por la fila, solo con cuentas de las empresas permitidas (copia de Seguridad Guatemala y "STAGING Seguridad (prueba)"), en modo lectura salvo `// modo: simular`. Devuelve informe y capturas como archivo `auditoria-resultados`. Ayudas: `auditoria/lib.js`. Pasos para auditores: /mnt/project-files/auditoria-2026-12-20/COMO-SIMULAR-EN-STAGING.md.

@@ -28,7 +28,7 @@ async function person(role, opts = {}) {
   }
   throw last;
 }
-async function personOnce(role, { geo } = {}) {
+async function personOnce(role, { geo, email } = {}) {
   const ctx = await browser.newContext({
     viewport: { width: 1100, height: 900 },
     locale: 'es-GT',
@@ -44,7 +44,7 @@ async function personOnce(role, { geo } = {}) {
   await page.waitForTimeout(1500);
   await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
   await page.waitForTimeout(1000);
-  await page.getByRole('textbox', { name: 'Correo electrónico' }).fill(EMAILS[role]);
+  await page.getByRole('textbox', { name: 'Correo electrónico' }).fill(email || EMAILS[role]);
   await page.getByRole('textbox', { name: 'Contraseña' }).click();
   await page.waitForTimeout(700);
   await page.keyboard.type(password(), { delay: 12 });

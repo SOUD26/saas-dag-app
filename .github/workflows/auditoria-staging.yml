@@ -1,0 +1,108 @@
+name: auditoria-staging
+
+# Guiones de AUDITORÍA contra el STAGING (nunca la real). Se lanza al subir a una rama claude/** un guion en
+# auditoria/guiones/<nombre>.js (uno por subida; si hay varios, corre el último cambiado). Pasos para el auditor:
+# /mnt/project-files/auditoria-2026-12-20/COMO-SIMULAR-EN-STAGING.md
+# - Solo empresas permitidas: copia de "Seguridad Guatemala" y "STAGING Seguridad (prueba)". Nunca PRUEBA Claude.
+# - De uno en uno con las demás pruebas de punta a punta (ci/fila-e2e.sh).
+# - Modo: la primera línea del guion decide. "// modo: simular" deja escribir; si no, modo lectura.
+# - Solo ramas de este repositorio (un push de un fork no corre aquí; no hay disparo por pull_request).
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['auditoria/guiones/**']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: auditoria-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guion:
+    if: ${{ github.repository == 'SOUD26/saas-dag-app' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      E2E_BASE: https://saas-dag-staging.pages.dev/
+      E2E_OUT: ${{ github.workspace }}/auditoria/salida/capturas
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Qué guion corre
+        id: guion
+        run: |
+          G=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'auditoria/guiones/*.js' | tail -1)
+          [ -n "$G" ] || { echo "::error::Esta subida no trae un guion nuevo o cambiado en auditoria/guiones/"; exit 1; }
+          echo "$G" | grep -Eq '^auditoria/guiones/[a-z0-9-]+\.js$' || { echo "::error::Nombre de guion no válido: $G (solo minúsculas, números y guiones)"; exit 1; }
+          MODO=lectura; head -1 "$G" | grep -q 'modo: simular' && MODO=simular
+          echo "archivo=$G" >> "$GITHUB_OUTPUT"; echo "AUD_MODO=$MODO" >> "$GITHUB_ENV"
+          echo "Guion: $G (modo $MODO)"
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      # Lista de cuentas de las empresas PERMITIDAS (correo, rol, empresa). Solo lectura. Sin claves.
+      - name: Cuentas permitidas del staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: |
+          [ -n "$E2E_PASSWORD" ] && [ -n "$E2E_SUPABASE_KEY" ] || { echo "::error::Faltan secretos STAGING_*"; exit 1; }
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          STG="$(cat supabase/.temp/pooler-url)"
+          case "$STG" in *"$STG_REF"*) ;; *) echo "::error::No es el staging"; exit 1 ;; esac
+          J=$(PGPASSWORD="$SUPABASE_DB_PASSWORD" PGOPTIONS='-c default_transaction_read_only=on' psql "$STG" -At -v ON_ERROR_STOP=1 -c "
+            select coalesce(json_agg(json_build_object('email', u.email, 'rol', p.role::text, 'nombre', p.full_name, 'company_id', p.company_id,
+                     'empresa', case when p.company_id = 'ee8b97e9-8fee-4d09-a290-6018bca79234' then 'sg' else 'stg' end) order by p.role, u.email), '[]')
+              from public.profiles p join auth.users u on u.id = p.id join public.companies c on c.id = p.company_id
+             where p.active and (c.id = 'ee8b97e9-8fee-4d09-a290-6018bca79234' or c.name = 'STAGING Seguridad (prueba)')")
+          echo "AUD_CUENTAS=$J" >> "$GITHUB_ENV"
+          { echo "### Cuentas permitidas"; echo '```'; echo "$J" | jq -r '.[] | "\(.empresa)  \(.rol)  \(.email)"'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
+
+      - name: Correr el guion
+        timeout-minutes: 60
+        shell: bash # con pipefail: si el guion falla, el paso falla (el sed no lo esconde)
+        env:
+          NODE_PATH: ${{ github.workspace }}/e2e/node_modules
+        run: |
+          mkdir -p auditoria/salida/capturas
+          node auditoria/correr.js "${{ steps.guion.outputs.archivo }}" 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]+/[OCULTO]/g'
+
+      - name: Resumen
+        if: always()
+        run: if [ -f auditoria/salida/informe-auditoria.md ]; then cat auditoria/salida/informe-auditoria.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Capturas e informe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria-resultados
+          path: auditoria/salida
+          retention-days: 7
+          if-no-files-found: ignore
