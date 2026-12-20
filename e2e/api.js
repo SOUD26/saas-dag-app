@@ -6,6 +6,7 @@
 const REAL_REF = 'tkjgavqmiyinhnvvckvo';
 const URL_ = process.env.E2E_SUPABASE_URL || 'https://vculwfdymwjfekrhwiwj.supabase.co';
 const KEY = process.env.E2E_SUPABASE_KEY || '';
+const candado = require('./candado-auditoria');
 if (URL_.includes(REAL_REF)) throw new Error('Las pruebas de punta a punta no corren contra la base REAL: usar el staging.');
 
 const EMAILS = {
@@ -34,13 +35,17 @@ function key() {
   return KEY;
 }
 
+// En la auditoría la clave se saca del entorno al cargar: un guion que vuelque variables al informe no la ve.
+const PW = process.env.E2E_PASSWORD;
+if (candado.ACTIVO) delete process.env.E2E_PASSWORD;
 function password() {
-  const p = process.env.E2E_PASSWORD;
+  const p = PW;
   if (!p) throw new Error('Falta el secreto E2E_PASSWORD');
   return p;
 }
 
 async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
+  candado.exigir(method, URL_ + path); // flujo auditoria-staging: lista cerrada y modo lectura (no hace nada fuera de él)
   const r = await fetch(URL_ + path, {
     method,
     headers: { apikey: key(), 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
@@ -53,6 +58,7 @@ async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
 }
 
 async function login(email) {
+  candado.revisarCuenta(email); // flujo auditoria-staging: solo cuentas de las empresas permitidas
   // El servicio de acceso de Supabase a veces responde 5xx un instante (504): se reintenta.
   let last;
   for (let i = 0; i < 4; i++) {
