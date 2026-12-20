@@ -23,3 +23,5 @@ select 'io prueba' k; explain (analyze, buffers, timing off) select count(*) fro
 select 'cron 10 min' k, j.jobname, round(avg(extract(epoch from d.end_time - d.start_time))::numeric, 2) seg_prom, count(*) filter (where d.status <> 'succeeded') fallas
   from cron.job_run_details d join cron.job j on j.jobid = d.jobid where d.start_time > now() - interval '10 minutes' group by 2 order by 3 desc limit 6;
 select 'largas' k, pid, state, now() - query_start dur, left(query, 100) from pg_stat_activity where state <> 'idle' and query_start < now() - interval '5 seconds';
+select 'mas lentas (max)' k, calls, round(mean_exec_time::numeric,0) ms_prom, round(max_exec_time::numeric,0) ms_max, left(regexp_replace(query, '\s+', ' ', 'g'), 110) q
+  from extensions.pg_stat_statements where max_exec_time > 4000 order by max_exec_time desc limit 12;
