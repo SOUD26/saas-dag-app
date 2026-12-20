@@ -11,6 +11,8 @@ do $$
 declare
   cid constant uuid := '969fe61c-7167-4dab-b902-1d6c5cb23841';
   u record;
+  v_dlat double precision;
+  v_dlng double precision;
 begin
   if current_setting('staging.pw', true) is null or length(current_setting('staging.pw')) < 6 then
     raise exception 'Falta la contraseña de prueba (secreto STAGING_TEST_PASSWORD)';
@@ -22,6 +24,17 @@ begin
   -- Empresa: nombre y código (el código entra en el correo del guarda: e2eguarda@ab3f3c.guardas.invalid)
   update public.companies set code = 'X' || substr(md5(id::text), 1, 5) where code = 'AB3F3C' and id <> cid;
   update public.companies set name = 'PRUEBA Claude (borrar)', code = 'AB3F3C' where id = cid;
+
+  -- Coordenadas: la copia mueve TODAS con un mismo desplazamiento al azar. Las pruebas mandan el GPS real de sus
+  -- sitios (Sitio B 14.6407,-90.5133): fuera del perímetro, el inicio de turno, la llegada y las rondas no cuentan.
+  -- Se mide el desplazamiento en el Sitio B y se deshace en los sitios y puntos de ronda de la empresa de prueba.
+  select lat - 14.6407, lng - (-90.5133) into v_dlat, v_dlng
+    from public.sites where id = '95cafbd7-8e09-4a7d-a210-52185cd5c954' and company_id = cid;
+  if v_dlat is not null and (abs(v_dlat) > 1e-6 or abs(v_dlng) > 1e-6) then
+    update public.patrol_points set lat = lat - v_dlat, lng = lng - v_dlng
+     where lat is not null and site_id in (select id from public.sites where company_id = cid);
+    update public.sites set lat = lat - v_dlat, lng = lng - v_dlng where company_id = cid and lat is not null;
+  end if;
 
   -- Sitios, puestos, cliente y casa
   update public.sites set name = v.n from (values
