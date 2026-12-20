@@ -17,3 +17,9 @@ select 'tamano' k, pg_size_pretty(pg_database_size(current_database()));
 select 'net cola' k, count(*) from net.http_request_queue;
 select 'net respuestas' k, status_code, count(*) from net._http_response where created > now() - interval '1 hour' group by 2 order by 3 desc limit 8;
 select 'timeout roles' k, rolname, rolconfig from pg_roles where rolname in ('authenticated','anon','postgres','authenticator');
+select 'stats desde' k, stats_reset from extensions.pg_stat_statements_info;
+select 'cpu prueba' k; explain (analyze, timing off) select sum(x) from generate_series(1,3000000) x;
+select 'io prueba' k; explain (analyze, buffers, timing off) select count(*) from public.audit_log;
+select 'cron 10 min' k, j.jobname, round(avg(extract(epoch from d.end_time - d.start_time))::numeric, 2) seg_prom, count(*) filter (where d.status <> 'succeeded') fallas
+  from cron.job_run_details d join cron.job j on j.jobid = d.jobid where d.start_time > now() - interval '10 minutes' group by 2 order by 3 desc limit 6;
+select 'largas' k, pid, state, now() - query_start dur, left(query, 100) from pg_stat_activity where state <> 'idle' and query_start < now() - interval '5 seconds';
