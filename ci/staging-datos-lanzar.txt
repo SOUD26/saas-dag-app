@@ -2,3 +2,4 @@ Marcador: cambiar este archivo y fusionar en app-login lanza el workflow staging
 (copia anonimizada de la base real al staging). No guardar nada más aquí.
 Última petición: 2026-12-17 (quinta corrida: columnas con valores fijos se dejan como están)
 Última petición: 2026-12-17 (sexta corrida: mostrar cantidades cargadas como aviso visible)
+Última petición: 2026-12-20 (refresco tras mover las pruebas a staging, PR 168)
