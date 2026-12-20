@@ -223,12 +223,12 @@ jobs:
           grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || true
           grep -hE "\[E\]|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
 
+      # En los PR también se compila (web y APK release, igual que al publicar, pero sin firma propia ni publicar):
+      # antes solo se compilaba al fusionar y una rotura de Android salía recién en la publicación (PR 168, 2026-12-20).
       - name: Compilar web
-        if: ${{ github.event_name != 'pull_request' }}
         run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
-        if: ${{ github.event_name != 'pull_request' }}
         run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
