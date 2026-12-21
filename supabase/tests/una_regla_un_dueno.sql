@@ -47,8 +47,9 @@ declare
   -- R3
   pat_senales constant text := '''Sin se.ales';
   duenas_senales constant text[] := array['private.presence_limits', 'private.alert_kind', 'private.patrol_tick',
-    -- Excepción a propósito (PR 184): es OTRO aviso ("Sin señales · teléfono": la app del teléfono se cerró sola, no es falla del
-    -- guarda), con su propia regla de apertura (>= 6 min o 3 en 1 h). No cabe en presence_limits, que es del guarda sin latido.
+    -- Excepción a propósito (PR 184): es OTRO aviso ("Sin señales · teléfono": el teléfono dejó de mandar latidos y
+    -- volvió), con su propia regla de apertura (>= 6 min o 3 en 1 h) y un texto neutro. No cabe en presence_limits,
+    -- que es del guarda sin latido.
     'private.phone_sleep_check'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
