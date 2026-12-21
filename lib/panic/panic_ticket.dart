@@ -32,7 +32,9 @@ class PanicTicket {
     }
   }
 
-  static Future<String?> _tokenFor(String uid) async {
+  /// La llave guardada de este usuario en este teléfono (null si no hay). También la usa el servicio de turno
+  /// para mandar el latido sin sesión.
+  static Future<String?> tokenFor(String uid) async {
     try {
       final m = jsonDecode((await SharedPreferences.getInstance()).getString(_key) ?? '{}') as Map;
       return m['uid'] == uid ? m['token'] as String? : null;
@@ -44,7 +46,7 @@ class PanicTicket {
   /// Envía un pánico de la cola con la llave. 'sent' | 'refused' | 'offline' | 'none' (no hay llave).
   /// Los parámetros son los mismos de trigger_panic.
   static Future<String> send(String uid, Map<String, dynamic> params) async {
-    final token = await _tokenFor(uid);
+    final token = await tokenFor(uid);
     if (token == null) return 'none';
     try {
       final r = await http

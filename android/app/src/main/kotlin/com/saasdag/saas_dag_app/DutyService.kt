@@ -1,5 +1,6 @@
 package com.saasdag.saas_dag_app
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,58 +10,96 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.Manifest
-import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Servicio de turno activo: mientras el guarda está de turno, el teléfono muestra una notificación fija
- * ("Turno activo en Sitio X") y Android no duerme la app. Así la cola de envío, el aviso de pánico por SMS
- * y las revisiones siguen funcionando con la pantalla apagada. No hace trabajo propio: mantiene viva la app.
- * Se enciende al recibir el puesto y se apaga al entregarlo (o al cerrar sesión).
- * Además se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS a la app cuando la pantalla se apaga y
- * el latido del guarda saldría sin posición (falsa alerta de "guarda sin ubicación").
- * Es START_NOT_STICKY a propósito: si Android mata la app, la notificación debe desaparecer con ella (si el
- * servicio resucitara solo, diría "turno activo" sin que nada esté funcionando).
+ * Servicio de turno activo. Mientras el guarda está de turno muestra la notificación fija "Turno activo en Sitio X"
+ * y ES QUIEN MANDA EL LATIDO (2026-12-21): tiene su propio reloj, que no se duerme con la pantalla apagada, y
+ * manda el latido sin la app de Flutter y sin sesión (ver BeatSender). Antes solo "mantenía viva la app" y el
+ * latido lo mandaba la pantalla: si el teléfono cerraba la app, el latido moría con ella.
+ *
+ * Si Android (o el "limpiador" de Xiaomi) lo cierra, revive por cuatro caminos: el propio Android (START_STICKY),
+ * una alarma de guardia (BeatReceiver), el "despertar" que manda el servidor (WakeBeat) y el encendido del
+ * teléfono. Al revivir manda con el latido desde cuándo estuvo sin correr: el servidor avisa al supervisor que
+ * ese teléfono se está durmiendo.
+ *
+ * Se enciende al recibir el puesto y se apaga al entregarlo (o al cerrar sesión): eso lo decide la app.
+ * Se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS con la pantalla apagada.
  */
 class DutyService : Service() {
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var wake: PowerManager.WakeLock? = null
+    private val tick = Runnable { runTick() }
+    private val retry = Runnable { runRetry() }
+    private var retries = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onDestroy() {
-        wanted = false
+        // Lo cierra el fin del turno o el sistema. La alarma de guardia NO se quita aquí: si fue el sistema, ella lo revive.
+        stopLoop()
+        if (instance === this) instance = null
+        wanted = BeatStore.active(this)
         super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopLoop()
+            cancelWatchdog(this)
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
-        val site = intent?.getStringExtra(EXTRA_SITE) ?: lastSite ?: "su sitio"
-        lastSite = site
-        ensureChannel(this)
-        val n = buildNotification(this, site)
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                // El tipo "ubicación" solo se puede declarar si el permiso ya está dado; si no, el servicio arranca igual sin él.
-                val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                val type = if (hasLocation) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                }
-                startForeground(NOTIF_ID, n, type)
-            } else {
-                startForeground(NOTIF_ID, n)
-            }
-        } catch (_: Exception) {
-            // Si Android no deja arrancarlo (por ejemplo, sin permiso de notificaciones), la app sigue funcionando normal.
+        // Revivido por Android (sin orden de la app): solo sigue si de verdad hay un turno guardado.
+        if (!BeatStore.active(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_NOT_STICKY
+        wanted = true
+        val site = intent?.getStringExtra(EXTRA_SITE) ?: BeatStore.site(this)
+        ensureChannel(this)
+        if (!enterForeground(buildNotification(this, site, BeatStore.lastStoredAt(this)))) {
+            // Android no deja arrancarlo ahora (por ejemplo, sin permiso de notificaciones). La alarma de guardia
+            // lo vuelve a intentar y, mientras tanto, manda ella el latido.
+            armWatchdog(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startLoop()
+        if (intent?.action == ACTION_BEAT_NOW) beatNow()
+        return START_STICKY
+    }
+
+    /** Con tipo "ubicación" si se puede; si Android lo niega (revivido sin "todo el tiempo"), sin él. */
+    private fun enterForeground(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 34) {
+            return try { startForeground(NOTIF_ID, n); true } catch (_: Exception) { false }
+        }
+        if (PhoneReady.hasLocation(this)) {
+            try {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                return true
+            } catch (_: Exception) {
+                // sigue abajo, sin el tipo "ubicación": el latido sale igual, sin posición
+            }
+        }
+        return try {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE); true
+        } catch (_: Exception) { false }
     }
 
     private fun stopForegroundCompat() {
@@ -70,15 +109,111 @@ class DutyService : Service() {
         }
     }
 
+    // ---------- El reloj del latido ----------
+
+    private fun startLoop() {
+        if (thread != null) return
+        // ¿Venía corriendo y lo cerraron? Si la última vuelta del reloj fue hace más de vuelta y media, estuvo dormido.
+        val last = BeatStore.lastTick(this)
+        val now = System.currentTimeMillis()
+        if (last in 1 until now && now - last > EVERY_MS * 3 / 2 && BeatStore.sleptFrom(this) == 0L) {
+            BeatStore.setSleptFrom(this, last)
+        }
+        val t = HandlerThread("saasdag-latido").also { it.start() }
+        thread = t
+        handler = Handler(t.looper).also { it.post(tick) }
+    }
+
+    private fun stopLoop() {
+        handler?.removeCallbacksAndMessages(null)
+        handler = null
+        thread?.quitSafely()
+        thread = null
+        try { if (wake?.isHeld == true) wake?.release() } catch (_: Exception) {}
+        wake = null
+    }
+
+    /** Mantiene el procesador despierto hasta la siguiente vuelta: con la pantalla apagada el reloj no se congela. */
+    private fun holdWake() {
+        try {
+            val w = wake ?: getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "saasdag:latido")
+                ?.also { it.setReferenceCounted(false); wake = it }
+            w?.acquire(EVERY_MS + 120_000L)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun runTick() {
+        val h = handler ?: return
+        val started = SystemClock.elapsedRealtime()
+        h.removeCallbacks(retry)
+        retries = 0
+        holdWake()
+        armWatchdog(this)
+        BeatStore.setLastTick(this, System.currentTimeMillis())
+        val r = BeatSender.beat(this)
+        if (r == BeatSender.Result.OFFLINE) h.postDelayed(retry, RETRY_MS)
+        refreshNotification()
+        // Un turno abandonado (app cerrada y nadie lo termina) no deja el servicio para siempre.
+        if (abandoned()) {
+            stop(this)
+            return
+        }
+        // De inicio a inicio: lo que tardó el GPS no atrasa el siguiente latido.
+        val spent = SystemClock.elapsedRealtime() - started
+        h.postDelayed(tick, (EVERY_MS - spent).coerceAtLeast(30_000L))
+    }
+
+    /** Sin señal: el mismo latido se reintenta dos veces antes del siguiente. */
+    private fun runRetry() {
+        val h = handler ?: return
+        retries++
+        val r = BeatSender.retry(this)
+        if (r == BeatSender.Result.OFFLINE && retries < 2) h.postDelayed(retry, RETRY_MS)
+        refreshNotification()
+    }
+
+    private fun beatNow() {
+        val h = handler ?: return
+        h.removeCallbacks(tick)
+        h.post(tick)
+    }
+
+    /** La app ya no está y hace 24 h que el servidor no cuenta ningún latido de este turno. */
+    private fun abandoned(): Boolean {
+        if (MainActivity.current != null) return false
+        val ref = maxOf(BeatStore.lastStoredAt(this), startedAt)
+        return System.currentTimeMillis() - ref > 24 * 3600_000L
+    }
+
+    private val startedAt = System.currentTimeMillis()
+
+    private fun refreshNotification() {
+        try {
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIF_ID, buildNotification(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
+        } catch (_: Exception) {
+        }
+    }
+
     companion object {
         /** Hay un turno activo: mientras sea cierto, MainActivity deja vivo el motor de la app aunque la deslicen de recientes. */
         @Volatile var wanted = false
+        @Volatile private var instance: DutyService? = null
+
+        /** Cada cuánto sale el latido. "Sin señales" (6 min como mínimo) = dos latidos perdidos (contrato v2). */
+        const val EVERY_MS = 180_000L
+        private const val RETRY_MS = 40_000L
 
         const val CHANNEL = "turno_activo"
         const val NOTIF_ID = 7101
         const val ACTION_STOP = "com.saasdag.saas_dag_app.DUTY_STOP"
+        const val ACTION_BEAT_NOW = "com.saasdag.saas_dag_app.DUTY_BEAT_NOW"
         const val EXTRA_SITE = "site_name"
-        @Volatile private var lastSite: String? = null
+
+        /** El reloj del latido está corriendo en este momento. */
+        fun running(): Boolean = instance?.thread != null
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -86,13 +221,13 @@ class DutyService : Service() {
             if (nm.getNotificationChannel(CHANNEL) != null) return
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Turno activo", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Aparece mientras usted está de turno para que el teléfono no duerma la app"
+                    description = "Aparece mientras usted está de turno: desde aquí el teléfono avisa que sigue activo"
                     setShowBadge(false)
                 }
             )
         }
 
-        fun buildNotification(context: Context, site: String): Notification {
+        fun buildNotification(context: Context, site: String, lastStoredAt: Long): Notification {
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
@@ -105,31 +240,73 @@ class DutyService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
             }
+            // Dice la verdad: cuándo fue el último reporte que el servidor recibió, no un "todo bien" fijo.
+            val text = when {
+                BeatStore.authBad(context) -> "Abra la app: hay que volver a entrar para seguir reportando."
+                lastStoredAt > 0 -> "Último reporte: " +
+                    SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.getDefault())
+                        .format(Date(lastStoredAt)) + ". Toque para abrir."
+                else -> "SaaS-DAG está al pendiente. Toque para abrir."
+            }
             return b.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Turno activo en $site")
-                .setContentText("SaaS-DAG está al pendiente. Toque para abrir.")
+                .setContentText(text)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(pi)
                 .build()
         }
 
-        fun start(context: Context, site: String) {
+        /** Enciende (o deja encendido) el servicio. false = Android no dejó arrancarlo ahora. */
+        fun start(context: Context, site: String? = null, beatNow: Boolean = false): Boolean {
             wanted = true
-            val i = Intent(context, DutyService::class.java).putExtra(EXTRA_SITE, site)
-            try {
+            val i = Intent(context, DutyService::class.java)
+            if (site != null) i.putExtra(EXTRA_SITE, site)
+            if (beatNow) i.action = ACTION_BEAT_NOW
+            return try {
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+                true
             } catch (_: Exception) {
+                false
             }
         }
 
+        /** Fin del turno: se apaga el servicio, su reloj y la alarma de guardia, y se olvida el turno. */
         fun stop(context: Context) {
             wanted = false
+            BeatStore.clearDuty(context)
+            cancelWatchdog(context)
             try {
                 context.startService(Intent(context, DutyService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {
                 context.stopService(Intent(context, DutyService::class.java))
+            }
+        }
+
+        // ---------- Alarma de guardia: si el reloj del servicio deja de dar vueltas, ella lo revive ----------
+
+        private fun watchdogIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+            context, 7102, Intent(context, BeatReceiver::class.java).setAction(BeatReceiver.ACTION_WATCHDOG),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        /** Cada vuelta del reloj la vuelve a poner para dentro de dos vueltas: solo suena si el reloj se detuvo. */
+        fun armWatchdog(context: Context) {
+            try {
+                val am = context.getSystemService(AlarmManager::class.java) ?: return
+                am.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + EVERY_MS * 2, watchdogIntent(context)
+                )
+            } catch (_: Exception) {
+            }
+        }
+
+        fun cancelWatchdog(context: Context) {
+            try {
+                context.getSystemService(AlarmManager::class.java)?.cancel(watchdogIntent(context))
+            } catch (_: Exception) {
             }
         }
     }

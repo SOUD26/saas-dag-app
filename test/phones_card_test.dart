@@ -34,6 +34,14 @@ void main() {
       required: true,
       rows: [_p('pending', 'Teléfono de Guarda con un Nombre Muy Largo de Prueba'), _p('approved', 'Teléfono Garita 1')]
     ),
+    'preparados, sin preparar y de app anterior': (
+      required: true,
+      rows: [
+        {..._p('pending', 'Teléfono Sin Preparar'), 'ready_known': true, 'ready_missing': ['inicio automático', 'ubicación todo el tiempo', 'batería sin límite']},
+        {..._p('pending', 'Teléfono Preparado'), 'ready_known': true, 'ready_missing': <String>[]},
+        _p('approved', 'Teléfono de App Anterior'),
+      ]
+    ),
     'lista larga con dados de baja': (
       required: true,
       rows: [for (var i = 0; i < 8; i++) _p(i < 2 ? 'pending' : i < 6 ? 'approved' : 'revoked', 'Teléfono $i', seen: null)]
@@ -48,6 +56,26 @@ void main() {
       );
     });
   }
+
+  testWidgets('Un teléfono sin preparar dice qué le falta y no deja aprobarlo; el preparado sí', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: PhonesCard(companyId: 'x', initialRequired: true, initialRows: [
+            {..._p('pending', 'Sin Preparar'), 'ready_known': true, 'ready_missing': ['inicio automático']},
+            {..._p('pending', 'Preparado'), 'ready_known': true, 'ready_missing': <String>[]},
+            _p('pending', 'App Anterior'),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.textContaining('Falta preparar: inicio automático.'), findsOneWidget);
+    expect(find.text('Teléfono preparado: permisos completos.'), findsOneWidget);
+    expect(find.textContaining('sin datos'), findsOneWidget);
+    final approve = tester.widgetList<FilledButton>(find.widgetWithText(FilledButton, 'Aprobar')).toList();
+    expect(approve.map((b) => b.onPressed != null), [false, true, true]);
+  });
 
   for (final w in [360.0, 1280.0]) {
     testWidgets('Pantalla a la que lleva el aviso del pedido (${w.toInt()} px): se dibuja sin errores', (tester) async {

@@ -1,27 +1,37 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../app_version.dart' show appRun;
+import '../../config.dart';
+import '../../panic/panic_ticket.dart';
 import '../../push/native_alarm.dart';
 import '../../gps_status.dart';
 import '../../place.dart';
+import 'duty_phone.dart';
 import 'guard_session.dart';
 import 'phone_gate.dart';
 import 'readers.dart' show newId;
 
 /// Latido del teléfono: mientras el guarda está de turno, cada 3 minutos avisa al servidor que el teléfono
 /// sigue vivo, con batería, permisos y ubicación aproximada. Fuera del turno NO se manda nada (la ubicación
-/// tampoco): el servidor lo vuelve a comprobar. Si el GPS o el permiso cambian, sale un latido de inmediato (y otro
-/// de confirmación ~35 s después si sigue sin ubicación): así la alerta salta, o se quita, en segundos.
+/// tampoco): el servidor lo vuelve a comprobar.
+///
+/// En el APK lo manda EL SERVICIO DE TURNO del teléfono (`DutyService` + `BeatSender`, 2026-12-21), con reloj
+/// propio y con la llave del teléfono en vez de la sesión: sigue saliendo con la pantalla apagada, con la app
+/// fuera de recientes y aunque Android la cierre y el servicio reviva solo. Esta clase solo le entrega la llave,
+/// le pide un latido ya cuando cambia el GPS y lee su respuesta para la pantalla.
+/// En la web (o si el teléfono todavía no tiene llave) lo manda esta clase, como antes.
 class GuardBeat {
   GuardBeat(this.session);
 
   final GuardSession session;
-  /// Cada 3 min (antes 5). El reloj de la pantalla revisa cada 45 s y la ubicación puede tardar hasta 45 s, así que
-  /// un latido "de 5 min" llegaba entre 5:00 y 6:30 y la alerta "Sin señales" del sitio salta a los 6:00: bastaba un
-  /// atraso para una alerta falsa (2026-12-18). Con 3 min el peor caso es ~4:30 y "Sin señales" (6 min) significa
-  /// dos latidos perdidos seguidos, como pide el contrato v2 (Sin señales >= 2 x latido).
+
+  /// Cada 3 min: "Sin señales" (6 min como mínimo) significa dos latidos perdidos seguidos (contrato v2).
+  /// En el APK el mismo valor vive en `DutyService.EVERY_MS`.
   static const every = Duration(minutes: 3);
   DateTime? _lastAt;
   bool _busy = false;
@@ -29,12 +39,15 @@ class GuardBeat {
   /// Solo se manda después de que el guarda vio el aviso de qué se envía (ver `_askBeatNotice` en guard_home).
   bool enabled = false;
 
-  /// Qué falta en el teléfono (se actualiza con cada latido). Vacío = todo bien.
+  /// Qué falta en el teléfono, sin contar la ubicación (tiene su propio aviso). Vacío = todo bien.
   List<String> missing = const [];
 
   /// Espera antes del latido de confirmación con el GPS apagado (el servidor tolera 30 s contra un GPS que parpadea).
   static const confirmAfter = Duration(seconds: 35);
   Timer? _confirm;
+
+  /// La llave con la que quedó configurado el servicio (null = el latido lo manda esta clase).
+  String? _serviceTicket;
 
   /// El estado de la ubicación del teléfono cambió (se apagó, se reactivó, se quitó el permiso): avisa YA.
   /// Si quedó sin ubicación, vuelve a avisar a los 35 s para que el servidor confirme que no fue un parpadeo.
@@ -51,28 +64,17 @@ class GuardBeat {
     }
   }
 
-  /// El servidor pidió un latido ("despertar"). Si ya salió uno hace menos de un minuto, no se repite.
-  Future<void> wake() async {
-    final last = _lastAt;
-    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 1)) return;
-    await sendNow();
-  }
-
   /// Manda un latido ya, sin esperar los 3 min.
   Future<void> sendNow() async {
     if (_busy || !enabled || !session.onDuty) return;
-    _busy = true;
-    try {
-      _lastAt = DateTime.now();
-      final b = await _collect();
-      await session.store.setPendingBeat(b);
-      await session.store.flushBeat();
-    } finally {
-      _busy = false;
+    if (await _useService()) {
+      await NativeAlarm.beatNow();
+      return;
     }
+    await _sendFromApp();
   }
 
-  /// Se llama en cada vuelta del reloj de la pantalla (45 s). Manda un latido si ya pasaron 3 min.
+  /// Se llama en cada vuelta del reloj de la pantalla (45 s).
   Future<void> tick() async {
     if (_busy || !enabled) return;
     if (!session.onDuty) {
@@ -80,11 +82,71 @@ class GuardBeat {
       missing = const [];
       return;
     }
+    if (await _useService()) {
+      await _readService();
+      return;
+    }
     final due = _lastAt == null || DateTime.now().difference(_lastAt!) >= every;
     if (!due) {
       await session.store.flushBeat(); // sin señal en el intento anterior: se reintenta con cada vuelta
       return;
     }
+    await _sendFromApp();
+  }
+
+  /// ¿El servicio de turno puede mandar el latido? Le entrega la llave del teléfono la primera vez (y cuando
+  /// cambia). Sin llave todavía (nunca hubo señal desde que entró) devuelve false: manda la app y se reintenta.
+  Future<bool> _useService() async {
+    if (!NativeAlarm.available) return false;
+    final uid = session.profile.id;
+    var ticket = await PanicTicket.tokenFor(uid);
+    if (ticket == null) {
+      await PanicTicket.refresh(uid, phoneKey: await PhoneId.get());
+      ticket = await PanicTicket.tokenFor(uid);
+    }
+    if (ticket == null) {
+      if (_serviceTicket != null) await NativeAlarm.beatConfig();
+      _serviceTicket = null;
+      return false;
+    }
+    if (ticket == _serviceTicket) return true;
+    final ok = await NativeAlarm.beatConfig(
+      ticket: ticket,
+      url: AppConfig.supabaseUrl,
+      key: AppConfig.supabaseKey,
+      phone: await PhoneId.get(),
+      build: appRun.isEmpty ? null : appRun,
+    );
+    _serviceTicket = ok ? ticket : null;
+    if (ok) await NativeAlarm.beatNow(); // el primero sale enseguida, no a los 3 min
+    return ok;
+  }
+
+  /// Lee lo último que el servidor le contestó al servicio: "de turno en otro teléfono" y qué permisos faltan.
+  /// Si el servidor rechazó la llave (vencida), pide otra y se la entrega.
+  Future<void> _readService() async {
+    final st = await NativeAlarm.beatStatus();
+    if (st == null) return;
+    if (st['authBad'] == true) {
+      await PanicTicket.refresh(session.profile.id, phoneKey: await PhoneId.get());
+      _serviceTicket = null;
+      await _useService();
+      return;
+    }
+    final raw = st['lastResult'];
+    if (raw is! String || raw.isEmpty) return;
+    try {
+      final r = jsonDecode(raw);
+      DutyPhone.apply(r);
+      if (r is Map && r['missing'] is List) {
+        missing = [for (final m in r['missing'] as List) if (m != 'ubicación' && m != 'ubicación todo el tiempo') '$m'];
+      }
+    } on FormatException catch (e) {
+      debugPrint('GuardBeat: respuesta del latido ilegible ($e)');
+    }
+  }
+
+  Future<void> _sendFromApp() async {
     _busy = true;
     try {
       _lastAt = DateTime.now();
@@ -154,12 +216,10 @@ class GuardBeat {
     final batteryOk = await NativeAlarm.batteryOk();
     final level = await NativeAlarm.batteryLevel();
 
-    final miss = <String>[
-      if (location != 'ok' || !gpsOn) 'la ubicación',
+    missing = [
       if (!notifications) 'los avisos',
       if (!batteryOk) 'la batería sin límite',
     ];
-    missing = miss;
 
     return {
       'p_id': newId(),
