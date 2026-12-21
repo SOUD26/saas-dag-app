@@ -92,6 +92,8 @@ delete from public.member_invites; delete from public.app_errors;
 -- Hechos guardados de cada turno (PR 159): copian nombres y notas de los eventos. No se copian; el staging los
 -- vuelve a calcular desde los eventos ya anonimizados (private.shift_snapshots_rebuild, en staging-datos).
 delete from private.shift_snapshots;
+-- Marcas del vigilante de relojes: hablan de las corridas de la base real, no de las del staging.
+delete from private.cron_watch_marks;
 
 -- ============ 3) valores originales sensibles, para la prueba de fuga del final ============
 create table anon.originales(v text);

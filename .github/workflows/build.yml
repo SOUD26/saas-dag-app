@@ -46,6 +46,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       PROJECT_REF: tkjgavqmiyinhnvvckvo
+      CRON_WATCH_URL: ${{ secrets.CRON_WATCH_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,6 +81,16 @@ jobs:
             cat /tmp/dry.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Vigilante externo de los relojes (docs/estabilidad.md): guarda en Vault la dirección del secreto CRON_WATCH_URL.
+      # Sin el secreto no hace nada y el vigilante lo recuerda una vez al día en "Fallos de la app".
+      # La dirección es un secreto: va por la entrada estándar y no se imprime.
+      - name: Dirección del vigilante externo de los relojes
+        if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL != '' }}
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$CRON_WATCH_URL" >/dev/null \
+            <<< "select private.cron_watch_set_url(:'url');"
 
       # Funciones de servidor: solo las que cambiaron en este push, DESPUÉS de las migraciones
       # (el staging ya las probó antes). Antes esto se hacía a mano y se olvidaba.

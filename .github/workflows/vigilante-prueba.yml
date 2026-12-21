@@ -1,0 +1,85 @@
+name: vigilante-prueba
+
+# Prueba del vigilante externo de los relojes, SOLO en el STAGING y solo a mano (Run workflow).
+# Apaga todos los relojes del staging unos minutos y los vuelve a encender. Si el vigilante externo está bien
+# configurado (secreto STAGING_CRON_WATCH_URL y la revisión del staging activa en el servicio), llega un aviso de
+# caída al teléfono y otro de recuperación. Nunca toca la base real. Va por la fila de pruebas (ci/fila-e2e.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      minutos:
+        description: 'Minutos con los relojes apagados (3 a 10)'
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vigilante-prueba
+  cancel-in-progress: false
+
+jobs:
+  apagar-y-encender:
+    if: ${{ github.repository == 'SOUD26/saas-dag-app' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200 # fila (hasta 170) + prueba
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      MINUTOS: ${{ inputs.minutos }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Esperar turno en la fila de pruebas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
+
+      - name: Conectar con el staging
+        run: |
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          # Seguridad: aquí solo se escribe en el staging.
+          case "$(cat supabase/.temp/pooler-url)" in *"$STG_REF"*) ;; *) echo "::error::La dirección no es la del staging"; exit 1 ;; esac
+          [[ "$MINUTOS" =~ ^([3-9]|10)$ ]] || { echo "::error::Minutos fuera de rango (3 a 10)"; exit 1; }
+
+      - name: Comprobar que el vigilante tiene dirección
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          n=$(psql "$(cat supabase/.temp/pooler-url)" -qAt -v ON_ERROR_STOP=1 -c "select count(*) from vault.secrets where name = 'cron_watch_url'")
+          [ "$n" = "1" ] || { echo "::error::El staging no tiene dirección del vigilante. Falta el secreto STAGING_CRON_WATCH_URL y volver a correr el flujo 'staging'."; exit 1; }
+
+      # Se anotan los relojes que estaban encendidos para volver a encender exactamente esos.
+      - name: Apagar los relojes del staging
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -qAt -v ON_ERROR_STOP=1 \
+            -c "select string_agg(jobid::text, ',') from cron.job where active" > /tmp/relojes.txt
+          [ -s /tmp/relojes.txt ] && [ -n "$(cat /tmp/relojes.txt)" ] || { echo "::error::No hay relojes encendidos en el staging"; exit 1; }
+          psql "$(cat supabase/.temp/pooler-url)" -q -v ON_ERROR_STOP=1 >/dev/null \
+            -c "select cron.alter_job(jobid, active := false) from cron.job where jobid in ($(cat /tmp/relojes.txt))"
+          echo "Relojes apagados: $(tr ',' '\n' < /tmp/relojes.txt | wc -l). Hora: $(date -u +%H:%M:%S) UTC" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Esperar con los relojes apagados
+        run: sleep $((MINUTOS * 60))
+
+      # Corre siempre que se hayan apagado, aunque la espera falle o se cancele la corrida.
+      - name: Encender los relojes del staging
+        if: ${{ always() }}
+        run: |
+          [ -s /tmp/relojes.txt ] && [ -n "$(cat /tmp/relojes.txt)" ] || { echo "No se apagó ningún reloj: nada que encender."; exit 0; }
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          for i in 1 2 3 4 5; do
+            psql "$(cat supabase/.temp/pooler-url)" -q -v ON_ERROR_STOP=1 >/dev/null \
+              -c "select cron.alter_job(jobid, active := true) from cron.job where jobid in ($(cat /tmp/relojes.txt))" && break
+            [ "$i" = 5 ] && { echo "::error::NO se pudieron volver a encender los relojes del staging (jobid: $(cat /tmp/relojes.txt)). Encenderlos a mano."; exit 1; }
+            sleep 15
+          done
+          n=$(psql "$(cat supabase/.temp/pooler-url)" -qAt -c "select count(*) from cron.job where not active")
+          echo "Relojes encendidos de nuevo. Apagados que quedan: $n. Hora: $(date -u +%H:%M:%S) UTC" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Debe haber llegado al teléfono un aviso de caída y, en 1 a 2 minutos, uno de recuperación." >> "$GITHUB_STEP_SUMMARY"

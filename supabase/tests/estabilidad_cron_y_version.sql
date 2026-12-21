@@ -7,13 +7,20 @@ declare
   n int;
   r text := '';
 begin
-  insert into cron.job (jobname, schedule, command) values ('prueba-mala', '* * * * *', 'select 1') returning jobid into v_mal;
-  insert into cron.job (jobname, schedule, command) values ('prueba-buena', '* * * * *', 'select 1') returning jobid into v_bien;
-  insert into cron.job_run_details (jobid, status, return_message, start_time) values
-    (v_mal, 'failed', 'ERROR: algo se rompió', now()),
-    (v_mal, 'failed', 'ERROR: algo se rompió', now() - interval '1 minute'),
-    (v_bien, 'succeeded', '1 row', now()),
-    (v_bien, 'failed', 'ERROR: vieja', now() - interval '2 hours');
+  -- El vigilante mira lo que pasó DESPUÉS de su marca (por número de corrida), no por fecha.
+  -- Solo los relojes de esta prueba y con dirección puesta: así cada anotación es de un reloj que falló.
+  delete from cron.job;
+  perform private.cron_watch_set_url('https://vigilante.example/prueba');
+  insert into cron.job (jobname, schedule, command) values ('prueba-mala', '*/5 * * * *', 'select 1') returning jobid into v_mal;
+  insert into cron.job (jobname, schedule, command) values ('prueba-buena', '*/5 * * * *', 'select 2') returning jobid into v_bien;
+  insert into cron.job_run_details (jobid, status, return_message) values (v_bien, 'failed', 'ERROR: vieja');
+  delete from private.cron_watch_marks;
+  insert into private.cron_watch_marks (at, max_runid)
+  select now() - interval '5 minutes', max(runid) from cron.job_run_details;
+  insert into cron.job_run_details (jobid, status, return_message) values
+    (v_mal, 'failed', 'ERROR: algo se rompió antes'),
+    (v_mal, 'failed', 'ERROR: algo se rompió'),
+    (v_bien, 'succeeded', '1 row');
 
   n := private.cron_watch();
   r := r || E'\nA1 anota la tarea que falla, una sola vez: ' || case when n = 1 then 'ok' else 'FALLA (' || n || ')' end;

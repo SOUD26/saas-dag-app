@@ -44,6 +44,7 @@ jobs:
       SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
       STG_ANON: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       STG_TEST_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      STG_CRON_WATCH_URL: ${{ secrets.STAGING_CRON_WATCH_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
@@ -92,6 +93,15 @@ jobs:
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 \
             -v real_ref="$REAL_REF" -v stg_ref="$STG_REF" -v stg_anon="$STG_ANON" \
             -f ci/staging-redirigir.sql
+
+      # Opcional en staging: solo si existe el secreto STAGING_CRON_WATCH_URL (ver docs/estabilidad.md).
+      # La dirección es un secreto: va por la entrada estándar y no se imprime.
+      - name: Dirección del vigilante externo de los relojes
+        if: ${{ env.STG_CRON_WATCH_URL != '' }}
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$STG_CRON_WATCH_URL" >/dev/null \
+            <<< "select private.cron_watch_set_url(:'url');"
 
       # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
       # nunca manda mensajes a personas reales.

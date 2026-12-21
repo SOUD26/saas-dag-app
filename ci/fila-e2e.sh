@@ -9,7 +9,7 @@
 # Uso: GH_TOKEN=... GITHUB_REPOSITORY=... GITHUB_RUN_ID=... bash ci/fila-e2e.sh
 set -uo pipefail
 YO="${GITHUB_RUN_ID:?}"
-NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging'
+NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba'
 MIO=""
 for _ in 1 2 3 4 5; do
   MIO=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${YO}" --jq .run_started_at 2>/dev/null) && [ -n "$MIO" ] && break

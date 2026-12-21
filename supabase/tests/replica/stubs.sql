@@ -17,12 +17,19 @@ create table storage.objects(id uuid primary key default gen_random_uuid(), buck
 create function storage.foldername(name text) returns text[] language sql immutable as $$ select string_to_array(name,'/') $$;
 create function storage.filename(name text) returns text language sql immutable as $$ select (string_to_array(name,'/'))[array_length(string_to_array(name,'/'),1)] $$;
 alter table storage.objects enable row level security;
-create schema cron; create table cron.job(jobid serial primary key, jobname text, schedule text, command text);
+create schema cron; create table cron.job(jobid serial primary key, jobname text, schedule text, command text, active boolean not null default true);
 create function cron.schedule(jobname text, schedule text, command text) returns bigint language sql as $$ insert into cron.job(jobname,schedule,command) values ($1,$2,$3) returning jobid $$;
 create function cron.schedule(schedule text, command text) returns bigint language sql as $$ insert into cron.job(schedule,command) values ($1,$2) returning jobid $$;
 create function cron.unschedule(jobname text) returns bool language sql as $$ delete from cron.job where cron.job.jobname=$1 returning true $$;
 create function cron.unschedule(job bigint) returns bool language sql as $$ select true $$;
-create schema net; create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $$ select 1::bigint $$;
+-- net.http_post no sale a ningún lado: anota la llamada en net.llamadas para que las pruebas vean qué se habría mandado.
+create schema net; create table net.llamadas(id bigserial primary key, url text, body jsonb);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql security definer as $$ insert into net.llamadas(url, body) values ($1, $2) returning id $$;
+-- Vault mínimo (en Supabase el secreto va cifrado; aquí no hace falta).
+create schema vault; create table vault.secrets(id uuid primary key default gen_random_uuid(), name text unique, description text, secret text);
+create view vault.decrypted_secrets as select id, name, description, secret as decrypted_secret from vault.secrets;
+create function vault.create_secret(new_secret text, new_name text default null, new_description text default '') returns uuid language sql as $$ insert into vault.secrets(secret, name, description) values ($1, $2, $3) returning id $$;
+create function vault.update_secret(secret_id uuid, new_secret text default null, new_name text default null, new_description text default null) returns void language sql as $$ update vault.secrets set secret = coalesce($2, secret), name = coalesce($3, name), description = coalesce($4, description) where id = $1 $$;
 create schema supabase_migrations;
 grant usage on schema auth, storage, extensions to anon, authenticated, service_role;
 create function public.rls_auto_enable() returns void language sql as $$ select $$;
@@ -33,4 +40,5 @@ alter default privileges in schema public grant all on tables to anon, authentic
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 grant select, insert, update, delete on storage.objects to authenticated, service_role; grant select on storage.buckets to authenticated, anon, service_role;
-create table cron.job_run_details(runid bigserial primary key, jobid int, status text, return_message text, start_time timestamptz default now());
+-- Mismas columnas y orden que en pg_cron 1.6.
+create table cron.job_run_details(jobid bigint, runid bigserial primary key, job_pid int, database text, username text, command text, status text, return_message text, start_time timestamptz default now(), end_time timestamptz);
