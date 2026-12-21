@@ -28,9 +28,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 0) Sonda: ¿el staging contesta? El staging es una instancia Free que se cuelga horas bajo carga
+  # (2026-12-21: más de 2 h sin aceptar conexiones). Un staging INALCANZABLE no debe frenar la publicación a la real
+  # (decisión de Isaac, 2026-12-21). Un staging que contesta y rechaza una migración SÍ la frena (job `staging`).
+  staging-sonda:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      alcanzable: ${{ steps.sonda.outputs.alcanzable }}
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      STG_REF: vculwfdymwjfekrhwiwj
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Probar que el staging acepta conexiones
+        id: sonda
+        run: |
+          # Sin llaves no es "staging caído": es un error de configuración y se frena igual que antes.
+          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::Falta el secreto STAGING_* de $v."; exit 1; fi
+          done
+          ok=false
+          for i in 1 2 3; do
+            if supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null 2>&1 \
+               && PGPASSWORD="$SUPABASE_DB_PASSWORD" PGCONNECT_TIMEOUT=20 \
+                  psql "$(cat supabase/.temp/pooler-url)" -tAc 'select 1' 2>/dev/null | grep -qx 1; then
+              ok=true; break
+            fi
+            echo "Intento $i: el staging no contestó."; sleep 20
+          done
+          echo "alcanzable=$ok" >> "$GITHUB_OUTPUT"
+          if [ "$ok" = true ]; then
+            echo "Staging alcanzable." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::El staging no acepta conexiones. Se publica a la real SIN probar antes en staging (decisión de Isaac). Reinícialo en Supabase (Project Settings, General, Restart project): la próxima publicación le aplicará lo pendiente."
+            echo "## ⚠️ Staging inalcanzable: migraciones y funciones NO probadas en staging" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # 1) Las migraciones van PRIMERO al staging (copia de la base real). Si fallan ahí, no se toca la real.
   staging:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+    needs: staging-sonda
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging-sonda.outputs.alcanzable == 'true' }}
     uses: ./.github/workflows/staging.yml
     with:
       accion: aplicar
@@ -39,8 +82,10 @@ jobs:
   # 2) Aplica las migraciones nuevas a la base REAL ANTES de publicar la web y el APK.
   # Solo en app-login y solo si el staging pasó. Si falla, 'build' no corre y no se publica nada.
   migrate:
-    needs: staging
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
+    needs: [staging-sonda, staging]
+    # Pasa si el staging aplicó bien, o si la sonda dijo que el staging está inalcanzable (staging se salta).
+    # Si el staging contestó y FALLÓ (migración mala), result == 'failure' y no se toca la real.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && (needs.staging.result == 'success' || (needs.staging.result == 'skipped' && needs.staging-sonda.outputs.alcanzable == 'false'))) || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -129,17 +174,17 @@ jobs:
 
   # 3) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
   comparar-esquemas:
-    needs: migrate
-    if: ${{ !cancelled() && needs.migrate.result == 'success' && github.event_name == 'push' }}
+    needs: [staging, migrate]
+    if: ${{ !cancelled() && needs.migrate.result == 'success' && needs.staging.result == 'success' && github.event_name == 'push' }}
     uses: ./.github/workflows/staging.yml
     with:
       accion: comparar
     secrets: inherit
 
   build:
-    needs: [staging, migrate]
+    needs: [staging-sonda, staging, migrate]
     # Corre si migrate pasó, o si no aplicaba (PR, main, ejecución manual). Nunca si el staging falló.
-    if: ${{ !cancelled() && !inputs.solo_probar_migraciones && needs.staging.result != 'failure' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.solo_probar_migraciones && needs.staging-sonda.result != 'failure' && needs.staging.result != 'failure' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
     runs-on: ubuntu-latest
     # bash con pipefail: si "flutter build ... | tee" falla, el paso falla ahí mismo (no más adelante).
     defaults:

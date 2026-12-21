@@ -44,3 +44,9 @@
 - NO cubre: funciones de servidor (send-panic-push, send-push…), push, SMS, ni la lentitud con datos reales. Por eso el paso 8 del simulacro (pánico sube al administrador, depende de `send-panic-push`) sale "NO PROBADO" con `E2E_SIN_FUNCIONES=1`; se mira en staging.
 - Si la siembra cambia, comparar con lo que espera el simulacro: una alerta de más en el Sitio B (p. ej. "Sitio sin números de emergencia" o "Supervisor sin actividad") rompe el paso 4. Por eso la siembra pone números de emergencia y actividad previa del supervisor.
 - Medidor de solo lectura de staging: `ci/staging-diagnostico.sql` + flujo `staging-diagnostico` (transacción `read only`).
+
+## Staging inalcanzable no frena la publicación (2026-12-21, "cambio 2")
+- `build.yml` corre primero `staging-sonda`: 3 intentos de conectar al staging (`select 1`). Si contesta, todo igual que antes (staging primero, luego la real). Si NO contesta, se salta el job `staging`, la real se migra igual y el resumen del run muestra "Staging inalcanzable: NO probado en staging".
+- Si el staging contesta y rechaza una migración, `staging` falla y la real NO se toca (esa protección sigue).
+- Faltan llaves STAGING_* = error de configuración, frena (no se confunde con staging caído).
+- Al volver el staging, la siguiente publicación le aplica todo lo pendiente. `comparar-esquemas` y `build-staging` solo corren si el staging se aplicó.
