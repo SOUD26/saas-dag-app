@@ -6,7 +6,7 @@
 --   1. Una sola regla para guardar un latido (private.guard_beat_store); la usan el camino con sesión (guard_beat,
 --      misma firma: los APK viejos y la web siguen igual) y el camino con llave (guard_beat_ticket).
 --   2. El latido trae la versión de la app y, si el servicio revivió, desde cuándo estuvo dormido.
---   3. "La app del teléfono se cerró sola": aviso naranja al supervisor con el paso exacto (private.phone_sleep_check).
+--   3. "Sin señales · teléfono" (la app del teléfono se cerró sola): aviso naranja al supervisor con el paso exacto (private.phone_sleep_check).
 --   4. La lista de "teléfono preparado" viaja con el pedido de registro y con cada latido; un teléfono que dice
 --      que le falta algo no se puede aprobar (disparador en company_phones: vale para todos los caminos).
 
@@ -94,7 +94,7 @@ begin
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
   values (p_company, p_site, p_guard, 'other',
           md5('telefono_duerme|' || p_guard::text || '|' || p_site::text || '|' || to_char(p_at at time zone v_tz, 'YYYYMMDD'))::uuid,
-          'orange', 'La app del teléfono se cerró sola',
+          'orange', 'Sin señales · teléfono',
           'La app del teléfono de ' || coalesce(v_sname, 'el sitio') || ' se cerró sola en pleno turno. '
           || 'No es falla del guarda (' || coalesce(v_name, 'guarda') || '): la apagó el teléfono. No fue falta de señal ni de batería. '
           || case when cardinality(v_miss) > 0 then 'Le falta: ' || array_to_string(v_miss, ', ') || '. ' else '' end

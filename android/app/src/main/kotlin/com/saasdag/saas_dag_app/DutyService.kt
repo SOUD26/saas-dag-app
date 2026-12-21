@@ -113,10 +113,11 @@ class DutyService : Service() {
 
     private fun startLoop() {
         if (thread != null) return
-        // ¿Venía corriendo y lo cerraron? Si la última vuelta del reloj fue hace más de vuelta y media, estuvo dormido.
+        // ¿Venía corriendo y lo cerraron? Si la última vuelta del reloj fue hace más de una vuelta y un tercio (4 min),
+        // la app estuvo cerrada. Queda por debajo de la alarma de guardia (vuelta y media) para que esta siempre lo note.
         val last = BeatStore.lastTick(this)
         val now = System.currentTimeMillis()
-        if (last in 1 until now && now - last > EVERY_MS * 3 / 2 && BeatStore.sleptFrom(this) == 0L) {
+        if (last in 1 until now && now - last > EVERY_MS * 4 / 3 && BeatStore.sleptFrom(this) == 0L) {
             BeatStore.setSleptFrom(this, last)
         }
         val t = HandlerThread("saasdag-latido").also { it.start() }
@@ -292,12 +293,15 @@ class DutyService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        /** Cada vuelta del reloj la vuelve a poner para dentro de dos vueltas: solo suena si el reloj se detuvo. */
+        /**
+         * Cada vuelta del reloj la vuelve a poner para dentro de vuelta y media (4 min y medio): solo suena si el reloj
+         * se detuvo, y revive la app ANTES de los 6 min en que el servidor abre "Sin señales".
+         */
         fun armWatchdog(context: Context) {
             try {
                 val am = context.getSystemService(AlarmManager::class.java) ?: return
                 am.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + EVERY_MS * 2, watchdogIntent(context)
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + EVERY_MS * 3 / 2, watchdogIntent(context)
                 )
             } catch (_: Exception) {
             }

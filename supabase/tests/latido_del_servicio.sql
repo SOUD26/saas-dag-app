@@ -1,6 +1,6 @@
 -- Latido del servicio de turno (2026-12-21, PR 5 del plan de arreglos). El latido entra sin sesión con la llave del
 -- teléfono; trae la versión de la app y, si el servicio revivió, desde cuándo estuvo dormido: sueño largo (6 min o
--- más) o 3 en una hora = aviso naranja al supervisor "La app del teléfono se cerró sola" (uno por guarda, sitio y día). El pedido
+-- más) o 3 en una hora = aviso naranja al supervisor "Sin señales · teléfono" (uno por guarda, sitio y día). El pedido
 -- de registro lleva la lista de preparación: con algo faltando no se pide ni se aprueba. La versión se lee en la
 -- ficha del guarda. Se deshace al final. Esperado: todo "ok".
 do $$
@@ -84,7 +84,7 @@ begin
   j := public.guard_beat_ticket(tk, gen_random_uuid(), now() - interval '50 minutes', 14.6, -90.5, 10::real, 87, false, listo, false, ka, '2810',
                                 now() - interval '54 minutes');
   reset role;
-  select count(*) into n from public.alerts where guard_id = g and title = 'La app del teléfono se cerró sola';
+  select count(*) into n from public.alerts where guard_id = g and title = 'Sin señales · teléfono';
   r := r || ' | L5 sueño corto se anota sin avisar: ' || case when n = 0
        and (select slept_s from public.guard_beats where guard_id = g order by happened_at desc limit 1) between 230 and 250 then 'ok' else 'FALLA' end;
 
@@ -93,7 +93,7 @@ begin
   j := public.guard_beat_ticket(tk, gen_random_uuid(), now() - interval '10 minutes', 14.6, -90.5, 10::real, 83, false,
                                 listo || '{"autostart":false}'::jsonb, false, ka, '2810', now() - interval '30 minutes');
   reset role;
-  select * into al from public.alerts where guard_id = g and title = 'La app del teléfono se cerró sola';
+  select * into al from public.alerts where guard_id = g and title = 'Sin señales · teléfono';
   r := r || ' | L6 sueño largo avisa en naranja con sitio, guarda, batería y qué le falta: ' || case when al.severity = 'orange' and al.site_id = s
        and al.detail like 'La app del teléfono de Casa LS se cerró sola%' and al.detail like '%No es falla del guarda (Guarda Uno)%'
        and al.detail not ilike '%durm%' and al.detail like '%App cerrada de %' and al.detail like '%batería 83 %%'
@@ -106,7 +106,7 @@ begin
   j := public.guard_beat_ticket(tk, gen_random_uuid(), now() - interval '1 minute', 14.6, -90.5, 10::real, 82, false, listo, false, ka, '2810',
                                 now() - interval '9 minutes');
   reset role;
-  select count(*), max(detail) into n, e from public.alerts where guard_id = g and title = 'La app del teléfono se cerró sola';
+  select count(*), max(detail) into n, e from public.alerts where guard_id = g and title = 'Sin señales · teléfono';
   r := r || ' | L8 el segundo sueño del día se suma al mismo aviso: ' || case when n = 1 and e like '%(20 min)%' and e like '%(8 min)%' then 'ok' else 'FALLA ' || n || ' ' || coalesce(e, '') end;
 
   -- L9 tres sueños cortos en una hora: también avisa
@@ -114,12 +114,12 @@ begin
   perform public.guard_beat_ticket(tk2, gen_random_uuid(), now() - interval '50 minutes', 14.6, -90.5, 10::real, 70, false, listo, false, k2, '2810', now() - interval '53 minutes');
   perform public.guard_beat_ticket(tk2, gen_random_uuid(), now() - interval '40 minutes', 14.6, -90.5, 10::real, 70, false, listo, false, k2, '2810', now() - interval '43 minutes');
   reset role;
-  select count(*) into n from public.alerts where guard_id = g2 and title = 'La app del teléfono se cerró sola';
+  select count(*) into n from public.alerts where guard_id = g2 and title = 'Sin señales · teléfono';
   set local role anon;
   perform public.guard_beat_ticket(tk2, gen_random_uuid(), now() - interval '30 minutes', 14.6, -90.5, 10::real, 70, false, listo, false, k2, '2810', now() - interval '33 minutes');
   reset role;
   r := r || ' | L9 tres sueños cortos en una hora avisan (dos no): ' || case when n = 0
-       and (select count(*) from public.alerts where guard_id = g2 and title = 'La app del teléfono se cerró sola') = 1 then 'ok' else 'FALLA' end;
+       and (select count(*) from public.alerts where guard_id = g2 and title = 'Sin señales · teléfono') = 1 then 'ok' else 'FALLA' end;
 
   -- L10 "dormido desde" imposible (del futuro) no se cree
   set local role anon;
