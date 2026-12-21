@@ -27,6 +27,12 @@ begin
     (g2, co, 'guard', 'Guarda Dos', null, 'g2x', true);
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio A', 14.6, -90.5), (s2, co2, 'Sitio B', 14.6, -90.5);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup_off, s, co);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), adm2) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select adm2, co2, 'ficha-' || adm2, id from ses;
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
   insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title) values
     (a1, co, s, g, 'other', 'orange', 'Alerta A'), (a2, co2, s2, null, 'other', 'orange', 'Alerta B');
   insert into public.alert_messages (company_id, site_id, alert_id, author_role, kind, body) values

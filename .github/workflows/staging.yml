@@ -80,6 +80,18 @@ jobs:
       - name: Migraciones pendientes
         run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
 
+      # Antes de migrar, igual que en la real (una función nueva debe funcionar con la base de antes).
+      # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
+      # nunca manda mensajes a personas reales.
+      - name: Publicar funciones de servidor en el staging
+        run: |
+          for d in supabase/functions/*/; do
+            n=$(basename "$d")
+            flag=""
+            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
+            supabase functions deploy "$n" --project-ref "$STG_REF" $flag
+          done
+
       - name: Aplicar migraciones al staging
         run: |
           set -o pipefail
@@ -109,17 +121,6 @@ jobs:
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$STG_CRON_WATCH_URL" >/dev/null \
             <<< "select private.cron_watch_set_url(:'url');"
-
-      # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
-      # nunca manda mensajes a personas reales.
-      - name: Publicar funciones de servidor en el staging
-        run: |
-          for d in supabase/functions/*/; do
-            n=$(basename "$d")
-            flag=""
-            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
-            supabase functions deploy "$n" --project-ref "$STG_REF" $flag
-          done
 
       # Idempotente (no repite nada si ya existe): corre en cada aplicación, así el staging siempre tiene sus cuentas.
       - name: Sembrar datos de prueba (solo staging)

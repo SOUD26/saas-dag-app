@@ -10,6 +10,7 @@ import 'auth/auth_gate.dart';
 import 'config.dart';
 import 'errors/error_reporter.dart';
 import 'theme.dart';
+import 'util/timed_http.dart';
 import 'widgets/top_layer.dart';
 
 Future<void> main() async {
@@ -22,6 +23,7 @@ Future<void> main() async {
     await Supabase.initialize(
       url: AppConfig.supabaseUrl,
       anonKey: AppConfig.supabaseKey,
+      httpClient: TimedClient(), // ninguna consulta espera para siempre
     );
     runApp(const SaasDagApp());
   }, (error, stack) => ErrorReporter.report(error, stack, area: 'zona'));

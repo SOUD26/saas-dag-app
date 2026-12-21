@@ -45,6 +45,12 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s1, co, 'Casa P3', 14.6, -90.5, 100), (s9, co, 'Ajeno P3', 14.6, -90.5, 100), (so, off, 'Sitio Off P3', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s1, co), (otro_sup, s9, co);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), otro_sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select otro_sup, co, 'ficha-' || otro_sup, id from ses;
 
   a1 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Guarda fuera del puesto');
   a2 := pg_temp.al(co, s1, g, 'panic', 'red', 'Pánico');

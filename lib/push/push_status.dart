@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../alerts/web_alarm.dart';
+import '../alerts/web_alarm_banner.dart';
 import '../errors/error_reporter.dart';
 import '../supabase.dart';
 import '../theme.dart';
@@ -47,7 +49,7 @@ enum _Test { idle, sending, sent, waiting, failed }
 /// Franja de cada rol (guarda, supervisor, administración, monitoreo): dice si ESTE equipo recibe sus avisos.
 /// Nunca calla un fallo: si no se pudo preguntar, lo dice y ofrece reintentar.
 class PushStatusBanner extends StatefulWidget {
-  const PushStatusBanner({super.key, @visibleForTesting this.testInfo, @visibleForTesting this.testFailed = false, @visibleForTesting this.testAndroid});
+  const PushStatusBanner({super.key, @visibleForTesting this.testInfo, @visibleForTesting this.testFailed = false, @visibleForTesting this.testAndroid, @visibleForTesting this.testWeb});
 
   @visibleForTesting
   final PushStatusInfo? testInfo;
@@ -55,6 +57,10 @@ class PushStatusBanner extends StatefulWidget {
   final bool testFailed;
   @visibleForTesting
   final bool? testAndroid;
+
+  /// Solo para pruebas de diseño: estado del navegador (la franja de la web).
+  @visibleForTesting
+  final WebAlarmState? testWeb;
 
   @override
   State<PushStatusBanner> createState() => _PushStatusBannerState();
@@ -196,6 +202,9 @@ class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBinding
         onAction: _retry,
       );
     }
+    // En un navegador la franja dice si ESTA página suena y qué falta para que suene.
+    final webState = widget.testWeb ?? WebAlarm.instance.state.value;
+    if (webState.supported) return WebAlarmBanner(phones: info.phones, testState: widget.testWeb);
     if (info.phones.isNotEmpty) {
       return _box(
         tone: AppColors.muted,

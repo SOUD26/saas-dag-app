@@ -31,21 +31,24 @@ begin
   perform pg_temp.mods(co);
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio sin emergencia', 14.6, -90.5);
   perform private.emergency_gap_tick();
-  select count(*), max(severity) into n, sev from public.alerts where source = 'other' and source_id = s and reviewed_at is null;
+  select count(*), max(severity) into n, sev from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is null;
   r := pg_temp.t(r, 'E1 sin números: una alerta abierta roja', n = 1 and sev = 'red');
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source = 'other' and source_id = s;
+  select count(*) into n from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia';
   r := pg_temp.t(r, 'E2 repetir el reloj no duplica la alerta', n = 1);
   insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone) values (co, s, 'police', 'PNC', '110'), (co, s, 'fire', 'Bomberos', '122');
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source = 'other' and source_id = s and reviewed_at is null and case_state <> 'closed';
+  select count(*) into n from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is null and case_state <> 'closed';
   r := pg_temp.t(r, 'E3 con Policía y Bomberos la alerta se cierra', n = 0);
   update public.site_emergency_numbers set active = false where site_id = s and kind = 'fire';
   perform private.emergency_gap_tick();
-  select count(*) into n from public.alerts where source = 'other' and source_id = s and reviewed_at is null;
-  r := pg_temp.t(r, 'E4 si falta de nuevo uno, el reloj la marca sin revisar otra vez', n = 1);
-  -- HALLAZGO (no es falla de la prueba): al reabrir así, case_state queda en closed. Anotado en el PR; se arregla con el estado único de alertas.
-  select 'E4b hallazgo: case_state tras reabrir = ' || case_state into v from public.alerts where source = 'other' and source_id = s;
-  r := r || E'\n' || v;
+  select count(*) into n from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is null;
+  r := pg_temp.t(r, 'E4 si falta de nuevo uno, hay una alerta abierta otra vez', n = 1);
+  -- H-25 (2026-12-21): no revive la alerta ya revisada ni le cambia la fecha; abre una NUEVA y la vieja queda como estaba.
+  select count(*) into n from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia';
+  r := pg_temp.t(r, 'E4b es una alerta nueva: la anterior sigue revisada (2 en total)', n = 2
+    and (select count(*) from public.alerts where site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is not null and review_note = 'Se cargaron los números de emergencia.') = 1);
+  select case_state into v from public.alerts where site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is null;
+  r := pg_temp.t(r, 'E4c la nueva nace abierta (ya no queda "closed" como al revivir la vieja)', v = 'open' or v = 'escalated');
   raise exception E'\nINFORME:\n%', r;
 end $$;

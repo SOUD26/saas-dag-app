@@ -60,7 +60,7 @@ void main() {
     await checkLayout(tester, () => PushPeopleCard(testRows: rows), label: 'Quién recibe avisos');
     expect(find.text('No recibe avisos'), findsNWidgets(2));
     expect(find.text('Recibe avisos'), findsNWidgets(2));
-    expect(find.textContaining('2 de 4 personas no tienen teléfono registrado'), findsOneWidget);
+    expect(find.textContaining('2 de 4 personas no tienen dónde recibir ahora'), findsOneWidget);
   });
 
   testWidgets('Lista larga: abre con los que no reciben y deja ver a todos', (tester) async {
@@ -78,7 +78,19 @@ void main() {
 
   testWidgets('Lista: todos reciben', (tester) async {
     await checkLayout(tester, () => PushPeopleCard(testRows: [person('Sahir', 'supervisor', labels: ['Moto G'])]), label: 'Todos reciben');
-    expect(find.text('Todos tienen un teléfono donde les suenan las alarmas.'), findsOneWidget);
+    expect(find.textContaining('Todos tienen dónde les suenen las alarmas'), findsOneWidget);
+  });
+
+  testWidgets('Lista: quien tiene la página abierta cuenta como que recibe, y se dice que es solo mientras siga abierta', (tester) async {
+    final rows = [
+      {...person('Josselyn', 'company_admin'), 'web': true},
+      person('Operador de Monitoreo', 'monitoreo'),
+    ];
+    await checkLayout(tester, () => PushPeopleCard(testRows: rows), label: 'Página abierta');
+    expect(find.text('Recibe avisos'), findsOneWidget);
+    expect(find.text('No recibe avisos'), findsOneWidget);
+    expect(find.textContaining('solo con la página abierta'), findsOneWidget);
+    expect(find.textContaining('1 de 2 personas no tiene dónde recibir ahora'), findsOneWidget);
   });
 
   testWidgets('Lista: si no carga, lo dice (no desaparece ni dice que todos reciben)', (tester) async {
