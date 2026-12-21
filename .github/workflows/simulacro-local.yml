@@ -4,15 +4,12 @@ name: simulacro-local
 # (ci/fila-e2e.sh) y varias corridas pueden ir a la vez. Staging queda para revisar con datos parecidos a los reales.
 # NO cubre: avisos push, SMS ni funciones de servidor con claves (no están levantadas aquí); tampoco la lentitud con
 # datos reales (la base nace casi vacía).
-# Por ahora corre solo cuando cambian sus propios archivos y mientras se comprueba que da lo mismo que el de staging.
+# Corre en TODO pull request hacia app-login (sin filtro de rutas): la regla de fusión (ruleset proteger-app-login) lo exige,
+# y un chequeo exigido que no corre dejaría el PR esperando para siempre. El simulacro de staging NO se exige (Isaac, 2026-12-21).
 # `jwt_exp` (segundos) deja comparar permiso de entrada de 5 min contra 1 h sin tocar ningún staging.
 on:
   pull_request:
     branches: [app-login]
-    paths:
-      - 'ci/sembrar-e2e-local.sh'
-      - 'supabase/local/**'
-      - '.github/workflows/simulacro-local.yml'
   workflow_dispatch:
     inputs:
       jwt_exp:
