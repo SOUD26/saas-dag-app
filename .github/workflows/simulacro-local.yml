@@ -28,13 +28,20 @@ concurrency:
 
 jobs:
   local:
+    # Dos corridas a la vez, cada una con su base: permiso de entrada de 1 h (como la real) y de 5 min (como staging).
+    strategy:
+      fail-fast: false
+      matrix:
+        jwt: ['3600', '300']
+    name: local (permiso ${{ matrix.jwt }} s)
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
+      E2E_SIN_FUNCIONES: '1'
       SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
       E2E_BASE: http://localhost:8080/
-      JWT_EXP: ${{ inputs.jwt_exp || '3600' }}
+      JWT_EXP: ${{ inputs.jwt_exp || matrix.jwt }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
@@ -68,9 +75,6 @@ jobs:
           # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
           PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
 
-      - name: Dejar lista la empresa de prueba
-        run: bash ci/sembrar-e2e-local.sh
-
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -87,6 +91,10 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
+
+      # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
+      - name: Dejar lista la empresa de prueba
+        run: bash ci/sembrar-e2e-local.sh
 
       - name: Servir la web
         run: |
@@ -107,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: simulacro-local-capturas
+          name: simulacro-local-capturas-${{ matrix.jwt }}
           path: |
             e2e/capturas
             e2e/informe.md

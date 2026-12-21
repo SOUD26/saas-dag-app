@@ -286,6 +286,9 @@ async function escribir(p, textoNota) {
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
+    // El pánico sube al administrador con la función de servidor send-panic-push (la marca escalated_at): la base local
+    // del CI no la levanta. No es verde ni rojo: sale marcado NO PROBADO y se mira en staging.
+    if (process.env.E2E_SIN_FUNCIONES) return { noProbado: 'esta base no tiene las funciones de servidor (send-panic-push); se prueba en staging' };
     await esperarAPI('el pánico sube al administrador', async () => {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=id,escalated_at`);
       return r.length && r[0].escalated_at ? r[0] : null;

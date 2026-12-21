@@ -65,5 +65,10 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id, post_id)
   values ('c04d0e6f-8e6d-44fc-b87d-1e24a844395a', sitio_b, cid, '78119ec6-3bfc-4de5-975e-1d39af1f0ee4')
   on conflict do nothing;
+  -- Como en staging, el supervisor ya tiene actividad reciente: sin ella, "Supervisor sin actividad" nace antes de que su
+  -- pantalla abra y se cuela como 2.ª alerta en el Sitio B (el simulacro espera exactamente 1).
+  insert into public.supervisor_activity (user_id, company_id, last_seen_at)
+  values ('4684f5b2-cf09-4768-a6a5-67a213e2d01e', cid, now())
+  on conflict (user_id) do update set last_seen_at = now();
   raise notice 'Empresa de prueba local lista (PRUEBA Claude, 6 cuentas)';
 end $$;
