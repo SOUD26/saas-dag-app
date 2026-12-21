@@ -39,8 +39,9 @@ async function personOnce(role, { geo, email } = {}) {
   });
   await candado.vigilar(ctx); // auditoría: corta otra base y, en modo lectura, toda escritura
   const page = await ctx.newPage();
-  const p = { role, ctx, page, log: [] };
+  const p = { role, ctx, page, log: [], net: [] };
   page.on('pageerror', (e) => p.log.push('pageerror: ' + e.message.slice(0, 200)));
+  vigilarRed(p);
   await page.goto(BASE);
   await page.waitForSelector('flt-glass-pane', { state: 'attached', timeout: 90000 });
   await page.waitForSelector('flt-semantics-placeholder', { state: 'attached', timeout: 60000 }).catch(() => {});
@@ -66,6 +67,27 @@ async function personOnce(role, { geo, email } = {}) {
   await aceptarTerminos(p);
   return p;
 }
+
+// Evidencia para cuando algo falla: qué pidió la pantalla de esa persona a Supabase y qué pasó (fallos, lentas,
+// renovaciones del permiso de entrada). Se guarda un registro corto; el simulacro lo imprime al fallar un paso.
+function vigilarRed(p) {
+  const t = new Map();
+  const hora = () => new Date().toISOString().slice(11, 19);
+  const nota = (x) => { p.net.push(x); if (p.net.length > 400) p.net.shift(); };
+  const corto = (u) => u.replace(/^https?:\/\/[^/]+/, '').replace(/[?&](select|order)=[^&]*/g, '').slice(0, 90);
+  p.page.on('request', (r) => { if (/supabase\.co/.test(r.url())) t.set(r, Date.now()); });
+  p.page.on('response', (r) => {
+    const rq = r.request(); const u = r.url();
+    if (!/supabase\.co/.test(u) || !t.has(rq)) return;
+    const ms = Date.now() - t.get(rq); t.delete(rq);
+    if (/\/auth\/v1\/token/.test(u)) nota(`${hora()} RENOVACION ${r.status()} ${ms} ms`);
+    else if (r.status() >= 400 || ms > 8000) nota(`${hora()} ${rq.method()} ${corto(u)} -> ${r.status()} ${ms} ms`);
+  });
+  p.page.on('requestfailed', (rq) => { if (/supabase\.co/.test(rq.url())) { nota(`${hora()} FALLO ${rq.method()} ${corto(rq.url())} ${rq.failure()?.errorText || ''}`); t.delete(rq); } });
+  p.page.on('console', (m) => { if (m.type() === 'error') nota(`${hora()} consola: ${m.text().replace(/\s+/g, ' ').slice(0, 160)}`); });
+}
+// Últimas anotaciones de red de esa persona (una petición colgada no deja anotación hasta que falla: se ve por la hora).
+const colgadas = (p) => p.net.slice(-25);
 
 // Términos de uso (PR 71): cada cuenta los acepta en su primer ingreso. Las cuentas del simulacro también.
 async function aceptarTerminos(p) {
@@ -150,4 +172,4 @@ async function tapText(p, re, opts = {}) {
   else await tap(p, re, { timeout: opts.timeout || 15000, wait: 0 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
-module.exports = { recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
+module.exports = { colgadas, recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
