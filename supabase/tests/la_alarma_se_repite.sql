@@ -163,9 +163,14 @@ begin
   delete from auth.sessions where id = ses_sup;
   perform pg_temp.ago(a4, 6);
   n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R16 el escalón se quedó sin nadie: sube en la repetición y suena a los tres',
+  r := pg_temp.t(r, 'R16 el escalón se quedó sin nadie: en la repetición sube y avisa UNA vez a administración y monitoreo',
     (select case_state = 'escalated' from public.alerts where id = a4)
-    and pg_temp.who(a4, $q$o.dedupe_key like 'alert_ring:%'$q$) = 'Admin,Monitoreo,Supervisor');
+    and pg_temp.who(a4, $q$o.dedupe_key like 'case_auto:%'$q$) = 'Admin,Monitoreo'
+    and pg_temp.who(a4, $q$o.dedupe_key like 'alert_ring:%'$q$) = '');
+  perform pg_temp.ago(a4, 6);
+  n := private.alarm_repeat_tick();
+  r := pg_temp.t(r, 'R16b ya subida, la siguiente repetición suena a los tres',
+    pg_temp.who(a4, $q$o.dedupe_key like 'alert_ring:%'$q$) = 'Admin,Monitoreo,Supervisor');
   update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id in (a0, a4, a5);
 
   -- ══ 3. La web escucha ══
@@ -236,8 +241,23 @@ begin
   n := private.panic_admin_tick();
   r := pg_temp.t(r, 'P5 a los 5 min sin atender vuelve a sonar a supervisor, monitoreo y administración',
     pg_temp.who(p1, $q$o.kind = 'panic' and o.data ->> 'ring' = '2'$q$) = 'Admin,Monitoreo,Supervisor');
+  set local role service_role;
+  select count(*) into n from public.push_outbox_tokens(array(select o.id from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic' and o.user_id = sup));
+  reset role;
+  r := pg_temp.t(r, 'F1 sin atender, la sirena pendiente del supervisor sí tiene a qué teléfono ir', n >= 1);
   perform pg_temp.as_user(sup, ses_sup);
   perform public.attend_panic(p1, now() + interval '8 minutes');
+  reset role;
+  set local role service_role;
+  select count(*) into n from public.push_outbox_tokens(array(select o.id from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic'));
+  reset role;
+  r := pg_temp.t(r, 'F2 atendido: un reintento de la sirena pendiente ya no va a ningún teléfono', n = 0);
+  r := pg_temp.t(r, 'F3 y las sirenas sin entregar quedan vencidas, con el motivo escrito',
+    not exists (select 1 from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic' and o.sent_at is null and o.expires_at > now())
+    and exists (select 1 from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic' and o.last_error like 'ya no hizo falta%'));
+  perform pg_temp.as_user(adm);
+  r := pg_temp.t(r, 'F4 el caso lo dice como "ya no hizo falta", no como fallo',
+    exists (select 1 from jsonb_array_elements(public.alert_rings((select id from public.alerts where source = 'panic' and source_id = p1))) x where x ->> 'state' = 'moot'));
   reset role;
   r := pg_temp.t(r, 'P6 atendido: se calla la sirena de los demás, no la de quien atendió',
     pg_temp.who(p1, $q$o.kind = 'panic_attended'$q$) = 'Admin,Monitoreo');
@@ -247,6 +267,10 @@ begin
   n := private.panic_help_tick();
   r := pg_temp.t(r, 'P8 nadie marcó llegada: vuelve a sonar a TODOS (antes solo a la administración)',
     n = 1 and pg_temp.who(p1, $q$o.kind = 'panic' and o.data ->> 'ring' = '3' and o.body like 'La ayuda no marcó llegada%'$q$) = 'Admin,Monitoreo,Supervisor');
+  set local role service_role;
+  select count(*) into n from public.push_outbox_tokens(array(select o.id from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic' and o.data ->> 'ring' = '3' and o.user_id = sup));
+  reset role;
+  r := pg_temp.t(r, 'F5 reabierto: la sirena nueva sí sale', n >= 1);
   delete from auth.sessions where id = ses_sup; -- el supervisor cerró sesión con la sirena sonando
   update public.alerts set case_state = 'closed', closed_at = now(), closed_name = 'Admin', case_outcome = 'justified', reviewed_at = now(), review_outcome = 'justified'
    where source = 'panic' and source_id = p1;

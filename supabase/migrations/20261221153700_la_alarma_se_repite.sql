@@ -21,8 +21,8 @@
 --      monitoreo, y el caso lo dice (private.alert_escalate_unreachable).
 --   5. La web pregunta cada 15 s qué le toca sonar (public.web_listen) y confirma lo que sonó (public.web_heard).
 --   6. H-25: el reloj de números de emergencia ya no revive una alerta cerrada ni le cambia la fecha: abre una nueva.
--- Publicación: esta migración primero, la función send-push después. En esos minutos un pánico llega al teléfono
--- como aviso normal con sonido (no como sirena); las pantallas abiertas lo muestran igual.
+-- Publicación: la función send-push se publica ANTES que esta migración (build.yml y staging.yml), y funciona igual
+-- con la base de antes. Así nunca hay base nueva con función vieja (un pánico llegaría como aviso normal, sin sirena).
 
 -- ───────────────────────── 1. Tablas ─────────────────────────
 alter table public.push_outbox
@@ -78,14 +78,19 @@ begin
   end if;
 end $$;
 
+-- Una página abierta cuenta si puede sonar o notificar y preguntó hace poco. Única copia de esta condición.
+create or replace function private.web_hears(w public.web_listeners) returns boolean
+language sql stable set search_path to '' as $$
+  select (w.sound or w.notif) and w.last_seen > now() - interval '90 seconds'
+$$;
+
 create or replace function private.can_hear(p_user uuid) returns boolean
 language sql stable security definer set search_path to '' as $$
   select exists (select 1 from public.profiles p where p.id = p_user and p.active)
      and (exists (select 1 from public.device_tokens d
                    where d.user_id = p_user and d.session_id is not null and d.platform = 'android')
           or exists (select 1 from public.web_listeners w
-                      where w.user_id = p_user and (w.sound or w.notif)
-                        and w.last_seen > now() - interval '90 seconds'))
+                      where w.user_id = p_user and private.web_hears(w)))
 $$;
 
 -- La cola anota de qué alerta o pánico habla cada aviso (para el registro "a quién se avisó").
@@ -331,7 +336,7 @@ begin
       perform private.alert_escalate_unreachable(m.id);
     end if;
   exception when others then
-    raise warning 'alert_one_case: %', sqlerrm;
+    perform private.server_error('alert_one_case', sqlerrm);
     return new;
   end;
   return null;
@@ -358,8 +363,10 @@ begin
      for update of a skip locked
   loop
     begin
-      perform private.alert_escalate_unreachable(r.id); -- el escalón se quedó sin nadie que reciba
-      perform private.alert_ring(r.id);
+      -- Si el escalón se quedó sin nadie que reciba, sube: subir ya avisa, no se suena dos veces en la misma vuelta.
+      if not private.alert_escalate_unreachable(r.id) then
+        perform private.alert_ring(r.id);
+      end if;
       v_n := v_n + 1;
     exception when others then
       perform private.server_error('alarm_repeat_tick', sqlerrm);
@@ -502,6 +509,15 @@ begin
     v_peer := jsonb_build_object('peer', '1', 'post_name', coalesce(v_post, ''),
                                  'lat', coalesce(v_lat::text, ''), 'lng', coalesce(v_lng::text, ''),
                                  'pos_at', coalesce(to_jsonb(v_at) #>> '{}', ''));
+  end if;
+
+  -- Atendido o cerrado: la sirena que todavía no se entregó ya no debe salir (un reintento la encendería en un
+  -- teléfono después del "atendido" y nada la apagaría). Se da por vencida y queda dicho por qué.
+  if p_reason in ('attended', 'closed') then
+    update public.push_outbox o
+       set expires_at = now(), last_error = 'ya no hizo falta: se atendió antes de entregarlo'
+     where o.subject_id = e.id and o.kind = 'panic' and o.sent_at is null and o.web_heard_at is null
+       and o.expires_at > now();
   end if;
 
   for r in select * from private.panic_audience(e.id, p_reason) loop
@@ -662,6 +678,11 @@ language sql stable security definer set search_path to '' as $$
    where o.id = any (p_ids)
      and case when o.kind = 'session_revoked' then d.session_id is null
               when o.kind = 'panic_closed' then true
+              -- La sirena solo sale si el pánico sigue abierto y sin atender en este instante (también en un reintento).
+              when o.kind = 'panic' then d.session_id is not null
+                   and exists (select 1 from public.profiles p where p.id = o.user_id and p.active)
+                   and exists (select 1 from public.panic_events e
+                                where e.id = o.subject_id and e.attended_at is null and e.closed_at is null)
               else d.session_id is not null
                    and exists (select 1 from public.profiles p where p.id = o.user_id and p.active)
          end;
@@ -678,6 +699,7 @@ language sql stable security definer set search_path to '' as $$
            'phone', o.sent_at is not null,
            'web', o.web_heard_at is not null,
            'state', case when o.sent_at is not null or o.web_heard_at is not null then 'ok'
+                         when o.last_error like 'ya no hizo falta%' then 'moot'
                          when o.last_error = 'sin teléfono registrado' then 'nowhere'
                          when o.tries >= 3 or o.expires_at < now() then 'failed'
                          else 'pending' end)
@@ -688,6 +710,7 @@ language sql stable security definer set search_path to '' as $$
      and (o.kind = 'panic' or (o.kind = 'alert' and o.data ? 'ring'))
     join public.profiles p on p.id = o.user_id
    where a.id = p_alert
+     and (a.company_id = private.user_company() or private.user_role()::text = 'super_admin')
 $$;
 
 -- Quien puede ver la alerta (la política de `alerts` decide) ve a quién se avisó y si tenía dónde recibir.
@@ -759,7 +782,7 @@ language sql stable security definer set search_path to '' as $$
                        and d.session_id = nullif((select auth.jwt()) ->> 'session_id', '')::uuid),
     'web_here', exists (select 1 from public.web_listeners w
                          where w.session_id = nullif((select auth.jwt()) ->> 'session_id', '')::uuid
-                           and (w.sound or w.notif) and w.last_seen > now() - interval '90 seconds'),
+                           and private.web_hears(w)),
     'phones', coalesce((
       select jsonb_agg(jsonb_build_object('label', d.device_label, 'since', d.updated_at,
                                           'here', d.session_id = nullif((select auth.jwt()) ->> 'session_id', '')::uuid)
@@ -785,7 +808,7 @@ begin
         'rank', case p.role when 'company_admin' then 1 when 'monitoreo' then 2 when 'supervisor' then 3 else 4 end,
         'phones', (select count(*) from public.device_tokens d where d.user_id = p.id and d.session_id is not null),
         'web', exists (select 1 from public.web_listeners w
-                        where w.user_id = p.id and (w.sound or w.notif) and w.last_seen > now() - interval '90 seconds'),
+                        where w.user_id = p.id and private.web_hears(w)),
         'labels', coalesce((select jsonb_agg(coalesce(d.device_label, 'Teléfono') order by d.updated_at desc)
                               from public.device_tokens d where d.user_id = p.id and d.session_id is not null), '[]'::jsonb),
         'since', (select max(d.updated_at) from public.device_tokens d where d.user_id = p.id and d.session_id is not null),

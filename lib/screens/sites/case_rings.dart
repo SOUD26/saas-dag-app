@@ -28,6 +28,7 @@ class CaseRings extends StatelessWidget {
         ),
       'nowhere' => ('SIN dónde recibir avisos', AppColors.danger, Icons.notifications_off_rounded),
       'failed' => ('NO se pudo entregar', AppColors.danger, Icons.error_outline_rounded),
+      'moot' => ('ya no hizo falta: se atendió antes de entregarlo', AppColors.muted, Icons.remove_circle_outline_rounded),
       _ => ('enviando…', AppColors.muted, Icons.schedule_rounded),
     };
   }

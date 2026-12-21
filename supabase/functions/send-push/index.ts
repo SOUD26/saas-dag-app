@@ -137,7 +137,9 @@ Deno.serve(async (req: Request) => {
   for (const r of claimed) {
     const mine = ((tokens ?? []) as Tok[]).filter((t) => t.outbox_id === r.id);
     if (mine.length === 0) {
-      await db.from("push_outbox").update({ last_error: "sin teléfono registrado" }).eq("id", r.id);
+      // Un pánico que se atendió mientras tanto ya quedó vencido con su motivo: no se le pisa.
+      await db.from("push_outbox").update({ last_error: "sin teléfono registrado" }).eq("id", r.id)
+        .gt("expires_at", new Date().toISOString());
       continue;
     }
     const ttl = Math.max(60, Math.floor((new Date(r.expires_at).getTime() - Date.now()) / 1000));
