@@ -94,7 +94,8 @@ jobs:
 
       - name: Aviso si falta la dirección del vigilante externo
         if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL == '' }}
-        run: echo "::warning::Falta el secreto CRON_WATCH_URL: si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
+        run: |
+          echo "::warning::Falta el secreto CRON_WATCH_URL. Si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
 
       # Funciones de servidor: solo las que cambiaron en este push, DESPUÉS de las migraciones
       # (el staging ya las probó antes). Antes esto se hacía a mano y se olvidaba.
