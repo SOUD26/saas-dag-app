@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
-import 'package:saas_dag_app/place.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 
 /// PR 4 del plan de arreglos: el pánico del guarda sale por su carril y la pantalla no dice lo que no pasó.
@@ -96,13 +95,5 @@ void main() {
     });
     test('GPS apagado', () => expect(why(LocationPermission.always, on: false, fix: false), contains('GPS está apagado')));
     test('sin lectura', () => expect(why(LocationPermission.always, fix: false), contains('lugar abierto')));
-
-    test('una posición vieja no prueba la llegada', () {
-      final old = Place(lat: 14.6, lng: -90.5, at: t0.subtract(const Duration(minutes: 30)));
-      final fresh = Place(lat: 14.6, lng: -90.5, at: t0.subtract(const Duration(seconds: 20)));
-      expect(isFreshFix(old, t0), isFalse);
-      expect(isFreshFix(fresh, t0), isTrue);
-      expect(isFreshFix(Place.none, t0), isFalse);
-    });
   });
 }

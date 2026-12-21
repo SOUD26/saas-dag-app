@@ -77,7 +77,7 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 | SMS "sin atender" | El teléfono, si a los 2 min el servidor dice que nadie atendió (`panic_lane_state`) | Se evita si alguien atiende o si el guarda marcó "fue un error" | Misma cadena | Igual que arriba |
 | Pánico del supervisor | Supervisor (SOS) → `trigger_panic` (cola `PanicOutbox`) | Administrador | La misma cadena del pánico (PR 182, sin cambios), sin contarse a sí mismo | SMS a los 12 s por la misma función confirmada |
 | "Voy en camino" | Supervisor/monitoreo/administrador (`attend_panic`) | "Llegué" o cierre | El guarda lo ve en su pantalla (carril: `panic_lane_state`; con sesión: `panic_events`) | Sin respuesta: "No quedó marcado" y el pánico sigue sonando a los demás |
-| "Llegué al sitio" | Supervisor/administrador (`panic_arrive`, GPS de ahora dentro del radio) | Cierre del caso | El guarda ve "LA AYUDA LLEGÓ" | Sin GPS/permiso: no se acepta y se dice por qué; queda anotado en el caso |
+| "Llegué al sitio" | Supervisor/administrador (`panic_arrive`, GPS leído en el momento, dentro del radio) | Cierre del caso | El guarda ve "LA AYUDA LLEGÓ" | Sin GPS/permiso: no se acepta y se dice por qué; queda anotado en el caso |
 
 ### Una regla, un dueño
 - **A qué sitio va el pánico de un guarda:** `private.panic_site_for` (el elegido si es suyo → puesto recibido → turno abierto o más reciente → primer sitio asignado). La usan `trigger_panic` y `private.panic_by_ticket`. Un guarda sin ningún sitio recibe 22023 con el texto para la pantalla.

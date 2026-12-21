@@ -19,9 +19,6 @@ String? arrivalGpsProblem({required LocationPermission permission, required bool
   return null;
 }
 
-/// Una llegada se prueba con una lectura de AHORA: la última posición guardada (de hace rato) no vale.
-bool isFreshFix(Place p, DateTime now) => p.hasFix && p.at != null && now.difference(p.at!).abs() <= const Duration(minutes: 2);
-
 /// Lee la ubicación para "Llegué al sitio" con tope en cada paso: pedir el permiso (20 s) y leer el GPS (20 s).
 Future<({Place place, String? problem})> readArrivalGps() async {
   var perm = LocationPermission.unableToDetermine;
@@ -34,9 +31,11 @@ Future<({Place place, String? problem})> readArrivalGps() async {
     }
     final allowed = perm == LocationPermission.always || perm == LocationPermission.whileInUse;
     on = allowed && await Geolocator.isLocationServiceEnabled();
+    // Lectura pedida AHORA al teléfono: si falla no hay llegada. No se usa la última posición guardada
+    // (`readPlace` cae en ella), porque una posición de hace rato no prueba que ya llegó.
     if (on) {
-      final read = await readPlace(limit: const Duration(seconds: 20));
-      if (isFreshFix(read, DateTime.now())) place = read;
+      place = Place.fromPosition(await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20))));
     }
   } on Exception {
     // El motivo sale de lo que sí se supo (permiso, GPS); sin lectura no hay llegada.
