@@ -144,6 +144,13 @@ class PanicHelpStatus {
           closed: r['closed_at'] != null,
         );
 
+  /// El mismo estado, dicho para quien responde (franja de pánico abierto de administración, supervisor y monitoreo).
+  String get forStaff {
+    if (arrivedName != null) return 'AYUDA EN EL SITIO ($arrivedName)';
+    if (attendedName != null) return 'ATENDIDO ($attendedName va en camino)';
+    return 'SIN ATENDER';
+  }
+
   /// (título, detalle) que ve el guarda. Nunca dice que alguien lo recibió si el servidor no lo sabe.
   /// Con [progress] (carril propio del teléfono) el envío se cuenta con lo que de verdad pasó.
   (String, String) text({required bool queued, PanicProgress? progress}) {

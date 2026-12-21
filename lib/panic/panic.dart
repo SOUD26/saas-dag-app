@@ -20,6 +20,7 @@ import '../push/notice_router.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
 import 'panic_arrive_gps.dart';
+import 'panic_open_banner.dart';
 import '../screens/sites/alert_chat.dart' show AlertChatPage;
 import '../screens/sites/case_panel.dart' show closeCaseFlow;
 import '../screens/sites/site_location.dart' show MapButtons;
@@ -490,6 +491,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   // "Ayuda en camino" que la persona redujo con OCULTAR: queda como pastilla naranja hasta marcar la llegada.
   final Set<String> _mineHidden = {};
   bool _arriving = false;
+  // Todos los pánicos abiertos de la empresa (atendidos o no): la franja roja fija de arriba.
+  List<Map<String, dynamic>> _banner = [];
   // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
   ({String id, String text})? _notice;
   Timer? _poll;
@@ -583,6 +586,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   void dispose() {
     if (widget.testOpen == null) {
       TopLayer.detach(this);
+      // Igual que detach: se llama desde dispose(), no se puede redibujar en este mismo cuadro.
+      WidgetsBinding.instance.addPostFrameCallback((_) => TopLayer.topInset.value = 0);
       WidgetsBinding.instance.removeObserver(this);
       NoticeRouter.instance.pending.removeListener(_attendNotice);
       if (_listensOnWeb) {
@@ -647,6 +652,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         _mineHidden.remove(e['id']);
       }
       await _loadMine(since);
+      await _loadBanner();
       _syncAlarm();
     } catch (_) {
       // Sin señal: se reintenta con el sondeo.
@@ -682,6 +688,43 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     } catch (_) {
       // Sin señal: se queda lo que había.
     }
+  }
+
+  bool get _hasBanner =>
+      const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
+
+  /// Pánicos abiertos que este usuario puede ver (los permisos de la base deciden cuáles), atendidos o no y sin
+  /// tope de horas: mientras el caso siga abierto, la franja sigue arriba.
+  Future<void> _loadBanner() async {
+    if (!_hasBanner) return;
+    try {
+      final rows = await supabase
+          .from('panic_events')
+          .select('id, sender_name, created_at, happened_at, attended_at, attended_name, help_arrived_at, help_arrived_name, help_eta, closed_at, sites(name)')
+          .isFilter('closed_at', null)
+          .order('created_at', ascending: false)
+          .limit(20);
+      if (!mounted) return;
+      setState(() => _banner = PanicOpenBanner.sortForBanner(List<Map<String, dynamic>>.from(rows as List)));
+    } catch (_) {
+      // Sin señal: se queda la última lectura; el sondeo la corrige.
+    }
+  }
+
+  /// "Abrir" de la franja: lleva al caso del pánico. No atiende ni cierra nada.
+  Future<void> _openBannerCase(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    if (!mounted) return;
+    if (id == null) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso: no hubo respuesta. Toque de nuevo.')));
+      return;
+    }
+    final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String?;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: siteName, onChanged: _load),
+    ));
+    if (mounted) await _load();
   }
 
   /// "ATENDER: VOY EN CAMINO" desde la pantalla roja del teléfono bloqueado (nativa): la app lo envía aquí.
@@ -949,6 +992,13 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     final current = _full.isNotEmpty ? _full.first : (showMine ? mineShown.first : null);
     final reduced = [for (final e in _open) if (_minimized.containsKey(e['id'])) e];
     final isMine = current != null && _mine.containsKey(current['id']);
+    // La franja va cuando no está la pantalla grande (que ya lo dice todo). Las pantallas se bajan su alto.
+    final banner = current == null && !showGap && _banner.isNotEmpty;
+    final pillTop = 6 + (banner ? PanicOpenBanner.height : 0.0);
+    final inset = banner ? PanicOpenBanner.height : 0.0;
+    if (TopLayer.topInset.value != inset) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => TopLayer.topInset.value = inset);
+    }
     return Stack(
       children: [
         // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
@@ -999,6 +1049,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               child: SafeArea(child: _alertView(current, isMine)),
             ),
           ),
+        if (banner)
+          Positioned(top: 0, left: 0, right: 0, child: PanicOpenBanner(rows: _banner, onOpen: _openBannerCase)),
         // "Ayuda en camino" oculta: pastilla naranja arriba. Toca para volver y marcar "Llegué al sitio".
         if (current == null && reduced.isEmpty && mineHidden.isNotEmpty)
           Positioned(
@@ -1009,7 +1061,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               child: Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: EdgeInsets.only(top: pillTop),
                   child: Material(
                     color: Colors.orange.shade900,
                     elevation: 6,
@@ -1044,7 +1096,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               child: Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: EdgeInsets.only(top: pillTop),
                   child: Material(
                     color: _red,
                     elevation: 6,

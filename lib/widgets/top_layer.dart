@@ -21,12 +21,20 @@ class TopLayer extends StatelessWidget {
 
   static void changed() => _changes.value++;
 
+  /// Espacio que la capa ocupa arriba de forma fija (la franja de pánico abierto): las pantallas se bajan ese
+  /// tanto para que la franja no tape su barra ni sus botones.
+  static final ValueNotifier<double> topInset = ValueNotifier(0);
+
   @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        child,
+        ValueListenableBuilder<double>(
+          valueListenable: topInset,
+          child: child,
+          builder: (context, inset, child) => Padding(padding: EdgeInsets.only(top: inset), child: child),
+        ),
         ValueListenableBuilder<int>(
           valueListenable: _changes,
           builder: (context, _, __) => _layers.isEmpty ? const SizedBox.shrink() : _layers.last.$2(context),
