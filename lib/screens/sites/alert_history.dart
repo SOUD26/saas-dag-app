@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show kOk;
@@ -235,7 +236,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     final state = a['case_state'] as String? ?? 'open';
     final fault = a['case_outcome'] == 'fault';
     final (String, Color) st = switch (state) {
-      'closed' => (fault ? 'Cerrado · Falta: ${faultLabel(a['fault_type'] as String?)}' : 'Cerrado · Justificada', fault ? AppColors.danger : kOk),
+      'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
       'escalated' => (a['escalated_auto'] == true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
       _ => (a['review_pending'] == true ? 'Por revisar · ${faultLabel(a['suggested_fault'] as String?)}' : 'Abierto', a['review_pending'] == true ? kOrange : AppColors.navy),
     };

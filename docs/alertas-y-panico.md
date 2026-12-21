@@ -54,3 +54,28 @@
   - **A quién se avisó:** `alert_rings(alerta)` devuelve, por cada vez que sonó, cada persona y si le llegó al teléfono, a la página, no tenía dónde recibir o falló. Se ve en el caso (`sites/case_rings.dart`).
   - "Sitio sin números de emergencia": si el sitio vuelve a quedarse sin números nace una alerta NUEVA (antes se revivía la vieja).
   - Pruebas: `supabase/tests/la_alarma_se_repite.sql`, `test/la_alarma_se_repite_test.dart` y pasos 0, 1 y 8 del simulacro.
+
+## La causa terminó: "volvió sola" (2026-12-21, caso real #324)
+**Problema:** la escalera solo preguntaba "¿alguien respondió?". El teléfono volvió a las 16:57 y a las 17:00 la alerta pasó igual al administrador con número de caso; a las 17:03 la cerró el sistema como "Justificada". Ninguna función era dueña de "la causa terminó".
+
+**Regla y dueñas** (vigiladas por R4 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
+- Leer: `private.alert_cause_over(alerta)`. La usan la escalera (`case_escalate_tick`, `alert_escalate_unreachable`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
+- Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera).
+- Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
+- Texto de una alerta cerrada en pantalla: `closedLabel` (`lib/alerts/alert_return.dart`). Lo que cerró el sistema dice "Se cerró sola", nunca "Justificada".
+
+| Evento | Lo abre | Lo cierra | A quién le llega | Si falta teléfono, señal o permiso |
+|---|---|---|---|---|
+| Sin señales / fuera del puesto / sin ubicación | `presence_check` | la señal que vuelve (`alert_cause_end`) o una persona | escalera normal | sigue escalando mientras dure |
+| Pregunta "¿Qué pasó?" (solo Sin señales) | `alert_return_settle`, una vez por regreso | la respuesta del guarda (`guard_return_answer`, idempotente por alerta) | guarda: aviso `que_paso` y franja en Inicio | sin permiso de avisos sale igual al abrir la app; la respuesta sin señal espera en la cola |
+| Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
+| Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | sin dato del teléfono no se compara |
+| Tercera vez en 7 días | `alert_return_settle` | una persona | caso con número, "se repite" | igual |
+
+**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, app cerrada (no es falla del guarda: se cierra sin preguntar). Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+
+**Publicación:** primero la migración, después el APK. Un APK anterior no manda el dato ni sabe preguntar: su alerta se pausa al volver y se cierra sola cuando los latidos son estables.
+
+**Reincidente:** una verificación ya justificada o marcada falsa alarma no cuenta como falta (`AVerif.countsAsFault`).
+
+**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno.

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -189,13 +190,15 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
-Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs) {
+Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   final attended = msgs.any((m) => m['author_role'] != 'guard');
   final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
+      : back?.hold == true
+      ? ('Volvió sola', AppColors.muted)
       : cover == 'en_camino'
       ? ('En camino', kYellow)
       : cover == 'cubierto'
@@ -425,6 +428,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Map<String, dynamic>? _alert;
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
   bool _locAsked = false;
+  AlertReturn? _return; // la causa terminó sola: duración y respuesta (lo carga el expediente)
   List<Map<String, dynamic>> _msgs = [];
   bool _loaded = false;
   bool _failed = false;
@@ -659,9 +663,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
         children: [
           Row(children: [
             Expanded(
-              child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+              child: Text(_return == null ? title : '$title · ${_return!.duration}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
             ),
-            alertStatusPill(a, _msgs),
+            alertStatusPill(a, _msgs, back: _return),
           ]),
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty)
             Padding(
@@ -674,7 +678,8 @@ class _AlertChatPageState extends State<AlertChatPage> {
                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               ),
             ),
-          if (a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
+          // "Hace N min" solo dice algo mientras la alerta sigue abierta.
+          if (!resolved && a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
             const SizedBox(height: 10),
             Text(
                 'Última ubicación del guarda${_loc?['beat_at'] is String ? ' · ${agoFrom(DateTime.tryParse(_loc!['beat_at'] as String))}' : ''}'
@@ -696,6 +701,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
               alertId: widget.alertId,
+              onReturn: (r) {
+                if (mounted) setState(() => _return = r);
+              },
               onChanged: _changed),
           if (_msgs.isEmpty)
             const Padding(

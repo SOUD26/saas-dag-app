@@ -45,6 +45,7 @@ import 'guard_beat.dart';
 import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
 import 'pending_report_banner.dart';
+import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'readers.dart' show newId;
 import '../supervisor/shift_cover.dart' show coverArrive;
@@ -83,6 +84,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_openCaseNotice);
     NoticeRouter.instance.pending.addListener(_voyNotice);
+    NoticeRouter.instance.pending.addListener(_returnNotice);
     unawaited(PanicVoy.resume());
     unawaited(_voyNotice());
     _open();
@@ -95,6 +97,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     NoticeRouter.instance.pending.removeListener(_openCaseNotice);
     NoticeRouter.instance.pending.removeListener(_voyNotice);
+    NoticeRouter.instance.pending.removeListener(_returnNotice);
     DutyPhone.otherSince.removeListener(_changed);
     PanicContext.guardSend = null;
     PanicContext.guardCancel = null;
@@ -338,6 +341,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     } finally {
       _voying = false;
     }
+  }
+
+  /// Se tocó el aviso "¿Qué pasó?": se va a Inicio, donde la pregunta se abre sola (ReturnQuestionBanner).
+  void _returnNotice() {
+    if (NoticeRouter.instance.take(NoticeRouter.isReturnQuestion) != null && mounted) setState(() => _tab = 0);
   }
 
   /// Se tocó un aviso de caso (cierre, respuesta): se abre esa conversación. Nunca encima de un ingreso o salida
@@ -1220,6 +1228,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
+        ReturnQuestionBanner(session: s),
         if (s.pendingReport != null)
           PendingReportBanner(
             panicId: s.pendingReport!['panic_id'] as String?,
