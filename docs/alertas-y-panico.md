@@ -65,7 +65,7 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 | P2 | SOS sin internet (datos y Wi-Fi apagados, línea viva) | "ENVIANDO POR MENSAJE…" y luego "MENSAJE ENVIADO a N personas" solo con la confirmación de Android; llega el SMS a supervisor, monitoreo, compañeros y administración | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 2 |
 | P3 | SOS en modo avión (sin internet ni línea) | "SIN SEÑAL: NO HA SALIDO"; al volver la señal sale solo en ≤10 s | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 3 |
 | P4 | SOS con un registro trabado en la cola | El pánico sale igual (no usa la cola) | Guarda (APK) | `GuardStore.nextToSend` (respaldo) + Redmi paso 4 |
-| P5 | SOS y la app se quita de recientes | El servicio propio sigue insistiendo (notificación "Enviando pánico") | Guarda (APK) | Redmi paso 5 |
+| P5 | SOS y la app se quita de recientes | El servicio propio sigue insistiendo (notificación "Pánico" con el estado) | Guarda (APK) | Redmi paso 5 |
 | P6 | SOS sin sitio elegido o con un sitio viejo guardado | El pánico cae en el sitio del guarda (puesto recibido, turno, asignación) | Guarda | `panico_carril_propio.sql` C1-C3 |
 | P7 | SOS 2 s en la barra del supervisor | Mismo botón que el guarda; cola propia con reintento y SMS a los 12 s | Supervisor (APK y web) | `sos_supervisor_test.dart`; Redmi paso 6 |
 | P8 | "LLEGUÉ AL SITIO" sin permiso de ubicación, con GPS apagado o sin lectura | El motivo exacto dentro de la pantalla roja, en ≤40 s; nunca se queda "LEYENDO GPS…" | Supervisor, administrador | `panico_carril_propio_test.dart`; Redmi paso 7 |
