@@ -76,6 +76,13 @@ jobs:
             --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
           ls -la build/app/outputs/flutter-apk/
 
+      # Reglas del latido que no dependen de Android (NoDutyRule: cuándo se apaga solo el servicio de turno).
+      # Va después de compilar: usa el Kotlin ya compilado y el gradlew que deja `flutter build`.
+      - name: Pruebas de Kotlin (reglas del latido)
+        run: |
+          cd android
+          ./gradlew :app:testReleaseUnitTest --console=plain
+
       # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
       - name: Esperar turno en la fila de pruebas de punta a punta
         id: fila

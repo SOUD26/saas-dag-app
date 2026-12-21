@@ -35,6 +35,8 @@ object BeatSender {
 
     /** Cuánto debe sostener el servidor "ya no hay turno" antes de apagar: casi una vuelta del reloj. */
     private const val CONFIRM_MS = 150_000L
+    /** Dos "ya no hay turno" son seguidos si entre uno y otro pasó a lo más vuelta y media del reloj. */
+    private const val FRESH_MS = DutyService.EVERY_MS * 3 / 2
     /** Límite TOTAL de un envío, incluida la búsqueda del nombre del servidor (que no respeta los otros límites). */
     private const val POST_LIMIT_MS = 25_000L
 
@@ -132,13 +134,13 @@ object BeatSender {
                 val noDuty = o.optBoolean("off_turn", false) || o.optBoolean("other_phone", false) ||
                     !o.optBoolean("on_post", true)
                 BeatStore.delivered(c, text, o.optBoolean("stored", false), !noDuty, System.currentTimeMillis())
-                return if (noDuty && BeatStore.serverSaysNoDuty(c, CONFIRM_MS)) Result.ENDED else Result.SENT
+                return if (noDuty && BeatStore.serverSaysNoDuty(c, CONFIRM_MS, FRESH_MS)) Result.ENDED else Result.SENT
             }
             // 401/403 = la llave ya no vale (vencida o cuenta desactivada): tampoco se sigue mandando.
             // Otro 4xx = el servidor no lo acepta: reintentar lo mismo no lo arregla.
             if (code == 401 || code == 403) {
                 BeatStore.refused(c)
-                if (BeatStore.serverSaysNoDuty(c, CONFIRM_MS)) return Result.ENDED
+                if (BeatStore.serverSaysNoDuty(c, CONFIRM_MS, FRESH_MS)) return Result.ENDED
             }
             return if (code >= 500 || code == 408 || code == 429) Result.OFFLINE else Result.REFUSED
         } catch (_: Exception) {

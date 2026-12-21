@@ -33,7 +33,7 @@ object BeatStore {
     fun clearDuty(c: Context) {
         p(c).edit().putBoolean("active", false).remove("lastTick").remove("lastTickUp").remove("lastTickBoot")
             .remove("sleptFrom").remove("lastResult").remove("lastOkAt").remove("lastStoredAt").remove("authBad")
-            .remove("dutySince").remove("noDutySince").apply()
+            .remove("dutySince").remove("noDutySince").remove("noDutyLast").apply()
     }
 
     /** Datos para mandar el latido sin sesión. La llave es la del teléfono (la misma del pánico sin sesión). */
@@ -110,7 +110,7 @@ object BeatStore {
     fun delivered(c: Context, body: String, stored: Boolean, onDuty: Boolean, at: Long) {
         val e = p(c).edit().putString("lastResult", body).putLong("lastOkAt", at).putBoolean("authBad", false).remove("sleptFrom")
         if (stored) e.putLong("lastStoredAt", at)
-        if (stored && onDuty) e.remove("noDutySince")
+        if (stored && onDuty) e.remove("noDutySince").remove("noDutyLast")
         e.apply()
     }
 
@@ -118,17 +118,17 @@ object BeatStore {
     fun refused(c: Context) { p(c).edit().putBoolean("authBad", true).apply() }
 
     /**
-     * El servidor dijo que este teléfono ya no tiene turno (sin turno, de turno en otro teléfono, o llave rechazada).
-     * Devuelve true cuando lo repite al menos [confirmMs] después de la primera vez: una sola respuesta puede ser una
-     * carrera (el relevo en curso, el inicio de turno todavía en la cola). Un latido que sí cuenta borra la cuenta.
+     * El servidor dijo que este teléfono ya no tiene turno (sin turno, de turno en otro teléfono, el puesto ya no es
+     * suyo, o llave rechazada). Devuelve true cuando queda confirmado: dos respuestas seguidas (NoDutyRule). Un
+     * latido que sí cuenta borra la racha, y una respuesta vieja (rato sin señal) no cuenta.
      */
-    fun serverSaysNoDuty(c: Context, confirmMs: Long): Boolean {
-        val now = System.currentTimeMillis()
-        val since = p(c).getLong("noDutySince", 0L)
-        if (since <= 0L || since > now) {
-            p(c).edit().putLong("noDutySince", now).apply()
-            return false
-        }
-        return now - since >= confirmMs
+    fun serverSaysNoDuty(c: Context, confirmMs: Long, freshMs: Long): Boolean {
+        val sp = p(c)
+        val (st, ended) = NoDutyRule.next(
+            NoDutyRule.State(sp.getLong("noDutySince", 0L), sp.getLong("noDutyLast", 0L)),
+            System.currentTimeMillis(), confirmMs, freshMs
+        )
+        sp.edit().putLong("noDutySince", st.since).putLong("noDutyLast", st.last).apply()
+        return ended
     }
 }
