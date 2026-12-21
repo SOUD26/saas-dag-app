@@ -69,7 +69,8 @@ Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (reside
 ## Contrato primero y revisor independiente (Isaac, 2026-12-19)
 Detalle en `docs/contrato-y-revision.md`. Resumen:
 - **Una regla, un lugar:** cada regla de negocio vive en una sola función definida en el contrato del módulo. Antes de escribirla, buscar si ya existe (`grep` en `supabase/migrations` y `lib`) y reutilizarla. Prohibido duplicarla.
-- **Revisor independiente:** todo PR que toque base, alertas o turnos pasa por otro Claude (Fable) que no participó; recibe solo el PR y el contrato. Sin "pasa" por escrito, no se fusiona. El hilo que construye lo pide al coordinador.
+- **Revisor independiente:** todo PR que toque base, alertas o turnos pasa por otro Claude (Opus, decisión 2026-12-20) que no participó; recibe solo el PR y el contrato. Sin "pasa" por escrito, no se fusiona. El hilo que construye lo pide al coordinador.
+- **Requisito sin botón, pantalla, rol y prueba de punta a punta no se construye; lo que toca vida solo es "hecho" visto en el móvil real en Seguridad Guatemala. Tabla abre/cierra/llega con acuse, prueba que falla primero y orden de publicación: `docs/contrato-y-revision.md` §5 a 8. PR de alertas/turnos/relojes sin contrato: se detiene y avisa al coordinador.**
 - **Pruebas de coherencia:** todo PR que cambie lo que ve un rol debe dejarlas en verde (qué ve cada rol vs. la base, con datos como Seguridad Guatemala).
 
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
