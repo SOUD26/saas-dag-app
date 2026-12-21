@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: matriz-roles
@@ -29,13 +30,18 @@ jobs:
     # Un PR de un fork no recibe secretos: no corre.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 215 # fila (hasta 170) + el ataque (hasta 40)
     env:
       STG_REF: vculwfdymwjfekrhwiwj
       SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
       STG_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
     steps:
       - uses: actions/checkout@v4
+      # De uno en uno con el simulacro y demás pruebas contra el staging: la Free se ahoga si corren juntas.
+      - name: Esperar turno en la fila de pruebas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
