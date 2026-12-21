@@ -155,6 +155,23 @@ begin
   select count(*) into n from private.cron_failing;
   r := r || E'\nH5 cuando esa corrida termina bien vuelve la señal normal: ' || case when t = 'https://vigilante.example/abc' and n = 0 then 'ok' else 'FALLA (' || t || ',' || n || ')' end;
 
+  -- Un incidente ya recuperado no vuelve a sonar: reloj de 30 s con 2 fallos seguidos y después corridas buenas.
+  perform pg_temp.ventana();
+  insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'failed'), (j_ok, 'select ok()', 'failed');
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded');
+  select count(*) into n from net.llamadas;
+  perform private.cron_watch();
+  insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded');
+  perform private.cron_watch();
+  perform private.cron_watch();
+  select count(*) filter (where url like '%/fail'), count(*) into m, n from net.llamadas where id > (select max(id) - 3 from net.llamadas);
+  r := r || E'\nH5b un reloj que ya se recuperó no vuelve a entrar en falla aunque sus fallos sigan en la ventana (falla, normal, normal, normal): '
+       || case when t like '%/fail' and m = 0 and n = 3 and not exists (select 1 from private.cron_failing) then 'ok' else 'FALLA (' || t || ',' || m || ',' || n || ')' end;
+  select count(*) filter (where ring), count(*) into n, m from private.cron_problems() where jobname = 'r-ok';
+  r := r || E'\nH5c ese reloj se sigue viendo con fallos en la ventana, pero ya no marca falla: ' || case when n = 0 and m = 1 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
+
   -- Reloj diario: un solo fallo lo pone en falla y ahí se queda "horas" (no hay corrida nueva que lo saque).
   perform pg_temp.ventana();
   insert into cron.job (jobname, schedule, command) values ('r-diario', '23 8 * * *', 'select diario()') returning jobid into m;

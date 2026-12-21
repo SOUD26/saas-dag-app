@@ -84,10 +84,11 @@ revoke all on private.cron_failing from public, anon, authenticated;
 --   ring    = el reloj ENTRA en falla (ver private.cron_failing: de ahí solo sale cuando vuelve a correr bien). La regla no depende de leer el horario de
 --             cada reloj, sino de lo que se ve en la ventana:
 --               a) reloj parado; o
---               b) el reloj falló "ahora" y no es un tropiezo suelto: ya lleva 2 fallos o más en la ventana, o en la
+--               b) la última corrida terminada del reloj falló, falló "ahora" y no es un tropiezo suelto: ya lleva 2 fallos o más en la ventana, o en la
 --                  ventana no tiene ninguna otra corrida (corre cada mucho: cada hora, diario; no hay segunda corrida
 --                  cercana que lo confirme ni lo desmienta); o
---               c) "ahora" fallaron 2 corridas o más entre todos los relojes (caída general: 79 en 9 min el 18/12).
+--               c) "ahora" fallaron 2 corridas o más entre todos los relojes (caída general: 79 en 9 min el 18/12);
+--                  entran los relojes cuya última corrida terminada falló.
 --             Así un reloj roto de forma persistente siempre avisa, corra cada cuánto corra: uno de 30 s o de 5 min,
 --             en su segundo fallo seguido; uno de cada hora o diario, en el primero. Un fallo suelto de un reloj
 --             frecuente solo se anota en app_errors.
@@ -112,7 +113,10 @@ language sql stable security definer set search_path = '' as $$
            count(*)::int as window_runs,
            (count(*) filter (where r.status = 'failed'))::int as window_failed,
            (count(*) filter (where r.status = 'failed' and r.runid > coalesce(lim.r2, lim.r0)))::int as recent_runs,
-           (array_agg(r.return_message order by r.runid desc) filter (where r.status = 'failed'))[1] as detail
+           (array_agg(r.return_message order by r.runid desc) filter (where r.status = 'failed'))[1] as detail,
+           -- ¿Sigue roto? Solo si su última corrida TERMINADA falló. Un reloj que ya volvió a correr bien no entra
+           -- (ni vuelve a entrar) en falla por fallos que todavía están en la ventana.
+           (array_agg(r.status order by r.runid desc) filter (where r.status in ('succeeded', 'failed')))[1] = 'failed' as last_failed
       from runs r
       cross join lim
      group by r.command
@@ -120,13 +124,13 @@ language sql stable security definer set search_path = '' as $$
   failed as (
     select p.command,
            coalesce((select min(j.jobname) from cron.job j where j.command = p.command), p.command) as jobname,
-           p.detail, p.recent_runs, p.window_failed, p.window_runs,
+           p.detail, p.recent_runs, p.window_failed, p.window_runs, p.last_failed,
            sum(p.recent_runs) over () as recent_all
       from per_cmd p
      where p.window_failed > 0
   )
   select f.command, f.jobname, 'failed', f.detail, f.recent_runs,
-         f.recent_runs > 0 and (f.window_failed >= 2 or f.window_runs <= 1 or f.recent_all >= 2)
+         f.last_failed and f.recent_runs > 0 and (f.window_failed >= 2 or f.window_runs <= 1 or f.recent_all >= 2)
     from failed f
   union all
   select j.command, j.jobname, 'stalled', null, 1, true
