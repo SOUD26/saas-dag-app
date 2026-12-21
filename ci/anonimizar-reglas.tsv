@@ -1,4 +1,7 @@
 # tabla	columna	accion  (acciones: keep name username org phone email digits last4 addr plate text path code secret ip json arr_empty)
+private.cron_failing	command	keep
+private.cron_failing	jobname	keep
+private.cron_failing	problem	keep
 private.door_attempts	door	keep
 private.door_attempts	ip	ip
 private.push_tickets	fn	keep

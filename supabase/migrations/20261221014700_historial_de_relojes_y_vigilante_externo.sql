@@ -59,6 +59,20 @@ create table private.cron_watch_marks (
 alter table private.cron_watch_marks enable row level security;  -- sin políticas: solo la usan las funciones
 revoke all on private.cron_watch_marks from public, anon, authenticated;
 
+-- Relojes EN FALLA. Un reloj entra cuando cron_problems lo marca (ring) y solo sale cuando ese mismo reloj vuelve a
+-- terminar bien una corrida, o cuando se apaga o se quita. Mientras haya filas, la señal al vigilante externo es de
+-- fallo: el teléfono recibe un solo aviso de caída mientras dure la falla y un "recuperado" solo cuando es verdad.
+-- checked_runid = hasta qué corrida ya se miró este reloj (cada pasada lee solo las nuevas, por la llave primaria).
+create table private.cron_failing (
+  command text primary key,
+  jobname text not null,
+  problem text not null,
+  since timestamptz not null default now(),
+  checked_runid bigint not null
+);
+alter table private.cron_failing enable row level security;  -- sin políticas: solo la usan las funciones
+revoke all on private.cron_failing from public, anon, authenticated;
+
 -- ───────────────────────── 3. Qué relojes tienen problema (una regla, un lugar) ─────────────────────────
 -- Ventana = corridas desde la marca de hace 15 min (o desde la más vieja, si el vigilante lleva menos).
 -- "Ahora" = corridas desde la marca de hace 2 min.
@@ -67,7 +81,7 @@ revoke all on private.cron_watch_marks from public, anon, authenticated;
 --             reloj reprogramado (cambia de jobid) no cuenta como parado. Sin una marca de hace 2 min o más no se
 --             juzga (el vigilante acaba de empezar).
 --   recent_runs = cuántas veces pasó "ahora" (corridas fallidas; un reloj parado cuenta 1).
---   ring    = hay que avisar al vigilante externo (suena el teléfono). La regla no depende de leer el horario de
+--   ring    = el reloj ENTRA en falla (ver private.cron_failing: de ahí solo sale cuando vuelve a correr bien). La regla no depende de leer el horario de
 --             cada reloj, sino de lo que se ve en la ventana:
 --               a) reloj parado; o
 --               b) el reloj falló "ahora" y no es un tropiezo suelto: ya lleva 2 fallos o más en la ventana, o en la
@@ -78,7 +92,7 @@ revoke all on private.cron_watch_marks from public, anon, authenticated;
 --             en su segundo fallo seguido; uno de cada hora o diario, en el primero. Un fallo suelto de un reloj
 --             frecuente solo se anota en app_errors.
 create function private.cron_problems()
-returns table (jobname text, problem text, detail text, recent_runs int, ring boolean)
+returns table (command text, jobname text, problem text, detail text, recent_runs int, ring boolean)
 language sql stable security definer set search_path = '' as $$
   with lim as (
     select (select m.max_runid from private.cron_watch_marks m
@@ -92,28 +106,30 @@ language sql stable security definer set search_path = '' as $$
       from cron.job_run_details d, lim
      where d.runid > coalesce(lim.r15, lim.r0)
   ),
-  per_job as (
-    select r.jobid,
+  -- Por comando (igual que "parado"): reprogramar un reloj a media racha de fallos no parte la cuenta en dos.
+  per_cmd as (
+    select r.command,
            count(*)::int as window_runs,
            (count(*) filter (where r.status = 'failed'))::int as window_failed,
            (count(*) filter (where r.status = 'failed' and r.runid > coalesce(lim.r2, lim.r0)))::int as recent_runs,
            (array_agg(r.return_message order by r.runid desc) filter (where r.status = 'failed'))[1] as detail
       from runs r
       cross join lim
-     group by r.jobid
+     group by r.command
   ),
   failed as (
-    select coalesce(j.jobname, 'tarea ' || p.jobid) as jobname, p.detail, p.recent_runs, p.window_failed, p.window_runs,
+    select p.command,
+           coalesce((select min(j.jobname) from cron.job j where j.command = p.command), p.command) as jobname,
+           p.detail, p.recent_runs, p.window_failed, p.window_runs,
            sum(p.recent_runs) over () as recent_all
-      from per_job p
-      left join cron.job j on j.jobid = p.jobid
+      from per_cmd p
      where p.window_failed > 0
   )
-  select f.jobname, 'failed', f.detail, f.recent_runs,
-         (f.recent_runs > 0 and (f.window_failed >= 2 or f.window_runs <= 1)) or f.recent_all >= 2
+  select f.command, f.jobname, 'failed', f.detail, f.recent_runs,
+         f.recent_runs > 0 and (f.window_failed >= 2 or f.window_runs <= 1 or f.recent_all >= 2)
     from failed f
   union all
-  select j.jobname, 'stalled', null, 1, true
+  select j.command, j.jobname, 'stalled', null, 1, true
     from cron.job j, lim
    where lim.r2 is not null
      and j.active
@@ -145,7 +161,7 @@ begin
 end $$;
 revoke all on function private.cron_watch_set_url(text) from public, anon, authenticated;
 
--- Manda la señal. p_problems = lista de problemas a avisar (vacía = todo bien). Al servicio externo solo viaja el
+-- Manda la señal. p_problems = relojes en falla (vacía = todo bien). Al servicio externo solo viaja el
 -- nombre del reloj y el tipo de problema: el texto del error puede traer datos y se queda en app_errors.
 -- Devuelve 'ok', 'fail' o 'sin_direccion'. No atrapa errores: quien la llama decide qué hacer con ellos.
 create function private.cron_watch_signal(p_problems jsonb) returns text
@@ -168,27 +184,35 @@ end $$;
 revoke all on function private.cron_watch_signal(jsonb) from public, anon, authenticated;
 
 -- ───────────────────────── 5. El vigilante (reescrito completo) ─────────────────────────
--- Corre cada 56 s. En orden: (a) anota en app_errors cada reloj con problema, una vez por hora y por reloj;
--- (b) deja su marca; (c) manda la señal al vigilante externo. Devuelve cuántas anotaciones nuevas hizo.
--- La señal es de fallo (suena el teléfono) si algún problema trae ring = true; la regla vive en cron_problems.
+-- Corre cada 56 s. En orden:
+--   (a) anota en app_errors cada reloj con problema, una vez por hora y por reloj;
+--   (b) pone en private.cron_failing a los que entran en falla (ring) y saca a los que ya corrieron bien o se apagaron;
+--   (c) deja su marca;
+--   (d) manda la señal al vigilante externo: de fallo mientras quede algún reloj en falla; normal si no queda ninguno.
+-- Devuelve cuántas anotaciones nuevas hizo.
 create or replace function private.cron_watch() returns int
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   r record;
+  f record;
   v_fp text;
   v_n int := 0;
-  v_recent jsonb := '[]'::jsonb;  -- problemas que hay que avisar afuera
   v_max bigint;
+  v_last text;
+  v_failing jsonb;
   v_sent text;
   v_err text;
 begin
   select coalesce(max(d.runid), 0) into v_max from cron.job_run_details d;
-  -- Marcas de "otra vida" (base restaurada o copiada: los números de corrida volvieron atrás) no sirven de referencia.
+  -- Referencias de "otra vida" (base restaurada o copiada: los números de corrida volvieron atrás) no sirven.
   delete from private.cron_watch_marks where max_runid > v_max;
+  delete from private.cron_failing where checked_runid > v_max;
 
   for r in select * from private.cron_problems() loop
     if r.ring then
-      v_recent := v_recent || jsonb_build_object('tarea', r.jobname, 'problema', r.problem);
+      insert into private.cron_failing (command, jobname, problem, checked_runid)
+      values (r.command, r.jobname, r.problem, v_max)
+      on conflict (command) do update set jobname = excluded.jobname, problem = excluded.problem;
     end if;
     v_fp := md5(case r.problem when 'failed' then 'cron:' else 'cron-parado:' end || r.jobname);
     -- Una anotación por hora y por tarea: una tarea que falla cada 30 s no llena la base.
@@ -202,13 +226,38 @@ begin
     v_n := v_n + 1;
   end loop;
 
+  -- Quién sale de falla: el reloj que ya no está activo (apagado o quitado), o aquel cuya última corrida terminada
+  -- desde la pasada anterior salió bien. Sin corridas nuevas, o si volvió a fallar, se queda.
+  delete from private.cron_failing c
+   where not exists (select 1 from cron.job j where j.command = c.command and j.active);
+  for f in select c.command, c.checked_runid from private.cron_failing c loop
+    select d.status into v_last
+      from cron.job_run_details d
+     where d.runid > f.checked_runid and d.runid <= v_max
+       and d.command = f.command and d.status in ('succeeded', 'failed')
+     order by d.runid desc limit 1;
+    if v_last = 'succeeded' then
+      delete from private.cron_failing where command = f.command;
+    else
+      -- Lo que aún no terminó (starting, running) se vuelve a mirar en la próxima pasada.
+      update private.cron_failing c
+         set checked_runid = coalesce((select min(d.runid) - 1 from cron.job_run_details d
+                                        where d.runid > f.checked_runid and d.runid <= v_max
+                                          and d.command = f.command and d.status not in ('succeeded', 'failed')), v_max)
+       where c.command = f.command;
+    end if;
+  end loop;
+
   insert into private.cron_watch_marks (at, max_runid) values (now(), v_max) on conflict (at) do nothing;
   delete from private.cron_watch_marks where at < now() - interval '1 hour';
 
-  -- La señal va en su propio bloque: si no se puede mandar, lo anterior (anotaciones y marca) no se pierde y el
-  -- motivo queda anotado. El servicio externo avisará de todos modos, porque la señal no le llega.
+  select coalesce(jsonb_agg(jsonb_build_object('tarea', c.jobname, 'problema', c.problem) order by c.since, c.jobname), '[]'::jsonb)
+    into v_failing from private.cron_failing c;
+
+  -- La señal va en su propio bloque: si no se puede mandar, lo anterior (anotaciones, relojes en falla y marca) no
+  -- se pierde y el motivo queda anotado. El servicio externo avisará de todos modos, porque la señal no le llega.
   begin
-    v_sent := private.cron_watch_signal(v_recent);
+    v_sent := private.cron_watch_signal(v_failing);
   exception when others then
     v_sent := 'error';
     v_err := sqlerrm;

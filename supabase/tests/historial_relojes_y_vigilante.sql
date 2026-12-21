@@ -1,5 +1,19 @@
 -- Historial de relojes y vigilante externo (migración 20261221014700).
 -- Se deshace al final: termina con excepción INFORME; pasa si todas las líneas terminan en "ok".
+-- Ayuda de la prueba: "pasa el tiempo". Las marcas de 20 y 3 min quedan después de todo lo ocurrido, y los relojes
+-- rápidos de la prueba corren bien "ahora" (si no, saldrían como parados).
+create function pg_temp.ventana() returns void language plpgsql as $f$
+declare v bigint;
+begin
+  select coalesce(max(runid), 0) into v from cron.job_run_details;
+  delete from private.cron_watch_marks;
+  insert into private.cron_watch_marks (at, max_runid) values (now() - interval '20 minutes', v), (now() - interval '3 minutes', v);
+  insert into cron.job_run_details (jobid, command, status)
+  select j.jobid, j.command, 'succeeded' from cron.job j
+   where j.active and (j.schedule ~ '^[0-9]+ seconds$' or j.schedule = '* * * * *')
+     and not exists (select 1 from private.cron_failing c where c.command = j.command);
+end $f$;
+
 do $$
 declare
   r text := '';
@@ -15,7 +29,7 @@ begin
 
   -- Desde aquí, datos propios: sin relojes ni historial ajenos.
   delete from cron.job; delete from cron.job_run_details; delete from private.cron_watch_marks;
-  delete from vault.secrets where name = 'cron_watch_url'; delete from net.llamadas;
+  delete from vault.secrets where name = 'cron_watch_url'; delete from net.llamadas; delete from private.cron_failing;
   delete from public.app_errors where area = 'cron';
 
   -- ── B. Limpieza: lo que salió bien dura 3 días; los fallos, 30 ──
@@ -90,63 +104,99 @@ begin
   select body #>> '{problemas,0,tarea}' into t from net.llamadas order by id desc limit 1;
   r := r || E'\nD8 la señal dice qué reloj es: ' || case when t = 'r-parado' then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ')' end;
 
-  -- El reloj vuelve a correr → señal normal.
+  -- El reloj vuelve a correr bien → sale de falla y la señal vuelve a ser la normal.
   insert into cron.job_run_details (jobid, command, status) values (j_parado, 'select parado()', 'succeeded');
   perform private.cron_watch();
   select url into t from net.llamadas order by id desc limit 1;
-  r := r || E'\nD9 cuando todo corre manda la señal normal: ' || case when t = 'https://vigilante.example/abc' then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ')' end;
+  select count(*) into n from private.cron_failing;
+  r := r || E'\nD9 cuando el reloj vuelve a correr bien manda la señal normal: ' || case when t = 'https://vigilante.example/abc' and n = 0 then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ',' || n || ')' end;
 
-  -- UNA corrida fallida suelta: se anota, pero la señal sigue siendo la normal (no suena el teléfono).
+  -- UNA corrida fallida suelta de un reloj frecuente: se anota, pero la señal sigue siendo la normal.
   insert into cron.job_run_details (jobid, command, status, return_message) values (j_ok, 'select ok()', 'failed', 'ERROR: dato privado 123');
   perform private.cron_watch();
   select url into t from net.llamadas order by id desc limit 1;
   select count(*) into n from public.app_errors where area = 'cron' and message like 'Falló la tarea automática "r-ok"%';
   r := r || E'\nD10 una corrida fallida suelta se anota y no manda señal de fallo: ' || case when t = 'https://vigilante.example/abc' and n = 1 then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ',' || n || ')' end;
-  -- Segunda corrida fallida dentro de los 2 min (otro reloj): ahora sí.
+  -- Segunda corrida fallida dentro de los 2 min (otro reloj): caída general, entran los dos.
   insert into cron.job_run_details (jobid, command, status, return_message) values (j_lento, 'select lento()', 'failed', 'job startup timeout');
   perform private.cron_watch();
   select url, body::text into t, t2 from net.llamadas order by id desc limit 1;
-  r := r || E'\nD11 dos corridas fallidas en 2 min mandan la señal de fallo: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  select count(*) into n from private.cron_failing;
+  r := r || E'\nD11 dos corridas fallidas en 2 min mandan la señal de fallo: ' || case when t like '%/fail' and n = 2 then 'ok' else 'FALLA (' || n || ')' end;
   r := r || E'\nD11b la señal no lleva el texto del error: ' || case when t2 like '%r-ok%' and t2 not like '%dato privado%' and t2 not like '%timeout%' then 'ok' else 'FALLA (' || t2 || ')' end;
-  select max(runid) into v_max from cron.job_run_details;
-  delete from private.cron_watch_marks;
-  insert into private.cron_watch_marks (at, max_runid) values (now() - interval '20 minutes', v_max - 2), (now() - interval '3 minutes', v_max);
-  insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded'), (j_parado, 'select parado()', 'succeeded'), (j_nuevo, 'select repro()', 'succeeded');
-  select count(*) filter (where recent_runs = 0 and not ring), count(*) filter (where recent_runs > 0 or ring) into n, m from private.cron_problems();
-  r := r || E'\nD11c los fallos de hace más de 2 min se siguen viendo pero ya no cuentan como de ahora: ' || case when n = 2 and m = 0 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
 
-  -- ── D bis. Un reloj roto de forma persistente avisa, corra cada cuánto corra ──
-  -- Ventana de 15 min limpia: marca de hace 20 min y de hace 3 min en el mismo punto, y todos los rápidos corriendo.
+  -- ── H. Un reloj en falla sigue en falla hasta que vuelve a correr bien (nada de "recuperado" falso) ──
+  -- Pasa el tiempo: los fallos ya no son de "ahora" ni de la ventana (las marcas quedan después de ellos).
+  perform pg_temp.ventana();
+  select count(*) into n from private.cron_problems() where jobname = 'r-lento';
+  perform private.cron_watch();
+  select url, body::text into t, t2 from net.llamadas order by id desc limit 1;
+  r := r || E'\nH1 el fallo del reloj de 5 min ya no está en la ventana y no ha vuelto a correr bien: sigue la señal de fallo: ' || case when n = 0 and t like '%/fail' and t2 like '%r-lento%' then 'ok' else 'FALLA (' || n || ',' || t2 || ')' end;
+  -- Uno de los dos corre bien: sale solo ese; la señal sigue de fallo por el otro.
+  insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded');
+  perform private.cron_watch();
+  select url, body::text into t, t2 from net.llamadas order by id desc limit 1;
+  r := r || E'\nH2 si se recupera uno pero queda otro roto, sigue la señal de fallo solo con el roto: ' || case when t like '%/fail' and t2 like '%r-lento%' and t2 not like '%r-ok%' then 'ok' else 'FALLA (' || t2 || ')' end;
+  -- El reloj de 5 min vuelve a fallar (sigue roto): sigue en falla.
+  insert into cron.job_run_details (jobid, command, status) values (j_lento, 'select lento()', 'failed');
+  perform pg_temp.ventana();
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  r := r || E'\nH3 reloj de 5 min roto: sigue en falla pasada tras pasada: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  -- Una corrida que todavía no termina no lo saca de falla.
+  insert into cron.job_run_details (jobid, command, status) values (j_lento, 'select lento()', 'running') returning runid into v_max;
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  r := r || E'\nH4 una corrida en curso no cuenta como recuperado: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  -- Esa corrida termina bien → recuperado de verdad.
+  update cron.job_run_details set status = 'succeeded' where runid = v_max;
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  select count(*) into n from private.cron_failing;
+  r := r || E'\nH5 cuando esa corrida termina bien vuelve la señal normal: ' || case when t = 'https://vigilante.example/abc' and n = 0 then 'ok' else 'FALLA (' || t || ',' || n || ')' end;
+
+  -- Reloj diario: un solo fallo lo pone en falla y ahí se queda "horas" (no hay corrida nueva que lo saque).
+  perform pg_temp.ventana();
+  insert into cron.job (jobname, schedule, command) values ('r-diario', '23 8 * * *', 'select diario()') returning jobid into m;
+  insert into cron.job_run_details (jobid, command, status) values (m, 'select diario()', 'failed');
+  select string_agg(jobname, ',') into t from private.cron_problems() where ring;
+  r := r || E'\nH6 reloj diario (o de cada hora) que falla: entra en falla al primer fallo: ' || case when t = 'r-diario' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
+  perform private.cron_watch();
+  update private.cron_failing set since = now() - interval '6 hours';
+  perform pg_temp.ventana();
+  perform private.cron_watch();
+  perform pg_temp.ventana();
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  r := r || E'\nH7 reloj diario roto: horas después sigue la señal de fallo: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  -- Apagar el reloj también lo saca de falla.
+  update cron.job set active = false where jobid = m;
+  perform private.cron_watch();
+  select url into t from net.llamadas order by id desc limit 1;
+  r := r || E'\nH8 apagar el reloj roto devuelve la señal normal: ' || case when t = 'https://vigilante.example/abc' then 'ok' else 'FALLA' end;
+  delete from cron.job where jobid = m; delete from cron.job_run_details where jobid = m;
+
+  -- ── G. Cuándo ENTRA en falla un reloj de cada 5 min ──
+  perform pg_temp.ventana();
   select max(runid) into v_max from cron.job_run_details;
   delete from private.cron_watch_marks;
   insert into private.cron_watch_marks (at, max_runid) values (now() - interval '20 minutes', v_max);
-  -- Reloj de cada 5 min: en la ventana corrió 3 veces; falló una vez hace rato (antes de la marca de 2 min).
+  -- En la ventana corrió bien y luego falló una vez, hace rato (antes de la marca de 2 min).
   insert into cron.job_run_details (jobid, command, status) values (j_lento, 'select lento()', 'succeeded'), (j_lento, 'select lento()', 'failed');
   select max(runid) into v_max from cron.job_run_details;
   insert into private.cron_watch_marks (at, max_runid) values (now() - interval '3 minutes', v_max);
   insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded'), (j_parado, 'select parado()', 'succeeded'), (j_nuevo, 'select repro()', 'succeeded');
-  select count(*) into n from private.cron_problems() where ring;
-  r := r || E'\nG1 reloj de 5 min con un fallo viejo en la ventana: todavía no avisa: ' || case when n = 0 then 'ok' else 'FALLA (' || n || ')' end;
-  -- Vuelve a fallar ahora: segundo fallo seguido → avisa.
-  insert into cron.job_run_details (jobid, command, status) values (j_lento, 'select lento()', 'failed');
-  select string_agg(jobname, ',') into t from private.cron_problems() where ring;
-  r := r || E'\nG2 reloj de 5 min que falla siempre: avisa en su segundo fallo: ' || case when t = 'r-lento' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
-  -- Reloj de 5 min que falló una sola vez ahora, con corridas buenas en la ventana: tropiezo suelto, no avisa.
-  delete from cron.job_run_details where jobid = j_lento and runid > v_max;
-  update cron.job_run_details set status = 'succeeded' where jobid = j_lento and status = 'failed' and runid > (select min(max_runid) from private.cron_watch_marks);
-  insert into cron.job_run_details (jobid, command, status) values (j_lento, 'select lento()', 'failed');
   select count(*) filter (where ring), count(*) into n, m from private.cron_problems();
-  r := r || E'\nG3 reloj de 5 min con un tropiezo suelto: se ve pero no avisa: ' || case when n = 0 and m = 1 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
-  -- Reloj diario (una sola corrida en la ventana) que falla: avisa al primer fallo.
-  delete from cron.job_run_details where jobid = j_lento and status = 'failed';
-  insert into cron.job (jobname, schedule, command) values ('r-diario', '23 8 * * *', 'select diario()') returning jobid into m;
-  insert into cron.job_run_details (jobid, command, status) values (m, 'select diario()', 'failed');
+  r := r || E'\nG1 reloj de 5 min con un fallo suelto hace rato: se ve pero no entra en falla: ' || case when n = 0 and m = 1 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
+  -- Vuelve a fallar ahora, reprogramado con otro jobid (mismo comando): segundo fallo seguido → entra.
+  insert into cron.job_run_details (jobid, command, status) values (j_lento + 5000, 'select lento()', 'failed');
   select string_agg(jobname, ',') into t from private.cron_problems() where ring;
-  r := r || E'\nG4 reloj diario (o de cada hora) que falla: avisa al primer fallo: ' || case when t = 'r-diario' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
-  perform private.cron_watch();
-  select url into t from net.llamadas order by id desc limit 1;
-  r := r || E'\nG5 y el vigilante manda la señal de fallo: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
-  delete from cron.job_run_details where jobid = m;
+  r := r || E'\nG2 reloj de 5 min que falla siempre entra en falla en su segundo fallo (aunque lo reprogramen): ' || case when t = 'r-lento' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
+  -- En cambio un solo fallo de ahora, con corridas buenas en la ventana, es un tropiezo suelto.
+  update cron.job_run_details set status = 'succeeded' where command = 'select lento()' and status = 'failed' and runid <= v_max;
+  select count(*) filter (where ring), count(*) into n, m from private.cron_problems();
+  r := r || E'\nG3 reloj de 5 min con un tropiezo suelto de ahora: se ve pero no entra en falla: ' || case when n = 0 and m = 1 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
+  update cron.job_run_details set status = 'succeeded' where command = 'select lento()';
 
   -- Si la señal no se puede mandar, queda anotado y el vigilante no se cae.
   create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
@@ -155,14 +205,16 @@ begin
   select count(*) into n from public.app_errors where area = 'cron' and message like 'No se pudo mandar la señal%sin red%';
   r := r || E'\nD12 si la señal no sale, queda anotado y el vigilante sigue: ' || case when n = 1 then 'ok' else 'FALLA (' || n || ')' end;
 
-  -- ── E. Marcas ──
+  -- ── E. Marcas y referencias de otra base ──
   delete from private.cron_watch_marks;
   select max(runid) into v_max from cron.job_run_details;
   insert into private.cron_watch_marks (at, max_runid) values
     (now() - interval '2 hours', v_max - 2), (now() - interval '10 minutes', v_max + 500000);
+  insert into private.cron_failing (command, jobname, problem, checked_runid) values ('select ok()', 'r-ok', 'failed', v_max + 500000);
   perform private.cron_watch();
   select count(*), max(max_runid) into n, v_max from private.cron_watch_marks;
-  r := r || E'\nE1 borra marcas de más de 1 h y las de otra base; deja la nueva: ' || case when n = 1 and v_max = (select max(runid) from cron.job_run_details) then 'ok' else 'FALLA (' || n || ')' end;
+  select count(*) into m from private.cron_failing where checked_runid > (select max(runid) from cron.job_run_details);
+  r := r || E'\nE1 borra marcas de más de 1 h y las de otra base; deja la nueva: ' || case when n = 1 and m = 0 and v_max = (select max(runid) from cron.job_run_details) then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
 
   -- ── F. Permisos ──
   execute 'set local role authenticated';
@@ -172,6 +224,7 @@ begin
   begin perform private.cron_watch_signal('[]'); n := n + 1; exception when insufficient_privilege then null; end;
   begin perform 1 from private.cron_problems(); n := n + 1; exception when insufficient_privilege then null; end;
   begin perform 1 from private.cron_watch_marks; n := n + 1; exception when insufficient_privilege then null; end;
+  begin perform 1 from private.cron_failing; n := n + 1; exception when insufficient_privilege then null; end;
   execute 'reset role';
   r := r || E'\nF1 un usuario no puede tocar el vigilante ni la limpieza: ' || case when n = 0 then 'ok' else 'FALLA (' || n || ')' end;
 
