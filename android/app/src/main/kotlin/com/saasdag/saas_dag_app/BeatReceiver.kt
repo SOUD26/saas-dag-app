@@ -16,8 +16,9 @@ class BeatReceiver : BroadcastReceiver() {
         val c = context.applicationContext
         if (!BeatStore.active(c)) return
         when (intent?.action) {
-            // El teléfono estuvo apagado: eso no es "la app se durmió" (lo cubre "Sin señales").
-            Intent.ACTION_BOOT_COMPLETED -> BeatStore.setLastTick(c, 0L)
+            // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"). Si este aviso
+            // de encendido no llega (Xiaomi sin "Inicio automático"), BeatStore.markGap lo nota igual por el reloj.
+            Intent.ACTION_BOOT_COMPLETED -> BeatStore.forgetTick(c)
             ACTION_WATCHDOG, Intent.ACTION_MY_PACKAGE_REPLACED -> {}
             else -> return
         }
@@ -41,13 +42,9 @@ class BeatReceiver : BroadcastReceiver() {
             } catch (_: Exception) { null }
             Thread {
                 try {
-                    val last = BeatStore.lastTick(c)
-                    val now = System.currentTimeMillis()
-                    if (last in 1 until now && now - last > DutyService.EVERY_MS * 3 / 2 && BeatStore.sleptFrom(c) == 0L) {
-                        BeatStore.setSleptFrom(c, last)
-                    }
-                    BeatStore.setLastTick(c, now)
-                    BeatSender.beat(c)
+                    BeatStore.markGap(c, DutyService.GAP_MS)
+                    BeatStore.tickNow(c)
+                    if (BeatSender.beat(c) == BeatSender.Result.ENDED) DutyService.endedByServer(c)
                 } finally {
                     try { if (wake?.isHeld == true) wake.release() } catch (_: Exception) {}
                     pending?.finish()

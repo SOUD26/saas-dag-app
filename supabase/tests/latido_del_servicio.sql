@@ -95,8 +95,9 @@ begin
   reset role;
   select * into al from public.alerts where guard_id = g and title = 'Sin señales · teléfono';
   r := r || ' | L6 sueño largo avisa en naranja con sitio, guarda, batería y qué le falta: ' || case when al.severity = 'orange' and al.site_id = s
-       and al.detail like 'La app del teléfono de Casa LS se cerró sola%' and al.detail like '%No es falla del guarda (Guarda Uno)%'
-       and al.detail not ilike '%durm%' and al.detail like '%App cerrada de %' and al.detail like '%batería 83 %%'
+       and al.detail like 'La app SaaS-DAG dejó de funcionar en el teléfono de Casa LS (Guarda Uno) con el turno abierto.%'
+       and al.detail not ilike '%durm%' and al.detail not ilike '%falla del guarda%' and al.detail not ilike '%no fue%'
+       and al.detail like '%Sin funcionar de %' and al.detail like '%batería 83 %%'
        and al.detail like '%Le falta: inicio automático.%' and al.detail like '%(20 min)%' then 'ok' else 'FALLA ' || coalesce(al.detail, 'sin alerta') end;
   select count(*) into n from public.push_outbox where user_id = sup and kind = 'alert' and created_at >= now();
   r := r || ' | L7 el supervisor del sitio recibe el aviso: ' || case when n >= 1 then 'ok' else 'FALLA ' || n end;
@@ -217,6 +218,42 @@ begin
     reset role;
   end loop;
   r := r || ' | L17 la versión se lee en la ficha (admin y supervisor del sitio; nadie más): ' || case when ok then 'ok' else 'FALLA ' || coalesce(j::text, '') end;
+
+  -- L18 el aviso ya se revisó y la app vuelve a dejar de funcionar ese día: se abre OTRO (no se pierde el rastro).
+  -- L19 de paso: el teléfono lo dice la llave; lo que mande quien llama (k2) no cuenta.
+  update public.alerts set reviewed_at = now() where guard_id = g and title = 'Sin señales · teléfono';
+  set local role anon;
+  j := public.guard_beat_ticket(tk, gen_random_uuid(), now() - interval '20 seconds', 14.6, -90.5, 10::real, 80, false, listo, false, k2, '2810',
+                                now() - interval '8 minutes');
+  reset role;
+  select count(*) into n from public.alerts where guard_id = g and title = 'Sin señales · teléfono';
+  r := r || ' | L18 tras revisarlo, otro cierre abre un aviso nuevo: ' || case when n = 2 and exists (
+         select 1 from public.alerts a where a.guard_id = g and a.title = 'Sin señales · teléfono' and a.reviewed_at is null
+            and a.detail not like '%(20 min)%' and a.detail like '%Sin funcionar de %') then 'ok' else 'FALLA ' || n end;
+  r := r || ' | L19 el teléfono del latido es el de la llave, no el que diga quien llama: ' || case when
+       (select phone_key from public.guard_beats where guard_id = g order by happened_at desc limit 1) = ka then 'ok' else 'FALLA' end;
+
+  -- L20 el turno se termina en el servidor: contesta off_turn y no guarda nada: con eso el servicio se apaga solo
+  update public.shifts set starts_at = now() - interval '3 hours', ends_at = now() - interval '2 hours' where guard_id = g3;
+  select count(*) into n from public.guard_beats where guard_id = g3;
+  set local role anon;
+  j := public.guard_beat_ticket(tk3, gen_random_uuid(), now() - interval '10 seconds', 14.6, -90.5, 10::real, 60, false, listo, false, k3, '2811', null);
+  reset role;
+  r := r || ' | L20 fuera de turno contesta off_turn y no guarda la ubicación: ' || case when (j ->> 'off_turn')::boolean and not (j ->> 'stored')::boolean
+       and (select count(*) from public.guard_beats where guard_id = g3) = n then 'ok' else 'FALLA ' || j::text end;
+
+  -- L21 'on_post' dice si el guarda tiene el puesto recibido ahora: sí al recibirlo, no cuando el relevo lo recibe
+  update public.shifts set starts_at = now() - interval '1 hour', ends_at = now() + interval '6 hours' where guard_id = g3;
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g3, now() - interval '50 minutes');
+  set local role anon;
+  j := public.guard_beat_ticket(tk3, gen_random_uuid(), now() - interval '8 seconds', 14.6, -90.5, 10::real, 60, false, listo, false, k3, '2811', null);
+  reset role;
+  ok := (j ->> 'stored')::boolean and (j ->> 'on_post')::boolean;
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g, now() - interval '5 seconds');
+  set local role anon;
+  j := public.guard_beat_ticket(tk3, gen_random_uuid(), now() - interval '2 seconds', 14.6, -90.5, 10::real, 60, false, listo, false, k3, '2811', null);
+  reset role;
+  r := r || ' | L21 on_post: sí con el puesto recibido, no cuando el relevo lo recibe: ' || case when ok and (j ->> 'on_post') = 'false' then 'ok' else 'FALLA ' || j::text end;
 
   raise exception 'INFORME latido del servicio:%', r;
 end $$;

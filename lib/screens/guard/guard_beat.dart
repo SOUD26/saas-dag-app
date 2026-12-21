@@ -68,8 +68,8 @@ class GuardBeat {
   Future<void> sendNow() async {
     if (_busy || !enabled || !session.onDuty) return;
     if (await _useService()) {
-      await NativeAlarm.beatNow();
-      return;
+      await NativeAlarm.beatNow(); // también lo enciende si Android lo había cerrado
+      if (await _serviceRunning()) return;
     }
     await _sendFromApp();
   }
@@ -83,8 +83,14 @@ class GuardBeat {
       return;
     }
     if (await _useService()) {
-      await _readService();
-      return;
+      if (await _serviceRunning()) {
+        await _readService();
+        return;
+      }
+      // El servicio tiene la llave pero no está corriendo (Android no lo dejó arrancar, o se apagó solo porque el
+      // servidor todavía no sabía de este turno: se inició sin señal y la cola aún no había salido). La sesión dice
+      // que hay turno: se vuelve a encender y, mientras tanto, el latido lo manda la app.
+      await NativeAlarm.dutyStart('${session.site?['name'] ?? 'su sitio'}');
     }
     final due = _lastAt == null || DateTime.now().difference(_lastAt!) >= every;
     if (!due) {
@@ -121,6 +127,9 @@ class GuardBeat {
     if (ok) await NativeAlarm.beatNow(); // el primero sale enseguida, no a los 3 min
     return ok;
   }
+
+  /// ¿El reloj del servicio está corriendo de verdad? Tener la llave no basta.
+  Future<bool> _serviceRunning() async => (await NativeAlarm.beatStatus())?['running'] == true;
 
   /// Lee lo último que el servidor le contestó al servicio: "de turno en otro teléfono" y qué permisos faltan.
   /// Si el servidor rechazó la llave (vencida), pide otra y se la entrega.

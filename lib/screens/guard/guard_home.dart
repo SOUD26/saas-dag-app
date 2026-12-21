@@ -102,6 +102,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     _timer?.cancel();
     _gpsWatch?.cancel();
     if (_dutyOn) NativeAlarm.dutyStop();
+    // Sale este guarda: el servicio de turno no se queda con su llave (teléfono compartido de garita).
+    unawaited(NativeAlarm.beatConfig());
     _s?.removeListener(_changed);
     _s?.dispose();
     super.dispose();

@@ -30,7 +30,13 @@ import java.util.concurrent.atomic.AtomicReference
  * Se llama siempre desde un hilo de trabajo, nunca desde el hilo de la pantalla.
  */
 object BeatSender {
-    enum class Result { SENT, OFFLINE, REFUSED, NOT_READY, BUSY }
+    /** ENDED = el servidor confirmó que este teléfono ya no tiene turno: quien llama apaga el servicio. */
+    enum class Result { SENT, OFFLINE, REFUSED, NOT_READY, BUSY, ENDED }
+
+    /** Cuánto debe sostener el servidor "ya no hay turno" antes de apagar: casi una vuelta del reloj. */
+    private const val CONFIRM_MS = 150_000L
+    /** Límite TOTAL de un envío, incluida la búsqueda del nombre del servidor (que no respeta los otros límites). */
+    private const val POST_LIMIT_MS = 25_000L
 
     private val busy = AtomicBoolean(false)
 
@@ -91,6 +97,19 @@ object BeatSender {
         if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider
 
     private fun post(c: Context, body: JSONObject): Result {
+        val conn = AtomicReference<HttpURLConnection?>(null)
+        val out = AtomicReference(Result.OFFLINE)
+        val t = Thread { out.set(send(c, body, conn)) }.apply { isDaemon = true; start() }
+        try { t.join(POST_LIMIT_MS) } catch (_: InterruptedException) {}
+        if (t.isAlive) {
+            // Se venció el límite total: se corta y cuenta como sin señal (el mismo latido se reintenta).
+            try { conn.get()?.disconnect() } catch (_: Exception) {}
+            return Result.OFFLINE
+        }
+        return out.get()
+    }
+
+    private fun send(c: Context, body: JSONObject, holder: AtomicReference<HttpURLConnection?>): Result {
         var conn: HttpURLConnection? = null
         try {
             conn = (URL("${BeatStore.url(c)}/rest/v1/rpc/guard_beat_ticket").openConnection() as HttpURLConnection).apply {
@@ -102,16 +121,25 @@ object BeatSender {
                 setRequestProperty("apikey", BeatStore.key(c))
                 setRequestProperty("Content-Type", "application/json")
             }
+            holder.set(conn)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val stored = try { JSONObject(text).optBoolean("stored", false) } catch (_: Exception) { false }
-                BeatStore.delivered(c, text, stored, System.currentTimeMillis())
-                return Result.SENT
+                val o = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
+                // Sin turno, de turno en otro teléfono, o el puesto ya no es suyo (lo recibió el relevo o lo cerraron
+                // desde la web): fuera del turno NO se manda nada, la ubicación tampoco.
+                val noDuty = o.optBoolean("off_turn", false) || o.optBoolean("other_phone", false) ||
+                    !o.optBoolean("on_post", true)
+                BeatStore.delivered(c, text, o.optBoolean("stored", false), !noDuty, System.currentTimeMillis())
+                return if (noDuty && BeatStore.serverSaysNoDuty(c, CONFIRM_MS)) Result.ENDED else Result.SENT
             }
-            // 401/403 = la llave ya no vale. Otro 4xx = el servidor no lo acepta: reintentar lo mismo no lo arregla.
-            if (code == 401 || code == 403) BeatStore.refused(c)
+            // 401/403 = la llave ya no vale (vencida o cuenta desactivada): tampoco se sigue mandando.
+            // Otro 4xx = el servidor no lo acepta: reintentar lo mismo no lo arregla.
+            if (code == 401 || code == 403) {
+                BeatStore.refused(c)
+                if (BeatStore.serverSaysNoDuty(c, CONFIRM_MS)) return Result.ENDED
+            }
             return if (code >= 500 || code == 408 || code == 429) Result.OFFLINE else Result.REFUSED
         } catch (_: Exception) {
             return Result.OFFLINE // sin señal, o la red se colgó y venció el límite

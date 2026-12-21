@@ -27,10 +27,12 @@ import java.util.Locale
  *
  * Si Android (o el "limpiador" de Xiaomi) lo cierra, revive por cuatro caminos: el propio Android (START_STICKY),
  * una alarma de guardia (BeatReceiver), el "despertar" que manda el servidor (WakeBeat) y el encendido del
- * teléfono. Al revivir manda con el latido desde cuándo estuvo sin correr: el servidor avisa al supervisor que
- * ese teléfono se está durmiendo.
+ * teléfono. Al revivir manda con el latido desde cuándo estuvo sin correr (si el teléfono no se apagó): el
+ * servidor avisa al supervisor "Sin señales · teléfono".
  *
- * Se enciende al recibir el puesto y se apaga al entregarlo (o al cerrar sesión): eso lo decide la app.
+ * Se enciende al recibir el puesto y se apaga al entregarlo (o al cerrar sesión): eso lo decide la app. Si la app
+ * está cerrada y el turno se cierra desde otro lado, lo apaga el servidor: cuando contesta dos veces seguidas que
+ * este teléfono ya no tiene turno, el servicio se apaga solo (fuera del turno no se manda nada).
  * Se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS con la pantalla apagada.
  */
 class DutyService : Service() {
@@ -113,13 +115,8 @@ class DutyService : Service() {
 
     private fun startLoop() {
         if (thread != null) return
-        // ¿Venía corriendo y lo cerraron? Si la última vuelta del reloj fue hace más de una vuelta y un tercio (4 min),
-        // la app estuvo cerrada. Queda por debajo de la alarma de guardia (vuelta y media) para que esta siempre lo note.
-        val last = BeatStore.lastTick(this)
-        val now = System.currentTimeMillis()
-        if (last in 1 until now && now - last > EVERY_MS * 4 / 3 && BeatStore.sleptFrom(this) == 0L) {
-            BeatStore.setSleptFrom(this, last)
-        }
+        // ¿Venía corriendo y lo cerraron? (una sola regla: BeatStore.markGap)
+        BeatStore.markGap(this, GAP_MS)
         val t = HandlerThread("saasdag-latido").also { it.start() }
         thread = t
         handler = Handler(t.looper).also { it.post(tick) }
@@ -152,15 +149,16 @@ class DutyService : Service() {
         retries = 0
         holdWake()
         armWatchdog(this)
-        BeatStore.setLastTick(this, System.currentTimeMillis())
+        BeatStore.tickNow(this)
         val r = BeatSender.beat(this)
-        if (r == BeatSender.Result.OFFLINE) h.postDelayed(retry, RETRY_MS)
-        refreshNotification()
-        // Un turno abandonado (app cerrada y nadie lo termina) no deja el servicio para siempre.
-        if (abandoned()) {
-            stop(this)
+        // El servidor confirmó que este teléfono ya no tiene turno (lo cerraron desde otro lado con la app cerrada),
+        // o el turno quedó abandonado: el servicio se apaga solo. Fuera del turno no se lee ni se manda la ubicación.
+        if (r == BeatSender.Result.ENDED || abandoned()) {
+            endedByServer(this)
             return
         }
+        if (r == BeatSender.Result.OFFLINE) h.postDelayed(retry, RETRY_MS)
+        refreshNotification()
         // De inicio a inicio: lo que tardó el GPS no atrasa el siguiente latido.
         val spent = SystemClock.elapsedRealtime() - started
         h.postDelayed(tick, (EVERY_MS - spent).coerceAtLeast(30_000L))
@@ -171,6 +169,10 @@ class DutyService : Service() {
         val h = handler ?: return
         retries++
         val r = BeatSender.retry(this)
+        if (r == BeatSender.Result.ENDED) {
+            endedByServer(this)
+            return
+        }
         if (r == BeatSender.Result.OFFLINE && retries < 2) h.postDelayed(retry, RETRY_MS)
         refreshNotification()
     }
@@ -181,14 +183,15 @@ class DutyService : Service() {
         h.post(tick)
     }
 
-    /** La app ya no está y hace 24 h que el servidor no cuenta ningún latido de este turno. */
+    /**
+     * La app ya no está y hace 24 h que el servidor no cuenta ningún latido de este turno. Se cuenta desde que el
+     * turno empezó en este teléfono (guardado en BeatStore): la memoria del servicio se pierde cada vez que revive.
+     */
     private fun abandoned(): Boolean {
         if (MainActivity.current != null) return false
-        val ref = maxOf(BeatStore.lastStoredAt(this), startedAt)
-        return System.currentTimeMillis() - ref > 24 * 3600_000L
+        val ref = maxOf(BeatStore.lastStoredAt(this), BeatStore.dutySince(this))
+        return ref > 0L && System.currentTimeMillis() - ref > 24 * 3600_000L
     }
-
-    private val startedAt = System.currentTimeMillis()
 
     private fun refreshNotification() {
         try {
@@ -205,10 +208,16 @@ class DutyService : Service() {
 
         /** Cada cuánto sale el latido. "Sin señales" (6 min como mínimo) = dos latidos perdidos (contrato v2). */
         const val EVERY_MS = 180_000L
+        /**
+         * Sin vuelta del reloj por más de esto (una vuelta y un tercio, 4 min) = la app estuvo cerrada. Queda por
+         * debajo de la alarma de guardia (vuelta y media) para que esta siempre lo note.
+         */
+        const val GAP_MS = EVERY_MS * 4 / 3
         private const val RETRY_MS = 40_000L
 
         const val CHANNEL = "turno_activo"
         const val NOTIF_ID = 7101
+        private const val NOTIF_REOPEN_ID = 7103
         const val ACTION_STOP = "com.saasdag.saas_dag_app.DUTY_STOP"
         const val ACTION_BEAT_NOW = "com.saasdag.saas_dag_app.DUTY_BEAT_NOW"
         const val EXTRA_SITE = "site_name"
@@ -283,6 +292,43 @@ class DutyService : Service() {
                 context.startService(Intent(context, DutyService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {
                 context.stopService(Intent(context, DutyService::class.java))
+            }
+        }
+
+        /**
+         * El servidor confirmó que este teléfono ya no tiene turno. Se apaga todo igual que al entregar el puesto.
+         * Si fue porque rechazó la llave (hay que volver a entrar), queda un aviso normal que lo dice: sin él, la
+         * notificación fija desaparecería sin explicación.
+         */
+        fun endedByServer(context: Context) {
+            val reopen = BeatStore.authBad(context)
+            stop(context)
+            if (!reopen) return
+            try {
+                ensureChannel(context)
+                val pi = PendingIntent.getActivity(
+                    context, 1,
+                    Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(context, CHANNEL)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+                context.getSystemService(NotificationManager::class.java)?.notify(
+                    NOTIF_REOPEN_ID,
+                    b.setSmallIcon(R.mipmap.ic_launcher)
+                        .setContentTitle("SaaS-DAG dejó de reportar")
+                        .setContentText("Abra la app y vuelva a entrar para seguir reportando.")
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                        .build()
+                )
+            } catch (_: Exception) {
             }
         }
 

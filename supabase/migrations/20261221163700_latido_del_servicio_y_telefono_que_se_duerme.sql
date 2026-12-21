@@ -70,8 +70,11 @@ create or replace function private.phone_sleep_min_s() returns int
 language sql immutable set search_path = '' as $$ select 360 $$;
 revoke all on function private.phone_sleep_min_s() from public, anon, authenticated;
 
--- El servicio revivió y dice cuánto estuvo dormido. Se avisa si fue largo (6 min o más) o si ya van 3 veces en
--- una hora. Un aviso por guarda, sitio y día: las siguientes veces se agregan al mismo mientras siga sin revisar.
+-- El servicio revivió y dice cuánto estuvo sin funcionar (el teléfono no se apagó: eso lo descarta el teléfono).
+-- Se avisa si fue largo (6 min o más) o si ya van 3 veces en una hora. Un aviso ABIERTO por guarda, sitio y día:
+-- las siguientes veces se agregan a ese; si ya lo revisaron o cerraron y vuelve a pasar, se abre otro.
+-- El texto es NEUTRO: dice lo que se sabe (la app dejó de funcionar, de cuándo a cuándo) y la causa más común. No
+-- culpa al guarda ni lo disculpa: el servidor no puede saber si alguien forzó el cierre de la app.
 create or replace function private.phone_sleep_check(
   p_guard uuid, p_company uuid, p_site uuid, p_at timestamptz, p_slept int, p_battery int, p_perms jsonb)
 returns void
@@ -84,6 +87,8 @@ declare
   v_sname text;
   v_line text;
   v_miss text[];
+  v_key uuid;
+  v_k int := 0;
 begin
   if p_slept is null or p_slept <= 0 then return; end if;
   select count(*) into v_n from public.guard_beats b
@@ -94,26 +99,37 @@ begin
   select p.full_name into v_name from public.profiles p where p.id = p_guard;
   select s.name into v_sname from public.sites s where s.id = p_site;
   v_miss := private.guard_perms_missing(p_perms);
-  v_line := 'App cerrada de ' || private.hora(p_company, p_at - make_interval(secs => p_slept))
+  v_line := 'Sin funcionar de ' || private.hora(p_company, p_at - make_interval(secs => p_slept))
             || ' a ' || private.hora(p_company, p_at)
             || ' (' || private.elapsed_text(make_interval(secs => p_slept)) || ')'
             || case when p_battery is not null then ', batería ' || p_battery || ' %' else '' end || '.';
 
+  -- El aviso del día que sigue abierto; si los anteriores ya se atendieron, uno nuevo (llave con número de vuelta).
+  loop
+    v_key := md5('telefono_duerme|' || p_guard::text || '|' || p_site::text || '|'
+                 || to_char(p_at at time zone v_tz, 'YYYYMMDD') || case when v_k > 0 then '|' || v_k else '' end)::uuid;
+    exit when v_k >= 20 or not exists (
+      select 1 from public.alerts a where a.source = 'other' and a.source_id = v_key
+         and (a.reviewed_at is not null or a.resolved_at is not null or a.case_state = 'closed'));
+    v_k := v_k + 1;
+  end loop;
+
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (p_company, p_site, p_guard, 'other',
-          md5('telefono_duerme|' || p_guard::text || '|' || p_site::text || '|' || to_char(p_at at time zone v_tz, 'YYYYMMDD'))::uuid,
+  values (p_company, p_site, p_guard, 'other', v_key,
           'orange', 'Sin señales · teléfono',
-          'La app del teléfono de ' || coalesce(v_sname, 'el sitio') || ' se cerró sola en pleno turno. '
-          || 'No es falla del guarda (' || coalesce(v_name, 'guarda') || '): la apagó el teléfono. No fue falta de señal ni de batería. '
+          'La app SaaS-DAG dejó de funcionar en el teléfono de ' || coalesce(v_sname, 'el sitio')
+          || ' (' || coalesce(v_name, 'guarda') || ') con el turno abierto. '
+          || 'Lo más común es que el teléfono la cierre para ahorrar batería. '
           || case when cardinality(v_miss) > 0 then 'Le falta: ' || array_to_string(v_miss, ', ') || '. ' else '' end
-          || 'Revíselo en ese teléfono: 1) Abra SaaS-DAG y complete "Preparar este teléfono" si lo pide. '
+          || 'Revise ese teléfono: 1) Abra SaaS-DAG y complete "Preparar este teléfono" si lo pide. '
           || '2) Ajustes > Aplicaciones > SaaS-DAG: "Inicio automático" encendido y batería "Sin restricciones". '
           || '3) En las apps recientes, mantenga presionada SaaS-DAG y toque el candado. '
           || '4) Xiaomi, Redmi o Poco: Ajustes > Batería > engranaje > "Limpiar la caché cuando el dispositivo esté bloqueado" en "Nunca".'
           || chr(10) || v_line)
   on conflict (source, source_id) do update
      set detail = left(public.alerts.detail || chr(10) || v_line, 4000)
-   where public.alerts.reviewed_at is null and position(v_line in public.alerts.detail) = 0;
+   where public.alerts.reviewed_at is null and public.alerts.resolved_at is null and public.alerts.case_state <> 'closed'
+     and position(v_line in public.alerts.detail) = 0;
 end $$;
 revoke all on function private.phone_sleep_check(uuid, uuid, uuid, timestamptz, int, int, jsonb) from public, anon, authenticated;
 
@@ -209,8 +225,13 @@ begin
     perform private.phone_sleep_check(p_uid, v_company, v_site, v_at, v_slept, p_battery, v_perms);
   end if;
   -- 'missing': qué le falta al teléfono, para que la pantalla del guarda lo diga con las mismas palabras del tablero.
+  -- 'on_post': ¿el guarda tiene un puesto recibido AHORA? (la misma regla del tablero, private.guard_duty_now). El
+  -- servicio de turno del teléfono solo corre con un puesto recibido; si el puesto ya es de otro (relevo en otro
+  -- teléfono, turno cerrado desde la web) y la app está cerrada, con esto se apaga solo: fuera del turno el
+  -- teléfono no sigue leyendo ni mandando la ubicación. (El horario ±30 min sigue contando para guardar el latido.)
   return jsonb_build_object('ok', true, 'stored', true, 'taken_over', v_phone = 'taken_over',
-                            'missing', to_jsonb(private.guard_perms_missing(v_perms)));
+                            'missing', to_jsonb(private.guard_perms_missing(v_perms)),
+                            'on_post', private.guard_duty_now(p_uid) is not null);
 end $$;
 revoke all on function private.guard_beat_store(uuid, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz, text, text)
   from public, anon, authenticated;
@@ -232,7 +253,8 @@ grant execute on function public.guard_beat(uuid, timestamptz, double precision,
 
 -- Camino con llave (servicio de turno del APK): se llama sin sesión; la llave del teléfono es el permiso.
 -- Es la misma llave del pánico sin sesión (private.panic_tickets): 30 días, se borra al desactivar la cuenta.
--- Si la llave nació en un teléfono, el latido cuenta para ESE teléfono, diga lo que diga quien llama.
+-- El latido cuenta para el teléfono donde nació la llave, diga lo que diga quien llama (p_phone_key no decide
+-- nada: se conserva en la firma para no romper a quien ya lo manda). Una llave sin teléfono cuenta sin teléfono.
 create or replace function public.guard_beat_ticket(
   p_ticket text, p_id uuid, p_at timestamptz,
   p_lat double precision default null, p_lng double precision default null, p_accuracy_m real default null,
@@ -257,7 +279,7 @@ begin
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   return private.guard_beat_store(t.guard_id, p_id, p_at, p_lat, p_lng, p_accuracy_m, p_battery, p_charging,
-                                  p_perms, p_is_mocked, coalesce(t.phone_key, p_phone_key), p_app_build, p_slept_from,
+                                  p_perms, p_is_mocked, t.phone_key, p_app_build, p_slept_from,
                                   p_phone_model, p_android);
 end $$;
 revoke all on function public.guard_beat_ticket(text, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz, text, text) from public;
