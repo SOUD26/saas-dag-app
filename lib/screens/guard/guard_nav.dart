@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/profile.dart' show AppRole;
-import '../../panic/panic.dart';
+import '../../panic/sos_nav_item.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/line_icons.dart';
 
@@ -22,28 +22,13 @@ class GuardNavBar extends StatelessWidget {
     return AppNavBar(
       selected: tab,
       onSelect: onTab,
-      leading: const _SosItem(),
+      leading: const SosNavItem(role: AppRole.guard),
       items: [
         AppNavItem(id: 1, icon: LineIcons.inside, label: 'Dentro', badge: inside),
         const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio', flex: 12),
         const AppNavItem(id: 2, icon: LineIcons.log, label: 'Bitácora'),
         AppNavItem(id: 3, icon: LineIcons.supervisor, label: 'Supervisor', badge: docs),
       ],
-    );
-  }
-}
-
-/// SOS: el único color permanente de la barra. Mantener 2 s (la lógica está en PanicButton).
-class _SosItem extends StatelessWidget {
-  const _SosItem();
-  @override
-  Widget build(BuildContext context) {
-    return const SizedBox(
-      height: AppNavBar.cell,
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: SizedBox(height: AppNavBar.dock, width: double.infinity, child: PanicButton(role: AppRole.guard, asMenuItem: true)),
-      ),
     );
   }
 }

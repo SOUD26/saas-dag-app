@@ -15,6 +15,7 @@ import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
 import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
+import '../../panic/panic_lane.dart';
 import '../../panic/panic_voy.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
@@ -100,6 +101,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardCancel = null;
     PanicContext.guardInfo = null;
     _timer?.cancel();
+    for (final t in _panicFollow.values) {
+      t.cancel();
+    }
     _gpsWatch?.cancel();
     if (_dutyOn) NativeAlarm.dutyStop();
     // Sale este guarda: el servicio de turno no se queda con su llave (teléfono compartido de garita).
@@ -143,20 +147,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
-  /// SMS de respaldo desde la línea del teléfono (no necesita internet):
-  /// sin señal → a los 15 s, si el pánico sigue en cola; con señal → si nadie lo atiende en 2 min.
-  /// Va a los supervisores del sitio y a la administración (ver `sms_contacts` en guard_context).
-  Future<void> _panicBackup(String id, bool queued, Place pos) async {
+  /// SMS de respaldo cuando NO hay carril propio (web, o teléfono que todavía no tiene llave): lo manda la pantalla.
+  /// Con carril, el SMS lo manda el servicio de Android (a los 12 s, o ya si no hay internet) y confirma que salió.
+  /// Va a toda la cadena (`panic_lane_info`: supervisores, monitoreo, compañeros y administración).
+  Future<void> _panicBackup(String id, bool queued, Place pos, DateTime start) async {
     final s = _s;
-    final site = s?.site;
-    if (s == null || site == null || !NativeAlarm.available) return;
-    List<String> readNumbers() => <String>{
-      for (final c in (s.site?['sms_contacts'] as List?) ?? const [])
-        if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
-    }.toList();
-    final start = DateTime.now();
+    if (s == null || !NativeAlarm.available) return;
     if (queued) {
-      await Future<void>.delayed(const Duration(seconds: 15));
+      // 15 s contados desde que se presionó, no desde que falló el primer intento.
+      final wait = const Duration(seconds: 15) - DateTime.now().difference(start);
+      if (!wait.isNegative) await Future<void>.delayed(wait);
       if (!s.store.outbox.any((o) => o.id == id)) queued = false; // ya salió: se espera la atención
     }
     if (!queued) {
@@ -170,16 +170,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         }
       }
     }
-    // Los contactos pueden haber cambiado (supervisor nuevo o reemplazado): con señal se piden de nuevo.
-    try {
-      await s.refresh().timeout(const Duration(seconds: 4));
-    } catch (_) {}
-    final numbers = readNumbers();
+    final info = await PanicLane.remembered(widget.profile.id);
+    final numbers = <String>{
+      for (final c in (info['contacts'] as List?) ?? const [])
+        if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
+    }.toList();
     if (numbers.isEmpty) return;
     final me = s.ctx?['guard'] as Map?;
     final text = panicSmsText(
-      name: (me?['name'] as String?) ?? 'Guarda',
-      site: (site['name'] as String?) ?? 'su sitio',
+      name: (me?['name'] as String?) ?? widget.profile.fullName,
+      site: (s.site?['name'] as String?) ?? (info['site_name'] as String?) ?? 'su sitio',
       start: start,
       queued: queued,
       pos: pos.hasFix ? pos : await rememberedPlace(),
@@ -196,46 +196,102 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     ));
   }
 
-  Future<String?> _sendPanic(String id, Place pos) async {
+  /// Pánico del guarda. Sale por el CARRIL PROPIO del teléfono (servicio de Android con la llave del teléfono):
+  /// no espera en la cola de registros, no necesita sesión ni sitio elegido, y sigue aunque la app se cierre.
+  /// Sin carril (web, o teléfono que aún no tiene llave) sale con la sesión y, si falla, queda en la cola,
+  /// donde va primero. [progress] dice en pantalla lo que de verdad pasó.
+  Future<bool> _sendPanic(String id, Place pos, ValueNotifier<PanicProgress> progress) async {
     final s = _s;
-    final site = s?.site;
-    if (s == null || site == null) return null;
+    if (s == null) return false; // la pantalla del guarda aún no terminó de abrir
+    final uid = widget.profile.id;
+    final info = await PanicLane.remembered(uid);
+    // Sin sitio elegido el pánico sale igual: el servidor lo pone en el sitio del guarda (`panic_site_for`).
+    final siteId = (s.site?['site_id'] ?? info['site_id']) as String?;
+    final siteName = (s.site?['name'] ?? info['site_name'] ?? 'su sitio') as String;
+    final start = progress.value.pressedAt;
     final params = <String, dynamic>{
       'p_id': id,
-      'p_site_id': site['site_id'],
+      'p_site_id': siteId,
       'p_post_id': s.dutyPost?['id'],
       'p_lat': pos.lat,
       'p_lng': pos.lng,
-      'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+      'p_happened_at': start.toUtc().toIso8601String(),
     };
-    unawaited(s.store.enqueueEvidence('panic', id, site['site_id'], pos, DateTime.now()));
+    if (siteId != null) unawaited(s.store.enqueueEvidence('panic', id, siteId, pos, start));
+    final me = s.ctx?['guard'] as Map?;
+    final onLane = await PanicLane.fire(
+      uid: uid,
+      id: id,
+      siteId: siteId,
+      postId: s.dutyPost?['id'] as String?,
+      pos: pos,
+      senderName: (me?['name'] as String?) ?? widget.profile.fullName,
+      senderPhone: me?['phone'] as String?,
+      siteName: siteName,
+      noSession: supabase.auth.currentSession == null,
+    );
+    if (onLane) {
+      _panicFollow[id]?.cancel();
+      _panicFollow[id] = PanicLane.follow(
+        id,
+        progress,
+        onReceived: () => unawaited(s.refresh()), // aparece la tarjeta "Llenar el parte"
+        // La llave del teléfono ya no vale: lo manda la app con la sesión (el SMS lo sigue llevando el carril).
+        onKeyBad: () => _sendPanicBySession(s, id, params, pos, progress, backup: false),
+      );
+      // Pasado el tiempo en que algo puede cambiar, se deja de preguntar.
+      Timer(const Duration(minutes: 15), () => _panicFollow.remove(id)?.cancel());
+      return true;
+    }
+    await _sendPanicBySession(s, id, params, pos, progress, backup: true);
+    return true;
+  }
+
+  final Map<String, Timer> _panicFollow = {};
+
+  /// Envío con la sesión de la app. Si no sale, queda en la cola del guarda (donde el pánico va primero).
+  Future<void> _sendPanicBySession(GuardSession s, String id, Map<String, dynamic> params, Place pos,
+      ValueNotifier<PanicProgress> progress, {required bool backup}) async {
+    final start = progress.value.pressedAt;
     try {
       await supabase.rpc('trigger_panic', params: params).timeout(const Duration(seconds: 8));
+      progress.value = progress.value.copyWith(receivedAt: DateTime.now());
+      unawaited(PanicLane.markSent(id));
       unawaited(s.refresh()); // aparece la tarjeta "Llenar el parte"
-      unawaited(_panicBackup(id, false, pos));
-      return 'sent';
+      if (backup) unawaited(_panicBackup(id, false, pos, start));
+    } on PostgrestException catch (e, st) {
+      ErrorReporter.report(e, st, area: 'panico-guarda');
+      if (e.code == '22023') {
+        // Rechazo definitivo del servidor: se le dice al guarda con el motivo real, no "revise la señal".
+        progress.value = progress.value.copyWith(refused: true, serverMessage: e.message);
+        return;
+      }
+      await _queuePanic(s, id, params, pos, start, backup: backup);
     } catch (e, st) {
-      // Sin señal o no aceptado: el pánico nunca se descarta. Queda en la cola y sale el SMS de respaldo.
+      // Sin señal: el pánico nunca se descarta. Queda en la cola y sale el SMS de respaldo.
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico-guarda');
-      await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: DateTime.now(), params: params));
-      unawaited(s.sync());
-      unawaited(_panicBackup(id, true, pos));
-      return 'queued';
+      await _queuePanic(s, id, params, pos, start, backup: backup);
     }
   }
 
-  /// "Fue un error": llega como evento. Si el pánico aún está en la cola, el aviso va detrás de él.
+  Future<void> _queuePanic(GuardSession s, String id, Map<String, dynamic> params, Place pos, DateTime start,
+      {required bool backup}) async {
+    await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: start, params: params));
+    unawaited(s.sync());
+    if (backup) unawaited(_panicBackup(id, true, pos, start));
+  }
+
+  /// "Fue un error": llega como evento. Si el pánico aún no llegó al servidor, el aviso va detrás de él.
   Future<void> _cancelPanic(String id) async {
     final s = _s;
     if (s == null) return;
     _cancelledPanics.add(id);
-    if (!s.store.outbox.any((o) => o.id == id)) {
-      try {
-        await supabase.rpc('panic_guard_cancel', params: {'p_id': id}).timeout(const Duration(seconds: 8));
-        return;
-      } on PostgrestException {
-        return;
-      } catch (_) {}
+    unawaited(PanicLane.cancel(id)); // el carril sigue mandando el pánico, pero ya no manda el SMS
+    try {
+      await supabase.rpc('panic_guard_cancel', params: {'p_id': id}).timeout(const Duration(seconds: 8));
+      return;
+    } catch (_) {
+      // Sin señal, o el pánico todavía no está en el servidor: la nota queda en la cola y se reintenta.
     }
     await s.enqueue(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
     unawaited(s.sync());
@@ -303,7 +359,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _loading = false);
     // Llave de pánico sin sesión: si después le cambian la clave, el pánico sigue saliendo.
-    unawaited(PhoneId.get().then((k) => PanicTicket.refresh(widget.profile.id, phoneKey: k)));
+    // El carril propio del pánico recibe esa llave y guarda, con señal, a qué sitio y a quién va el SMS.
+    unawaited(PhoneId.get()
+        .then((k) => PanicTicket.refresh(widget.profile.id, phoneKey: k))
+        .then((_) => PanicLane.configure(widget.profile.id)));
+    unawaited(PanicLane.warm(widget.profile.id, siteId: s.site?['site_id'] as String?));
+    unawaited(PanicLane.resume());
     // El puesto manda: ¿este teléfono es el del turno? (sin turno gana este y las otras sesiones se cierran).
     DutyPhone.otherSince.addListener(_changed);
     unawaited(_claimPhone());
@@ -404,6 +465,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final last = s.lastRefresh;
     if (last == null || DateTime.now().difference(last).inMinutes >= 10) {
       await s.refresh();
+      // Con señal: el carril del pánico refresca a qué sitio y a quién va el SMS (cambió el supervisor, el turno).
+      unawaited(PanicLane.warm(widget.profile.id, siteId: s.site?['site_id'] as String?));
     } else {
       await s.sync();
     }

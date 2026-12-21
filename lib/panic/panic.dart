@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'emergency_calls.dart';
+import 'panic_lane.dart';
 import 'panic_outbox.dart';
 
 import '../alerts/web_alarm.dart';
@@ -18,7 +19,7 @@ import '../push/native_alarm.dart';
 import '../push/notice_router.dart';
 import '../screens/monitor/beep.dart';
 import '../screens/guard/readers.dart' show newId;
-import '../screens/sites/alert_attend.dart' show lastGpsPlace, readGps;
+import 'panic_arrive_gps.dart';
 import '../screens/sites/alert_chat.dart' show AlertChatPage;
 import '../screens/sites/case_panel.dart' show closeCaseFlow;
 import '../screens/sites/site_location.dart' show MapButtons;
@@ -30,10 +31,11 @@ const _red = Color(0xFFC62828);
 const _darkRed = Color(0xFF8E0000);
 
 /// Enlace entre el botón y la pantalla del guarda: el guarda envía por su propia cola (funciona sin señal).
-/// Devuelve true si el pánico salió (o quedó en cola), false si no se pudo (por ejemplo, sin sitio elegido).
 class PanicContext {
-  /// Devuelve 'sent', 'queued' (sin señal, en la cola) o null si no se pudo.
-  static Future<String?> Function(String id, Place pos)? guardSend;
+  /// El guarda presionó el pánico. Sale por el carril propio del teléfono (o, sin carril, con la sesión y la cola)
+  /// y [progress] se mantiene al día con lo que de verdad pasó. Devuelve false solo si la pantalla del guarda
+  /// todavía no existe (no hay con qué enviarlo).
+  static Future<bool> Function(String id, Place pos, ValueNotifier<PanicProgress> progress)? guardSend;
 
   /// "Fue un error": llega al servidor como evento (o queda en la cola). No frena el pánico ya enviado.
   static Future<void> Function(String id)? guardCancel;
@@ -146,47 +148,54 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     if (!mounted) return;
     if (widget.role == AppRole.guard) {
       final send = PanicContext.guardSend;
-      final sending = send == null ? Future<String?>.value(null) : send(id, pos); // ya salió: no se espera a nadie
+      // La pantalla dice lo que de verdad pasó: "enviando" hasta que el servidor conteste o Android confirme el SMS.
+      final progress = ValueNotifier(PanicProgress(pressedAt: DateTime.now()));
+      final sending = send == null ? Future<bool>.value(false) : send(id, pos, progress); // sale ya: no se espera a nadie
       final cancelled = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
             barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
             useRootNavigator: true,
-            builder: (_) => const _CancelWindowDialog(),
+            builder: (_) => _CancelWindowDialog(progress: progress),
           ) ==
           true;
-      final status = await sending;
+      final started = await sending;
       if (!mounted) return;
-      if (cancelled && status != null) {
+      if (!started) {
+        await _info('No se pudo enviar', 'La app todavía estaba abriendo. Presione otra vez o llame a su supervisor.', bad: true);
+        return;
+      }
+      if (cancelled) {
         await PanicContext.guardCancel?.call(id);
         if (mounted) {
           await _info('Se avisó que fue un error',
-              'El pánico ya había salido. Su supervisor lo va a confirmar con usted; si sigue en peligro, llame.');
+              progress.value.received
+                  ? 'El pánico ya había salido. Su supervisor lo va a confirmar con usted; si sigue en peligro, llame.'
+                  : 'El pánico sale igual, con la nota de que usted dice que fue un error. Su supervisor lo va a confirmar con usted.');
         }
         return;
       }
-      if (status != null) {
-        final info = PanicContext.guardInfo?.call();
-        await showEmergencyCalls(
-          context,
-          queued: status == 'queued',
-          local: info?.local ?? const [],
-          supervisorName: info?.supName,
-          supervisorPhone: info?.supPhone,
-          panicId: id,
-        );
-      } else {
-        await _info('No se pudo enviar', 'Primero elija su sitio. Si es una emergencia, llame a su supervisor.', bad: true);
-      }
+      final info = PanicContext.guardInfo?.call();
+      await showEmergencyCalls(
+        context,
+        queued: !progress.value.received,
+        progress: progress,
+        local: info?.local ?? const [],
+        supervisorName: info?.supName,
+        supervisorPhone: info?.supPhone,
+        panicId: id,
+      );
       return;
     }
     // Supervisor y administrador: eligen el sitio y se envía directo.
     String? siteId;
     try {
-      final rows = await supabase.from('sites').select('id, name').eq('active', true).order('name').limit(kMaxRows);
-      final list = List<Map<String, dynamic>>.from(rows as List);
+      // Sitios y nombre: del servidor si contesta en 3 s; si no, lo guardado (el botón sirve sin señal).
+      final ctx = await PanicOutbox.context();
+      final list = ctx.sites;
+      if (!mounted) return;
       if (list.isEmpty) {
-        if (mounted) await _info('No hay sitios', 'No tiene un sitio donde enviar el pánico.', bad: true);
+        await _info('No se pudo enviar', 'Este teléfono todavía no sabe cuáles son sus sitios (nunca tuvo señal con esta cuenta). Llame ahora.', bad: true);
         return;
       }
       if (list.length == 1) {
@@ -213,15 +222,10 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       }
       if (siteId == null) return;
       final site = list.firstWhere((x) => x['id'] == siteId, orElse: () => const {});
-      final me = supabase.auth.currentUser?.id;
-      String senderName = 'Alguien';
-      String? senderPhone;
-      try {
-        final pr = await supabase.from('profiles').select('full_name, phone').eq('id', me ?? '').maybeSingle();
-        senderName = (pr?['full_name'] as String?) ?? senderName;
-        senderPhone = pr?['phone'] as String?;
-      } catch (_) {}
+      final senderName = ctx.name;
+      final senderPhone = ctx.phone;
       // Sale al instante (con cola y SMS de respaldo si no hay señal); luego 5 s para marcar "fue un error".
+      final outProgress = ValueNotifier(PanicProgress(pressedAt: DateTime.now()));
       final sending = PanicOutbox.send(
         id: id,
         siteId: siteId,
@@ -229,14 +233,17 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         senderName: senderName,
         senderPhone: senderPhone,
         pos: pos,
-      );
+      ).then((r) {
+        if (r == 'sent') outProgress.value = outProgress.value.copyWith(receivedAt: DateTime.now());
+        return r;
+      });
       if (!mounted) return;
       final cancelled = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
             barrierColor: Colors.transparent,
             useRootNavigator: true,
-            builder: (_) => const _CancelWindowDialog(),
+            builder: (_) => _CancelWindowDialog(progress: outProgress),
           ) ==
           true;
       final status = await sending;
@@ -245,10 +252,10 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         await PanicOutbox.cancel(id);
         if (mounted) await _info('Se avisó que fue un error', 'El pánico ya había salido; los demás lo van a confirmar con usted.');
       } else {
-        await _info(status == 'queued' ? 'Pánico en cola' : 'Pánico enviado',
+        await _info(status == 'queued' ? 'Pánico: todavía no llega' : 'Pánico recibido',
             status == 'queued'
-                ? 'Todavía no llega: se sigue intentando y sale un SMS de respaldo. Si es una emergencia, llame.'
-                : 'La alarma ya salió. Si nadie la atiende en 2 minutos, pasa a la administración.');
+                ? 'Se sigue intentando solo cada 10 segundos y sale un mensaje de texto a los demás supervisores, a la central y a la administración. Si es una emergencia, llame.'
+                : 'La alarma ya suena a los demás supervisores del sitio y a la central. Si nadie la atiende en 2 minutos, pasa a la administración.');
       }
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico');
@@ -382,7 +389,10 @@ class _CurtainPainter extends CustomPainter {
 /// Ventana de 5 s DESPUÉS de enviado el pánico: "fue un error". Devuelve true si lo cancelan.
 /// La cancelación no frena el pánico ya enviado: llega como un aviso más para que otro lo confirme.
 class _CancelWindowDialog extends StatefulWidget {
-  const _CancelWindowDialog();
+  const _CancelWindowDialog({required this.progress});
+
+  /// Cómo va el envío: el título no dice "recibido" hasta que el servidor contesta.
+  final ValueListenable<PanicProgress> progress;
 
   @override
   State<_CancelWindowDialog> createState() => _CancelWindowDialogState();
@@ -423,13 +433,18 @@ class _CancelWindowDialogState extends State<_CancelWindowDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('PÁNICO ENVIADO',
-                textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900)),
+            ValueListenableBuilder<PanicProgress>(
+              valueListenable: widget.progress,
+              builder: (_, p, child) => Text(p.title,
+                  key: const ValueKey('panic-progress-title'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900)),
+            ),
             const SizedBox(height: 10),
             Text('$_left',
                 textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 72, fontWeight: FontWeight.w900)),
             const SizedBox(height: 6),
-            const Text('¿Fue un error? El aviso ya salió; se anotará que usted dice que fue un error.',
+            const Text('¿Fue un error? El pánico sale igual; se anotará que usted dice que fue un error.',
                 textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 14),
             FilledButton(
@@ -560,8 +575,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
   Future<void> _warmContacts() async {
     try {
-      final rows = await supabase.from('sites').select('id').eq('active', true).limit(kMaxRows);
-      await PanicOutbox.warm([for (final r in (rows as List)) r['id'] as String]);
+      await PanicOutbox.warm();
     } catch (_) {}
   }
 
@@ -873,39 +887,43 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     unawaited(NativeAlarm.stopAll());
     sirenStop();
     try {
-      final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}) as bool;
+      final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}).timeout(const Duration(seconds: 15)) as bool;
       if (first) {
         _mine[e['id'] as String] = e;
       } else {
         _say(e, 'Ese pánico ya lo atiende otra persona o ya se cerró.');
       }
-    } catch (_) {
-      _say(e, 'No se pudo marcar. Revise la señal.');
+    } catch (err) {
+      // El servidor dice por qué no (permiso, ya cerrado); sin respuesta, se dice que NO quedó marcado.
+      _say(e, panicActionError(err, 'No quedó marcado: no hubo respuesta. Toque de nuevo o llame.'));
       return;
     }
     await _load();
   }
 
   /// "Llegué al sitio" del pánico: GPS dentro del sitio. Si nadie lo marca en 10 min, vuelve a sonar.
+  /// Nunca se queda "leyendo": cada espera tiene tope y el motivo exacto sale en la pantalla.
   Future<void> _arrive(Map<String, dynamic> e) async {
     setState(() {
       _arriving = true;
       _notice = null;
     });
     try {
-      final pos = await readGps();
-      final place = lastGpsPlace;
-      final r = await supabase.rpc('panic_arrive', params: {'p_id': e['id'], 'p_lat': pos?.lat, 'p_lng': pos?.lng});
+      final gps = await readArrivalGps();
+      final place = gps.place;
+      final r = await supabase
+          .rpc('panic_arrive', params: {'p_id': e['id'], 'p_lat': place.lat, 'p_lng': place.lng}).timeout(const Duration(seconds: 15));
       if (place.hasFix) unawaited(sendPlaceEvidence('arrival', e['id'] as String, place));
       final m = Map<String, dynamic>.from(r as Map);
       if (m['closed'] == true) await _load(); // ya se cerró: la pantalla se va sola
       if (m['ok'] == true) {
         _arrived.add(e['id'] as String);
       } else {
-        _say(e, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
+        // Sin lectura, el motivo del teléfono (permiso, GPS apagado) es más útil que el genérico del servidor.
+        _say(e, gps.problem ?? '${m['message'] ?? 'No se pudo marcar la llegada.'}');
       }
-    } catch (_) {
-      _say(e, 'No se pudo marcar. Revise la señal e intente de nuevo.');
+    } catch (err) {
+      _say(e, panicActionError(err, 'La llegada NO quedó marcada: no hubo respuesta. Toque de nuevo.'));
     } finally {
       if (mounted) setState(() => _arriving = false);
     }

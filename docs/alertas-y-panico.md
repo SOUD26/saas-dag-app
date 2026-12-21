@@ -54,3 +54,44 @@
   - **A quién se avisó:** `alert_rings(alerta)` devuelve, por cada vez que sonó, cada persona y si le llegó al teléfono, a la página, no tenía dónde recibir o falló. Se ve en el caso (`sites/case_rings.dart`).
   - "Sitio sin números de emergencia": si el sitio vuelve a quedarse sin números nace una alerta NUEVA (antes se revivía la vieja).
   - Pruebas: `supabase/tests/la_alarma_se_repite.sql`, `test/la_alarma_se_repite_test.dart` y pasos 0, 1 y 8 del simulacro.
+
+## Pánico con carril propio en el teléfono (2026-12-21, PR 4 del plan de arreglos; migración `20261221224300_panico_carril_propio`)
+Causa que arregla: el pánico del guarda viajaba por la cola de todos los registros (reintento cada 45 s, detrás de un registro trabado), dependía de la pantalla abierta y de la sesión, y la pantalla decía "PÁNICO ENVIADO" al tocar el botón. El supervisor no tenía botón de pánico.
+
+### Requisitos (botón, pantalla, rol, prueba)
+| # | Hecho que lo dispara | Qué se ve y dónde | Rol | Prueba |
+|---|---|---|---|---|
+| P1 | SOS 2 s en la barra del guarda | Pantalla roja "ENVIANDO PÁNICO…" y solo con la respuesta del servidor "PÁNICO RECIBIDO" | Guarda (APK) | `panico_carril_propio_test.dart`; Redmi paso 1 |
+| P2 | SOS sin internet (datos y Wi-Fi apagados, línea viva) | "ENVIANDO POR MENSAJE…" y luego "MENSAJE ENVIADO a N personas" solo con la confirmación de Android; llega el SMS a supervisor, monitoreo, compañeros y administración | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 2 |
+| P3 | SOS en modo avión (sin internet ni línea) | "SIN SEÑAL: NO HA SALIDO"; al volver la señal sale solo en ≤10 s | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 3 |
+| P4 | SOS con un registro trabado en la cola | El pánico sale igual (no usa la cola) | Guarda (APK) | `GuardStore.nextToSend` (respaldo) + Redmi paso 4 |
+| P5 | SOS y la app se quita de recientes | El servicio propio sigue insistiendo (notificación "Enviando pánico") | Guarda (APK) | Redmi paso 5 |
+| P6 | SOS sin sitio elegido o con un sitio viejo guardado | El pánico cae en el sitio del guarda (puesto recibido, turno, asignación) | Guarda | `panico_carril_propio.sql` C1-C3 |
+| P7 | SOS 2 s en la barra del supervisor | Mismo botón que el guarda; cola propia con reintento y SMS a los 12 s | Supervisor (APK y web) | `sos_supervisor_test.dart`; Redmi paso 6 |
+| P8 | "LLEGUÉ AL SITIO" sin permiso de ubicación, con GPS apagado o sin lectura | El motivo exacto dentro de la pantalla roja, en ≤40 s; nunca se queda "LEYENDO GPS…" | Supervisor, administrador | `panico_carril_propio_test.dart`; Redmi paso 7 |
+
+### Quién abre, quién cierra, a quién le llega (con acuse)
+| Evento | Lo abre | Lo cierra | A quién le llega y cómo se sabe | Sin teléfono / sin señal / sin permiso |
+|---|---|---|---|---|
+| Pánico del guarda | Guarda (SOS) → `panic_lane` con la llave del teléfono, o `trigger_panic` con sesión | Administrador al cerrar el caso (`case_close`) | Supervisor, monitoreo y compañeros ya; administración a los 2 min (PR 182, sin cambios). Acuse: `push_outbox` entregado y "A quién se avisó" del caso; el guarda ve "PÁNICO RECIBIDO" y luego quién lo atiende | Sin internet: SMS a toda la cadena a los 12 s (o al instante si el teléfono sabe que no hay red), reintentado cada 10 s hasta 10 min; acuse = confirmación de Android. Sin permiso de SMS o sin números guardados: la pantalla lo dice y manda a llamar. Sin línea: "NO HA SALIDO" |
+| SMS "sin atender" | El teléfono, si a los 2 min el servidor dice que nadie atendió (`panic_lane_state`) | Se evita si alguien atiende o si el guarda marcó "fue un error" | Misma cadena | Igual que arriba |
+| Pánico del supervisor | Supervisor (SOS) → `trigger_panic` (cola `PanicOutbox`) | Administrador | La misma cadena del pánico (PR 182, sin cambios), sin contarse a sí mismo | SMS a los 12 s por la misma función confirmada |
+| "Voy en camino" | Supervisor/monitoreo/administrador (`attend_panic`) | "Llegué" o cierre | El guarda lo ve en su pantalla (carril: `panic_lane_state`; con sesión: `panic_events`) | Sin respuesta: "No quedó marcado" y el pánico sigue sonando a los demás |
+| "Llegué al sitio" | Supervisor/administrador (`panic_arrive`, GPS de ahora dentro del radio) | Cierre del caso | El guarda ve "LA AYUDA LLEGÓ" | Sin GPS/permiso: no se acepta y se dice por qué; queda anotado en el caso |
+
+### Una regla, un dueño
+- **A qué sitio va el pánico de un guarda:** `private.panic_site_for` (el elegido si es suyo → puesto recibido → turno abierto o más reciente → primer sitio asignado). La usan `trigger_panic` y `private.panic_by_ticket`. Un guarda sin ningún sitio recibe 22023 con el texto para la pantalla.
+- **A quién va el SMS de pánico:** `private.panic_sms_chain(sitio, quien lo envía)`: supervisores del sitio, monitoreo y compañeros (ola 1), administración (ola 2). La leen `panic_lane_info` (guarda) y `panic_sms_contacts` (supervisor, administrador). **Prohibido** leer `guard_context.sms_contacts` (deuda: la función todavía lo arma; la app ya no lo usa).
+- **Crear el pánico:** solo `private.panic_create` inserta en `panic_events`; es idempotente por id (el carril, la cola y el SMS pueden coincidir). `panic_events.via` = `sesion` o `llave`.
+- **Con la llave del teléfono:** `private.panic_by_ticket` (tope 5 en 10 min; cuenta desactivada: rechazado siempre y llave borrada). La usan `panic_lane` y `trigger_panic_ticket` (APK anteriores).
+- **Qué toca hacer con un pánico presionado en el teléfono:** `PanicLaneRule.next` (Kotlin, `PanicLaneRuleTest`): reintento cada 10 s (cada minuto después de 10 min, hasta 12 h), SMS a los 12 s o sin red, SMS "sin atender" a los 2 min.
+- **Mandar un SMS de pánico:** `PanicLaneNet.sms` (cuenta solo los que Android confirmó). El canal `sendSms` de la app llama a esa misma función.
+- **Qué dice la pantalla del guarda:** `PanicProgress.title/detail` (`lib/panic/panic_lane.dart`).
+- Vigilado en `supabase/tests/una_regla_un_dueno.sql`: quién inserta en `panic_events` (R4) y quién arma la cadena del SMS (R5).
+
+### Cómo funciona el carril
+- Al abrir la pantalla del guarda con señal, la app deja en el teléfono (fuera de la copia de seguridad) la llave, la dirección del servidor y los teléfonos de la cadena (`panic_lane_info`). Al presionar, el pánico se guarda y `PanicLaneService` (servicio en primer plano con su propio hilo) lo saca; sobrevive a cerrar la app y a reiniciar el teléfono (`BeatReceiver`).
+- El texto del SMS se arma al presionar (nombre, sitio, hora y última ubicación).
+- Si la llave ya no vale, la app lo manda con la sesión y el carril sigue llevando el SMS. Sin carril (web, teléfono sin llave) vale el camino anterior: sesión y, si no sale, la cola del guarda, donde el pánico va primero.
+- Publicación: solo migración y APK. Los APK anteriores siguen funcionando (`trigger_panic` y `trigger_panic_ticket` conservan su firma).
+- No depende de ningún interruptor por empresa.

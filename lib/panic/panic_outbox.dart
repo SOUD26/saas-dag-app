@@ -11,11 +11,17 @@ import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
 import 'panic_sms.dart';
 
-/// Cola del pánico para supervisor y administrador (el guarda usa la suya): si no hay señal, el pánico queda
-/// guardado en el teléfono y se reintenta cada 10 s; a los 15 s sin salir (o a los 2 min sin que nadie lo atienda)
-/// se manda un SMS de respaldo desde la línea del teléfono a los demás supervisores y administradores.
+/// Cola del pánico para supervisor y administrador (el guarda usa el carril propio del teléfono, `PanicLane`): el
+/// pánico queda guardado en el teléfono ANTES del primer intento y se reintenta cada 10 s; a los 12 s de presionado
+/// sin haber llegado (o a los 2 min sin que nadie lo atienda) sale un SMS de respaldo desde la línea del teléfono a
+/// toda la cadena (`panic_sms_contacts`: los demás supervisores del sitio, monitoreo y administración).
+/// Los sitios y el nombre de quien envía se guardan con señal: sin señal el botón sigue sirviendo.
 class PanicOutbox {
   static const _key = 'panic_out_v1';
+  static const _ctxKey = 'panic_out_ctx_v1';
+
+  /// A los cuántos segundos de presionado sale el SMS si el pánico no ha llegado (igual que el carril del guarda).
+  static const smsAfter = Duration(seconds: 12);
   static Timer? _timer;
   static bool _busy = false;
   // Pánicos con un SMS ya en marcha o ya mandado: send, la cola y resume pueden pedirlo a la vez.
@@ -45,13 +51,49 @@ class PanicOutbox {
       'cancel': false,
     };
     unawaited(_refreshContacts(siteId)); // por si después no hay señal
-    final r = await _try(item);
-    if (r == 'sent') return 'sent';
+    // Primero queda guardado (si la app se cierra a medio intento no se pierde) y arranca el reloj del SMS;
+    // después se intenta. Antes el SMS empezaba a contar cuando ya había fallado el primer intento (23 s).
     await _save([..._load(await _prefs()), item]);
     _ensureTimer();
     unawaited(_backup(item, queued: true));
-    return 'queued';
+    final r = await _try(item);
+    if (r != 'sent') return 'queued';
+    await _save(_load(await _prefs())..removeWhere((x) => x['id'] == item['id']));
+    return 'sent';
   }
+
+  /// Sitios donde puede mandar el pánico y su nombre y teléfono. Con señal se leen del servidor (3 s como máximo)
+  /// y se guardan; sin señal se usa lo guardado: el botón no depende de tener internet en ese momento.
+  static Future<({List<Map<String, dynamic>> sites, String name, String? phone})> context() async {
+    final p = await _prefs();
+    final me = supabase.auth.currentUser?.id ?? '';
+    try {
+      final rows = await supabase
+          .from('sites')
+          .select('id, name')
+          .eq('active', true)
+          .order('name')
+          .limit(kMaxRows)
+          .timeout(const Duration(seconds: 3));
+      final pr = await supabase.from('profiles').select('full_name, phone').eq('id', me).maybeSingle().timeout(const Duration(seconds: 3));
+      final ctx = {'uid': me, 'sites': rows, 'name': pr?['full_name'], 'phone': pr?['phone']};
+      await p.setString(_ctxKey, jsonEncode(ctx));
+      return _ctx(ctx);
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'panico-sitios');
+      try {
+        final m = Map<String, dynamic>.from(jsonDecode(p.getString(_ctxKey) ?? '{}') as Map);
+        if (m['uid'] == me) return _ctx(m);
+      } catch (_) {}
+      return (sites: const <Map<String, dynamic>>[], name: 'Alguien', phone: null);
+    }
+  }
+
+  static ({List<Map<String, dynamic>> sites, String name, String? phone}) _ctx(Map<String, dynamic> m) => (
+        sites: [for (final r in (m['sites'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)],
+        name: (m['name'] as String?) ?? 'Alguien',
+        phone: m['phone'] as String?,
+      );
 
   /// "Fue un error": el pánico ya salió (o saldrá igual); solo se anota.
   static Future<void> cancel(String id) async {
@@ -169,10 +211,11 @@ class PanicOutbox {
     } catch (_) {}
   }
 
-  /// Los contactos de cada sitio se guardan con señal para tenerlos cuando no la hay.
-  static Future<void> warm(Iterable<String> siteIds) async {
-    for (final s in siteIds) {
-      await _refreshContacts(s);
+  /// Con señal: guarda los sitios, el nombre de quien envía y los contactos de cada sitio para cuando no la haya.
+  static Future<void> warm() async {
+    final c = await context();
+    for (final s in c.sites) {
+      await _refreshContacts(s['id'] as String);
     }
   }
 
@@ -193,7 +236,9 @@ class PanicOutbox {
     final id = e['id'] as String;
     final start = DateTime.tryParse(e['at'] as String? ?? '') ?? DateTime.now();
     if (queued) {
-      await Future<void>.delayed(const Duration(seconds: 15));
+      // Contado desde que se presionó, no desde que falló el primer intento.
+      final wait = smsAfter - DateTime.now().difference(start);
+      if (!wait.isNegative) await Future<void>.delayed(wait);
       if (!_load(await _prefs()).any((x) => x['id'] == id)) queued = false; // ya salió: se espera la atención
     }
     if (!queued) {

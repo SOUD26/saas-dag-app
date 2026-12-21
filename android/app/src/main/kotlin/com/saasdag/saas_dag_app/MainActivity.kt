@@ -1,14 +1,11 @@
 package com.saasdag.saas_dag_app
 
-import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.telephony.SmsManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -98,7 +95,13 @@ class MainActivity : FlutterActivity() {
                 "sendSms" -> {
                     val nums = call.argument<List<String>>("numbers") ?: emptyList()
                     val text = call.argument<String>("text") ?: ""
-                    result.success(sendSms(nums, text))
+                    // Un solo camino para el SMS de pánico (PanicLaneNet.sms): cuenta los que Android CONFIRMÓ, no los
+                    // intentos. Espera la confirmación fuera del hilo de la pantalla (-1 = sin permiso).
+                    Thread {
+                        val r = PanicLaneNet.sms(applicationContext, nums, text)
+                        val n = if (r.fail == PanicLaneNet.SmsFail.NO_PERMISSION) -1 else r.sent
+                        runOnUiThread { result.success(n) }
+                    }.start()
                 }
                 // ---------- Carril propio del pánico (PanicLaneService) ----------
                 // La llave del teléfono y la dirección del servidor: con eso el carril manda sin sesión.
@@ -281,26 +284,5 @@ class MainActivity : FlutterActivity() {
         }
         openAppDetails()
         return false
-    }
-
-    /** SMS de respaldo del pánico (sin internet o sin atender). Devuelve cuántos se enviaron; -1 sin permiso. */
-    private fun sendSms(nums: List<String>, text: String): Int {
-        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return -1
-        val sm: SmsManager = if (Build.VERSION.SDK_INT >= 31) {
-            getSystemService(SmsManager::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            SmsManager.getDefault()
-        }
-        var n = 0
-        for (num in nums) {
-            try {
-                sm.sendMultipartTextMessage(num, null, sm.divideMessage(text), null, null)
-                n++
-            } catch (e: Exception) {
-                // número inválido o sin servicio: sigue con el siguiente
-            }
-        }
-        return n
     }
 }

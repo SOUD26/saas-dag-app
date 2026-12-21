@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException, StorageException;
 
@@ -438,6 +439,14 @@ class GuardStore {
     await _saveOutbox(l);
   }
 
+  /// Qué sale primero de la cola: un PÁNICO pendiente va antes que cualquier otro registro, aunque se haya
+  /// guardado después. Antes salía en orden de llegada: un registro trabado (o lento) dejaba el pánico atrás.
+  /// El pánico del guarda normalmente ni pasa por aquí (carril propio del teléfono, `PanicLane`); esta cola es su
+  /// respaldo cuando el teléfono no tiene carril.
+  @visibleForTesting
+  static GuardOp nextToSend(Iterable<GuardOp> pending) =>
+      pending.firstWhere((o) => o.kind == 'panic', orElse: () => pending.first);
+
   /// Envía en orden lo pendiente. Si no hay señal, se detiene y lo intenta después.
   /// Un registro sin permiso o fuera de regla (por ejemplo, el guarda ya no está asignado) NO se descarta:
   /// queda retenido en la cola, junto con lo que depende de él, y los demás siguen saliendo.
@@ -472,7 +481,7 @@ class GuardStore {
         if (next.isEmpty) {
           return SyncResult(sent: sent, pending: q.length, online: sent > 0 || bad > 0 || waiting.isNotEmpty ? true : null, rejected: bad);
         }
-        final op = next.first;
+        final op = nextToSend(next);
         if (_dependsOn(op, waiting)) {
           waiting.add(op.id);
           continue;

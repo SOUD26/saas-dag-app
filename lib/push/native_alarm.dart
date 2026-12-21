@@ -230,7 +230,8 @@ class NativeAlarm {
   }
 }
 
-/// SMS de respaldo del pánico desde la línea del teléfono. Devuelve cuántos salieron (-1 sin permiso).
+/// SMS de respaldo del pánico desde la línea del teléfono. Devuelve cuántos confirmó Android que salieron
+/// (-1 sin permiso); espera esa confirmación hasta 20 s.
 Future<int> sendPanicSms(List<String> numbers, String text) async {
   if (!NativeAlarm.available || numbers.isEmpty) return 0;
   try {
