@@ -44,3 +44,9 @@
 - NO cubre: funciones de servidor (`send-push`…), push al teléfono, SMS, ni la lentitud con datos reales. El paso 8 del simulacro (pánico sube al administrador) sí corre aquí desde 2026-12-21: la subida la hace la base. El turno sin llegada lo carga el propio simulacro cuando las tres páginas ya escuchan (paso 0); `setup.js` solo limpia.
 - Si la siembra cambia, comparar con lo que espera el simulacro: una alerta de más en el Sitio B (p. ej. "Sitio sin números de emergencia" o "Supervisor sin actividad") rompe el paso 4. Por eso la siembra pone números de emergencia y actividad previa del supervisor.
 - Medidor de solo lectura de staging: `ci/staging-diagnostico.sql` + flujo `staging-diagnostico` (transacción `read only`).
+
+## Staging inalcanzable no frena la publicación (2026-12-21, "cambio 2")
+- `build.yml` corre primero `staging-sonda`: 3 intentos de conectar al staging (`select 1`). Si contesta, todo igual que antes (staging primero, luego la real). Si NO contesta, se salta el job `staging`, la real se migra igual y el resumen del run muestra "Staging inalcanzable: NO probado en staging".
+- Si el staging contesta y rechaza una migración, `staging` falla y la real NO se toca (esa protección sigue).
+- Faltan llaves STAGING_* = error de configuración, frena (no se confunde con staging caído).
+- Al volver el staging, la siguiente publicación le aplica todo lo pendiente. `comparar-esquemas` y `build-staging` solo corren si el staging se aplicó.
