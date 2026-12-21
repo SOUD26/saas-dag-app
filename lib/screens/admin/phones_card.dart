@@ -242,6 +242,10 @@ class _PhonesCardState extends State<PhonesCard> {
     final approved = status == 'approved';
     final seen = _when(p['last_seen_at']);
     final who = (p['requested_by_name'] as String?) ?? '';
+    // Preparación que reporta el propio teléfono (al pedir el registro y en cada latido). Qué falta lo decide el servidor.
+    final readyKnown = p['ready_known'] == true;
+    final missing = [for (final m in (p['ready_missing'] as List? ?? const [])) '$m'];
+    final notReady = missing.isNotEmpty;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -257,6 +261,18 @@ class _PhonesCardState extends State<PhonesCard> {
           ].join(' · '),
           style: const TextStyle(color: AppColors.muted, fontSize: 13),
         ),
+        if (status != 'revoked')
+          Text(
+            notReady
+                ? 'Falta preparar: ${missing.join(', ')}.${pending ? ' Abra SaaS-DAG en ese teléfono, complete "Preparar este teléfono" y vuelva a pedir el registro.' : ''}'
+                : readyKnown
+                    ? 'Teléfono preparado: permisos completos.'
+                    : 'Preparación: sin datos (ese teléfono tiene una versión anterior de la app).',
+            style: TextStyle(
+                color: notReady ? AppColors.danger : readyKnown ? Colors.green.shade700 : AppColors.muted,
+                fontSize: 13,
+                fontWeight: notReady ? FontWeight.w700 : FontWeight.w400),
+          ),
         if (!(status == 'revoked'))
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -264,7 +280,8 @@ class _PhonesCardState extends State<PhonesCard> {
               if (pending)
                 FilledButton(
                   style: const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(0, 44))),
-                  onPressed: _busy ? null : () => _approve(p),
+                  // Sin preparar no se aprueba (el servidor también lo impide): el motivo está en la línea de arriba.
+                  onPressed: _busy || notReady ? null : () => _approve(p),
                   child: const Text('Aprobar'),
                 ),
               OutlinedButton(

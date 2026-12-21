@@ -1,16 +1,12 @@
 package com.saasdag.saas_dag_app
 
 import android.Manifest
-import android.app.AppOpsManager
-import android.app.NotificationManager
-import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.telephony.SmsManager
 import io.flutter.embedding.android.FlutterActivity
@@ -85,10 +81,7 @@ class MainActivity : FlutterActivity() {
                     else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
                 // Identidad estable del teléfono (sobrevive a borrar datos y reinstalar; la app doble tiene otra).
                 "androidId" -> result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID))
-                "canFullScreen" -> {
-                    val nm = getSystemService(NotificationManager::class.java)
-                    result.success(if (Build.VERSION.SDK_INT >= 34) nm?.canUseFullScreenIntent() ?: false else true)
-                }
+                "canFullScreen" -> result.success(PhoneReady.canFullScreen(this))
                 "openFullScreenSettings" -> {
                     val ok = if (Build.VERSION.SDK_INT >= 34) {
                         tryStart(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
@@ -97,7 +90,7 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "openAutostart" -> { result.success(openAutostart()) }
-                "canOverlay" -> result.success(Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this))
+                "canOverlay" -> result.success(PhoneReady.canOverlay(this))
                 "openOverlaySettings" -> {
                     if (!tryStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) openAppDetails()
                     result.success(true)
@@ -108,19 +101,42 @@ class MainActivity : FlutterActivity() {
                     result.success(sendSms(nums, text))
                 }
                 "startDuty" -> {
-                    DutyService.start(this, call.argument<String>("site") ?: "su sitio")
+                    val site = call.argument<String>("site") ?: "su sitio"
+                    BeatStore.setActive(this, site)
+                    DutyService.start(this, site)
                     FlutterEngineCache.getInstance().put(ENGINE_ID, flutterEngine)
                     result.success(true)
                 }
+                // El servicio de turno manda el latido él solo, con la llave del teléfono (sin sesión).
+                "beatConfig" -> {
+                    val ticket = call.argument<String>("ticket")
+                    val url = call.argument<String>("url")
+                    val key = call.argument<String>("key")
+                    if (ticket.isNullOrEmpty() || url.isNullOrEmpty() || key.isNullOrEmpty()) {
+                        BeatStore.unconfigure(this)
+                    } else {
+                        BeatStore.configure(this, url, key, ticket, call.argument<String>("phone"), call.argument<String>("build"))
+                    }
+                    result.success(BeatStore.configured(this))
+                }
+                "beatNow" -> result.success(BeatStore.active(this) && DutyService.start(this, beatNow = true))
+                "beatStatus" -> result.success(mapOf(
+                    "configured" to BeatStore.configured(this),
+                    "running" to DutyService.running(),
+                    "authBad" to BeatStore.authBad(this),
+                    "lastOkAt" to BeatStore.lastOkAt(this),
+                    "lastResult" to BeatStore.lastResult(this),
+                ))
+                // La lista "¿este teléfono está preparado?" (la misma que viaja en cada latido).
+                // "autostart_auto": este teléfono deja leer "Inicio automático" (el ✅ sale solo, sin preguntar).
+                "phoneReady" -> result.success(
+                    PhoneReady.read(this) + mapOf("autostart_auto" to (PhoneReady.isMiui() && PhoneReady.miuiAutostart(this) != -1)))
                 "stopDuty" -> {
                     DutyService.stop(this)
                     releaseEngineIfHeadless(flutterEngine)
                     result.success(true)
                 }
-                "batteryOk" -> {
-                    val pm = getSystemService(PowerManager::class.java)
-                    result.success(Build.VERSION.SDK_INT < 23 || (pm?.isIgnoringBatteryOptimizations(packageName) ?: true))
-                }
+                "batteryOk" -> result.success(PhoneReady.batteryOk(this))
                 "batteryLevel" -> {
                     val bm = getSystemService(android.os.BatteryManager::class.java)
                     val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
@@ -139,7 +155,7 @@ class MainActivity : FlutterActivity() {
                     result.success(tryStart(Intent.createChooser(send, call.argument<String>("title") ?: "Compartir")))
                 }
                 // Xiaomi / Redmi / Poco esconden en "Otros permisos" lo que la pantalla roja necesita.
-                "miuiPerms" -> result.success(mapOf("lock" to miuiOp(10020), "bg" to miuiOp(10021)))
+                "miuiPerms" -> result.success(mapOf("lock" to PhoneReady.miuiOp(this, 10020), "bg" to PhoneReady.miuiOp(this, 10021)))
                 "openMiuiPerms" -> result.success(openMiuiPerms())
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
@@ -157,20 +173,6 @@ class MainActivity : FlutterActivity() {
     private fun openAppDetails() {
         tryStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
-
-    /**
-     * Permisos propios de MIUI/HyperOS (no son de Android): 10020 = mostrar en pantalla de bloqueo,
-     * 10021 = abrir ventanas en segundo plano. 1 = permitido, 0 = negado, -1 = no se pudo saber (otro teléfono
-     * o versión que no lo dice): entonces la app pide confirmarlo a mano y probar la alarma.
-     */
-    private fun miuiOp(op: Int): Int = try {
-        val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val m = AppOpsManager::class.java.getMethod(
-            "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
-        )
-        val r = m.invoke(ops, op, android.os.Process.myUid(), packageName) as Int
-        if (r == AppOpsManager.MODE_ALLOWED) 1 else 0
-    } catch (_: Exception) { -1 }
 
     /** Abre "Otros permisos" de la app en Xiaomi; si no existe, la ficha de la app. */
     private fun openMiuiPerms(): Boolean {

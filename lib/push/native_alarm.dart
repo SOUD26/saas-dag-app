@@ -15,17 +15,6 @@ class NativeAlarm {
     } catch (_) {}
   }
 
-  /// El servidor pidió un latido ya ("despertar", aviso de datos sin pantalla). Solo la pantalla del guarda lo escucha.
-  static void setWakeHandler(Future<void> Function()? onWake) {
-    if (!available) return;
-    _ch.setMethodCallHandler(onWake == null
-        ? null
-        : (call) async {
-            if (call.method == 'wakeBeat') await onWake();
-            return null;
-          });
-  }
-
   /// Nombre legible del teléfono ("Xiaomi Redmi Note 12"). Vacío si Android no lo da.
   static Future<String> deviceLabel() async {
     if (!available) return '';
@@ -144,6 +133,64 @@ class NativeAlarm {
     try {
       await _ch.invokeMethod<bool>('stopDuty');
     } catch (_) {}
+  }
+
+  /// El servicio de turno manda el latido él solo (sin la app y sin sesión) con la llave del teléfono.
+  /// Sin llave ([ticket] null) se le quita: entonces el latido lo manda la app, como en la web.
+  /// Devuelve si el servicio quedó en condiciones de mandarlo.
+  static Future<bool> beatConfig({String? ticket, String? url, String? key, String? phone, String? build}) async {
+    if (!available) return false;
+    try {
+      return await _ch.invokeMethod<bool>(
+              'beatConfig', {'ticket': ticket, 'url': url, 'key': key, 'phone': phone, 'build': build}) ??
+          false;
+    } on MissingPluginException {
+      return false; // pruebas sin Android
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: no se pudo configurar el latido del servicio ($e)');
+      return false;
+    }
+  }
+
+  /// Pide al servicio de turno un latido ya (cambió el GPS, se abrió la app).
+  static Future<void> beatNow() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>('beatNow');
+    } on MissingPluginException {
+      // pruebas sin Android
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: no se pudo pedir el latido ($e)');
+    }
+  }
+
+  /// Cómo va el latido del servicio: {configured, running, authBad, lastOkAt, lastResult}. Null sin Android.
+  static Future<Map<String, Object?>?> beatStatus() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('beatStatus');
+      return m == null ? null : {for (final e in m.entries) '${e.key}': e.value};
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: no se pudo leer el estado del latido ($e)');
+      return null;
+    }
+  }
+
+  /// La lista "¿este teléfono está preparado?", leída por Android: la misma que viaja en cada latido.
+  /// Qué cuenta como falta lo decide el servidor. Null sin Android.
+  static Future<Map<String, Object?>?> phoneReady() async {
+    if (!available) return null;
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('phoneReady');
+      return m == null ? null : {for (final e in m.entries) '${e.key}': e.value};
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: no se pudo leer la preparación del teléfono ($e)');
+      return null;
+    }
   }
 
   /// ¿La app ya está exenta de la optimización de batería? (sin web: siempre sí)
