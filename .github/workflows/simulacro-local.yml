@@ -51,6 +51,8 @@ jobs:
           supabase init >/dev/null
           sed -i "s/^jwt_expiry = .*/jwt_expiry = ${JWT_EXP}/; s/^major_version = .*/major_version = 17/" supabase/config.toml
           grep -nE "jwt_expiry|major_version" supabase/config.toml
+          # Lo que la nube ya trae y las migraciones dan por existente (primera migración, solo en este equipo).
+          cp supabase/local/prelude.sql supabase/migrations/20200101000000_local_prelude.sql
           supabase start -x studio,imgproxy,logflare,vector,mailpit,postgres-meta,supavisor,edge-runtime
           echo "Supabase local listo en $(( $(date +%s) - T0 )) s"
           supabase status -o env > /tmp/sb.env
