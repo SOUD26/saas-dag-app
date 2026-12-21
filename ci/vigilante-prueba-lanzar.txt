@@ -1,0 +1,5 @@
+Cambiar la fecha de abajo y fusionar a app-login lanza la prueba del vigilante externo en el STAGING
+(.github/workflows/vigilante-prueba.yml): apaga los relojes del staging 3 minutos y los vuelve a encender.
+Debe llegar un aviso de caída y uno de recuperación. Nunca toca la base real.
+
+Última vez pedida: 2026-12-21
