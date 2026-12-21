@@ -20,6 +20,7 @@ import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
 import '../../push/notice_router.dart';
 import '../../push/push.dart' show ensureAlarmReady;
+import '../../push/push_status.dart';
 import '../../panic/panic_sms.dart';
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
@@ -1333,6 +1334,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             sub: 'Avise a su supervisor.',
           ),
         const SizedBox(height: 8),
+        const PushStatusBanner(),
         GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _closeSession),
         const AppVersionText(),
       ],
