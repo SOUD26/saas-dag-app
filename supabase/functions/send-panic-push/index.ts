@@ -172,13 +172,20 @@ Deno.serve(async (req: Request) => {
   if (kind === "attended" && ev.attended_by) ids.delete(ev.attended_by);
   if (ids.size === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios" });
 
-  // Solo personas activas (un supervisor desactivado no recibe).
-  const { data: active } = await db.from("profiles").select("id").in("id", [...ids]).eq("active", true);
-  const activeIds = (active ?? []).map((r: { id: string }) => r.id);
-  if (activeIds.length === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios activos" });
-  // Solo fichas con sesión viva: un teléfono cuya sesión terminó ya no es de esa persona (un teléfono = un usuario).
-  const { data: tokens } = await db.from("device_tokens").select("id, token, user_id").in("user_id", activeIds)
-    .not("session_id", "is", null);
+  // Hacer sonar o avisar: solo personas activas y solo fichas con sesión viva (un teléfono = un usuario).
+  // Callar ("closed"): al revés, a TODA ficha de los destinatarios, aunque su sesión haya terminado o la cuenta se
+  // haya desactivado después: una sirena que ya está sonando en ese teléfono tiene que apagarse igual. El mensaje
+  // solo lleva el número del pánico, no datos de nadie.
+  const silence = kind === "closed";
+  let targetIds = [...ids];
+  if (!silence) {
+    const { data: active } = await db.from("profiles").select("id").in("id", targetIds).eq("active", true);
+    targetIds = (active ?? []).map((r: { id: string }) => r.id);
+    if (targetIds.length === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios activos" });
+  }
+  let tq = db.from("device_tokens").select("id, token, user_id").in("user_id", targetIds);
+  if (!silence) tq = tq.not("session_id", "is", null);
+  const { data: tokens } = await tq;
   if (!tokens || tokens.length === 0) return json({ ok: true, sent: 0, reason: "sin teléfonos registrados" });
 
   let bearer: string;

@@ -26,7 +26,7 @@ declare
   s_adm uuid := gen_random_uuid(); s_sup uuid := gen_random_uuid(); s_sup2 uuid := gen_random_uuid();
   s_g uuid := gen_random_uuid(); s_g_b uuid := gen_random_uuid(); s_g2 uuid := gen_random_uuid(); s_x uuid := gen_random_uuid();
   redmi uuid := gen_random_uuid(); otro uuid := gen_random_uuid();
-  uid uuid; r text := ''; j jsonb; tid uuid;
+  uid uuid; r text := ''; j jsonb; tid uuid; v_out uuid; v_out2 uuid; v_tok uuid;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Fichas'), (co2, 'Otra Empresa');
   foreach uid in array array[adm, sup, mon, g, g2, x, huerfano] loop
@@ -97,6 +97,31 @@ begin
   r := pg_temp.t(r, 'C6 pero su teléfono conserva la ficha de despedida para "Su cuenta fue desactivada"',
     exists (select 1 from public.device_tokens where user_id = g2 and session_id is null)
     and exists (select 1 from public.push_outbox where user_id = g2 and kind = 'session_revoked'));
+  -- La regla de a qué fichas va cada aviso (la que usa send-push).
+  select id into v_out from public.push_outbox where user_id = g2 and kind = 'session_revoked' order by created_at desc limit 1;
+  r := pg_temp.t(r, 'C6a la despedida de la cuenta dada de baja SÍ tiene a dónde salir: su ficha sin sesión',
+    (select count(*) from public.push_outbox_tokens(array[v_out]) where farewell and token = 'tok-g2') = 1);
+  insert into public.push_outbox (user_id, company_id, kind, title, body, dedupe_key, expires_at)
+    select g2, company_id, 'alert', 'Prueba', 'Aviso de trabajo', 'prueba-c6b', now() + interval '1 hour'
+      from public.profiles where id = g2 returning id into v_out2;
+  r := pg_temp.t(r, 'C6b un aviso de trabajo a la cuenta dada de baja no sale a ninguna ficha',
+    (select count(*) from public.push_outbox_tokens(array[v_out2])) = 0);
+  insert into public.push_outbox (user_id, company_id, kind, title, body, dedupe_key, expires_at)
+    select sup, company_id, 'alert', 'Prueba', 'Aviso de trabajo', 'prueba-c6c', now() + interval '1 hour'
+      from public.profiles where id = sup returning id into v_out2;
+  r := pg_temp.t(r, 'C6c un aviso de trabajo sale solo a la ficha con sesión viva, nunca a la que quedó sin sesión',
+    (select count(*) from public.push_outbox_tokens(array[v_out2])) = pg_temp.vivas(sup)
+    and not exists (select 1 from public.push_outbox_tokens(array[v_out2]) t
+                      join public.device_tokens d on d.id = t.token_id where d.session_id is null));
+  perform pg_temp.como(g, s_g_b);
+  r := pg_temp.t(r, 'C6d la app no puede leer a qué fichas va un aviso',
+    pg_temp.fails($q$select * from public.push_outbox_tokens(array[gen_random_uuid()])$q$, '42501'));
+  reset role;
+  -- Entregada la despedida, send-push borra esa ficha; una ficha con sesión viva no se toca aunque se la pasen.
+  select token_id into v_tok from public.push_outbox_tokens(array[v_out]) limit 1;
+  r := pg_temp.t(r, 'C6e borrar la despedida entregada no toca una ficha con sesión viva',
+    public.push_farewell_delivered(array(select id from public.device_tokens where user_id = g and session_id is not null)) = 0
+    and pg_temp.vivas(g) = 1 and v_tok is not null);
   -- La ficha de despedida no vive más de un día: la limpia el siguiente registro de cualquiera.
   update public.device_tokens set closed_at = now() - interval '25 hours' where user_id = g2;
   perform pg_temp.como(sup, s_sup);

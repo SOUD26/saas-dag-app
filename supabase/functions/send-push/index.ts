@@ -116,21 +116,21 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, reason: msg });
   }
 
-  const users = [...new Set(claimed.map((r) => r.user_id))];
-  const { data: active } = await db.from("profiles").select("id").in("id", users).eq("active", true);
-  const activeSet = new Set((active ?? []).map((r: { id: string }) => r.id));
-  // Una ficha sin sesión (session_id null) ya no recibe avisos: su sesión terminó (cerró sesión, baja, clave
-  // cambiada, el guarda entró en otro teléfono). Solo sirve para el aviso de despedida ("session_revoked").
-  const { data: tokens } = await db.from("device_tokens").select("id, user_id, token, session_id")
-    .in("user_id", [...activeSet]).eq("platform", "android");
+  // A qué fichas va cada aviso lo decide la base (push_outbox_tokens): aviso normal = cuenta activa y ficha con
+  // sesión viva; despedida ("session_revoked") = fichas cuya sesión terminó, aunque la cuenta ya esté inactiva.
+  const { data: tokens, error: tokErr } = await db.rpc("push_outbox_tokens", { p_ids: claimed.map((r) => r.id) });
+  if (tokErr) {
+    await db.from("push_outbox").update({ last_error: tokErr.message }).in("id", claimed.map((r) => r.id));
+    return json({ ok: false, reason: tokErr.message }, 500);
+  }
+  type Tok = { outbox_id: string; token_id: string; token: string; farewell: boolean };
 
   let sent = 0;
-  const dead = new Set<string>();
+  const dead = new Set<string>(); // fichas que Google dice que ya no existen: se borran siempre
+  const farewellDone = new Set<string>(); // fichas sin sesión que ya entregaron su despedida
   for (const r of claimed) {
-    const farewell = r.kind === "session_revoked";
-    const mine = (tokens ?? []).filter((t: { user_id: string; session_id: string | null }) =>
-      t.user_id === r.user_id && (farewell || t.session_id !== null));
-    if (!activeSet.has(r.user_id) || mine.length === 0) {
+    const mine = ((tokens ?? []) as Tok[]).filter((t) => t.outbox_id === r.id);
+    if (mine.length === 0) {
       await db.from("push_outbox").update({ last_error: "sin teléfono registrado" }).eq("id", r.id);
       continue;
     }
@@ -148,7 +148,7 @@ Deno.serve(async (req: Request) => {
     }
     let ok = 0;
     let lastErr = "";
-    await Promise.all(mine.map(async (t: { id: string; token: string; session_id: string | null }) => {
+    await Promise.all(mine.map(async (t) => {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
@@ -156,11 +156,11 @@ Deno.serve(async (req: Request) => {
       });
       if (res.ok) {
         ok++;
-        if (t.session_id === null) dead.add(t.id); // despedida entregada: la ficha sin sesión ya no sirve para nada
+        if (t.farewell) farewellDone.add(t.token_id);
       } else {
         const body = await res.text();
         lastErr = `FCM ${res.status}`;
-        if (res.status === 404 || body.includes("UNREGISTERED")) dead.add(t.id);
+        if (res.status === 404 || body.includes("UNREGISTERED")) dead.add(t.token_id);
       }
     }));
     if (ok > 0) {
@@ -171,5 +171,9 @@ Deno.serve(async (req: Request) => {
     }
   }
   if (dead.size > 0) await db.from("device_tokens").delete().in("id", [...dead]);
-  return json({ ok: true, sent, claimed: claimed.length, removed: dead.size });
+  if (farewellDone.size > 0) {
+    const { error: fErr } = await db.rpc("push_farewell_delivered", { p_token_ids: [...farewellDone] });
+    if (fErr) console.error("push_farewell_delivered", fErr.message);
+  }
+  return json({ ok: true, sent, claimed: claimed.length, removed: dead.size + farewellDone.size });
 });

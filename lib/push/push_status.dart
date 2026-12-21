@@ -190,8 +190,8 @@ class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBinding
         tone: AppColors.danger,
         icon: Icons.notifications_off_rounded,
         title: 'Este teléfono todavía NO recibe sus avisos',
-        body: 'Las alarmas no le van a sonar aquí con la app cerrada. Con señal se registra solo; '
-            'si sigue así, toque Reintentar.',
+        body: 'Las alarmas no le van a sonar aquí con la app cerrada. Toque Reintentar; '
+            'si sigue igual, revise la señal de internet.',
         action: 'Reintentar',
         onAction: _retry,
       );

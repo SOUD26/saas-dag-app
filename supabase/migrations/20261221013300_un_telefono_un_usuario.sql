@@ -13,11 +13,14 @@
 --   2. Una sesión tiene una sola ficha y un teléfono (identidad estable, la misma de "teléfonos registrados")
 --      tiene una sola ficha: al entrar otra persona, o al reinstalar, la anterior se borra.
 --   3. Una ficha sin sesión solo sirve para el aviso de despedida ("su cuenta fue desactivada" / "su clave
---      cambió": kind session_revoked). `send-push` la borra al entregarlo; si no, se borra al día (lo que dura
---      ese aviso en la cola).
+--      cambió": kind session_revoked) y para callar una sirena de pánico que ya sonaba. `send-push` la borra al
+--      entregar la despedida; si no, la limpia el siguiente registro de cualquier teléfono pasado un día (no hay
+--      tarea programada para eso).
 --   4. Cada persona puede preguntar si ESTE equipo recibe sus avisos y probarlo; la administración ve la lista
 --      de quién recibe y quién no.
--- Quién lee device_tokens: solo `send-push` y `send-panic-push` (filtran `session_id is not null`).
+-- Quién lee device_tokens: `send-push` (por la función push_outbox_tokens, al final de este archivo) y
+-- `send-panic-push` (filtra `session_id is not null` para hacer sonar).
+-- Dependencia: auth.sessions es una tabla interna de Supabase Auth; la prueba un_telefono_un_usuario.sql avisa si cambia.
 
 alter table public.device_tokens
   add column session_id uuid references auth.sessions(id) on delete set null,
@@ -188,3 +191,38 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.push_test_result(uuid) from public, anon;
 grant execute on function public.push_test_result(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- A qué fichas va cada aviso de la cola. La regla vive AQUÍ y no en la función de borde, para que se pueda
+-- probar en SQL (supabase/tests/un_telefono_un_usuario.sql) y no se copie en otro lugar:
+--   - Aviso normal: solo si la cuenta está ACTIVA y solo a fichas con sesión viva.
+--   - Despedida (session_revoked: "Su cuenta fue desactivada" / "Su clave cambió"): va a quien YA NO tiene
+--     sesión, y en la baja la cuenta ya está inactiva. No exige cuenta activa y usa solo las fichas cuya
+--     sesión terminó (una ficha con sesión viva es de una entrada posterior: a esa persona no se la sacó).
+-- Solo la usa `send-push` (llave de servicio).
+create function public.push_outbox_tokens(p_ids uuid[])
+returns table (outbox_id uuid, token_id uuid, token text, farewell boolean)
+language sql stable security definer set search_path = '' as $$
+  select o.id, d.id, d.token, o.kind = 'session_revoked'
+    from public.push_outbox o
+    join public.device_tokens d on d.user_id = o.user_id and d.platform = 'android'
+   where o.id = any (p_ids)
+     and case when o.kind = 'session_revoked' then d.session_id is null
+              else d.session_id is not null
+                   and exists (select 1 from public.profiles p where p.id = o.user_id and p.active)
+         end;
+$$;
+revoke all on function public.push_outbox_tokens(uuid[]) from public, anon, authenticated;
+grant execute on function public.push_outbox_tokens(uuid[]) to service_role;
+
+-- La despedida ya se entregó: esas fichas no sirven para nada más. Solo borra las que SIGUEN sin sesión (si
+-- entre la entrega y este borrado alguien entró en ese teléfono, la ficha ya es suya y no se toca).
+create function public.push_farewell_delivered(p_token_ids uuid[])
+returns integer
+language sql volatile security definer set search_path = '' as $$
+  with gone as (
+    delete from public.device_tokens where id = any (p_token_ids) and session_id is null returning 1
+  ) select count(*)::integer from gone;
+$$;
+revoke all on function public.push_farewell_delivered(uuid[]) from public, anon, authenticated;
+grant execute on function public.push_farewell_delivered(uuid[]) to service_role;
