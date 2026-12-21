@@ -81,6 +81,9 @@ object BeatSender {
         o.put("p_perms", perms)
         o.put("p_phone_key", BeatStore.phone(c) ?: JSONObject.NULL)
         o.put("p_app_build", BeatStore.build(c) ?: JSONObject.NULL)
+        // Telemetría del aparato (no de la persona): para medir intervalos y cierres de la app por modelo.
+        o.put("p_phone_model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        o.put("p_android", Build.VERSION.RELEASE ?: JSONObject.NULL)
         return o
     }
 

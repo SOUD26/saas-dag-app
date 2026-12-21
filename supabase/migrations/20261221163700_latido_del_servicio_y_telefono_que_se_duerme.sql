@@ -12,9 +12,13 @@
 
 alter table public.guard_beats
   add column if not exists slept_s int,
-  add column if not exists app_build text;
+  add column if not exists app_build text,
+  add column if not exists phone_model text,
+  add column if not exists android text;
 alter table public.guard_presence
   add column if not exists app_build text,
+  add column if not exists phone_model text,
+  add column if not exists android text,
   add column if not exists phone_key uuid;
 alter table public.company_phones
   add column if not exists ready jsonb,
@@ -22,6 +26,10 @@ alter table public.company_phones
 
 comment on column public.guard_beats.slept_s is
   'Segundos que el servicio del teléfono estuvo sin correr antes de este latido (el sistema cerró la app). Null = no se cerró.';
+comment on column public.guard_beats.phone_model is
+  'Marca y modelo del teléfono que mandó el latido (p. ej. "Xiaomi 23021RAA2Y"). Telemetría del aparato, no de la persona: sirve para medir intervalos y cierres de la app por modelo.';
+comment on column public.guard_beats.android is
+  'Versión de Android del teléfono que mandó el latido (p. ej. "13").';
 comment on column public.company_phones.ready is
   'Lista de preparación que reportó el teléfono (mismas llaves que guard_beats.perms). Null = app anterior, no lo dice.';
 
@@ -114,7 +122,7 @@ create or replace function private.guard_beat_store(
   p_uid uuid, p_id uuid, p_at timestamptz,
   p_lat double precision, p_lng double precision, p_accuracy_m real,
   p_battery int, p_charging boolean, p_perms jsonb, p_is_mocked boolean, p_phone_key uuid,
-  p_app_build text, p_slept_from timestamptz)
+  p_app_build text, p_slept_from timestamptz, p_phone_model text, p_android text)
 returns jsonb
 language plpgsql volatile security definer set search_path = ''
 as $$
@@ -129,6 +137,8 @@ declare
   v_phone text := 'ok';
   v_perms jsonb := private.perms_clean(p_perms);
   v_build text := nullif(left(trim(coalesce(p_app_build, '')), 40), '');
+  v_model text := nullif(left(trim(coalesce(p_phone_model, '')), 60), '');
+  v_android text := nullif(left(trim(coalesce(p_android, '')), 20), '');
   v_slept int;
 begin
   select company_id into v_company from public.profiles where id = p_uid and role::text = 'guard' and active;
@@ -166,21 +176,22 @@ begin
   end if;
 
   insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, inside_site, distance_m, battery_pct, charging, perms,
-                                  accuracy_m, is_mocked, phone_key, slept_s, app_build)
+                                  accuracy_m, is_mocked, phone_key, slept_s, app_build, phone_model, android)
   values (p_id, p_uid, v_company, v_site, v_at, v_inside, v_dist, p_battery, p_charging, v_perms, p_accuracy_m, p_is_mocked, p_phone_key,
-          v_slept, v_build);
+          v_slept, v_build, v_model, v_android);
 
   insert into public.guard_presence as gp (guard_id, company_id, site_id, happened_at, lat, lng, accuracy_m,
                                            inside_site, distance_m, battery_pct, charging, perms, no_gps_since, outside_since,
-                                           app_build, phone_key)
+                                           app_build, phone_key, phone_model, android)
   values (p_uid, v_company, v_site, v_at, p_lat, p_lng, p_accuracy_m, v_inside, v_dist, p_battery, p_charging, v_perms,
-          case when v_nogps then v_at end, case when v_inside is false then v_at end, v_build, p_phone_key)
+          case when v_nogps then v_at end, case when v_inside is false then v_at end, v_build, p_phone_key, v_model, v_android)
   on conflict (guard_id) do update
      set company_id = excluded.company_id, site_id = excluded.site_id, happened_at = excluded.happened_at,
          last_beat_at = now(), lat = excluded.lat, lng = excluded.lng, accuracy_m = excluded.accuracy_m,
          inside_site = excluded.inside_site, distance_m = excluded.distance_m, battery_pct = excluded.battery_pct,
          charging = excluded.charging, perms = excluded.perms,
          app_build = coalesce(excluded.app_build, gp.app_build), phone_key = coalesce(excluded.phone_key, gp.phone_key),
+         phone_model = coalesce(excluded.phone_model, gp.phone_model), android = coalesce(excluded.android, gp.android),
          no_gps_since = case when v_nogps then coalesce(case when gp.site_id = excluded.site_id then gp.no_gps_since end, excluded.happened_at) end,
          outside_since = case when v_inside is false then coalesce(case when gp.site_id = excluded.site_id then gp.outside_since end, excluded.happened_at)
                               when v_inside is true then null
@@ -201,7 +212,7 @@ begin
   return jsonb_build_object('ok', true, 'stored', true, 'taken_over', v_phone = 'taken_over',
                             'missing', to_jsonb(private.guard_perms_missing(v_perms)));
 end $$;
-revoke all on function private.guard_beat_store(uuid, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz)
+revoke all on function private.guard_beat_store(uuid, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz, text, text)
   from public, anon, authenticated;
 
 -- Camino con sesión (web y APK anteriores): misma firma de siempre.
@@ -214,7 +225,7 @@ returns jsonb
 language sql volatile security definer set search_path = ''
 as $$
   select private.guard_beat_store((select auth.uid()), p_id, p_at, p_lat, p_lng, p_accuracy_m, p_battery, p_charging,
-                                  p_perms, p_is_mocked, p_phone_key, null, null)
+                                  p_perms, p_is_mocked, p_phone_key, null, null, null, null)
 $$;
 revoke all on function public.guard_beat(uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid) from public, anon;
 grant execute on function public.guard_beat(uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid) to authenticated;
@@ -227,7 +238,8 @@ create or replace function public.guard_beat_ticket(
   p_lat double precision default null, p_lng double precision default null, p_accuracy_m real default null,
   p_battery int default null, p_charging boolean default null, p_perms jsonb default '{}'::jsonb,
   p_is_mocked boolean default null, p_phone_key uuid default null,
-  p_app_build text default null, p_slept_from timestamptz default null)
+  p_app_build text default null, p_slept_from timestamptz default null,
+  p_phone_model text default null, p_android text default null)
 returns jsonb
 language plpgsql volatile security definer set search_path = ''
 as $$
@@ -245,10 +257,11 @@ begin
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   return private.guard_beat_store(t.guard_id, p_id, p_at, p_lat, p_lng, p_accuracy_m, p_battery, p_charging,
-                                  p_perms, p_is_mocked, coalesce(t.phone_key, p_phone_key), p_app_build, p_slept_from);
+                                  p_perms, p_is_mocked, coalesce(t.phone_key, p_phone_key), p_app_build, p_slept_from,
+                                  p_phone_model, p_android);
 end $$;
-revoke all on function public.guard_beat_ticket(text, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz) from public;
-grant execute on function public.guard_beat_ticket(text, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz) to anon, authenticated;
+revoke all on function public.guard_beat_ticket(text, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz, text, text) from public;
+grant execute on function public.guard_beat_ticket(text, uuid, timestamptz, double precision, double precision, real, int, boolean, jsonb, boolean, uuid, text, timestamptz, text, text) to anon, authenticated;
 
 -- ---------- Teléfono preparado antes de aprobarlo ----------
 -- El pedido lleva la lista. Si el teléfono dice que le falta algo, el pedido no sale: primero se prepara.
@@ -373,6 +386,8 @@ begin
   return (
     select jsonb_build_object(
              'app_build', gp.app_build,
+             'phone_model', gp.phone_model,
+             'android', gp.android,
              'seen_at', gp.last_beat_at,
              'battery', gp.battery_pct,
              'missing', to_jsonb(private.guard_perms_missing(gp.perms)),

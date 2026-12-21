@@ -64,12 +64,15 @@ class _GuardPhoneInfoState extends State<GuardPhoneInfo> {
     final build = (i['app_build'] as String?) ?? '';
     final missing = [for (final m in (i['missing'] as List? ?? const [])) '$m'];
     final label = (i['phone_label'] as String?) ?? '';
+    final model = (i['phone_model'] as String?) ?? '';
+    final android = (i['android'] as String?) ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _row('App', build.isEmpty ? 'Versión anterior (no dice su número)' : 'Versión $build'),
         if (seen != null) _row('Reportó', fmtWhen(seen)),
         if (label.isNotEmpty) _row('Teléfono', label),
+        if (model.isNotEmpty) _row('Modelo', android.isEmpty ? model : '$model, Android $android'),
         if (missing.isNotEmpty) _row('Le falta', missing.join(', '), color: AppColors.danger),
       ],
     );

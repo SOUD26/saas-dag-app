@@ -192,7 +192,8 @@ begin
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g3, now() - interval '1 hour', now() + interval '6 hours');
   set local role anon;
   perform public.guard_beat_ticket(tk3, gen_random_uuid(), now() - interval '2 minutes', 14.6, -90.5, 10::real, 60, false,
-                                   listo || '{"notifications":false}'::jsonb, false, k3, '2811', null);
+                                   listo || '{"notifications":false}'::jsonb, false, k3, '2811', null,
+                                   'Xiaomi 23021RAA2Y', '13');
   reset role;
   r := r || ' | L16 el latido actualiza la preparación del teléfono registrado: ' || case when
        (select ready ->> 'notifications' from public.company_phones where id = pid) = 'false' then 'ok' else 'FALLA' end;
@@ -202,7 +203,9 @@ begin
   set local role authenticated;
   j := public.guard_app_info(g3);
   reset role;
-  ok := j ->> 'app_build' = '2811' and j -> 'missing' = '["avisos"]'::jsonb and j ->> 'phone_label' is not null;
+  ok := j ->> 'app_build' = '2811' and j ->> 'phone_model' = 'Xiaomi 23021RAA2Y' and j ->> 'android' = '13'
+        and (select phone_model || '/' || android from public.guard_beats where guard_id = g3 order by happened_at desc limit 1) = 'Xiaomi 23021RAA2Y/13'
+        and j -> 'missing' = '["avisos"]'::jsonb and j ->> 'phone_label' is not null;
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   ok := ok and public.guard_app_info(g3) ->> 'app_build' = '2811';
