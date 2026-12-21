@@ -99,6 +99,13 @@ jobs:
       - name: Dirección del vigilante externo de los relojes
         if: ${{ env.STG_CRON_WATCH_URL != '' }}
         run: |
+          # Primero se prueba la dirección (sin imprimirla): una dirección mal copiada dejaría al vigilante mudo sin
+          # que nadie lo note, porque el servicio no avisa de una revisión que nunca recibió señal. Esta primera
+          # señal además deja la revisión armada desde ya.
+          if ! curl -fsS -m 10 --retry 2 -o /dev/null "$STG_CRON_WATCH_URL" 2>/dev/null; then
+            echo "::error::La dirección del vigilante externo no respondió bien. Revisa que el secreto sea la dirección completa de la revisión (https://hc-ping.com/...) y vuelve a correr."
+            exit 1
+          fi
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$STG_CRON_WATCH_URL" >/dev/null \
             <<< "select private.cron_watch_set_url(:'url');"
