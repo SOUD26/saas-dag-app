@@ -23,10 +23,12 @@ create function pg_temp.usan(patron text, permitidas text[]) returns text langua
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and p.prosrc ~ patron
      and (n.nspname || '.' || p.proname) <> all (permitidas) $f$;
--- Funciones de la lista que ya no cumplen el patrón (la lista tiene que achicarse).
+-- Funciones de la lista que EXISTEN y ya no cumplen el patrón (la lista tiene que achicarse). Las que aún no existen se toleran
+-- (una excepción puede entrar a la lista antes que su función, p. ej. la del PR 184).
 create function pg_temp.sobran(patron text, lista text[]) returns text language sql as $f$
   select string_agg(x, ', ' order by x) from unnest(lista) x
-   where not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname || '.' || p.proname = x)
+     and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                       where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
 
 do $$
@@ -44,7 +46,10 @@ declare
   duenas_cola constant text[] := array['private.push_enqueue'];
   -- R3
   pat_senales constant text := '''Sin se.ales';
-  duenas_senales constant text[] := array['private.presence_limits', 'private.alert_kind', 'private.patrol_tick'];
+  duenas_senales constant text[] := array['private.presence_limits', 'private.alert_kind', 'private.patrol_tick',
+    -- Excepción a propósito (PR 184): es OTRO aviso ("Sin señales · teléfono": la app del teléfono se cerró sola, no es falla del
+    -- guarda), con su propia regla de apertura (>= 6 min o 3 en 1 h). No cabe en presence_limits, que es del guarda sin latido.
+    'private.phone_sleep_check'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
