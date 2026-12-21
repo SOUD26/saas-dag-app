@@ -30,7 +30,8 @@ concurrency:
 jobs:
   # 0) Sonda: ¿el staging contesta? El staging es una instancia Free que se cuelga horas bajo carga
   # (2026-12-21: más de 2 h sin aceptar conexiones). Un staging INALCANZABLE no debe frenar la publicación a la real
-  # (decisión de Isaac, 2026-12-21). Un staging que contesta y rechaza una migración SÍ la frena (job `staging`).
+  # (decisión de Isaac, 2026-12-21). "Inalcanzable" = no conecta O no responde una consulta de prueba en 15 s (ci/sonda-staging.sh:
+  # un staging ahogado conecta pero no responde). Un staging que contesta y rechaza una migración SÍ la frena (job `staging`).
   staging-sonda:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
     runs-on: ubuntu-latest
@@ -57,10 +58,10 @@ jobs:
           for i in 1 2 3; do
             if supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null 2>&1 \
                && PGPASSWORD="$SUPABASE_DB_PASSWORD" PGCONNECT_TIMEOUT=20 \
-                  psql "$(cat supabase/.temp/pooler-url)" -tAc 'select 1' 2>/dev/null | grep -qx 1; then
+                  bash ci/sonda-staging.sh "$(cat supabase/.temp/pooler-url)"; then
               ok=true; break
             fi
-            echo "Intento $i: el staging no contestó."; sleep 20
+            echo "Intento $i: el staging no contestó a tiempo (conexión o consulta de prueba, tope 15 s)."; sleep 20
           done
           echo "alcanzable=$ok" >> "$GITHUB_OUTPUT"
           if [ "$ok" = true ]; then
