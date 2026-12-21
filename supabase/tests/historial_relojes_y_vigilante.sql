@@ -3,7 +3,7 @@
 do $$
 declare
   r text := '';
-  n int; t text; v_max bigint; j_ok int; j_parado int; j_apagado int; j_lento int; j_nuevo int; m int;
+  n int; t text; v_max bigint; j_ok int; j_parado int; j_apagado int; j_lento int; j_nuevo int; m int; t2 text;
 begin
   -- ── A. Relojes programados por la migración ──
   select count(*) into n from cron.job where jobname = 'alert-ladder-shadow';
@@ -58,7 +58,7 @@ begin
     (j_ok, 'select ok()', 'succeeded'), (j_nuevo + 1000, 'select repro()', 'succeeded');
   select string_agg(jobname, ',' order by jobname) into t from private.cron_problems() where problem = 'stalled';
   r := r || E'\nC2 solo el reloj que no arrancó sale como parado: ' || case when t = 'r-parado' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
-  select count(*) into n from private.cron_problems() where problem = 'stalled' and recent;
+  select count(*) into n from private.cron_problems() where problem = 'stalled' and recent_runs = 1;
   r := r || E'\nC3 un reloj parado cuenta como problema de ahora: ' || case when n = 1 then 'ok' else 'FALLA' end;
 
   -- ── D. Señal al vigilante externo ──
@@ -96,17 +96,24 @@ begin
   select url into t from net.llamadas order by id desc limit 1;
   r := r || E'\nD9 cuando todo corre manda la señal normal: ' || case when t = 'https://vigilante.example/abc' then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ')' end;
 
-  -- Un fallo nuevo → señal de fallo; un fallo anterior a la marca de 2 min ya no.
-  insert into cron.job_run_details (jobid, command, status, return_message) values (j_ok, 'select ok()', 'failed', 'job startup timeout');
+  -- UNA corrida fallida suelta: se anota, pero la señal sigue siendo la normal (no suena el teléfono).
+  insert into cron.job_run_details (jobid, command, status, return_message) values (j_ok, 'select ok()', 'failed', 'ERROR: dato privado 123');
   perform private.cron_watch();
   select url into t from net.llamadas order by id desc limit 1;
-  r := r || E'\nD10 un reloj que falla manda la señal de fallo: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  select count(*) into n from public.app_errors where area = 'cron' and message like 'Falló la tarea automática "r-ok"%';
+  r := r || E'\nD10 una corrida fallida suelta se anota y no manda señal de fallo: ' || case when t = 'https://vigilante.example/abc' and n = 1 then 'ok' else 'FALLA (' || coalesce(t, 'nada') || ',' || n || ')' end;
+  -- Segunda corrida fallida dentro de los 2 min (otro reloj): ahora sí.
+  insert into cron.job_run_details (jobid, command, status, return_message) values (j_lento, 'select lento()', 'failed', 'job startup timeout');
+  perform private.cron_watch();
+  select url, body::text into t, t2 from net.llamadas order by id desc limit 1;
+  r := r || E'\nD11 dos corridas fallidas en 2 min mandan la señal de fallo: ' || case when t like '%/fail' then 'ok' else 'FALLA' end;
+  r := r || E'\nD11b la señal no lleva el texto del error: ' || case when t2 like '%r-ok%' and t2 not like '%dato privado%' and t2 not like '%timeout%' then 'ok' else 'FALLA (' || t2 || ')' end;
   select max(runid) into v_max from cron.job_run_details;
   delete from private.cron_watch_marks;
-  insert into private.cron_watch_marks (at, max_runid) values (now() - interval '20 minutes', v_max - 1), (now() - interval '3 minutes', v_max);
+  insert into private.cron_watch_marks (at, max_runid) values (now() - interval '20 minutes', v_max - 2), (now() - interval '3 minutes', v_max);
   insert into cron.job_run_details (jobid, command, status) values (j_ok, 'select ok()', 'succeeded'), (j_parado, 'select parado()', 'succeeded'), (j_nuevo, 'select repro()', 'succeeded');
-  select count(*) filter (where not recent), count(*) filter (where recent) into n, m from private.cron_problems();
-  r := r || E'\nD11 un fallo de hace más de 2 min se anota pero ya no es señal de fallo: ' || case when n = 1 and m = 0 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
+  select count(*) filter (where recent_runs = 0), count(*) filter (where recent_runs > 0) into n, m from private.cron_problems();
+  r := r || E'\nD11c los fallos de hace más de 2 min se siguen viendo pero ya no cuentan como de ahora: ' || case when n = 2 and m = 0 then 'ok' else 'FALLA (' || n || ',' || m || ')' end;
 
   -- Si la señal no se puede mandar, queda anotado y el vigilante no se cae.
   create or replace function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)

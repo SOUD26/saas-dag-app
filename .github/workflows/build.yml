@@ -92,6 +92,10 @@ jobs:
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$CRON_WATCH_URL" >/dev/null \
             <<< "select private.cron_watch_set_url(:'url');"
 
+      - name: Aviso si falta la dirección del vigilante externo
+        if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL == '' }}
+        run: echo "::warning::Falta el secreto CRON_WATCH_URL: si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
+
       # Funciones de servidor: solo las que cambiaron en este push, DESPUÉS de las migraciones
       # (el staging ya las probó antes). Antes esto se hacía a mano y se olvidaba.
       - name: Publicar funciones de servidor cambiadas
