@@ -100,9 +100,9 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: bash ci/sembrar-e2e-staging.sh
 
-      # Se prepara el escenario justo antes de probar: el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min)
-      # y el simulacro espera hasta 10 min a que aparezca.
-      - name: Preparar el escenario (turno sin llegada en PRUEBA Sitio B)
+      # Se limpia justo antes de probar. El turno sin llegada lo carga el simulacro con las páginas ya abiertas;
+      # el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min) y el simulacro lo espera.
+      - name: Limpiar el escenario (PRUEBA Sitio B)
         working-directory: e2e
         shell: bash # con pipefail: si setup.js falla, el paso falla (antes "| tee" lo escondía y el simulacro esperaba 14 min en vano)
         run: node setup.js | tee preparar.txt

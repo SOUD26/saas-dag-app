@@ -1,5 +1,8 @@
-// Envía los avisos de trabajo de la cola push_outbox (foto de punto, solicitud del cliente, relevo) por
-// Firebase Cloud Messaging. La llaman un disparador al insertar ({id}) y la tarea de cada minuto para
+// Envía los avisos de la cola push_outbox (foto de punto, solicitud del cliente, relevo, alertas y, desde
+// 2026-12-21, también el PÁNICO) por Firebase Cloud Messaging.
+// Pánico: las filas kind "panic" / "panic_attended" / "panic_closed" salen con ese mismo `type`, que es el que
+// el teléfono convierte en sirena, en "ya lo atienden" o en apagar la sirena. A quién le toca lo decide la base
+// (private.panic_ring); aquí solo se envía, con los reintentos de la cola. La llaman un disparador al insertar ({id}) y la tarea de cada minuto para
 // reintentar ({} = todo lo pendiente). verify_jwt activo Y boleto de un solo uso de la base (x-push-ticket): sin boleto válido responde 401.
 // Mensaje SOLO DE DATOS con prioridad alta y type "notice" (o "wake" para despertar el latido del guarda, sin notificación): lo recibe el servicio nativo de la app
 // (PanicMessagingService → GuardNotice) aunque la app esté cerrada o la pantalla bloqueada.
@@ -55,6 +58,9 @@ async function accessToken(sa: { client_email: string; private_key: string }): P
   if (!res.ok || !j.access_token) throw new Error("no se pudo autenticar con Firebase");
   return j.access_token as string;
 }
+
+// Tipos de la cola que el teléfono trata como pánico (ver PanicMessagingService.kt).
+const PANIC_KINDS = new Set(["panic", "panic_attended", "panic_closed"]);
 
 type Row = {
   id: string; user_id: string; kind: string; title: string; body: string;
@@ -136,10 +142,13 @@ Deno.serve(async (req: Request) => {
     }
     const ttl = Math.max(60, Math.floor((new Date(r.expires_at).getTime() - Date.now()) / 1000));
     // kind "wake" = despertar al guarda: mensaje de datos sin pantalla; la app solo manda un latido (no hay notificación).
+    // Pánico: el `type` es el propio kind (sirena / atendido / cerrado). Lo demás es un aviso normal.
+    // `notice_key`: los avisos repetidos de una misma alerta reemplazan al anterior en el teléfono en vez de apilarse.
+    const noticeKey = typeof r.data?.notice_key === "string" && r.data.notice_key ? r.data.notice_key : r.dedupe_key;
     const data: Record<string, string> = {
-      type: r.kind === "wake" ? "wake" : "notice",
+      type: PANIC_KINDS.has(r.kind) ? r.kind : r.kind === "wake" ? "wake" : "notice",
       kind: r.kind,
-      key: r.dedupe_key,
+      key: noticeKey,
       title: r.title,
       body: r.body,
     };
