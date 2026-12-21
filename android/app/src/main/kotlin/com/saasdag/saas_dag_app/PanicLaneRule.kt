@@ -98,9 +98,10 @@ object PanicLaneRule {
 
     /**
      * Texto de la notificación. Solo dice "enviando" o "se sigue intentando" si de verdad se sigue intentando.
+     * [own] = lo presionó quien usa ahora el teléfono: si es de otro guarda, abrir la app no lo manda (sale con SU sesión).
      * [noLine] = el último SMS falló por falta de señal de llamadas; [attendedBy] = quién lo atiende, si se sabe.
      */
-    fun notice(p: P, now: Long, noLine: Boolean, attendedBy: String, hm: (Long) -> String): String {
+    fun notice(p: P, now: Long, noLine: Boolean, attendedBy: String, own: Boolean, hm: (Long) -> String): String {
         val sms = if (p.smsAt > 0L) "Mensaje enviado a las ${hm(p.smsAt)}. " else ""
         return when {
             p.sentAt > 0L -> "Pánico recibido a las ${hm(p.sentAt)}. $sms" +
@@ -108,6 +109,8 @@ object PanicLaneRule {
             p.refused -> "El sistema no aceptó el pánico. Llame a su supervisor."
             now - p.pressedAt > GIVE_UP_MS ->
                 "${sms}El pánico de las ${hm(p.pressedAt)} no llegó al sistema y se dejó de intentar. Llame a su supervisor."
+            p.keyBad && !own -> "${sms}Un pánico de otro guarda, de las ${hm(p.pressedAt)}, no ha llegado al sistema: " +
+                "llame a su supervisor. Sale si ese guarda abre la app en este teléfono."
             p.keyBad -> "${sms}El pánico no ha llegado al sistema: abra la app para mandarlo, o llame a su supervisor."
             p.smsAt > 0L -> "${sms}Se sigue intentando por internet."
             noLine -> "Sin señal: no ha salido. Se sigue intentando. Llame si puede."

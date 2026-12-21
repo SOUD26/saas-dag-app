@@ -175,6 +175,11 @@ class MainActivity : FlutterActivity() {
                     }?.let { PanicLaneService.showNotice(this, ongoing = PanicLaneStore.hasWork(this)) }
                     result.success(true)
                 }
+                // La app vio con la sesión que ya lo atienden (con la llave rechazada el carril no puede preguntarlo).
+                "panicLaneMarkAttended" -> {
+                    PanicLaneStore.update(this, call.argument<String>("id") ?: "") { it.put("attended", true) }
+                    result.success(true)
+                }
                 // La app lo mandó con la sesión y el servidor dijo que no para siempre.
                 "panicLaneMarkRefused" -> {
                     PanicLaneStore.update(this, call.argument<String>("id") ?: "") {

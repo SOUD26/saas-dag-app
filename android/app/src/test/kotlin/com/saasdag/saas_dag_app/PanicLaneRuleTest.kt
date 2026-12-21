@@ -136,7 +136,14 @@ class PanicLaneRuleTest {
         assertFalse(PanicLaneRule.needsApp(p, t0 + 13 * 3600 * s))
     }
 
-    private fun notice(p: P, now: Long, noLine: Boolean = false) = PanicLaneRule.notice(p, now, noLine, "") { "14:00" }
+    @Test
+    fun elPánicoDeOtroGuardaNoPideAbrirLaAppAQuienNoPuedeMandarlo() {
+        val t = PanicLaneRule.notice(P(t0, keyBad = true), t0 + 961 * s, false, "", own = false) { "14:00" }
+        assertFalse(t, t.contains("abra la app"))
+        assertTrue(t, t.contains("otro guarda") && t.contains("llame a su supervisor"))
+    }
+
+    private fun notice(p: P, now: Long, noLine: Boolean = false) = PanicLaneRule.notice(p, now, noLine, "", own = true) { "14:00" }
 
     @Test
     fun laNotificaciónNoDiceQueSeEnvíaSiYaNadieLoIntenta() {

@@ -105,6 +105,26 @@ void main() {
     });
   });
 
+  test('llave rechazada: la app le dice al carril que ya lo atienden, para que no salga "Sin atender"', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('saasdag/alarm');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(ch, (c) async {
+      calls.add('${c.method} ${(c.arguments as Map)['id']}');
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(ch, null));
+    var asked = 0;
+    await PanicLane.watchAttended('p', DateTime.now(), () async {
+      asked++;
+      if (asked == 1) throw StateError('sin señal');
+      return asked == 3;
+    }, every: Duration.zero);
+    expect(asked, 3);
+    expect(calls, ['panicLaneMarkAttended p']);
+  });
+
   test('un solo "no" definitivo: el 22023; lo demás se sigue intentando', () {
     expect(panicRefusedForever('22023'), isTrue);
     for (final c in [null, '', '402', '404', 'PGRST202', 'PGRST002', '42501', '57014', '40001']) {

@@ -238,7 +238,18 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         progress,
         onReceived: () => unawaited(s.refresh()), // aparece la tarjeta "Llenar el parte"
         // La llave del teléfono ya no vale: lo manda la app con la sesión (el SMS lo sigue llevando el carril).
-        onKeyBad: () => _sendPanicBySession(s, id, params, pos, progress, backup: false),
+        onKeyBad: () {
+          unawaited(PanicLane.watchAttended(id, start, () async {
+            final r = await supabase
+                .from('panic_events')
+                .select('attended_at, closed_at')
+                .eq('id', id)
+                .maybeSingle()
+                .timeout(const Duration(seconds: 8));
+            return r != null && (r['attended_at'] != null || r['closed_at'] != null);
+          }));
+          return _sendPanicBySession(s, id, params, pos, progress, backup: false);
+        },
       );
       // Pasado el tiempo en que algo puede cambiar, se deja de preguntar.
       Timer(const Duration(minutes: 15), () => _panicFollow.remove(id)?.cancel());

@@ -52,8 +52,11 @@ object PanicLaneStore {
         if (url(c).isNullOrEmpty() || key(c).isNullOrEmpty()) return null
         val own = o.optString("ticket").ifEmpty { null }
         val current = ticket(c)
-        return if (!current.isNullOrEmpty() && p(c).getString("owner", "") == o.optString("owner")) current else own
+        return if (!current.isNullOrEmpty() && isOwn(c, o)) current else own
     }
+
+    /** Lo presionó el guarda que usa (o usó por último) este teléfono. */
+    fun isOwn(c: Context, o: JSONObject): Boolean = p(c).getString("owner", "") == o.optString("owner")
 
     /** A quién va el SMS de ESTE pánico: los números que había al presionarlo; si no había, los de ahora. */
     fun contactsFor(c: Context, o: JSONObject): List<String> {

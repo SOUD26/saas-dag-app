@@ -274,6 +274,23 @@ class PanicLane {
   /// La app lo mandó con la sesión: el carril deja de insistir con ese pánico.
   static Future<void> markSent(String id) async => _call<bool>('panicLaneMarkSent', {'id': id});
 
+  /// Con la llave rechazada el carril no puede preguntar si ya atienden el pánico, y a los 2 min mandaría un SMS
+  /// "Sin atender" falso. Mientras la app viva, pregunta ella ([attended], con la sesión) y se lo dice.
+  static Future<void> watchAttended(String id, DateTime pressedAt, Future<bool> Function() attended,
+      {Duration every = const Duration(seconds: 10)}) async {
+    while (DateTime.now().difference(pressedAt) < const Duration(minutes: 3)) {
+      try {
+        if (await attended()) {
+          await _call<bool>('panicLaneMarkAttended', {'id': id});
+          return;
+        }
+      } catch (_) {
+        // sin señal: se vuelve a preguntar; si no se logra, el SMS sale (mejor de más que de menos)
+      }
+      await Future<void>.delayed(every);
+    }
+  }
+
   /// La app lo mandó con la sesión y el servidor dijo que no para siempre.
   static Future<void> markRefused(String id, String message) async =>
       _call<bool>('panicLaneMarkRefused', {'id': id, 'message': message});

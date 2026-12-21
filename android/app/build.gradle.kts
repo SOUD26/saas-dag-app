@@ -65,6 +65,8 @@ flutter {
 // en ejecución la librería la trae el plugin firebase_messaging (así no hay dos versiones).
 dependencies {
     compileOnly("com.google.firebase:firebase-messaging:24.1.0")
-    // Pruebas de las reglas del latido que no dependen de Android (NoDutyRule).
+    // Pruebas de las reglas que no dependen de Android (NoDutyRule, PanicLaneRule).
     testImplementation("junit:junit:4.13.2")
+    // Android simulado, para probar qué revive un pánico pendiente (PanicLaneReviveTest). Solo en pruebas.
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

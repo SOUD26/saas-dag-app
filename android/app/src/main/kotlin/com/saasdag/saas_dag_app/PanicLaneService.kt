@@ -213,7 +213,7 @@ class PanicLaneService : Service() {
             val o = all.lastOrNull { PanicLaneRule.unresolved(PanicLaneStore.rule(it), now) } ?: all.lastOrNull()
                 ?: return "Sin pánicos pendientes."
             return PanicLaneRule.notice(PanicLaneStore.rule(o), now, o.optString("sms_fail") == "linea",
-                o.optString("attended_name")) { hm(context, it) }
+                o.optString("attended_name"), own = PanicLaneStore.isOwn(context, o)) { hm(context, it) }
         }
 
         private fun notification(context: Context, text: String, ongoing: Boolean = true): Notification {
