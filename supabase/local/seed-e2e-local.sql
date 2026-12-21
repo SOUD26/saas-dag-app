@@ -65,6 +65,13 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id, post_id)
   values ('c04d0e6f-8e6d-44fc-b87d-1e24a844395a', sitio_b, cid, '78119ec6-3bfc-4de5-975e-1d39af1f0ee4')
   on conflict do nothing;
+  -- Números de emergencia de prueba (110 y 122 no son de nadie): sin ellos nace "Sitio sin números de emergencia" y se
+  -- cuela como alerta extra en el Sitio B y el A (el simulacro espera exactamente 1 alerta abierta en el Sitio B).
+  insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone)
+  select cid, s.id, k.kind, k.label, k.phone
+    from (values (sitio_b), (sitio_a)) s(id)
+   cross join (values ('police', 'Policía de prueba', '110'), ('fire', 'Bomberos de prueba', '122')) k(kind, label, phone)
+   where not exists (select 1 from public.site_emergency_numbers e where e.site_id = s.id and e.kind = k.kind);
   -- Como en staging, el supervisor ya tiene actividad reciente: sin ella, "Supervisor sin actividad" nace antes de que su
   -- pantalla abra y se cuela como 2.ª alerta en el Sitio B (el simulacro espera exactamente 1).
   insert into public.supervisor_activity (user_id, company_id, last_seen_at)
