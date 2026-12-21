@@ -34,7 +34,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
-      E2E_SIN_FUNCIONES: '1'
       SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
       E2E_BASE: http://localhost:8080/
@@ -98,7 +97,7 @@ jobs:
           nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
           for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
 
-      - name: Preparar el escenario (turno sin llegada en PRUEBA Sitio B)
+      - name: Limpiar el escenario (PRUEBA Sitio B)
         working-directory: e2e
         shell: bash
         run: node setup.js | tee preparar.txt

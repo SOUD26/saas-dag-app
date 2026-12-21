@@ -28,6 +28,9 @@ begin
     (g2, co, 'guard', 'Guarda V2', null, 'rondavenc2');
   insert into public.sites (id, company_id, name, lat, lng, radius_m, status) values (s, co, 'Sitio Vencida', 14.6, -90.5, 100, 'approved');
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);
   insert into public.site_posts (id, company_id, site_id, name, sort_order) values (po, co, s, 'Garita', 1);
   insert into public.patrol_points (id, company_id, site_id, name, code, sort_order) values

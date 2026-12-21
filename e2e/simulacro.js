@@ -117,27 +117,39 @@ async function escribir(p, textoNota) {
   const mon = await ui.person('monitoreo');
   const todos = [adm, sup, mon];
 
-  // Un teléfono = un usuario: quien entra por la web sin ningún teléfono registrado lo lee en su pantalla
-  // (en el staging nadie tiene teléfono: la copia anonimizada borra las fichas de avisos).
-  await paso('0. Sin teléfono registrado: cada rol lee que NO recibe avisos con sonido', todos, async () => {
-    // La función llega con la migración de este mismo PR, que se aplica AL FUSIONAR: antes de eso la franja
-    // solo puede decir "No se pudo comprobar" y el paso no se puede probar (igual que "Pedir foto", paso 12).
-    const estado = await api.rpc('admin', 'my_push_status').catch((e) => {
+  // La página abierta escucha las alarmas: cada rol lee en su franja si este navegador suena, la activa con un toque
+  // y el servidor lo cuenta como alguien que puede enterarse (sin eso, la alarma sube de inmediato al administrador).
+  let webEscucha = false;
+  await paso('0. La página de cada rol dice si suena, se activa con un toque y el servidor la cuenta', todos, async () => {
+    // Las funciones llegan con la migración de este mismo PR, que en staging se aplica AL FUSIONAR: antes de eso
+    // la página no tiene a quién preguntar y el paso no se puede probar (en la base local sí: lleva la migración).
+    const hay = await api.rpc('admin', 'alert_rings', { p_alert: api.uuid() }).catch((e) => {
       if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return null;
       throw e;
     });
-    if (estado === null) {
-      return { noProbado: 'la migración de este PR se aplica al fusionar; la franja de avisos se prueba en el simulacro siguiente' };
+    if (hay === null) {
+      return { noProbado: 'la migración de este PR se aplica al fusionar; la página que suena se prueba en el simulacro siguiente' };
     }
-    // Si alguien registró un teléfono de pruebas con estas cuentas, la franja correcta es otra: se dice, no se falla.
-    for (const rol of ['admin', 'supervisor', 'monitoreo']) {
-      const e = await api.rpc(rol, 'my_push_status');
-      if (e && Array.isArray(e.phones) && e.phones.length > 0) {
-        return { noProbado: `la cuenta de ${rol} tiene un teléfono registrado en el staging; este paso solo vale sin teléfonos` };
-      }
+    for (const per of todos) {
+      // Recién cargada, el navegador no deja sonar hasta que haya un toque: la franja lo dice en rojo.
+      const t = await ui.see(per, /Este navegador todavía NO suena|El sonido está en pausa|notificaciones están bloqueadas|Falta permitir las notificaciones/, { timeout: 30000 });
+      if (/Este navegador todavía NO suena/.test(t)) await ui.tap(per, 'Activar sonido y avisos', { wait: 1500 });
+      else if (/El sonido está en pausa/.test(t)) await ui.tap(per, 'Activar sonido', { wait: 1500 });
+      // El navegador de la prueba no permite notificaciones: con sonido, la franja debe decir justo eso (nunca "todo bien").
+      await ui.see(per, /Las notificaciones están bloqueadas en este navegador|Este navegador suena con pánicos/, { timeout: 20000 });
     }
-    for (const per of todos) await ui.see(per, /Usted NO recibe avisos con sonido/, { timeout: 30000 });
+    await esperarAPI('el servidor cuenta las tres páginas abiertas como quien recibe', async () => {
+      const filas = await api.rpc('admin', 'company_push_status', {});
+      const oye = (rol) => (filas || []).some((f) => f.role === rol && f.web === true);
+      return oye('company_admin') && oye('supervisor') && oye('monitoreo') ? true : null;
+    }, { timeout: 60000, cada: 3000 });
+    webEscucha = true;
   });
+
+  // El turno sin llegada se carga AHORA, con las páginas ya escuchando: si naciera antes, nadie podría enterarse
+  // y la regla nueva lo subiría de inmediato al administrador (otro recorrido, que cubren las pruebas de la base).
+  const turno = await setup.createShift();
+  console.log(`  turno sin llegada ${turno.shiftId}`);
 
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
@@ -163,6 +175,16 @@ async function escribir(p, textoNota) {
     if (cuenta(s, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
     const m = await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
     if (cuenta(m, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
+    // "A quién se avisó": el caso anota que al supervisor le sonó en su página abierta.
+    if (webEscucha) {
+      let visto = [];
+      await esperarAPI('queda anotado que al supervisor le sonó en la página', async () => {
+        visto = (await api.rpc('admin', 'alert_rings', { p_alert: alerta.id })) || [];
+        return visto.some((x) => x.role === 'supervisor' && x.state === 'ok' && x.web === true) ? true : null;
+      }, { timeout: 60000, cada: 3000 }).catch((e) => {
+        throw new Error(`${e.message}. Lo anotado: ${JSON.stringify(visto.map((x) => [x.ring, x.role, x.state, x.web]))}`);
+      });
+    }
   });
 
   await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: pasa a amarillo "En camino"', [sup], async () => {
@@ -286,9 +308,7 @@ async function escribir(p, textoNota) {
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
-    // El pánico sube al administrador con la función de servidor send-panic-push (la marca escalated_at): la base local
-    // del CI no la levanta. No es verde ni rojo: sale marcado NO PROBADO y se mira en staging.
-    if (process.env.E2E_SIN_FUNCIONES) return { noProbado: 'esta base no tiene las funciones de servidor (send-panic-push); se prueba en staging' };
+    // El pánico sube al administrador desde la base (reloj de cada minuto): ya no depende de una función de servidor.
     await esperarAPI('el pánico sube al administrador', async () => {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=id,escalated_at`);
       return r.length && r[0].escalated_at ? r[0] : null;

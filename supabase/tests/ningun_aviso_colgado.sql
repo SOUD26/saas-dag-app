@@ -156,7 +156,7 @@ begin
   update public.panic_events set help_eta = now() - interval '1 minute' where id = pe;
   n := private.panic_help_tick();
   r := r || ' | P2 vuelve a sonar a todos (sin atender, vuelta 1): ' ||
-       case when n = 1 and (select attended_at is null and reopen_count = 1 and escalated_at is null from public.panic_events where id = pe)
+       case when n = 1 and (select attended_at is null and reopen_count = 1 and escalated_at is not null from public.panic_events where id = pe)
                  and (select severity = 'red' and attend_state = 'tarde' and case_state = 'escalated' from public.alerts where source = 'panic' and source_id = pe) then 'ok' else 'FALLA n=' || n end;
 
   -- P3 se atiende otra vez; llegada lejos rechazada; dentro aceptada y ya no vuelve a sonar

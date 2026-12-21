@@ -60,6 +60,9 @@ begin
   g := pg_temp.mk('guard', co, 'Guarda C');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s1, co, 'Casa C', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s1, co);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s1, co);
 
   -- Un caso de cada tipo que hoy se cuenta distinto según la pantalla:

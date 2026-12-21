@@ -21,6 +21,7 @@ import 'alert_catalog_card.dart';
 import 'escalation_card.dart';
 import 'phones_card.dart';
 import 'push_people_card.dart';
+import 'stale_strip.dart';
 import 'time_format_card.dart';
 import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
@@ -61,6 +62,8 @@ class _AdminHomeState extends State<AdminHome> {
   String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
   AdminData? _data;
   Object? _error;
+  DateTime? _loadedAt; // última carga buena: la dice la franja "no se pudo actualizar"
+  bool _retrying = false;
   String? _companyId; // solo súper administrador: empresa elegida
 
   // Los avisos de alertas no recargan el panel más de una vez cada 8 s ni dos cargas a la vez (ver CoalescedLoader).
@@ -117,11 +120,18 @@ class _AdminHomeState extends State<AdminHome> {
         _data = d;
         _companyId = d.isSuper ? d.companyId : null;
         _error = null;
+        _loadedAt = DateTime.now();
       });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e);
     }
+  }
+
+  Future<void> _retry() async {
+    setState(() => _retrying = true);
+    await _load();
+    if (mounted) setState(() => _retrying = false);
   }
 
   void _go(int tab, {String? filter}) => setState(() {
@@ -260,6 +270,7 @@ class _AdminHomeState extends State<AdminHome> {
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
                 ),
+              if (_error != null && d != null) StaleStrip(since: _loadedAt, onRetry: _retry, busy: _retrying),
               Expanded(
                 child: Row(
                   children: [

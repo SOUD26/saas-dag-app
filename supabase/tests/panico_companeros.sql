@@ -103,8 +103,10 @@ begin
   r := r || E'\nE3 la alerta sigue igual (misma severidad y estado, sin resolver): ' ||
        case when exists (select 1 from public.alerts a where a.id = al and a.severity = sev and a.case_state = cs and a.resolved_at is null) and sev = 'red' then 'ok' else 'FALLA' end;
   -- el reloj de la administración (a los 2 min) sigue tomándolo
-  update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = e1;
-  r := r || E'\nE4 el reloj que sube a la administración sigue viendo el pánico: ' || case when private.panic_admin_tick() >= 1 then 'ok' else 'FALLA' end;
+  -- (2026-12-21) el mismo reloj es el que repite la alarma cada 5 min mientras nadie atienda
+  update public.panic_events set created_at = now() - interval '6 minutes', happened_at = now() - interval '6 minutes' where id = e1;
+  update private.alarm_rings set last_ring_at = now() - interval '6 minutes' where subject_id = e1;
+  r := r || E'\nE4 el reloj del pánico (sube a la administración y repite) sigue viendo el pánico: ' || case when private.panic_admin_tick() >= 1 then 'ok' else 'FALLA' end;
 
   -- Rechazos
   perform pg_temp.as_user(g1);

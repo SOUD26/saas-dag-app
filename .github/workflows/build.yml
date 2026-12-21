@@ -115,6 +115,30 @@ jobs:
       - name: Migraciones pendientes
         run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
 
+      # Funciones de servidor: solo las que cambiaron en este push, ANTES de las migraciones (el staging ya las probó).
+      # Regla (docs/ci-y-entorno.md): una función nueva tiene que funcionar también con la base de antes. Así, si un
+      # paso posterior falla, nunca queda la base nueva con la función vieja (p. ej. un pánico que llega sin sirena).
+      - name: Publicar funciones de servidor cambiadas
+        if: ${{ github.event_name == 'push' }}
+        env:
+          ANTES: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          if ! git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
+            echo "::warning::No se pudo comparar con el push anterior; no se publicó ninguna función."
+            exit 0
+          fi
+          cambiadas=$(git diff --name-only "$ANTES" "$GITHUB_SHA" -- supabase/functions | cut -d/ -f3 | sort -u)
+          if [ -z "$cambiadas" ]; then echo "Ninguna función cambió."; exit 0; fi
+          echo "## Funciones publicadas en la base real" >> "$GITHUB_STEP_SUMMARY"
+          for n in $cambiadas; do
+            [ -d "supabase/functions/$n" ] || { echo "$n: carpeta borrada, no se toca la publicada."; continue; }
+            flag=""
+            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
+            supabase functions deploy "$n" --project-ref "$PROJECT_REF" $flag
+            echo "- $n" >> "$GITHUB_STEP_SUMMARY"
+          done
+
       - name: Aplicar migraciones
         if: ${{ github.event_name == 'push' }}
         run: |
@@ -148,29 +172,6 @@ jobs:
         if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL == '' }}
         run: |
           echo "::warning::Falta el secreto CRON_WATCH_URL. Si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
-
-      # Funciones de servidor: solo las que cambiaron en este push, DESPUÉS de las migraciones
-      # (el staging ya las probó antes). Antes esto se hacía a mano y se olvidaba.
-      - name: Publicar funciones de servidor cambiadas
-        if: ${{ github.event_name == 'push' }}
-        env:
-          ANTES: ${{ github.event.before }}
-        run: |
-          set -o pipefail
-          if ! git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
-            echo "::warning::No se pudo comparar con el push anterior; no se publicó ninguna función."
-            exit 0
-          fi
-          cambiadas=$(git diff --name-only "$ANTES" "$GITHUB_SHA" -- supabase/functions | cut -d/ -f3 | sort -u)
-          if [ -z "$cambiadas" ]; then echo "Ninguna función cambió."; exit 0; fi
-          echo "## Funciones publicadas en la base real" >> "$GITHUB_STEP_SUMMARY"
-          for n in $cambiadas; do
-            [ -d "supabase/functions/$n" ] || { echo "$n: carpeta borrada, no se toca la publicada."; continue; }
-            flag=""
-            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
-            supabase functions deploy "$n" --project-ref "$PROJECT_REF" $flag
-            echo "- $n" >> "$GITHUB_STEP_SUMMARY"
-          done
 
   # 3) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
   comparar-esquemas:

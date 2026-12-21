@@ -1,6 +1,6 @@
 // Prepara el escenario en "PRUEBA Sitio B" (empresa de prueba): limpia lo que dejó una corrida anterior
-// (turnos cancelados, avisos cerrados con nota) y carga un turno que ya empezó sin que el guarda llegue.
-// El aviso "no ha iniciado su turno" nace solo (tarea programada cada 5 min) mientras se compila la web.
+// (turnos cancelados, avisos cerrados con nota). El turno que ya empezó sin que el guarda llegue lo carga el
+// simulacro (createShift) cuando las páginas ya escuchan: el aviso nace solo (tarea programada cada 5 min).
 const { as, rpc, rest, COMPANY, SITE, uuid } = require('./api');
 
 // Un pánico sin "Llegué al sitio" sigue sonando y reabriéndose para todos: una corrida que se cayó a medias
@@ -53,8 +53,6 @@ async function createShift(minutosAtras = 40) {
 if (require.main === module) {
   (async () => {
     console.log(await reset());
-    const s = await createShift();
-    console.log('turno', s.shiftId);
   })().catch((e) => { console.error(e.message); process.exit(1); });
 }
 module.exports = { reset, createShift, cerrarPanicos };

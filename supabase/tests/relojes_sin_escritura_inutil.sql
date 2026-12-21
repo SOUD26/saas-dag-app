@@ -41,17 +41,17 @@ begin
 
   -- R4 "Sitio sin números de emergencia": una corrida crea o ajusta; las siguientes no escriben
   perform private.emergency_gap_tick();
-  select xmin::text into x1 from public.alerts where source = 'other' and source_id = s and title = 'Sitio sin números de emergencia';
+  select xmin::text into x1 from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia';
   perform private.emergency_gap_tick();
   perform private.emergency_gap_tick();
-  select xmin::text into x2 from public.alerts where source = 'other' and source_id = s and title = 'Sitio sin números de emergencia';
+  select xmin::text into x2 from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia';
   r := r || ' | R4 sitio sin números no se reescribe sin cambios: ' || case when x1 is not null and x1 = x2 then 'ok' else 'FALLA ' || coalesce(x1, 'sin alerta') || ' -> ' || coalesce(x2, 'sin alerta') end;
   -- R5 cuando cambia lo que falta, el detalle sí se actualiza
   insert into public.site_emergency_numbers (site_id, company_id, kind, label, phone, active)
   values (s, co, 'police', 'PNC', '110', true);
   perform private.emergency_gap_tick();
   r := r || ' | R5 al cambiar lo que falta, el detalle se actualiza: ' || case when
-      (select detail like '%falta Bomberos.%' from public.alerts where source = 'other' and source_id = s and title = 'Sitio sin números de emergencia') then 'ok' else 'FALLA' end;
+      (select detail like '%falta Bomberos.%' from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia') then 'ok' else 'FALLA' end;
 
   raise exception E'\nINFORME:\n%', replace(r, ' | ', E'\n');
 end $$;

@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
+import 'case_rings.dart';
 import 'phone_grant_box.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/run_once.dart';
@@ -415,6 +416,7 @@ class _CasePanelState extends State<CasePanel> {
   List<Map<String, dynamic>> _events = [];
   Map<String, dynamic>? _cons;
   List<Map<String, dynamic>> _consEvents = [];
+  List<Map<String, dynamic>> _rings = [];
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
@@ -491,7 +493,15 @@ class _CasePanelState extends State<CasePanel> {
                   .limit(kHistoryRows))
               .then<List<Map<String, dynamic>>>((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)],
                   onError: (_) => const <Map<String, dynamic>>[]);
-      await Future.wait<Object?>([nameF, photoF, consF, consEvF]);
+      // A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
+      final seesRings = role == 'admin' || role == 'supervisor' || role == 'monitor';
+      final ringsF = !seesRings
+          ? Future.value(const <Map<String, dynamic>>[])
+          : runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId})).then<List<Map<String, dynamic>>>(
+              (v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)],
+              onError: (_) => const <Map<String, dynamic>>[]);
+      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF]);
+      final rings = await ringsF;
       final guardName = await nameF;
       final photoUrl = await photoF;
       final cons = await consF;
@@ -500,6 +510,7 @@ class _CasePanelState extends State<CasePanel> {
       setState(() {
         _cons = cons;
         _consEvents = consEv;
+        _rings = rings;
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
         _guardName = guardName;
@@ -743,6 +754,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
         ],
         if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
+        CaseRings(rings: _rings),
         if (_events.isNotEmpty)
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),

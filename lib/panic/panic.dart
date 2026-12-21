@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'emergency_calls.dart';
 import 'panic_outbox.dart';
 
+import '../alerts/web_alarm.dart';
 import '../models/profile.dart';
 import '../widgets/top_layer.dart';
 import '../errors/error_reporter.dart';
@@ -508,6 +509,13 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_attendNotice);
+    // En la web, la página pregunta al servidor qué le toca sonar; si llega algo de un pánico, se lee la base ya
+    // (con la pestaña en segundo plano el navegador frena el sondeo de 20 s).
+    if (_listensOnWeb) {
+      WebAlarm.instance.start();
+      WebAlarm.instance.panicSignal.addListener(_onWebPanic);
+      WebAlarm.instance.state.addListener(_onWebSound);
+    }
     _load().then((_) => _attendNotice());
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
@@ -538,6 +546,17 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     }
   }
 
+  bool get _listensOnWeb =>
+      kIsWeb &&
+      const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
+
+  void _onWebPanic() => unawaited(_load());
+
+  /// El navegador acaba de dejar sonar (primer toque en la página): si hay un pánico abierto, la sirena arranca ya.
+  void _onWebSound() {
+    if (mounted && WebAlarm.instance.state.value.sound) _syncAlarm();
+  }
+
   /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
   Future<void> _warmContacts() async {
     try {
@@ -552,6 +571,11 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       TopLayer.detach(this);
       WidgetsBinding.instance.removeObserver(this);
       NoticeRouter.instance.pending.removeListener(_attendNotice);
+      if (_listensOnWeb) {
+        WebAlarm.instance.panicSignal.removeListener(_onWebPanic);
+        WebAlarm.instance.state.removeListener(_onWebSound);
+        WebAlarm.instance.stop();
+      }
     }
     _poll?.cancel();
     _reshowT?.cancel();

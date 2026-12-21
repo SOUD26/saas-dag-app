@@ -62,6 +62,12 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s1, co, 'Casa P2', 14.6, -90.5, 100), (s2, co, 'Bodega P2', 14.6, -90.5, 100), (so, off, 'Sitio Off', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s1, co), (sup, s2, co), (sup_off, so, off);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup_off) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup_off, off, 'ficha-' || sup_off, id from ses;
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s1, co);
 
   -- Las mismas alertas que en coherencia_contadores.sql (donde hoy los 6 lugares no coinciden)
