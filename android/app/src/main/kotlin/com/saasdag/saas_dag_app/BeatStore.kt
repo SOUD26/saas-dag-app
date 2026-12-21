@@ -2,8 +2,10 @@ package com.saasdag.saas_dag_app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.BatteryManager
 import android.os.SystemClock
 import android.provider.Settings
+import org.json.JSONObject
 
 /**
  * Lo que el servicio de turno necesita recordar aunque Android cierre la app: si hay turno, con qué llave manda
@@ -33,7 +35,9 @@ object BeatStore {
     fun clearDuty(c: Context) {
         p(c).edit().putBoolean("active", false).remove("lastTick").remove("lastTickUp").remove("lastTickBoot")
             .remove("sleptFrom").remove("lastResult").remove("lastOkAt").remove("lastStoredAt").remove("authBad")
-            .remove("dutySince").remove("noDutySince").remove("noDutyLast").apply()
+            .remove("dutySince").remove("noDutySince").remove("noDutyLast")
+            .remove("lastTickBattery").remove("offAt").remove("offBattery").remove("power")
+            .remove("failSince").remove("failCount").remove("failAirplane").remove("failBattery").apply()
     }
 
     /** Datos para mandar el latido sin sesión. La llave es la del teléfono (la misma del pánico sin sesión). */
@@ -65,12 +69,12 @@ object BeatStore {
      */
     fun tickNow(c: Context) {
         p(c).edit().putLong("lastTick", System.currentTimeMillis()).putLong("lastTickUp", SystemClock.elapsedRealtime())
-            .putInt("lastTickBoot", bootCount(c)).apply()
+            .putInt("lastTickBoot", bootCount(c)).putInt("lastTickBattery", battery(c)).apply()
     }
 
     /** Se olvida la última vuelta (el teléfono se encendió): lo que pasó antes no cuenta como "app cerrada". */
     fun forgetTick(c: Context) {
-        p(c).edit().remove("lastTick").remove("lastTickUp").remove("lastTickBoot").apply()
+        p(c).edit().remove("lastTick").remove("lastTickUp").remove("lastTickBoot").remove("lastTickBattery").apply()
     }
 
     private fun bootCount(c: Context): Int =
@@ -90,11 +94,84 @@ object BeatStore {
         val nowUp = SystemClock.elapsedRealtime()
         val rebooted = up < 0L || nowUp < up || sp.getInt("lastTickBoot", -1) != bootCount(c)
         if (rebooted) {
-            forgetTick(c)
+            bootReport(c)
             return
         }
         val gap = nowUp - up
-        if (gap > gapMs && sleptFrom(c) == 0L) setSleptFrom(c, System.currentTimeMillis() - gap)
+        if (gap > gapMs && sleptFrom(c) == 0L) {
+            val from = System.currentTimeMillis() - gap
+            setSleptFrom(c, from)
+            keepReport(c, PowerRule.appClosed(from, sp.getInt("lastTickBattery", -1)))
+        }
+    }
+
+    // ---------- El dato del teléfono para "¿Qué pasó?" (una regla: PowerRule) ----------
+
+    /** Batería de ahora, en %. -1 = no se pudo leer. */
+    fun battery(c: Context): Int = try {
+        val v = c.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        if (v in 0..100) v else -1
+    } catch (_: Exception) { -1 }
+
+    /** Android avisó que el teléfono se va a apagar (o reiniciar): se anota la hora y la batería de ese momento. */
+    fun noteShutdown(c: Context) {
+        p(c).edit().putLong("offAt", System.currentTimeMillis()).putInt("offBattery", battery(c)).commit()
+    }
+
+    /**
+     * El teléfono se encendió de nuevo: deja listo por qué se apagó (viaja con el siguiente latido) y olvida la
+     * última vuelta. Se puede llamar dos veces (aviso de encendido y markGap): la segunda ya no encuentra nada.
+     */
+    fun bootReport(c: Context) {
+        val sp = p(c)
+        val r = PowerRule.afterBoot(
+            sp.getLong("offAt", 0L), sp.getInt("offBattery", -1), sp.getLong("lastTick", 0L), sp.getInt("lastTickBattery", -1)
+        )
+        sp.edit().remove("offAt").remove("offBattery").remove("failSince").remove("failCount").remove("failAirplane")
+            .remove("failBattery").apply()
+        forgetTick(c)
+        if (r != null) keepReport(c, r)
+    }
+
+    /** Guarda el reporte hasta que el servidor lo reciba. Si ya hay uno sin entregar, se queda el primero. */
+    private fun keepReport(c: Context, r: PowerRule.Report) {
+        val sp = p(c)
+        if (sp.getString("power", null) != null) return
+        sp.edit().putString("power", toJson(r).toString()).apply()
+    }
+
+    private fun toJson(r: PowerRule.Report): JSONObject {
+        val o = JSONObject().put("v", 1).put("reason", r.reason).put("from", BeatSender.iso(r.from))
+        if (r.battery in 0..100) o.put("battery", r.battery)
+        if (r.fails > 0) o.put("fails", r.fails)
+        return o
+    }
+
+    /** Un envío no salió (sin señal). [airplane] = el modo avión estaba puesto en ese intento. */
+    fun sendFailed(c: Context, airplane: Boolean) {
+        val sp = p(c)
+        val e = sp.edit().putInt("failCount", sp.getInt("failCount", 0) + 1)
+        if (sp.getLong("failSince", 0L) == 0L) e.putLong("failSince", System.currentTimeMillis()).putInt("failBattery", battery(c))
+        if (airplane) e.putBoolean("failAirplane", true)
+        e.apply()
+    }
+
+    /**
+     * Lo que viaja en cada latido como `p_power`: el reporte guardado (apagado, app cerrada), o "estuve sin poder
+     * enviar" si venían fallando los envíos, o solo la marca de versión cuando no hay nada que contar. El servidor
+     * sabe por esa marca que a este teléfono se le puede preguntar "¿Qué pasó?".
+     */
+    fun power(c: Context, minOfflineMs: Long): JSONObject {
+        val sp = p(c)
+        val kept = sp.getString("power", null)
+        if (kept != null) {
+            try { return JSONObject(kept) } catch (_: Exception) {}
+        }
+        val r = PowerRule.offline(
+            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), sp.getBoolean("failAirplane", false),
+            sp.getInt("failBattery", -1), System.currentTimeMillis(), minOfflineMs
+        )
+        return if (r != null) toJson(r) else JSONObject().put("v", 1)
     }
 
     /** El servicio revivió: desde cuándo estuvo sin correr. Se manda con el siguiente latido y se borra al llegar. */
@@ -109,6 +186,8 @@ object BeatStore {
     /** El servidor contestó. [stored] = el latido contó para el turno. [onDuty] = este teléfono sigue de turno. */
     fun delivered(c: Context, body: String, stored: Boolean, onDuty: Boolean, at: Long) {
         val e = p(c).edit().putString("lastResult", body).putLong("lastOkAt", at).putBoolean("authBad", false).remove("sleptFrom")
+            // El servidor ya recibió el dato del teléfono que viajaba en este latido.
+            .remove("power").remove("failSince").remove("failCount").remove("failAirplane").remove("failBattery")
         if (stored) e.putLong("lastStoredAt", at)
         if (stored && onDuty) e.remove("noDutySince").remove("noDutyLast")
         e.apply()

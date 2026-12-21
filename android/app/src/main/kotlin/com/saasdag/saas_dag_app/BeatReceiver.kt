@@ -16,9 +16,10 @@ class BeatReceiver : BroadcastReceiver() {
         val c = context.applicationContext
         if (!BeatStore.active(c)) return
         when (intent?.action) {
-            // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"). Si este aviso
-            // de encendido no llega (Xiaomi sin "Inicio automático"), BeatStore.markGap lo nota igual por el reloj.
-            Intent.ACTION_BOOT_COMPLETED -> BeatStore.forgetTick(c)
+            // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"), pero sí se deja
+            // anotado por qué se apagó. Si este aviso de encendido no llega (Xiaomi sin "Inicio automático"),
+            // BeatStore.markGap lo nota igual por el reloj.
+            Intent.ACTION_BOOT_COMPLETED -> BeatStore.bootReport(c)
             ACTION_WATCHDOG, Intent.ACTION_MY_PACKAGE_REPLACED -> {}
             else -> return
         }
