@@ -7,6 +7,7 @@ import '../../app_version.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
+import '../../push/push_status.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
@@ -360,6 +361,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                 : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
         CompanyCodeLine(code: widget.profile.companyCode, companyId: widget.profile.companyId),
         const UnreadAlertsBanner(),
+        const PushStatusBanner(),
         if (mine.isEmpty)
           const Panel(
             child: EmptyState(Icons.place_outlined,

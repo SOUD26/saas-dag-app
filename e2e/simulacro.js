@@ -111,6 +111,12 @@ async function escribir(p, textoNota) {
   const mon = await ui.person('monitoreo');
   const todos = [adm, sup, mon];
 
+  // Un teléfono = un usuario: quien entra por la web sin ningún teléfono registrado lo lee en su pantalla
+  // (en el staging nadie tiene teléfono: la copia anonimizada borra las fichas de avisos).
+  await paso('0. Sin teléfono registrado: cada rol lee que NO recibe avisos con sonido', todos, async () => {
+    for (const per of todos) await ui.see(per, /Usted NO recibe avisos con sonido/, { timeout: 30000 });
+  });
+
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });

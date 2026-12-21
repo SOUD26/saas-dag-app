@@ -147,7 +147,7 @@ Deno.serve(async (req: Request) => {
     // Primera ola: supervisores del sitio con teléfono registrado + monitoreo. Sin ninguno alcanzable, o si la
     // empresa exige monitoreo y nadie está de turno, la administración también desde el primer segundo.
     const { data: supTok } = supIds.length === 0 ? { data: [] } :
-      await db.from("device_tokens").select("user_id").in("user_id", supIds);
+      await db.from("device_tokens").select("user_id").in("user_id", supIds).not("session_id", "is", null);
     const reachable = new Set((supTok ?? []).map((r: { user_id: string }) => r.user_id));
     reachable.delete(ev.sender_id);
     const noMonitor = co?.monitoring_required === true && monOnDuty === 0;
@@ -176,7 +176,9 @@ Deno.serve(async (req: Request) => {
   const { data: active } = await db.from("profiles").select("id").in("id", [...ids]).eq("active", true);
   const activeIds = (active ?? []).map((r: { id: string }) => r.id);
   if (activeIds.length === 0) return json({ ok: true, sent: 0, reason: "sin destinatarios activos" });
-  const { data: tokens } = await db.from("device_tokens").select("id, token, user_id").in("user_id", activeIds);
+  // Solo fichas con sesión viva: un teléfono cuya sesión terminó ya no es de esa persona (un teléfono = un usuario).
+  const { data: tokens } = await db.from("device_tokens").select("id, token, user_id").in("user_id", activeIds)
+    .not("session_id", "is", null);
   if (!tokens || tokens.length === 0) return json({ ok: true, sent: 0, reason: "sin teléfonos registrados" });
 
   let bearer: string;

@@ -119,13 +119,17 @@ Deno.serve(async (req: Request) => {
   const users = [...new Set(claimed.map((r) => r.user_id))];
   const { data: active } = await db.from("profiles").select("id").in("id", users).eq("active", true);
   const activeSet = new Set((active ?? []).map((r: { id: string }) => r.id));
-  const { data: tokens } = await db.from("device_tokens").select("id, user_id, token")
+  // Una ficha sin sesión (session_id null) ya no recibe avisos: su sesión terminó (cerró sesión, baja, clave
+  // cambiada, el guarda entró en otro teléfono). Solo sirve para el aviso de despedida ("session_revoked").
+  const { data: tokens } = await db.from("device_tokens").select("id, user_id, token, session_id")
     .in("user_id", [...activeSet]).eq("platform", "android");
 
   let sent = 0;
   const dead = new Set<string>();
   for (const r of claimed) {
-    const mine = (tokens ?? []).filter((t: { user_id: string }) => t.user_id === r.user_id);
+    const farewell = r.kind === "session_revoked";
+    const mine = (tokens ?? []).filter((t: { user_id: string; session_id: string | null }) =>
+      t.user_id === r.user_id && (farewell || t.session_id !== null));
     if (!activeSet.has(r.user_id) || mine.length === 0) {
       await db.from("push_outbox").update({ last_error: "sin teléfono registrado" }).eq("id", r.id);
       continue;
@@ -144,7 +148,7 @@ Deno.serve(async (req: Request) => {
     }
     let ok = 0;
     let lastErr = "";
-    await Promise.all(mine.map(async (t: { id: string; token: string }) => {
+    await Promise.all(mine.map(async (t: { id: string; token: string; session_id: string | null }) => {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
@@ -152,6 +156,7 @@ Deno.serve(async (req: Request) => {
       });
       if (res.ok) {
         ok++;
+        if (t.session_id === null) dead.add(t.id); // despedida entregada: la ficha sin sesión ya no sirve para nada
       } else {
         const body = await res.text();
         lastErr = `FCM ${res.status}`;
