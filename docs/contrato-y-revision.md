@@ -6,12 +6,12 @@
 - Toda regla de negocio (quién tiene el puesto, cuándo hay alarma, qué ve cada rol, cómo se arma la hora) vive en UNA función SQL (o un solo helper en `lib/`) y está descrita en el contrato de su módulo. El resto del código la llama; no la copia.
 - Antes de escribir una regla: buscarla. `grep -rn "<palabra clave>" supabase/migrations lib` y reutilizar la que exista. Si hay varias, no se agrega otra: se dice en el PR cuál es la dueña y, si hace falta unificar, va en un PR aparte.
 - Prohibido duplicar una regla en pantalla y en SQL, o en dos funciones. Una tabla compartida por varios roles (p. ej. `site_log`) se escribe y se lee pensando en lo que ve CADA rol, incluido el guarda.
-- Si el módulo aún no tiene contrato, el PR que lo toca lo declara en el cuerpo ("sin contrato: regla X vive en función Y") y avisa al coordinador. Contratos por módulo: turnos y alertas primero.
+- Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar. Contratos por módulo: turnos y alertas primero.
 
 ## 2. Revisor independiente (obligatorio)
 Aplica a todo PR que toque **base de datos (migraciones/RLS), alertas o turnos**. Los PR solo de pantallas o documentos no lo necesitan.
 1. Cuándo: antes de pasar el PR de borrador a listo. El hilo que construye lo pide al coordinador (no se revisa a sí mismo).
-2. Quién: otro Claude (Fable) que no participó. Recibe SOLO el PR (diff) y el contrato del módulo; no recibe la explicación del hilo, para no heredar sus supuestos.
+2. Quién: otro Claude en Opus (decisión de Isaac, 2026-12-20) que no participó; quien construye nunca se revisa a sí mismo. Recibe SOLO el PR (diff) y el contrato del módulo; no recibe la explicación del hilo, para no heredar sus supuestos.
 3. Lista fija que responde:
    - ¿Esta regla ya existe en otra parte (SQL o `lib/`)?
    - ¿Quién más lee o escribe estas tablas y qué verá cada rol (admin, supervisor, guarda, monitoreo, cliente, condómino)?
@@ -27,3 +27,17 @@ Aplica a todo PR que toque **base de datos (migraciones/RLS), alertas o turnos**
 - La condición "persona activa y, si tiene empresa, empresa activa" vive hoy en `private.user_role`, `private.user_company`, `private.user_client` y `private.sees_site` (esta última lee el perfil directo por velocidad, PR 166).
 - Quien agregue una condición nueva (p. ej. otra columna que suspenda a la persona) debe ponerla en las cuatro y sumar su caso a `supabase/tests/permiso_del_sitio_una_lectura.sql`: esa prueba compara `sees_site` con las otras tres, pero solo con los casos que tiene escritos.
 - Pendiente (PR aparte): una sola función "mi perfil vigente" que usen las cuatro.
+
+## 5. Cada requisito nombra su botón, su pantalla, su rol y su prueba (Isaac, 2026-12-21)
+Un requisito de contrato (R14, R15...) no se acepta si no dice: (a) el botón o hecho que lo dispara, (b) la pantalla donde se ve, (c) qué rol la ve y (d) su prueba de punta a punta. Sin esas cuatro cosas queda "borrador" y nadie lo construye. Lo que toca vida (pánico, avisos, alertas, turnos, cola del guarda) solo está "hecho" cuando se vio en el **móvil real** en Seguridad Guatemala con el rol real; lo que es solo web, en la web con ese rol.
+
+## 6. Cada evento con su ciclo completo
+Todo contrato de alertas, turnos o relojes lleva, por evento, una tabla: **quién lo abre / quién lo cierra (y qué lo apaga si nadie lo cierra) / a quién le llega de verdad (con acuse de entrega, no "se encoló") / qué pasa si falta teléfono, señal o permiso**. Cada fila tiene su prueba, incluidas la de cierre y la de "nadie alcanzable". El revisor usa la tabla como lista de chequeo. Motivo: lo que más tumbó PR (162, 175, 182, 184) fue algo que se abre y no se cierra, o un aviso que se da por entregado sin estarlo.
+
+## 7. Una regla, un dueño, y que no dependa solo de buscar a mano
+El contrato lista, por regla, la única función dueña y todo lo que debe llamarla. Lo reemplazado (p. ej. `post_occupants`, `post_holders`, horas formateadas a mano) se anota como prohibido. **Pendiente (PR aparte, CI):** una prueba en `supabase/tests/` que falle si una migración nueva usa algo prohibido fuera de su dueña; modelo: `una_sola_regla_de_hora.sql`. Hasta que exista, el revisor lo comprueba a mano.
+
+## 8. Pruebas que fallan primero y publicación a medias
+- Todo PR de alertas, turnos o relojes trae una prueba que reproduce el caso exacto de la falla y que **falla con el código anterior**; el PR muestra el rojo y luego el verde. Corre también con la copia de datos reales de staging (guardas fantasma, casos viejos, sin turnos programados).
+- Todo PR con migración y función de servidor declara el orden de publicación y funciona con la versión anterior del otro lado ("una función nueva tiene que funcionar con la base de antes"). El revisor lo comprueba.
+- En cambios de CI, el revisor dice qué pasos NO corren en el PR.
