@@ -318,3 +318,22 @@ Cada paso es un PR; ninguno empieza sin el anterior visto en pantalla.
 11. **Alerta vecinal** y, al final, **pánico con respuesta garantizada** (con revisor).
 
 Prueba de cierre de la primera versión: un condominio de prueba en staging, un residente en teléfono, un portero en tableta y un administrador en web; flujo completo "autorizo → llega → registro → no sale a su hora → recorrido → falta", visto en pantalla, más el caso "nadie responde".
+
+---
+
+## 17. Cómo trabajan los hilos en Condominios (para no repetir los errores de Seguridad)
+Errores de Seguridad que esto evita (auditoría 2026-12-20): construir a lo ancho sin probar de punta a punta, parches por reemplazo de texto, reglas duplicadas, errores tragados que la pantalla muestra como "todo bien", CI que no frena, avisos "enviados" que no llegan.
+1. **Un tramo a la vez**, en el orden de la sección 16. El siguiente no se abre hasta que Isaac vea el anterior en pantalla, incluido el caso "nadie responde".
+2. **Cada PR cita la sección del contrato que cumple.** Lo que no está en el contrato no se construye: el hilo se detiene y pregunta al coordinador.
+3. **Una regla, un lugar:** buscar (`grep` en `supabase/migrations` y `lib`) antes de escribir; reutilizar.
+4. **Prohibido modificar funciones por reemplazo de texto** (`pg_get_functiondef` + `replace`). Cada función completa en su migración. Prueba automática: toda función del módulo tiene chequeo de módulo.
+5. **Prueba de aislamiento obligatoria** en cada PR de base (condominio A no ve B, residente no ve otra casa, condominio no ve nada de guardas sin enchufe).
+6. **Errores nunca tragados.** "Enviado" = entregado al teléfono, no encolado.
+7. **Revisor independiente** (otro Claude que no construyó) en todo PR que toque base; sin "pasa" escrito no se fusiona.
+8. **Candado por archivos tocados**, no por nombre de rama (primer PR del paso 1).
+9. **Hilos livianos:** cada hilo lee solo su sección del contrato y los archivos que toca; un trabajo pesado a la vez. Base y funciones en Fable/Opus; pantallas y pruebas simples en Sonnet.
+10. **Dos personas:** ramas `condo/<quien>/<tema>` y `front/<quien>/<tema>`; el otro revisa antes de fusionar.
+11. **Dudas y supuestos, en tres tipos:**
+    - *Regla de negocio que no está en el contrato:* el hilo se detiene y no supone. La pasa al coordinador, que junta varias y se las lleva a Isaac en un solo mensaje con opciones. La respuesta se escribe en este contrato.
+    - *Detalle técnico que no cambia lo que se ve:* lo decide el hilo con el revisor; queda escrito en el PR.
+    - *Detalle de pantalla o texto:* el hilo asume lo más simple, lo anota en "Supuestos" del PR, e Isaac lo confirma o corrige al verlo en pantalla.
