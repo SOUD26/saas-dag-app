@@ -14,6 +14,8 @@ import android.os.PowerManager
 class BeatReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val c = context.applicationContext
+        // Un pánico a medias (el teléfono se reinició o la app se actualizó) sigue saliendo, haya turno o no.
+        if (intent?.action != ACTION_WATCHDOG && PanicLaneStore.hasWork(c)) PanicLaneService.start(c)
         if (!BeatStore.active(c)) return
         when (intent?.action) {
             // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"). Si este aviso

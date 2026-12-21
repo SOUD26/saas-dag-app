@@ -100,6 +100,78 @@ class MainActivity : FlutterActivity() {
                     val text = call.argument<String>("text") ?: ""
                     result.success(sendSms(nums, text))
                 }
+                // ---------- Carril propio del pánico (PanicLaneService) ----------
+                // La llave del teléfono y la dirección del servidor: con eso el carril manda sin sesión.
+                "panicLaneConfig" -> {
+                    val ticket = call.argument<String>("ticket")
+                    val url = call.argument<String>("url")
+                    val key = call.argument<String>("key")
+                    if (ticket.isNullOrEmpty() || url.isNullOrEmpty() || key.isNullOrEmpty()) {
+                        PanicLaneStore.unconfigure(this)
+                    } else {
+                        PanicLaneStore.configure(this, url, key, ticket)
+                    }
+                    result.success(PanicLaneStore.configured(this))
+                }
+                // Teléfonos de la cadena para el SMS de respaldo (se guardan con señal).
+                "panicLaneContacts" -> {
+                    PanicLaneStore.setContacts(this, call.argument<List<String>>("numbers") ?: emptyList())
+                    result.success(true)
+                }
+                // Pánico presionado: queda guardado y el servicio lo saca. La pantalla no espera a nadie.
+                "panicLaneFire" -> {
+                    val id = call.argument<String>("id")
+                    if (id.isNullOrEmpty()) {
+                        result.success(false)
+                    } else {
+                        val o = org.json.JSONObject()
+                        o.put("id", id)
+                        o.put("pressed_at", System.currentTimeMillis())
+                        o.put("site_id", call.argument<String>("site_id") ?: org.json.JSONObject.NULL)
+                        o.put("post_id", call.argument<String>("post_id") ?: org.json.JSONObject.NULL)
+                        o.put("lat", call.argument<Double>("lat") ?: org.json.JSONObject.NULL)
+                        o.put("lng", call.argument<Double>("lng") ?: org.json.JSONObject.NULL)
+                        o.put("no_session", call.argument<Boolean>("no_session") ?: false)
+                        o.put("sms_not_received", call.argument<String>("sms_not_received") ?: "")
+                        o.put("sms_unattended", call.argument<String>("sms_unattended") ?: "")
+                        PanicLaneStore.add(this, o)
+                        PanicLaneService.start(this)
+                        result.success(true)
+                    }
+                }
+                // El estado REAL de un pánico: lo que el servidor contestó y lo que Android confirmó.
+                "panicLaneStatus" -> {
+                    val o = PanicLaneStore.get(this, call.argument<String>("id") ?: "")
+                    if (o == null) result.success(null) else result.success(mapOf(
+                        "pressed_at" to o.optLong("pressed_at"),
+                        "sent_at" to o.optLong("sent_at"),
+                        "site_name" to o.optString("site_name"),
+                        "sms_at" to o.optLong("sms_at"),
+                        "sms_count" to o.optInt("sms_count"),
+                        "sms_sending" to o.optBoolean("sms_sending"),
+                        "sms_fail" to o.optString("sms_fail"),
+                        "refused" to o.optBoolean("refused"),
+                        "key_bad" to o.optBoolean("key_bad"),
+                        "server_message" to o.optString("server_message"),
+                        "attended" to o.optBoolean("attended"),
+                        "attended_name" to o.optString("attended_name"),
+                        "online" to PanicLaneNet.online(this),
+                    ))
+                }
+                // "Fue un error": el pánico sigue saliendo; solo se evita el SMS.
+                "panicLaneCancel" -> {
+                    PanicLaneStore.update(this, call.argument<String>("id") ?: "") { it.put("cancelled", true) }
+                    result.success(true)
+                }
+                // La app lo mandó con la sesión (el carril no tenía llave válida): el carril deja de insistir.
+                "panicLaneMarkSent" -> {
+                    PanicLaneStore.update(this, call.argument<String>("id") ?: "") {
+                        if (it.optLong("sent_at") == 0L) it.put("sent_at", System.currentTimeMillis())
+                    }
+                    result.success(true)
+                }
+                // Al abrir la app: si quedó un pánico a medias, el servicio sigue con él.
+                "panicLaneResume" -> result.success(PanicLaneStore.hasWork(this) && PanicLaneService.start(this))
                 "startDuty" -> {
                     val site = call.argument<String>("site") ?: "su sitio"
                     BeatStore.setActive(this, site)
