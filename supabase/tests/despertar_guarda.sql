@@ -64,11 +64,11 @@ begin
   r := r || ' | W3c el supervisor fue avisado una vez: ' ||
        case when (select count(*) = 1 from public.push_outbox where company_id = co and user_id = sup and kind = 'alert') then 'ok' else 'FALLA' end;
 
-  -- W4 un latido suelto: la alerta NO se cierra (no se crea caso cerrado) y dice que volvió a reportar
+  -- W4 un latido suelto: la alerta NO se cierra (no se crea caso cerrado) y dice desde cuándo y hasta cuándo estuvo sin señal
   update public.guard_presence set last_beat_at = now() where guard_id = g;
   n := private.presence_tick();
   r := r || ' | W4 un latido suelto no cierra la alerta: ' ||
-       case when (select reviewed_at is null and case_state <> 'closed' and detail like '%volvió a reportar%' from public.alerts where id = al) then 'ok' else 'FALLA' end;
+       case when (select reviewed_at is null and case_state <> 'closed' and detail like '%sin señal de % a %volvió sola%' from public.alerts where id = al) then 'ok' else 'FALLA' end;
 
   -- W5 el teléfono vuelve a callar: MISMA alerta, sin notificación nueva
   delete from public.push_outbox where company_id = co and kind = 'alert';

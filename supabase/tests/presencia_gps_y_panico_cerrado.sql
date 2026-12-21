@@ -154,7 +154,7 @@ begin
   reset role;
   r := r || ' | I3 al reactivar, la alerta se quita al instante con nota de hora: ' ||
        case when exists (select 1 from public.alerts where source = 'presence' and guard_id = g and reviewed_at is not null
-                          and review_note like 'Resuelta sola: el guarda reactivó la ubicación a las %desde las %') then 'ok' else 'FALLA' end;
+                          and review_note like 'Resuelta sola: sin ubicación de % a % (%)%') then 'ok' else 'FALLA' end;
   r := r || ' | I4 sin duplicados y sin alerta abierta: ' ||
        case when (select count(*) from public.alerts where source = 'presence' and guard_id = g) = 1
                  and not exists (select 1 from public.alerts where source = 'presence' and guard_id = g and reviewed_at is null) then 'ok' else 'FALLA' end;
