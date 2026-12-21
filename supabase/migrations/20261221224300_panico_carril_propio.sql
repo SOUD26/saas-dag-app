@@ -322,3 +322,17 @@ begin
 end $$;
 revoke all on function public.panic_lane_state(text, uuid) from public;
 grant execute on function public.panic_lane_state(text, uuid) to anon, authenticated;
+
+-- ---------- Pánicos viejos con el caso ya cerrado ----------
+-- `closed_at` del pánico existe desde el 2026-12-05 y lo pone el cierre de su alerta (trg_panic_close_with_alert).
+-- Los pánicos cuyo caso se cerró ANTES de eso quedaron con `closed_at` vacío para siempre (25 en la base real el
+-- 2026-12-21, todos de prueba). La franja de pánico abierto los mostraría sin que nadie pudiera quitarlos.
+-- Se les pone la hora en que se cerró su caso. Sin avisar a los teléfonos: no hay ninguna sirena que apagar.
+alter table public.panic_events disable trigger trg_panic_closed_push;
+update public.panic_events p
+   set closed_at = coalesce(a.closed_at, a.resolved_at, a.reviewed_at, now())
+  from public.alerts a
+ where a.source = 'panic' and a.source_id = p.id
+   and p.closed_at is null
+   and (a.case_state = 'closed' or a.resolved_at is not null or a.reviewed_at is not null);
+alter table public.panic_events enable trigger trg_panic_closed_push;
