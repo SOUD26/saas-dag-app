@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,6 +24,19 @@ class NativeAlarm {
             if (call.method == 'wakeBeat') await onWake();
             return null;
           });
+  }
+
+  /// Nombre legible del teléfono ("Xiaomi Redmi Note 12"). Vacío si Android no lo da.
+  static Future<String> deviceLabel() async {
+    if (!available) return '';
+    try {
+      return await _ch.invokeMethod<String>('deviceLabel') ?? '';
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: Android no dio el nombre del teléfono ($e)');
+      return '';
+    } on MissingPluginException {
+      return ''; // APK anterior o pruebas sin Android
+    }
   }
 
   static Future<String> manufacturer() async {

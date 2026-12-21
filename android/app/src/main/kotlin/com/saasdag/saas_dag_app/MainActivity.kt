@@ -79,6 +79,10 @@ class MainActivity : FlutterActivity() {
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
                 "stopRoundAlarm" -> { RoundAlarm.stop(this); result.success(true) }
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
+                // Nombre legible del teléfono ("Xiaomi Redmi Note 12"): la administración ve en cuál recibe avisos cada quien.
+                "deviceLabel" -> result.success(
+                    if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
+                    else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
                 // Identidad estable del teléfono (sobrevive a borrar datos y reinstalar; la app doble tiene otra).
                 "androidId" -> result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID))
                 "canFullScreen" -> {

@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
+import '../../push/push_status.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -661,6 +662,8 @@ class _MonitorHomeState extends State<MonitorHome> {
                   _dutyCard(),
                   const SizedBox(height: 16),
                   const UnreadAlertsBanner(),
+                  // Quien cubre monitoreo (administrador o supervisor) ya ve la suya en su propia pantalla.
+                  if (!widget.asAdmin && !widget.covering) const PushStatusBanner(),
                   SiteAlertsCard(title: 'Alertas de todos los sitios'),
                   const SupervisorsStatusCard(),
                   const SizedBox(height: 16),

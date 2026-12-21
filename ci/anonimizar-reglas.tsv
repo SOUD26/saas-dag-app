@@ -135,6 +135,8 @@ public.countries	emergency_numbers	keep
 public.countries	id_rules	keep
 public.countries	name	keep
 public.countries	plate_rules	keep
+public.device_tokens	app_version	keep
+public.device_tokens	device_label	text
 public.device_tokens	platform	keep
 public.device_tokens	token	secret
 public.devices	kind	keep
