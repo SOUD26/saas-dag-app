@@ -1,0 +1,169 @@
+-- Prueba: el pánico con carril propio (PR 4 del plan de arreglos, 2026-12-21).
+-- Antes: (1) el guarda sin sitio elegido no podía mandar el pánico ("Primero elija su sitio"); (2) el pánico por la
+-- llave del teléfono siempre decía "Llegó sin sesión"; no había carril propio que no dependa de la sesión;
+-- (3) el SMS de respaldo solo conocía supervisores y administración (sin monitoreo ni compañeros); (4) el mismo
+-- pánico enviado dos veces a la vez podía fallar. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
+  select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+create function pg_temp.como(u uuid) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+end $f$;
+create function pg_temp.anon() returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+  execute 'set local role anon';
+end $f$;
+create function pg_temp.code(q text) returns text language plpgsql as $f$
+begin execute q; return 'sin error';
+exception when others then return sqlstate; end $f$;
+create function pg_temp.existe(f text) returns boolean language sql as $f$
+  select exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname || '.' || p.proname = f) $f$;
+
+do $$
+declare
+  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); ajeno uuid := gen_random_uuid();
+  garita uuid := gen_random_uuid();
+  adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid(); mon2 uuid := gen_random_uuid();
+  a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); sinsitio uuid := gen_random_uuid(); baja uuid := gen_random_uuid();
+  p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid();
+  uid uuid; r text := ''; v text; j jsonb; e record; n int;
+  tk_a text := 'llave-de-prueba-a'; tk_b text := 'llave-de-prueba-b'; tk_baja text := 'llave-de-prueba-baja';
+begin
+  insert into public.companies (id, name) values (co, 'Empresa Carril');
+  foreach uid in array array[adm, sup, mon, mon2, a, b, sinsitio, baja] loop
+    insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+    values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  end loop;
+  insert into public.profiles (id, company_id, role, full_name, username, email, phone) values
+    (adm, co, 'company_admin', 'Admin Carril', null, adm || '@prueba.invalid', '50200000001'),
+    (sup, co, 'supervisor', 'Sup Carril', null, sup || '@prueba.invalid', '50200000002'),
+    (mon, co, 'monitoreo', 'Mon Carril', null, mon || '@prueba.invalid', '50200000003'),
+    (mon2, co, 'monitoreo', 'Mon Sin Telefono', null, mon2 || '@prueba.invalid', null),
+    (a, co, 'guard', 'Guarda A', 'carrila', null, '50200000004'),
+    (b, co, 'guard', 'Guarda B', 'carrilb', null, '50200000005'),
+    (sinsitio, co, 'guard', 'Guarda Sin Sitio', 'carrilss', null, null),
+    (baja, co, 'guard', 'Guarda Baja', 'carrilbaja', null, null);
+  insert into public.sites (id, company_id, name, lat, lng, radius_m) values
+    (s, co, 'Casa', 14.6, -90.5, 100), (s2, co, 'Bodega', 14.6, -90.5, 100), (ajeno, co, 'Sitio de otro', 14.6, -90.5, 100);
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (a, s2, co), (b, s, co), (baja, s, co);
+  insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 2);
+  update public.site_posts set guards_on_duty = 2 where id = garita;
+  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
+  values (co, s, a, now() - interval '1 hour', now() + interval '7 hours');
+  insert into private.panic_tickets (token_hash, guard_id, company_id) values
+    (encode(extensions.digest(tk_a, 'sha256'), 'hex'), a, co),
+    (encode(extensions.digest(tk_b, 'sha256'), 'hex'), b, co),
+    (encode(extensions.digest(tk_baja, 'sha256'), 'hex'), baja, co);
+  -- B tiene el puesto recibido: es compañero de A en Casa.
+  perform pg_temp.como(b);
+  perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
+  reset role;
+
+  -- ===== 1. El pánico no depende de tener sitio elegido =====
+  perform pg_temp.como(a);
+  v := pg_temp.code(format('select public.trigger_panic(%L, null)', p1));
+  reset role;
+  select * into e from public.panic_events where id = p1;
+  r := pg_temp.t(r, 'C1 guarda SIN sitio elegido: el pánico sale igual, al sitio de su turno (Casa)  [' || v || ']',
+    e.site_id = s);
+  perform pg_temp.como(a);
+  v := pg_temp.code(format('select public.trigger_panic(%L, %L)', p2, ajeno));
+  reset role;
+  r := pg_temp.t(r, 'C2 guarda con un sitio que no es suyo elegido: no se rechaza, va a su sitio  [' || v || ']',
+    (select site_id from public.panic_events where id = p2) = s);
+  perform pg_temp.como(sinsitio);
+  v := pg_temp.code(format('select public.trigger_panic(%L, null)', gen_random_uuid()));
+  reset role;
+  r := pg_temp.t(r, 'C3 guarda sin NINGÚN sitio asignado: rechazo claro (22023), no "no autorizado"  [' || v || ']', v = '22023');
+
+  -- ===== 2. El carril propio del teléfono (llave, sin sesión) =====
+  r := pg_temp.t(r, 'L0 existen panic_lane, panic_lane_state y panic_lane_info',
+    pg_temp.existe('public.panic_lane') and pg_temp.existe('public.panic_lane_state') and pg_temp.existe('public.panic_lane_info'));
+  if pg_temp.existe('public.panic_lane') then
+    perform pg_temp.anon();
+    j := public.panic_lane(tk_a, p3, null, null, 14.6, -90.5, now(), false);
+    reset role;
+    select * into e from public.panic_events where id = p3;
+    r := pg_temp.t(r, 'L1 entra con la llave como visitante, sin sitio, y responde la hora en que el servidor lo recibió',
+      e.id is not null and e.site_id = s and (j ->> 'received_at') is not null and j ->> 'site_name' = 'Casa');
+    r := pg_temp.t(r, 'L2 con sesión viva NO dice "Llegó sin sesión" y queda anotado que entró por la llave',
+      e.late_reason is null and e.via = 'llave'
+      and (select detail from public.alerts where source = 'panic' and source_id = p3) not like '%sin sesión%');
+    perform pg_temp.anon();
+    j := public.panic_lane(tk_a, p3, null, null, 14.6, -90.5, now(), false);
+    reset role;
+    r := pg_temp.t(r, 'L3 el mismo pánico dos veces: "ya estaba", una sola alerta',
+      (j ->> 'id')::uuid = p3 and (select count(*) from public.alerts where source = 'panic' and source_id = p3) = 1);
+    perform pg_temp.anon();
+    j := public.panic_lane(tk_a, p4, s2, null, null, null, now(), true);
+    reset role;
+    select * into e from public.panic_events where id = p4;
+    r := pg_temp.t(r, 'L4 el teléfono dice que no tiene sesión: sí se anota "sin sesión"; respeta el sitio elegido (Bodega)',
+      e.late_reason = 'sesion_cerrada' and e.site_id = s2);
+    perform pg_temp.anon();
+    j := public.panic_lane_state(tk_a, p3);
+    r := pg_temp.t(r, 'L5 el teléfono pregunta con su llave: encontrado, sin atender',
+      (j ->> 'found')::boolean and not (j ->> 'attended')::boolean);
+    j := public.panic_lane_state(tk_b, p3);
+    r := pg_temp.t(r, 'L6 con la llave de OTRO guarda no ve el pánico de A', not (j ->> 'found')::boolean);
+    v := pg_temp.code(format('select public.panic_lane(%L, %L)', tk_baja, gen_random_uuid()));
+    reset role;
+    update public.profiles set active = false where id = baja;
+    perform pg_temp.anon();
+    v := pg_temp.code(format('select public.panic_lane(%L, %L)', tk_baja, gen_random_uuid()));
+    reset role;
+    r := pg_temp.t(r, 'L7 cuenta desactivada: el carril lo rechaza siempre  [' || v || ']', v = '42501');
+    perform pg_temp.anon();
+    v := pg_temp.code(format('select public.panic_lane(%L, %L)', 'llave-falsa', gen_random_uuid()));
+    reset role;
+    r := pg_temp.t(r, 'L8 llave falsa: rechazado  [' || v || ']', v = '42501');
+    -- Tope contra una llave robada (5 con llave en 10 min): A ya lleva 2.
+    perform pg_temp.anon();
+    for n in 1..3 loop perform public.panic_lane(tk_a, gen_random_uuid()); end loop;
+    v := pg_temp.code(format('select public.panic_lane(%L, %L)', tk_a, gen_random_uuid()));
+    reset role;
+    r := pg_temp.t(r, 'L9 tope de 5 pánicos con llave en 10 min (con o sin sesión)  [' || v || ']', v = '42501');
+  end if;
+  perform pg_temp.anon();
+  v := pg_temp.code(format('select public.trigger_panic_ticket(%L, %L, %L)', tk_b, gen_random_uuid(), s));
+  reset role;
+  r := pg_temp.t(r, 'L10 APK anterior (trigger_panic_ticket) sigue igual: entra y se anota "sin sesión"  [' || v || ']',
+    v = 'sin error' and exists (select 1 from public.panic_events where sender_id = b and late_reason = 'sesion_cerrada'));
+
+  -- ===== 3. La cadena del SMS de respaldo =====
+  if pg_temp.existe('private.panic_sms_chain') then
+    r := pg_temp.t(r, 'S1 SMS del pánico de un guarda: supervisor, monitoreo, compañero y administración; nunca él',
+      (select array_agg(c.user_id order by c.user_id) from private.panic_sms_chain(s, a) c)
+        = (select array_agg(x order by x) from unnest(array[sup, mon, b, adm]) x));
+    r := pg_temp.t(r, 'S2 la cadena del SMS es la misma gente que suena al reabrir (panic_audience reopen), menos quien no tiene teléfono',
+      (select array_agg(c.user_id order by c.user_id) from private.panic_sms_chain(s, a) c)
+        = (select array_agg(au.user_id order by au.user_id) from private.panic_audience(p1, 'reopen') au
+            join public.profiles p on p.id = au.user_id where nullif(btrim(coalesce(p.phone, '')), '') is not null));
+    r := pg_temp.t(r, 'S3 pánico del supervisor: sin compañeros guardas (como la sirena), con monitoreo y administración',
+      (select array_agg(c.user_id order by c.user_id) from private.panic_sms_chain(s, sup) c)
+        = (select array_agg(x order by x) from unnest(array[mon, adm]) x));
+  else
+    r := pg_temp.t(r, 'S0 existe private.panic_sms_chain', false);
+  end if;
+  perform pg_temp.como(sup);
+  j := public.panic_sms_contacts(s);
+  reset role;
+  r := pg_temp.t(r, 'S4 la cola del supervisor (panic_sms_contacts) también incluye a monitoreo',
+    exists (select 1 from jsonb_array_elements(j) c where c ->> 'phone' = '50200000003'));
+  if pg_temp.existe('public.panic_lane_info') then
+    perform pg_temp.como(a);
+    j := public.panic_lane_info(null);
+    reset role;
+    r := pg_temp.t(r, 'S5 el guarda guarda en su teléfono su sitio y la cadena (para cuando no haya señal)',
+      (j ->> 'site_id')::uuid = s and jsonb_array_length(j -> 'contacts') = 4);
+    perform pg_temp.como(sup);
+    v := pg_temp.code('select public.panic_lane_info(null)');
+    reset role;
+    r := pg_temp.t(r, 'S6 panic_lane_info es solo del guarda  [' || v || ']', v = '42501');
+  end if;
+
+  raise exception E'\nINFORME:%', r;
+end $$;

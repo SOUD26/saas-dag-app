@@ -40,8 +40,11 @@ begin
   perform public.trigger_panic(e1, s_mine, null, 14.6, -90.5, now());
   select count(*) into n from public.panic_events where id = e1;
   r := r || 'P1 guarda dispara y el reenvío no duplica: ' || case when n = 1 then 'ok' else 'FALLA ' || n end;
-  begin perform public.trigger_panic(gen_random_uuid(), s_other, null, null, null, now()); r := r || E'\nP2 sitio ajeno rechazado: FALLA permitió';
-  exception when others then r := r || E'\nP2 sitio ajeno rechazado: ok'; end;
+  -- PR 4 del plan (2026-12-21): el pánico del guarda ya no se rechaza por el sitio; nunca cae en el ajeno, va al suyo.
+  perform public.trigger_panic(gen_random_uuid(), s_other, null, null, null, now());
+  r := r || E'\nP2 sitio ajeno: el pánico no cae ahí, va al sitio del guarda: '
+    || case when not exists (select 1 from public.panic_events where site_id = s_other)
+             and (select count(*) from public.panic_events where site_id = s_mine and sender_id = u_guard) = 2 then 'ok' else 'FALLA' end;
   begin perform public.attend_panic(e1); r := r || E'\nP3 guarda no atiende: FALLA permitió';
   exception when others then r := r || E'\nP3 guarda no atiende: ok'; end;
   reset role;
@@ -76,7 +79,7 @@ begin
   select count(*) into n from public.panic_events where id in (e1, e2);
   r := r || E'\nP10 los dos pánicos quedan registrados (2): ' || case when n = 2 then 'ok' else 'FALLA ' || n end;
   -- Cada pánico crea su alerta; la del pánico ya atendido baja a amarilla y la nueva nace roja.
-  select count(*) into n from public.alerts where company_id = co and source = 'panic';
+  select count(*) into n from public.alerts where company_id = co and source = 'panic' and source_id in (e1, e2);
   r := r || E'\nP11 cada pánico crea su propia alerta (2): ' || case when n = 2 then 'ok' else 'FALLA ' || n end;
   select severity into st from public.alerts where source = 'panic' and source_id = e1;
   r := r || E'\nP11b el pánico atendido sigue roja hasta la llegada: ' || case when st = 'red' then 'ok' else 'FALLA ' || coalesce(st, 'null') end;
