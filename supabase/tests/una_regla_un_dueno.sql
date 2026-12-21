@@ -1,0 +1,79 @@
+-- Una regla, un dueño (docs/contrato-y-revision.md §7, CLAUDE.md "contrato primero"): falla si una función del esquema
+-- public o private reescribe por su cuenta una regla que ya tiene función dueña. Modelo: una_sola_regla_de_hora.sql.
+-- Se mira el CÓDIGO de las funciones tal como quedan tras TODAS las migraciones (no el historial de archivos).
+--
+-- Reglas vigiladas y su dueña:
+--   R1 Titular del puesto ("quién tiene el puesto y cuenta como presente"): dueña private.post_guards(puesto), sobre
+--      private.post_holders. Lo reemplazado, post_occupants y post_holders, solo lo pueden nombrar las funciones de la lista
+--      DEUDA_TITULAR (deuda conocida, docs/modulos-y-turnos.md "Pendiente (no unificado aún)"). Una función nueva que
+--      los nombre falla; una de la lista que ya no los nombre también falla (hay que tacharla: la lista solo se achica).
+--   R2 Cola de avisos al teléfono: dueña private.push_enqueue. Solo ella inserta en push_outbox (dedupe, vencimiento,
+--      teléfono del puesto). Nadie más, nunca.
+--   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits; private.alert_kind lo clasifica y
+--      private.patrol_tick lo lee. Una función nueva que escriba ese título entre comillas falla: para un aviso nuevo de
+--      esta familia se agrega a la lista a propósito y se dice en el PR por qué no cabe en presence_limits.
+-- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
+-- Se deshace sola (INFORME). Esperado: todo "ok".
+create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
+  select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+
+-- Funciones de public y private cuyo código cumple el patrón, menos las permitidas.
+create function pg_temp.usan(patron text, permitidas text[]) returns text language sql as $f$
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname)
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and p.prosrc ~ patron
+     and (n.nspname || '.' || p.proname) <> all (permitidas) $f$;
+-- Funciones de la lista que ya no cumplen el patrón (la lista tiene que achicarse).
+create function pg_temp.sobran(patron text, lista text[]) returns text language sql as $f$
+  select string_agg(x, ', ' order by x) from unnest(lista) x
+   where not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                      where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
+
+do $$
+declare
+  r text := ''; v text;
+  -- R1
+  pat_titular constant text := '\m(post_occupants|post_holders)\M';
+  deuda_titular constant text[] := array[
+    'private.close_duty_on_deactivation', 'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
+    'private.patrol_alarm_missed', 'private.patrol_people', 'private.photo_on_duty', 'private.post_guards',
+    'private.site_on_duty', 'private.temp_assign_tick', 'private.trg_site_post_deactivate',
+    'public.post_occupancy', 'public.rotate_post', 'public.submit_handover'];
+  -- R2
+  pat_cola constant text := 'insert\s+into\s+(public\.|private\.)?push_outbox\M';
+  duenas_cola constant text[] := array['private.push_enqueue'];
+  -- R3
+  pat_senales constant text := '''Sin se.ales';
+  duenas_senales constant text[] := array['private.presence_limits', 'private.alert_kind', 'private.patrol_tick'];
+begin
+  -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
+  r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('post_guards', 'post_holders', 'push_enqueue', 'presence_limits')) >= 4);
+
+  v := pg_temp.usan(pat_titular, deuda_titular);
+  r := pg_temp.t(r, 'R1 nadie nuevo lee post_occupants/post_holders: use private.post_guards' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_titular, deuda_titular);
+  r := pg_temp.t(r, 'R1 la lista de deuda se achica: tache de deuda_titular' || coalesce(' (' || v || ')', ''), v is null);
+
+  v := pg_temp.usan(pat_cola, duenas_cola);
+  r := pg_temp.t(r, 'R2 solo private.push_enqueue escribe en push_outbox' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_cola, duenas_cola);
+  r := pg_temp.t(r, 'R2 la dueña sigue escribiendo la cola' || coalesce(' (' || v || ')', ''), v is null);
+
+  v := pg_temp.usan(pat_senales, duenas_senales);
+  r := pg_temp.t(r, 'R3 el título "Sin señales" solo lo escribe su dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_senales, duenas_senales);
+  r := pg_temp.t(r, 'R3 la lista de "Sin señales" no tiene funciones que ya no lo usan' || coalesce(' (' || v || ')', ''), v is null);
+
+  -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
+  create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
+  create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
+  create function private.zz_copia_senales() returns text language sql as $f$ select 'Sin señales del guarda'::text $f$;
+  r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_titular, deuda_titular) like '%zz_copia_titular%');
+  r := pg_temp.t(r, 'S2 detecta una copia de la cola de avisos', pg_temp.usan(pat_cola, duenas_cola) like '%zz_copia_cola%');
+  r := pg_temp.t(r, 'S3 detecta una copia del título "Sin señales"', pg_temp.usan(pat_senales, duenas_senales) like '%zz_copia_senales%');
+  r := pg_temp.t(r, 'S4 una función que llama a la dueña no es copia', pg_temp.usan(pat_cola, duenas_cola) not like '%zz_copia_titular%');
+
+  raise exception E'\nINFORME:%', r;
+end $$;

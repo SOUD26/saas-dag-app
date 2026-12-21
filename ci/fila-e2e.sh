@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fila única para las pruebas de punta a punta (simulacro, maestro-guarda, rondas-zona).
+# Fila única para las pruebas que golpean el STAGING o comparten la empresa de prueba (simulacro, maestro-guarda, rondas-zona,
+# auditoria-staging, vigilante-prueba y matriz-roles; 2026-12-21: matriz-roles corría encima del simulacro y ahogó el staging).
 # Las tres comparten la empresa "PRUEBA Claude (borrar)", al guarda e2eguarda y el reset que cierra todos los casos:
 # si corren a la vez se pisan (p. ej. shifts_no_overlap). Con "concurrency" de GitHub solo cabe UNA corrida en espera
 # y la otra se cancela; aquí cada corrida espera su turno por número de corrida (la más vieja pasa primero),
@@ -9,7 +10,7 @@
 # Uso: GH_TOKEN=... GITHUB_REPOSITORY=... GITHUB_RUN_ID=... bash ci/fila-e2e.sh
 set -uo pipefail
 YO="${GITHUB_RUN_ID:?}"
-NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba'
+NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba|matriz-roles'
 MIO=""
 for _ in 1 2 3 4 5; do
   MIO=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${YO}" --jq .run_started_at 2>/dev/null) && [ -n "$MIO" ] && break
