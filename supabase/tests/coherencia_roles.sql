@@ -98,6 +98,9 @@ begin
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, guards_required)
   values (co, bodega, 'Portón', '06:00', '06:00', 12, 1) returning id into porton;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, casa, co);  -- Bodega NO es suya
+  -- Con teléfono y sesión viva (como Sahir): sin dónde recibir, un aviso que sube a rojo pasaría de inmediato al administrador.
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
   insert into public.guard_sites (guard_id, site_id, company_id) values (g_real, casa, co), (g_fant, casa, co), (g_bod, bodega, co);
 
   -- Fantasma: recibió hace 6 días y nunca entregó; su teléfono no reporta desde entonces.

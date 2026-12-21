@@ -35,12 +35,13 @@ class CaseRings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (rings.isEmpty) return const SizedBox.shrink();
-    // Una tanda por cada vez que sonó (0 = el primer aviso).
+    // Una tanda por cada vez que sonó, en orden de hora (el número lo pone el servidor; aquí solo agrupa).
     final byRing = <int, List<Map<String, dynamic>>>{};
     for (final r in rings) {
       byRing.putIfAbsent((r['ring'] as num?)?.toInt() ?? 0, () => []).add(r);
     }
-    final order = byRing.keys.toList()..sort();
+    final order = byRing.keys.toList()
+      ..sort((x, y) => '${byRing[x]!.first['at']}'.compareTo('${byRing[y]!.first['at']}'));
     final deaf = rings.where((r) => r['state'] == 'nowhere' || r['state'] == 'failed').length;
     return Theme(
       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -54,11 +55,11 @@ class CaseRings extends StatelessWidget {
             '${deaf > 0 ? ' · $deaf sin recibir' : ''}',
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: deaf > 0 ? AppColors.danger : null)),
         children: [
-          for (final n in order)
+          for (final (i, n) in order.indexed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${n == 0 ? 'Primer aviso' : 'Repetición $n'} · ${chatTime(byRing[n]!.first['at'] as String?)}',
+                Text('${i == 0 ? 'Primer aviso' : 'Aviso ${i + 1}'} · ${chatTime(byRing[n]!.first['at'] as String?)}',
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                 for (final r in byRing[n]!) _row(r),
               ]),

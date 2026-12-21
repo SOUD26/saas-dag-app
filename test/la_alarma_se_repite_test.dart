@@ -70,7 +70,7 @@ void main() {
     // Con alguien sin recibir, la lista abre sola y lo dice arriba.
     expect(find.textContaining('sonó 3 veces · 2 sin recibir'), findsOneWidget);
     expect(find.textContaining('Primer aviso'), findsOneWidget);
-    expect(find.textContaining('Repetición 2'), findsOneWidget);
+    expect(find.textContaining('Aviso 3'), findsOneWidget);
     expect(find.textContaining('SIN dónde recibir avisos'), findsOneWidget);
     expect(find.textContaining('NO se pudo entregar'), findsOneWidget);
     expect(find.textContaining('teléfono y página abierta'), findsOneWidget);

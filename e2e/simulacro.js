@@ -177,10 +177,13 @@ async function escribir(p, textoNota) {
     if (cuenta(m, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
     // "A quién se avisó": el caso anota que al supervisor le sonó en su página abierta.
     if (webEscucha) {
+      let visto = [];
       await esperarAPI('queda anotado que al supervisor le sonó en la página', async () => {
-        const r = await api.rpc('admin', 'alert_rings', { p_alert: alerta.id });
-        return (r || []).some((x) => x.role === 'supervisor' && x.state === 'ok' && x.web === true) ? true : null;
-      }, { timeout: 60000, cada: 3000 });
+        visto = (await api.rpc('admin', 'alert_rings', { p_alert: alerta.id })) || [];
+        return visto.some((x) => x.role === 'supervisor' && x.state === 'ok' && x.web === true) ? true : null;
+      }, { timeout: 60000, cada: 3000 }).catch((e) => {
+        throw new Error(`${e.message}. Lo anotado: ${JSON.stringify(visto.map((x) => [x.ring, x.role, x.state, x.web]))}`);
+      });
     }
   });
 

@@ -115,6 +115,7 @@ returns boolean language plpgsql security definer set search_path to '' as $$
 declare
   a public.alerts%rowtype;
   v_site text;
+  v_n int;
   u uuid;
 begin
   update public.alerts
@@ -128,16 +129,16 @@ begin
   values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'escalated', p_note);
   begin
     select s.name into v_site from public.sites s where s.id = a.site_id;
+    v_n := private.ring_mark(a.id); -- subir cuenta como una vez más que sonó (y la repetición espera desde aquí)
     for u in select p.id from public.profiles p
               where p.company_id = a.company_id and p.active and p.role::text in ('company_admin', 'monitoreo') loop
       perform private.push_enqueue(u, a.company_id, 'alert', p_push_title || left(a.title, 70),
         coalesce(v_site || ' · ', '') || p_push_body,
         'case_auto:' || a.id::text || ':' || u::text,
-        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', 0, 'sev', a.severity,
+        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', v_n, 'sev', a.severity,
                            'notice_key', 'alert:' || a.id::text),
         interval '12 hours');
     end loop;
-    perform private.ring_mark(a.id);
   exception when others then
     perform private.server_error('alert_auto_escalate', sqlerrm);
   end;
@@ -261,8 +262,8 @@ language sql stable security definer set search_path to '' as $$
    where a.id = p_alert and x.u is distinct from a.guard_id
 $$;
 
-create or replace function private.alert_ring(p_alert uuid) returns int
-language plpgsql security definer set search_path to '' as $$
+create or replace function private.alert_ring(p_alert uuid, p_title text default null, p_body text default null)
+returns int language plpgsql security definer set search_path to '' as $$
 declare
   a public.alerts%rowtype;
   v_site text;
@@ -278,8 +279,8 @@ begin
   v_min := greatest(1, round(extract(epoch from now() - a.created_at) / 60)::int);
   for u in select * from private.alert_ring_audience(a.id) loop
     perform private.push_enqueue(u, a.company_id, 'alert',
-      '🔴 Sin atender hace ' || v_min || ' min: ' || left(a.title, 70),
-      coalesce(v_site || ' · ', '') || 'Nadie la está atendiendo. Ábrala y atiéndala.',
+      coalesce(p_title, '🔴 Sin atender hace ' || v_min || ' min: ' || left(a.title, 70)),
+      coalesce(v_site || ' · ', '') || coalesce(p_body, 'Nadie la está atendiendo. Ábrala y atiéndala.'),
       'alert_ring:' || a.id::text || ':' || v_n || ':' || u::text,
       jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', v_n, 'sev', 'red',
                          'notice_key', 'alert:' || a.id::text),
@@ -288,6 +289,54 @@ begin
   end loop;
   return v_sent;
 end $$;
+
+-- Un caso amarillo o naranja que SUBE a rojo (el mismo hecho se agravó: "un hecho, un caso") suena como roja
+-- en ese momento, por el mismo camino que cualquier otra vez que suena. Antes mandaba un aviso propio, sin
+-- sonido en la web y sin mirar si alguien podía recibirlo.
+create or replace function private.alert_one_case() returns trigger
+language plpgsql security definer set search_path to '' as $$
+declare
+  m public.alerts%rowtype;
+begin
+  if new.site_id is null or new.source not in ('late_start', 'relief')
+     or new.title = 'Falta un guarda en el puesto' then
+    return new;
+  end if;
+  if exists (select 1 from public.alert_merged x where x.source = new.source and x.source_id = new.source_id) then
+    return null;                       -- ya agregada a su caso en una vuelta anterior
+  end if;
+  if exists (select 1 from public.alerts x where x.source = new.source and x.source_id = new.source_id) then
+    return new;                        -- la misma alerta de siempre (el insert la ignora)
+  end if;
+  select * into m from public.alerts a
+   where a.site_id = new.site_id and a.source in ('late_start', 'relief')
+     and a.resolved_at is null and a.reviewed_at is null and a.case_state <> 'closed'
+     and a.created_at > now() - interval '12 hours'
+     and (a.post_id is null or new.post_id is null or a.post_id = new.post_id)
+     and a.title <> 'Falta un guarda en el puesto'
+     and ((new.title <> 'No entregó el puesto' and a.title <> 'No entregó el puesto')
+          or a.guard_id is not distinct from new.guard_id)
+   order by (a.guard_id is not distinct from new.guard_id) desc, a.created_at limit 1;
+  if not found then
+    return new;
+  end if;
+  begin
+    insert into public.alert_merged (source, source_id, case_alert, title) values (new.source, new.source_id, m.id, new.title);
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (m.company_id, m.id, m.site_id, 'Sistema', 'system', 'timeline',
+            left(new.title || coalesce(' · ' || new.detail, ''), 600));
+    if new.severity = 'red' and m.severity <> 'red' then
+      update public.alerts set severity = 'red', title = new.title where id = m.id;
+      perform private.alert_ring(m.id, left('🔴 ' || new.title, 120), coalesce(new.detail, ''));
+      perform private.alert_escalate_unreachable(m.id);
+    end if;
+  exception when others then
+    raise warning 'alert_one_case: %', sqlerrm;
+    return new;
+  end;
+  return null;
+end $$;
+revoke all on function private.alert_one_case() from public, anon, authenticated;
 
 create or replace function private.alarm_repeat_tick() returns integer
 language plpgsql security definer set search_path to '' as $$
@@ -658,7 +707,7 @@ grant execute on function private.alert_rings_data(uuid) to authenticated;
 -- ───────────────────────── 6. La web escucha ─────────────────────────
 -- La página abierta de administración, supervisor o monitoreo llama cada 15 s: deja dicho que está viva y si
 -- puede sonar, y recibe lo que le toca sonar (avisos de alarma y pánico puestos en la cola para esta persona).
-create or replace function public.web_listen(p_sound boolean, p_notif boolean, p_after timestamptz default null)
+create or replace function public.web_listen(p_sound boolean, p_notif boolean)
 returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_uid uuid := (select auth.uid());
@@ -685,12 +734,12 @@ begin
                                           'data', o.data, 'at', o.created_at) order by o.created_at)
         from public.push_outbox o
        where o.user_id = v_uid and o.web_heard_at is null and o.expires_at > now()
-         and o.created_at > coalesce(p_after, now() - interval '2 minutes')
+         and o.created_at > now() - interval '2 minutes'
          and (o.kind in ('panic', 'panic_attended', 'panic_closed') or (o.kind = 'alert' and o.data ? 'ring'))),
       '[]'::jsonb));
 end $$;
-revoke all on function public.web_listen(boolean, boolean, timestamptz) from public, anon;
-grant execute on function public.web_listen(boolean, boolean, timestamptz) to authenticated;
+revoke all on function public.web_listen(boolean, boolean) from public, anon;
+grant execute on function public.web_listen(boolean, boolean) to authenticated;
 
 -- La página confirma lo que de verdad sonó o mostró.
 create or replace function public.web_heard(p_ids uuid[]) returns void

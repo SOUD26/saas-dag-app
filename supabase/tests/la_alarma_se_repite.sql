@@ -123,6 +123,33 @@ begin
   perform pg_temp.ago(a1, 6);
   r := pg_temp.t(r, 'R13 resuelta ya no suena', private.alarm_repeat_tick() = 0);
 
+  -- Un caso naranja que SUBE a rojo (mismo hecho, un solo caso) suena como roja en ese momento, por el camino de siempre
+  declare
+    m1 uuid; m2 uuid;
+  begin
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+    values (co, s, g, 'late_start', gen_random_uuid(), 'orange', 'El guarda no ha iniciado su turno', 'Sitio R: debía entrar')
+    returning id into m1;
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+    values (co, s, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'Sitio R: confirme si viene');
+    r := pg_temp.t(r, 'M1 el segundo aviso del mismo hecho no crea otra alerta: sube la primera a roja',
+      (select severity = 'red' and title = 'El puesto sigue sin guarda (30 min)' and case_state = 'open' from public.alerts where id = m1)
+      and (select count(*) from public.alerts where site_id = s and source = 'late_start') = 1);
+    r := pg_temp.t(r, 'M2 al subir a roja le suena al supervisor como roja (con su texto, no "sin atender")',
+      pg_temp.who(m1, $q$o.dedupe_key like 'alert_ring:%' and o.data ->> 'sev' = 'red' and o.data ? 'ring' and o.title = '🔴 El puesto sigue sin guarda (30 min)'$q$) = 'Supervisor');
+    r := pg_temp.t(r, 'M3 y ya no existe el aviso aparte que no sonaba en la web',
+      not exists (select 1 from public.push_outbox o where o.dedupe_key like 'case_up:%'));
+    update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = m1;
+    -- Sin nadie que reciba, la subida a roja pasa de inmediato a la administración
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'yellow', 'Aviso amarillo', 'x') returning id into m2;
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'x');
+    r := pg_temp.t(r, 'M4 sube a roja sin nadie que reciba: pasa de inmediato a la administración',
+      (select severity = 'red' and case_state = 'escalated' and escalated_auto from public.alerts where id = m2));
+    update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = m2;
+  end;
+
   a2 := pg_temp.al(co, s, 'orange', 'Naranja');
   perform pg_temp.ago(a2, 60);
   r := pg_temp.t(r, 'R14 una naranja no se repite', private.alarm_repeat_tick() = 0);

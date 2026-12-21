@@ -35,7 +35,6 @@ class WebAlarm {
   Timer? _timer;
   bool _polling = false;
   DateTime? _lastPoll;
-  String? _after;
   int _fails = 0;
   final Set<String> _seen = {};
   final Map<String, web.Notification> _shown = {};
@@ -66,7 +65,6 @@ class WebAlarm {
     _workerUrl = null;
     _timer?.cancel();
     _timer = null;
-    _after = null;
     _seen.clear();
     for (final n in _shown.values) {
       n.close();
@@ -166,17 +164,19 @@ class WebAlarm {
       final r = await supabase.rpc('web_listen', params: {
         'p_sound': s.sound,
         'p_notif': s.notifOn,
-        'p_after': _after,
       }).timeout(const Duration(seconds: 10)) as Map;
       _fails = 0;
       _refresh(failing: false);
-      _after = r['now'] as String?;
       final heard = <String>[];
       for (final x in (r['rings'] as List? ?? const [])) {
         final ring = Map<String, dynamic>.from(x as Map);
         final id = ring['id'] as String;
-        if (!_seen.add(id)) continue;
-        if (_ring(ring)) heard.add(id);
+        if (_seen.contains(id)) continue;
+        // Lo que no pudo sonar ni mostrarse (falta el toque en la página) se intenta otra vez en la próxima pregunta.
+        final quiet = ring['kind'] == 'panic_attended' || ring['kind'] == 'panic_closed';
+        final ok = _ring(ring);
+        if (ok || quiet) _seen.add(id);
+        if (ok) heard.add(id);
       }
       if (heard.isNotEmpty) await supabase.rpc('web_heard', params: {'p_ids': heard}).timeout(const Duration(seconds: 10));
     } catch (e, st) {
