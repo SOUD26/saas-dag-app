@@ -54,6 +54,9 @@ declare
 begin
   insert into public.companies (id, name) values (co, 'Empresa Núcleo'), (co2, 'Empresa Núcleo Dos');
   adm := pg_temp.mk('company_admin', co, 'Admin N');
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), adm) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select adm, co, 'ficha-' || adm, id from ses;
   sup := pg_temp.mk('supervisor', co, 'Sup N');
   sup2 := pg_temp.mk('supervisor', co, 'Sup sin sitios');
   mon := pg_temp.mk('monitoreo', co, 'Monitoreo N');
@@ -62,6 +65,9 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s1, co, 'Casa N', 14.6, -90.5, 100), (s2, co, 'Bodega N', 14.6, -90.5, 100), (s3, co2, 'Sitio Dos', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s1, co);
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s1, co);
 
   -- ── Catálogo ──
@@ -233,7 +239,8 @@ begin
                               where s.nspname in ('public', 'private') and p.prokind = 'f'
                                 and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
                                                       'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado',
-                                                      'alert_engine_on', 'counts_role', 'alert_born_case')
+                                                      'alert_engine_on', 'counts_role', 'alert_born_case',
+                                                      'alarm_repeat_tick') -- PR 2 del plan: el reloj que repite las rojas usa el estado único
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));
 
   raise exception E'\nINFORME:%', r;

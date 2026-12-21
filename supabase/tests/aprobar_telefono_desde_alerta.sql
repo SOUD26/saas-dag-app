@@ -33,6 +33,9 @@ declare
 begin
   insert into public.companies (id, name, phones_required) values (c1, 'Empresa Perm Uno', true), (c2, 'Empresa Perm Dos', false);
   u_admin := pg_temp.mk('company_admin', c1, 'Admin Perm');
+  -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato (PR 2 del plan).
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), u_admin) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select u_admin, c1, 'ficha-' || u_admin, id from ses;
   u_admin2 := pg_temp.mk('company_admin', c2, 'Admin Perm Ajeno');
   u_guard := pg_temp.mk('guard', c1, 'Guarda Perm', 'guardaperm');
   u_sup := pg_temp.mk('supervisor', c1, 'Supervisor Perm');
