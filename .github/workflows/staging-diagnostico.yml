@@ -1,0 +1,41 @@
+name: staging-diagnostico
+
+# SOLO LECTURA sobre el STAGING (vculwfdymwjfekrhwiwj): qué consume CPU en reposo (consultas, relojes, hinchazón, conexiones).
+# Solo corre si se cambia este archivo o ci/staging-diagnostico.sql; nunca escribe. La base real no se toca.
+on:
+  pull_request:
+    branches: [app-login]
+    paths:
+      - 'ci/staging-diagnostico.sql'
+      - '.github/workflows/staging-diagnostico.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-diagnostico
+  cancel-in-progress: true
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Medir (solo lectura)
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          STG="$(cat supabase/.temp/pooler-url)"
+          case "$STG" in *"$STG_REF"*) ;; *) echo "::error::La dirección no es la del staging"; exit 1 ;; esac
+          # Transacción de solo lectura: aunque alguien edite el SQL, no puede escribir.
+          { echo 'begin read only; set local statement_timeout = 20000;'; cat ci/staging-diagnostico.sql; echo 'rollback;'; } > /tmp/diag.sql
+          PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$STG" -X -f /tmp/diag.sql 2>&1 | tee /tmp/diag.txt
+          { echo '```'; cat /tmp/diag.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

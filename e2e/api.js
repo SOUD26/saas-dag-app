@@ -44,14 +44,33 @@ function password() {
   return p;
 }
 
+// Toda llamada tiene límite de tiempo: sin él, un staging colgado dejaba la prueba esperando media hora en silencio
+// (2026-12-21, paso 5 del PR 175) y el trabajo moría por el tope de 40 min sin decir qué llamada era.
+const LIMITE_MS = 45000;
+const lentas = []; // llamadas que tardaron más de 8 s o fallaron por tiempo: el simulacro las imprime al fallar
+
 async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
   candado.exigir(method, URL_ + path); // flujo auditoria-staging: lista cerrada y modo lectura (no hace nada fuera de él)
-  const r = await fetch(URL_ + path, {
-    method,
-    headers: { apikey: key(), 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await r.text();
+  const t0 = Date.now();
+  let r, text;
+  try {
+    r = await fetch(URL_ + path, {
+      method,
+      headers: { apikey: key(), 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(LIMITE_MS),
+    });
+    text = await r.text();
+  } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      lentas.push(`${new Date().toISOString().slice(11, 19)} ${method} ${path.slice(0, 80)} sin respuesta en ${LIMITE_MS / 1000} s`);
+      const err = new Error(`${method} ${path} -> sin respuesta en ${LIMITE_MS / 1000} s (staging colgado)`);
+      err.status = 599; // se trata como fallo del servidor: el acceso lo reintenta
+      throw err;
+    }
+    throw e;
+  }
+  if (Date.now() - t0 > 8000) lentas.push(`${new Date().toISOString().slice(11, 19)} ${method} ${path.slice(0, 80)} tardó ${Math.round((Date.now() - t0) / 1000)} s (${r.status})`);
   let json; try { json = text ? JSON.parse(text) : null; } catch { json = text; }
   if (!r.ok) { const e = new Error(`${method} ${path} -> ${r.status} ${text.slice(0, 300)}`); e.status = r.status; e.body = json; throw e; }
   return json;
@@ -104,4 +123,4 @@ async function rest(role, path, opts = {}) {
 const uuid = () => crypto.randomUUID();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { URL_, KEY, webDePrueba, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };
+module.exports = { lentas, URL_, KEY, webDePrueba, COMPANY, SITE, GUARD_USER, EMAILS, password, http, login, as, rpc, rest, uuid, sleep, companyCode };
