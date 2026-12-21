@@ -333,3 +333,7 @@ Errores de Seguridad que esto evita (auditoría 2026-12-20): construir a lo anch
 8. **Candado por archivos tocados**, no por nombre de rama (primer PR del paso 1).
 9. **Hilos livianos:** cada hilo lee solo su sección del contrato y los archivos que toca; un trabajo pesado a la vez. Base y funciones en Fable/Opus; pantallas y pruebas simples en Sonnet.
 10. **Dos personas:** ramas `condo/<quien>/<tema>` y `front/<quien>/<tema>`; el otro revisa antes de fusionar.
+11. **Dudas y supuestos, en tres tipos:**
+    - *Regla de negocio que no está en el contrato:* el hilo se detiene y no supone. La pasa al coordinador, que junta varias y se las lleva a Isaac en un solo mensaje con opciones. La respuesta se escribe en este contrato.
+    - *Detalle técnico que no cambia lo que se ve:* lo decide el hilo con el revisor; queda escrito en el PR.
+    - *Detalle de pantalla o texto:* el hilo asume lo más simple, lo anota en "Supuestos" del PR, e Isaac lo confirma o corrige al verlo en pantalla.
