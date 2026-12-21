@@ -1,0 +1,119 @@
+name: simulacro-local
+
+# Simulacro con una base Supabase NUEVA y propia en cada corrida (`supabase start` dentro del CI): no usa staging ni la fila
+# (ci/fila-e2e.sh) y varias corridas pueden ir a la vez. Staging queda para revisar con datos parecidos a los reales.
+# NO cubre: avisos push, SMS ni funciones de servidor con claves (no están levantadas aquí); tampoco la lentitud con
+# datos reales (la base nace casi vacía).
+# Por ahora corre solo cuando cambian sus propios archivos y mientras se comprueba que da lo mismo que el de staging.
+# `jwt_exp` (segundos) deja comparar permiso de entrada de 5 min contra 1 h sin tocar ningún staging.
+on:
+  pull_request:
+    branches: [app-login]
+    paths:
+      - 'ci/sembrar-e2e-local.sh'
+      - 'supabase/local/**'
+      - '.github/workflows/simulacro-local.yml'
+  workflow_dispatch:
+    inputs:
+      jwt_exp:
+        description: 'Segundos de vida del permiso de entrada (300 = como staging, 3600 = como la real)'
+        default: '3600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulacro-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_OUT: ${{ github.workspace }}/e2e/capturas
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: ${{ inputs.jwt_exp || '3600' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Levantar Supabase local (con las migraciones del PR)
+        run: |
+          T0=$(date +%s)
+          # La configuración se genera aquí: no se guarda en el repositorio para no cambiar lo que ya usan los otros flujos.
+          supabase init >/dev/null
+          sed -i "s/^jwt_expiry = .*/jwt_expiry = ${JWT_EXP}/; s/^major_version = .*/major_version = 17/" supabase/config.toml
+          grep -nE "jwt_expiry|major_version" supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,mailpit,postgres-meta,supavisor,edge-runtime
+          echo "Supabase local listo en $(( $(date +%s) - T0 )) s"
+          supabase status -o env > /tmp/sb.env
+          . /tmp/sb.env
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "E2E_API_URL=$API_URL"
+            echo "E2E_SUPABASE_URL=$API_URL"
+            echo "E2E_SUPABASE_KEY=$ANON_KEY"
+            echo "E2E_SERVICE_KEY=$SERVICE_ROLE_KEY"
+            echo "E2E_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+          # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
+          PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - name: Dejar lista la empresa de prueba
+        run: bash ci/sembrar-e2e-local.sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la web apuntando a la base local
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Servir la web
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      - name: Preparar el escenario (turno sin llegada en PRUEBA Sitio B)
+        working-directory: e2e
+        shell: bash
+        run: node setup.js | tee preparar.txt
+
+      - name: Correr el simulacro
+        timeout-minutes: 30
+        working-directory: e2e
+        run: node simulacro.js
+
+      - name: Capturas y registro
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulacro-local-capturas
+          path: |
+            e2e/capturas
+            e2e/informe.md
+          retention-days: 1
+      - name: Resumen
+        if: always()
+        run: |
+          if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro local no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Registro de Supabase local si falló
+        if: failure()
+        run: docker ps -a --format '{{.Names}} {{.Status}}' | head -20; docker logs --tail 40 supabase_auth_$(basename "$PWD") 2>&1 | tail -40 || true
