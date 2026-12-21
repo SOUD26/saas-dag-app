@@ -4,7 +4,7 @@ name: pruebas-sql
 on:
   pull_request:
     branches: [app-login, main]
-    paths: ['supabase/**', '.github/workflows/pruebas-sql.yml']
+    paths: ['supabase/**', 'ci/sonda-staging*', '.github/workflows/pruebas-sql.yml']
   workflow_dispatch:
 
 jobs:
@@ -41,3 +41,20 @@ jobs:
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
         run: bash supabase/tests/replica/correr_todo.sh
+
+  sonda-staging:
+    # La sonda que decide si el staging cuenta como caído: base sana responde; consulta lenta o sin conexión = caído.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: prueba }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sonda del staging
+        env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+        run: bash ci/sonda-staging-prueba.sh
