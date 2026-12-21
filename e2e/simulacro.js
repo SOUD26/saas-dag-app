@@ -29,6 +29,9 @@ async function paso(nombre, personas, fn) {
   } catch (e) {
     resultados.push({ nombre, ok: false, error: e.message, pantalla: (e.screen || '').replace(/\s+/g, ' ').slice(0, 400) });
     console.log(`FALLÓ: ${e.message}`);
+    // Evidencia: qué pidió cada pantalla a Supabase (fallos, lentas, renovaciones del permiso) y qué llamadas de la prueba tardaron.
+    for (const p of personas) if (p.net && p.net.length) console.log(`   red de ${p.role} (últimas):\n     ` + ui.colgadas(p).join('\n     '));
+    if (api.lentas.length) console.log('   llamadas de la prueba lentas o sin respuesta:\n     ' + api.lentas.slice(-15).join('\n     '));
     for (const p of personas) await ui.screenshot(p, `FALLO-${slug(nombre)}-${p.role}`).catch(() => {});
     return false;
   }
@@ -59,22 +62,25 @@ async function verRefrescando(p, re, { timeout = 75000 } = {}) {
   const fin = Date.now() + timeout;
   let ultimo = '';
   let recargado = false;
+  // `re` puede ser una expresión o una función (texto → verdadero/falso) para exigir también lo que NO debe verse.
+  const ok = (t) => (typeof re === 'function' ? re(t) : re.test(t));
   while (Date.now() < fin) {
     ultimo = await ui.text(p);
-    if (re.test(ultimo)) return ultimo;
+    if (ok(ultimo)) return ultimo;
     await ui.tap(p, /^Actualizar/, { wait: 1000, timeout: 3000 }).catch(() => {});
-    await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
-    if (re.test(ultimo)) return ultimo;
+    if (typeof re === 'function') { await p.page.waitForTimeout(3000); ultimo = await ui.text(p); }
+    else await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
+    if (ok(ultimo)) return ultimo;
     // Si "Actualizar" no basta, se recarga la página entera una vez a mitad de la espera.
     if (!recargado && Date.now() > fin - timeout / 2) {
       recargado = true;
       await ui.recargar(p).catch(() => {});
       await ui.tap(p, /^Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
       ultimo = await ui.text(p);
-      if (re.test(ultimo)) { console.log(`  (a ${p.role} hubo que recargarle la página para ver el cambio)`); return ultimo; }
+      if (ok(ultimo)) { console.log(`  (a ${p.role} hubo que recargarle la página para ver el cambio)`); return ultimo; }
     }
   }
-  const e = new Error(`No se ve ${re} en la pantalla de ${p.role}`);
+  const e = new Error(`No se ve ${typeof re === 'function' ? 'el estado nuevo' : re} en la pantalla de ${p.role}`);
   e.screen = ultimo;
   throw e;
 }
@@ -211,7 +217,10 @@ async function escribir(p, textoNota) {
       const x = await alertaAbierta();
       return x && x.case_no != null ? x : null;
     }, { timeout: 120000 })).case_no;
-    await verRefrescando(adm, new RegExp(`#${N} · El puesto sigue sin guarda[\\s\\S]*Pasada a ti|#${N} · El puesto sigue sin guarda[\\s\\S]*Por revisar|#${N} · El puesto sigue sin guarda[\\s\\S]*Sin responder`));
+    // Antes bastaba ver "Por revisar", que también tiene la tarjeta VIEJA ("En camino"): la prueba daba por bueno
+    // el estado viejo y fallaba después. Ahora exige el caso con su número y que ya NO diga "En camino".
+    const tarjeta = new RegExp(`#${N} · El puesto sigue sin guarda`);
+    await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
     await cerrarHoja(adm);
@@ -277,6 +286,9 @@ async function escribir(p, textoNota) {
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
+    // El pánico sube al administrador con la función de servidor send-panic-push (la marca escalated_at): la base local
+    // del CI no la levanta. No es verde ni rojo: sale marcado NO PROBADO y se mira en staging.
+    if (process.env.E2E_SIN_FUNCIONES) return { noProbado: 'esta base no tiene las funciones de servidor (send-panic-push); se prueba en staging' };
     await esperarAPI('el pánico sube al administrador', async () => {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=id,escalated_at`);
       return r.length && r[0].escalated_at ? r[0] : null;
