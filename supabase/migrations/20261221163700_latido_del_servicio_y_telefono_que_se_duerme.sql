@@ -6,7 +6,7 @@
 --   1. Una sola regla para guardar un latido (private.guard_beat_store); la usan el camino con sesión (guard_beat,
 --      misma firma: los APK viejos y la web siguen igual) y el camino con llave (guard_beat_ticket).
 --   2. El latido trae la versión de la app y, si el servicio revivió, desde cuándo estuvo dormido.
---   3. "El teléfono se está durmiendo": aviso naranja al supervisor con el paso exacto (private.phone_sleep_check).
+--   3. "La app del teléfono se cerró sola": aviso naranja al supervisor con el paso exacto (private.phone_sleep_check).
 --   4. La lista de "teléfono preparado" viaja con el pedido de registro y con cada latido; un teléfono que dice
 --      que le falta algo no se puede aprobar (disparador en company_phones: vale para todos los caminos).
 
@@ -21,7 +21,7 @@ alter table public.company_phones
   add column if not exists ready_at timestamptz;
 
 comment on column public.guard_beats.slept_s is
-  'Segundos que el servicio del teléfono estuvo sin correr antes de este latido (el sistema cerró la app). Null = no se durmió.';
+  'Segundos que el servicio del teléfono estuvo sin correr antes de este latido (el sistema cerró la app). Null = no se cerró.';
 comment on column public.company_phones.ready is
   'Lista de preparación que reportó el teléfono (mismas llaves que guard_beats.perms). Null = app anterior, no lo dice.';
 
@@ -55,7 +55,8 @@ as $$
 $$;
 revoke all on function private.perms_clean(jsonb) from public, anon, authenticated;
 
--- ---------- El teléfono se está durmiendo ----------
+-- ---------- La app del teléfono se cerró sola ----------
+-- El texto nunca dice "se durmió" (Isaac, 2026-12-21): se leería como que el guarda se durmió. Es el teléfono.
 -- Desde cuánto se avisa: lo mismo que "Sin señales" como mínimo (dos latidos perdidos).
 create or replace function private.phone_sleep_min_s() returns int
 language sql immutable set search_path = '' as $$ select 360 $$;
@@ -85,7 +86,7 @@ begin
   select p.full_name into v_name from public.profiles p where p.id = p_guard;
   select s.name into v_sname from public.sites s where s.id = p_site;
   v_miss := private.guard_perms_missing(p_perms);
-  v_line := 'Sin reportar de ' || private.hora(p_company, p_at - make_interval(secs => p_slept))
+  v_line := 'App cerrada de ' || private.hora(p_company, p_at - make_interval(secs => p_slept))
             || ' a ' || private.hora(p_company, p_at)
             || ' (' || private.elapsed_text(make_interval(secs => p_slept)) || ')'
             || case when p_battery is not null then ', batería ' || p_battery || ' %' else '' end || '.';
@@ -93,9 +94,9 @@ begin
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
   values (p_company, p_site, p_guard, 'other',
           md5('telefono_duerme|' || p_guard::text || '|' || p_site::text || '|' || to_char(p_at at time zone v_tz, 'YYYYMMDD'))::uuid,
-          'orange', 'Teléfono del guarda se está durmiendo',
-          'El teléfono de ' || coalesce(v_sname, 'el sitio') || ' (' || coalesce(v_name, 'guarda') || ') se está durmiendo: '
-          || 'el sistema del teléfono cerró la app con el guarda de turno. No fue falta de señal ni de batería. '
+          'orange', 'La app del teléfono se cerró sola',
+          'La app del teléfono de ' || coalesce(v_sname, 'el sitio') || ' se cerró sola en pleno turno. '
+          || 'No es falla del guarda (' || coalesce(v_name, 'guarda') || '): la apagó el teléfono. No fue falta de señal ni de batería. '
           || case when cardinality(v_miss) > 0 then 'Le falta: ' || array_to_string(v_miss, ', ') || '. ' else '' end
           || 'Revíselo en ese teléfono: 1) Abra SaaS-DAG y complete "Preparar este teléfono" si lo pide. '
           || '2) Ajustes > Aplicaciones > SaaS-DAG: "Inicio automático" encendido y batería "Sin restricciones". '
