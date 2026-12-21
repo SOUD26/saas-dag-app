@@ -24,6 +24,27 @@ exception when duplicate_object then null; end $$;
 comment on column public.panic_events.via is
   'sesion = trigger_panic con la sesión de la app; llave = carril propio del teléfono o pánico sin sesión (llave de pánico).';
 
+-- ---------- Con qué rol lo atiende quien lo atiende ----------
+-- Supervisor y administración tocan "VOY EN CAMINO"; monitoreo toca "ATENDIENDO" y atiende a distancia. La pantalla
+-- no puede decir "va en camino" sin saberlo, y no todos los roles pueden leer el perfil de quien atiende.
+-- Lo pone la base (nadie más escribe esta columna) cada vez que cambia attended_by, sea por atender o por reabrir.
+alter table public.panic_events add column if not exists attended_role public.app_role;
+comment on column public.panic_events.attended_role is
+  'Rol de attended_by al atender (lo pone trg_panic_attended_role). monitoreo = atiende a distancia, nadie va por eso.';
+
+create or replace function private.panic_attended_role() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  new.attended_role := (select p.role from public.profiles p where p.id = new.attended_by);
+  return new;
+end $$;
+revoke all on function private.panic_attended_role() from public, anon, authenticated;
+drop trigger if exists trg_panic_attended_role on public.panic_events;
+create trigger trg_panic_attended_role before insert or update of attended_by on public.panic_events
+  for each row execute function private.panic_attended_role();
+update public.panic_events e set attended_role = p.role from public.profiles p
+ where p.id = e.attended_by and e.attended_role is null;
+
 -- ---------- 1. A qué sitio va un pánico (una regla) ----------
 create or replace function private.panic_site_for(p_guard uuid, p_site uuid)
 returns uuid

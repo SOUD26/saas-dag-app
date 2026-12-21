@@ -10,6 +10,10 @@ package com.saasdag.saas_dag_app
  *    (sin señal de llamadas) se reintenta cada 10 s hasta 10 min; el que salió no se repite.
  *  - Ya recibido por el servidor: si a los 2 min nadie lo atendió, sale el SMS "sin atender".
  *  - "Fue un error" no frena el pánico; solo evita el SMS.
+ *  - Solo UNA respuesta es un "no" definitivo: el código 22023 del servidor. Cualquier otro error (sin cuota, función
+ *    sin publicar, base caída, demasiadas peticiones) es pasajero: ni frena el reintento ni cancela el SMS.
+ *  - Llave rechazada (42501): el SMS sale igual y se reintenta cada minuto 15 min (el tope de pánicos seguidos con
+ *    llave se libera a los 10). Si sigue sin pasar, lo manda la app con la sesión al abrirse ([needsApp]).
  */
 object PanicLaneRule {
     const val RETRY_MS = 10_000L
@@ -21,6 +25,23 @@ object PanicLaneRule {
     const val SLOW_RETRY_MS = 60_000L
     /** Después de esto el pánico ya no se reintenta (el servidor tampoco lo haría sonar). */
     const val GIVE_UP_MS = 12 * 3600_000L
+
+    /** Llave rechazada: cuánto se sigue probando sola antes de dejárselo a la app. */
+    const val KEY_BAD_RETRY_MS = 900_000L
+
+    /** Lo que significa la respuesta del servidor a un envío. */
+    enum class Answer { RECEIVED, KEY_BAD, REFUSED, RETRY }
+
+    /**
+     * [http] = código de la respuesta; [code] = campo "code" del cuerpo (el error que levantó la base; vacío si no vino).
+     * Se decide por el código de la base y no por el número HTTP: un 402, 403 o 404 del servicio no es un "no" al pánico.
+     */
+    fun answer(http: Int, code: String): Answer = when {
+        http in 200..299 -> Answer.RECEIVED
+        code == "22023" -> Answer.REFUSED
+        code == "42501" -> Answer.KEY_BAD
+        else -> Answer.RETRY
+    }
 
     enum class Step { SEND, SMS_NOT_RECEIVED, SMS_UNATTENDED, ASK, WAIT, DONE }
 
@@ -40,7 +61,7 @@ object PanicLaneRule {
         val attended: Boolean = false,
         /** El servidor lo rechazó para siempre (p. ej. se presionó con la cuenta desactivada). */
         val refused: Boolean = false,
-        /** La llave del teléfono ya no vale: el carril no puede mandarlo; la app lo manda con la sesión. */
+        /** El servidor rechazó la llave del teléfono (vencida, cuenta desactivada o demasiados pánicos seguidos). */
         val keyBad: Boolean = false,
         val askedAt: Long = 0L,
     )
@@ -53,11 +74,11 @@ object PanicLaneRule {
         val age = now - p.pressedAt
         if (age > GIVE_UP_MS) return Step.DONE
         val smsOpen = p.smsAt == 0L && !p.smsImpossible && !p.cancelled && (age <= FAST_MS || p.sentAt != 0L)
-        val retryMs = if (age <= FAST_MS) RETRY_MS else SLOW_RETRY_MS
+        val retryMs = if (age <= FAST_MS && !p.keyBad) RETRY_MS else SLOW_RETRY_MS
         val smsReady = now - p.smsTriedAt >= RETRY_MS
         if (p.sentAt == 0L) {
             if (smsOpen && smsReady && (age >= SMS_AFTER_MS || !online)) return Step.SMS_NOT_RECEIVED
-            if (p.keyBad) return if (smsOpen) Step.WAIT else Step.DONE
+            if (p.keyBad && age > KEY_BAD_RETRY_MS) return Step.DONE
             return if (now - p.triedAt >= retryMs) Step.SEND else Step.WAIT
         }
         if (!smsOpen || p.attended || age > UNATTENDED_MS + FAST_MS) return Step.DONE
@@ -65,5 +86,32 @@ object PanicLaneRule {
         // A los 2 min: se pregunta una vez más justo antes de mandarlo (no molestar si ya lo atendieron).
         if (p.askedAt < p.pressedAt + UNATTENDED_MS && online) return Step.ASK
         return if (smsReady) Step.SMS_UNATTENDED else Step.WAIT
+    }
+
+    /** El carril no puede con él, pero no hay un "no" definitivo: la app lo manda con la sesión al abrirse. */
+    fun needsApp(p: P, now: Long): Boolean =
+        p.sentAt == 0L && p.keyBad && !p.refused && now - p.pressedAt <= GIVE_UP_MS
+
+    /** Sigue sin llegar al servidor y todavía tiene arreglo: es el que la notificación debe contar primero. */
+    fun unresolved(p: P, now: Long): Boolean =
+        p.sentAt == 0L && !p.refused && now - p.pressedAt <= GIVE_UP_MS
+
+    /**
+     * Texto de la notificación. Solo dice "enviando" o "se sigue intentando" si de verdad se sigue intentando.
+     * [noLine] = el último SMS falló por falta de señal de llamadas; [attendedBy] = quién lo atiende, si se sabe.
+     */
+    fun notice(p: P, now: Long, noLine: Boolean, attendedBy: String, hm: (Long) -> String): String {
+        val sms = if (p.smsAt > 0L) "Mensaje enviado a las ${hm(p.smsAt)}. " else ""
+        return when {
+            p.sentAt > 0L -> "Pánico recibido a las ${hm(p.sentAt)}. $sms" +
+                (if (attendedBy.isNotEmpty()) "Lo atiende $attendedBy." else "")
+            p.refused -> "El sistema no aceptó el pánico. Llame a su supervisor."
+            now - p.pressedAt > GIVE_UP_MS ->
+                "${sms}El pánico de las ${hm(p.pressedAt)} no llegó al sistema y se dejó de intentar. Llame a su supervisor."
+            p.keyBad -> "${sms}El pánico no ha llegado al sistema: abra la app para mandarlo, o llame a su supervisor."
+            p.smsAt > 0L -> "${sms}Se sigue intentando por internet."
+            noLine -> "Sin señal: no ha salido. Se sigue intentando. Llame si puede."
+            else -> "Enviando pánico…"
+        }.trim()
     }
 }

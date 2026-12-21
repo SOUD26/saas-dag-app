@@ -11,9 +11,10 @@ import android.content.Context
 object WakeBeat {
     fun request(context: Context) {
         val c = context.applicationContext
+        if (PanicLaneStore.hasWork(c)) PanicLaneService.kick(c) // el teléfono está despierto: que salga también el pánico
         if (!BeatStore.active(c)) return
         // Si el reloj dio una vuelta hace menos de un minuto, ya hay un latido reciente: no se repite.
         if (DutyService.running() && System.currentTimeMillis() - BeatStore.lastTick(c) < 60_000L) return
-        BeatReceiver.revive(c, null)
+        BeatReceiver.revive(c)
     }
 }

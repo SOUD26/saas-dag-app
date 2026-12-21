@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../../auth/session_guard.dart';
 import '../../errors/error_reporter.dart';
+import '../../panic/panic_lane.dart' show PanicLane, panicRefusedForever;
 import '../../panic/panic_ticket.dart';
 import '../../place.dart';
 import '../../supabase.dart';
@@ -490,6 +491,7 @@ class GuardStore {
           results[op.id] = await _send(op);
           sentKinds.add(op.kind);
           if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
+          if (op.kind == 'panic') unawaited(PanicLane.markSent(op.id)); // su notificación deja de decir que falta
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
@@ -497,13 +499,15 @@ class GuardStore {
           // Boleto vencido o rechazado (sesión cerrada): el pánico no espera a que el guarda vuelva a entrar.
           if (op.kind == 'panic' && _isAuthFailure(e) && await PanicTicket.send(uid, op.params) == 'sent') {
             await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
+            unawaited(PanicLane.markSent(op.id));
             sentKinds.add(op.kind);
             sent++;
             continue;
           }
           // Rechazo definitivo (p. ej. se presionó con la cuenta desactivada): no se reintenta nunca, se le muestra
           // al guarda como no enviado. Sin esto quedaba retenido y sonaba al reactivar la cuenta días después.
-          if (op.kind == 'panic' && _isInvalid(e)) {
+          if (op.kind == 'panic' && panicRefusedForever(e.code)) {
+            unawaited(PanicLane.markRefused(op.id, e.message));
             await _reject(op, e.message);
             bad++;
             continue;
@@ -614,6 +618,7 @@ class GuardStore {
     for (final op in outbox.where((o) => o.kind == 'panic').toList()) {
       if (await PanicTicket.send(uid, op.params) != 'sent') continue;
       await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
+      unawaited(PanicLane.markSent(op.id));
       sentKinds.add(op.kind);
       n++;
     }

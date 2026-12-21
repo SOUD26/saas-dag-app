@@ -14,6 +14,10 @@ import '../util/clock.dart';
 import 'panic_sms.dart';
 import 'panic_ticket.dart';
 
+/// El único "no" definitivo del servidor a un pánico (el mismo criterio que `PanicLaneRule.answer` en Android).
+/// Cualquier otro error es pasajero: el pánico se sigue intentando.
+bool panicRefusedForever(String? code) => code == '22023';
+
 /// Cómo va un pánico presionado, con lo que DE VERDAD pasó: el servidor contestó, Android confirmó el SMS.
 /// La pantalla solo dice "recibido" o "mensaje enviado" cuando esto lo dice (antes decía "PÁNICO ENVIADO" al tocar).
 @immutable
@@ -29,7 +33,17 @@ class PanicProgress {
     this.keyBad = false,
     this.serverMessage = '',
     this.online = true,
+    this.onlyWhileOpen = false,
+    this.attendedName = '',
   });
+
+  /// Recién presionado. En la web no hay mensaje de texto de respaldo: se dice desde el primer segundo.
+  /// [onlyWhileOpen] = lo manda la app misma (no el servicio de Android): si se cierra, deja de intentarse.
+  factory PanicProgress.start(DateTime at, {bool onlyWhileOpen = false, bool? canSms}) => PanicProgress(
+        pressedAt: at,
+        smsFail: canSms ?? NativeAlarm.available ? '' : 'web',
+        onlyWhileOpen: onlyWhileOpen,
+      );
 
   final DateTime pressedAt;
 
@@ -41,7 +55,7 @@ class PanicProgress {
   final int smsCount;
   final bool smsSending;
 
-  /// '' | 'linea' (sin señal de llamadas) | 'permiso' | 'numeros' | 'otro'
+  /// '' | 'linea' (sin señal de llamadas) | 'permiso' | 'numeros' | 'web' (no existe en el navegador) | 'otro'
   final String smsFail;
 
   /// El servidor lo rechazó para siempre (por ejemplo, se presionó con la cuenta desactivada).
@@ -52,19 +66,37 @@ class PanicProgress {
   final String serverMessage;
   final bool online;
 
+  /// Solo se sigue intentando mientras la app esté abierta (cola de la app, no el servicio de Android).
+  final bool onlyWhileOpen;
+
+  /// Quién lo atiende, si el carril del teléfono lo supo (sirve sin sesión). Vacío = no se sabe.
+  final String attendedName;
+
   bool get received => receivedAt != null;
 
-  PanicProgress copyWith({DateTime? receivedAt, bool? refused, String? serverMessage}) => PanicProgress(
+  PanicProgress copyWith({
+    DateTime? receivedAt,
+    bool? refused,
+    String? serverMessage,
+    DateTime? smsAt,
+    int? smsCount,
+    bool? smsSending,
+    String? smsFail,
+    bool? onlyWhileOpen,
+  }) =>
+      PanicProgress(
         pressedAt: pressedAt,
         receivedAt: receivedAt ?? this.receivedAt,
-        smsAt: smsAt,
-        smsCount: smsCount,
-        smsSending: smsSending,
-        smsFail: smsFail,
+        smsAt: smsAt ?? this.smsAt,
+        smsCount: smsCount ?? this.smsCount,
+        smsSending: smsSending ?? this.smsSending,
+        smsFail: smsFail ?? this.smsFail,
         refused: refused ?? this.refused,
         keyBad: keyBad,
         serverMessage: serverMessage ?? this.serverMessage,
         online: online,
+        onlyWhileOpen: onlyWhileOpen ?? this.onlyWhileOpen,
+        attendedName: attendedName,
       );
 
   static PanicProgress fromNative(Map<Object?, Object?> m, {required DateTime fallbackPressed}) {
@@ -80,6 +112,7 @@ class PanicProgress {
       keyBad: m['key_bad'] == true,
       serverMessage: (m['server_message'] as String?) ?? '',
       online: m['online'] != false,
+      attendedName: (m['attended_name'] as String?) ?? '',
     );
   }
 
@@ -95,18 +128,31 @@ class PanicProgress {
     return 'ENVIANDO PÁNICO…';
   }
 
-  /// Qué pasó y qué hacer, en una o dos frases.
+  /// Qué pasó y qué hacer, en pocas frases.
   String get detail {
+    if (received || refused || !onlyWhileOpen) return _detail;
+    return '$_detail No cierre la ${smsFail == 'web' ? 'página' : 'app'}: si se cierra, deja de intentarse.';
+  }
+
+  /// Lo que se dice al marcar "fue un error": solo afirma que salió si consta.
+  String get cancelledText {
+    if (refused) return 'El sistema no aceptó el pánico: no salió. Si sigue en peligro, llame.';
+    return received
+        ? 'El pánico ya había salido. Se lo van a confirmar con usted; si sigue en peligro, llame.'
+        : 'El pánico todavía no ha llegado: sale igual, con la nota de que usted dice que fue un error. Si sigue en peligro, llame.';
+  }
+
+  String get _detail {
     if (refused) {
       return '${serverMessage.isEmpty ? 'El sistema no aceptó el pánico.' : serverMessage} Llame ahora: las llamadas sí funcionan.';
     }
     final sms = smsAt == null ? '' : 'Mensaje enviado a las ${timeOf(smsAt!)} a $_people.';
     if (received) {
       return 'El sistema lo recibió a las ${timeOf(receivedAt!)}.${sms.isEmpty ? '' : ' $sms'} '
-          'Aquí verá quién lo atiende. Póngase a salvo y llame si puede.';
+          '${attendedName.isEmpty ? 'Aquí verá quién lo atiende.' : 'Lo atiende $attendedName.'} Póngase a salvo y llame si puede.';
     }
     if (smsAt != null) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
-    if (smsSending) return 'No llega por internet: está saliendo un mensaje de texto a su supervisor, a la central y a la administración.';
+    if (smsSending) return 'No llega por internet: está saliendo un mensaje de texto a quienes pueden ayudarle.';
     switch (smsFail) {
       case 'linea':
         return 'El teléfono no tiene internet ni señal de llamadas (¿modo avión?). Se sigue intentando solo. '
@@ -115,12 +161,14 @@ class PanicProgress {
         return 'Por internet todavía no llega y este teléfono no tiene permiso para mandar mensajes. Se sigue intentando solo. Llame ahora.';
       case 'numeros':
         return 'Por internet todavía no llega y este teléfono no tiene guardados los números para el mensaje. Se sigue intentando solo. Llame ahora.';
+      case 'web':
+        return 'Todavía no llega al sistema: se sigue intentando solo. Aquí no hay mensaje de texto de respaldo: llame ahora.';
       case 'otro':
         return 'Por internet todavía no llega y el mensaje de texto no pudo salir. Se sigue intentando solo. Llame ahora.';
     }
     return online
         ? 'Todavía no llega al sistema: se sigue intentando solo.'
-        : 'No hay internet: sale un mensaje de texto y se sigue intentando solo.';
+        : 'No hay internet: se intenta por mensaje de texto y se sigue intentando solo.';
   }
 }
 
@@ -149,6 +197,7 @@ class PanicLane {
   static Future<bool> configure(String uid) async {
     final ticket = await PanicTicket.tokenFor(uid);
     return await _call<bool>('panicLaneConfig', {
+          'uid': uid,
           'ticket': ticket,
           'url': AppConfig.supabaseUrl,
           'key': AppConfig.supabaseKey,
@@ -224,6 +273,34 @@ class PanicLane {
 
   /// La app lo mandó con la sesión: el carril deja de insistir con ese pánico.
   static Future<void> markSent(String id) async => _call<bool>('panicLaneMarkSent', {'id': id});
+
+  /// La app lo mandó con la sesión y el servidor dijo que no para siempre.
+  static Future<void> markRefused(String id, String message) async =>
+      _call<bool>('panicLaneMarkRefused', {'id': id, 'message': message});
+
+  /// Al abrir la app o volver a ella: los pánicos de [uid] cuya llave rechazó el servidor (quizá con la app
+  /// cerrada, cuando nadie más podía mandarlos) se entregan a [send], que los manda con la sesión.
+  /// [handled] = ya los lleva la app (la pantalla que los sigue, o su cola).
+  static Future<void> recover(
+    String uid, {
+    required bool Function(String id) handled,
+    required Future<void> Function(Map<String, dynamic> params, DateTime pressedAt) send,
+  }) async {
+    final rows = await _call<List<Object?>>('panicLaneNeedingApp', {'uid': uid}) ?? const [];
+    for (final m in rows.whereType<Map<Object?, Object?>>()) {
+      final id = m['id'] as String;
+      if (handled(id)) continue;
+      final at = DateTime.fromMillisecondsSinceEpoch(m['pressed_at'] as int);
+      await send({
+        'p_id': id,
+        'p_site_id': m['site_id'],
+        'p_post_id': m['post_id'],
+        'p_lat': m['lat'],
+        'p_lng': m['lng'],
+        'p_happened_at': at.toUtc().toIso8601String(),
+      }, at);
+    }
+  }
 
   /// Al abrir la app: si quedó un pánico a medias, el carril sigue con él.
   static Future<void> resume() async => _call<bool>('panicLaneResume');

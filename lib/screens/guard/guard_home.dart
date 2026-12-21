@@ -118,6 +118,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _s?.refresh();
       _refreshGps();
+      unawaited(_recoverPanics());
       unawaited(_openCaseNotice());
       unawaited(_voyNotice());
       unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
@@ -243,11 +244,32 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       Timer(const Duration(minutes: 15), () => _panicFollow.remove(id)?.cancel());
       return true;
     }
+    progress.value = progress.value.copyWith(onlyWhileOpen: true); // sin carril, lo intenta la app
     await _sendPanicBySession(s, id, params, pos, progress, backup: true);
     return true;
   }
 
   final Map<String, Timer> _panicFollow = {};
+
+  /// Pánicos que el carril no pudo mandar porque el servidor rechazó su llave, quizá con la app cerrada: los manda
+  /// la app con la sesión. Sin esto quedaban sin dueño: el carril ya no insistía y nadie más sabía de ellos.
+  Future<void> _recoverPanics() async {
+    final s = _s;
+    if (s == null || _recovering) return;
+    _recovering = true;
+    try {
+      await PanicLane.recover(
+        widget.profile.id,
+        handled: (id) => _panicFollow.containsKey(id) || s.store.outbox.any((o) => o.id == id),
+        send: (params, at) => _sendPanicBySession(s, params['p_id'] as String, params, const Place(),
+            ValueNotifier(PanicProgress(pressedAt: at)), backup: false), // el SMS ya lo llevó el carril
+      );
+    } finally {
+      _recovering = false;
+    }
+  }
+
+  bool _recovering = false;
 
   /// Envío con la sesión de la app. Si no sale, queda en la cola del guarda (donde el pánico va primero).
   Future<void> _sendPanicBySession(GuardSession s, String id, Map<String, dynamic> params, Place pos,
@@ -261,8 +283,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       if (backup) unawaited(_panicBackup(id, false, pos, start));
     } on PostgrestException catch (e, st) {
       ErrorReporter.report(e, st, area: 'panico-guarda');
-      if (e.code == '22023') {
+      if (panicRefusedForever(e.code)) {
         // Rechazo definitivo del servidor: se le dice al guarda con el motivo real, no "revise la señal".
+        unawaited(PanicLane.markRefused(id, e.message));
         progress.value = progress.value.copyWith(refused: true, serverMessage: e.message);
         return;
       }
@@ -365,6 +388,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         .then((_) => PanicLane.configure(widget.profile.id)));
     unawaited(PanicLane.warm(widget.profile.id, siteId: s.site?['site_id'] as String?));
     unawaited(PanicLane.resume());
+    unawaited(_recoverPanics());
     // El puesto manda: ¿este teléfono es el del turno? (sin turno gana este y las otras sesiones se cierran).
     DutyPhone.otherSince.addListener(_changed);
     unawaited(_claimPhone());

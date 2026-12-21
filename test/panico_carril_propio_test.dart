@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
@@ -67,6 +68,48 @@ void main() {
       expect(p.title, 'MENSAJE ENVIADO');
       expect(p.detail, contains('1 persona.'));
     });
+  });
+
+  group('Llave rechazada con la app cerrada: al abrir la app el pánico tiene quien lo mande', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('saasdag/alarm');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    tearDown(() => messenger.setMockMethodCallHandler(ch, null));
+
+    test('pide los pendientes de ESTE guarda y los manda con la sesión, con su mismo id y su hora', () async {
+      final asked = <Object?>[];
+      messenger.setMockMethodCallHandler(ch, (c) async {
+        if (c.method != 'panicLaneNeedingApp') return null;
+        asked.add((c.arguments as Map)['uid']);
+        return [
+          for (final id in ['huerfano', 'ya-en-cola'])
+            {'id': id, 'pressed_at': t0.millisecondsSinceEpoch, 'site_id': 's', 'post_id': null, 'lat': 14.6, 'lng': -90.5},
+        ];
+      });
+      final sent = <Map<String, dynamic>>[];
+      await PanicLane.recover('guarda-a', handled: (id) => id == 'ya-en-cola', send: (p, at) async {
+        expect(at, t0);
+        sent.add(p);
+      });
+      expect(asked, ['guarda-a']);
+      expect(sent, [
+        {
+          'p_id': 'huerfano',
+          'p_site_id': 's',
+          'p_post_id': null,
+          'p_lat': 14.6,
+          'p_lng': -90.5,
+          'p_happened_at': t0.toUtc().toIso8601String(),
+        },
+      ]);
+    });
+  });
+
+  test('un solo "no" definitivo: el 22023; lo demás se sigue intentando', () {
+    expect(panicRefusedForever('22023'), isTrue);
+    for (final c in [null, '', '402', '404', 'PGRST202', 'PGRST002', '42501', '57014', '40001']) {
+      expect(panicRefusedForever(c), isFalse, reason: '$c');
+    }
   });
 
   group('Cola del guarda (respaldo cuando el teléfono no tiene carril)', () {

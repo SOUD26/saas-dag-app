@@ -112,7 +112,7 @@ class MainActivity : FlutterActivity() {
                     if (ticket.isNullOrEmpty() || url.isNullOrEmpty() || key.isNullOrEmpty()) {
                         PanicLaneStore.unconfigure(this)
                     } else {
-                        PanicLaneStore.configure(this, url, key, ticket)
+                        PanicLaneStore.configure(this, url, key, ticket, call.argument<String>("uid") ?: "")
                     }
                     result.success(PanicLaneStore.configured(this))
                 }
@@ -137,9 +137,11 @@ class MainActivity : FlutterActivity() {
                         o.put("no_session", call.argument<Boolean>("no_session") ?: false)
                         o.put("sms_not_received", call.argument<String>("sms_not_received") ?: "")
                         o.put("sms_unattended", call.argument<String>("sms_unattended") ?: "")
-                        PanicLaneStore.add(this, o)
-                        PanicLaneService.start(this)
-                        result.success(true)
+                        // true = quedó guardado y con quien lo saque (servicio, trabajo directo o alarma: `kick`).
+                        // Si el teléfono no pudo guardarlo, false: la app lo manda con la sesión.
+                        val saved = PanicLaneStore.add(this, o)
+                        if (saved) PanicLaneService.kick(this)
+                        result.success(saved)
                     }
                 }
                 // El estado REAL de un pánico: lo que el servidor contestó y lo que Android confirmó.
@@ -170,11 +172,33 @@ class MainActivity : FlutterActivity() {
                 "panicLaneMarkSent" -> {
                     PanicLaneStore.update(this, call.argument<String>("id") ?: "") {
                         if (it.optLong("sent_at") == 0L) it.put("sent_at", System.currentTimeMillis())
-                    }
+                    }?.let { PanicLaneService.showNotice(this, ongoing = PanicLaneStore.hasWork(this)) }
                     result.success(true)
                 }
+                // La app lo mandó con la sesión y el servidor dijo que no para siempre.
+                "panicLaneMarkRefused" -> {
+                    PanicLaneStore.update(this, call.argument<String>("id") ?: "") {
+                        if (it.optLong("sent_at") == 0L) it.put("refused", true).put("server_message", call.argument<String>("message") ?: "")
+                    }?.let { PanicLaneService.showNotice(this, ongoing = PanicLaneStore.hasWork(this)) }
+                    result.success(true)
+                }
+                // Los que el carril no pudo mandar con la llave (aunque la app estuviera cerrada): los manda la app.
+                "panicLaneNeedingApp" -> result.success(PanicLaneStore.needingApp(this, call.argument<String>("uid") ?: "").map { o ->
+                    mapOf(
+                        "id" to o.optString("id"),
+                        "pressed_at" to o.optLong("pressed_at"),
+                        "site_id" to if (o.isNull("site_id")) null else o.optString("site_id"),
+                        "post_id" to if (o.isNull("post_id")) null else o.optString("post_id"),
+                        "lat" to if (o.isNull("lat")) null else o.optDouble("lat"),
+                        "lng" to if (o.isNull("lng")) null else o.optDouble("lng"),
+                    )
+                })
                 // Al abrir la app: si quedó un pánico a medias, el servicio sigue con él.
-                "panicLaneResume" -> result.success(PanicLaneStore.hasWork(this) && PanicLaneService.start(this))
+                "panicLaneResume" -> {
+                    val work = PanicLaneStore.hasWork(this)
+                    if (work) PanicLaneService.kick(this)
+                    result.success(work)
+                }
                 "startDuty" -> {
                     val site = call.argument<String>("site") ?: "su sitio"
                     BeatStore.setActive(this, site)

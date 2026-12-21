@@ -7,13 +7,14 @@ import 'package:saas_dag_app/widgets/top_layer.dart';
 /// Franja roja fija de pánico abierto (Isaac, 2026-12-21: en Alertas del administrador el pánico se perdía
 /// entre el texto y había que buscarlo).
 void main() {
-  Map<String, dynamic> panic(String id, {String? attended, String? arrived, bool closed = false, String at = '2026-12-21T21:45:00Z'}) => {
+  Map<String, dynamic> panic(String id, {String? attended, String? role = 'supervisor', String? arrived, bool closed = false, String at = '2026-12-21T21:45:00Z'}) => {
         'id': id,
         'sender_name': 'Isaac Guarda',
         'created_at': at,
         'happened_at': at,
         'attended_at': attended == null ? null : at,
         'attended_name': attended,
+        'attended_role': attended == null ? null : role,
         'help_arrived_at': arrived == null ? null : at,
         'help_arrived_name': arrived,
         'closed_at': closed ? at : null,
@@ -24,6 +25,17 @@ void main() {
     expect(PanicHelpStatus.fromRow(panic('a')).forStaff, 'SIN ATENDER');
     expect(PanicHelpStatus.fromRow(panic('a', attended: 'Sahir Lopez')).forStaff, 'ATENDIDO (Sahir Lopez va en camino)');
     expect(PanicHelpStatus.fromRow(panic('a', attended: 'Sahir Lopez', arrived: 'Sahir Lopez')).forStaff, 'AYUDA EN EL SITIO (Sahir Lopez)');
+  });
+
+  test('monitoreo atiende a distancia: ni la franja ni quien envió leen "va en camino"', () {
+    final st = PanicHelpStatus.fromRow(panic('a', attended: 'Marta Central', role: 'monitoreo'));
+    expect(st.forStaff, 'ATENDIDO (Marta Central)');
+    final (head, detail) = st.text(queued: false);
+    expect('$head $detail'.toLowerCase(), isNot(contains('camino')));
+    expect(detail, isNot(contains('va hacia usted')));
+    expect(detail, contains('Marta Central'));
+    // sin saber el rol (base vieja) tampoco se afirma
+    expect(PanicHelpStatus.fromRow(panic('a', attended: 'X', role: null)).forStaff, 'ATENDIDO (X)');
   });
 
   test('primero el que nadie atiende; el cerrado no sale', () {

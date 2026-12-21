@@ -28,6 +28,7 @@ declare
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid(); mon2 uuid := gen_random_uuid();
   a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); sinsitio uuid := gen_random_uuid(); baja uuid := gen_random_uuid();
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid();
+  p5 uuid := gen_random_uuid(); quien uuid;
   uid uuid; r text := ''; v text; j jsonb; e record; n int;
   tk_a text := 'llave-de-prueba-a'; tk_b text := 'llave-de-prueba-b'; tk_baja text := 'llave-de-prueba-baja';
 begin
@@ -163,6 +164,24 @@ begin
     v := pg_temp.code('select public.panic_lane_info(null)');
     reset role;
     r := pg_temp.t(r, 'S6 panic_lane_info es solo del guarda  [' || v || ']', v = '42501');
+  end if;
+
+  -- ===== 4. Quién atiende: la pantalla solo dice "va en camino" si no es monitoreo =====
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'panic_events' and column_name = 'attended_role') then
+    insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
+    values (p5, co, s, a, 'guard', 'Guarda', now());
+    foreach quien in array array[mon, sup, adm] loop
+      update public.panic_events set attended_by = quien, attended_name = 'X', attended_at = now() where id = p5;
+      execute 'select attended_role::text from public.panic_events where id = $1' into v using p5;
+      r := pg_temp.t(r, 'A1 queda el rol de quien atiende  [' || coalesce(v, 'nada') || ']',
+        v = (select role::text from public.profiles where id = quien));
+    end loop;
+    update public.panic_events set attended_by = null, attended_name = null, attended_at = null where id = p5;
+    execute 'select attended_role::text from public.panic_events where id = $1' into v using p5;
+    r := pg_temp.t(r, 'A2 al reabrir (nadie lo atiende) el rol se borra', v is null);
+  else
+    r := pg_temp.t(r, 'A0 existe panic_events.attended_role', false);
   end if;
 
   raise exception E'\nINFORME:%', r;
