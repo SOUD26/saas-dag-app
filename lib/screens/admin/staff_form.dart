@@ -13,6 +13,7 @@ import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'company_license.dart';
+import 'guard_phone_info.dart';
 import 'staff_file.dart';
 
 const _newRoles = <(String, String)>[
@@ -597,6 +598,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
           children: [
             _info('Rol', roleLabels[_role] ?? _role),
             _info(_role == 'guard' ? 'Usuario' : 'Correo', widget.person?.login ?? _file?.login ?? ''),
+            // Versión de la app del guarda y estado de su teléfono, según su último latido.
+            if (_role == 'guard' && _profileId != null) GuardPhoneInfo(guardId: _profileId!),
           ],
         ),
       ],

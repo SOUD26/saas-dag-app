@@ -24,13 +24,17 @@ bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.androi
 /// dejan darlo, p. ej. en apps duales): se puede continuar y el administrador queda avisado.
 /// Con lo obligatorio completo, registra el teléfono para recibir las alertas con la app cerrada.
 class PushGate extends StatefulWidget {
-  const PushGate({super.key, required this.child, this.needsLocation = false});
+  const PushGate({super.key, required this.child, this.needsLocation = false, this.needsAlways = false});
 
   final Widget child;
 
   /// Guarda y supervisor: también se pide el permiso de ubicación (el GPS apagado se avisa dentro de la app,
   /// no aquí: esta pantalla nunca debe esconder el botón de pánico).
   final bool needsLocation;
+
+  /// Guarda: además, ubicación "todo el tiempo". Sin ella, el servicio de turno que Android revive solo (después
+  /// de cerrar la app) manda el latido sin posición. No bloquea la entrada, pero el teléfono no queda "preparado".
+  final bool needsAlways;
 
   @override
   State<PushGate> createState() => _PushGateState();
@@ -46,6 +50,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   GpsState _gps = GpsState.ok;
   bool _gpsCleared = false; // una vez completo, quitar el permiso después se avisa en la app, no aquí
   bool _autostartOk = false;
+  bool _autostartAuto = false; // el teléfono deja leer "Inicio automático": el ✅ sale solo al volver
+  bool? _bgLocation;
   String _maker = '';
   bool _registering = false;
   static bool _dndSkipped = false; // "Continuar de todos modos": vale hasta cerrar la app
@@ -67,13 +73,17 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
 
   // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
   bool get _smsOk => !widget.needsLocation || _sms == true || _dndSkipped;
-  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && (_miuiDone || _miuiSkipped);
+  // Ubicación "todo el tiempo": solo el guarda; no bloquea la entrada.
+  bool get _bgOk => !widget.needsAlways || _bgLocation == true || _dndSkipped;
+  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && _bgOk && (_miuiDone || _miuiSkipped);
   static bool _miuiSkipped = false;
 
   /// Vuelve a mostrar la preparación del teléfono (lo pide "Iniciar turno" si falta lo de Xiaomi).
   static final reopen = ValueNotifier<int>(0);
   void _onReopen() {
     _miuiSkipped = false;
+    // "Preparar ahora" (antes de pedir el registro del teléfono): se vuelve a mostrar también lo que se saltó.
+    if (widget.needsAlways) _dndSkipped = false;
     _check();
   }
 
@@ -130,7 +140,12 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     final sms = widget.needsLocation ? await Permission.sms.isGranted : true;
     final maker = await NativeAlarm.manufacturer();
     final prefs = await SharedPreferences.getInstance();
-    final autostart = prefs.getBool('autostart_ok') ?? false;
+    // Android lee la lista de preparación (la misma del latido). Si el teléfono dice cómo está "Inicio automático"
+    // (Xiaomi), vale eso; si no, lo que se confirmó a mano.
+    final ready = await NativeAlarm.phoneReady();
+    final autostart = ready?['autostart'] is bool ? ready!['autostart'] as bool : (prefs.getBool('autostart_ok') ?? false);
+    final autostartAuto = ready?['autostart_auto'] == true;
+    final bgLocation = ready?['bg_location'] is bool ? ready!['bg_location'] as bool : true;
     final miui = await NativeAlarm.miuiPerms();
     // Si el teléfono dice que ambos están permitidos, listo; si no lo dice (null), vale la confirmación a mano.
     final miuiOk = miui.lock == false || miui.bg == false
@@ -147,6 +162,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _sms = sms;
       _maker = maker;
       _autostartOk = autostart;
+      _autostartAuto = autostartAuto;
+      _bgLocation = bgLocation;
       _miuiOk = miuiOk;
       _gps = gps;
     });
@@ -311,7 +328,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
-            if (_requiredOk && (_dnd != true || !_smsOk || !_miuiDone)) ...[
+            if (_requiredOk && (_dnd != true || !_smsOk || !_bgOk || !_miuiDone)) ...[
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
@@ -324,6 +341,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 child: Text(
                   'Puede entrar sin lo que falta. Sin "No molestar" la alarma podría no sonar y sin SMS no hay '
                   'respaldo si se cae el internet. Su administrador recibirá un aviso.'
+                  '${widget.needsAlways && _bgLocation != true ? ' Sin ubicación "todo el tiempo" este teléfono no se puede registrar para el sitio.' : ''}'
                   '${!_miuiDone ? ' En este teléfono no podrá iniciar turno hasta completar "Otros permisos" y la prueba de la alarma.' : ''}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35),
@@ -362,6 +380,16 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                   await _check();
                 },
               ),
+            if (widget.needsAlways && _gpsPermitted)
+              _Step(
+                ok: _bgLocation == true,
+                title: 'Ubicación todo el tiempo',
+                body: 'Para que el teléfono siga avisando dónde está durante el turno aunque la app se cierre sola. '
+                    'En la pantalla que se abre elija "Permitir todo el tiempo". '
+                    'Fuera del turno no se envía nada.',
+                action: 'Permitir todo el tiempo',
+                onTap: () => _ask(Permission.locationAlways),
+              ),
             if (widget.needsLocation)
               _Step(
                 ok: _sms == true,
@@ -381,7 +409,8 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 action: 'Abrir inicio automático',
                 onTap: () async {
                   await NativeAlarm.openAutostart();
-                  if (!mounted) return;
+                  // Si el teléfono deja leerlo, no se pregunta: al volver se revisa solo y sale el ✅.
+                  if (!mounted || _autostartAuto) return;
                   final done = await showDialog<bool>(
                     context: context,
                     builder: (ctx) => AlertDialog(
@@ -484,6 +513,9 @@ class _Step extends StatelessWidget {
     );
   }
 }
+
+/// Vuelve a mostrar "Preparar este teléfono" con todo lo que falte (lo pide el registro del teléfono del sitio).
+void reopenPhoneSetup() => _PushGateState.reopen.value++;
 
 /// Antes de "Iniciar turno" o recibir puesto: en Xiaomi/Redmi/Poco exige "Otros permisos"
 /// (sin eso el pánico suena pero la pantalla roja no se enciende). Nunca se usa para pánico ni login.

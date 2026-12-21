@@ -101,8 +101,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardInfo = null;
     _timer?.cancel();
     _gpsWatch?.cancel();
-    NativeAlarm.setWakeHandler(null);
     if (_dutyOn) NativeAlarm.dutyStop();
+    // Sale este guarda: el servicio de turno no se queda con su llave (teléfono compartido de garita).
+    unawaited(NativeAlarm.beatConfig());
     _s?.removeListener(_changed);
     _s?.dispose();
     super.dispose();
@@ -297,7 +298,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = GuardSession(store, widget.profile)..addListener(_changed);
     if (!mounted) return;
     _beat = GuardBeat(s);
-    NativeAlarm.setWakeHandler(() async => _beat?.wake());
     setState(() => _s = s);
     await s.refresh();
     if (!mounted) return;
@@ -1187,12 +1187,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             },
           ),
         // Falta otro permiso del teléfono (avisos, batería): se le dice qué activar (el supervisor lo ve en el tablero).
-        if (duty != null && (_beat?.missing.where((m) => m != 'la ubicación').isNotEmpty ?? false))
+        if (duty != null && (_beat?.missing.isNotEmpty ?? false))
           GuardAlertBanner(
             level: GuardAlertLevel.orange,
             icon: Icons.settings_rounded,
             title: 'Falta activar en el teléfono',
-            sub: '${_beat!.missing.where((m) => m != 'la ubicación').join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
+            sub: 'Falta: ${_beat!.missing.join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
             onTap: () async {
               await openAppSettings();
             },

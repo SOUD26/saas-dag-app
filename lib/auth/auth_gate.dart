@@ -219,6 +219,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       // Un guarda ya en turno no se interrumpe: los términos se piden al abrir la app sin turno.
       return PushGate(
         needsLocation: true,
+        needsAlways: true,
         child: terms(
           GuardHome(profile: profile),
           showPanic: true,

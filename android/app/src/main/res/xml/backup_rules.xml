@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La llave del teléfono para el latido (saasdag_beat) no viaja en la copia de Google ni a otro teléfono. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="saasdag_beat.xml"/>
+</full-backup-content>

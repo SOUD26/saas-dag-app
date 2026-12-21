@@ -372,7 +372,8 @@ class GuardStore {
     final b = pendingBeat;
     if (b == null) return;
     try {
-      final r = await supabase.rpc('guard_beat', params: b);
+      // Con límite: si la red se cuelga (cambio de wifi a datos), el envío no deja "ocupado" el latido para siempre.
+      final r = await supabase.rpc('guard_beat', params: b).timeout(const Duration(seconds: 15));
       await _p.remove(_k('beat'));
       DutyPhone.apply(r); // de turno en otro teléfono: el servidor no lo cuenta y la pantalla lo dice
     } on PostgrestException catch (e) {

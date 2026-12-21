@@ -7,6 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../push/native_alarm.dart';
+import '../../push/push.dart' show reopenPhoneSetup;
 import '../../supabase.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
@@ -147,13 +151,45 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
   if (ask != true || !context.mounted) return false;
   try {
     final key = await PhoneId.get();
-    await supabase.rpc('phone_request', params: {'p_phone_key': key}).timeout(const Duration(seconds: 8));
+    // El pedido lleva la lista de preparación del teléfono (la misma del latido). Si le falta algo, el servidor
+    // no lo acepta y dice qué: primero se prepara el teléfono (lo hace el supervisor al dejarlo en el sitio).
+    final ready = await NativeAlarm.phoneReady();
+    ready?.remove('autostart_auto');
+    await supabase
+        .rpc('phone_request', params: {'p_phone_key': key, if (ready != null) 'p_ready': ready})
+        .timeout(const Duration(seconds: 8));
     if (context.mounted) {
       await showDone(context,
           title: 'Pedido enviado',
           sub: 'Avise a su administrador para que apruebe este teléfono. Después vuelva aquí y vuelva a intentarlo.',
           icon: Icons.send_rounded);
     }
+  } on PostgrestException catch (e) {
+    if (!context.mounted) return false;
+    if (e.code == '22023' && e.message.startsWith('Falta preparar')) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => guardFrame(
+          ctx,
+          AlertDialog(
+            title: const Text('Primero hay que preparar este teléfono'),
+            content: Text('${e.message}.\n\nSon permisos del teléfono: cada uno tiene un botón que abre la pantalla exacta '
+                'y se marca solo al volver. Cuando estén todos, pida el registro otra vez.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Preparar ahora')),
+            ],
+          ),
+        ),
+      );
+      if (go == true) reopenPhoneSetup();
+      return false;
+    }
+    await showDone(context,
+        title: 'No se pudo enviar el pedido',
+        sub: e.code == '42501' ? 'Su cuenta no puede pedir el registro. Avise a su administrador.' : e.message,
+        color: gOrange,
+        icon: Icons.error_outline_rounded);
   } catch (_) {
     if (context.mounted) {
       await showDone(context,
