@@ -111,6 +111,28 @@ async function escribir(p, textoNota) {
   const mon = await ui.person('monitoreo');
   const todos = [adm, sup, mon];
 
+  // Un teléfono = un usuario: quien entra por la web sin ningún teléfono registrado lo lee en su pantalla
+  // (en el staging nadie tiene teléfono: la copia anonimizada borra las fichas de avisos).
+  await paso('0. Sin teléfono registrado: cada rol lee que NO recibe avisos con sonido', todos, async () => {
+    // La función llega con la migración de este mismo PR, que se aplica AL FUSIONAR: antes de eso la franja
+    // solo puede decir "No se pudo comprobar" y el paso no se puede probar (igual que "Pedir foto", paso 12).
+    const estado = await api.rpc('admin', 'my_push_status').catch((e) => {
+      if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return null;
+      throw e;
+    });
+    if (estado === null) {
+      return { noProbado: 'la migración de este PR se aplica al fusionar; la franja de avisos se prueba en el simulacro siguiente' };
+    }
+    // Si alguien registró un teléfono de pruebas con estas cuentas, la franja correcta es otra: se dice, no se falla.
+    for (const rol of ['admin', 'supervisor', 'monitoreo']) {
+      const e = await api.rpc(rol, 'my_push_status');
+      if (e && Array.isArray(e.phones) && e.phones.length > 0) {
+        return { noProbado: `la cuenta de ${rol} tiene un teléfono registrado en el staging; este paso solo vale sin teléfonos` };
+      }
+    }
+    for (const per of todos) await ui.see(per, /Usted NO recibe avisos con sonido/, { timeout: 30000 });
+  });
+
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });

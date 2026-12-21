@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
+import '../../push/push_status.dart';
 import '../../widgets/company_code_line.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
@@ -19,6 +20,7 @@ import 'admin_data.dart';
 import 'alert_catalog_card.dart';
 import 'escalation_card.dart';
 import 'phones_card.dart';
+import 'push_people_card.dart';
 import 'time_format_card.dart';
 import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
@@ -460,6 +462,8 @@ class _Dashboard extends StatelessWidget {
           companyId: d.companyId,
         ),
         const UnreadAlertsBanner(),
+        // Si a quien mira este panel le suenan las alarmas aquí (el súper administrador no está en la cadena de avisos).
+        if (!d.isSuper) const PushStatusBanner(),
         PhonesRequestBanner(key: cardKey('aviso-telefonos', d.companyId), companyId: d.companyId),
         LayoutBuilder(
           builder: (context, c) {
@@ -498,6 +502,7 @@ class _Dashboard extends StatelessWidget {
         if (d.companyId != null)
           ProfileGapsCard(d: d, companyId: d.companyId!, reload: reload),
         SupervisorsStatusCard(companyId: d.companyId),
+        PushPeopleCard(key: cardKey('quien-recibe-avisos', d.companyId), companyId: d.companyId),
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: cardKey('monitoreo', d.companyId), companyId: d.companyId),
         EscalationCard(key: cardKey('escalado', d.companyId), companyId: d.companyId),
         AlertCatalogCard(key: cardKey('catalogo', d.companyId)),
