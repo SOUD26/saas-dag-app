@@ -8,11 +8,14 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_version.dart' show appRun;
 import '../gps_status.dart';
+import '../screens/guard/phone_gate.dart' show PhoneId;
 import '../supabase.dart';
 import '../theme.dart';
 import 'firebase_options.dart';
 import 'native_alarm.dart';
+import 'push_status.dart';
 
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -44,7 +47,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool _gpsCleared = false; // una vez completo, quitar el permiso después se avisa en la app, no aquí
   bool _autostartOk = false;
   String _maker = '';
-  bool _started = false;
+  bool _registering = false;
   static bool _dndSkipped = false; // "Continuar de todos modos": vale hasta cerrar la app
   bool? _dndReported;
 
@@ -74,6 +77,11 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     _check();
   }
 
+  // La franja "este teléfono todavía no recibe avisos" pide registrar otra vez (sin volver a la preparación).
+  void _onRetryRegister() {
+    if (_requiredOk) unawaited(_register());
+  }
+
   bool get _requiredOk =>
       _notif == true &&
       _battery == true &&
@@ -94,6 +102,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     if (!_isAndroid) return;
     WidgetsBinding.instance.addObserver(this);
     reopen.addListener(_onReopen);
+    PushStatus.retryRegister.addListener(_onRetryRegister);
     _check();
   }
 
@@ -101,6 +110,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     reopen.removeListener(_onReopen);
+    PushStatus.retryRegister.removeListener(_onRetryRegister);
     _refreshSub?.cancel();
     super.dispose();
   }
@@ -141,10 +151,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _gps = gps;
     });
     if (_allOk && widget.needsLocation) _gpsCleared = true;
-    if (_requiredOk && !_started) {
-      _started = true;
-      unawaited(_register());
-    }
+    // Se registra en CADA regreso a la app, no solo la primera vez: la ficha de avisos puede haberse apagado en el
+    // servidor con la app abierta (sesión cerrada desde otro lado, limpieza de fichas) y el registro es idempotente.
+    if (_requiredOk) unawaited(_register());
     // Se avisa al administrador solo cuando alguien entra sin el permiso (no mientras lo está dando).
     if (_requiredOk && (dnd || _dndSkipped)) unawaited(_reportDnd(dnd));
   }
@@ -207,6 +216,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   }
 
   Future<void> _register() async {
+    if (_registering) return; // ya hay un registro en curso: no se lanza otro encima
+    _registering = true;
+    PushStatus.registering.value = true;
     try {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(options: firebaseAndroidOptions);
@@ -214,24 +226,35 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       final messaging = FirebaseMessaging.instance;
       final token = await messaging.getToken();
       if (token != null) await _send(token);
-      _refreshSub = messaging.onTokenRefresh.listen(_send);
+      // Una sola escucha del cambio de ficha, aunque se registre muchas veces.
+      _refreshSub ??= messaging.onTokenRefresh.listen(_send);
     } catch (e, st) {
+      // No se esconde: la franja de avisos lee del servidor y dice "todavía NO recibe"; se reintenta al volver.
       ErrorReporter.reportUnlessOffline(e, st, area: 'push');
       debugPrint('Push: no se pudo registrar el teléfono: $e');
-      _started = false; // se reintenta al volver a la app
+    } finally {
+      _registering = false;
+      PushStatus.registering.value = false;
+      PushStatus.changed.value++; // la franja vuelve a leer del servidor: muestra lo que quedó de verdad
     }
   }
 
+  /// Deja ESTE teléfono como el que recibe los avisos de quien tiene la sesión abierta. El servidor ata la ficha
+  /// a la sesión (se apaga sola al cerrarla) y a la identidad del teléfono (una ficha por teléfono).
   Future<void> _send(String token) async {
     try {
+      final label = await NativeAlarm.deviceLabel();
       await supabase.rpc('register_device_token', params: {
         'p_token': token,
         'p_platform': 'android',
+        'p_device_id': await PhoneId.get(),
+        'p_device_label': label.isEmpty ? null : label,
+        'p_app_version': appRun.isEmpty ? null : appRun,
       });
+      PushStatus.changed.value++;
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'push-token');
       debugPrint('Push: registro del token falló: $e');
-      _started = false;
     }
   }
 
