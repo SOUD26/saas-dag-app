@@ -62,11 +62,14 @@ async function verRefrescando(p, re, { timeout = 75000 } = {}) {
   const fin = Date.now() + timeout;
   let ultimo = '';
   let recargado = false;
+  // `re` puede ser una expresión o una función (texto → verdadero/falso) para exigir también lo que NO debe verse.
+  const ok = (t) => (typeof re === 'function' ? re(t) : re.test(t));
   while (Date.now() < fin) {
     ultimo = await ui.text(p);
     if (ok(ultimo)) return ultimo;
     await ui.tap(p, /^Actualizar/, { wait: 1000, timeout: 3000 }).catch(() => {});
-    await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
+    if (typeof re === 'function') { await p.page.waitForTimeout(3000); ultimo = await ui.text(p); }
+    else await ui.see(p, re, { timeout: 6000 }).then((t) => { ultimo = t; }).catch(() => {});
     if (ok(ultimo)) return ultimo;
     // Si "Actualizar" no basta, se recarga la página entera una vez a mitad de la espera.
     if (!recargado && Date.now() > fin - timeout / 2) {
