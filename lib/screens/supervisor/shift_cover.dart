@@ -29,9 +29,10 @@ bool canCoverState(String? state) =>
 /// "Cubrir turno": el guarda avisó que no llega, se enfermó o se retiró, o el sitio quedó sin guarda.
 /// Quien cubre queda "en camino" y debe marcar "Llegué al sitio" con GPS dentro del radio del sitio.
 /// Con [shiftId] se cubre ese turno. Sin [shiftId] pero con [siteId] el sitio no tiene turno que cubrir:
-/// se crea un turno de cobertura (hasta la hora que se elija). Devuelve true si se guardó.
+/// se crea un turno de cobertura (hasta la hora que se elija) para el puesto [postId]. Con [postName] se dice qué puesto
+/// se cubre. Devuelve true si se guardó.
 Future<bool> showCoverDialog(BuildContext context,
-    {String? shiftId, String? siteId, required String guardName, DateTime? startsAt}) async {
+    {String? shiftId, String? siteId, String? postId, String? postName, required String guardName, DateTime? startsAt}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
   List<Map<String, dynamic>> guards = const [];
@@ -83,10 +84,10 @@ Future<bool> showCoverDialog(BuildContext context,
               child: Text(s, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
             );
         return AlertDialog(
-          title: Text(open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno'),
+          title: Text(postName != null ? 'Cubrir $postName' : (open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(open ? 'El sitio no tiene turno cargado. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
+              Text(open ? '${postName == null ? 'El sitio' : 'El puesto'} no tiene turno que cubrir. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
                   style: const TextStyle(color: AppColors.muted)),
               const SizedBox(height: 4),
               if (!isSuper) option(null, yo),
@@ -181,6 +182,7 @@ Future<bool> showCoverDialog(BuildContext context,
                       'p_until': until.toUtc().toIso8601String(),
                       'p_note': note.text.trim(),
                       'p_eta': eta,
+                      'p_post': postId,
                     });
                   } else {
                     await supabase.rpc('shift_cover', params: {
@@ -367,52 +369,75 @@ Future<bool> showClockReviewDialog(BuildContext context,
   return ok == true;
 }
 
-/// Botón-atajo "Cubrir turno" por sitio: busca los turnos que se pueden cubrir ahora
-/// (en el puesto, por llegar, sin llegada…) y abre el mismo diálogo. Devuelve true si se guardó.
-Future<bool> showSiteCoverPicker(BuildContext context, String siteId) async {
+/// Botón-atajo "Cubrir turno": busca los turnos que se pueden cubrir ahora (en el puesto, por llegar, sin llegada…) y abre
+/// el mismo diálogo. Se cubre un PUESTO: desde una alerta llega en [postId] y solo se ofrece ese; desde la ficha del sitio
+/// se elige. Devuelve true si se guardó.
+Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? postId}) async {
   List<Map<String, dynamic>> shifts;
+  List<Map<String, dynamic>> posts;
   try {
     final r = await supabase.rpc('site_cover_shifts', params: {'p_site': siteId});
-    shifts = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+    shifts = [for (final x in (r as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+    posts = await supabase
+        .from('site_posts')
+        .select('id, name')
+        .eq('site_id', siteId)
+        .eq('active', true)
+        .order('sort_order')
+        .limit(kMaxRows);
   } catch (e) {
     if (context.mounted) toast(context, _msg(e, 'No se pudo cargar los turnos. Revise su conexión.'));
     return false;
   }
   if (!context.mounted) return false;
-  // Sitio sin ningún turno que cubrir: se crea un turno de cobertura.
-  if (shifts.isEmpty) return showCoverDialog(context, siteId: siteId, guardName: 'el sitio');
-  Map<String, dynamic>? pick = shifts.length == 1 ? shifts.first : null;
-  if (pick == null) {
+  if (postId != null) {
+    posts = [for (final p in posts) if (p['id'] == postId) p];
+    shifts = [for (final s in shifts) if (s['post_id'] == postId) s];
+  }
+  final several = posts.length > 1; // hay que decir a cuál va
+  Future<bool> openCover(Map<String, dynamic>? post) => showCoverDialog(context,
+      siteId: siteId, postId: post?['id'] as String? ?? postId, postName: post?['name'] as String?, guardName: 'el sitio');
+
+  Map<String, dynamic>? pick;
+  if (!several && shifts.isEmpty) {
+    return openCover(posts.isEmpty ? null : posts.first);
+  } else if (!several && shifts.length == 1) {
+    pick = shifts.first;
+  } else {
     pick = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ListView(shrinkWrap: true, children: [
-          const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
-              child: Text('¿Qué turno cubre?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+              child: Text(shifts.isEmpty ? '¿Qué puesto cubre?' : '¿Qué turno cubre?',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
           for (final s in shifts)
             ListTile(
               title: Text('Turno de ${s['guard'] ?? 'guarda'}'),
               subtitle: Text(
+                  '${several ? '${s['post'] ?? 'Sin puesto asignado'} · ' : ''}'
                   '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'
                   '${s['state'] == 'cubierto_camino' ? ' · ya hay alguien en camino' : ''}'),
               onTap: () => Navigator.pop(ctx, s),
             ),
-          ListTile(
-            leading: const Icon(Icons.add_circle_outline_rounded),
-            title: const Text('Otro caso: el sitio está sin guarda'),
-            subtitle: const Text('Crea un turno de cobertura y elige quién cubre'),
-            onTap: () => Navigator.pop(ctx, {'open': true}),
-          ),
+          for (final p in posts.isEmpty ? <Map<String, dynamic>>[{}] : posts)
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline_rounded),
+              title: Text(p.isEmpty ? 'Otro caso: el sitio está sin guarda' : '${p['name']} está sin guarda'),
+              subtitle: const Text('Crea un turno de cobertura y elige quién cubre'),
+              onTap: () => Navigator.pop(ctx, {'open': true, 'cover_post': p.isEmpty ? null : p}),
+            ),
         ]),
       ),
     );
   }
   if (pick == null || !context.mounted) return false;
-  if (pick['open'] == true) return showCoverDialog(context, siteId: siteId, guardName: 'el sitio');
+  if (pick['open'] == true) return openCover(pick['cover_post'] as Map<String, dynamic>?);
   return showCoverDialog(context,
       shiftId: '${pick['shift_id']}',
+      postName: posts.isEmpty ? null : pick['post'] as String?,
       guardName: (pick['guard'] as String?) ?? 'el guarda',
       startsAt: DateTime.tryParse('${pick['starts_at']}')?.toLocal());
 }
