@@ -49,7 +49,7 @@ $$;
 -- Lo que esta persona (supervisor o administrador) está cubriendo; arrived_at null = en camino.
 create or replace function private.my_covers(p_user uuid)
 returns table (event_id uuid, shift_id uuid, site_id uuid, post_id uuid, arrived_at timestamptz, ends_at timestamptz, notes text)
-language sql stable security definer set search_path to '' as $$
+language sql stable security definer rows 2 set search_path to '' as $$
   -- materialized: primero las filas de esta persona, después las funciones. Si no, el planificador puede llamarlas por toda la tabla.
   with k as materialized (
     select e.id as event_id, sh.id as shift_id, sh.site_id, a.happened_at as arrived_at, sh.ends_at, sh.notes
@@ -71,7 +71,7 @@ $$;
 -- Pasada su hora sigue contando mientras reporte desde el sitio: no se va hasta que llega el relevo.
 create or replace function private.post_cover(p_post uuid)
 returns table (event_id uuid, shift_id uuid, user_id uuid, since timestamptz, ends_at timestamptz, left_at timestamptz, gone_at timestamptz)
-language sql stable security definer set search_path to '' as $$
+language sql stable security definer rows 2 set search_path to '' as $$
   -- materialized: primero las coberturas de este sitio, después las funciones (se llama en cada vuelta del reloj, por cada puesto).
   with k as materialized (
     select e.id as event_id, sh.id as shift_id, sh.site_id, e.covered_by as user_id, a.happened_at as since, sh.ends_at
@@ -165,6 +165,10 @@ AS $function$
     from private.post_cover(p_post) c
    order by 3 desc, 1 desc nulls last
 $function$;
+-- Cuántas filas devuelven de verdad. Sin esto el planificador supone 1000 personas por puesto y elige planes para tablas enormes.
+alter function private.post_occupants(uuid) rows 3;
+alter function private.post_guards(uuid) rows 3;
+alter function private.presence_rule(text, uuid) rows 1;
 
 -- "Llegó el relevo": también lo es quien llegó a cubrir.
 CREATE OR REPLACE FUNCTION private.is_relief_for(p_guard uuid, p_post uuid, p_start timestamp with time zone, p_cover_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
@@ -936,7 +940,7 @@ end $function$;
 -- El guarda de este turno ya tiene el puesto desde antes y no lo ha confirmado. DUEÑO de "le toca Sigo en el puesto".
 create or replace function private.shift_stay(p_shift uuid)
 returns table (post_id uuid, since timestamptz, gone_since timestamptz)
-language sql stable security definer set search_path to '' as $$
+language sql stable security definer rows 2 set search_path to '' as $$
   -- materialized: solo los puestos de este turno. Si no, el planificador puede preguntar por todos los puestos de todas las empresas.
   with k as materialized (
     select sh.id, sh.guard_id, sh.starts_at, sp.id as post_id
@@ -953,7 +957,7 @@ $$;
 -- stayed = no soltó el puesto entre uno y otro: por eso su confirmación nunca es una llegada tarde.
 create or replace function private.shift_double(p_shift uuid, p_arrived timestamptz)
 returns table (prev_shift uuid, stayed boolean)
-language sql stable security definer set search_path to '' as $$
+language sql stable security definer rows 2 set search_path to '' as $$
   select v.id, coalesce(h.kind = 'reception' and h.created_at < v.ends_at and (sh.post_id is null or h.post_id = sh.post_id)
                         and not exists (select 1 from public.post_holder_ends n where n.reception_id = h.id and n.ended_at <= p_arrived), false)
     from public.shifts sh
