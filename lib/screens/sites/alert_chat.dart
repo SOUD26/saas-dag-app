@@ -233,7 +233,12 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
 bool alertNeedsCover(Map<String, dynamic>? a) =>
     a != null &&
     a['site_id'] is String &&
-    ((a['source'] == 'relief' && a['title'] == 'Puesto sin guarda') || a['source'] == 'late_start');
+    (a['source'] == 'late_start' ||
+        (a['source'] == 'relief' &&
+            // El caso del relevo toma el título de los 30 min si ese aviso se le juntó.
+            ('${a['title']}' == 'Puesto sin guarda' ||
+                '${a['title']}'.startsWith('El puesto sigue sin guarda') ||
+                '${a['title']}'.startsWith('El relevo no llegó (30 min)'))));
 
 String _hmLocal(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();

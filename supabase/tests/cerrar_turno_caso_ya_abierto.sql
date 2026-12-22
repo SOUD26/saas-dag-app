@@ -67,8 +67,8 @@ begin
   x := pg_temp.sitio(co, sup, 40);
   perform private.start_tick();
   select * into al from public.alerts where site_id = x.s and source = 'late_start';
-  r := pg_temp.t(r, 'N0 antes: una roja "El puesto sigue sin guarda" a nombre de quien no inició',
-    al.severity = 'red' and al.title like 'El puesto sigue sin guarda%' and al.guard_id = x.b);
+  r := pg_temp.t(r, 'N0 antes: una roja "El relevo no llegó", con A todavía ahí, a nombre de quien no inició',
+    al.severity = 'red' and al.title = 'El relevo no llegó (30 min): Guarda A sigue en el puesto' and al.guard_id = x.b);
   n := pg_temp.sonidos(al.id);
   j := pg_temp.cierra(adm, x.s, x.a);
   select * into al2 from public.alerts where id = al.id;

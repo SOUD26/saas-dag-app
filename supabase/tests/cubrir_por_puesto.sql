@@ -13,6 +13,14 @@ begin
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
 end $f$;
+create function pg_temp.inicia(u uuid, s uuid, p_lat double precision) returns void language plpgsql as $f$
+begin
+  perform pg_temp.como(u);
+  perform public.record_verification(gen_random_uuid(), s, null, 'shift_start', 'password_fallback', null, null, p_lat, -90.5, null, null, now());
+  execute 'reset role';
+end $f$;
+create function pg_temp.libre(p_shift uuid) returns boolean language sql as $f$
+  select exists (select 1 from public.shift_events e where e.event = 'cover_ended' and e.shift_id = p_shift) $f$;
 create function pg_temp.cierra(adm uuid, s uuid, g uuid) returns jsonb language plpgsql as $f$
 declare j jsonb;
 begin
@@ -155,11 +163,67 @@ begin
   r := pg_temp.t(r, 'K3c C lo recibe: deja de sonar y la falta de B queda por decidir',
     pg_temp.motor(cb) = 'por_decidir' and (select count(*) from public.alerts q where q.site_id = x.s and q.severity = 'red' and private.relief_case_open(q)) = 0);
 
-  -- A sigue desde el turno anterior porque B no llegó: eso no se calla
+  -- ===== K4: A se quedó desde el turno anterior porque B no llegó =====
   x := pg_temp.sitio(co, sup, 40, false);
   perform private.start_tick();
-  r := pg_temp.t(r, 'K3d quien se quedó desde antes no apaga la roja de los 30 min',
-    exists (select 1 from public.alerts q where q.site_id = x.s and q.guard_id = x.b and q.severity = 'red' and private.relief_case_open(q)));
+  select * into al from public.alerts where site_id = x.s and guard_id = x.b;
+  r := pg_temp.t(r, 'K4a la roja suena como siempre (naranja y roja), es del mismo tipo y dice quién sigue en el puesto',
+    al.severity = 'red' and al.title = 'El relevo no llegó (30 min): Guarda A sigue en el puesto'
+    and private.alert_kind(al) = 'puesto_sigue_sin_guarda' and pg_temp.sonidos(al.id) = 2);
+  perform pg_temp.recibe(x.a, x.garita);
+  r := pg_temp.t(r, 'K4b A recibe otra vez: no es el relevo, sigue roja', pg_temp.motor(al.id) = 'nueva');
+  perform pg_temp.recibe(x.c, x.garita);
+  r := pg_temp.t(r, 'K4c C lo releva: deja de sonar y la falta de B queda por decidir', pg_temp.motor(al.id) = 'por_decidir');
+  x := pg_temp.sitio(co, sup, 40, false);
+  perform private.start_tick();
+  select * into al from public.alerts where site_id = x.s and guard_id = x.b;
+  perform pg_temp.como(x.a);
+  perform public.record_handover(gen_random_uuid(), x.garita, 'delivery', '[]'::jsonb);
+  reset role;
+  update public.post_handovers set created_at = now() - interval '6 minutes' where site_id = x.s and kind = 'delivery';
+  update public.post_handovers set created_at = now() - interval '9 hours' where site_id = x.s and kind = 'reception';
+  n := pg_temp.sonidos(al.id);
+  perform private.relief_tick();
+  r := pg_temp.t(r, 'K4d A entrega y se va: el mismo caso pasa a "Puesto sin guarda" y vuelve a sonar',
+    (select q.title = 'Puesto sin guarda' and q.severity = 'red' from public.alerts q where q.id = al.id) and pg_temp.sonidos(al.id) = n + 1);
+
+  -- ===== K5: iniciar turno no es recibir el puesto =====
+  x := pg_temp.sitio(co, sup, 40, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  perform private.start_tick();
+  select id into cb from public.alerts where site_id = x.s and guard_id = x.b;
+  perform pg_temp.inicia(x.b, x.s, 14.6);
+  r := pg_temp.t(r, 'K5a B inicia y no recibe: la roja sigue', pg_temp.motor(cb) = 'nueva');
+  perform pg_temp.recibe(x.b, x.garita);
+  r := pg_temp.t(r, 'K5b B recibe: se resuelve', (select q.resolved_at is not null from public.alerts q where q.id = cb));
+
+  x := pg_temp.sitio(co, sup, 40, true);
+  perform private.start_tick();
+  j := pg_temp.cierra(adm, x.s, x.a);
+  select id into cb from public.alerts where site_id = x.s and guard_id = x.b;
+  select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
+  perform pg_temp.como(sup);
+  perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
+  reset role;
+  perform pg_temp.inicia(x.b, x.s, 14.6);
+  r := pg_temp.t(r, 'K5c B inicia y no recibe: quien va al Portón no queda libre ni el caso "Cubierto"',
+    not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
+  perform pg_temp.recibe(x.b, x.garita);
+  r := pg_temp.t(r, 'K5d B recibe la Garita, no el Portón: la cobertura del Portón sigue', not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
+  perform pg_temp.recibe(x.b, x.porton);
+  r := pg_temp.t(r, 'K5e B recibe el Portón sin mandar ubicación, como hace la app: queda libre (el inicio ya lo ubicó en el sitio)', pg_temp.libre(uid));
+  r := pg_temp.t(r, 'K5f y se dice qué pasó', exists (select 1 from public.shift_events e where e.event = 'cover_ended' and e.shift_id = uid
+    and e.reason like '%Guarda B recibió Portón a las %'));
+
+  -- nada lo ubica en el sitio: quien cubre sigue
+  x := pg_temp.sitio(co, sup, 40, true);
+  select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
+  perform pg_temp.como(sup);
+  perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
+  reset role;
+  perform pg_temp.inicia(x.b, x.s, 14.9);
+  perform pg_temp.recibe(x.b, x.porton);
+  r := pg_temp.t(r, 'K5g inició lejos del sitio y recibe sin ubicación: la cobertura sigue', not pg_temp.libre(uid));
 
   raise exception E'\nINFORME:%', r;
 end $$;

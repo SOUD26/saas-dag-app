@@ -507,6 +507,64 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // ---------- "Voy a cubrir" va por puesto (contrato de turnos, R15) ----------
+  await paso('14. Dos puestos solos: el supervisor va a uno y el otro sigue en rojo', [sup], async () => {
+    const SITIO = 'PRUEBA Dos puestos';
+    const [guardId, supId] = await Promise.all(['username=eq.e2eguarda', 'full_name=eq.PRUEBA%20Supervisor'].map(
+      async (q) => (await api.rest('admin', `profiles?company_id=eq.${api.COMPANY}&${q}&select=id`))[0].id));
+    await setup.reset();
+    const previo = await api.rest('admin', `sites?company_id=eq.${api.COMPANY}&name=eq.${encodeURIComponent(SITIO)}&select=id`);
+    const sitio = previo[0] ? previo[0].id : await api.rpc('admin', 'save_site', {
+      p_site_id: null, p_submit: false,
+      p_payload: {
+        name: SITIO, lat: SITE_GEO.lat, lng: SITE_GEO.lng, radius_m: 300, address: 'Sitio de prueba automática (no es real)',
+        posts: ['E2E Garita', 'E2E Patio'].map((name) => ({ name, cover_from: '06:00', shift_hours: 12, guards_required: 1 })),
+      },
+    });
+    await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: true } });
+    const puestos = await api.rest('admin', `site_posts?site_id=eq.${sitio}&active=eq.true&select=id,name`);
+    await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [{ guard_id: guardId, post_id: puestos[0].id }] });
+    await api.rpc('admin', 'set_site_supervisors', { p_site: sitio, p_supervisor_ids: [supId] });
+    try {
+      await api.rpc('guard', 'record_verification', {
+        p_client_id: api.uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+        p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
+        p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
+      });
+      for (const p of puestos) {
+        await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: p.id, p_kind: 'reception', p_items: [] });
+        const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
+        await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Simulacro automatico: se fue sin entregar' });
+      }
+      const abiertas = () => api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&title=eq.Puesto%20sin%20guarda&select=post_id,severity,cover_state`);
+      const antes = await abiertas();
+      if (antes.length !== 2 || antes.some((a) => a.severity !== 'red')) throw new Error(`Se esperaban DOS rojas, una por puesto, y hay ${JSON.stringify(antes)}`);
+      await ui.recargar(sup);
+      await irAInicio(sup);
+      await ui.tap(sup, /Alertas/, { wait: 2500 });
+      await verRefrescando(sup, /Puesto sin guarda/);
+      await ui.tapText(sup, /Puesto sin guarda/, { wait: 4000 });
+      await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
+      // La ventana dice a qué puesto va: tiene que ser el de la alerta que tocó, y el otro no se toca.
+      const elegido = (await ui.see(sup, /Cubrir E2E (Garita|Patio)/)).match(/Cubrir (E2E (?:Garita|Patio))/)[1];
+      await ui.screenshot(sup, '14a-cubrir-un-puesto');
+      await escribir(sup, 'Simulacro automatico: voy a ese puesto');
+      await ui.tap(sup, 'Guardar', { wait: 4000 });
+      await ui.see(sup, /va en camino a cubrir el puesto · llega a las/);
+      const va = puestos.find((p) => p.name === elegido).id;
+      const despues = await abiertas();
+      const bien = despues.length === 2 && despues.every((a) => (a.post_id === va
+        ? a.severity === 'yellow' && a.cover_state === 'en_camino' : a.severity === 'red' && a.cover_state === null));
+      if (!bien) throw new Error(`Va a ${elegido}: solo ese puesto debía quedar en camino, y quedó ${JSON.stringify(despues)}`);
+    } finally {
+      await setup.reset();
+      await api.rest('admin', `shifts?site_id=eq.${sitio}&cancelled=eq.false`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
+      await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
+      await api.rpc('admin', 'set_site_supervisors', { p_site: sitio, p_supervisor_ids: [] });
+      await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
+    }
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();
