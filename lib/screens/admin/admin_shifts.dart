@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/app_sheet.dart';
+import '../../widgets/load_state.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
@@ -96,40 +97,57 @@ class _ShiftsViewState extends State<ShiftsView> {
   bool _upcoming = true;
 
   /// Turnos de días pasados: no vienen con el panel, se piden al abrir "Historial".
-  Future<List<AShift>>? _history;
+  List<AShift> _history = const [];
+  final LoadState _histState = LoadState();
+  bool _histAsked = false;
+  int _histReq = 0;
 
-  void _loadHistory() {
-    _history = loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId);
+  Future<void> _loadHistory() async {
+    _histAsked = true;
+    final req = ++_histReq;
+    try {
+      final h = await loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId);
+      if (!mounted || req != _histReq) return;
+      setState(() {
+        _history = h;
+        _histState.ok();
+      });
+    } catch (_) {
+      if (mounted && req == _histReq) setState(_histState.fail);
+    }
   }
 
   @override
   void didUpdateWidget(ShiftsView old) {
     super.didUpdateWidget(old);
     // El panel se recargó (p. ej. tras cubrir un turno o cerrar una ausencia): el historial también.
-    if (!identical(old.d, widget.d) && _history != null) _loadHistory();
+    if (old.d.companyId != widget.d.companyId) {
+      _history = const [];
+      _histState.reset();
+    }
+    if (!identical(old.d, widget.d) && _histAsked) _loadHistory();
   }
 
   Future<void> _reload() async {
+    final before = widget.d;
     await widget.reload();
-    if (mounted && _history != null) setState(_loadHistory);
+    // Si el panel no trajo datos nuevos, didUpdateWidget no la vuelve a pedir.
+    if (mounted && _histAsked && identical(before, widget.d)) await _loadHistory();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_upcoming) return _page(context, widget.d.shifts, failed: widget.d.shiftsFailed);
-    return FutureBuilder<List<AShift>>(
-      future: _history,
-      builder: (context, snap) => _page(
-        context,
-        [...widget.d.shifts, ...?snap.data],
-        failed: widget.d.shiftsFailed || snap.hasError,
-        loading: snap.connectionState != ConnectionState.done,
-        capped: (snap.data?.length ?? 0) >= kShiftHistoryLimit,
-      ),
+    final d = widget.d;
+    if (_upcoming) return _page(context, d.shifts, good: d.fresh(AdminPart.shifts));
+    return _page(
+      context,
+      [...d.shifts, ..._history],
+      good: d.fresh(AdminPart.shifts) && _histState.good,
+      history: true,
     );
   }
 
-  Widget _page(BuildContext context, List<AShift> all, {required bool failed, bool loading = false, bool capped = false}) {
+  Widget _page(BuildContext context, List<AShift> all, {required bool good, bool history = false}) {
     final d = widget.d;
     final t0 = todayStartUtc();
     final list = all
@@ -171,7 +189,7 @@ class _ShiftsViewState extends State<ShiftsView> {
               selected: !_upcoming,
               onSelected: (_) => setState(() {
                 _upcoming = false;
-                if (_history == null) _loadHistory();
+                if (!_histAsked) _loadHistory();
               }),
             ),
             ActionChip(
@@ -184,9 +202,12 @@ class _ShiftsViewState extends State<ShiftsView> {
       ),
     ];
 
-    if (failed) {
-      children.add(ShiftsFailedNotice(onRetry: _reload));
-    } else if (loading) {
+    // Los de hoy vienen con el panel, que ya dice arriba si son viejos. Los de días pasados se piden aparte.
+    if (history && _histState.failed) {
+      children.add(StaleStrip.card(since: _histState.at, what: 'historial', onRetry: _loadHistory));
+      children.add(const SizedBox(height: 10));
+    }
+    if (history && _histState.waiting) {
       children.add(const Padding(
         padding: EdgeInsets.symmetric(vertical: 32),
         child: Center(child: CircularProgressIndicator()),
@@ -216,7 +237,7 @@ class _ShiftsViewState extends State<ShiftsView> {
           child: ShiftTile(d: d, x: x, reload: _reload),
         ));
       }
-      if (capped) {
+      if (history && _history.length >= kShiftHistoryLimit) {
         children.add(const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
           child: Text('Se muestran los $kShiftHistoryLimit turnos más recientes de los últimos $kShiftHistoryDays días.',
@@ -225,50 +246,9 @@ class _ShiftsViewState extends State<ShiftsView> {
       }
     }
 
-    return AdminPage(onRefresh: _reload, children: children);
-  }
-}
-
-/// Aviso cuando la lista de turnos no cargó (el resto del panel sí). Nunca se muestra
-/// "No hay turnos" en ese caso: sería falso.
-class ShiftsFailedNotice extends StatelessWidget {
-  const ShiftsFailedNotice({super.key, required this.onRetry});
-  final Future<void> Function() onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF4E5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFF2B866)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB26A00)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'La lista de turnos no cargó. Las alertas y el resto del panel sí están al día.',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size(0, 44))),
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('Volver a cargar'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    return LoadScope(
+      good: good && LoadScope.of(context),
+      child: AdminPage(onRefresh: _reload, children: children),
     );
   }
 }
@@ -341,47 +321,83 @@ class ShiftLogSection extends StatefulWidget {
 
 class _ShiftLogSectionState extends State<ShiftLogSection> {
   /// Turnos de días pasados de este guarda: no vienen con el panel, se piden al abrir su ficha.
-  late Future<List<AShift>> _history = _load();
+  List<AShift> _history = const [];
+  final LoadState _state = LoadState();
 
-  Future<List<AShift>> _load() =>
-      loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+  /// Los de hoy vienen con el panel; si ahí no se renovaron, se piden aquí con Reintentar.
+  late List<AShift> _today = widget.d.shiftsOf(widget.guardId);
+  late final LoadState _todayState = () {
+    final at = widget.d.partAt(AdminPart.shifts);
+    final s = LoadState();
+    if (at != null) s.ok(now: at);
+    if (!widget.d.fresh(AdminPart.shifts)) s.fail();
+    return s;
+  }();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Si falló el panel entero, los de hoy tampoco son buenos aunque su parte diga que sí.
+    if (!_asked && !LoadScope.of(context)) _todayState.fail();
+    _asked = true;
+  }
+
+  Future<void> _loadToday() async {
+    try {
+      // La bitácora solo muestra los que ya empezaron.
+      final t = await loadShiftLog(
+          from: todayStartUtc(), before: DateTime.now().toUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+      if (!mounted) return;
+      setState(() {
+        _today = t;
+        _todayState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_todayState.fail);
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final h = await loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+      if (!mounted) return;
+      setState(() {
+        _history = h;
+        _state.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_state.fail);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     const title = Text('Bitácora de turnos ($kShiftHistoryDays días)', style: TextStyle(fontWeight: FontWeight.w700));
-    return FutureBuilder<List<AShift>>(
-      future: _history,
-      builder: (context, snap) {
-        if (snap.hasError || widget.d.shiftsFailed) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              title,
-              const SizedBox(height: 8),
-              ShiftsFailedNotice(onRetry: () async => setState(() => _history = _load())),
-            ],
-          );
-        }
-        if (snap.connectionState != ConnectionState.done) {
-          return const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              title,
-              SizedBox(height: 8),
-              Text('Cargando…', style: TextStyle(color: AppColors.muted)),
-            ],
-          );
-        }
-        return _body(context, title, snap.data ?? const []);
-      },
-    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      title,
+      const SizedBox(height: 8),
+      if (_todayState.failed)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: StaleStrip.card(since: _todayState.at, what: 'turno de hoy', onRetry: _loadToday),
+        ),
+      LoadGate.card(load: _state, onRetry: _load, builder: (context) => _body(context, _history)),
+    ]);
   }
 
-  Widget _body(BuildContext context, Widget title, List<AShift> history) {
+  Widget _body(BuildContext context, List<AShift> history) {
     final d = widget.d;
     final now = DateTime.now().toUtc();
     // Los de hoy vienen con el panel; los de días pasados, de la consulta de arriba.
-    final past = [...d.shiftsOf(widget.guardId), ...history]
+    final past = [..._today, ...history]
         .where((x) => !x.cancelled && x.startsAt.isBefore(now))
         .toList()
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
@@ -395,11 +411,8 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        title,
-        const SizedBox(height: 8),
         if (past.isEmpty)
-          const Text('Sin turnos registrados.',
-              style: TextStyle(color: AppColors.muted))
+          LoadScope(good: _state.good && _todayState.good, child: const NoneText('Sin turnos registrados.'))
         else ...[
           Wrap(
             spacing: 8,

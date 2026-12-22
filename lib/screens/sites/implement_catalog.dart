@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import 'site_data.dart';
 
@@ -21,7 +22,7 @@ class ImplementCatalogPage extends StatefulWidget {
 
 class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
   List<ImplType>? _types;
-  String? _error;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -35,11 +36,10 @@ class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
       if (!mounted) return;
       setState(() {
         _types = t;
-        _error = null;
+        _state.ok();
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _error = 'No se pudo cargar el catálogo.');
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -53,7 +53,7 @@ class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
 
   @override
   Widget build(BuildContext context) {
-    final types = _types;
+    final types = _types ?? const <ImplType>[];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Implementos'),
@@ -63,13 +63,10 @@ class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
         icon: const Icon(Icons.add_rounded),
         label: const Text('Nuevo'),
       ),
-      body: types == null
-          ? Center(
-              child: _error == null
-                  ? const CircularProgressIndicator(color: AppColors.navy)
-                  : Text(_error!),
-            )
-          : LayoutBuilder(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => LayoutBuilder(
               builder: (context, c) {
                 final side = ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
                 return ListView(
@@ -111,7 +108,7 @@ class _ImplementCatalogPageState extends State<ImplementCatalogPage> {
                   ],
                 );
               },
-            ),
+            )),
     );
   }
 }

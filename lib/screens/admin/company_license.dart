@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
 import 'admin_ui.dart';
 import 'staff_file.dart' show daysFromToday, fmtDate, isoDate, parseDmy, parseIsoDate, todayDate;
@@ -30,8 +31,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
   Map<String, dynamic>? _type;
   Map<String, dynamic>? _doc;
   List<Map<String, dynamic>> _snoozes = const [];
-  bool _loading = true;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
   bool _registering = false;
   final _number = TextEditingController();
@@ -80,16 +80,10 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
         _type = type;
         _doc = docs.isEmpty ? null : docs.first;
         _snoozes = [for (final s in snoozes) Map<String, dynamic>.from(s as Map)];
-        _loading = false;
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _failed = true;
-        });
-      }
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -309,14 +303,13 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
     final canSnooze = _doc != null && exp != null && (expired || daysFromToday(exp) > 7);
     return Scaffold(
       appBar: AppBar(title: Text((_type?['name'] as String?) ?? 'Licencia de operación')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.navy))
-          : _failed
-              ? Center(child: OutlinedButton(onPressed: _load, child: const Text('Reintentar')))
-              : AdminPage(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => AdminPage(
                   onRefresh: _load,
                   children: [
-                    Panel(
+                    EditLock(child: Panel(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         _status(),
                         if (_doc?['number'] != null)
@@ -364,9 +357,9 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                             ),
                         ],
                       ]),
-                    ),
+                    )),
                     const SectionHead('Registrar o renovar'),
-                    Panel(
+                    EditLock(child: Panel(
                       child: (_doc == null || _registering)
                           ? _registerForm()
                           : Align(
@@ -376,7 +369,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                                 child: const Text('Registrar renovación (licencia nueva)'),
                               ),
                             ),
-                    ),
+                    )),
                     if (_snoozes.isNotEmpty) ...[
                       const SectionHead('Avisos pospuestos'),
                       for (final s in _snoozes)
@@ -396,7 +389,7 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
                         ),
                     ],
                   ],
-                ),
+                )),
     );
   }
 }

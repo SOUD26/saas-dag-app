@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../sites/alert_chat.dart' show openAlertChat;
 import '../supervisor/shift_cover.dart' show showCoverDialog;
 import 'admin_ui.dart' show Panel, toast;
@@ -26,7 +27,7 @@ class ReliefContacts extends StatefulWidget {
 
 class _ReliefContactsState extends State<ReliefContacts> {
   Map<String, dynamic>? _data;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -38,9 +39,13 @@ class _ReliefContactsState extends State<ReliefContacts> {
   Future<void> _load() async {
     try {
       final r = await supabase.rpc('alert_contacts', params: {'p_alert_id': widget.alertId});
-      if (mounted) setState(() => _data = Map<String, dynamic>.from(r as Map));
+      if (!mounted) return;
+      setState(() {
+        _data = Map<String, dynamic>.from(r as Map);
+        _state.ok();
+      });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -106,8 +111,12 @@ class _ReliefContactsState extends State<ReliefContacts> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return const SizedBox.shrink();
-    if (_data == null) return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()));
+    // Que no se pudieran leer no puede pasar por "no hay a quién llamar".
+    return LoadGate.card(load: _state, what: 'a quién llamar', onRetry: _load, builder: _contacts);
+  }
+
+  Widget _contacts(BuildContext context) {
+    final good = LoadScope.of(context);
     final due = _list('due');
     final sups = _list('supervisors');
     final covering = widget.coverState == 'en_camino' || widget.coverState == 'cubierto';
@@ -124,11 +133,10 @@ class _ReliefContactsState extends State<ReliefContacts> {
         const SizedBox(height: 6),
         if (!covering)
           const Text('Debía llegar', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
-        if (due.isEmpty && !covering)
+        if (due.isEmpty && !covering && good)
           const Padding(
             padding: EdgeInsets.only(top: 4),
-            child: Text('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.',
-                style: TextStyle(color: AppColors.muted)),
+            child: NoneText('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.'),
           ),
         for (final g in (covering ? const <Map<String, dynamic>>[] : due))
           _person(g,
@@ -151,7 +159,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
               ]),
         if (!covering) const Divider(height: 24) else const SizedBox(height: 10),
         const Text('Supervisor del sitio', style: TextStyle(fontWeight: FontWeight.w800)),
-        if (sups.isEmpty)
+        if (sups.isEmpty && good)
           const Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text('Este sitio no tiene supervisor asignado.', style: TextStyle(color: AppColors.muted)),

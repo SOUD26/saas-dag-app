@@ -95,7 +95,7 @@ void main() {
 
   testWidgets('Lista: si no carga, lo dice (no desaparece ni dice que todos reciben)', (tester) async {
     await checkLayout(tester, () => const PushPeopleCard(testFailed: true), label: 'Lista fallo');
-    expect(find.text('No se pudo cargar quién recibe avisos. Toque actualizar.'), findsOneWidget);
+    expect(find.textContaining('No se pudo actualizar'), findsOneWidget);
     expect(find.textContaining('Todos tienen'), findsNothing);
   });
 }

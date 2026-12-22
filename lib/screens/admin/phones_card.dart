@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import 'admin_ui.dart' show Panel, Pill, toast;
 
@@ -69,7 +70,7 @@ class _PhonesRequestBannerState extends State<PhonesRequestBanner> {
       final n = (rows as List).where((r) => (r as Map)['status'] == 'pending').length;
       if (mounted && n != _pending) setState(() => _pending = n);
     } catch (_) {
-      // sin red: se queda lo último que se vio
+      // Se queda lo último que se vio; el fallo lo dice la tarjeta de teléfonos, que lee lo mismo.
     }
   }
 
@@ -126,7 +127,7 @@ class PhonesPage extends StatelessWidget {
 class _PhonesCardState extends State<PhonesCard> {
   List<Map<String, dynamic>>? _rows;
   bool? _required;
-  bool _failed = false; // no se pudo leer: NO se dibuja como "sin teléfonos" ni como "apagado"
+  final LoadState _state = LoadState(); // sin leerlo NO se dibuja como "sin teléfonos" ni como "apagado"
   bool _busy = false;
   Timer? _refresh;
 
@@ -135,6 +136,7 @@ class _PhonesCardState extends State<PhonesCard> {
     super.initState();
     _rows = widget.initialRows;
     _required = widget.initialRequired;
+    if (_rows != null) _state.ok();
     if (_rows == null) {
       _load();
       // Un pedido nuevo aparece solo, sin recargar la página.
@@ -160,10 +162,10 @@ class _PhonesCardState extends State<PhonesCard> {
       setState(() {
         _rows = [for (final r in (rows as List)) Map<String, dynamic>.from(r as Map)];
         _required = (c['phones_required'] as bool?) ?? false;
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -313,15 +315,7 @@ class _PhonesCardState extends State<PhonesCard> {
             const Expanded(child: Text('Teléfonos de la empresa', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
             if (pending > 0) Pill('$pending pide${pending == 1 ? '' : 'n'} registro', AppColors.warn),
           ]),
-          if (rows == null && _failed)
-            Row(children: [
-              const Expanded(
-                  child: Text('No se pudo leer la lista de teléfonos. Revisa tu conexión.', style: TextStyle(color: AppColors.muted))),
-              TextButton(onPressed: _load, child: const Text('Reintentar')),
-            ])
-          else if (rows == null)
-            const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator())
-          else ...[
+          LoadGate.card(load: _state, onRetry: _load, builder: (_) => EditLock(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Solo teléfonos de la empresa'),
@@ -340,7 +334,7 @@ class _PhonesCardState extends State<PhonesCard> {
                     style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700, fontSize: 13)),
               ),
             if (visible.isEmpty)
-              const Text('Todavía ningún guarda ha pedido registrar su teléfono. Cuando alguien intente iniciar turno con el interruptor encendido, el pedido aparece aquí.',
+              const NoneText('Todavía ningún guarda ha pedido registrar su teléfono. Cuando alguien intente iniciar turno con el interruptor encendido, el pedido aparece aquí.',
                   style: TextStyle(color: AppColors.muted, fontSize: 13)),
             for (final p in visible) _row(p),
             if (revoked > 0)
@@ -349,7 +343,7 @@ class _PhonesCardState extends State<PhonesCard> {
                 child: Text('$revoked dado${revoked == 1 ? '' : 's'} de baja (queda${revoked == 1 ? '' : 'n'} en la bitácora)',
                     style: const TextStyle(color: AppColors.muted, fontSize: 13)),
               ),
-          ],
+          ]))),
         ]),
       ),
     );

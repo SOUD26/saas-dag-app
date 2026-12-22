@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
 
 // Guardas ↔ sitio (tabla guard_sites). Los asigna solo el administrador:
@@ -91,18 +92,25 @@ Future<Set<String>?> editGuardSites(
     toast(context, 'La empresa aún no tiene sitios aprobados.');
     return null;
   }
-  final ids = [for (final s in sites) s.$1];
+  final List<(String, String)> all;
   final List<dynamic> posts;
   final List<dynamic> current;
   try {
-    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', ids).eq('active', true).order('sort_order').limit(kMaxRows);
-    current = await supabase.from('guard_sites').select('site_id, post_id').eq('guard_id', guardId).eq('active', true).limit(kMaxRows);
+    current = await supabase.from('guard_sites').select('site_id, post_id, sites(name)').eq('guard_id', guardId).eq('active', true).limit(kMaxRows);
+    // Guardar reemplaza la lista entera: un sitio suyo que la pantalla todavía no conoce también va, o se le quitaría.
+    all = [
+      ...sites,
+      for (final c in current)
+        if (!sites.any((s) => s.$1 == c['site_id']))
+          (c['site_id'] as String, ((c['sites'] as Map?)?['name'] as String?) ?? 'Sitio'),
+    ];
+    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).order('sort_order').limit(kMaxRows);
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
     return null;
   }
   if (!context.mounted) return null;
-  final rows = [for (final s in sites) _Row(s.$1, s.$2)];
+  final rows = [for (final s in all) _Row(s.$1, s.$2)];
   for (final c in current) {
     for (final r in rows) {
       if (r.id == c['site_id']) {
@@ -154,6 +162,7 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
   List<Map<String, dynamic>>? _guards; // todos los guardas de la empresa
   List<Map<String, dynamic>> _posts = const [];
   Map<String, String> _assigned = const {}; // guarda -> puesto ('' = sin puesto)
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -177,9 +186,10 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
         _guards = [for (final x in g) Map<String, dynamic>.from(x)];
         _posts = [for (final x in p) Map<String, dynamic>.from(x)];
         _assigned = {for (final x in a) x['guard_id'] as String: (x['post_id'] as String?) ?? _noPost};
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _guards = const []);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -245,14 +255,16 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
             Row(children: [
               const Expanded(child: Text('Guardas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
               TextButton.icon(
-                onPressed: (_busy || guards == null) ? null : _edit,
+                // Sin saber quién está asignado hoy no se edita: guardar quitaría a los que ya están.
+                onPressed: (_busy || !_state.good) ? null : _edit,
                 icon: const Icon(Icons.group_add_rounded),
                 label: const Text('Asignar'),
               ),
             ]),
-            if (guards == null)
+            if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+            if (_state.waiting)
               const LinearProgressIndicator()
-            else if (mine.isEmpty)
+            else if (_state.good && mine.isEmpty)
               const Text(
                 'Sin guardas: nadie puede iniciar turno en este sitio.',
                 style: TextStyle(color: kWarn, fontWeight: FontWeight.w600),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 
 /// Estado de los interruptores de una empresa, tal como los guarda el servidor.
@@ -28,7 +29,7 @@ class CompanyRulesCard extends StatefulWidget {
 
 class _CompanyRulesCardState extends State<CompanyRulesCard> {
   CompanyRules? _r;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -36,6 +37,7 @@ class _CompanyRulesCardState extends State<CompanyRulesCard> {
     super.initState();
     if (widget.testRules != null) {
       _r = widget.testRules;
+      _state.ok();
     } else {
       _load();
     }
@@ -57,7 +59,7 @@ class _CompanyRulesCardState extends State<CompanyRulesCard> {
       ];
       if (!mounted) return;
       setState(() {
-        _failed = false;
+        _state.ok();
         _r = CompanyRules(
           newEngine: eng?['new_engine'] == true,
           strictStart: sh?['strict_start'] == true,
@@ -66,7 +68,7 @@ class _CompanyRulesCardState extends State<CompanyRulesCard> {
         );
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -95,18 +97,11 @@ class _CompanyRulesCardState extends State<CompanyRulesCard> {
 
   @override
   Widget build(BuildContext context) {
-    final r = _r;
-    if (r == null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: _failed
-            ? Row(children: [
-                const Expanded(child: Text('No se pudieron leer las reglas de la empresa.', style: TextStyle(color: AppColors.muted))),
-                TextButton(onPressed: _load, child: const Text('Reintentar')),
-              ])
-            : const LinearProgressIndicator(),
-      );
-    }
+    return LoadGate.card(
+        load: _state, what: 'reglas de la empresa', onRetry: _load, builder: (_) => EditLock(child: _rules(_r!)));
+  }
+
+  Widget _rules(CompanyRules r) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Reglas de la empresa', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
       const SizedBox(height: 4),

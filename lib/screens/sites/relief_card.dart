@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import '../../util/clock.dart';
 
@@ -25,6 +26,7 @@ class ReliefSiteCard extends StatefulWidget {
 
 class _ReliefSiteCardState extends State<ReliefSiteCard> {
   List<Map<String, dynamic>> _rows = [];
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -37,9 +39,12 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     try {
       final r = await supabase.rpc('relief_status', params: {'p_site': widget.siteId});
       if (!mounted) return;
-      setState(() => _rows = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)]);
+      setState(() {
+        _rows = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+        _state.ok();
+      });
     } catch (_) {
-      // Sin la tarjeta si falla.
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -89,7 +94,11 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (_rows.isEmpty) return const SizedBox.shrink();
+    // Sin la tarjeta no hay relevo pendiente; si no se pudo saber, se dice.
+    final strip = StaleStrip.card(since: _state.at, what: 'relevo pendiente', onRetry: _load);
+    if (_rows.isEmpty) {
+      return _state.failed ? Padding(padding: const EdgeInsets.only(bottom: 14), child: strip) : const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -103,6 +112,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
                 child: Text('Relevo pendiente', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               ),
             ]),
+            if (_state.failed) strip,
             for (final r in _rows) _post(r),
           ],
         ),

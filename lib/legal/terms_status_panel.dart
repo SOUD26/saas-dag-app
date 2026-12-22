@@ -5,6 +5,7 @@ import '../screens/admin/admin_ui.dart' show Panel, kOk, kWarn;
 import '../screens/admin/staff_file.dart' show fmtDate;
 import '../supabase.dart';
 import '../theme.dart';
+import '../widgets/load_state.dart';
 
 class TermsStatusPanel extends StatefulWidget {
   const TermsStatusPanel({super.key, required this.companyId});
@@ -15,7 +16,8 @@ class TermsStatusPanel extends StatefulWidget {
 }
 
 class _TermsStatusPanelState extends State<TermsStatusPanel> {
-  List<Map<String, dynamic>>? _rows;
+  List<Map<String, dynamic>> _rows = const [];
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -31,9 +33,13 @@ class _TermsStatusPanelState extends State<TermsStatusPanel> {
           .eq('company_id', widget.companyId)
           .order('accepted_at', ascending: false)
           .limit(10);
-      if (mounted) setState(() => _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)]);
+      if (!mounted) return;
+      setState(() {
+        _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)];
+        _state.ok();
+      });
     } catch (_) {
-      if (mounted) setState(() => _rows = const []);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -41,11 +47,9 @@ class _TermsStatusPanelState extends State<TermsStatusPanel> {
   Widget build(BuildContext context) {
     final rows = _rows;
     return Panel(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (rows == null)
-          const Text('Cargando…', style: TextStyle(color: AppColors.muted))
-        else if (rows.isEmpty)
-          const Text('Ningún administrador ha aceptado los términos todavía.',
+      child: LoadGate.card(load: _state, onRetry: _load, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (rows.isEmpty)
+          const NoneText('Ningún administrador ha aceptado los términos todavía.',
               style: TextStyle(color: kWarn, fontWeight: FontWeight.w700))
         else ...[
           const Text('Términos aceptados', style: TextStyle(color: kOk, fontWeight: FontWeight.w700)),
@@ -55,7 +59,7 @@ class _TermsStatusPanelState extends State<TermsStatusPanel> {
               style: const TextStyle(color: AppColors.muted),
             ),
         ],
-      ]),
+      ])),
     );
   }
 }

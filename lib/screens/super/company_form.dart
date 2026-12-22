@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
 import '../../widgets/phone.dart';
 import '../admin/admin_ui.dart';
@@ -64,6 +65,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   @override
   void initState() {
     super.initState();
+    _loadCountries();
     PhoneRules.forCountry(_country).then((r) {
       if (mounted && r != null) {
         setState(() {
@@ -72,9 +74,17 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
         });
       }
     });
-    loadCountries().then((l) {
-      if (mounted && l.isNotEmpty) setState(() => _countries = l);
-    }).catchError((_) {}); // sin lista: queda Guatemala
+  }
+
+  final LoadState _countriesState = LoadState();
+  Future<void> _loadCountries() async {
+    final r = await loadPart(loadCountries());
+    if (!mounted) return;
+    setState(() {
+      final l = r.or(const []);
+      if (l.isNotEmpty) _countries = l;
+      r.mark(_countriesState);
+    });
   }
 
   @override
@@ -222,6 +232,12 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
                       onSelectionChanged: _busy ? null : (v) => setState(() => _kind = v.first),
                     ),
                   ),
+                  if (_countriesState.failed)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: StaleStrip.card(
+                          since: _countriesState.at, what: 'lista de países', onRetry: _loadCountries),
+                    ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: DropdownButtonFormField<String>(

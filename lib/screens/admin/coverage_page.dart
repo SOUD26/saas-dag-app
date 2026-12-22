@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_data.dart';
 import 'admin_ui.dart';
 import '../../util/clock.dart';
@@ -24,7 +25,7 @@ class CoveragePage extends StatefulWidget {
 class _CoveragePageState extends State<CoveragePage> {
   int _days = 30;
   List<Map<String, dynamic>>? _rows;
-  String? _error;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -33,6 +34,7 @@ class _CoveragePageState extends State<CoveragePage> {
   }
 
   Future<void> _load() async {
+    final days = _days;
     try {
       final since = DateTime.now().toUtc().subtract(Duration(days: _days)).toIso8601String();
       var q = supabase
@@ -45,13 +47,13 @@ class _CoveragePageState extends State<CoveragePage> {
       final cid = widget.d.companyId;
       if (cid != null) q = q.eq('company_id', cid);
       final rows = await q.order('started_at', ascending: false).limit(500);
-      if (!mounted) return;
+      if (!mounted || days != _days) return; // ya se eligió otro período
       setState(() {
         _rows = [for (final r in rows) Map<String, dynamic>.from(r)];
-        _error = null;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se pudo cargar. Revisa tu conexión.');
+      if (mounted && days == _days) setState(_state.fail);
     }
   }
 
@@ -80,11 +82,11 @@ class _CoveragePageState extends State<CoveragePage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     final covered = <String, int>{};
     final owed = <String, int>{};
     final names = <String, String>{};
-    for (final r in rows ?? const <Map<String, dynamic>>[]) {
+    for (final r in rows) {
       final m = _minutes(r);
       final c = r['covering_id'] as String;
       covered[c] = (covered[c] ?? 0) + m;
@@ -99,9 +101,7 @@ class _CoveragePageState extends State<CoveragePage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Relevos cubiertos')),
-      body: rows == null
-          ? Center(child: _error != null ? Text(_error!) : const CircularProgressIndicator())
-          : RefreshIndicator(
+      body: RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -115,6 +115,7 @@ class _CoveragePageState extends State<CoveragePage> {
                           setState(() {
                             _days = n;
                             _rows = null;
+                            _state.reset();
                           });
                           _load();
                         },
@@ -127,6 +128,7 @@ class _CoveragePageState extends State<CoveragePage> {
                     style: TextStyle(color: AppColors.muted, fontSize: 13),
                   ),
                   const SizedBox(height: 12),
+                  LoadGate.card(load: _state, onRetry: _load, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (rows.isEmpty)
                     const Panel(child: EmptyState(Icons.verified_rounded, 'Ningún relevo cubierto en este período.'))
                   else ...[
@@ -177,6 +179,7 @@ class _CoveragePageState extends State<CoveragePage> {
                         ),
                       ),
                   ],
+                  ])),
                 ],
               ),
             ),

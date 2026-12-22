@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
 import 'case_rings.dart';
@@ -93,25 +94,21 @@ String roleLabel(String? r) {
 
 String? _myRole;
 
-/// Rol de quien usa la app: 'admin' | 'supervisor' | 'monitor' | otro.
+/// Rol de quien usa la app: 'admin' | 'supervisor' | 'monitor' | otro. Si no se pudo preguntar, falla: con un rol
+/// inventado desaparecerían los botones de atender sin decir por qué.
 Future<String> currentCaseRole() async {
   if (_myRole != null) return _myRole!;
-  try {
-    final me = supabase.auth.currentUser?.id;
-    if (me == null) return 'other';
-    final r = await supabase.from('profiles').select('role').eq('id', me).maybeSingle();
-    final v = r?['role'] as String?;
-    _myRole = v == 'company_admin' || v == 'super_admin'
-        ? 'admin'
-        : v == 'supervisor'
-            ? 'supervisor'
-            : v == 'monitoreo'
-                ? 'monitor'
-                : 'other';
-  } catch (_) {
-    return 'other';
-  }
-  return _myRole!;
+  final me = supabase.auth.currentUser?.id;
+  if (me == null) return 'other';
+  final r = await supabase.from('profiles').select('role').eq('id', me).maybeSingle();
+  final v = r?['role'] as String?;
+  return _myRole = v == 'company_admin' || v == 'super_admin'
+      ? 'admin'
+      : v == 'supervisor'
+          ? 'supervisor'
+          : v == 'monitoreo'
+              ? 'monitor'
+              : 'other';
 }
 
 String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
@@ -431,7 +428,11 @@ class _CasePanelState extends State<CasePanel> {
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
-  bool _loaded = false;
+  final LoadState _state = LoadState();
+  // Lo que se pide aparte conserva lo último que se vio y su hora: si falla, no se vuelve "no hay".
+  final LoadState _consState = LoadState();
+  final LoadState _ringsState = LoadState();
+  final LoadState _moreState = LoadState();
   bool _busy = false;
 
   @override
@@ -448,6 +449,8 @@ class _CasePanelState extends State<CasePanel> {
     AlertLive.instance.stop();
     super.dispose();
   }
+
+  static Future<PartResult<T>> _none<T>(T v) => Future.value(PartResult.ok(v));
 
   Future<void> _load() async {
     try {
@@ -474,77 +477,74 @@ class _CasePanelState extends State<CasePanel> {
       // Segunda tanda, también a la vez: lo que depende de la alerta o del rol. Cada dato es opcional.
       // El nombre lo da una función del servidor, y solo a quien ya puede ver la alerta (monitoreo no abre perfiles).
       final nameF = a?['guard_id'] == null
-          ? Future<String?>.value()
-          : runOnce(supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId}))
-              .then<String?>((v) => v as String?, onError: (_) => null);
+          ? _none<String?>(null)
+          : loadPart(runOnce(supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId})).then((v) => v as String?));
       final pp = a?['photo_path'] as String?;
       final photoF = pp == null
-          ? Future<String?>.value()
-          : supabase.storage
-              .from('incident_photos')
-              .createSignedUrl(pp, 3600)
-              .then<String?>((v) => v, onError: (_) => null);
+          ? _none<String?>(null)
+          : loadPart<String?>(supabase.storage.from('incident_photos').createSignedUrl(pp, 3600));
       final seesCons = role == 'admin' || role == 'supervisor';
       final consF = !seesCons
-          ? Future<Map<String, dynamic>?>.value()
-          : runOnce(supabase
+          ? _none<Map<String, dynamic>?>(null)
+          : loadPart<Map<String, dynamic>?>(runOnce(supabase
                   .from('case_consequences')
                   .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
                   .eq('alert_id', widget.alertId)
                   .neq('state', 'void')
-                  .maybeSingle())
-              .then<Map<String, dynamic>?>((c) => c == null ? null : Map<String, dynamic>.from(c), onError: (_) => null);
+                  .maybeSingle()));
       final consEvF = !seesCons
-          ? Future.value(const <Map<String, dynamic>>[])
-          : runOnce(supabase
+          ? _none(const <Map<String, dynamic>>[])
+          : loadPart(runOnce(supabase
                   .from('case_consequence_events')
                   .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
                   .eq('alert_id', widget.alertId)
                   .order('created_at', ascending: false)
                   .limit(kHistoryRows))
-              .then<List<Map<String, dynamic>>>((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)],
-                  onError: (_) => const <Map<String, dynamic>>[]);
+              .then((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)]));
       // A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
       final seesRings = role == 'admin' || role == 'supervisor' || role == 'monitor';
       final ringsF = !seesRings
-          ? Future.value(const <Map<String, dynamic>>[])
-          : runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId})).then<List<Map<String, dynamic>>>(
-              (v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)],
-              onError: (_) => const <Map<String, dynamic>>[]);
+          ? _none(const <Map<String, dynamic>>[])
+          : loadPart(runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId}))
+              .then((v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)]));
       // Pánico: a cuántos se les confirmó el SMS que mandó el teléfono (lo dice el teléfono; null = no mandó).
       final smsF = !seesRings || a?['source'] != 'panic' || a?['source_id'] == null
-          ? Future<Map<String, dynamic>?>.value()
-          : runOnce(supabase.from('panic_events').select().eq('id', a!['source_id'] as Object).maybeSingle())
-              .then<Map<String, dynamic>?>((v) => v, onError: (_) => _sms);
+          ? _none<Map<String, dynamic>?>(null)
+          : loadPart<Map<String, dynamic>?>(
+              runOnce(supabase.from('panic_events').select().eq('id', a!['source_id'] as Object).maybeSingle()));
       // Alerta de presencia: si la causa terminó sola, cuánto duró y qué dijeron el guarda y su teléfono.
       final returnF = a?['source'] != 'presence'
-          ? Future<AlertReturn?>.value()
-          : AlertReturn.load(widget.alertId).then<AlertReturn?>((v) => v, onError: (_) => _return);
+          ? _none<AlertReturn?>(null)
+          : loadPart<AlertReturn?>(AlertReturn.load(widget.alertId));
       await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF, returnF, smsF]);
       final sms = await smsF;
-      final ret = await returnF;
+      final retP = await returnF;
       final rings = await ringsF;
       final guardName = await nameF;
       final photoUrl = await photoF;
       final cons = await consF;
       final consEv = await consEvF;
       if (!mounted) return;
+      final ret = retP.or(_return);
       setState(() {
-        _cons = cons;
-        _consEvents = consEv;
-        _rings = rings;
-        _sms = sms;
+        _cons = cons.or(_cons);
+        _consEvents = consEv.or(_consEvents);
+        cons.ok && consEv.ok ? _consState.ok() : _consState.fail();
+        _rings = rings.or(_rings);
+        rings.mark(_ringsState);
+        _sms = sms.or(_sms);
         _return = ret;
+        sms.ok && retP.ok && guardName.ok ? _moreState.ok() : _moreState.fail();
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
-        _guardName = guardName;
-        _photoUrl = photoUrl;
+        _guardName = guardName.or(_guardName);
+        _photoUrl = photoUrl.or(_photoUrl);
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
-        _loaded = true;
+        _state.ok();
       });
       widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open', AlertCard.parse(a?['alert_card']));
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -656,21 +656,28 @@ class _CasePanelState extends State<CasePanel> {
     final c = _cons;
     final isAdmin = _role == 'admin';
     final st = c?['state'] as String?;
-    final col = consequenceStateColor(st);
+    // Sin saber qué se decidió, no se dice "por decidir" ni se ofrece decidir otra vez.
+    final sure = _consState.good && _state.good;
+    final col = c == null && !sure ? AppColors.muted : consequenceStateColor(st);
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: col)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Consecuencia · ${c == null ? 'Por decidir' : consequenceStateLabel(st)}',
+        Text('Consecuencia · ${c != null ? consequenceStateLabel(st) : sure ? 'Por decidir' : kNoData}',
             style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 15)),
-        if (c == null)
+        if (_consState.failed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: StaleStrip.card(since: _consState.at, what: 'consecuencia', onRetry: _load),
+          ),
+        if (c == null && sure)
           const Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text('Falta decidir qué pasa con esta falta: llamada verbal, amonestación escrita, daño registrado u otra.',
                 style: TextStyle(fontSize: 13)),
           )
-        else ...[
+        else if (c != null) ...[
           const SizedBox(height: 4),
           Text(consequenceLabel(c['kind'] as String?), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           if ((c['damage_description'] as String?)?.isNotEmpty == true)
@@ -683,7 +690,7 @@ class _CasePanelState extends State<CasePanel> {
           if (st == 'disagreed')
             Text('Versión del guarda: "${c['guard_comment'] ?? ''}"', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
         ],
-        if (c == null || isAdmin) ...[
+        if (sure && (c == null || isAdmin)) ...[
           const SizedBox(height: 8),
           FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: c == null ? kOrange : null),
@@ -718,7 +725,14 @@ class _CasePanelState extends State<CasePanel> {
   @override
   Widget build(BuildContext context) {
     final a = _a;
-    if (!_loaded || a == null) return const SizedBox.shrink();
+    if (a == null) {
+      // Sin expediente no se esconde el fallo: parecería que la alerta no tiene caso.
+      return _state.failed
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: StaleStrip.card(since: _state.at, what: 'expediente', onRetry: _load))
+          : const SizedBox.shrink();
+    }
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
     final suggested = a['suggested_fault'] as String?;
@@ -757,6 +771,11 @@ class _CasePanelState extends State<CasePanel> {
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_state.failed)
+          ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 8)]
+        else
+          for (final (s, what) in [(_ringsState, 'a quién se avisó'), (_moreState, 'detalle del aviso')])
+            if (s.failed) ...[StaleStrip.card(since: s.at, what: what, onRetry: _load), const SizedBox(height: 8)],
         _report(a),
         Row(children: [
           Icon(st.$3, color: st.$2),

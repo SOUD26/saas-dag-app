@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_ui.dart' show Panel, Pill;
 
 /// Panel "Alertas y tiempos" del motor nuevo de alertas (contrato v2 §2), SOLO LECTURA en el paso 2.
@@ -23,6 +24,7 @@ class AlertCatalogCard extends StatefulWidget {
 
 class _AlertCatalogCardState extends State<AlertCatalogCard> {
   List<Map<String, dynamic>>? _rows;
+  final LoadState _state = LoadState();
   bool _open = false;
 
   @override
@@ -30,6 +32,7 @@ class _AlertCatalogCardState extends State<AlertCatalogCard> {
     super.initState();
     if (widget.testRows != null) {
       _rows = widget.testRows;
+      _state.ok();
       _open = true;
       return;
     }
@@ -39,9 +42,13 @@ class _AlertCatalogCardState extends State<AlertCatalogCard> {
   Future<void> _load() async {
     try {
       final r = await supabase.rpc('alert_catalog');
-      if (mounted && r is List) setState(() => _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)]);
+      if (!mounted) return;
+      setState(() {
+        _rows = [for (final x in r as List) Map<String, dynamic>.from(x as Map)];
+        _state.ok();
+      });
     } catch (_) {
-      // Sin permiso o sin conexión: la tarjeta no se muestra (no hay nada que hacer en ella).
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -142,6 +149,12 @@ class _AlertCatalogCardState extends State<AlertCatalogCard> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
+    if (_state.failed) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: StaleStrip.card(since: _state.at, what: 'alertas y tiempos', onRetry: _load),
+      );
+    }
     if (rows == null || rows.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),

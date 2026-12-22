@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import 'site_data.dart' show siteDbError;
@@ -15,26 +16,24 @@ import 'site_data.dart' show siteDbError;
 //   número de caso y avisa de inmediato. La novedad original no se borra.
 // Todo lo decide el servidor (novelty_counts, site_novelties, novelty_set_visible, novelty_to_incident).
 
-/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio. Sin señal o ante cualquier falla, vacío.
+/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio.
 Future<Map<String, int>> loadNoveltyCounts() async {
-  try {
-    final rows = await supabase.rpc('novelty_counts');
-    return {
-      for (final r in (rows as List<dynamic>))
-        (r as Map)['site_id'] as String: ((r['unseen'] as num?) ?? 0).toInt(),
-    };
-  } catch (_) {
-    return const {};
-  }
+  final rows = await supabase.rpc('novelty_counts');
+  return {
+    for (final r in (rows as List<dynamic>))
+      (r as Map)['site_id'] as String: ((r['unseen'] as num?) ?? 0).toInt(),
+  };
 }
 
-/// Contador discreto: neutro (no rojo, no suena), solo dice cuántas hay sin abrir.
+/// Contador discreto: neutro (no rojo, no suena), solo dice cuántas hay sin abrir. null = no se pudo contar: "—".
 class NoveltyBadge extends StatelessWidget {
   const NoveltyBadge(this.count, {super.key});
-  final int count;
+  final int? count;
 
   @override
   Widget build(BuildContext context) {
+    final count = this.count;
+    if (count == null) return const Text(kNoData, style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w800));
     if (count <= 0) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
@@ -71,7 +70,7 @@ final _compact = ButtonStyle(minimumSize: WidgetStateProperty.all(const Size(0, 
 
 class _NoveltiesCardState extends State<NoveltiesCard> {
   List<Map<String, dynamic>>? _rows;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   String? _busy;
 
   @override
@@ -82,7 +81,10 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
 
   Future<void> _load() async {
     if (widget.testRows != null) {
-      setState(() => _rows = widget.testRows);
+      setState(() {
+        _rows = widget.testRows;
+        _state.ok();
+      });
       return;
     }
     try {
@@ -90,13 +92,17 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
       if (!mounted) return;
       setState(() {
         _rows = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
-        _failed = false;
+        _state.ok();
       });
       // Al abrirla, el contador de esta persona vuelve a cero. Las "Nueva" de esta vista se quedan marcadas.
-      await supabase.rpc('novelty_mark_seen', params: {'p_site': widget.siteId});
-      await widget.onChanged?.call();
+      try {
+        await supabase.rpc('novelty_mark_seen', params: {'p_site': widget.siteId});
+        await widget.onChanged?.call();
+      } catch (_) {
+        // La lista sí cargó. El contador las sigue dando por nuevas: se intenta otra vez al volver a abrirla.
+      }
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -223,20 +229,15 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
         const SizedBox(height: 4),
         const Text('Notas del guarda en la bitácora. No suenan ni escalan: si algo es grave, tóquelo como incidente.',
             style: TextStyle(fontSize: 13, color: AppColors.muted)),
-        if (_failed)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('No se pudieron cargar. Revisa tu conexión.', style: TextStyle(color: AppColors.muted)),
-          )
-        else if (rows == null)
-          const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator())
-        else if (rows.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('Sin novedades todavía.', style: TextStyle(color: AppColors.muted)),
-          )
-        else
-          for (final n in rows) _row(n),
+        LoadGate.card(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (rows!.isEmpty)
+              const Padding(padding: EdgeInsets.only(top: 10), child: NoneText('Sin novedades todavía.')),
+            for (final n in rows) _row(n),
+          ]),
+        ),
       ]),
     );
   }

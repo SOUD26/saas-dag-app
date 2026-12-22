@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import 'admin_ui.dart' show Panel, toast;
 
@@ -26,14 +27,14 @@ class TimeFormatCard extends StatefulWidget {
 
 class _TimeFormatCardState extends State<TimeFormatCard> {
   String? _format; // '12h' | '24h'
-  bool _failed = false; // no se pudo leer: NO se dibuja como si fuera 12 h
+  final LoadState _state = LoadState(); // sin leerlo NO se dibuja como si fuera 12 h
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _format = widget.initialFormat;
-    if (_format == null) _load();
+    _format == null ? _load() : _state.ok();
   }
 
   Future<void> _load() async {
@@ -44,10 +45,10 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
       if (!mounted) return;
       setState(() {
         _format = (c['time_format'] as String?) == '24h' ? '24h' : '12h';
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -87,17 +88,10 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
           const Text('Así ven la hora todos en tu empresa: administración, supervisores, guardas, monitoreo y clientes.',
               style: TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 10),
-          if (f == null && _failed)
-            Row(children: [
-              const Expanded(
-                  child: Text('No se pudo leer el formato de hora. Revisa tu conexión.',
-                      style: TextStyle(color: AppColors.muted))),
-              TextButton(onPressed: _load, child: const Text('Reintentar')),
-            ])
-          else if (f == null)
-            const LinearProgressIndicator()
-          else
-            Wrap(spacing: 8, runSpacing: 8, children: [
+          LoadGate.card(
+            load: _state,
+            onRetry: _load,
+            builder: (_) => Wrap(spacing: 8, runSpacing: 8, children: [
               ChoiceChip(
                 label: const Text('12 horas · 3:05 PM'),
                 selected: f == '12h',
@@ -109,6 +103,7 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
                 onSelected: _busy ? null : (_) => _save('24h'),
               ),
             ]),
+          ),
         ]),
       ),
     );

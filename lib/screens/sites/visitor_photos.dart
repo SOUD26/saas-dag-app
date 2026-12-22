@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import '../admin/staff_file.dart' show fmtDpi;
 import '../guard/readers.dart' show fmtPlate;
@@ -86,7 +87,7 @@ class VisitorPhotosPage extends StatefulWidget {
 
 class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
   List<Map<String, dynamic>>? _rows;
-  String? _error;
+  final LoadState _state = LoadState();
   int _days = 30;
   bool _busy = false;
 
@@ -108,10 +109,10 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
       if (!mounted) return;
       setState(() {
         _rows = rows;
-        _error = null;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se pudieron cargar las fotos.');
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -150,14 +151,15 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title ?? 'Fotos de documentos'),
       ),
-      body: rows == null
-          ? Center(child: _error == null ? const CircularProgressIndicator(color: AppColors.navy) : Text(_error!))
-          : LayoutBuilder(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => LayoutBuilder(
               builder: (context, c) {
                 final side = ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
                 return RefreshIndicator(
@@ -242,7 +244,7 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
                   ),
                 );
               },
-            ),
+            )),
     );
   }
 

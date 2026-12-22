@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 
 /// La foto que el guarda se tomó al confirmar su turno ("Sigo en el puesto", o al iniciar sin GPS). Todavía no hay
 /// reconocimiento automático: la compara una persona. Sin foto no se muestra nada.
@@ -15,7 +17,8 @@ class ShiftFacePhoto extends StatefulWidget {
 
 class _ShiftFacePhotoState extends State<ShiftFacePhoto> {
   String? _url;
-  String? _problem;
+  bool _onItsWay = false; // el guarda la tomó, pero el archivo no ha llegado
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -24,7 +27,6 @@ class _ShiftFacePhotoState extends State<ShiftFacePhoto> {
   }
 
   Future<void> _load() async {
-    String? path;
     try {
       final e = await supabase
           .from('shift_events')
@@ -35,31 +37,42 @@ class _ShiftFacePhotoState extends State<ShiftFacePhoto> {
           .order('happened_at')
           .limit(1)
           .maybeSingle();
-      if (e?['source_id'] == null) return;
+      if (e?['source_id'] == null) return _done();
       final v = await supabase.from('shift_verifications').select('photo_path').eq('id', e!['source_id'] as String).maybeSingle();
-      path = v?['photo_path'] as String?;
-      if (path == null) return;
+      final path = v?['photo_path'] as String?;
+      if (path == null) return _done();
       final url = await supabase.storage.from('incident_photos').createSignedUrl(path, 3600);
-      if (mounted) setState(() => _url = url);
+      _done(url: url);
+    } on StorageException catch (e) {
+      if (e.statusCode == '404' || e.message.toLowerCase().contains('not found')) return _done(onItsWay: true);
+      if (mounted) setState(_state.fail);
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _problem = path == null
-          ? 'No se pudo revisar si hay foto. Revise su conexión.'
-          : 'El guarda tomó la foto, pero todavía no ha llegado de su teléfono.');
+      if (mounted) setState(_state.fail);
     }
+  }
+
+  void _done({String? url, bool onItsWay = false}) {
+    if (!mounted) return;
+    setState(() {
+      _url = url;
+      _onItsWay = onItsWay;
+      _state.ok();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_url == null && _problem == null) return const SizedBox.shrink();
+    if (_url == null && !_onItsWay && !_state.failed) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Foto al confirmar el turno', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
-        if (_url == null)
-          Text(_problem!, style: const TextStyle(color: AppColors.muted))
-        else
+        if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+        if (_onItsWay)
+          const Text('El guarda tomó la foto, pero todavía no ha llegado de su teléfono.',
+              style: TextStyle(color: AppColors.muted))
+        else if (_url != null)
           GestureDetector(
             onTap: () => showDialog<void>(
               context: context,

@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 import '../../util/clock.dart';
 import 'cover_arrive.dart' show askLocationForCover, coverChanged;
@@ -326,6 +327,7 @@ class SiteCoverButton extends StatefulWidget {
 
 class _SiteCoverButtonState extends State<SiteCoverButton> {
   bool _show = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -342,15 +344,21 @@ class _SiteCoverButtonState extends State<SiteCoverButton> {
   Future<void> _load() async {
     try {
       final o = await _coverOptions(widget.siteId);
-      if (mounted) setState(() => _show = o.shifts.isNotEmpty || o.posts.isNotEmpty);
-    } catch (e) {
-      // Sin señal o servidor anterior: queda como estaba. La alerta también tiene "Voy a cubrir".
-      debugPrint('Cubrir turno: no se pudo preguntar ($e)');
+      if (!mounted) return;
+      setState(() {
+        _show = o.shifts.isNotEmpty || o.posts.isNotEmpty;
+        _state.ok();
+      });
+    } catch (_) {
+      // Sin botón y sin decir nada parecería que no falta nadie.
+      if (mounted) setState(_state.fail);
     }
   }
 
   @override
-  Widget build(BuildContext context) => !_show
+  Widget build(BuildContext context) => _state.failed && !_show
+      ? StaleStrip.card(since: _state.at, what: 'si falta cubrir un puesto', onRetry: _load)
+      : !_show
       ? const SizedBox.shrink()
       : OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),

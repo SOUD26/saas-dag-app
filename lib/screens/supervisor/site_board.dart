@@ -5,6 +5,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/breathing.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/novelties.dart';
@@ -215,18 +216,41 @@ abstract final class _Board {
 // grave (verde tenue si todo está bien), y debajo van las fotos de los guardas de turno con su anillo.
 // Al tocar un sitio, su detalle se abre debajo de la fila ocupando las dos columnas.
 
-enum SiteLevel { ok, yellow, orange, red }
+/// [unknown]: no se pudo cargar o confirmar. Gris, nunca verde; cualquier problema conocido pesa más.
+enum SiteLevel { ok, unknown, yellow, orange, red }
+
+/// Marca de un sitio cuyo dato es viejo o quedó incompleto: puede decir lo malo que ya sabe, pero no "Todo en orden".
+const _kUnsure = 'sin_confirmar';
+
+/// La carga falló: lo que se ve de estos sitios deja de darse por bueno hasta la próxima carga completa.
+void markUnsure(Iterable<Map<String, dynamic>> sites) {
+  for (final s in sites) {
+    s[_kUnsure] = true;
+  }
+}
+
+/// Los sitios con su estado: la única carga que usan supervisor, monitoreo, administrador y la ficha del sitio.
+/// Resumen y avisos sin respuesta se piden a la vez. Si falta el resumen, falla; si faltan los avisos, los sitios vienen
+/// marcados sin confirmar y [complete] es falso.
+Future<({List<Map<String, dynamic>> sites, bool complete})> loadSiteBoard() async {
+  final attention = loadAttention();
+  final r = await supabase.rpc('supervisor_overview');
+  final sites = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+  final by = await attention;
+  applyAttention(sites, by);
+  return (sites: sites, complete: by != null);
+}
 
 /// Une a cada sitio sus avisos sin respuesta (`sites_attention`): así ninguna tarjeta dice
 /// "todo en orden" mientras haya un aviso sin atender, aunque ya haya pasado al administrador.
 /// Pide los avisos sin respuesta y casos abiertos por sitio. Sale ya, para poder pedirlo a la vez que la lista de
-/// sitios. Sin este dato (null) la tarjeta usa lo que ya tenía.
+/// sitios. Sin este dato (null) el sitio queda sin confirmar.
 Future<Map<String, Map>?> loadAttention() => runOnce(supabase.rpc('sites_attention')).then<Map<String, Map>?>(
     (r) => {for (final x in (r as List)) '${(x as Map)['site_id']}': x},
     onError: (_) => null);
 
 void applyAttention(List<Map<String, dynamic>> sites, Map<String, Map>? by) {
-  if (by == null) return;
+  if (by == null) return markUnsure(sites);
   for (final s in sites) {
     final a = by['${s['id']}'];
     s['unanswered'] = a == null ? 0 : ((a['unanswered'] as num?) ?? 0).toInt();
@@ -260,7 +284,7 @@ class SiteLevels {
     if (pend > 0 || s['missing_emergency'] != null || missed > 0 || cases > 0) {
       return SiteLevel.yellow;
     }
-    return SiteLevel.ok;
+    return s[_kUnsure] == true ? SiteLevel.unknown : SiteLevel.ok;
   }
 
   /// Lo que dice la tarjeta con palabras (el color nunca es lo único que informa).
@@ -306,6 +330,8 @@ class SiteLevels {
           parts.add('$cases caso${cases == 1 ? '' : 's'} abierto${cases == 1 ? '' : 's'}'
               '${held > 0 ? ' · $held con el administrador' : ''}');
         }
+      case SiteLevel.unknown:
+        parts.add('No se pudo actualizar');
       case SiteLevel.ok:
         if (un == 0)
           parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
@@ -321,6 +347,7 @@ class SiteLevels {
         SiteLevel.red => 'Actuar ya',
         SiteLevel.orange => 'Revisar hoy',
         SiteLevel.yellow => 'Revisar',
+        SiteLevel.unknown => 'Sin actualizar',
         SiteLevel.ok => 'En orden',
       };
 
@@ -340,6 +367,11 @@ class SiteLevels {
             const Color(0xFFE0B100),
             const Color(0x38F0C828),
             const Color(0x73C8A000)
+          ),
+        SiteLevel.unknown => (
+            AppColors.muted,
+            AppColors.tile,
+            AppColors.line
           ),
         SiteLevel.ok => (
             const Color(0xFF2E9E5B),
@@ -382,7 +414,8 @@ Color _guardRing(Map<String, dynamic> site, Map<String, dynamic> g) {
     if (p['status'] == 'late') return const Color(0xFFE8780C);
     if (p['status'] == 'missing') return AppColors.danger;
   }
-  return const Color(0xFF2E9E5B);
+  // Verde solo con el dato confirmado.
+  return site[_kUnsure] == true ? AppColors.muted : const Color(0xFF2E9E5B);
 }
 
 /// Detalle de un sitio: quién está de turno (con llamada), puntualidad, próximo turno y avisos.
@@ -402,7 +435,7 @@ class SiteDetailsPanel extends StatelessWidget {
   final bool canMarkSeen;
   final bool canMarkArrival;
   final Map<String, String> photos; // id del guarda → foto
-  final int noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso)
+  final int? noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso); null = no se pudo contar
   final Future<void> Function()? onNoveltiesChanged;
   final Future<void> Function()? onChanged;
 
@@ -572,7 +605,7 @@ class SiteDetailsPanel extends StatelessWidget {
                 if (missing != null) Pill('Falta $missing', AppColors.danger),
                 if (pDone + pMiss > 0)
                   Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}',
-                      pMiss > 0 ? kOrange : kOk),
+                      pMiss > 0 ? kOrange : (LoadScope.of(context) ? kOk : AppColors.muted)),
                 if ((inside ?? 0) > 0)
                   Pill('$inside visita${inside == 1 ? '' : 's'} dentro',
                       AppColors.navy),
@@ -640,6 +673,7 @@ class SiteGrid extends StatefulWidget {
 
 class _SiteGridState extends State<SiteGrid> {
   Map<String, int> _novelties = const {};
+  final LoadState _noveltyState = LoadState();
 
   @override
   void initState() {
@@ -655,8 +689,16 @@ class _SiteGridState extends State<SiteGrid> {
   }
 
   Future<void> _loadNovelties() async {
-    final c = await loadNoveltyCounts();
-    if (mounted) setState(() => _novelties = c);
+    try {
+      final c = await loadNoveltyCounts();
+      if (!mounted) return;
+      setState(() {
+        _novelties = c;
+        _noveltyState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_noveltyState.fail);
+    }
   }
 
   @override
@@ -666,6 +708,9 @@ class _SiteGridState extends State<SiteGrid> {
       const gap = 14.0;
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(spacing: gap, runSpacing: gap, children: [
+        // Si falló todo, ya lo dice la franja de la pantalla, y su Reintentar también vuelve a contar.
+        if (_noveltyState.failed && LoadScope.of(context))
+          StaleStrip.card(since: _noveltyState.at, what: 'novedades del guarda', onRetry: _loadNovelties),
         for (final s in widget.sites)
           SizedBox(
             width: w,
@@ -675,7 +720,8 @@ class _SiteGridState extends State<SiteGrid> {
                 photos: widget.photos,
                 canMarkSeen: widget.canMarkSeen,
                 canMarkArrival: widget.canMarkArrival,
-                noveltyCount: _novelties[s['id']] ?? 0,
+                // Lo que ya se veía se conserva; un cero sin confirmar no se da por cierto.
+                noveltyCount: _novelties[s['id']] ?? (_noveltyState.failed ? null : 0),
                 onNoveltiesChanged: _loadNovelties,
                 onChanged: widget.onChanged),
           ),
@@ -938,17 +984,15 @@ class _PhoneRow extends StatefulWidget {
 }
 
 class _PhoneRowState extends State<_PhoneRow> {
-  late final Future<Map<String, dynamic>?> _f = _load();
+  late Future<Map<String, dynamic>?> _f = _load();
 
   Future<Map<String, dynamic>?> _load() async {
-    try {
-      final rows = await supabase
-          .rpc('site_guard_presence', params: {'p_site': widget.siteId});
-      for (final r in (rows as List<dynamic>)) {
-        final m = Map<String, dynamic>.from(r as Map);
-        if (m['guard_id'] == widget.guardId) return m;
-      }
-    } catch (_) {}
+    final rows = await supabase
+        .rpc('site_guard_presence', params: {'p_site': widget.siteId});
+    for (final r in (rows as List<dynamic>)) {
+      final m = Map<String, dynamic>.from(r as Map);
+      if (m['guard_id'] == widget.guardId) return m;
+    }
     return null;
   }
 
@@ -959,6 +1003,10 @@ class _PhoneRowState extends State<_PhoneRow> {
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done)
           return const SizedBox.shrink();
+        if (snap.hasError) {
+          return StaleStrip.card(
+              since: null, what: 'teléfono', onRetry: () => setState(() => _f = _load()));
+        }
         final p = snap.data;
         String text;
         Color? color;

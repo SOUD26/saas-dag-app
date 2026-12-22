@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, smallOutline;
 import '../supervisor/site_board.dart' show SiteLevel, SiteLevels;
 import 'share_location.dart';
@@ -18,6 +19,8 @@ class SiteCardInfo {
     this.client = '',
     this.region = '',
     this.supervisor = '',
+    this.supervisorKnown = true,
+    this.confirmed = true,
     this.onDuty,
     this.posts,
     this.alerts = 0,
@@ -37,6 +40,8 @@ class SiteCardInfo {
   final String client;
   final String region; // departamento o provincia ('' si no se sabe)
   final String supervisor; // '' = sin supervisor
+  final bool supervisorKnown; // falso = no está al día quién supervisa
+  final bool confirmed; // falso = algo no cargó: un cero no se escribe como cero
   final int? onDuty; // guardas que recibieron puesto (null = no se pudo leer)
   final int? posts;
   final int alerts; // alertas por atender (las mismas de la pestaña Alertas)
@@ -62,7 +67,7 @@ enum SitesSort { mine, supervisor, region }
 /// Grupos de la lista: "Con alertas" primero (lo más grave arriba) y luego el resto según [sort].
 List<(String, List<SiteCardInfo>)> groupSites(List<SiteCardInfo> all, SitesSort sort) {
   int rank(SiteLevel l) =>
-      switch (l) { SiteLevel.red => 3, SiteLevel.orange => 2, SiteLevel.yellow => 1, SiteLevel.ok => 0 };
+      switch (l) { SiteLevel.red => 3, SiteLevel.orange => 2, SiteLevel.yellow => 1, _ => 0 };
   final urgent = all.where((s) => s.urgent).toList()
     ..sort((a, b) {
       final r = rank(b.level).compareTo(rank(a.level));
@@ -79,7 +84,9 @@ List<(String, List<SiteCardInfo>)> groupSites(List<SiteCardInfo> all, SitesSort 
     out.add((urgent.isEmpty ? 'Sitios · en su orden' : 'Demás sitios · en su orden', rest));
     return out;
   }
-  final empty = sort == SitesSort.supervisor ? 'Sin supervisor' : 'Sin departamento o provincia';
+  final empty = sort != SitesSort.supervisor
+      ? 'Sin departamento o provincia'
+      : (rest.every((s) => s.supervisorKnown) ? 'Sin supervisor' : 'Supervisor: $kNoData');
   String key(SiteCardInfo s) => (sort == SitesSort.supervisor ? s.supervisor : s.region).trim();
   final names = {for (final s in rest) key(s)}.toList()
     ..sort((a, b) {
@@ -170,8 +177,8 @@ class SiteCard extends StatelessWidget {
             const SizedBox(height: 12),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               stat(s.guardsText, 'guardas en turno'),
-              stat('${s.alerts}', s.alerts == 1 ? 'alerta' : 'alertas', color: s.alerts > 0 ? AppColors.danger : null),
-              if (s.photos != null) stat('${s.photos}', s.photos == 1 ? 'foto pendiente' : 'fotos pendientes'),
+              stat(countText(s.alerts, good: s.confirmed), s.alerts == 1 ? 'alerta' : 'alertas', color: s.alerts > 0 ? AppColors.danger : null),
+              if (s.photos != null) stat(countText(s.photos!, good: s.confirmed), s.photos == 1 ? 'foto pendiente' : 'fotos pendientes'),
             ]),
             if (s.problems.isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -186,9 +193,9 @@ class SiteCard extends StatelessWidget {
                   TextSpan(children: [
                     const TextSpan(text: 'Supervisor: '),
                     TextSpan(
-                        text: s.supervisor.isEmpty ? 'sin asignar' : s.supervisor,
+                        text: s.supervisor.isNotEmpty ? s.supervisor : (s.supervisorKnown ? 'sin asignar' : kNoData),
                         style: TextStyle(
-                            fontWeight: FontWeight.w700, color: s.supervisor.isEmpty ? AppColors.warn : AppColors.ink)),
+                            fontWeight: FontWeight.w700, color: s.supervisorKnown && s.supervisor.isEmpty ? AppColors.warn : AppColors.ink)),
                   ]),
                   style: const TextStyle(fontSize: 13, color: AppColors.muted),
                 ),
@@ -397,8 +404,9 @@ class SiteGroupHead extends StatelessWidget {
 
 Future<void> openSitesMap(BuildContext context,
     {required List<SiteCardInfo> sites, required void Function(String id) onOpen}) {
+  final good = LoadScope.of(context); // otra pantalla: se lleva consigo si la lista es buena
   return Navigator.of(context).push<void>(MaterialPageRoute(
-    builder: (_) => SitesMapPage(sites: sites, onOpen: onOpen),
+    builder: (_) => LoadScope(good: good, child: SitesMapPage(sites: sites, onOpen: onOpen)),
   ));
 }
 
@@ -473,8 +481,7 @@ class _SitesMapPageState extends State<SitesMapPage> {
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('Ningún sitio tiene ubicación todavía. Márquela en Editar sitio.',
-                    textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted)),
+                child: NoneText('Ningún sitio tiene ubicación todavía. Márquela en Editar sitio.', textAlign: TextAlign.center),
               ),
             )
           : LayoutBuilder(builder: (context, c) {
@@ -600,8 +607,8 @@ class SiteMapSummary extends StatelessWidget {
         ],
         const SizedBox(height: 4),
         line('Guardas en turno', s.guardsText),
-        line('Alertas abiertas', '${s.alerts}'),
-        line('Supervisor', s.supervisor.isEmpty ? 'sin asignar' : s.supervisor),
+        line('Alertas abiertas', countText(s.alerts, good: s.confirmed)),
+        line('Supervisor', s.supervisor.isNotEmpty ? s.supervisor : (s.supervisorKnown ? 'sin asignar' : kNoData)),
         const SizedBox(height: 14),
         FilledButton(onPressed: onOpen, child: const Text('Abrir sitio')),
         const SizedBox(height: 8),
