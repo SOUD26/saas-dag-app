@@ -65,7 +65,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
         title: Text(mode == 'stay' ? '¿Que siga el mismo guarda?' : '¿Vas a cubrir el puesto?'),
         content: Text(mode == 'stay'
             ? 'El guarda sigue en el puesto hasta que llegue el relevo. El tiempo queda registrado a su nombre.'
-            : 'Quedas registrado cubriendo desde ahora hasta que un guarda reciba el puesto. El guarda saliente te lo entrega al llegar.'),
+            : 'Quedas en camino. Al llegar toca "Llegué al sitio": desde ahí cuentas como el guarda del puesto, hasta que llegue el relevo o toques "Me voy".'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
           FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirmar')),
@@ -117,7 +117,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final acked = cov?['acked_name'] as String?;
     final String status;
     if (supervisorCovers) {
-      status = '${cov?['covering_name'] ?? 'El supervisor'} cubre desde ${_hm(cov?['started_at'] as String?)}.';
+      status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando marca "Llegué al sitio".';
     } else if (decided) {
       status = '${r['guard_name'] ?? 'El guarda'} sigue en el puesto (decidido).';
     } else {

@@ -209,6 +209,9 @@ Future<bool> showCoverDialog(BuildContext context,
   return ok == true;
 }
 
+/// Cambia cada vez que esta persona llega a cubrir o se va: la franja "Está cubriendo…" se actualiza al momento.
+final coverChanged = ValueNotifier<int>(0);
+
 /// "Llegué al sitio": lee el GPS y lo manda al servidor, que acepta solo si está dentro del radio del sitio.
 /// Muestra el resultado (aceptado o por qué no). Devuelve true si quedó marcada la llegada.
 Future<bool> coverArrive(BuildContext context, String shiftId) async {
@@ -234,6 +237,7 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
     final r = await supabase.rpc('shift_cover_arrive', params: {'p_shift': shiftId, 'p_lat': lat, 'p_lng': lng});
     if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
     final m = Map<String, dynamic>.from(r as Map);
+    if (m['ok'] == true) coverChanged.value++;
     if (!context.mounted) return m['ok'] == true;
     if (m['ok'] == true) {
       toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : 'Llegada marcada. El puesto queda cubierto.');

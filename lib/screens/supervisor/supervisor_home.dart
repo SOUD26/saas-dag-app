@@ -26,6 +26,7 @@ import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
 import '../sites/visit_history.dart';
+import 'cover_active.dart' show CoverActiveBanner;
 import 'shift_cover.dart' show CoverPendingBanner;
 import 'site_board.dart';
 
@@ -442,6 +443,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           bottom: false,
           child: Column(children: [
             const CoverPendingBanner(),
+            const CoverActiveBanner(),
             Expanded(child: body),
           ]),
         ),

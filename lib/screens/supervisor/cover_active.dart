@@ -1,0 +1,138 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../../util/clock.dart';
+import '../admin/admin_ui.dart' show toast;
+import 'cover_beat.dart';
+import 'shift_cover.dart' show coverChanged;
+
+/// Franja fija de quien cubre y ya llegó: cuenta como el guarda del puesto hasta que llegue el relevo o toque "Me voy"
+/// (contrato de turnos R17). Mientras se ve, su teléfono reporta que sigue ahí ([CoverBeat]).
+class CoverActiveBanner extends StatefulWidget {
+  const CoverActiveBanner({super.key});
+
+  @override
+  State<CoverActiveBanner> createState() => _CoverActiveBannerState();
+}
+
+class _CoverActiveBannerState extends State<CoverActiveBanner> {
+  final _beat = CoverBeat();
+  List<Map<String, dynamic>> _items = const [];
+  Timer? _t;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    coverChanged.addListener(_load);
+    _load();
+    _t = Timer.periodic(const Duration(seconds: 45), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    coverChanged.removeListener(_load);
+    // Cerró sesión: su teléfono deja de reportar. Si solo cambió de pantalla, el servicio sigue.
+    if (supabase.auth.currentUser == null) unawaited(_beat.tick(null));
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await supabase.rpc('my_cover_active');
+      final l = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
+      if (!mounted) return;
+      setState(() => _items = l);
+    } catch (_) {
+      // Sin señal: se queda lo que había y el teléfono sigue reportando.
+    }
+    if (mounted) await _beat.tick(_items.isEmpty ? null : '${_items.first['site_name']}');
+  }
+
+  Future<void> _leave(Map<String, dynamic> it) async {
+    final alone = it['alone'] != false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Deja el puesto?'),
+        content: Text(alone
+            ? 'El relevo no ha llegado: el puesto queda sin nadie. Si en 5 minutos nadie lo recibe, suena "Puesto sin guarda".'
+            : 'Ya hay un guarda en el puesto. Usted queda libre.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Me quedo')),
+          FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44), backgroundColor: alone ? AppColors.danger : null),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Me voy')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await supabase.rpc('shift_cover_leave', params: {'p_shift': it['shift_id']});
+      if (mounted) toast(context, 'Listo. Ya no cubre ${it['post_name'] ?? it['site_name']}.');
+      await _load();
+    } on PostgrestException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo guardar: sigue contando como que usted está en el puesto. Revise su conexión e intente de nuevo.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final it in _items) CoverActiveCard(item: it, onLeave: _busy ? null : () => _leave(it)),
+      ]);
+}
+
+/// Una cobertura activa (una fila de `my_cover_active`).
+class CoverActiveCard extends StatelessWidget {
+  const CoverActiveCard({super.key, required this.item, required this.onLeave});
+  final Map<String, dynamic> item;
+  final VoidCallback? onLeave;
+
+  static String _hm(Object? iso) => timeOf(DateTime.parse('$iso').toLocal());
+
+  @override
+  Widget build(BuildContext context) {
+    final out = item['left_at'] != null;
+    final color = out ? AppColors.danger : const Color(0xFF1B7F4B);
+    final where = item['post_name'] == null ? '${item['site_name']}' : '${item['post_name']}, ${item['site_name']}';
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: out ? const Color(0xFFFDECEA) : const Color(0xFFEAF6EF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(out ? Icons.wrong_location_rounded : Icons.verified_user_rounded, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              out
+                  ? 'Usted cubre $where, pero no aparece en el sitio desde las ${_hm(item['left_at'])}. Vuelva o toque "Me voy".'
+                  : 'Está cubriendo $where desde las ${_hm(item['since'])}. Cuenta como el guarda del puesto hasta que llegue el relevo.',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        OutlinedButton(onPressed: onLeave, child: const Text('Me voy')),
+      ]),
+    );
+  }
+}

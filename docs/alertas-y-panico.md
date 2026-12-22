@@ -113,7 +113,7 @@ Prueba `alerta_cerrada_no_tapa.sql`.
 
 **Reincidente:** una verificación ya justificada o marcada falsa alarma no cuenta como falta (`AVerif.countsAsFault`).
 
-**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno.
+**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno. 2026-12-22: del supervisor o administrador que cubre un puesto, solo mientras cubre, si está dentro del sitio, la distancia y la hora (sin coordenadas); y la foto de la cara del guarda al confirmar un turno doble (`incident_photos`, todavía sin borrado automático).
 
 ## Pánico con carril propio en el teléfono (2026-12-21, PR 4 del plan de arreglos; migración `20261221224300_panico_carril_propio`)
 Causa que arregla: el pánico del guarda viajaba por la cola de todos los registros (reintento cada 45 s, detrás de un registro trabado), dependía de la pantalla abierta y de la sesión, y la pantalla decía "PÁNICO ENVIADO" al tocar el botón. El supervisor no tenía botón de pánico.
@@ -179,3 +179,8 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 - **Una regla:** el estado es `PanicHelpStatus.fromRow` (`emergency_calls.dart`), la misma lectura de `panic_events` que ve el guarda; `forStaff` solo cambia las palabras. Qué pánicos ve cada quien lo deciden los permisos de la base (el supervisor, los de sus sitios).
 - **Requisito:** hecho = pánico abierto en la base → pantalla = todas, franja arriba → rol = administrador, supervisor, monitoreo → prueba = `panic_open_banner_test.dart`, simulacro paso 7 (el administrador la ve antes de que le suene) y en Seguridad Guatemala: Josselyn la ve en cualquier pestaña con un pánico del Redmi.
 - **Datos viejos:** la migración cierra (`closed_at`) los pánicos cuyo caso se cerró antes del 2026-12-05, cuando el cierre del caso todavía no cerraba el pánico. Un pánico cuyo caso sigue abierto mantiene la franja hasta que el administrador lo cierre: un pánico sin cerrar no debe poder olvidarse.
+
+## Avisos de configuración: "Sin monitoreo" y "Sitio sin números de emergencia" (Isaac, 2026-12-22)
+- Naranjas, **un solo aviso al administrador**, sin repetir y sin subir de nivel: `private.alert_once(alerta)` es la única que lo decide (la usan `alert_notify` y `case_escalate_tick`). La pantalla completa roja "SIN MONITOREO" de la web se quitó.
+- Se cierran al arreglar la causa: los números, al guardarlos; monitoreo, cuando alguien vuelve a estar de turno. Si vuelve a faltar, nace otra.
+- **Tiempos del pánico (confirmados por Isaac el 2026-12-22, los de siempre):** supervisor y monitoreo al instante, administración a los 2 min sin atender. Donde un documento viejo diga "monitoreo 2, administración 4", vale esto.

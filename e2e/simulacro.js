@@ -562,12 +562,86 @@ async function escribir(p, textoNota) {
       if (cubriendo.length) throw new Error(`Un guarda recibió ${elegido} y el supervisor no quedó libre`);
       const otra = (await abiertas()).find((a) => a.post_id !== va);
       if (!otra || otra.severity !== 'red') throw new Error(`Un guarda recibió ${elegido} y la alerta del otro puesto dejó de estar en rojo`);
+      // R17: el supervisor cubre el otro. Al llegar cuenta como el guarda de ese puesto; "Me voy" lo deja libre.
+      const nombre = puestos.find((p) => p.id !== va).name;
+      await api.rpc('supervisor', 'site_cover_open', {
+        p_site: sitio, p_covered_by: null, p_until: new Date(Date.now() + 4 * 3600e3).toISOString(),
+        p_note: 'Simulacro automatico: cubro el otro puesto', p_eta: null, p_post: otra.post_id,
+      });
+      await ui.recargar(sup);
+      await irAInicio(sup);
+      await ui.tap(sup, 'Llegué al sitio', { wait: 5000 });
+      await ui.see(sup, new RegExp(`Está cubriendo ${nombre}`), { timeout: 30000 });
+      await ui.screenshot(sup, '14b-supervisor-cuenta-como-guarda');
+      if ((await abiertas()).some((a) => a.post_id === otra.post_id && a.severity === 'red')) throw new Error(`El supervisor está en ${nombre} y su alerta sigue en rojo`);
+      await ui.tap(sup, 'Me voy', { wait: 1500 });
+      await ui.see(sup, /El relevo no ha llegado: el puesto queda sin nadie/);
+      await ui.screenshot(sup, '14c-me-voy');
+      await ui.tap(sup, 'Me voy', { wait: 2000 }); // con la ventana abierta, el de la franja queda detrás
+      await ui.see(sup, new RegExp(`Ya no cubre ${nombre}`), { timeout: 20000 });
+      const activas = await api.rpc('supervisor', 'my_cover_active', {});
+      if (activas.length) throw new Error(`Tocó "Me voy" y el servidor dice que sigue cubriendo: ${JSON.stringify(activas)}`);
     } finally {
       const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
       if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });
       await setup.reset();
       await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
       await api.rpc('admin', 'set_site_supervisors', { p_site: sitio, p_supervisor_ids: [] });
+      await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
+    }
+  });
+
+  // ---------- Turno doble (contrato de turnos, R16) ----------
+  await paso('15. El guarda encadena dos turnos en el mismo puesto: confirma con un toque y el administrador ve "Turno doble"', [adm], async () => {
+    const SITIO = 'PRUEBA Turno doble';
+    const guardId = (await api.rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
+    await setup.reset();
+    const previo = await api.rest('admin', `sites?company_id=eq.${api.COMPANY}&name=eq.${encodeURIComponent(SITIO)}&select=id`);
+    const sitio = previo[0] ? previo[0].id : await api.rpc('admin', 'save_site', {
+      p_site_id: null, p_submit: false,
+      p_payload: {
+        name: SITIO, lat: SITE_GEO.lat, lng: SITE_GEO.lng, radius_m: 300, address: 'Sitio de prueba automática (no es real)',
+        posts: [{ name: 'E2E Doble', cover_from: '06:00', shift_hours: 12, guards_required: 1 }],
+      },
+    });
+    await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: true } });
+    const puesto = (await api.rest('admin', `site_posts?site_id=eq.${sitio}&active=eq.true&select=id`))[0];
+    await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [{ guard_id: guardId, post_id: puesto.id }] });
+    const inicia = (cuando) => api.rpc('guard', 'record_verification', {
+      p_client_id: api.uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+      p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
+      p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date(cuando).toISOString(),
+    });
+    const turnos = [];
+    try {
+      // El primero empezó hace 2 h y termina en 40 s; ahí mismo empieza el segundo.
+      const corte = Date.now() + 40e3;
+      for (const [de, a] of [[corte - 2 * 3600e3, corte], [corte, corte + 6 * 3600e3]]) {
+        turnos.push((await api.rest('admin', 'shifts', { method: 'POST', body: {
+          company_id: api.COMPANY, site_id: sitio, post_id: puesto.id, guard_id: guardId,
+          starts_at: new Date(de).toISOString(), ends_at: new Date(a).toISOString(), notes: 'E2E simulacro',
+        } }))[0].id);
+      }
+      await inicia(corte - 2 * 3600e3);
+      await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: puesto.id, p_kind: 'reception', p_items: [] });
+      const pide = await api.rpc('guard', 'guard_context', {});
+      if (!(pide.stay || []).some((x) => x.shift_id === turnos[1])) throw new Error(`La app del guarda no sabe que sigue con otro turno: ${JSON.stringify(pide.stay)}`);
+      await api.sleep(Math.max(0, corte - Date.now()) + 2000);
+      await inicia(Date.now()); // lo que manda "Sigo en el puesto"
+      const fila = (await api.rest('admin', `shift_log?shift_id=eq.${turnos[1]}&select=status,late_minutes,double_shift`))[0];
+      if (!fila.double_shift || fila.late_minutes) throw new Error(`Se esperaba turno doble sin tardanza y hay ${JSON.stringify(fila)}`);
+      const alertas = await api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&source=in.(late_start,relief)&select=title,severity`);
+      if (alertas.length) throw new Error(`El guarda siguió en su puesto y salió una alerta: ${JSON.stringify(alertas)}`);
+      await ui.recargar(adm);
+      await ui.tap(adm, /Turnos/, { wait: 3000 });
+      await verRefrescando(adm, /Turno doble/);
+      await ui.screenshot(adm, '15a-turno-doble-admin');
+    } finally {
+      for (const id of turnos) await api.rest('admin', `shifts?id=eq.${id}`, { method: 'PATCH', body: { cancelled: true } });
+      const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
+      if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });
+      await setup.reset();
+      await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
       await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
     }
   });

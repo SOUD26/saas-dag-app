@@ -144,8 +144,8 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Exigir monitoreo 24/7'),
               subtitle: const Text(
-                  'Si nadie está de turno en la central, a los 5 min suena una alarma en este panel '
-                  'y queda alerta roja "Sin monitoreo".'),
+                  'Si nadie está de turno en la central, a los 5 min queda la alerta naranja '
+                  '"Sin monitoreo" y se avisa una vez a los administradores.'),
               value: req,
               onChanged: _busy ? null : (v) => _save(v, _minutes),
             ),

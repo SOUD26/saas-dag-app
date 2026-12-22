@@ -212,6 +212,7 @@ class AShift {
     this.coveredFrom,
     this.coverNote,
     this.coverArrivedAt,
+    this.doubleShift = false,
   });
   final String id;
   final String siteId;
@@ -229,6 +230,7 @@ class AShift {
   final DateTime? coveredFrom;
   final String? coverNote;
   final DateTime? coverArrivedAt; // cuándo llegó al sitio quien cubre (con GPS)
+  final bool doubleShift; // el mismo guarda venía de otro turno en el mismo puesto
 
   /// Una fila de la vista `shift_log` (columnas de [kShiftLogCols]).
   factory AShift.fromRow(Map<String, dynamic> r) => AShift(
@@ -248,12 +250,13 @@ class AShift {
         coveredFrom: r['covered_from'] == null ? null : DateTime.parse(r['covered_from'] as String),
         coverNote: r['cover_note'] as String?,
         coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
+        doubleShift: r['double_shift'] == true,
       );
 }
 
 /// Columnas que el panel pide a la vista `shift_log`.
 const kShiftLogCols =
-    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at';
+    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, double_shift';
 
 /// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
 const kShiftHistoryDays = 30;
