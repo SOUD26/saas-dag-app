@@ -1,9 +1,15 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
+import 'package:saas_dag_app/screens/sites/alert_attend.dart';
+import 'package:saas_dag_app/screens/sites/case_rings.dart';
 
 /// PR 4 del plan de arreglos: el pánico del guarda sale por su carril y la pantalla no dice lo que no pasó.
 void main() {
@@ -24,10 +30,32 @@ void main() {
     });
 
     test('solo con la confirmación de Android dice "mensaje enviado", y a cuántos', () {
-      final p = PanicProgress(pressedAt: t0, smsAt: t0.add(const Duration(seconds: 13)), smsCount: 3);
+      final p = PanicProgress(pressedAt: t0, smsAt: t0.add(const Duration(seconds: 13)), smsOk: 3, smsTotal: 3);
       expect(p.title, 'MENSAJE ENVIADO');
-      expect(p.detail, contains('3 personas'));
+      expect(p.detail, contains('confirmado a 3 de 3.'));
       expect(p.detail, contains('todavía no llega'));
+    });
+
+    test('3 mandados y 1 confirmado: lo dice así, no "a 1 persona" (Redmi, 2026-12-22)', () {
+      final p = PanicProgress(pressedAt: t0, smsAt: t0, smsOk: 1, smsTotal: 3, smsRepeats: true);
+      expect(p.title, 'MENSAJE CONFIRMADO A 1 DE 3');
+      expect(p.detail, contains('confirmado a 1 de 3, 2 sin confirmar'));
+      expect(p.detail, contains('Se le repite solo a quien falta'));
+      final r = p.copyWith(receivedAt: t0);
+      expect(r.title, 'PÁNICO RECIBIDO');
+      expect(r.detail, contains('confirmado a 1 de 3, 2 sin confirmar'));
+    });
+
+    test('cuando ya no se repite, no promete que se repite', () {
+      final p = PanicProgress(pressedAt: t0, smsOk: 1, smsTotal: 3);
+      expect(p.detail, isNot(contains('repite')));
+    });
+
+    test('la red no confirmó ninguno: no dice enviado ni que falló', () {
+      final p = PanicProgress(pressedAt: t0, smsTotal: 3, smsFail: 'otro', smsRepeats: true);
+      expect(p.title, 'MENSAJE SIN CONFIRMAR');
+      expect(p.detail, contains('confirmado a 0 de 3, 3 sin confirmar'));
+      expect(p.detail, contains('Llame ahora'));
     });
 
     test('solo con la respuesta del servidor dice "recibido"', () {
@@ -61,13 +89,60 @@ void main() {
         'pressed_at': t0.millisecondsSinceEpoch,
         'sent_at': 0,
         'sms_at': t0.millisecondsSinceEpoch + 12000,
-        'sms_count': 1,
+        'sms_ok': 1,
+        'sms_total': 1,
         'online': false,
       }, fallbackPressed: t0);
       expect(p.received, isFalse);
       expect(p.title, 'MENSAJE ENVIADO');
-      expect(p.detail, contains('1 persona.'));
+      expect(p.detail, contains('confirmado a 1 de 1.'));
     });
+  });
+
+  group('Cerrado manda sobre quién atendió y quién llegó', () {
+    PanicHelpStatus row({bool closed = true, bool arrived = false, String role = 'supervisor'}) => PanicHelpStatus.fromRow({
+          'attended_at': t0.toIso8601String(),
+          'attended_name': 'Sahir',
+          'attended_role': role,
+          'help_eta': t0.toIso8601String(),
+          'help_arrived_at': arrived ? t0.toIso8601String() : null,
+          'help_arrived_name': arrived ? 'Sahir' : null,
+          'closed_at': closed ? t0.toIso8601String() : null,
+        });
+
+    test('con el caso cerrado nunca dice que la ayuda viene, llegó o lo atienden', () {
+      for (final st in [row(), row(arrived: true), row(role: 'monitoreo')]) {
+        expect(st.text(queued: false).$1, 'PÁNICO CERRADO');
+      }
+      expect(row(closed: false).text(queued: false).$1, 'AYUDA EN CAMINO');
+      expect(row(closed: false, arrived: true).text(queued: false).$1, 'LA AYUDA LLEGÓ');
+    });
+
+    test('si el que supo del cierre fue el carril del teléfono (sin sesión), también', () {
+      final p = PanicProgress.fromNative({'sent_at': 1, 'attended_name': 'Sahir', 'closed': true}, fallbackPressed: t0);
+      expect(const PanicHelpStatus().text(queued: false, progress: p).$1, 'PÁNICO CERRADO');
+    });
+  });
+
+  test('la lista de números tiene su propio reloj: vieja a los 5 min, o si cambia el guarda o el sitio', () {
+    bool old(DateTime? at, String? who, int min) =>
+        PanicLane.contactsOld(freshAt: at, freshFor: who, now: 'g/casa', at: t0.add(Duration(minutes: min)));
+    expect(old(null, null, 0), isTrue);
+    expect(old(t0, 'g/casa', 4), isFalse);
+    expect(old(t0, 'g/casa', 5), isTrue);
+    expect(old(t0, 'g/bodega', 1), isTrue);
+    // El refresco general de la pantalla ya no la gobierna (la reiniciaba y la lista no se renovaba).
+    final home = File('lib/screens/guard/guard_home.dart').readAsStringSync();
+    expect(home, isNot(contains('PanicLane.warm(')));
+    expect(RegExp(r'_freshContacts\(force: true\)').allMatches(home), hasLength(3)); // abrir, volver a la app, iniciar turno
+  });
+
+  testWidgets('el caso dice a cuántos se les confirmó el SMS, y calla si no hubo', (tester) async {
+    Future<void> show(Map<String, dynamic>? p) => tester.pumpWidget(MaterialApp(home: Scaffold(body: CasePanicSms(panic: p))));
+    await show({'sms_total': 3, 'sms_confirmed': 1, 'sms_at': null});
+    expect(find.textContaining('confirmado a 1 de 3, 2 sin confirmar'), findsOneWidget);
+    await show({'sms_total': null, 'sms_confirmed': null});
+    expect(find.byType(Text), findsNothing);
   });
 
   group('Llave rechazada con la app cerrada: al abrir la app el pánico tiene quien lo mande', () {
@@ -158,5 +233,11 @@ void main() {
     });
     test('GPS apagado', () => expect(why(LocationPermission.always, on: false, fix: false), contains('GPS está apagado')));
     test('sin lectura', () => expect(why(LocationPermission.always, fix: false), contains('lugar abierto')));
+  });
+
+  test('la fila de un pánico atendido no dice que alguien va: puede ser monitoreo, a distancia', () {
+    final base = {'attend_state': 'en_camino', 'attend_name': 'Mon', 'attend_eta': null};
+    expect(attendSummary({...base, 'source': 'panic'}), 'Lo atiende: Mon');
+    expect(attendSummary({...base, 'source': 'round'}), 'En camino: Mon');
   });
 }

@@ -162,6 +162,11 @@ class PanicHelpStatus {
   /// (título, detalle) que ve el guarda. Nunca dice que alguien lo recibió si el servidor no lo sabe.
   /// Con [progress] (carril propio del teléfono) el envío se cuenta con lo que de verdad pasó.
   (String, String) text({required bool queued, PanicProgress? progress}) {
+    // Cerrado manda sobre todo lo demás: al cerrarse el caso siguen anotados quién atendió y quién llegó, pero ya nadie
+    // va hacia el guarda.
+    if (closed || progress?.closed == true) {
+      return ('PÁNICO CERRADO', 'El caso ya fue cerrado. Si todavía necesita ayuda, llame o presione el SOS otra vez.');
+    }
     if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya está en el sitio.');
     if (attendedName != null && !onTheWay) {
       return ('YA LO ATIENDEN', '$attendedName está atendiendo su pánico. Póngase a salvo y llame si puede.');
@@ -169,7 +174,6 @@ class PanicHelpStatus {
     if (attendedName != null) {
       return ('AYUDA EN CAMINO', '$attendedName va hacia usted${eta == null ? '' : ' · llega a las ${timeOf(eta!)}'}. Mantenga la calma.');
     }
-    if (closed) return ('PÁNICO CERRADO', 'El caso fue cerrado.');
     if (progress != null) return (progress.title, progress.detail);
     if (queued && !received) {
       return ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.');
@@ -267,7 +271,8 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   Widget build(BuildContext context) {
     final sp = supervisorPhone;
     final (head, detail) = _st.text(queued: queued, progress: widget.progress?.value);
-    final helped = _st.attendedName != null || _st.arrivedName != null;
+    final closed = _st.closed || widget.progress?.value.closed == true;
+    final helped = !closed && (_st.attendedName != null || _st.arrivedName != null);
     return Scaffold(
       backgroundColor: _red,
       appBar: AppBar(

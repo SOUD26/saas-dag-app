@@ -1,0 +1,267 @@
+package com.saasdag.saas_dag_app
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Context
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Looper
+import android.telephony.SmsManager
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/**
+ * El SMS del pánico con Android simulado y un servidor de verdad en este equipo (prueba real del 2026-12-22 en el
+ * Redmi: llegaron 3 SMS y la app dijo "a 1 persona"; el pánico tardó 30 s en salir por internet). No reemplaza el
+ * teléfono: la red de llamadas aquí contesta lo que la prueba le dice.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [PanicLaneSmsTest.Linea::class])
+class PanicLaneSmsTest {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    class Sent(val number: String, val text: String, val answer: PendingIntent)
+
+    /** La línea del teléfono: anota cada SMS que Android recibió para mandar. */
+    @Implements(SmsManager::class)
+    class Linea {
+        @Implementation fun divideMessage(text: String): ArrayList<String> = arrayListOf(text)
+        @Implementation fun sendTextMessage(to: String, sc: String?, text: String, sent: PendingIntent, delivered: PendingIntent?) {
+            out.add(Sent(to, text, sent))
+        }
+        companion object { val out = CopyOnWriteArrayList<Sent>() }
+    }
+
+    private val calls = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+    @Volatile private var attended = false
+    private lateinit var server: ServerSocket
+    private val id = UUID.randomUUID().toString()
+
+    @Before
+    fun preparar() {
+        Linea.out.clear()
+        server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val x = try { server.accept() } catch (_: Exception) { return@thread } // se cerró al terminar la prueba
+                thread(isDaemon = true) { x.use { reply(it) } }
+            }
+        }
+        shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+        // En el teléfono lo registra el manifiesto; aquí no hay manifiesto.
+        app.registerReceiver(PanicSmsReceiver(), IntentFilter().apply { addDataScheme("panico-sms") }, Context.RECEIVER_NOT_EXPORTED)
+    }
+
+    @After
+    fun cerrar() = server.close()
+
+    /** Contesta una llamada como el servidor de verdad (el Android de las pruebas no trae un servidor HTTP hecho). */
+    private fun reply(x: Socket) {
+        val input = x.getInputStream().buffered()
+        fun line(): String {
+            val b = StringBuilder()
+            while (true) { val c = input.read(); if (c < 0 || c == '\n'.code) return b.toString().trim(); b.append(c.toChar()) }
+        }
+        val name = line().split(" ")[1].substringAfterLast('/')
+        var length = 0
+        while (true) {
+            val h = line()
+            if (h.isEmpty()) break
+            if (h.startsWith("Content-Length:", ignoreCase = true)) length = h.substringAfter(':').trim().toInt()
+        }
+        val sent = ByteArray(length)
+        var n = 0
+        while (n < length) { val k = input.read(sent, n, length - n); if (k < 0) return; n += k }
+        calls.add(name to JSONObject(String(sent)))
+        val body = when (name) {
+            "panic_lane" -> """{"id":"$id","site_name":"Casa"}"""
+            "panic_lane_state" -> """{"found":true,"attended":$attended,"attended_name":"Sahir","closed":false,"cancelled":false}"""
+            else -> "null"
+        }
+        x.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+    }
+
+    /** Pánico presionado hace [ageMs] con tres personas en la cadena. */
+    private fun press(ageMs: Long, url: String = "http://127.0.0.1:${server.localPort}") {
+        PanicLaneStore.configure(app, url, "clave", "llave", "guarda-a")
+        PanicLaneStore.setContacts(app, listOf("1", "2", "3"))
+        PanicLaneStore.add(app, JSONObject().put("id", id).put("pressed_at", System.currentTimeMillis() - ageMs)
+            .put("sms_not_received", "No llego al sistema").put("sms_unattended", "Sin atender"))
+    }
+
+    /** Sin esto el teléfono simulado dice que no tiene internet (aunque el servidor de la prueba conteste). */
+    private fun conInternet() {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
+        assertTrue(PanicLaneNet.online(app))
+    }
+
+    /** Una vuelta del carril en su propio hilo, como en el servicio. */
+    private fun pass(): Thread = Thread { PanicLaneWork.pass(app) }.apply { start() }
+
+    private fun until(what: String, seconds: Long = 5, ok: () -> Boolean) {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
+        while (!ok()) {
+            assertTrue("no pasó en $seconds s: $what", System.nanoTime() < end)
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    private fun answer(s: Sent, code: Int) {
+        s.answer.send(app, code, null)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun confirmed(): Int {
+        val o = PanicLaneStore.get(app, id)!!
+        val a = o.optJSONArray("sms") ?: return o.optInt("sms_count")
+        return (0 until a.length()).count { a.getJSONObject(it).optString("st") == "OK" }
+    }
+
+    private fun called(name: String) = calls.count { it.first == name }
+
+    /** Pasan [seconds]: el carril usa la hora real, así que en vez de adelantar el reloj se envejece lo guardado. */
+    private fun later(seconds: Long) {
+        val ms = seconds * 1000
+        fun older(o: JSONObject, vararg fields: String) = fields.forEach { if (o.optLong(it) > 0L) o.put(it, o.getLong(it) - ms) }
+        PanicLaneStore.update(app, id) { o ->
+            older(o, "pressed_at", "sent_at", "tried_at", "asked_at", "report_tried_at", "sms_at", "sms_from")
+            val a = o.optJSONArray("sms") ?: return@update
+            for (i in 0 until a.length()) older(a.getJSONObject(i), "at")
+        }
+    }
+
+    @Test
+    fun esperarLaRespuestaDelSmsNoFrenaElInternet() {
+        press(13_000)
+        pass()
+        until("SMS entregados") { Linea.out.size == 3 }
+        // Nadie contesta por los SMS: el pánico tiene que salir igual, ya.
+        val end = System.nanoTime() + 5_000_000_000L
+        while (called("panic_lane") == 0) {
+            assertTrue("el pánico esperó a los SMS", System.nanoTime() < end)
+            pass().join(200)
+        }
+    }
+
+    @Test
+    fun unaRedTrabadaNoAtrasaElSms() {
+        // Un servidor que acepta y no contesta nunca.
+        ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { mudo ->
+            press(11_000, "http://127.0.0.1:${mudo.localPort}")
+            conInternet()
+            pass()
+            until("empezó a salir por internet") { PanicLaneStore.get(app, id)!!.optLong("tried_at") > 0L }
+            later(1) // se cumplen los 12 s con el envío todavía colgado
+            pass()
+            until("SMS a los 12 s", seconds = 3) { Linea.out.size == 3 }
+        }
+    }
+
+    @Test
+    fun laConfirmaciónQueLlegaTardeTambiénCuenta() {
+        press(13_000)
+        val p = pass()
+        until("SMS entregados") { Linea.out.size == 3 }
+        answer(Linea.out[0], Activity.RESULT_OK)
+        p.join(25_000) // la versión anterior dejaba de escuchar a los 20 s
+        assertEquals(1, confirmed())
+        later(40)
+        answer(Linea.out[1], Activity.RESULT_OK)
+        answer(Linea.out[2], Activity.RESULT_OK)
+        assertEquals(3, confirmed())
+    }
+
+    @Test
+    fun aQuienNoConfirmaSeLeRepiteSoloAÉl() {
+        press(13_000)
+        val p = pass()
+        until("SMS entregados") { Linea.out.size == 3 }
+        answer(Linea.out[0], Activity.RESULT_OK)
+        answer(Linea.out[1], SmsManager.RESULT_ERROR_GENERIC_FAILURE) // y el tercero no contesta
+        p.join(25_000)
+        until("recibido por el servidor") { pass().join(500); PanicLaneStore.get(app, id)!!.optLong("sent_at") > 0L }
+        later(40)
+        until("repetidos") { pass().join(500); Linea.out.size >= 5 }
+        assertEquals(listOf("1", "2", "3", "2", "3"), Linea.out.map { it.number })
+        // Ya llegó al sistema: el repetido no puede decir "No llego al sistema".
+        assertEquals("Sin atender", Linea.out[4].text)
+    }
+
+    @Test
+    fun siYaLoAtiendenNoSeRepite() {
+        conInternet()
+        press(13_000)
+        pass()
+        until("SMS entregados") { Linea.out.size == 3 }
+        until("recibido por el servidor") { pass().join(500); PanicLaneStore.get(app, id)!!.optLong("sent_at") > 0L }
+        until("nada saliendo") { !PanicLaneWork.busy() } // una pregunta de antes de que lo atendieran
+        attended = true
+        later(40)
+        until("preguntó") { pass().join(500); PanicLaneStore.get(app, id)!!.optBoolean("attended") }
+        repeat(5) { later(60); pass().join(2_000) }
+        assertEquals(3, Linea.out.size)
+    }
+
+    @Test
+    fun elCasoRecibeLaCuentaYLaCorrigeSiCambia() {
+        press(13_000)
+        pass()
+        until("SMS entregados") { Linea.out.size == 3 }
+        answer(Linea.out[0], Activity.RESULT_OK)
+        fun last() = calls.lastOrNull { it.first == "panic_lane_sms" }?.second
+        until("cuenta 1 de 3") { later(1); pass().join(500); last()?.optInt("p_confirmed") == 1 }
+        assertEquals(3, last()!!.getInt("p_total"))
+        attended = true // aunque ya lo atiendan, la confirmación tardía corrige la cuenta
+        answer(Linea.out[1], Activity.RESULT_OK)
+        answer(Linea.out[2], Activity.RESULT_OK)
+        until("cuenta 3 de 3") { later(1); pass().join(500); last()?.optInt("p_confirmed") == 3 }
+        until("sin nada pendiente") { !PanicLaneWork.busy() && !PanicLaneStore.hasWork(app) }
+    }
+
+    @Test
+    fun elSmsDelSupervisorUsaLaMismaCuentaYNoMandaElPánicoPorElCarril() {
+        PanicLaneStore.configure(app, "http://127.0.0.1:${server.localPort}", "clave", "llave", "guarda-a")
+        val now = System.currentTimeMillis()
+        PanicLaneStore.add(app, JSONObject().put("id", id).put("sms_only", true).put("pressed_at", now).put("sms_from", now)
+            .put("numbers", org.json.JSONArray(listOf("7", "8"))).put("sms_not_received", "A").put("sms_unattended", "B"))
+        pass().join(2_000)
+        assertEquals(listOf("7", "8"), Linea.out.map { it.number })
+        answer(Linea.out[0], Activity.RESULT_OK)
+        later(40)
+        pass().join(2_000)
+        assertEquals(listOf("7", "8", "8"), Linea.out.map { it.number })
+        val s = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
+        assertEquals(1, s["sms_ok"])
+        assertEquals(2, s["sms_total"])
+        later(700)
+        pass().join(2_000)
+        assertEquals("a los 10 min se deja de repetir", 3, Linea.out.size)
+        assertEquals(0, calls.size)
+    }
+}

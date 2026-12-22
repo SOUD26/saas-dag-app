@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../panic/panic_lane.dart' show panicSmsCount;
 import '../../theme.dart';
 import 'alert_chat.dart' show chatTime;
 
@@ -80,6 +81,36 @@ class CaseRings extends StatelessWidget {
         Expanded(
           child: Text('${r['name'] ?? 'Sin nombre'} (${_roles[r['role']] ?? r['role']}): $text',
               style: TextStyle(fontSize: 13, color: color, fontWeight: color == AppColors.danger ? FontWeight.w800 : FontWeight.w500)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// El SMS de respaldo que mandó el teléfono de quien presionó el pánico: a cuántos se les confirmó y cuántos faltan.
+/// Lo cuenta el teléfono (`panic_events.sms_*`); si no mandó SMS o no lo ha dicho, no se muestra nada.
+class CasePanicSms extends StatelessWidget {
+  const CasePanicSms({super.key, required this.panic});
+  final Map<String, dynamic>? panic;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = (panic?['sms_total'] as num?)?.toInt() ?? 0;
+    if (total == 0) return const SizedBox.shrink();
+    final ok = (panic?['sms_confirmed'] as num?)?.toInt() ?? 0;
+    final all = ok >= total;
+    final color = all ? AppColors.ink : AppColors.danger;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(all ? Icons.sms_outlined : Icons.sms_failed_outlined, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+              'Mensaje de texto del teléfono: ${panicSmsCount(ok, total)}'
+              '${all ? '' : '. Puede que sí les haya llegado: llame para asegurarse'}'
+              '${panic?['sms_at'] == null ? '' : ' · ${chatTime(panic!['sms_at'] as String?)}'}',
+              style: TextStyle(fontSize: 13, color: color, fontWeight: all ? FontWeight.w500 : FontWeight.w800)),
         ),
       ]),
     );

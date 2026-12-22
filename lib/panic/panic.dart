@@ -484,6 +484,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
   ({String id, String text})? _notice;
   Timer? _poll;
+  Timer? _contactsT;
   Timer? _alarm;
   Timer? _reshowT;
   DateTime? _firstSeen;
@@ -528,6 +529,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       unawaited(_warmContacts());
     }
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _load());
+    // El supervisor también presiona SOS: su lista de números no puede quedarse con la de cuando abrió la app.
+    if (NativeAlarm.available && widget.profile.role == AppRole.supervisor) {
+      _contactsT = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(_warmContacts()));
+    }
     _reshowT = Timer.periodic(const Duration(seconds: 5), (_) => _reshowDue());
     try {
       _channel = supabase
@@ -585,6 +590,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       }
     }
     _poll?.cancel();
+    _contactsT?.cancel();
     _reshowT?.cancel();
     _alarm?.cancel();
     sirenStop();
@@ -772,7 +778,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// estaba dormido) se lee la base ANTES de mostrar nada: una alarma vieja no debe quedar en pantalla.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_load());
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_load());
+    if (_contactsT != null) unawaited(_warmContacts());
   }
 
   /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande, si el pánico sigue abierto.

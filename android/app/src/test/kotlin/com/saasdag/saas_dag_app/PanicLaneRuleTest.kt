@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.saasdag.saas_dag_app.PanicLaneRule.P
+import com.saasdag.saas_dag_app.PanicLaneRule.Sms
+import com.saasdag.saas_dag_app.PanicLaneRule.SmsState
 import com.saasdag.saas_dag_app.PanicLaneRule.Step
 
 /** El carril propio del pánico: reintento cada 10 s, SMS a los 12 s (o ya, sin internet), y a los 2 min sin atender. */
@@ -36,20 +38,79 @@ class PanicLaneRuleTest {
         assertEquals(Step.SMS_NOT_RECEIVED, PanicLaneRule.next(p, t0 + 12 * s, true))
     }
 
+    private fun sms(st: SmsState, at: Long, times: Int = 1) = Sms(st, at, times, times)
+    private val ok = sms(SmsState.OK, t0 + 12 * s)
+
     @Test
-    fun elSmsQueFallóSeReintentaYElQueSalióNoSeRepite() {
-        val falló = P(t0, triedAt = t0 + 20 * s, smsTriedAt = t0 + 12 * s)
-        assertEquals(Step.WAIT, PanicLaneRule.next(falló, t0 + 21 * s, true))
-        assertEquals(Step.SMS_NOT_RECEIVED, PanicLaneRule.next(falló, t0 + 22 * s, true))
-        val salió = falló.copy(smsAt = t0 + 22 * s)
-        assertEquals(Step.WAIT, PanicLaneRule.next(salió, t0 + 25 * s, true))
-        assertEquals(Step.SEND, PanicLaneRule.next(salió, t0 + 30 * s, true))
+    fun alQueNoSalióSeLeRepiteYAlConfirmadoNo() {
+        val p = P(t0, triedAt = t0 + 20 * s, sms = listOf(ok, sms(SmsState.NO_LINE, t0 + 12 * s)))
+        assertEquals(Step.WAIT, PanicLaneRule.next(p, t0 + 21 * s, true))
+        assertEquals(Step.SMS_NOT_RECEIVED, PanicLaneRule.next(p, t0 + 22 * s, true))
+        val todos = p.copy(sms = listOf(ok, ok))
+        assertEquals(Step.WAIT, PanicLaneRule.next(todos, t0 + 25 * s, true))
+        assertEquals(Step.SEND, PanicLaneRule.next(todos, t0 + 30 * s, true))
+    }
+
+    @Test
+    fun unoSoloConfirmadoNoCierraElSmsDeLosDemás() {
+        val p = P(t0, sentAt = t0 + 14 * s, askedAt = t0 + 35 * s,
+            sms = listOf(ok, sms(SmsState.FAIL, t0 + 12 * s), sms(SmsState.WAIT, t0 + 12 * s)))
+        assertEquals(Step.WAIT, PanicLaneRule.next(p, t0 + 41 * s, true))
+        // Ya recibido y ya empezado el SMS: se termina con quien falta sin esperar los 2 min.
+        assertEquals(Step.SMS_UNATTENDED, PanicLaneRule.next(p, t0 + 42 * s, true))
+        // Si hace rato que no se pregunta, primero se pregunta si ya lo atienden.
+        assertEquals(Step.ASK, PanicLaneRule.next(p.copy(askedAt = t0 + 15 * s), t0 + 42 * s, true))
+        assertEquals(Step.DONE, PanicLaneRule.next(p.copy(attended = true), t0 + 200 * s, true))
+    }
+
+    @Test
+    fun seRepiteCadaVezMásEspaciadoYHastaDiezMinutos() {
+        var x = PanicLaneRule.smsHanded(Sms(), t0)
+        val veces = mutableListOf(0L)
+        for (sec in 1..599L) if (PanicLaneRule.smsDue(x, 3, t0 + sec * s)) {
+            x = PanicLaneRule.smsHanded(x, t0 + sec * s)
+            veces.add(sec)
+        }
+        assertEquals(listOf(0L, 30L, 90L, 210L, 450L), veces)
+        assertFalse(PanicLaneRule.smsOpen(P(t0, sms = listOf(x)), t0 + 601 * s))
+    }
+
+    @Test
+    fun conMuchosNúmerosYSinLíneaNoPasaDeVeinteSmsPorMinuto() {
+        // Android frena a la app que manda 30 en un minuto, y entonces no saldría ninguno.
+        for (n in listOf(1, 3, 5, 12, 40)) {
+            val x = Sms(SmsState.NO_LINE, t0, 1, 0)
+            val every = (1..600).first { PanicLaneRule.smsDue(x, n, t0 + it * s) }
+            assertTrue("$n números cada $every s", n * 60.0 / every <= 20.0)
+        }
+    }
+
+    @Test
+    fun laRespuestaTardíaDeUnIntentoViejo() {
+        val dos = PanicLaneRule.smsHanded(PanicLaneRule.smsHanded(Sms(), t0), t0 + 30 * s)
+        // El error del primero (a los 66 s) no dice nada del segundo, que sigue saliendo.
+        assertEquals(SmsState.WAIT, PanicLaneRule.smsAnswered(dos, 1, SmsState.FAIL).state)
+        assertEquals(SmsState.FAIL, PanicLaneRule.smsAnswered(dos, 2, SmsState.FAIL).state)
+        // Un "sí" vale venga de cuál venga, y un error posterior no lo borra.
+        val si = PanicLaneRule.smsAnswered(dos, 1, SmsState.OK)
+        assertEquals(SmsState.OK, si.state)
+        assertEquals(SmsState.OK, PanicLaneRule.smsAnswered(si, 2, SmsState.FAIL).state)
     }
 
     @Test
     fun aunConSmsEnviadoElPánicoSigueIntentandoLlegarAlServidor() {
-        val p = P(t0, triedAt = t0, smsAt = t0 + 2 * s)
+        val p = P(t0, triedAt = t0, sms = listOf(ok))
         assertEquals(Step.SEND, PanicLaneRule.next(p, t0 + 10 * s, false))
+    }
+
+    @Test
+    fun laCuentaSeLeDiceAlCasoAntesDeTerminar() {
+        val p = P(t0, sentAt = t0 + 14 * s, attended = true, sms = listOf(ok), smsUnreported = true)
+        assertEquals(Step.REPORT, PanicLaneRule.next(p, t0 + 30 * s, true))
+        assertEquals(Step.WAIT, PanicLaneRule.next(p.copy(reportTriedAt = t0 + 30 * s), t0 + 35 * s, true))
+        assertEquals(Step.DONE, PanicLaneRule.next(p.copy(smsUnreported = false), t0 + 35 * s, true))
+        // Señal que vuelve a las 2 horas: el caso también se entera de los SMS que ya habían salido.
+        assertEquals(Step.REPORT, PanicLaneRule.next(p.copy(sentAt = t0 + 7200 * s), t0 + 7201 * s, true))
     }
 
     @Test
@@ -119,7 +180,7 @@ class PanicLaneRuleTest {
         val p = P(t0, keyBad = true, triedAt = t0)
         assertEquals(Step.WAIT, PanicLaneRule.next(p, t0 + 10 * s, true))
         assertEquals(Step.SMS_NOT_RECEIVED, PanicLaneRule.next(p, t0 + 12 * s, true))
-        val conSms = p.copy(smsAt = t0 + 13 * s)
+        val conSms = p.copy(sms = listOf(ok))
         assertEquals(Step.WAIT, PanicLaneRule.next(conSms, t0 + 59 * s, true))
         assertEquals(Step.SEND, PanicLaneRule.next(conSms, t0 + 60 * s, true))
         // el tope de pánicos seguidos se libera a los 10 min: a los 11 todavía se intenta
@@ -128,7 +189,7 @@ class PanicLaneRuleTest {
 
     @Test
     fun llaveRechazadaDelTodoQuedaParaLaAppNoHuérfano() {
-        val p = P(t0, keyBad = true, triedAt = t0 + 900 * s, smsAt = t0 + 13 * s)
+        val p = P(t0, keyBad = true, triedAt = t0 + 900 * s, sms = listOf(ok))
         assertEquals(Step.DONE, PanicLaneRule.next(p, t0 + 961 * s, true))
         assertTrue(PanicLaneRule.needsApp(p, t0 + 961 * s))
         assertFalse(PanicLaneRule.needsApp(p.copy(sentAt = t0 + 970 * s), t0 + 971 * s))
@@ -138,27 +199,27 @@ class PanicLaneRuleTest {
 
     @Test
     fun elPánicoDeOtroGuardaNoPideAbrirLaAppAQuienNoPuedeMandarlo() {
-        val t = PanicLaneRule.notice(P(t0, keyBad = true), t0 + 961 * s, false, "", own = false) { "14:00" }
+        val t = PanicLaneRule.notice(P(t0, keyBad = true), t0 + 961 * s, "", own = false) { "14:00" }
         assertFalse(t, t.contains("abra la app"))
         assertTrue(t, t.contains("otro guarda") && t.contains("llame a su supervisor"))
     }
 
-    private fun notice(p: P, now: Long, noLine: Boolean = false) = PanicLaneRule.notice(p, now, noLine, "", own = true) { "14:00" }
+    private fun notice(p: P, now: Long) = PanicLaneRule.notice(p, now, "", own = true) { "14:00" }
 
     @Test
     fun laNotificaciónNoDiceQueSeEnvíaSiYaNadieLoIntenta() {
         val base = P(t0, triedAt = t0)
         val muertos = listOf(
             base.copy(keyBad = true) to t0 + 961 * s,
-            base.copy(keyBad = true, smsAt = t0 + 13 * s) to t0 + 961 * s,
+            base.copy(keyBad = true, sms = listOf(ok)) to t0 + 961 * s,
             base.copy(refused = true) to t0 + 5 * s,
             base to t0 + 13 * 3600 * s,
-            base.copy(smsAt = t0 + 13 * s) to t0 + 13 * 3600 * s,
+            base.copy(sms = listOf(ok)) to t0 + 13 * 3600 * s,
         )
         for ((p, now) in muertos) {
-            assertEquals(Step.DONE, PanicLaneRule.next(p.copy(smsAt = maxOf(p.smsAt, 1L)), now, true))
-            for (noLine in listOf(false, true)) {
-                val t = notice(p, now, noLine)
+            assertEquals(Step.DONE, PanicLaneRule.next(p, now, true))
+            for (sinLínea in listOf(false, true)) {
+                val t = notice(if (sinLínea) p.copy(sms = listOf(sms(SmsState.NO_LINE, t0))) else p, now)
                 assertFalse("$p: $t", t.contains("Enviando") || t.contains("sigue intentando"))
                 assertTrue("$p: $t", t.contains("lame a su supervisor"))
             }
@@ -166,6 +227,8 @@ class PanicLaneRuleTest {
         assertTrue(notice(base.copy(keyBad = true), t0 + 961 * s).contains("abra la app"))
         assertTrue(notice(base, t0 + 13 * 3600 * s).contains("se dejó de intentar"))
         assertEquals("Enviando pánico…", notice(base, t0 + 5 * s))
+        assertTrue(notice(base.copy(sms = listOf(ok, sms(SmsState.WAIT, t0), sms(SmsState.FAIL, t0))), t0 + 20 * s)
+            .startsWith("Mensaje confirmado a 1 de 3, 2 sin confirmar."))
     }
 
     @Test
@@ -177,7 +240,7 @@ class PanicLaneRuleTest {
     @Test
     fun despuésDeDiezMinutosInsisteCadaMinutoYYaNoIntentaElSms() {
         val min = 60 * s
-        val p = P(t0, triedAt = t0 + 11 * min, smsTriedAt = t0 + 9 * min)
+        val p = P(t0, triedAt = t0 + 11 * min, sms = listOf(sms(SmsState.NO_LINE, t0 + 9 * min)))
         assertEquals(Step.WAIT, PanicLaneRule.next(p, t0 + 11 * min + 30 * s, false))
         assertEquals(Step.SEND, PanicLaneRule.next(p, t0 + 12 * min, false))
     }

@@ -1,12 +1,8 @@
 package com.saasdag.saas_dag_app
 
 import android.Manifest
-import android.app.Activity
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -19,9 +15,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -76,73 +69,34 @@ object PanicLaneNet {
         return out.get()
     }
 
-    // ---------- SMS con confirmación de Android ----------
+    // ---------- SMS con confirmación de la red ----------
 
-    enum class SmsFail { NONE, NO_PERMISSION, NO_NUMBERS, NO_SERVICE, OTHER }
-    class SmsResult(val sent: Int, val fail: SmsFail)
-
-    private val seq = AtomicInteger(0)
+    fun canSms(c: Context): Boolean =
+        Build.VERSION.SDK_INT < 23 || c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Manda el SMS a cada número y ESPERA a que Android diga si salió (hasta 20 s). "Enviado" solo cuenta los que
-     * Android confirmó: antes se contaba el intento, y con la línea apagada la pantalla decía "enviado" sin serlo.
+     * Entrega UN SMS a Android y vuelve ya: no espera a nadie. La respuesta de la red llega a PanicSmsReceiver cuando
+     * llegue (segundos o minutos después, y aunque la app se haya cerrado). false = Android no lo aceptó.
+     * Antes se esperaban todas las respuestas hasta 20 s: lo que contestaba más tarde se perdía ("a 1 persona" cuando
+     * llegaron 3) y mientras tanto el pánico no salía por internet.
      */
-    fun sms(c: Context, numbers: List<String>, text: String): SmsResult {
-        if (numbers.isEmpty()) return SmsResult(0, SmsFail.NO_NUMBERS)
-        if (Build.VERSION.SDK_INT >= 23 && c.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            return SmsResult(0, SmsFail.NO_PERMISSION)
-        }
-        val sm: SmsManager = try {
-            if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
-        } catch (_: Exception) { return SmsResult(0, SmsFail.OTHER) } ?: return SmsResult(0, SmsFail.OTHER)
-        val action = "com.saasdag.saas_dag_app.PANIC_SMS_SENT." + seq.incrementAndGet()
-        val latch = CountDownLatch(numbers.size)
-        val ok = AtomicInteger(0)
-        val noService = AtomicInteger(0)
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (resultCode) {
-                    Activity.RESULT_OK -> ok.incrementAndGet()
-                    SmsManager.RESULT_ERROR_RADIO_OFF, SmsManager.RESULT_ERROR_NO_SERVICE -> noService.incrementAndGet()
-                }
-                latch.countDown()
-            }
-        }
+    fun handSms(c: Context, id: String, index: Int, attempt: Int, number: String, text: String): Boolean = try {
         val app = c.applicationContext
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                app.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                app.registerReceiver(receiver, IntentFilter(action))
-            }
-        } catch (_: Exception) { return SmsResult(0, SmsFail.OTHER) }
-        try {
-            for ((i, num) in numbers.withIndex()) {
-                try {
-                    val pi = PendingIntent.getBroadcast(
-                        app, i, Intent(action).setPackage(app.packageName),
-                        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    // El texto lo arma la app para caber en un solo mensaje; si aun así se parte, la confirmación
-                    // que cuenta es la de la última parte.
-                    val parts = sm.divideMessage(text)
-                    if (parts.size <= 1) {
-                        sm.sendTextMessage(num, null, text, pi, null)
-                    } else {
-                        val pis = ArrayList<PendingIntent?>(parts.size)
-                        for (k in parts.indices) pis.add(if (k == parts.size - 1) pi else null)
-                        sm.sendMultipartTextMessage(num, null, parts, pis, null)
-                    }
-                } catch (_: Exception) {
-                    latch.countDown() // número inválido: sigue con el siguiente
-                }
-            }
-            try { latch.await(20, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
-        } finally {
-            try { app.unregisterReceiver(receiver) } catch (_: Exception) {}
+        val sm = (if (Build.VERSION.SDK_INT >= 31) app.getSystemService(SmsManager::class.java)
+            else @Suppress("DEPRECATION") SmsManager.getDefault())!!
+        val answer = PendingIntent.getBroadcast(
+            app, 0, PanicSmsReceiver.intent(app, id, index, attempt), PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+        )
+        // El texto lo arma la app para caber en un solo mensaje; si aun así se parte, la confirmación que cuenta es la
+        // de la última parte.
+        val parts = sm.divideMessage(text)
+        if (parts.size <= 1) {
+            sm.sendTextMessage(number, null, text, answer, null)
+        } else {
+            val answers = ArrayList<PendingIntent?>(parts.size)
+            for (k in parts.indices) answers.add(if (k == parts.size - 1) answer else null)
+            sm.sendMultipartTextMessage(number, null, parts, answers, null)
         }
-        val n = ok.get()
-        return SmsResult(n, if (n > 0) SmsFail.NONE else if (noService.get() > 0) SmsFail.NO_SERVICE else SmsFail.OTHER)
-    }
+        true
+    } catch (_: Exception) { false } // número inválido o teléfono sin línea: cuenta como fallo de ESE número
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/panic/panic_outbox.dart';
@@ -48,11 +49,20 @@ void main() {
 
   group('La cola del supervisor cuenta el resultado real', () {
     late List<String> smsTo;
-    var smsResult = 2;
+    late Map<String, Object?> phone; // lo que contesta el teléfono sobre el SMS
+    const ch = MethodChannel('saasdag/alarm');
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(ch, null);
+    });
 
     setUp(() {
       smsTo = [];
-      smsResult = 2;
+      phone = {'sms_ok': 1, 'sms_total': 2, 'sms_repeats': true};
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      messenger.setMockMethodCallHandler(ch, (c) async => c.method == 'panicLaneStatus' ? phone : true);
       SharedPreferences.setMockInitialValues({
         'flutter.panic_sms:s': jsonEncode([
           {'phone': '50200000001'},
@@ -60,9 +70,9 @@ void main() {
         ]),
       });
       PanicOutbox.smsAfter = const Duration(milliseconds: 150);
-      PanicOutbox.smsSender = (n, _) async {
-        smsTo.addAll(n);
-        return smsResult;
+      PanicOutbox.smsStart = ({required id, required pressedAt, required numbers, required text, required textReceived}) async {
+        smsTo.addAll(numbers);
+        return true;
       };
     });
 
@@ -90,19 +100,19 @@ void main() {
       expect(smsTo, isEmpty);
     });
 
-    test('error pasajero del servidor: sigue en la cola y el SMS sale; dice a cuántos solo cuando Android confirma', () async {
+    test('error pasajero del servidor: sigue en la cola y el SMS sale; dice a cuántos se les confirmó y a cuántos no', () async {
       final (p, _) = await fire(const PostgrestException(message: 'cuota', code: '402'));
       expect(p.value.title, 'ENVIANDO PÁNICO…');
       expect(await queue(), hasLength(1));
       await smsTime();
       expect(smsTo, hasLength(2));
-      expect(p.value.title, 'MENSAJE ENVIADO');
-      expect(p.value.detail, contains('2 personas'));
+      expect(p.value.title, 'MENSAJE CONFIRMADO A 1 DE 2');
+      expect(p.value.detail, contains('confirmado a 1 de 2, 1 sin confirmar'));
       expect(p.value.detail, contains('No cierre la app'));
     });
 
     test('sin permiso de mensajes: no dice que salió', () async {
-      smsResult = -1;
+      phone = {'sms_fail': 'permiso'};
       final (p, _) = await fire(TimeoutException('sin señal'));
       await smsTime();
       expect(p.value.smsAt, isNull);

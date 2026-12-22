@@ -79,6 +79,8 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Envío del botón de pánico del guarda con reintento y SMS de respaldo"/>
         </service>
+        <!-- La red contesta si salió cada SMS del pánico, aunque tarde y con la app cerrada. -->
+        <receiver android:name=".PanicSmsReceiver" android:exported="false"/>
         <!-- Revive el servicio de turno si el teléfono lo cerró, se reinició o la app se actualizó. -->
         <receiver android:name=".BeatReceiver" android:exported="false">
             <intent-filter>
