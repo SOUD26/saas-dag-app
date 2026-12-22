@@ -1,8 +1,8 @@
 // modo: simular
 // Lista de Isaac sin el teléfono, parte 1: PR 195 (un guarda mudo no queda tapado), PR 193 (tarjeta, corte a mano, GPS,
-// ahorro de batería, pánico a distancia) y el paso 7 del PR 197 (el relevo no llegó a los 30 min). Tiempos REALES, sin mover horas.
+// ahorro de batería, pánico a distancia) y el paso 7 del PR 197 (el relevo no llegó a los 30 min). Tiempos REALES.
 module.exports = async (aud) => {
-  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitor = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -13,6 +13,9 @@ module.exports = async (aud) => {
   try {
     // ---- 197-7: gb tiene el puesto, a gc le toca y no llega. Corre de fondo; se mira al final. ----
     await gb.iniciar(R.id); await gb.puesto(R.puesto('Garita principal')); await gb.conSenal();
+    // Quien recibió hasta 2 h antes del turno cuenta como el relevo que llegó (private.is_relief_for): para ser "el
+    // anterior que se quedó" tiene que llevar más. Es lo único que se atrasa a mano, en esta base desechable.
+    atrasarRecepcion(gb.id, 3);
     const empieza = Date.now() + 60e3;
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: R.id, guard_id: gc.id, notes: 'Prueba de Claude',
       starts_at: new Date(empieza).toISOString(), ends_at: new Date(empieza + 6 * 3600e3).toISOString() });
@@ -21,7 +24,7 @@ module.exports = async (aud) => {
     aud.anota(`- respuesta al primer latido: ${JSON.stringify(await ga.conSenal())}`);
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: GEO }), mon = await aud.entrar('monitoreo');
     const SENAL = 'Sin señales del guarda', GPS = 'Guarda sin ubicación';
-    const abierta = async (t, no = []) => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === t && !no.includes(a.id));
+    const abierta = async (t, no = []) => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === t && !a.reviewed_at && !no.includes(a.id));
     const latidos = async (n) => { for (let i = 0; i < n; i++) { await dormir(20e3); await ga.latido(); } };
     await latidos(2);
 
@@ -86,9 +89,7 @@ module.exports = async (aud) => {
           const n = await esperar('caso nuevo del administrador', () => abierta(SENAL, [a1.id, a2.id]), { max: 60 });
           if (n.case_no == null || n.related_alert_id !== a2.id) throw new Error(`caso sin número o sin ligar: ${JSON.stringify(n)}`);
           await pantalla(adm, /Alertas/);
-          await ui.see(adm, /Cortado a mano/, { timeout: 30000 });
-          await ui.tapText(adm, /Sin señales del guarda/, { wait: 5000 });
-          await ui.see(adm, /ya la había cerrado/, { timeout: 20000 });
+          await ui.see(adm, /Cortado a mano: se supo cuando ya la habían cerrado/, { timeout: 30000 });
           return `caso #${n.case_no}: ${n.detail}`;
         });
       }
@@ -107,10 +108,10 @@ module.exports = async (aud) => {
         return `a los ${s} s, y se cerró sola al volver`;
       });
     }
-    await paso('193-4 Ahorro de batería: sale en la ficha del sitio', [adm], async () => {
+    await paso('193-4 Ahorro de batería: el supervisor lo ve al tocar al guarda en la tarjeta del sitio', [sup], async () => {
       await ga.conSenal({ power_save: true });
-      await pantalla(adm, /^Sitios/); await ui.tapText(adm, /PRUEBA Pendientes/, { wait: 5000 });
-      await ui.see(adm, /ahorro de batería encendido/, { timeout: 30000 });
+      await pantalla(sup, /Inicio/); await ui.tapText(sup, /Garita principal/, { wait: 5000 });
+      await ui.see(sup, /ahorro de batería encendido/, { timeout: 30000 });
     });
     await ga.conSenal();
 

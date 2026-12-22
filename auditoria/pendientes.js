@@ -1,6 +1,7 @@
 // Ayudas de los guiones "pendientes-*": sitio propio con puestos en la copia de Seguridad Guatemala (staging), un guarda
 // simulado por la misma puerta que usa el teléfono (inicio, recepción, latido, respuesta) y pasos que no se frenan entre sí.
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const GEO = { lat: 14.6407, lng: -90.5133 };
 const uuid = () => crypto.randomUUID();
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -100,7 +101,14 @@ module.exports = (aud) => {
     await admin.rpc('set_site_supervisors', { p_site: id, p_supervisor_ids: supervisores });
     return { id, nombre, posts, puesto: (n) => posts.find((x) => x.name === n).id };
   }
-  const alertas = (quien, s, extra = '') => quien.get(`alerts?site_id=eq.${s.id}&order=created_at.desc${extra}&select=id,case_no,title,detail,severity,case_state,cover_state,post_id,created_at,closed_at,related_alert_id,source`);
+  const alertas = (quien, s, extra = '') => quien.get(`alerts?site_id=eq.${s.id}&order=created_at.desc${extra}&select=id,case_no,title,detail,severity,case_state,cover_state,post_id,created_at,closed_at,related_alert_id,source,review_pending,resolved_at,reviewed_at`);
+  // Solo en la base desechable de auditoria-local: hace que un guarda lleve `horas` en el puesto.
+  function atrasarRecepcion(guardaId, horas) {
+    const db = process.env.E2E_DB_URL || '';
+    if (!/@(127\.0\.0\.1|localhost):/.test(db)) throw new Error('Atrasar una recepción solo se permite en la base local de la corrida');
+    execFileSync('psql', [db, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `g=${guardaId}`, '-v', `h=${Number(horas)}`],
+      { input: "update public.post_handovers set created_at = created_at - make_interval(hours => :h) where actor_id = :'g' and kind = 'reception';\n" });
+  }
   // Al terminar: nada borrado; casos cerrados con nota, turnos cancelados y sitio apagado.
   async function limpiar(admin, s, guardas) {
     for (const g of guardas) {
@@ -126,5 +134,5 @@ module.exports = (aud) => {
   const soltarTelefonos = async (admin, guardas) => {
     for (const g of guardas) if (g.registro) await admin.rpc('phone_decide', { p_id: g.registro, p_approve: false }).catch((e) => aud.anota(`  - teléfono: ${e.message.slice(0, 150)}`));
   };
-  return { soltarTelefonos, GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, pantalla, resultados };
+  return { soltarTelefonos, atrasarRecepcion, GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, pantalla, resultados };
 };

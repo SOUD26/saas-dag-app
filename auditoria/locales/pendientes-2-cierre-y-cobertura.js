@@ -9,7 +9,7 @@ module.exports = async (aud) => {
   const idSup = (await supervisor.ya()).id;
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id], [idSup]);
   const garita = S.puesto('Garita principal'), porton = S.puesto('Portón');
-  const rojas = async () => (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.title === 'Puesto sin guarda');
+  const rojas = async () => (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.title === 'Puesto sin guarda' && !a.review_pending);
   const cerrarApi = async (g) => {
     const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g.id });
     return admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
@@ -51,13 +51,12 @@ module.exports = async (aud) => {
       const t = await ui.see(adm, /Cierre sin entrega[\s\S]{0,40}Cerrado por admin[^\n]*/, { timeout: 20000 });
       return t.match(/Cerrado por admin[^\n]*/)[0];
     });
-    await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm], async () => {
+    await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm, sup], async () => {
       await ga.iniciar(S.id); await ga.puesto(garita);
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
       const abiertas = await alertas(admin, S, '&case_state=neq.closed');
-      if (abiertas.some((a) => a.title === 'Puesto sin guarda' && a.severity === 'red' && a.cover_state !== 'cubierto')) throw new Error(`sigue roja: ${JSON.stringify(abiertas)}`);
-      if (!abiertas.length) throw new Error('no quedó nada por decidir');
-      await pantalla(adm, /Alertas/); await ui.see(adm, /PRUEBA Pendientes/);
+      if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir: ${JSON.stringify(abiertas)}`);
+      await pantalla(adm, /Alertas/); await ui.see(adm, /PRUEBA Pendientes/); await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta/);
       return abiertas.map((a) => `${a.title} (${a.severity}, ${a.cover_state})`).join('; ');
     });
     await paso('194-9 Otro guarda recibe el mismo puesto: al primero le dice quién lo recibió', [], async () => {
@@ -101,7 +100,7 @@ module.exports = async (aud) => {
       });
     }
     await paso('197-6 Ficha del sitio, "Cubrir turno": pregunta a cuál puesto va', [sup], async () => {
-      await pantalla(sup, /Inicio/); await ui.tapText(sup, /PRUEBA Pendientes/, { wait: 4000 });
+      await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
       await ui.tap(sup, /^Cubrir turno/, { wait: 4000 });
       const t = await ui.see(sup, /¿Qué (puesto|turno) cubre\?/);
       if (!/Garita principal/.test(t) || !/Portón/.test(t)) throw Object.assign(new Error('no nombra los dos puestos'), { screen: t });

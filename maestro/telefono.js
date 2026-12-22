@@ -15,8 +15,9 @@ async function esperar(que, fn, max) {
   }
   throw new Error(`en ${max} s no pasó: ${que}`);
 }
-const alertas = () => rest('admin', `alerts?site_id=eq.${SITIO_A}&order=created_at.desc&limit=20&select=id,title,severity,case_no,case_state,created_at,alert_return_card`);
-const abierta = async (titulo) => (await alertas()).find((a) => a.title === titulo && a.case_state !== 'closed');
+const alertas = () => rest('admin', `alerts?site_id=eq.${SITIO_A}&order=created_at.desc&limit=20&select=id,title,severity,case_no,case_state,reviewed_at,resolved_at,created_at,alert_return_card`);
+// Lo que se cierra solo queda revisado (reviewed_at) sin pasar por "caso cerrado".
+const abierta = async (titulo) => (await alertas()).find((a) => a.title === titulo && a.case_state !== 'closed' && !a.reviewed_at && !a.resolved_at);
 const guarda = async () => (await rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
 
 const ordenes = {

@@ -4,6 +4,15 @@ appId: com.saasdag.saas_dag_app
 ---
 - launchApp:
     stopApp: false
+# El segundo modo avión todavía no tiene respuesta: esa pregunta sale primero y tapa el inicio.
+- extendedWaitUntil:
+    visible: "(?s).*(¿Qué pasó|La administración cerró su turno).*"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "(?s).*¿Qué pasó.*"
+    commands:
+      - tapOn: "(?s).*No había señal.*"
 - extendedWaitUntil:
     visible: "(?s).*La administración cerró su turno.*"
     timeout: 90000
