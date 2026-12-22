@@ -312,6 +312,38 @@ class PanicLaneSmsTest {
     }
 
     @Test
+    fun unSinLíneaQueLlegaDespuésDe90sSeRepiteYSeFrenaSiYaAtienden() {
+        // Menor m2 de la revisión del PR 201, con el SOS del supervisor: a los 90 s el carril daba el SMS por terminado y
+        // borraba los números; un "sin línea" posterior quedaba como "se sigue intentando" sin poder repetirse, y la app
+        // ya no lo seguía.
+        val now = System.currentTimeMillis()
+        PanicLaneStore.add(app, JSONObject().put("id", id).put("sms_only", true).put("pressed_at", now).put("sms_from", now)
+            .put("sent_at", now).put("numbers", org.json.JSONArray(listOf("7", "8", "9"))).put("sms_not_received", "A").put("sms_unattended", "B"))
+        pass().join(2_000)
+        assertEquals(listOf("7", "8", "9"), Linea.out.map { it.number })
+        answer(Linea.out[0], Activity.RESULT_OK)
+        later(100) // pasaron los 90 s: ya no "están saliendo"
+        pass().join(2_000)
+        assertEquals(listOf<Any?>(3, 0), status().let { listOf(it["sms_sent"], it["sms_sending"]) })
+        assertEquals("la app no puede irse: la red todavía puede decir 'sin línea'", true, status()["sms_pending"])
+        answer(Linea.out[1], SmsManager.RESULT_ERROR_NO_SERVICE)
+        until("se le repite al que no tuvo línea") { pass().join(500); Linea.out.size == 4 }
+        assertEquals("8", Linea.out[3].number)
+        assertEquals("ya estaba en el sistema", "B", Linea.out[3].text)
+        assertEquals(true, status()["sms_pending"])
+        // La app, que sigue ahí, ve que ya lo atienden y se lo dice al teléfono. Otro "sin línea" tardío ya no se repite.
+        PanicLaneStore.update(app, id) { it.put("attended", true) }
+        answer(Linea.out[2], SmsManager.RESULT_ERROR_NO_SERVICE)
+        answer(Linea.out[3], SmsManager.RESULT_ERROR_NO_SERVICE)
+        repeat(3) { later(15); pass().join(2_000) }
+        assertEquals("atendido: no sale ninguno más", 4, Linea.out.size)
+        assertEquals("y la cuenta dice la verdad", listOf<Any?>(1, 1, 2, false), status().let { listOf(it["sms_ok"], it["sms_sent"], it["sms_missing"], it["sms_retrying"]) })
+        later(700)
+        pass().join(2_000)
+        assertEquals("pasado el plazo no queda nada por esperar", false, status()["sms_pending"])
+    }
+
+    @Test
     fun elSmsDelSupervisorUsaLaMismaCuentaYNoMandaElPánicoPorElCarril() {
         PanicLaneStore.configure(app, "http://127.0.0.1:${server.localPort}", "clave", "llave", "guarda-a")
         val now = System.currentTimeMillis()
