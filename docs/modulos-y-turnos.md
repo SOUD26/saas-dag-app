@@ -53,6 +53,7 @@ Tabla `company_shift_rules` (`strict_start`, `strict_end`); solo el súper admin
 
 ## Turno doble y supervisor que cubre (2026-12-22, contrato de Turnos v1.7, R16 y R17)
 - **Turno doble:** el mismo guarda encadena dos turnos en el mismo puesto y no lo suelta. `private.shift_double(turno, llegada)` es la única que lo reconoce (la usa `shift_facts`); `private.shift_stay(turno)` es la única que dice "este turno espera su Sigo en el puesto" (la usan `guard_context.stay` y `start_tick`). No se recalcula en pantalla.
+- **A qué turno pertenece un toque:** solo `private.shift_for`. Si el guarda está en un turno y el siguiente es en el mismo puesto, es del que está corriendo: iniciar o recibir a las 17:50 no confirma por adelantado el de las 18:00.
 - **Confirmar** es el inicio de turno de siempre (`record_verification`, misma cola, con foto): cierra la naranja, libera a quien iba a cubrirlo y el turno queda `double_shift`, sin minutos de tarde. No hay función nueva para el teléfono.
 - **Sin confirmar:** recordatorio al teléfono al empezar el turno (`stay_confirm`, una vez) y la naranja "no ha tocado Sigo en el puesto". No sale la roja de los 30 min mientras tenga el puesto y su teléfono reporte; si calla, sale como siempre.
 - **Quien cubre cuenta como el guarda del puesto** desde "Llegué al sitio" hasta que se va o un guarda recibe: `private.post_cover(puesto)` es la única que dice quién cubre y si sigue ahí, y `post_guards` la suma. Por eso "Puesto sin guarda" calla sola en todas partes.

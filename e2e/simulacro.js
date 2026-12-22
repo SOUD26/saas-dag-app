@@ -614,15 +614,15 @@ async function escribir(p, textoNota) {
     });
     const turnos = [];
     try {
-      // El primero empezó hace 2 h y termina en 40 s; ahí mismo empieza el segundo.
+      // El primero acaba de empezar y termina en 40 s; ahí mismo empieza el segundo.
       const corte = Date.now() + 40e3;
-      for (const [de, a] of [[corte - 2 * 3600e3, corte], [corte, corte + 6 * 3600e3]]) {
+      for (const [de, a] of [[corte - 60e3, corte], [corte, corte + 6 * 3600e3]]) {
         turnos.push((await api.rest('admin', 'shifts', { method: 'POST', body: {
           company_id: api.COMPANY, site_id: sitio, post_id: puesto.id, guard_id: guardId,
           starts_at: new Date(de).toISOString(), ends_at: new Date(a).toISOString(), notes: 'E2E simulacro',
         } }))[0].id);
       }
-      await inicia(corte - 2 * 3600e3);
+      await inicia(Date.now());
       await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: puesto.id, p_kind: 'reception', p_items: [] });
       const pide = await api.rpc('guard', 'guard_context', {});
       if (!(pide.stay || []).some((x) => x.shift_id === turnos[1])) throw new Error(`La app del guarda no sabe que sigue con otro turno: ${JSON.stringify(pide.stay)}`);

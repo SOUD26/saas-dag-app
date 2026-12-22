@@ -85,6 +85,21 @@ language sql stable security definer set search_path to '' as $$
 $$;
 
 -- Quién tiene el puesto: guardas con recepción y, desde hoy, quien cubre y llegó.
+-- ¿A qué turno pertenece lo que el guarda hizo a esta hora? El que empieza más cerca. Pero si está en un turno y el siguiente es
+-- en el mismo puesto, es del que está corriendo: tocar algo a las 17:50 no confirma por adelantado el turno doble de las 18:00.
+create or replace function private.shift_for(p_guard uuid, p_site uuid, p_at timestamptz, p_after interval default '00:00:00'::interval)
+returns uuid language sql stable security definer set search_path to '' as $$
+  select sh.id from public.shifts sh
+   where sh.guard_id = p_guard and sh.site_id = p_site and not coalesce(sh.cancelled, false)
+     and p_at between sh.starts_at - interval '2 hours' and sh.ends_at + p_after
+     and not (sh.starts_at > p_at and exists (
+           select 1 from public.shifts x
+            where x.guard_id = p_guard and x.site_id = p_site and not coalesce(x.cancelled, false)
+              and p_at >= x.starts_at and p_at < x.ends_at
+              and coalesce(private.shift_post(x.id) = private.shift_post(sh.id), true)))
+   order by abs(extract(epoch from (p_at - sh.starts_at))) limit 1
+$$;
+
 CREATE OR REPLACE FUNCTION private.post_guards(p_post uuid)
  RETURNS TABLE(reception_id uuid, guard_id uuid, since timestamp with time zone, ends_at timestamp with time zone, scheduled boolean, stale boolean, gone_since timestamp with time zone, counts boolean)
  LANGUAGE sql

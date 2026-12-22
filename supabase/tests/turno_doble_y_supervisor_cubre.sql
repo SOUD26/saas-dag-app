@@ -211,6 +211,29 @@ begin
   perform pg_temp.inicia(x.a, x.s, 14.6);
   r := pg_temp.t(r, 'D7 con 3 h entre un turno y otro no es turno doble', (select not double_shift from public.shift_log where shift_id = x.t2));
 
+  -- D10: el primero está por terminar y el guarda vuelve a tocar algo (iniciar o recibir): eso es del turno que corre
+  foreach v in array array['mismo puesto', 'sin puesto en el turno'] loop
+    x := pg_temp.doble(co, sup, 12, false, p_sin => v <> 'mismo puesto');
+    update public.shifts set starts_at = now() + interval '1 minute' where id = x.t2;
+    update public.shifts set starts_at = now() - interval '3 hours', ends_at = now() + interval '1 minute' where id = x.t1;
+    perform pg_temp.inicia(x.a, x.s, 14.6);
+    perform pg_temp.recibe(x.a, x.garita);
+    perform pg_temp.como(x.a);
+    j := public.guard_context() -> 'stay';
+    reset role;
+    r := pg_temp.t(r, 'D10a ' || v || ': un minuto antes no confirma por adelantado, y la app ya sabe que sigue', jsonb_array_length(j) = 1 and j -> 0 ->> 'shift_id' = x.t2::text);
+    update public.shifts set starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' where id = x.t1;
+    update public.shifts set starts_at = starts_at - interval '1 hour' where id = x.t2;
+    update public.post_handovers set created_at = created_at - interval '1 hour' where site_id = x.s;
+    perform pg_temp.inicia(x.a, x.s, 14.6);
+    r := pg_temp.t(r, 'D10b ' || v || ': ya empezado, el toque sí es del segundo: turno doble', (select double_shift and late_minutes = 0 from public.shift_log where shift_id = x.t2));
+  end loop;
+  x := pg_temp.doble(co, sup, 12, true, p_otro => true);
+  update public.shifts set starts_at = now() + interval '1 minute' where id = x.t2;
+  update public.shifts set starts_at = now() - interval '3 hours', ends_at = now() + interval '1 minute' where id = x.t1;
+  perform pg_temp.inicia(x.a, x.s, 14.6);
+  r := pg_temp.t(r, 'D10c el siguiente es en otro puesto: como siempre, vale para el que empieza', private.shift_facts(x.t2) ->> 'server_at' is not null);
+
   -- D8: el supervisor iba a cubrir el segundo turno de A y A confirma → queda libre (antes de llegar y ya en el sitio)
   x := pg_temp.doble(co, sup, 12, true);
   perform private.start_tick();
