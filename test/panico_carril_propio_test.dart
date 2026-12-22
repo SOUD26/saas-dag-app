@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
+import 'package:saas_dag_app/panic/fresh_contacts.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
@@ -46,6 +47,35 @@ void main() {
       final r = p.copyWith(receivedAt: t0);
       expect(r.title, 'PÁNICO RECIBIDO');
       expect(r.detail, contains('enviado a 3, confirmado a 1'));
+    });
+
+    group('los que faltan no se callan (nota M1 del PR 191)', () {
+      PanicProgress p({int ok = 1, int sent = 1, int noLine = 0, int failed = 0, int sending = 0, bool pending = false, String fail = ''}) =>
+          PanicProgress(
+              pressedAt: t0, smsOk: ok, smsSent: sent, smsMissing: noLine + failed + sending, smsNoLine: noLine,
+              smsFailed: failed, smsSending: sending > 0, smsPending: pending, smsFail: fail);
+
+      test('1 confirmado y 2 sin línea: dice cuántos faltan y por qué, llegue o no por internet', () {
+        final a = p(noLine: 2, pending: true);
+        for (final x in [a, a.copyWith(receivedAt: t0)]) {
+          expect(x.detail, contains('enviado a 1, confirmado a 1, faltan 2 (no hay línea, se sigue intentando).'));
+        }
+      });
+
+      test('cuando ya no se intenta, no dice que se sigue intentando', () {
+        final d = p(noLine: 1).copyWith(receivedAt: t0).detail;
+        expect(d, contains('falta 1 (no hubo línea)'));
+        expect(d, isNot(contains('intentando')));
+      });
+
+      test('número que el teléfono no pudo mandar, y otro saliendo', () {
+        expect(p(failed: 1, sending: 1).detail, contains('faltan 2 (el teléfono no pudo mandarlo; está saliendo)'));
+      });
+
+      test('recibido por internet y el mensaje no le salió a nadie: también se dice', () {
+        final d = p(ok: 0, sent: 0, noLine: 3, pending: true, fail: 'linea').copyWith(receivedAt: t0).detail;
+        expect(d, contains('Mensaje de texto: no ha salido, faltan 3'));
+      });
     });
 
     test('recién entregados y sin respuesta: no cuenta como enviado (puede no haber línea)', () {
@@ -129,7 +159,7 @@ void main() {
 
   test('la lista de números tiene su propio reloj: vieja a los 5 min, o si cambia el guarda o el sitio', () {
     bool old(DateTime? at, String? who, int min) =>
-        PanicLane.contactsOld(freshAt: at, freshFor: who, now: 'g/casa', at: t0.add(Duration(minutes: min)));
+        FreshContacts.old(freshAt: at, freshFor: who, now: 'g/casa', at: t0.add(Duration(minutes: min)));
     expect(old(null, null, 0), isTrue);
     expect(old(t0, 'g/casa', 4), isFalse);
     expect(old(t0, 'g/casa', 5), isTrue);
@@ -172,6 +202,12 @@ void main() {
     Future<void> show(Map<String, dynamic>? p) => tester.pumpWidget(MaterialApp(home: Scaffold(body: CasePanicSms(panic: p))));
     await show({'sms_total': 3, 'sms_confirmed': 1, 'sms_at': null});
     expect(find.textContaining('enviado a 3, confirmado a 1'), findsOneWidget);
+    expect(find.textContaining('falta'), findsNothing); // APK anterior: no dice los que faltan
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_at': null});
+    expect(find.textContaining('enviado a 1, confirmado a 1, faltan 2'), findsOneWidget);
+    await show({'sms_total': 0, 'sms_confirmed': 0, 'sms_missing': 3, 'sms_at': null});
+    expect(find.textContaining('no ha salido, faltan 3'), findsOneWidget);
+    expect(find.textContaining('Puede que sí'), findsNothing);
     await show({'sms_total': null, 'sms_confirmed': null});
     expect(find.byType(Text), findsNothing);
   });

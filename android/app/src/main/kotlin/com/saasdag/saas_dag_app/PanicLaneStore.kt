@@ -122,7 +122,7 @@ object PanicLaneStore {
     fun smsToHand(c: Context, id: String, now: Long): List<Hand> {
         val out = ArrayList<Hand>()
         update(c, id) { o ->
-            if (!PanicLaneRule.smsOpen(rule(o), now)) return@update
+            if (!PanicLaneRule.smsOpen(rule(o, now), now)) return@update
             val a = o.optJSONArray("sms") ?: JSONArray().also { n ->
                 for (x in contactsFor(c, o)) n.put(JSONObject().put("n", x))
                 o.put("sms", n)
@@ -132,12 +132,20 @@ object PanicLaneStore {
                 val s = sms(e)
                 val number = e.optString("n")
                 if (number.isEmpty() || !PanicLaneRule.smsDue(s, a.length(), now)) continue
-                val next = PanicLaneRule.smsHanded(s, now)
+                val next = PanicLaneRule.smsHanding(s, now)
                 put(e, next)
                 out.add(Hand(i, next.attempt, number))
             }
         }
         return out
+    }
+
+    /** Android aceptó ese SMS. */
+    fun smsHanded(c: Context, id: String, index: Int, attempt: Int) {
+        update(c, id) { o ->
+            val e = o.optJSONArray("sms")?.optJSONObject(index) ?: return@update
+            put(e, PanicLaneRule.smsHanded(sms(e), attempt))
+        }
     }
 
     /** La red contestó por un número. null = ese pánico ya no está guardado. */
@@ -164,29 +172,36 @@ object PanicLaneStore {
         return (0 until a.length()).map { sms(a.getJSONObject(it)) }
     }
 
-    /** La cuenta que se le dice al caso: "confirmados/enviados". */
-    fun smsCount(o: JSONObject): String = smsList(o).let { l -> "${l.count { it.state == PanicLaneRule.SmsState.OK }}/${l.count { it.sent }}" }
+    fun smsTally(o: JSONObject, now: Long): PanicLaneRule.Tally = PanicLaneRule.tally(smsList(o), now)
+
+    /** Lo que se le dice al caso, para saber si cambió: "confirmados/enviados/faltan". */
+    fun smsCount(t: PanicLaneRule.Tally): String = "${t.confirmed}/${t.sent}/${t.missing}"
 
     /** Lo que la pantalla puede decir del SMS (lo lee PanicProgress). */
     fun smsStatus(o: JSONObject, now: Long): Map<String, Any> {
-        val r = rule(o)
-        val sending = PanicLaneRule.smsSending(r, now)
+        val r = rule(o, now)
+        val t = smsTally(o, now)
         return mapOf(
             "sms_at" to r.smsAt,
-            "sms_ok" to r.smsConfirmed,
-            "sms_sent" to r.smsSent,
-            "sms_sending" to sending,
+            "sms_ok" to t.confirmed,
+            "sms_sent" to t.sent,
+            "sms_missing" to t.missing,
+            "sms_no_line" to t.noLine,
+            "sms_failed" to t.failed,
+            "sms_rev" to t.rev,
+            "sms_telling" to t.telling,
+            "sms_sending" to (t.sending > 0),
             "sms_pending" to PanicLaneRule.smsOpen(r, now),
             "sms_fail" to when {
                 r.smsImpossible -> o.optString("sms_fail")
-                r.noLine -> "linea"
-                r.sms.isNotEmpty() && r.smsConfirmed == 0 && !sending && r.sms.none { it.missing } -> "otro"
+                t.sent == 0 && t.noLine > 0 -> "linea"
+                t.confirmed == 0 && t.telling -> "otro"
                 else -> ""
             },
         )
     }
 
-    fun rule(o: JSONObject) = PanicLaneRule.P(
+    fun rule(o: JSONObject, now: Long = System.currentTimeMillis()) = PanicLaneRule.P(
         pressedAt = o.optLong("pressed_at"),
         sentAt = o.optLong("sent_at"),
         triedAt = o.optLong("tried_at"),
@@ -198,7 +213,7 @@ object PanicLaneStore {
         refused = o.optBoolean("refused"),
         keyBad = o.optBoolean("key_bad"),
         askedAt = o.optLong("asked_at"),
-        smsUnreported = smsList(o).any { it.sent } && o.has("sms") && o.optString("sms_reported") != smsCount(o),
+        smsUnreported = o.has("sms") && smsTally(o, now).let { it.telling && o.optString("sms_reported") != smsCount(it) },
         reportTriedAt = o.optLong("report_tried_at"),
         smsOnly = o.optBoolean("sms_only"),
         smsFrom = o.optLong("sms_from", o.optLong("pressed_at")),
@@ -206,7 +221,7 @@ object PanicLaneStore {
 
     /** Pánicos de [owner] que el carril no pudo mandar con la llave y la app debe mandar con la sesión. */
     fun needingApp(c: Context, owner: String, now: Long = System.currentTimeMillis()): List<JSONObject> =
-        all(c).filter { it.optString("owner") == owner && PanicLaneRule.needsApp(rule(it), now) }
+        all(c).filter { it.optString("owner") == owner && PanicLaneRule.needsApp(rule(it, now), now) }
 
     /**
      * SMS que pidió la app y que pueden seguir saliendo o les falta decir su cuenta. El teléfono los lleva aunque la app se
@@ -219,5 +234,5 @@ object PanicLaneStore {
 
     /** Queda algo por hacer con algún pánico. */
     fun hasWork(c: Context, now: Long = System.currentTimeMillis()): Boolean =
-        all(c).any { PanicLaneRule.next(rule(it), now, online = true) != PanicLaneRule.Step.DONE }
+        all(c).any { PanicLaneRule.next(rule(it, now), now, online = true) != PanicLaneRule.Step.DONE }
 }

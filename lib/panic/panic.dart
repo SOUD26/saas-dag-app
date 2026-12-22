@@ -484,7 +484,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
   ({String id, String text})? _notice;
   Timer? _poll;
-  Timer? _contactsT;
   Timer? _alarm;
   Timer? _reshowT;
   DateTime? _firstSeen;
@@ -526,13 +525,12 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     _load().then((_) => _attendNotice());
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
-      unawaited(_warmContacts());
+      _freshContacts(force: true);
     }
-    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _load());
-    // El supervisor también presiona SOS: su lista de números no puede quedarse con la de cuando abrió la app.
-    if (NativeAlarm.available && widget.profile.role == AppRole.supervisor) {
-      _contactsT = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(_warmContacts()));
-    }
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) {
+      _load();
+      if (_ownContacts) _freshContacts();
+    });
     _reshowT = Timer.periodic(const Duration(seconds: 5), (_) => _reshowDue());
     try {
       _channel = supabase
@@ -569,11 +567,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
-  Future<void> _warmContacts() async {
-    try {
-      await PanicOutbox.warm();
-    } catch (_) {}
-  }
+  void _freshContacts({bool force = false}) => unawaited(PanicOutbox.keepFresh(widget.profile.id, force: force));
+
+  /// El supervisor también presiona SOS: su lista de números no puede quedarse con la de cuando abrió la app.
+  bool get _ownContacts => NativeAlarm.available && widget.profile.role == AppRole.supervisor;
 
   @override
   void dispose() {
@@ -590,7 +587,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       }
     }
     _poll?.cancel();
-    _contactsT?.cancel();
     _reshowT?.cancel();
     _alarm?.cancel();
     sirenStop();
@@ -786,7 +782,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(_load());
-    if (_contactsT != null) unawaited(_warmContacts());
+    if (_ownContacts) _freshContacts(force: true);
   }
 
   /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande, si el pánico sigue abierto.

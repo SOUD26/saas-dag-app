@@ -10,6 +10,7 @@ import '../place.dart';
 import '../push/native_alarm.dart' show NativeAlarm;
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
+import 'fresh_contacts.dart';
 import 'panic_lane.dart' show PanicLane, PanicProgress, panicRefusedForever;
 import 'panic_sms.dart';
 
@@ -100,7 +101,7 @@ class PanicOutbox {
 
   /// Sitios donde puede mandar el pánico y su nombre y teléfono. Con señal se leen del servidor (3 s como máximo)
   /// y se guardan; sin señal se usa lo guardado: el botón no depende de tener internet en ese momento.
-  static Future<({List<Map<String, dynamic>> sites, String name, String? phone})> context() async {
+  static Future<({List<Map<String, dynamic>> sites, String name, String? phone, bool fresh})> context() async {
     final p = await _prefs();
     final me = supabase.auth.currentUser?.id ?? '';
     try {
@@ -114,21 +115,22 @@ class PanicOutbox {
       final pr = await supabase.from('profiles').select('full_name, phone').eq('id', me).maybeSingle().timeout(const Duration(seconds: 3));
       final ctx = {'uid': me, 'sites': rows, 'name': pr?['full_name'], 'phone': pr?['phone']};
       await p.setString(_ctxKey, jsonEncode(ctx));
-      return _ctx(ctx);
+      return _ctx(ctx, fresh: true);
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico-sitios');
       try {
         final m = Map<String, dynamic>.from(jsonDecode(p.getString(_ctxKey) ?? '{}') as Map);
-        if (m['uid'] == me) return _ctx(m);
+        if (m['uid'] == me) return _ctx(m, fresh: false);
       } catch (_) {}
-      return (sites: const <Map<String, dynamic>>[], name: 'Alguien', phone: null);
+      return (sites: const <Map<String, dynamic>>[], name: 'Alguien', phone: null, fresh: false);
     }
   }
 
-  static ({List<Map<String, dynamic>> sites, String name, String? phone}) _ctx(Map<String, dynamic> m) => (
+  static ({List<Map<String, dynamic>> sites, String name, String? phone, bool fresh}) _ctx(Map<String, dynamic> m, {required bool fresh}) => (
         sites: [for (final r in (m['sites'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)],
         name: (m['name'] as String?) ?? 'Alguien',
         phone: m['phone'] as String?,
+        fresh: fresh,
       );
 
   /// "Fue un error": el pánico ya salió (o saldrá igual); solo se anota.
@@ -278,20 +280,46 @@ class PanicOutbox {
   }
 
   // ───── SMS de respaldo ─────
-  static Future<void> _refreshContacts(String siteId) async {
+  /// false = no se pudo: queda la lista guardada antes.
+  static Future<bool> _refreshContacts(String siteId) async {
     try {
-      final r = await supabase.rpc('panic_sms_contacts', params: {'p_site': siteId}).timeout(const Duration(seconds: 4));
-      (await _prefs()).setString('panic_sms:$siteId', jsonEncode(r));
-    } catch (_) {}
+      final r = await readContacts(siteId);
+      return await (await _prefs()).setString('panic_sms:$siteId', jsonEncode(r));
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'panico-contactos');
+      return false;
+    }
+  }
+
+  @visibleForTesting
+  static Future<Object?> Function(String siteId) readContacts = _readContacts;
+  static Future<Object?> _readContacts(String siteId) =>
+      supabase.rpc('panic_sms_contacts', params: {'p_site': siteId}).timeout(const Duration(seconds: 4));
+
+  /// Los sitios de quien envía, y si los acaba de decir el servidor (false = son los guardados).
+  @visibleForTesting
+  static Future<(List<Map<String, dynamic>> sites, bool fresh)> Function() readSites = _readSites;
+  static Future<(List<Map<String, dynamic>>, bool)> _readSites() async {
+    final c = await context();
+    return (c.sites, c.fresh);
   }
 
   /// Con señal: guarda los sitios, el nombre de quien envía y los contactos de cada sitio para cuando no la haya.
-  static Future<void> warm() async {
-    final c = await context();
-    for (final s in c.sites) {
-      await _refreshContacts(s['id'] as String);
+  /// false = algo no se pudo renovar.
+  static Future<bool> warm() async {
+    final (sites, fresh) = await readSites();
+    var all = fresh;
+    for (final s in sites) {
+      if (!await _refreshContacts(s['id'] as String)) all = false;
     }
+    return all;
   }
+
+  /// Quien presiona SOS no puede tener la lista de cuando abrió la app: se renueva con la misma regla que la del guarda
+  /// (`FreshContacts`). Se llama en cada vuelta de la pantalla; solo va al servidor si está vieja, o con [force].
+  static Future<void> keepFresh(String uid, {bool force = false}) => fresh.keep(uid, warm, force: force);
+  @visibleForTesting
+  static FreshContacts fresh = FreshContacts();
 
   static Future<void> _follow(String id, DateTime start) => PanicLane.followSms(id, start,
       onSms: (p) => _tell(id, (q) => q.withSmsOf(p)), received: () => _received.contains(id));

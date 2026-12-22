@@ -87,7 +87,8 @@ class CaseRings extends StatelessWidget {
   }
 }
 
-/// El SMS de respaldo que mandó el teléfono de quien presionó el pánico: a cuántos se mandó y a cuántos lo confirmó la red.
+/// El SMS de respaldo que mandó el teléfono de quien presionó el pánico: a cuántos se mandó, a cuántos lo confirmó la red y
+/// a cuántos no les ha salido.
 /// Lo cuenta el teléfono (`panic_events.sms_*`); si no mandó SMS o no lo ha dicho, no se muestra nada.
 class CasePanicSms extends StatelessWidget {
   const CasePanicSms({super.key, required this.panic});
@@ -96,21 +97,22 @@ class CasePanicSms extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sent = (panic?['sms_total'] as num?)?.toInt() ?? 0;
-    if (sent == 0) return const SizedBox.shrink();
+    final missing = (panic?['sms_missing'] as num?)?.toInt() ?? 0;
+    if (sent + missing == 0) return const SizedBox.shrink();
     final ok = (panic?['sms_confirmed'] as num?)?.toInt() ?? 0;
     final none = ok == 0; // que falte alguno es normal: la red no siempre avisa
-    final color = none ? AppColors.danger : AppColors.ink;
+    final color = none ? AppColors.danger : (missing > 0 ? AppColors.warn : AppColors.ink);
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(none ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
+        Icon(none || missing > 0 ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-              'Mensaje de texto del teléfono: ${panicSmsCount(ok, sent)}'
-              '${none ? '. Puede que sí les haya llegado: llame para asegurarse' : ''}'
+              'Mensaje de texto del teléfono: ${panicSmsCount(ok, sent, missing)}'
+              '${none && sent > 0 ? '. Puede que sí les haya llegado: llame para asegurarse' : (missing > 0 ? '. A quien falta no le ha salido: llame para asegurarse' : '')}'
               '${panic?['sms_at'] == null ? '' : ' · ${chatTime(panic!['sms_at'] as String?)}'}',
-              style: TextStyle(fontSize: 13, color: color, fontWeight: none ? FontWeight.w800 : FontWeight.w500)),
+              style: TextStyle(fontSize: 13, color: color, fontWeight: none || missing > 0 ? FontWeight.w800 : FontWeight.w500)),
         ),
       ]),
     );
