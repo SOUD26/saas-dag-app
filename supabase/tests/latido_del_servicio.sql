@@ -14,6 +14,10 @@ declare
   r text := ''; n int; j jsonb; uid uuid; e text; ok boolean; al public.alerts%rowtype; pid uuid;
   listo jsonb := '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true,"bg_location":true,"full_screen":true,"overlay":true,"autostart":true,"miui":true}';
 begin
+  -- El aviso es uno por DÍA local y la prueba reparte cortes en la última hora: corrida poco después de medianoche, caían en
+  -- dos días y fallaba con razón. Aquí el día local se fija para que ahora sea siempre cerca del mediodía (se deshace al final).
+  execute format('create or replace function private.photo_tz() returns text language sql immutable set search_path to '''' as %L',
+                 format('select %L::text', 'Etc/GMT' || to_char(extract(hour from now() at time zone 'UTC')::int - 12, 'SGFM99')));
   insert into public.companies (id, name) values (co, 'Empresa Latido Servicio'), (co2, 'Otra Empresa Latido');
   foreach uid in array array[adm, adm2, sup, g, g2, g3] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
