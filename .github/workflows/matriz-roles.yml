@@ -60,7 +60,7 @@ jobs:
           echo "::add-mask::$SR"
           echo "STG_SERVICE_KEY=$SR" >> "$GITHUB_ENV"
           echo "STG_URL=https://$STG_REF.supabase.co" >> "$GITHUB_ENV"
-      # Ataca permisos: no necesita ningún reloj. Apagados, toda la CPU es para la prueba y ningún reloj cambia las
+      # Ataca permisos: no necesita ningún reloj. Apagados, no compiten con la prueba y ningún reloj cambia las
       # cuentas de filas con que se detecta si una función escribió donde no debía.
       - name: Apagar los relojes del staging
         env:

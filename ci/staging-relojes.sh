@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prende o apaga los relojes (pg_cron) del STAGING. Uso: bash ci/staging-relojes.sh prender|vigilante|apagar|igual
-# Por qué: el plan gratis da poca CPU y los relojes la gastaban día y noche aunque nadie probara; tras dos pruebas
-# seguidas el staging se ahogó y no pudo recuperarse (2026-12-22). Regla y detalle: ci/staging-relojes.sql.
+# Por qué: el plan gratis da poca memoria y poco disco, y los relojes los gastaban día y noche aunque nadie probara; tras
+# varias pruebas seguidas el disco se ahogó (2026-12-22). Regla y detalle: ci/staging-relojes.sql.
 # Necesita: supabase CLI y psql; SUPABASE_ACCESS_TOKEN y SUPABASE_DB_PASSWORD del staging.
 # Se niega si la dirección no es la del staging: nunca toca los relojes de la real.
 set -euo pipefail

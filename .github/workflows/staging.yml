@@ -63,7 +63,7 @@ jobs:
         run: supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
 
       # Los relojes solo corren durante una prueba (ci/staging-relojes.sql). Aquí se deja como estaba lo último que se
-      # pidió: apagados si nadie prueba, así la migración tiene toda la CPU; prendidos si hay una prueba en marcha.
+      # pidió: apagados si nadie prueba, así la migración no compite con ellos; prendidos si hay una prueba en marcha.
       # Si no se puede, sale el error en la corrida pero no frena la publicación en la real: no es una migración fallida.
       - name: Relojes como se pidieron (antes de migrar)
         continue-on-error: true
