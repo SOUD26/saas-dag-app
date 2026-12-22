@@ -26,7 +26,7 @@ declare
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid(); ajeno uuid := gen_random_uuid();
   g uuid := gen_random_uuid(); s uuid := gen_random_uuid(); p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid(); p5 uuid := gen_random_uuid();
-  u uuid; a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; fila public.alerts%rowtype; j jsonb; r text := '';
+  u uuid; a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; fila public.alerts%rowtype; sv text; subidas uuid[] := '{}'; j jsonb; r text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Urge'), (co2, 'Empresa Ajena');
   insert into public.company_alert_engine (company_id, new_engine) values (co, true), (co2, true)
@@ -123,6 +123,39 @@ begin
   execute 'set local role authenticated';
   r := pg_temp.t(r, 'P7 el aviso de mensaje nuevo dice el puesto', (select title = 'Puesto sin guarda · Portón' from public.alert_unread() where alert_id = a2));
   execute 'reset role';
+  -- ===== Ya subida: la pantalla del supervisor y monitoreo dice lo mismo que su alarma =====
+  -- Se hace sonar el reloj de verdad y se compara, alerta por alerta y persona por persona, con lo que trae su tarjeta.
+  update public.alerts set case_state = 'closed' where company_id = co and case_state <> 'closed' and id not in (a1, a2);
+  foreach sv in array array['red', 'red_camino', 'red_tarde', 'red_vieja', 'red_decidir', 'orange', 'yellow'] loop
+    u := pg_temp.al(co, s, null, null, split_part(sv, '_', 1), 'Caso ' || sv, 'other');
+    update public.alerts set case_state = 'escalated', escalated_at = now(),
+           created_at = now() - case when sv = 'red_vieja' then interval '25 hours' else interval '30 minutes' end,
+           attend_state = case sv when 'red_camino' then 'en_camino' when 'red_tarde' then 'tarde' end,
+           review_pending = sv = 'red_decidir', cover_state = case when sv = 'red_decidir' then 'cubierto' end
+     where id = u;
+    subidas := subidas || u;
+  end loop;
+  update private.alarm_rings set last_ring_at = now() - interval '10 minutes' where subject_id = any (subidas);
+  delete from public.push_outbox where subject_id = any (subidas);
+  perform private.alarm_repeat_tick();
+  r := pg_temp.t(r, 'S1 el reloj hizo sonar solo la roja sin atender y la que venció',
+    (select string_agg(distinct q.title, ',' order by q.title) = 'Caso red,Caso red_tarde'
+       from public.push_outbox o join public.alerts q on q.id = o.subject_id where o.subject_id = any (subidas) and o.dedupe_key like 'alert_ring:%'));
+  r := pg_temp.t(r, 'S2 supervisor y monitoreo: en rojo si y solo si les sonó',
+    (select count(*) = 14 and bool_and((pg_temp.ve(x, y) ->> 'rings')::boolean
+              = exists (select 1 from public.push_outbox o where o.subject_id = y and o.user_id = x and o.dedupe_key like 'alert_ring:%'))
+       from unnest(array[sup, mon]) x, unnest(subidas) y));
+  r := pg_temp.t(r, 'S3 lo que les suena trae color rojo',
+    (select bool_and(pg_temp.ve(x, y) ->> 'color' = 'rojo') from unnest(array[sup, mon]) x, unnest(subidas) y
+      where (pg_temp.ve(x, y) ->> 'rings')::boolean));
+  r := pg_temp.t(r, 'S4 nada de lo que ya subió suma al número del supervisor ni de monitoreo',
+    (select coalesce(sum(numero), 0) from private.alert_counts(co, 'supervisor', sup))
+      = (select count(*) from public.alerts q where q.company_id = co and q.case_state = 'open' and private.alert_group(q) in ('actuar_ya', 'hoy'))
+    and (select coalesce(sum(numero), 0) from private.alert_counts(co, 'monitoreo', mon))
+      = (select count(*) from public.alerts q where q.company_id = co and q.case_state = 'open' and private.alert_group(q) in ('actuar_ya', 'hoy')));
+  u := pg_temp.al(co, s, null, null, 'red', 'PÁNICO', 'panic');
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = u;
+  r := pg_temp.t(r, 'S5 un pánico sin atender que subió nunca se pone gris', (pg_temp.ve(sup, u) ->> 'rings')::boolean);
   -- La tarjeta contesta las cerradas por un atajo (velocidad): no puede decir algo distinto que las dueñas.
   r := pg_temp.t(r, 'V1 abiertas y cerradas: la tarjeta dice el mismo grupo y color que las dueñas, y una cerrada no trae puesto',
     (select count(*) filter (where q.case_state = 'closed') > 0 and count(*) filter (where q.case_state <> 'closed') > 0

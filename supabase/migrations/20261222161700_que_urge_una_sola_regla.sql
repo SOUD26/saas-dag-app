@@ -8,7 +8,8 @@
 -- Dueña: private.alert_group (en qué grupo va). El color (private.alert_status_color), el número (private.alert_counts) y
 -- "sin respuesta" de Sitios (public.sites_attention) salen del grupo. El puesto lo da private.alert_post_name. Las pantallas
 -- los leen juntos en public.alert_card; no los vuelven a calcular.
--- private.alert_status no cambia: es el estado del que sale el grupo y lo leen los relojes (alarm_repeat_tick).
+-- private.alert_status no cambia: es el estado del que sale el grupo y lo leen los relojes.
+-- Y la alarma y la pantalla se preguntan lo mismo: private.alarm_repeats dice si una roja sin atender sigue sonando.
 
 -- Grupo en que se muestra una alerta. null = ya no está abierta.
 --   actuar_ya        rojo      nació roja y nadie la tiene, venció un compromiso, o la pasaron al administrador
@@ -176,6 +177,51 @@ as $$
    order by max(m.created_at) desc
 $$;
 
+-- ¿La alarma de esta alerta se sigue repitiendo? Única dueña: la lee el reloj que la hace sonar (alarm_repeat_tick) y la
+-- pantalla del supervisor y monitoreo (alert_card), para que nadie oiga la alarma y vea la alerta en gris. Es la condición
+-- que el reloj ya tenía, sin cambios. El pánico no entra: suena con su propio motor.
+create or replace function private.alarm_repeats(a public.alerts)
+returns boolean language sql stable set search_path = ''
+as $$
+  select a.severity = 'red' and a.source <> 'panic'
+     and a.resolved_at is null and a.reviewed_at is null and a.case_state <> 'closed'
+     and a.created_at > now() - interval '24 hours'
+     and private.alert_status(a) in ('nueva', 'tomada_vencida')
+$$;
+revoke all on function private.alarm_repeats(public.alerts) from public, anon;
+grant execute on function private.alarm_repeats(public.alerts) to authenticated;
+
+-- Igual que estaba; la condición de "roja sin atender" ahora se la pregunta a su dueña.
+create or replace function private.alarm_repeat_tick() returns integer
+language plpgsql security definer set search_path to '' as $$
+declare
+  r record;
+  v_n int := 0;
+begin
+  for r in
+    select a.id
+      from public.alerts a
+      left join private.alarm_rings g on g.subject_id = a.id
+     where a.case_state <> 'closed' and a.resolved_at is null -- solo para no recorrer el historial; la regla es la de abajo
+       and private.alarm_repeats(a)
+       and coalesce(g.last_ring_at, a.created_at) <= now() - make_interval(mins => private.alarm_repeat_minutes())
+     order by a.created_at
+     limit 200
+     for update of a skip locked
+  loop
+    begin
+      -- Si el escalón se quedó sin nadie que reciba, sube: subir ya avisa, no se suena dos veces en la misma vuelta.
+      if not private.alert_escalate_unreachable(r.id) then
+        perform private.alert_ring(r.id);
+      end if;
+      v_n := v_n + 1;
+    exception when others then
+      perform private.server_error('alarm_repeat_tick', sqlerrm);
+    end;
+  end loop;
+  return v_n;
+end $$;
+
 -- Lo que toda lista de alertas necesita para pintar su fila. Con el motor nuevo apagado no trae grupo ni color (regla de
 -- siempre). El puesto se busca solo en las abiertas y por la alerta que esta persona PUEDE ver (RLS): una fila inventada no
 -- entrega nada.
@@ -189,17 +235,24 @@ declare
   v_closed boolean := a.case_state = 'closed';
   v_group text;
   v_post text;
+  v_rings boolean;
 begin
   if not v_closed then
     v_group := private.alert_group(a);
     if v_group is not null and a.post_id is not null and a.source in ('relief', 'late_start') then
       select private.alert_post_name(x.id) into v_post from public.alerts x where x.id = a.id;
     end if;
+    -- Solo importa cuando ya subió: al supervisor y a monitoreo les sigue sonando, así que la siguen viendo roja. Un pánico
+    -- sin atender nunca se les pone gris (su alarma la lleva panic_events).
+    if v_motor and a.case_state = 'escalated' then
+      v_rings := private.alarm_repeats(a) or (a.source = 'panic' and v_group = 'actuar_ya');
+    end if;
   end if;
   return jsonb_build_object(
     'group', case when v_motor then v_group end,
     'color', case when v_motor then private.alert_group_color(v_group, v_closed) end,
-    'post', v_post);
+    'post', v_post,
+    'rings', coalesce(v_rings, false));
 end $$;
 revoke all on function public.alert_card(public.alerts) from public, anon;
 grant execute on function public.alert_card(public.alerts) to authenticated;

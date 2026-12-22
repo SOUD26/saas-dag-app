@@ -174,26 +174,47 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  // F5 de la segunda vuelta: lo que ya tiene el administrador no le late al supervisor ni a monitoreo.
-  for (final sev in ['red', 'orange', 'yellow']) {
-    testWidgets('Pasada al administrador ($sev): gris y quieta para supervisor y monitoreo, roja para el administrador', (t) async {
+  // F5 y F6: lo que ya subió al administrador se ve en rojo para supervisor y monitoreo solo si la alarma les sigue sonando
+  // (`rings`, que el servidor contesta con la misma función que la hace sonar). Nunca suma a "por atender".
+  const subidas = {
+    'roja sin atender': ('red', {'group': 'actuar_ya', 'color': 'rojo', 'rings': true}, true),
+    'roja que ya no suena': ('red', {'group': 'actuar_ya', 'color': 'rojo', 'rings': false}, false),
+    'roja con alguien en camino': ('red', {'group': 'en_curso', 'color': 'amarillo', 'rings': false}, false),
+    'roja por decidir': ('red', {'group': 'por_decidir', 'color': 'naranja', 'rings': false}, false),
+    'naranja': ('orange', {'group': 'actuar_ya', 'color': 'rojo', 'rings': false}, false),
+    'amarilla': ('yellow', {'group': 'actuar_ya', 'color': 'rojo', 'rings': false}, false),
+  };
+  for (final e in subidas.entries) {
+    testWidgets('Pasada al administrador, ${e.key}: supervisor y monitoreo la ven ${e.value.$3 ? 'roja' : 'gris'}', (t) async {
+      final (sev, card, suena) = e.value;
       for (final source in ['relief', 'other']) {
-        final row = _row('a1', 'nueva', _porton, {'severity': sev, 'case_state': 'escalated', 'source': source});
+        final row = _row('a1', 'x', card, {'severity': sev, 'case_state': 'escalated', 'source': source});
         for (final siteId in [null, 's1']) { // la lista de todos los sitios y la ficha de uno
           await pump(t, SiteAlertsCard(key: UniqueKey(), siteId: siteId, testRows: [row]));
-          expect(find.text('En manos del administrador (1)'), findsOneWidget);
-          expect(find.byIcon(Icons.error_rounded), findsNothing);
-          expect(breathing(t), 0);
+          expect(find.text('En manos del administrador (1)'), suena ? findsNothing : findsOneWidget);
+          expect(find.text('Sin atender, también la tiene el administrador (1)'), suena ? findsOneWidget : findsNothing);
+          expect(find.byIcon(Icons.error_rounded), suena ? findsOneWidget : findsNothing);
+          expect(breathing(t), suena ? 1 : 0);
           final rojos = t.widgetList<Icon>(find.byType(Icon)).where((i) => i.color == AppColors.danger);
-          expect(rojos, isEmpty);
+          expect(rojos, suena ? isNotEmpty : isEmpty);
+          expect(find.textContaining(RegExp(r'^\d+ por atender')), findsNothing); // no suma
+          expect(find.textContaining('Todo atendido'), findsNothing);
         }
-        await pump(t, SiteAlertsCard(key: UniqueKey(), siteId: 's1', testRows: [row], includeEscalated: true));
-        expect(find.byIcon(Icons.error_rounded), findsOneWidget);
-        expect(breathing(t), 1);
+        if (card['group'] == 'actuar_ya') {
+          await pump(t, SiteAlertsCard(key: UniqueKey(), siteId: 's1', testRows: [row], includeEscalated: true));
+          expect(find.text('1 por atender'), findsOneWidget);
+          expect(find.byIcon(Icons.error_rounded), findsOneWidget);
+          expect(breathing(t), 1);
+        }
       }
       await FakeSupabase.closeScreen(t);
     });
   }
+
+  testWidgets('La roja que sigue sonando se lee completa a 360 y 1280 px', (t) async {
+    await checkLayout(t, () => SiteAlertsCard(testRows: [_row('a1', 'nueva', {..._porton, 'rings': true}, {'case_state': 'escalated'})]), label: 'Sigue sonando');
+    expect(find.text('Puesto sin guarda · Portón'), findsOneWidget);
+  });
 
   testWidgets('Pasada al administrador, motor apagado: el color de siempre', (t) async {
     await pump(t, SiteAlertsCard(testRows: [_row('a1', 'x', const {'post': 'Portón'}, {'case_state': 'escalated', 'alert_motor_estado': null})]));

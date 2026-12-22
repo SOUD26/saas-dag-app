@@ -48,7 +48,8 @@ const _respLabel = {
 
 /// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
 /// lo que está en manos del administrador o por decidir sigue abierto y se dice.
-String emptyPendingText({required int held, required int decide, int back = 0, int going = 0}) {
+String emptyPendingText({required int held, required int decide, int back = 0, int going = 0, int ringing = 0}) {
+  if (ringing > 0) return ringing == 1 ? 'Hay 1 roja que nadie atiende todavía.' : 'Hay $ringing rojas que nadie atiende todavía.';
   final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
@@ -56,8 +57,11 @@ String emptyPendingText({required int held, required int decide, int back = 0, i
       : 'Nada por atender por ti, pero $open siguen abiertas.';
 }
 
+const kRingingTitle = 'Sin atender, también la tiene el administrador';
+const kRingingHint = 'Nadie la atiende y la alarma sigue sonando. Si está cerca, puede atenderla usted.';
+
 /// Partes de la tarjeta.
-enum _Part { pending, back, going, decide, held, maybe, done }
+enum _Part { pending, ringing, back, going, decide, held, maybe, done }
 
 class SiteAlertsCard extends StatefulWidget {
   /// [siteId] null = todos los sitios que ve el usuario (pantalla del supervisor o monitoreo).
@@ -128,7 +132,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// En qué parte de la tarjeta va: una sola, siempre. Con el motor nuevo lo contesta el servidor (`alert_card.group`); lo
   /// que ya está con el administrador va aparte para quien no es administrador: sigue abierto, pero ya no es suyo.
   _Part _part(Map<String, dynamic> a) {
-    if (!widget.includeEscalated && a['reviewed_at'] == null && a['case_state'] == 'escalated') return _Part.held;
+    if (!widget.includeEscalated && a['reviewed_at'] == null && a['case_state'] == 'escalated') {
+      return a['alert_motor_estado'] != null && _card(a).rings ? _Part.ringing : _Part.held;
+    }
     if (a['alert_motor_estado'] == null) return _partOff(a);
     return switch (_card(a).serverGroup) {
       AlertGroup.actNow || AlertGroup.today => _Part.pending,
@@ -167,8 +173,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Grupo, color y puesto según el servidor: la misma respuesta que ven administrador y monitoreo.
   static AlertCard _card(Map<String, dynamic> a) => AlertCard.parse(a['alert_card']);
-  /// Lo que ya tiene el administrador, para quien no lo es: gris y quieto (contrato v2 §9). Sigue abierto, pero ya no es
-  /// suyo; su color (rojo) es para quien la tiene que atender. Con el motor apagado, el color de siempre.
+  /// Lo que ya tiene el administrador, para quien no lo es: gris y quieto, salvo la roja que le sigue sonando, que va aparte
+  /// y en rojo ([_Part.ringing], contrato v2 §5 y §9). Con el motor apagado, el color de siempre.
   bool _notMine(Map<String, dynamic> a) => _part(a) == _Part.held && a['alert_motor_estado'] != null;
 
   Color _color(Map<String, dynamic> a) => _notMine(a) ? AppColors.muted : sevColor(_level(a));
@@ -550,7 +556,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   Widget build(BuildContext context) {
     List<Map<String, dynamic>> of(_Part p) => [for (final a in _rows) if (_part(a) == p) a];
-    final pending = of(_Part.pending), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
+    final pending = of(_Part.pending), ringing = of(_Part.ringing), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
     final going = of(_Part.going), back = of(_Part.back), done = of(_Part.done);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -586,10 +592,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
                   Icon(
-                      held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
+                      ringing.isEmpty && held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
-                      color: decide.isNotEmpty
+                      color: ringing.isNotEmpty
+                          ? AppColors.danger
+                          : decide.isNotEmpty
                           ? _color(decide.first)
                           : held.any((a) => !_notMine(a))
                               ? AppColors.danger
@@ -598,7 +606,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                   : AppColors.muted),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length),
+                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length, ringing: ringing.length),
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               )
@@ -606,6 +614,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
+            ],
+            if (ringing.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('$kRingingTitle (${ringing.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
+              const SizedBox(height: 2),
+              const Text(kRingingHint, style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in ringing) _tile(a, done: false),
             ],
             if (back.isNotEmpty) ...[
               const SizedBox(height: 4),

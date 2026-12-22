@@ -12,11 +12,11 @@ const kInProgressHint =
     'Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.';
 
 class AlertCard {
-  const AlertCard({this.serverGroup, this.serverLevel, this.post});
+  const AlertCard({this.serverGroup, this.serverLevel, this.post, this.rings = false});
 
   factory AlertCard.parse(Object? json) {
     if (json is! Map) return const AlertCard();
-    return AlertCard(serverGroup: _groups[json['group']], serverLevel: _levels[json['color']], post: json['post'] as String?);
+    return AlertCard(serverGroup: _groups[json['group']], serverLevel: _levels[json['color']], post: json['post'] as String?, rings: json['rings'] == true);
   }
 
   /// Vacío: motor apagado, o la alerta ya no está abierta.
@@ -25,6 +25,9 @@ class AlertCard {
 
   /// Puesto del que habla la alerta, si su título no lo dice ya.
   final String? post;
+
+  /// Ya subió al administrador y nadie la atiende: la alarma le sigue sonando también al supervisor y a monitoreo.
+  final bool rings;
 
   static const _groups = {
     'actuar_ya': AlertGroup.actNow,
