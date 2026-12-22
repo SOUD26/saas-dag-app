@@ -6,6 +6,7 @@ import '../../widgets/app_sheet.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import '../sites/close_duty.dart' show ShiftClosureSection;
 import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
 import '../../util/clock.dart';
@@ -490,6 +491,16 @@ Future<void> showShiftSheet(
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
             const SizedBox(height: 16),
+            if (x.arrivedAt != null && !x.cancelled)
+              ShiftClosureSection(
+                shiftId: x.id,
+                siteId: x.siteId,
+                guardId: x.guardId,
+                guardName: d.guardName(x.guardId),
+                startsAt: x.startsAt,
+                endsAt: x.endsAt,
+                onClosed: reload,
+              ),
             if (x.status == 'reloj_revisar') ...[
               FilledButton.icon(
                 style: smallBtn(),

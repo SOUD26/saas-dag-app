@@ -18,7 +18,7 @@
 
 ## Varios guardas por puesto (2026-12-13)
 - Cupo = `site_posts.guards_on_duty` ("Guardas a la vez", 1 a 50; 2026-12-19). `guards_required` es la PLANTILLA del puesto (asignados, incluye al descansero; 0 = el puesto no pide guarda) y nunca se usa para contar presentes: mezclarlos daba "Falta un guarda" falso en un puesto de 1 guarda con descansero. Quién tiene un puesto lo decide SOLO `private.post_holders`: cada guarda tiene un puesto a la vez (su último movimiento en el sitio) y cada puesto admite hasta su cupo. Cupo 1 = igual que antes.
-- Recibir un puesto lleno se permite; el disparador `trg_handover_displace` anota a quién se reemplazó (el que lleva más tiempo) en `post_holder_ends` (solo agregar), en la bitácora y le manda aviso `post_lost`. Su teléfono lo sabe por `guard_context.duty_lost`.
+- Recibir un puesto lleno se permite; el disparador `trg_handover_displace` anota a quién se reemplazó (el que lleva más tiempo) en `post_holder_ends` (solo agregar), en la bitácora y le manda aviso `post_lost`. Su teléfono lo sabe por `guard_duty_ended` (el APK anterior, por `guard_context.duty_lost`).
 - "Cambiar de puesto" = `rotate_post` (entrega + recepción con `post_handovers.rotation = true`, puesta por `app.rotation`): no marca el turno como entregado. No quitar parámetros de `record_handover`/`submit_handover` (APK viejos); solo se agregan con valor por defecto (`record_handover.p_phone_key`, 2026-12-16).
 - Prueba `supabase/tests/varios_guardas_por_puesto.sql`.
 

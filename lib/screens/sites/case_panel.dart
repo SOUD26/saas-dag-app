@@ -141,7 +141,7 @@ Future<_CloseResult?> _closeDialog(BuildContext context,
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(10)),
-                child: Text('La app detectó sola: ${faultLabel(suggested)}. Confírmala como falta o justifícala.',
+                child: Text('Posible falta: ${faultLabel(suggested)}. Confírmala como falta o justifícala.',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
             RadioListTile<String>(
@@ -453,7 +453,7 @@ class _CasePanelState extends State<CasePanel> {
       final aF = runOnce(supabase
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
-              'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
+              'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, cover_state, changed_at, changed_name, '
               'change_reason, reopen_count, alert_admin_only, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no')
           .eq('id', widget.alertId)
           .maybeSingle());
@@ -719,7 +719,9 @@ class _CasePanelState extends State<CasePanel> {
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
     final suggested = a['suggested_fault'] as String?;
-    final pending = a['review_pending'] == true && state == 'open';
+    // Falta una decisión: abierto, o ya en manos del administrador y con el puesto cubierto (lo urgente terminó).
+    final pending = a['review_pending'] == true &&
+        (state == 'open' || (state == 'escalated' && a['cover_state'] == 'cubierto'));
     final isAdmin = _role == 'admin';
     final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
     final auto = a['escalated_auto'] == true;
@@ -760,7 +762,7 @@ class _CasePanelState extends State<CasePanel> {
         ]),
         if (pending && suggested != null && hasGuard) ...[
           const SizedBox(height: 6),
-          Text('La app detectó sola: ${faultLabel(suggested)}. Falta confirmarla o justificarla.',
+          Text('Posible falta: ${faultLabel(suggested)}. Falta confirmarla o justificarla.',
               style: const TextStyle(fontWeight: FontWeight.w700)),
         ],
         if (state == 'escalated') ...[
