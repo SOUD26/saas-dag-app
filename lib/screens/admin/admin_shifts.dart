@@ -324,10 +324,45 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
   List<AShift> _history = const [];
   final LoadState _state = LoadState();
 
+  /// Los de hoy vienen con el panel; si ahí no se renovaron, se piden aquí con Reintentar.
+  late List<AShift> _today = widget.d.shiftsOf(widget.guardId);
+  late final LoadState _todayState = () {
+    final at = widget.d.partAt(AdminPart.shifts);
+    final s = LoadState();
+    if (at != null) s.ok(now: at);
+    if (!widget.d.fresh(AdminPart.shifts)) s.fail();
+    return s;
+  }();
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Si falló el panel entero, los de hoy tampoco son buenos aunque su parte diga que sí.
+    if (!_asked && !LoadScope.of(context)) _todayState.fail();
+    _asked = true;
+  }
+
+  Future<void> _loadToday() async {
+    try {
+      // La bitácora solo muestra los que ya empezaron.
+      final t = await loadShiftLog(
+          from: todayStartUtc(), before: DateTime.now().toUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+      if (!mounted) return;
+      setState(() {
+        _today = t;
+        _todayState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_todayState.fail);
+    }
   }
 
   Future<void> _load() async {
@@ -346,14 +381,13 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
   @override
   Widget build(BuildContext context) {
     const title = Text('Bitácora de turnos ($kShiftHistoryDays días)', style: TextStyle(fontWeight: FontWeight.w700));
-    final d = widget.d;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       title,
       const SizedBox(height: 8),
-      if (!d.fresh(AdminPart.shifts))
+      if (_todayState.failed)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: StaleStrip.card(since: d.partAt(AdminPart.shifts), what: 'turno de hoy', onRetry: _load),
+          child: StaleStrip.card(since: _todayState.at, what: 'turno de hoy', onRetry: _loadToday),
         ),
       LoadGate.card(load: _state, onRetry: _load, builder: (context) => _body(context, _history)),
     ]);
@@ -363,7 +397,7 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
     final d = widget.d;
     final now = DateTime.now().toUtc();
     // Los de hoy vienen con el panel; los de días pasados, de la consulta de arriba.
-    final past = [...d.shiftsOf(widget.guardId), ...history]
+    final past = [..._today, ...history]
         .where((x) => !x.cancelled && x.startsAt.isBefore(now))
         .toList()
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));
@@ -378,7 +412,7 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (past.isEmpty)
-          LoadScope(good: _state.good && d.fresh(AdminPart.shifts), child: const NoneText('Sin turnos registrados.'))
+          LoadScope(good: _state.good && _todayState.good, child: const NoneText('Sin turnos registrados.'))
         else ...[
           Wrap(
             spacing: 8,

@@ -13,11 +13,7 @@ import 'staff_form.dart';
 
 typedef Reload = Future<void> Function();
 
-Future<void> _sheet(BuildContext context, Widget child) {
-  // La ventana se abre fuera de la pantalla: se lleva consigo si lo que muestra es bueno.
-  final good = LoadScope.of(context);
-  return showAppSheet<void>(context, builder: (_) => LoadScope(good: good, child: child));
-}
+Future<void> _sheet(BuildContext context, Widget child) => showAppSheet<void>(context, builder: (_) => child);
 
 Widget _row(String k, String v) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),

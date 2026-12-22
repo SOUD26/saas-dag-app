@@ -51,7 +51,10 @@ class _ClientFormPageState extends State<ClientFormPage> {
   String? _error;
   String? _type;
   bool _active = true;
-  Set<String> _sites = {};
+
+  /// Sus sitios (id → nombre). Se leen con la ficha y no del panel: guardar reemplaza la lista entera, y con una vieja
+  /// quedarían sin cliente los que otra persona le acaba de dar.
+  Map<String, String> _sites = const {};
   final _f = <String, TextEditingController>{
     for (final k in const [
       'name', 'legal_name', 'nit', 'address', 'department', 'municipality',
@@ -63,7 +66,6 @@ class _ClientFormPageState extends State<ClientFormPage> {
   @override
   void initState() {
     super.initState();
-    _sites = {for (final s in widget.d.sites) if (s.clientId == _id && _id != null) s.id};
     _load();
   }
 
@@ -82,6 +84,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
     }
     try {
       final r = await supabase.from('clients').select().eq('id', _id!).single();
+      final sites = await supabase.from('sites').select('id, name').eq('client_id', _id!).order('name').limit(kMaxRows);
       for (final k in _f.keys) {
         final v = r[k];
         if (k.startsWith('contract_')) {
@@ -93,6 +96,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
           _f[k]!.text = (v as String?) ?? '';
         }
       }
+      _sites = {for (final s in sites) s['id'] as String: s['name'] as String};
       _type = r['client_type'] as String?;
       _active = (r['active'] as bool?) ?? true;
       if (mounted) setState(_state.ok);
@@ -158,13 +162,17 @@ class _ClientFormPageState extends State<ClientFormPage> {
 
   Future<void> _pickSites() async {
     final d = widget.d;
-    final options = d.sites.where((s) => s.active || _sites.contains(s.id)).toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    // (sitio, nombre, cliente que lo tiene hoy si es otro)
+    final options = [
+      for (final e in _sites.entries) (e.key, e.value, null),
+      for (final s in d.sites)
+        if (s.active && !_sites.containsKey(s.id)) (s.id, s.name, s.clientId == _id ? null : s.clientId),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
     if (options.isEmpty) {
       toast(context, 'La empresa aún no tiene sitios. Créelos en la pestaña Sitios.');
       return;
     }
-    final sel = {..._sites};
+    final sel = {..._sites.keys};
     final res = await showDialog<Set<String>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -173,15 +181,15 @@ class _ClientFormPageState extends State<ClientFormPage> {
           content: SizedBox(
             width: 460,
             child: ListView(shrinkWrap: true, children: [
-              for (final s in options)
+              for (final (id, name, owner) in options)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  value: sel.contains(s.id),
-                  title: Text(s.name),
-                  subtitle: (s.clientId != null && s.clientId != _id)
-                      ? Text('Hoy es de ${d.clientName(s.clientId)}: pasará a este cliente')
+                  value: sel.contains(id),
+                  title: Text(name),
+                  subtitle: owner != null
+                      ? Text('Hoy es de ${d.clientName(owner)}: pasará a este cliente')
                       : null,
-                  onChanged: (v) => set(() => v == true ? sel.add(s.id) : sel.remove(s.id)),
+                  onChanged: (v) => set(() => v == true ? sel.add(id) : sel.remove(id)),
                 ),
             ]),
           ),
@@ -197,7 +205,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
     try {
       await supabase.rpc('set_client_sites', params: {'p_client': _id, 'p_sites': res.toList()});
       if (!mounted) return;
-      setState(() => _sites = res);
+      setState(() => _sites = {for (final (id, name, _) in options) if (res.contains(id)) id: name});
       toast(context, 'Sitios del cliente guardados.');
       await widget.reload();
     } on PostgrestException catch (e) {
@@ -310,10 +318,10 @@ class _ClientFormPageState extends State<ClientFormPage> {
                       children: [
                         Row(children: [
                           Expanded(
-                            child: Text(
-                              _sites.isEmpty ? 'Ninguno todavía.' : '${_sites.length} sitio${_sites.length == 1 ? '' : 's'}',
-                              style: TextStyle(color: _sites.isEmpty ? kWarn : AppColors.ink, fontWeight: FontWeight.w600),
-                            ),
+                            child: _sites.isEmpty
+                                ? const NoneText('Ninguno todavía.', style: TextStyle(color: kWarn, fontWeight: FontWeight.w600))
+                                : Text('${_sites.length} sitio${_sites.length == 1 ? '' : 's'}',
+                                    style: const TextStyle(color: AppColors.ink, fontWeight: FontWeight.w600)),
                           ),
                           TextButton.icon(
                             onPressed: _busy ? null : _pickSites,
@@ -322,7 +330,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
                           ),
                         ]),
                         Wrap(spacing: 6, runSpacing: 6, children: [
-                          for (final id in _sites) Chip(label: Text(d.siteName(id))),
+                          for (final name in _sites.values) Chip(label: Text(name)),
                         ]),
                       ],
                     ),
@@ -368,14 +376,14 @@ class _ClientFormPageState extends State<ClientFormPage> {
                           style: TextStyle(color: AppColors.muted),
                         ),
                         if (AppModules.on('condominos'))
-                          for (final id in _sites)
+                          for (final MapEntry(key: id, value: name) in _sites.entries)
                             Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton.icon(
                                 style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
-                                onPressed: _busy ? null : () => openResidents(context, siteId: id, siteName: d.siteName(id)),
+                                onPressed: _busy ? null : () => openResidents(context, siteId: id, siteName: name),
                                 icon: const Icon(Icons.house_rounded),
-                                label: Text('Casas de ${d.siteName(id)}'),
+                                label: Text('Casas de $name'),
                               ),
                             ),
                       ],

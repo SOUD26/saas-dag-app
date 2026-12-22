@@ -190,44 +190,66 @@ class _AccessBodyState extends State<_AccessBody> {
   late bool _active = widget.s.active;
   late final Set<String> _perms = {...(widget.d.userPerms[widget.s.id] ?? const <String>{})};
   bool _busy = false;
-  late Set<String> _supSites = {...(widget.d.supAssign[widget.s.id] ?? const <String>{})};
-  late Set<String> _guardSites = {...(widget.d.assign[widget.s.id] ?? const <String>{})};
 
-  /// Los sitios que supervisa: vienen con el panel; si ahí no se renovaron, se piden aquí con Reintentar.
-  late final LoadState _supState = () {
-    final at = widget.d.partAt(AdminPart.supervisors);
-    final s = LoadState();
-    if (at != null) s.ok(now: at);
-    if (!widget.d.fresh(AdminPart.supervisors)) s.fail();
-    return s;
-  }();
+  /// Los sitios de esta persona (los que supervisa, o donde trabaja el guarda). Se leen al abrir la ventana y no del
+  /// panel: guardar reemplaza la lista entera, y con una vieja se le quitarían los que otra persona le acaba de dar.
+  bool get _isSup => widget.s.role == 'supervisor';
+  bool get _hasSites => _isSup || widget.s.role == 'guard';
+  late Set<String> _sites = {...((_isSup ? widget.d.supAssign : widget.d.assign)[widget.s.id] ?? const <String>{})};
+  final Map<String, String> _names = {};
+  final LoadState _sitesState = LoadState();
 
-  Future<void> _loadSupSites() async {
+  @override
+  void initState() {
+    super.initState();
+    if (_hasSites) _loadSites();
+  }
+
+  Future<void> _loadSites() async {
     try {
-      final rows =
-          await supabase.from('supervisor_sites').select('site_id').eq('supervisor_id', widget.s.id).limit(kMaxRows);
+      final rows = _isSup
+          ? await supabase.from('supervisor_sites').select('site_id, sites(name)').eq('supervisor_id', widget.s.id).limit(kMaxRows)
+          : await supabase.from('guard_sites').select('site_id, sites(name)').eq('guard_id', widget.s.id).eq('active', true).limit(kMaxRows);
       if (!mounted) return;
       setState(() {
-        _supSites = {for (final r in rows) r['site_id'] as String};
-        _supState.ok();
+        _sites = {for (final r in rows) r['site_id'] as String};
+        _names.addAll({
+          for (final r in rows)
+            if ((r['sites'] as Map?)?['name'] is String) r['site_id'] as String: (r['sites'] as Map)['name'] as String,
+        });
+        _sitesState.ok();
       });
     } catch (_) {
-      if (mounted) setState(_supState.fail);
+      if (!mounted) return;
+      setState(() {
+        // Se ve lo que traía el panel, con su hora, pero no se da por bueno.
+        final seen = _isSup ? widget.d.partAt(AdminPart.supervisors) : widget.d.loadedAt;
+        if (_sitesState.at == null && seen != null) _sitesState.ok(now: seen);
+        _sitesState.fail();
+      });
     }
   }
+
+  String _siteName(String id) => _names[id] ?? widget.d.siteName(id);
+
+  /// Sitios entre los que se elige: los activos y aprobados, más los que ya tiene aunque el panel no los conozca todavía.
+  List<(String, String)> get _siteOptions => [
+        for (final x in widget.d.sites)
+          if ((x.active && x.status == 'approved') || _sites.contains(x.id)) (x.id, x.name),
+        for (final id in _sites)
+          if (!widget.d.sites.any((x) => x.id == id)) (id, _siteName(id)),
+      ]..sort((a, b) => a.$2.compareTo(b.$2));
 
   /// El admin elige los sitios que ve este supervisor (alertas, pánico, relevos, bitácora).
   Future<void> _pickSites() async {
     final d = widget.d;
-    final options = d.sites
-        .where((x) => (x.active && x.status == 'approved') || _supSites.contains(x.id))
-        .toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    final options = _siteOptions;
+    final off = {for (final x in d.sites) if (!x.active || x.status != 'approved') x.id};
     if (options.isEmpty) {
       toast(context, 'La empresa aún no tiene sitios aprobados.');
       return;
     }
-    final sel = {..._supSites};
+    final sel = {..._sites};
     final res = await showDialog<Set<String>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -247,17 +269,17 @@ class _AccessBodyState extends State<_AccessBody> {
                     style: TextStyle(color: AppColors.muted, fontSize: 13),
                   ),
                 ),
-                for (final x in options)
+                for (final (id, name) in options)
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
-                    value: sel.contains(x.id),
-                    title: Text(x.name),
+                    value: sel.contains(id),
+                    title: Text(name),
                     subtitle: Text([
-                      if (!x.active || x.status != 'approved') 'Inactivo o sin aprobar',
-                      '${d.guardsAt(x.id).length} guardas',
-                      '${d.supAssign.entries.where((e) => e.key != widget.s.id && e.value.contains(x.id)).length} otros supervisores',
+                      if (off.contains(id)) 'Inactivo o sin aprobar',
+                      '${d.guardsAt(id).length} guardas',
+                      '${d.supAssign.entries.where((e) => e.key != widget.s.id && e.value.contains(id)).length} otros supervisores',
                     ].join(' · ')),
-                    onChanged: (v) => set(() => v == true ? sel.add(x.id) : sel.remove(x.id)),
+                    onChanged: (v) => set(() => v == true ? sel.add(id) : sel.remove(id)),
                   ),
               ],
             ),
@@ -274,7 +296,7 @@ class _AccessBodyState extends State<_AccessBody> {
     try {
       await supabase.rpc('set_supervisor_sites', params: {'p_supervisor': widget.s.id, 'p_site_ids': res.toList()});
       if (!mounted) return;
-      setState(() => _supSites = res);
+      setState(() => _sites = res);
       toast(context, res.isEmpty ? 'Ya no supervisa ningún sitio.' : 'Supervisa ${res.length} sitio${res.length == 1 ? '' : 's'}.');
       await widget.reload();
     } on PostgrestException catch (e) {
@@ -380,6 +402,22 @@ class _AccessBodyState extends State<_AccessBody> {
     });
   }
 
+  Widget _sitesList(String what, String none) => LoadGate.card(
+        load: _sitesState,
+        what: what,
+        onRetry: _loadSites,
+        builder: (_) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _sites.isEmpty
+              ? NoneText(none, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600))
+              : Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [for (final id in _sites) Chip(label: Text(_siteName(id)))],
+                ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final d = widget.d;
@@ -452,14 +490,9 @@ class _AccessBodyState extends State<_AccessBody> {
                 onPressed: (_busy || cid == null)
                     ? null
                     : () async {
-                        final opts = [
-                          for (final x in d.sites)
-                            if ((x.active && x.status == 'approved') || _guardSites.contains(x.id))
-                              (x.id, x.name),
-                        ]..sort((a, b) => a.$2.compareTo(b.$2));
-                        final res = await editGuardSites(context, guardId: s.id, sites: opts);
+                        final res = await editGuardSites(context, guardId: s.id, sites: _siteOptions);
                         if (res == null || !mounted) return;
-                        setState(() => _guardSites = res);
+                        await _loadSites();
                         await widget.reload();
                       },
                 icon: const Icon(Icons.edit_location_alt_rounded),
@@ -467,23 +500,7 @@ class _AccessBodyState extends State<_AccessBody> {
               ),
             ],
           ),
-          if (_guardSites.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: NoneText(
-                'Ninguno. Sin sitio no puede iniciar turno ni aparece en Turnos.',
-                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [for (final id in _guardSites) Chip(label: Text(d.siteName(id)))],
-              ),
-            ),
+          _sitesList('sitios del guarda', 'Ninguno. Sin sitio no puede iniciar turno ni aparece en Turnos.'),
         ],
         if (s.role == 'supervisor') ...[
           const Divider(),
@@ -492,32 +509,13 @@ class _AccessBodyState extends State<_AccessBody> {
               const Expanded(child: Text('Sitios que supervisa', style: TextStyle(fontWeight: FontWeight.w700))),
               TextButton.icon(
                 // Sin saber qué sitios tiene hoy, guardar le quitaría los que ya tenía: la franja dice por qué se apaga.
-                onPressed: (_busy || !_canManage || cid == null || !_supState.good) ? null : _pickSites,
+                onPressed: (_busy || !_canManage || cid == null || !_sitesState.good) ? null : _pickSites,
                 icon: const Icon(Icons.edit_location_alt_rounded),
                 label: const Text('Asignar'),
               ),
             ],
           ),
-          LoadGate.card(
-            load: _supState,
-            what: 'sitios que supervisa',
-            onRetry: _loadSupSites,
-            builder: (_) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _supSites.isNotEmpty
-                  ? Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [for (final id in _supSites) Chip(label: Text(d.siteName(id)))],
-                    )
-                  : _supState.good
-                      ? const NoneText(
-                'Ninguno. Sin sitios no le llegan alertas ni pánicos, y su pantalla sale vacía.',
-                          style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
-                        )
-                      : const SizedBox.shrink(),
-            ),
-          ),
+          _sitesList('sitios que supervisa', 'Ninguno. Sin sitios no le llegan alertas ni pánicos, y su pantalla sale vacía.'),
         ],
         const Divider(),
         const Text('Funciones extra', style: TextStyle(fontWeight: FontWeight.w700)),

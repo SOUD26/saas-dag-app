@@ -435,7 +435,7 @@ class SiteDetailsPanel extends StatelessWidget {
   final bool canMarkSeen;
   final bool canMarkArrival;
   final Map<String, String> photos; // id del guarda → foto
-  final int noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso)
+  final int? noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso); null = no se pudo contar
   final Future<void> Function()? onNoveltiesChanged;
   final Future<void> Function()? onChanged;
 
@@ -673,6 +673,7 @@ class SiteGrid extends StatefulWidget {
 
 class _SiteGridState extends State<SiteGrid> {
   Map<String, int> _novelties = const {};
+  final LoadState _noveltyState = LoadState();
 
   @override
   void initState() {
@@ -688,9 +689,16 @@ class _SiteGridState extends State<SiteGrid> {
   }
 
   Future<void> _loadNovelties() async {
-    final c = await loadNoveltyCounts();
-    // Sin respuesta se quedan las que ya se veían: borrarlas diría que no hay ninguna.
-    if (mounted && c != null) setState(() => _novelties = c);
+    try {
+      final c = await loadNoveltyCounts();
+      if (!mounted) return;
+      setState(() {
+        _novelties = c;
+        _noveltyState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_noveltyState.fail);
+    }
   }
 
   @override
@@ -700,6 +708,9 @@ class _SiteGridState extends State<SiteGrid> {
       const gap = 14.0;
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(spacing: gap, runSpacing: gap, children: [
+        // Si falló todo, ya lo dice la franja de la pantalla, y su Reintentar también vuelve a contar.
+        if (_noveltyState.failed && LoadScope.of(context))
+          StaleStrip.card(since: _noveltyState.at, what: 'novedades del guarda', onRetry: _loadNovelties),
         for (final s in widget.sites)
           SizedBox(
             width: w,
@@ -709,7 +720,8 @@ class _SiteGridState extends State<SiteGrid> {
                 photos: widget.photos,
                 canMarkSeen: widget.canMarkSeen,
                 canMarkArrival: widget.canMarkArrival,
-                noveltyCount: _novelties[s['id']] ?? 0,
+                // Lo que ya se veía se conserva; un cero sin confirmar no se da por cierto.
+                noveltyCount: _novelties[s['id']] ?? (_noveltyState.failed ? null : 0),
                 onNoveltiesChanged: _loadNovelties,
                 onChanged: widget.onChanged),
           ),

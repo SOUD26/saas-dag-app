@@ -169,4 +169,66 @@ void main() {
       'use LoadState y LoadGate (lib/widgets/load_state.dart)',
     );
   });
+
+  test('Un fallo que vuelve como null, vacío o false: quien lo recibe lo tiene que decir', () {
+    check(
+      matches(RegExp(r'catch \([^)]*\) \{(?:(?!\bcatch\b|\n  \}\n)[^{}])*?\breturn (null|false|0|(const )?[\[{])'), without: device,
+          // Con toast ya se le dijo a la persona en el momento.
+          skip: (l) => l.contains('toast(')),
+      const {
+        'lib/alerts/web_alarm_web.dart': (1, 'notificación del navegador: queda reportado como fallo'),
+        'lib/screens/supervisor/cover_arrive.dart': (1, 'permiso de GPS del teléfono, no una carga'),
+        'lib/screens/supervisor/cover_beat.dart': (1, 'latido de quien cubre: se reintenta a los 45 s'),
+        'lib/screens/admin/staff_file.dart': (2, 'fotos de perfil: quedan las iniciales'),
+        'lib/screens/admin/admin_access.dart': (1, 'puesto del guarda: la ventana dice "La consulta falló"'),
+        'lib/screens/sites/site_region.dart': (1, 'provincia por el mapa: el formulario deja escribirla'),
+        'lib/screens/sites/patrol_print_web.dart': (1, 'impresora del navegador: quien llama lo dice'),
+        'lib/screens/sites/share_location_web.dart': (1, 'portapapeles del navegador: quien llama lo dice'),
+        'lib/widgets/phone.dart': (1, 'reglas de teléfono del país: quedan las de Guatemala'),
+      },
+      'deje pasar el error y anótelo en el LoadState de la pantalla (fail) o use loadPart',
+    );
+  });
+
+  test('Una ventana se lleva el LoadScope: con showAppSheet, o sin decir "no hay" adentro', () {
+    final found = <String, List<String>>{};
+    for (final e in sources.entries) {
+      for (final m in RegExp(r'\b(showDialog|showModalBottomSheet)(<[^(]*>)?\(').allMatches(e.value)) {
+        final call = _call(e.value, m.end);
+        if (RegExp(r'\b(NoneText|AllGood|EmptyState|countText)\(').hasMatch(call) && !call.contains('LoadScope(')) {
+          (found[e.key] ??= []).add(call.substring(0, 60).replaceAll(RegExp(r'\s+'), ' '));
+        }
+      }
+    }
+    check(found, const {}, 'use showAppSheet (lib/widgets/app_sheet.dart) o lleve el LoadScope');
+  });
+
+  test('Lo que se guarda como lista entera se lee del servidor en el mismo archivo, no del panel', () {
+    // función → la lectura que tiene que estar al lado: si la lista viene de otra pantalla, puede ser vieja y borra.
+    const reads = {
+      'set_supervisor_sites': "from('supervisor_sites')",
+      'set_client_sites': "eq('client_id'",
+      'set_guard_sites': "from('guard_sites')",
+      'set_site_guards': "from('guard_sites')",
+      'set_site_supervisors': "rpc('site_supervisors'",
+    };
+    for (final r in reads.entries) {
+      final savers = [for (final e in sources.entries) if (e.value.contains("rpc('${r.key}'")) e];
+      expect(savers, isNotEmpty, reason: '${r.key}: ya no se usa; quítela de aquí');
+      for (final e in savers) {
+        expect(e.value.contains(r.value), isTrue, reason: '${e.key}: guarda con ${r.key} sin leer antes ${r.value}');
+      }
+    }
+  });
+}
+
+/// El texto de una llamada desde después de su paréntesis hasta el que la cierra.
+String _call(String s, int from) {
+  var depth = 1, i = from;
+  while (i < s.length && depth > 0) {
+    if (s[i] == '(') depth++;
+    if (s[i] == ')') depth--;
+    i++;
+  }
+  return s.substring(from, i);
 }

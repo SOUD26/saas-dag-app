@@ -92,18 +92,25 @@ Future<Set<String>?> editGuardSites(
     toast(context, 'La empresa aún no tiene sitios aprobados.');
     return null;
   }
-  final ids = [for (final s in sites) s.$1];
+  final List<(String, String)> all;
   final List<dynamic> posts;
   final List<dynamic> current;
   try {
-    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', ids).eq('active', true).order('sort_order').limit(kMaxRows);
-    current = await supabase.from('guard_sites').select('site_id, post_id').eq('guard_id', guardId).eq('active', true).limit(kMaxRows);
+    current = await supabase.from('guard_sites').select('site_id, post_id, sites(name)').eq('guard_id', guardId).eq('active', true).limit(kMaxRows);
+    // Guardar reemplaza la lista entera: un sitio suyo que la pantalla todavía no conoce también va, o se le quitaría.
+    all = [
+      ...sites,
+      for (final c in current)
+        if (!sites.any((s) => s.$1 == c['site_id']))
+          (c['site_id'] as String, ((c['sites'] as Map?)?['name'] as String?) ?? 'Sitio'),
+    ];
+    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).order('sort_order').limit(kMaxRows);
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
     return null;
   }
   if (!context.mounted) return null;
-  final rows = [for (final s in sites) _Row(s.$1, s.$2)];
+  final rows = [for (final s in all) _Row(s.$1, s.$2)];
   for (final c in current) {
     for (final r in rows) {
       if (r.id == c['site_id']) {

@@ -350,6 +350,7 @@ class _AlertsViewState extends State<AlertsView> {
       counts[alertType(a)] = (counts[alertType(a)] ?? 0) + 1;
     }
     final names = counts.keys.toList()..sort((x, y) => counts[y]!.compareTo(counts[x]!));
+    final good = LoadScope.of(context);
     final r = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.white,
@@ -364,10 +365,11 @@ class _AlertsViewState extends State<AlertsView> {
               padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
               child: Text('Tipo de alerta', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
             ),
-            if (names.isEmpty) const Padding(padding: EdgeInsets.all(16), child: NoneText('No hay alertas por atender.')),
+            if (names.isEmpty)
+              LoadScope(good: good, child: const Padding(padding: EdgeInsets.all(16), child: NoneText('No hay alertas por atender.'))),
             ListTile(
               title: const Text('Todos los tipos'),
-              trailing: Text('${base.length}', style: const TextStyle(fontWeight: FontWeight.w800)),
+              trailing: Text(countText(base.length, good: good), style: const TextStyle(fontWeight: FontWeight.w800)),
               selected: _type == null,
               onTap: () => Navigator.pop(context, ''),
             ),

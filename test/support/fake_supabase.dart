@@ -16,6 +16,9 @@ class FakeSupabase {
   /// Lo que el servidor rechaza: función → {code, message}.
   static final Map<String, Object> failures = {};
 
+  /// Lo último que se envió a cada función (el cuerpo de la consulta).
+  static final Map<String, Object?> sent = {};
+
   /// Se cayó todo: cualquier consulta contesta con este error.
   static Object? allDown;
 
@@ -32,6 +35,7 @@ class FakeSupabase {
         }
         final path = req.url.path.replaceFirst('/rest/v1/', '');
         final fail = allDown ?? failures[path];
+        if (fail == null && path.startsWith('rpc/') && req.body.isNotEmpty) sent[path] = jsonDecode(req.body);
         if (fail != null) {
           return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
         }

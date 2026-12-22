@@ -16,26 +16,24 @@ import 'site_data.dart' show siteDbError;
 //   número de caso y avisa de inmediato. La novedad original no se borra.
 // Todo lo decide el servidor (novelty_counts, site_novelties, novelty_set_visible, novelty_to_incident).
 
-/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio. null = no se pudo contar.
-Future<Map<String, int>?> loadNoveltyCounts() async {
-  try {
-    final rows = await supabase.rpc('novelty_counts');
-    return {
-      for (final r in (rows as List<dynamic>))
-        (r as Map)['site_id'] as String: ((r['unseen'] as num?) ?? 0).toInt(),
-    };
-  } catch (_) {
-    return null;
-  }
+/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio.
+Future<Map<String, int>> loadNoveltyCounts() async {
+  final rows = await supabase.rpc('novelty_counts');
+  return {
+    for (final r in (rows as List<dynamic>))
+      (r as Map)['site_id'] as String: ((r['unseen'] as num?) ?? 0).toInt(),
+  };
 }
 
-/// Contador discreto: neutro (no rojo, no suena), solo dice cuántas hay sin abrir.
+/// Contador discreto: neutro (no rojo, no suena), solo dice cuántas hay sin abrir. null = no se pudo contar: "—".
 class NoveltyBadge extends StatelessWidget {
   const NoveltyBadge(this.count, {super.key});
-  final int count;
+  final int? count;
 
   @override
   Widget build(BuildContext context) {
+    final count = this.count;
+    if (count == null) return const Text(kNoData, style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w800));
     if (count <= 0) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),

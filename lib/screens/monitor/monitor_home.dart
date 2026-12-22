@@ -649,15 +649,18 @@ class _MonitorHomeState extends State<MonitorHome> {
                         style: TextStyle(color: AppColors.muted, fontSize: 13)),
                     const SizedBox(height: 8),
                     if (_sites!.isEmpty)
-                      NoneText(_sitesState.good ? 'No hay sitios activos.' : kNoData)
+                      LoadScope(good: _sitesState.good, child: const NoneText('No hay sitios activos.'))
                     else
-                      SiteGrid(
-                          sites: _sites!,
-                          onOpen: _openSite,
-                          // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
-                          canMarkSeen: widget.profile.role.name != 'monitoreo',
-                          canMarkArrival: true,
-                          onChanged: _loadSites),
+                      LoadScope(
+                        good: _sitesState.good,
+                        child: SiteGrid(
+                            sites: _sites!,
+                            onOpen: _openSite,
+                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
+                            canMarkSeen: widget.profile.role.name != 'monitoreo',
+                            canMarkArrival: true,
+                            onChanged: _loadSites),
+                      ),
                   ],
                 ],
               );
