@@ -58,7 +58,11 @@ module.exports = async (aud) => {
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
       const abiertas = await alertas(admin, S, '&case_state=neq.closed&source=eq.relief');
       if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir: ${JSON.stringify(abiertas)}`);
-      await pantalla(adm, /Alertas/); await ui.see(adm, /PRUEBA Pendientes/); await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta/);
+      // El puesto ya tiene guarda: en ninguna pantalla sigue como urgente, solo falta decidir la falta.
+      await pantalla(adm, /Alertas/);
+      const t = await ui.see(adm, /Por decidir falta \(1\)/);
+      if (/Urgente · actuar ya/.test(t)) throw new Error('el administrador la sigue viendo en "Urgente · actuar ya"');
+      await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta \(1\)/);
       return abiertas.map((a) => `${a.title} (${a.severity}, ${a.cover_state})`).join('; ');
     });
     await paso('194-9 Otro guarda recibe el mismo puesto: al primero le dice quién lo recibió', [], async () => {
@@ -69,11 +73,14 @@ module.exports = async (aud) => {
     });
 
     // ---- 197 ----
-    await paso('197-1 Garita y Portón sin nadie: DOS rojas "Puesto sin guarda"', [sup], async () => {
+    await paso('197-1 Garita y Portón sin nadie: DOS rojas "Puesto sin guarda", y cada fila dice su puesto', [sup, adm], async () => {
       await cerrarApi(gb); await ga.puesto(porton); await cerrarApi(ga);
       const r = await rojas();
       if (r.length !== 2 || new Set(r.map((a) => a.post_id)).size !== 2 || r.some((a) => a.severity !== 'red')) throw new Error(JSON.stringify(r));
-      await pantalla(sup, /Alertas/);
+      for (const p of [adm, sup]) {
+        await pantalla(p, /Alertas/);
+        await ui.see(p, /Puesto sin guarda · Garita principal/); await ui.see(p, /Puesto sin guarda · Portón/);
+      }
     });
     let va, otro;
     await paso('197-2/3 "Voy a cubrir" nombra el puesto; ese pasa a "En camino" y el otro sigue en rojo', [sup, adm], async () => {

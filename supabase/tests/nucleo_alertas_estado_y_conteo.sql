@@ -238,7 +238,7 @@ begin
                  not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
                               where s.nspname in ('public', 'private') and p.prokind = 'f'
                                 and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
-                                                      'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado',
+                                                      'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado', 'alert_group', 'alert_card',
                                                       'alert_engine_on', 'counts_role', 'alert_born_case',
                                                       'alarm_repeat_tick') -- PR 2 del plan: el reloj que repite las rojas usa el estado único
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));

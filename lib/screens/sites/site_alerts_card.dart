@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
@@ -12,7 +13,7 @@ import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_history.dart';
 import 'case_panel.dart' show faultLabel;
-import 'site_data.dart' show kOrange, kYellow;
+import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
@@ -160,8 +161,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
 
   /// La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-  static bool _toDecide(Map<String, dynamic> a) => a['alert_motor_estado'] != null
-      ? a['alert_motor_estado'] == 'por_decidir'
+  /// Las que ya tiene el administrador van en su propio grupo ([_held]).
+  bool _toDecide(Map<String, dynamic> a) => a['alert_motor_estado'] != null
+      ? _card(a).serverGroup == AlertGroup.toDecide && !_held(a)
       : a['review_pending'] == true &&
       a['resolved_at'] != null &&
       a['reviewed_at'] == null &&
@@ -175,13 +177,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Motor nuevo: alguien ya la tomó ("Voy a cubrir", "Asigné a…") o está en el sitio.
   /// Se ve abierta con quién va y a qué hora llega, pero no suma al número (contrato v2).
-  bool _inProgress(Map<String, dynamic> a) {
-    final m = a['alert_motor_estado'] as String?;
-    return (m == 'tomada' || m == 'en_sitio') && !_held(a);
-  }
+  bool _inProgress(Map<String, dynamic> a) => _card(a).serverGroup == AlertGroup.inProgress && !_held(a);
 
   /// La señal volvió sola y falta que el guarda conteste: se ve gris, no suma y no es "atendida".
   static bool _backAlone(Map<String, dynamic> a) => a['alert_motor_estado'] == 'volvio_sola';
+
+  /// Grupo, color y puesto según el servidor: la misma respuesta que ven administrador y monitoreo.
+  static AlertCard _card(Map<String, dynamic> a) => AlertCard.parse(a['alert_card']);
+  static String _level(Map<String, dynamic> a) => _card(a).level((a['severity'] as String?) ?? 'yellow');
+  static String _title(Map<String, dynamic> a) => _card(a).title((a['title'] as String?) ?? '');
 
   static AlertReturn? _ret(Map<String, dynamic> a) => AlertReturn.parse(a['alert_return_card']);
 
@@ -196,7 +200,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name), alert_card'
               '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
       // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
       q = engine
@@ -223,8 +227,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
         final ua = AlertLive.instance.unreadOf(a['id'] as String) > 0 ? 0 : 1;
         final ub = AlertLive.instance.unreadOf(b['id'] as String) > 0 ? 0 : 1;
         if (ua != ub) return ua.compareTo(ub);
-        final s = (a['severity'] == 'red' ? 0 : 1)
-            .compareTo(b['severity'] == 'red' ? 0 : 1);
+        final s = (_level(a) == 'red' ? 0 : 1)
+            .compareTo(_level(b) == 'red' ? 0 : 1);
         return s != 0
             ? s
             : (b['created_at'] as String).compareTo(a['created_at'] as String);
@@ -261,14 +265,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Detalle y acciones en una hoja que sube desde abajo: la lista queda corta.
   Future<void> _open(Map<String, dynamic> a) async {
-    final red = a['severity'] == 'red';
-    final color = red ? AppColors.danger : kOrange;
+    final red = _level(a) == 'red';
+    final color = sevColor(_level(a));
     final site = (a['sites'] as Map?)?['name'] as String?;
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
     final guard = _aboutGuard(a);
     if (guard) {
-      await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: widget.onChanged);
+      await openAlertChat(context, a['id'] as String, title: _title(a), site: site, onChanged: widget.onChanged);
       if (mounted) await reload();
       widget.onChanged?.call();
       return;
@@ -289,7 +293,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     color: color),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: Text(a['title'] as String? ?? '',
+                    child: Text(_title(a),
                         style: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.w800))),
               ]),
@@ -418,11 +422,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   }
 
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
-    final red = a['severity'] == 'red';
+    final red = _level(a) == 'red';
     final cover = a['cover_state'] as String?;
     final ret = _ret(a);
     final back = _backAlone(a);
-    final color = done || back ? AppColors.muted : (red ? AppColors.danger : (a['severity'] == 'yellow' ? kYellow : kOrange));
+    final color = done || back ? AppColors.muted : sevColor(_level(a));
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
@@ -463,7 +467,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${a['title'] ?? ''}${ret == null ? '' : ' · ${ret.duration}'}',
+                        Text('${_title(a)}${ret == null ? '' : ' · ${ret.duration}'}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style:
@@ -531,14 +535,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// Las rojas se ven siempre todas; hasta completar 3 se suman las siguientes (ya vienen por gravedad).
   List<Map<String, dynamic>> _visible(List<Map<String, dynamic>> pending) {
     if (_showAll) return pending;
-    final reds = pending.where((a) => a['severity'] == 'red').length;
+    final reds = pending.where((a) => _level(a) == 'red').length;
     final n = reds > 3 ? reds : 3;
     return pending.take(n).toList();
   }
 
   Widget _moreButton(List<Map<String, dynamic>> pending) {
     final hidden = pending.skip(_visible(pending).length).toList();
-    final r = hidden.where((a) => a['severity'] == 'red').length;
+    final r = hidden.where((a) => _level(a) == 'red').length;
     final o = hidden.length - r;
     final what = [
       if (r > 0) '$r roja${r == 1 ? '' : 's'}',
@@ -629,20 +633,20 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
             ],
             if (going.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('En curso (${going.length})',
+              Text('$kInProgressTitle (${going.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
+              const Text(kInProgressHint,
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in going) _tile(a, done: false),
             ],
             if (decide.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('Por decidir falta (${decide.length})',
+              Text('$kDecideTitle (${decide.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('El guarda ya llegó. Decida si fue falta o justifíquela.',
+              const Text(kDecideHint,
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in decide) _tile(a, done: false),

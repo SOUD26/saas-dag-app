@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -53,9 +54,10 @@ class AlertTile extends StatelessWidget {
   }
 
   Widget _tile(BuildContext context, int unread) {
-    final color = a.backAlone ? AppColors.muted : sevColor(a.severity);
+    final color = a.backAlone ? AppColors.muted : sevColor(a.shownSeverity);
     // Reincidente solo se marca en casos abiertos: en uno ya cerrado no hay nada que accionar.
     final repeat = a.pending && a.guardId != null && d.repeatGuards.contains(a.guardId);
+    final decide = a.group == AlertGroup.toDecide;
     final firstLine = (a.detail ?? '').split('\n').first;
     // Etiquetas del caso. En pantalla angosta van debajo del texto, no en una columna al lado (#46).
     final unreadBadge = unread > 0
@@ -73,8 +75,8 @@ class AlertTile extends StatelessWidget {
     final badges = <Widget>[
       if (unreadBadge != null) unreadBadge,
       if (a.pending) ...[
-        if (a.backAlone) const Pill('Volvió sola', AppColors.muted) else Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
-        if (a.escalated)
+        if (a.backAlone) const Pill('Volvió sola', AppColors.muted) else Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? (decide ? 'Por decidir' : sevLabel(a.shownSeverity)), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
+        if (a.escalated && !decide)
           Pill(_autoByNobody(a) ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger)
         else if (a.reviewPending)
           const Pill('Por revisar', AppColors.warn),
@@ -87,7 +89,7 @@ class AlertTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
-        breathing: a.pending && !a.backAlone && a.severity == 'red' && unread == 0,
+        breathing: a.pending && !a.backAlone && a.shownSeverity == 'red' && unread == 0,
         onTap: () => showAlertSheet(context, d, a, reload),
         padding: EdgeInsets.zero,
         child: IntrinsicHeight(
@@ -164,7 +166,7 @@ String alertType(AAlert a) => alertTypeOfTitle(a.title);
 
 /// "#331 · Sin señales del guarda · 19 min": con la duración si la señal ya volvió.
 String _titleOf(AAlert a) =>
-    '${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}${a.ret == null ? '' : ' · ${a.ret!.duration}'}';
+    '${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.card.title(a.title)}${a.ret == null ? '' : ' · ${a.ret!.duration}'}';
 
 /// Subió sola porque nadie la atendió (y no porque el resultado lo tenga que decidir una persona).
 bool _autoByNobody(AAlert a) => a.escalatedAuto && a.ret?.needsPerson != true;
@@ -184,11 +186,12 @@ class _AlertRow extends StatelessWidget {
       valueListenable: AlertLive.instance.unread,
       builder: (context, _, __) {
         final unread = AlertLive.instance.unreadOf(a.id);
-        final color = a.pending && !a.backAlone ? sevColor(a.severity) : AppColors.muted;
+        final color = a.pending && !a.backAlone ? sevColor(a.shownSeverity) : AppColors.muted;
+        final decide = a.group == AlertGroup.toDecide;
         final who = a.guardId != null || a.relatedGuardId != null ? d.guardName(a.guardId ?? a.relatedGuardId) : null;
         final tag = !a.pending
             ? (a.caseOutcome == 'fault' ? 'Falta' : 'Cerrada')
-            : a.escalated
+            : a.escalated && !decide
                 ? (_autoByNobody(a) ? 'Sin responder' : 'Pasada a ti')
                 : a.reviewPending
                     ? 'Por revisar'
@@ -243,7 +246,7 @@ class _AlertRow extends StatelessWidget {
                       ]),
                     if (a.repeatCount > 0)
                       Text('×${a.repeatCount + 1}', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w800, fontSize: 12)),
-                    if (tag != null) Text(tag, style: TextStyle(color: a.pending ? AppColors.danger : AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
+                    if (tag != null) Text(tag, style: TextStyle(color: decide ? kOrange : (a.pending ? AppColors.danger : AppColors.muted), fontSize: 12, fontWeight: FontWeight.w700)),
                   ]),
                 ),
               ]),
@@ -362,11 +365,11 @@ class _AlertsViewState extends State<AlertsView> {
     final filter = widget.filter;
     final repeat = d.repeatGuards;
     final pending = d.pendingAlerts;
-    int count(String s) => pending.where((a) => a.severity == s && !a.backAlone).length;
+    int count(String s) => pending.where((a) => a.shownSeverity == s && !a.backAlone).length;
     final escalated = pending.where((a) => a.escalated).toList();
     final review = pending.where((a) => a.reviewPending).toList();
     final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
-    final urgent = pending.where((a) => a.counts && (a.escalated || a.shownSeverity == 'red')).length;
+    final urgent = pending.where((a) => a.counts && a.urgent).length;
     final tab = _forced ?? (filter == 'escalated' ? 1 : 0);
     final justPending = (_just ?? const <Justification>[]).where((j) => j.toReview).length;
 
@@ -425,7 +428,7 @@ class _AlertsViewState extends State<AlertsView> {
       case 'red':
       case 'orange':
       case 'yellow':
-        base = pending.where((a) => a.severity == filter && !a.backAlone).toList();
+        base = pending.where((a) => a.shownSeverity == filter && !a.backAlone).toList();
         break;
       case 'repeat':
         base = d.alerts
@@ -435,9 +438,10 @@ class _AlertsViewState extends State<AlertsView> {
       default:
         base = List.of(pending);
     }
-    // Lo que le pasaron al admin primero, luego rojas, naranjas, amarillas y, a igual nivel, la más vieja primero.
+    // Lo que urge ahora primero; dentro, lo que le pasaron al admin, luego rojas, naranjas, amarillas y, a igual nivel, la más vieja primero.
     if (filter != 'repeat' && filter != 'audit') {
       base.sort((a, b) {
+        if (a.urgent != b.urgent) return a.urgent ? -1 : 1;
         if (a.escalated != b.escalated) return a.escalated ? -1 : 1;
         final r = b.rank.compareTo(a.rank);
         return r != 0 ? r : a.createdAt.compareTo(b.createdAt);
@@ -448,7 +452,7 @@ class _AlertsViewState extends State<AlertsView> {
       if (_type != null && alertType(a) != _type) return false;
       if (q.isEmpty) return true;
       final hay = [
-        a.title,
+        a.card.title(a.title),
         a.caseNo != null ? '#${a.caseNo}' : '',
         if (a.siteId != null) d.siteName(a.siteId),
         if (a.guardId != null || a.relatedGuardId != null) d.guardName(a.guardId ?? a.relatedGuardId),
@@ -466,13 +470,16 @@ class _AlertsViewState extends State<AlertsView> {
       'repeat': 'Reincidentes',
       'audit': 'Cerradas por supervisor o monitoreo (${audit.length})',
     };
-    // Con urgencia a la vista: cada alerta cae en uno de tres grupos con su encabezado.
+    // Con urgencia a la vista: cada alerta cae en un solo grupo, el que dice el servidor, con su encabezado.
     final grouped = filter != 'repeat' && filter != 'audit';
+    List<AAlert> inGroup(AlertGroup g) => [for (final a in list) if (a.group == g) a];
     final groups = <(String, String, Color, List<AAlert>)>[
-      ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, [for (final a in list) if (!a.backAlone && (a.escalated || a.severity == 'red')) a]),
-      ('Para hoy', 'Naranjas: revisar hoy', kOrange, [for (final a in list) if (!a.backAlone && !a.escalated && a.severity == 'orange') a]),
-      (kBackAloneTitle, 'No suman hasta que venza su plazo', AppColors.muted, [for (final a in list) if (a.backAlone) a]),
-      ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, [for (final a in list) if (!a.backAlone && !a.escalated && a.severity != 'red' && a.severity != 'orange') a]),
+      ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, inGroup(AlertGroup.actNow)),
+      ('Para hoy', 'Naranjas: revisar hoy', kOrange, inGroup(AlertGroup.today)),
+      (kDecideTitle, kDecideHint, kOrange, inGroup(AlertGroup.toDecide)),
+      (kInProgressTitle, kInProgressHint, AppColors.muted, inGroup(AlertGroup.inProgress)),
+      (kBackAloneTitle, 'No suman hasta que venza su plazo', AppColors.muted, inGroup(AlertGroup.backAlone)),
+      ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, inGroup(AlertGroup.whenPossible)),
     ];
 
     return AdminPage(
@@ -669,18 +676,19 @@ class _AlertSheetState extends State<_AlertSheet> {
     final closed = _state == 'closed' || a.reviewedAt != null;
     final head = closed ? null : coverHeadline(a.coverState, a.coverEta);
     final back = !closed && _back;
-    final urgent = !closed && !back && head == null && _state == 'escalated';
+    final decide = !closed && !back && a.group == AlertGroup.toDecide;
+    final urgent = !closed && !back && !decide && head == null && _state == 'escalated';
     final color = closed || back
         ? AppColors.muted
-        : head?.color ?? (urgent ? AppColors.danger : sevColor(a.severity));
-    final label = closed ? 'Cerrado' : back ? 'Volvió sola' : head?.label ?? (urgent ? 'Urgente' : sevLabel(a.severity));
+        : head?.color ?? (urgent ? AppColors.danger : sevColor(a.shownSeverity));
+    final label = closed ? 'Cerrado' : back ? 'Volvió sola' : head?.label ?? (urgent ? 'Urgente' : decide ? 'Por decidir' : sevLabel(a.shownSeverity));
     final hint = closed
         ? (a.reviewPending
             ? 'Caso cerrado. Solo falta que revises la consecuencia.'
             : 'Caso cerrado. Queda en el historial.')
         : back
         ? 'La señal ya volvió. No sigue subiendo mientras el guarda contesta.'
-        : head?.hint ?? (urgent ? 'Te la pasaron: actuar ya.' : sevHint(a.severity));
+        : head?.hint ?? (urgent ? 'Te la pasaron: actuar ya.' : decide ? kDecideHint : sevHint(a.shownSeverity));
     final isIdle = a.title.startsWith('Supervisor sin actividad');
     final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
     AAlert? related;
@@ -753,7 +761,7 @@ class _AlertSheetState extends State<_AlertSheet> {
             const SizedBox(height: 14),
             ReliefContacts(
                 coverState: a.coverState,
-                alertId: a.id, title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
+                alertId: a.id, title: a.card.title(a.title), site: d.siteName(a.siteId), onChanged: () => widget.reload()),
           ],
           if (a.guardId != null) ...[
             const SizedBox(height: 14),
@@ -765,7 +773,7 @@ class _AlertSheetState extends State<_AlertSheet> {
                   ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'
                   : (leaving ? 'Conversación con el guarda que entregó ($who)' : 'Abrir la conversación con el guarda');
               void open() => openAlertChat(ctx, a.id,
-                  title: a.title, site: d.siteName(a.siteId), onChanged: () => widget.reload());
+                  title: a.card.title(a.title), site: d.siteName(a.siteId), onChanged: () => widget.reload());
               final danger = unread > 0 ? AppColors.danger : null;
               // Si el guarda ya entregó y se fue, la conversación con él es secundaria.
               return leaving
