@@ -27,7 +27,7 @@ import '../sites/site_data.dart';
 import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
 import '../sites/visit_history.dart';
-import 'shift_cover.dart' show CoverPendingBanner;
+import 'cover_active.dart' show CoverActiveBanner;
 import 'site_board.dart';
 
 /// Pantalla del supervisor: lo que hay que atender y cómo está cada sitio ahora
@@ -436,7 +436,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         child: SafeArea(
           bottom: false,
           child: Column(children: [
-            const CoverPendingBanner(),
+            const CoverActiveBanner(),
             if (_state.failed) StaleStrip(since: _state.at, onRetry: _load),
             Expanded(child: body),
           ]),

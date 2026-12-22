@@ -13,7 +13,7 @@ import '../admin/admin_data.dart' show AdminData;
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
-import '../supervisor/shift_cover.dart' show showSiteCoverPicker;
+import '../supervisor/shift_cover.dart' show SiteCoverButton;
 import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
 import 'emergency_card.dart';
 import 'gate_card.dart';
@@ -1395,15 +1395,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           padding: const EdgeInsets.only(bottom: 8),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             if (!covering)
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-                onPressed: () async {
-                  final ok = await showSiteCoverPicker(context, s.id!);
-                  if (ok) await _load();
-                },
-                icon: const Icon(Icons.swap_horiz_rounded, size: 19),
-                label: const Text('Cubrir turno'),
-              ),
+              SiteCoverButton(siteId: s.id!, tick: _ov, onCovered: _load),
             if (AppModules.on('fotos'))
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
