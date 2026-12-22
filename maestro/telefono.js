@@ -15,7 +15,7 @@ async function esperar(que, fn, max) {
   }
   throw new Error(`en ${max} s no pasó: ${que}`);
 }
-const alertas = () => rest('admin', `alerts?site_id=eq.${SITIO_A}&order=created_at.desc&limit=20&select=id,title,severity,case_no,case_state,reviewed_at,resolved_at,created_at,alert_return_card`);
+const alertas = () => rest('admin', `alerts?site_id=eq.${SITIO_A}&order=created_at.desc&limit=20&select=id,title,guard_id,severity,case_no,case_state,reviewed_at,resolved_at,created_at,alert_return_card`);
 // Lo que se cierra solo queda revisado (reviewed_at) sin pasar por "caso cerrado".
 const abierta = async (titulo) => (await alertas()).find((a) => a.title === titulo && a.case_state !== 'closed' && !a.reviewed_at && !a.resolved_at);
 const guarda = async () => (await rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
@@ -34,7 +34,14 @@ const ordenes = {
     return `"${a.title}" a los ${s} s`;
   },
   async 'con-ubicacion'() {
-    const [, s] = await esperar('se cierra "Guarda sin ubicación"', async () => !(await abierta('Guarda sin ubicación')), 240);
+    const [, s] = await esperar('se cierra "Guarda sin ubicación"', async () => !(await abierta('Guarda sin ubicación')), 240).catch(async (e) => {
+      // Sin esto no se sabe si el teléfono no avisó, el reloj no la cerró o ya la tenía una persona.
+      const a = await abierta('Guarda sin ubicación');
+      const g = (await rpc('admin', 'site_guard_presence', { p_site: SITIO_A })).find((x) => x.guard_id === a.guard_id);
+      const x = (await rest('admin', `alerts?id=eq.${a.id}&select=created_at,severity,case_state,escalated_at,escalated_auto,cause_ended_at,detail`))[0];
+      const m = await rest('admin', `alert_messages?alert_id=eq.${a.id}&order=created_at&select=created_at,body`);
+      throw new Error(`${e.message}\n   alerta: ${JSON.stringify(x)}\n   teléfono: ${JSON.stringify(g)}\n   registro: ${JSON.stringify(m)}`);
+    });
     return `cerrada a los ${s} s`;
   },
   async 'ahorro'() {
