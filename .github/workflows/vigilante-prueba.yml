@@ -2,7 +2,7 @@ name: vigilante-prueba
 
 # Prueba del vigilante externo de los relojes, SOLO en el STAGING.
 # Cómo se lanza: cambiando la fecha de ci/vigilante-prueba-lanzar.txt en un PR hacia app-login (al fusionar, corre).
-# "Run workflow" solo aparece cuando este archivo exista también en la rama principal (main).
+# También a mano: Actions > vigilante-prueba > Run workflow.
 # Prende los relojes del staging (en reposo están apagados: ci/staging-relojes.sql) unos minutos y los vuelve a apagar.
 # Si el vigilante externo está bien configurado (secreto STAGING_CRON_WATCH_URL), llega al teléfono un aviso de caída
 # pocos minutos después de apagarlos. Es el único flujo que deja al staging escribirle al vigilante: al terminar, poner

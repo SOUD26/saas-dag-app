@@ -32,4 +32,6 @@ for i in $(seq 1 170); do
   if [ "$n" = "0" ]; then echo "Mi turno (corrida ${YO}) tras ${i} revisiones."; exit 0; fi
   echo "Hay ${n} prueba(s) de punta a punta más antiguas; espero 1 min (${i}/170)"; sleep 60
 done
-echo "::warning::Pasaron 170 min en la fila; sigo de todos modos."
+# Antes seguía de todos modos: corría encima de otra prueba y, desde 2026-12-22, le apagaría los relojes a mitad.
+echo "::error::Pasaron 170 min en la fila y no llegó el turno. No se corre: pisaría a la prueba que está en marcha."
+exit 1

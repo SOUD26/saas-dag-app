@@ -4,7 +4,7 @@ name: pruebas-sql
 on:
   pull_request:
     branches: [app-login, main]
-    paths: ['supabase/**', 'ci/sonda-staging*', 'ci/staging-relojes*', '.github/workflows/pruebas-sql.yml']
+    paths: ['supabase/**', 'ci/sonda-staging*', 'ci/staging-relojes*', 'ci/fila-e2e*', '.github/workflows/pruebas-sql.yml']
   workflow_dispatch:
 
 jobs:
@@ -62,3 +62,5 @@ jobs:
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
         run: bash ci/staging-relojes-prueba.sh
+      - name: Fila de las pruebas del staging
+        run: bash ci/fila-e2e-prueba.sh

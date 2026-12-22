@@ -125,7 +125,7 @@ jobs:
 
       # Usa la empresa de PRUEBA: solo si esta corrida tuvo su turno en la fila (si no, pisaría a otra).
       - name: Fase nueva - no bloquea - mira lo que falta ver con las otras cuentas
-        if: always() && steps.fila.outcome == 'success'
+        if: ${{ !cancelled() && steps.fila.outcome == 'success' }} # si se canceló, no: GitHub corta a los 5 min y hay que alcanzar a apagar los relojes
         continue-on-error: true
         timeout-minutes: 15 # sin límite se colgó 2 h (2026-12-20) y retuvo la fila de todas las pruebas
         working-directory: e2e
