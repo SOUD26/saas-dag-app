@@ -300,11 +300,13 @@ async function escribir(p, textoNota) {
 
   // ---------- Fase C: pánico y "nadie responde" ----------
   const panico = api.uuid();
-  await paso('7. Pánico del guarda: suena a supervisor y monitoreo al instante', [sup, mon], async () => {
+  await paso('7. Pánico del guarda: suena a supervisor y monitoreo al instante; el administrador lo ve en la franja roja', [sup, mon, adm], async () => {
     await irAInicio(sup);
     await api.rpc('guard', 'trigger_panic', { p_id: panico, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
     await ui.see(sup, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*ATENDIENDO/, { timeout: 45000 });
+    // Al administrador todavía no le suena (le toca a los 2 min), pero ya lo ve en la franja roja fija de arriba.
+    await ui.see(adm, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · PRUEBA Sitio B/, { timeout: 45000 });
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
@@ -313,7 +315,8 @@ async function escribir(p, textoNota) {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=id,escalated_at`);
       return r.length && r[0].escalated_at ? r[0] : null;
     }, { timeout: 240000, cada: 5000 });
-    await ui.see(adm, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B/, { timeout: 45000 });
+    // La pantalla grande de alarma (con su botón), no solo la franja de arriba.
+    await ui.see(adm, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
   });
 
   await paso('9. Alguien dice "voy en camino" pero NO llega: el pánico vuelve a sonar solo', [sup, mon], async () => {

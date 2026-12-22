@@ -12,6 +12,11 @@
 --   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits; private.alert_kind lo clasifica y
 --      private.patrol_tick lo lee. Una función nueva que escriba ese título entre comillas falla: para un aviso nuevo de
 --      esta familia se agrega a la lista a propósito y se dice en el PR por qué no cabe en presence_limits.
+--   R4 Crear un pánico: dueña private.panic_create. Solo ella inserta en panic_events (idempotente por id, rechazo de cuenta
+--      desactivada, alerta y bitácora). Las puertas (trigger_panic, panic_lane, trigger_panic_ticket) la llaman.
+--   R5 A quién va el SMS de respaldo del pánico: dueña private.panic_sms_chain (la misma gente que suena al reabrir).
+--      Quien arme la lista con su 'wave' sin llamarla falla. Deuda conocida: public.guard_context todavía arma su
+--      `sms_contacts` (solo supervisores y administración); la app ya no lo lee (PR 4 del plan). Solo se achica.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -51,6 +56,12 @@ declare
     -- volvió), con su propia regla de apertura (>= 6 min o 3 en 1 h) y un texto neutro. No cabe en presence_limits,
     -- que es del guarda sin latido.
     'private.phone_sleep_check'];
+  -- R4
+  pat_panico constant text := 'insert\s+into\s+(public\.)?panic_events\M';
+  duenas_panico constant text[] := array['private.panic_create'];
+  -- R5
+  pat_sms constant text := '''wave''';
+  deuda_sms constant text[] := array['public.guard_context'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -72,6 +83,22 @@ begin
   v := pg_temp.sobran(pat_senales, duenas_senales);
   r := pg_temp.t(r, 'R3 la lista de "Sin señales" no tiene funciones que ya no lo usan' || coalesce(' (' || v || ')', ''), v is null);
 
+  r := pg_temp.t(r, 'A2 existen panic_create y panic_sms_chain',
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('panic_create', 'panic_sms_chain')) = 2);
+  v := pg_temp.usan(pat_panico, duenas_panico);
+  r := pg_temp.t(r, 'R4 solo private.panic_create crea pánicos' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_panico, duenas_panico);
+  r := pg_temp.t(r, 'R4 la dueña sigue creando el pánico' || coalesce(' (' || v || ')', ''), v is null);
+  -- R5: arma la lista de SMS (con su 'wave') y no llama a la dueña.
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by 1) into v
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and p.prosrc ~ pat_sms and p.prosrc !~ '\mpanic_sms_chain\M'
+     and (n.nspname || '.' || p.proname) <> all (deuda_sms);
+  r := pg_temp.t(r, 'R5 la lista del SMS de pánico solo sale de private.panic_sms_chain' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_sms, deuda_sms);
+  r := pg_temp.t(r, 'R5 la lista de deuda del SMS se achica: tache de deuda_sms' || coalesce(' (' || v || ')', ''), v is null);
+
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
   create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
@@ -79,6 +106,8 @@ begin
   r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_titular, deuda_titular) like '%zz_copia_titular%');
   r := pg_temp.t(r, 'S2 detecta una copia de la cola de avisos', pg_temp.usan(pat_cola, duenas_cola) like '%zz_copia_cola%');
   r := pg_temp.t(r, 'S3 detecta una copia del título "Sin señales"', pg_temp.usan(pat_senales, duenas_senales) like '%zz_copia_senales%');
+  create function private.zz_copia_panico() returns void language sql as $f$ insert into public.panic_events (id) values (null) $f$;
+  r := pg_temp.t(r, 'S5 detecta una copia de crear el pánico', pg_temp.usan(pat_panico, duenas_panico) like '%zz_copia_panico%');
   r := pg_temp.t(r, 'S4 una función que llama a la dueña no es copia', pg_temp.usan(pat_cola, duenas_cola) not like '%zz_copia_titular%');
 
   raise exception E'\nINFORME:%', r;

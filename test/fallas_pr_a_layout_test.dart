@@ -9,8 +9,8 @@ void main() {
   final eta = DateTime(2026, 12, 16, 21, 40);
   for (final (name, st) in [
     ('enviado', const PanicHelpStatus(received: true)),
-    ('ayuda en camino', PanicHelpStatus(received: true, attendedName: 'Sahir Supervisor Con Nombre Largo', eta: eta)),
-    ('la ayuda llegó', const PanicHelpStatus(received: true, attendedName: 'Sahir', arrivedName: 'Sahir')),
+    ('ayuda en camino', PanicHelpStatus(received: true, attendedName: 'Sahir Supervisor Con Nombre Largo', attendedRole: 'supervisor', eta: eta)),
+    ('la ayuda llegó', const PanicHelpStatus(received: true, attendedName: 'Sahir', attendedRole: 'supervisor', arrivedName: 'Sahir')),
     ('cerrado', const PanicHelpStatus(received: true, closed: true)),
   ]) {
     testWidgets('pantalla de emergencia del guarda: $name', (tester) async {
@@ -38,7 +38,7 @@ void main() {
         queued: false,
         local: const [],
         panicId: 'x',
-        testStatus: PanicHelpStatus(received: true, attendedName: 'Sahir', eta: eta),
+        testStatus: PanicHelpStatus(received: true, attendedName: 'Sahir', attendedRole: 'supervisor', eta: eta),
       ),
     ));
     await tester.pump();

@@ -144,9 +144,12 @@ begin
   execute 'set local role anon';
   r := pg_temp.t(r, 'K5 una llave inventada no sirve',
     pg_temp.fails(format('select public.trigger_panic_ticket(%L, %L, %L)', repeat('a', 64), gen_random_uuid(), s), '42501'));
-  r := pg_temp.t(r, 'K6 con la llave, solo en SUS sitios',
-    pg_temp.fails(format('select public.trigger_panic_ticket(%L, %L, %L)', tk, gen_random_uuid(), s2), '42501'));
+  -- PR 4 del plan (2026-12-21): un sitio que no es suyo ya no rechaza el pánico; va a SU sitio, nunca al ajeno.
+  perform public.trigger_panic_ticket(tk, gen_random_uuid(), s2);
   reset role;
+  r := pg_temp.t(r, 'K6 con la llave, solo en SUS sitios: pedido para un sitio ajeno, cae en el suyo',
+    (select site_id from public.panic_events where sender_id = b order by created_at desc limit 1) = s
+    and not exists (select 1 from public.panic_events where site_id = s2));
   r := pg_temp.t(r, 'K7 anon no puede pedir llaves',
     pg_temp.fails('set local role anon; select public.panic_ticket_issue(null)', '42501'));
   reset role;

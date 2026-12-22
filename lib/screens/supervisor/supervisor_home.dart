@@ -18,6 +18,7 @@ import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
+import '../../panic/sos_nav_item.dart';
 import '../../modules.dart';
 import '../monitor/monitor_home.dart';
 import '../sites/site_alerts_card.dart';
@@ -448,6 +449,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       bottomNavigationBar: AppNavBar(
         selected: _tab,
         onSelect: (i) => setState(() => _tab = i),
+        // El supervisor también está en la calle: su SOS va donde el del guarda, a la izquierda de la barra.
+        leading: const SosNavItem(role: AppRole.supervisor),
         items: [
           const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio'),
           AppNavItem(

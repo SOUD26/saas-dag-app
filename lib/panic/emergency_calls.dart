@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../supabase.dart';
+import 'panic_lane.dart';
 import '../util/clock.dart';
 
 /// Números de emergencia nacionales del país de la empresa (columna `countries.emergency_numbers`, llega con `my_country`).
@@ -104,6 +106,7 @@ Future<void> callNumber(String phone) async {
 Future<void> showEmergencyCalls(
   BuildContext context, {
   required bool queued,
+  ValueListenable<PanicProgress>? progress,
   List<EmergencyNumber> local = const [],
   String? supervisorName,
   String? supervisorPhone,
@@ -113,6 +116,7 @@ Future<void> showEmergencyCalls(
     fullscreenDialog: true,
     builder: (ctx) => EmergencyCallsPage(
       queued: queued,
+      progress: progress,
       local: local,
       supervisorName: supervisorName,
       supervisorPhone: supervisorPhone,
@@ -123,8 +127,11 @@ Future<void> showEmergencyCalls(
 
 /// Quién atiende el pánico del guarda, tal como lo sabe el servidor (se consulta cada pocos segundos).
 class PanicHelpStatus {
-  const PanicHelpStatus({this.attendedName, this.eta, this.arrivedName, this.closed = false, this.received = false});
+  const PanicHelpStatus({this.attendedName, this.attendedRole, this.eta, this.arrivedName, this.closed = false, this.received = false});
   final String? attendedName;
+
+  /// Rol de quien atiende (`panic_events.attended_role`, lo pone la base). null = no se sabe.
+  final String? attendedRole;
   final DateTime? eta;
   final String? arrivedName;
   final bool closed;
@@ -135,18 +142,35 @@ class PanicHelpStatus {
       : PanicHelpStatus(
           received: true,
           attendedName: r['attended_at'] == null ? null : (r['attended_name'] as String? ?? 'Alguien'),
+          attendedRole: r['attended_role'] as String?,
           eta: DateTime.tryParse('${r['help_eta']}')?.toLocal(),
           arrivedName: r['help_arrived_at'] == null ? null : (r['help_arrived_name'] as String? ?? 'Alguien'),
           closed: r['closed_at'] != null,
         );
 
+  /// Quien atiende va al sitio: supervisor y administración tocan "VOY EN CAMINO"; monitoreo toca "ATENDIENDO" y
+  /// atiende a distancia. Si no consta el rol, no se afirma que alguien va.
+  bool get onTheWay => attendedRole == 'supervisor' || attendedRole == 'company_admin';
+
+  /// El mismo estado, dicho para quien responde (franja de pánico abierto de administración, supervisor y monitoreo).
+  String get forStaff {
+    if (arrivedName != null) return 'AYUDA EN EL SITIO ($arrivedName)';
+    if (attendedName != null) return onTheWay ? 'ATENDIDO ($attendedName va en camino)' : 'ATENDIDO ($attendedName)';
+    return 'SIN ATENDER';
+  }
+
   /// (título, detalle) que ve el guarda. Nunca dice que alguien lo recibió si el servidor no lo sabe.
-  (String, String) text({required bool queued}) {
+  /// Con [progress] (carril propio del teléfono) el envío se cuenta con lo que de verdad pasó.
+  (String, String) text({required bool queued, PanicProgress? progress}) {
     if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya está en el sitio.');
+    if (attendedName != null && !onTheWay) {
+      return ('YA LO ATIENDEN', '$attendedName está atendiendo su pánico. Póngase a salvo y llame si puede.');
+    }
     if (attendedName != null) {
       return ('AYUDA EN CAMINO', '$attendedName va hacia usted${eta == null ? '' : ' · llega a las ${timeOf(eta!)}'}. Mantenga la calma.');
     }
     if (closed) return ('PÁNICO CERRADO', 'El caso fue cerrado.');
+    if (progress != null) return (progress.title, progress.detail);
     if (queued && !received) {
       return ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.');
     }
@@ -163,8 +187,11 @@ String _phonesText(List<EmergencyNumber> l) {
 
 class EmergencyCallsPage extends StatefulWidget {
   const EmergencyCallsPage(
-      {super.key, required this.queued, required this.local, this.supervisorName, this.supervisorPhone, this.panicId, this.testStatus});
+      {super.key, required this.queued, required this.local, this.progress, this.supervisorName, this.supervisorPhone, this.panicId, this.testStatus});
   final bool queued;
+
+  /// Estado real del envío (carril propio del teléfono). Sin él vale [queued], como antes.
+  final ValueListenable<PanicProgress>? progress;
   final List<EmergencyNumber> local;
   final String? supervisorName;
   final String? supervisorPhone;
@@ -189,14 +216,20 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   @override
   void initState() {
     super.initState();
+    widget.progress?.addListener(_progressChanged);
     if (widget.panicId != null && widget.testStatus == null) {
       _load();
       _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
     }
   }
 
+  void _progressChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.progress?.removeListener(_progressChanged);
     _poll?.cancel();
     super.dispose();
   }
@@ -205,7 +238,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
     try {
       final r = await supabase
           .from('panic_events')
-          .select('attended_at, attended_name, help_eta, help_arrived_at, help_arrived_name, closed_at')
+          .select() // toda la fila: la pantalla sigue sirviendo si la base aún no tiene una columna nueva
           .eq('id', widget.panicId!)
           .maybeSingle();
       if (mounted) setState(() => _st = PanicHelpStatus.fromRow(r));
@@ -233,7 +266,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   @override
   Widget build(BuildContext context) {
     final sp = supervisorPhone;
-    final (head, detail) = _st.text(queued: queued);
+    final (head, detail) = _st.text(queued: queued, progress: widget.progress?.value);
     final helped = _st.attendedName != null || _st.arrivedName != null;
     return Scaffold(
       backgroundColor: _red,
