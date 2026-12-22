@@ -83,6 +83,34 @@ begin
   r := pg_temp.t(r, 'T3 falta, reportó con regularidad y se apagó otra vez: alerta nueva sin esperar los 30 min',
     (select count(*) = 1 from public.alerts where guard_id = g and source = 'presence' and created_at > now() - interval '6 hours' and id <> a1 and related_alert_id is null));
 
+  -- El teléfono YA había vuelto cuando la cerraron: el corte siguiente es otro y sale a sus 6 min
+  foreach fin in array array['fault', 'justified'] loop
+  foreach k in array array['un latido después de cerrarla', 'ningún latido después de cerrarla'] loop
+    i := i + 1; update public.alerts set created_at = now() - interval '10 hours', case_state = 'closed' where company_id = co;
+    delete from public.guard_beats where guard_id = g;
+    update public.guard_presence set last_beat_at = now() - make_interval(mins => 100 + i) where guard_id = g;
+    n := private.presence_tick();
+    select id into a1 from public.alerts where guard_id = g and source = 'presence' and created_at > now() - interval '6 hours';
+    update public.alerts set created_at = now() - interval '90 minutes' where id = a1;
+    insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, received_at, power)
+    select gen_random_uuid(), g, co, s, now() - make_interval(mins => m), now() - make_interval(mins => m), '{"v":1}' from unnest(array[11, 14, 17]) m;
+    update public.guard_presence set last_beat_at = now() - interval '1 minute' where guard_id = g;
+    n := private.presence_tick();
+    perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+    perform public.case_close(a1, fin, case when fin = 'fault' then 'other' end, 'Cierre de prueba');
+    reset role;
+    update public.alerts set closed_at = now() - interval '10 minutes', reviewed_at = now() - interval '10 minutes' where id = a1;
+    if k like 'un latido%' then
+      insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, received_at) values (gen_random_uuid(), g, co, s, now() - interval '9 minutes', now() - interval '9 minutes');
+    end if;
+    update public.guard_presence set last_beat_at = now() - make_interval(secs => (case when k like 'un latido%' then 540 else 660 end) + i) where guard_id = g;
+    n := private.presence_tick(); n := private.presence_tick();
+    r := pg_temp.t(r, 'T6 ' || fin || ' con el teléfono ya de vuelta, ' || k || ' y se apaga: UNA alerta nueva a su tiempo normal, sin esperar 30 min',
+      (select count(*) = 1 from public.alerts where guard_id = g and source = 'presence' and created_at > now() - interval '6 hours' and id <> a1 and related_alert_id is null));
+  end loop;
+  end loop;
+
   -- La cerró el sistema porque dejaron de llegar reportes; vuelve la señal y el GPS sigue apagado: nace otra
   i := i + 1; update public.alerts set created_at = now() - interval '10 hours', case_state = 'closed' where company_id = co;  -- el historial no se borra: queda de otro turno
       delete from public.guard_beats where guard_id = g;

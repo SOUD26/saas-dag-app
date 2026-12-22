@@ -60,6 +60,7 @@
 
 **Regla y dueñas** (vigiladas por R6 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
 - Leer: `private.alert_cause_over(alerta)`. La usan TODOS los relojes que suben una alerta (`case_escalate_tick`, `alert_escalate_unreachable`, `alert_auto_escalate`, `attend_tick`, `cover_arrival_tick`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
+- Leer si ya había terminado, también en una cerrada: `private.alert_cause_ended`.
 - Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera). `hand_cut_after_close` crea un caso que nace con la causa ya terminada (no suena en el sitio).
 - Quién la tiene: `alert_needs_person`. Lo que ya subió al administrador, a mano o por reloj, nunca se congela ni se cierra solo.
 - Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
@@ -96,7 +97,12 @@
 
 **El teléfono avisa al momento (2026-12-22, `PhoneWatch.kt`, dentro de `DutyService`, sin depender de que la app esté abierta):** con internet, manda un latido inmediato si cambian el GPS, el permiso de ubicación, el ahorro de batería, la batería baja o la conexión. Si lo que se corta es el internet, anota causa y hora (`BeatStore`) y lo manda al volver la señal. GPS apagado: alerta en menos de 1 min 30 s (latido inmediato + 30 s de la regla + reloj de un minuto), en vez de hasta 4 min y medio.
 
-**Una alerta cerrada no tapa para siempre (2026-12-22; "Sin señales", fuera del puesto y sin ubicación).** Lo que cierra una persona, justificado o como falta, vale `private.closed_alert_minutes()` = 30 min. Si al vencer la condición sigue, nace UNA alerta nueva, ligada, que lo dice (`private.closed_alert_note`) y suena por la escalera normal. Uno o dos latidos sueltos no cuentan como volver. Tras una falta, si el teléfono reportó con regularidad (3 latidos) y se apaga otra vez, es otra alerta y sale de una vez. Lo que cerró el sistema no es una decisión: si la condición sigue, nace otra. Prueba `alerta_cerrada_no_tapa.sql`.
+**Una alerta cerrada no tapa para siempre (2026-12-22; "Sin señales", fuera del puesto y sin ubicación).** Depende de si la causa SEGUÍA al cerrarla (`private.alert_cause_ended`), igual para justificada y falta:
+- **Seguía** (teléfono mudo, por ejemplo): el cierre vale `private.closed_alert_minutes()` = 30 min. Si al vencer sigue, nace UNA alerta nueva, ligada, que lo dice (`private.closed_alert_note`) y suena por la escalera normal. Uno o dos latidos sueltos no cuentan como volver. Tras una falta, si el teléfono reportó con regularidad (3 latidos) y se apaga otra vez, sale de una vez.
+- **Ya había terminado** (el teléfono ya había vuelto): el cierre es sobre algo pasado y no tapa nada. Un silencio nuevo avisa a su tiempo normal.
+- **La cerró el sistema:** no es una decisión de nadie; si la condición sigue, nace otra.
+
+Prueba `alerta_cerrada_no_tapa.sql`.
 
 **Mínimos (Isaac, 2026-12-22):** "Fuera del puesto" y "Sin señales" no bajan de 2 latidos (6 min). "Sin ubicación" sigue en 30 s.
 

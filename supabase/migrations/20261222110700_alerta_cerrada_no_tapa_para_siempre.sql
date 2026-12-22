@@ -10,6 +10,12 @@
 create or replace function private.closed_alert_minutes() returns int language sql immutable set search_path to '' as $$ select 30 $$;
 revoke all on function private.closed_alert_minutes() from public, anon, authenticated;
 
+-- ¿La causa ya había terminado en esta alerta? Vale también después de cerrada (alert_cause_over es solo para la escalera).
+create or replace function private.alert_cause_ended(p_alert uuid) returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from public.alerts a where a.id = p_alert and a.cause_ended_at is not null)
+$$;
+revoke all on function private.alert_cause_ended(uuid) from public, anon, authenticated;
+
 -- Por qué volvió a salir una alerta que una persona ya había cerrado. Única dueña del texto.
 create or replace function private.closed_alert_note(p_alert uuid) returns text language sql stable security definer set search_path to '' as $$
   select case when a.case_outcome = 'fault' then 'Se cerró como falta a las ' || private.hora(a.company_id, a.closed_at) || ' y la condición sigue. '
@@ -116,6 +122,7 @@ declare
   v_from timestamptz;
   v_back boolean;
   v_same boolean;
+  v_ended boolean;
 begin
   for g in
     select gp.*, pr.full_name
@@ -213,10 +220,11 @@ begin
       v_skip := false;
       v_open := null;
       -- Lo último que pasó con esta condición en este turno. Una alerta CERRADA nunca tapa la condición para siempre:
-      --  * la cerró una PERSONA (justificada o falta): vale private.closed_alert_minutes(). Dentro de ese plazo no
-      --    vuelve; al vencer, si la condición sigue, sale una alerta nueva, ligada, una vez por vencimiento. Una falta
-      --    solo cubre lo que ya pasaba al cerrarla (los latidos sueltos no cuentan como volver); si después reportó
-      --    con regularidad y vuelve a pasar, es otra y sale de una vez.
+      --  * la cerró una PERSONA (justificada o falta) mientras SEGUÍA pasando: vale private.closed_alert_minutes().
+      --    Dentro de ese plazo no vuelve; al vencer, si la condición sigue, sale una alerta nueva, ligada, una vez por
+      --    vencimiento. Los latidos sueltos no cuentan como volver; con una falta, reportar con regularidad sí.
+      --  * la cerró una persona cuando la causa YA había terminado: fue sobre algo pasado. No tapa nada: lo que pase
+      --    ahora es otra alerta y sale a su tiempo normal.
       --  * la cerró el sistema: no es una decisión de nadie; si la condición sigue o vuelve, sale otra.
       v_rel := null;
       select a.id, a.source_id, a.reviewed_at, a.resolved_at, a.case_state, a.case_outcome, a.related_alert_id,
@@ -233,10 +241,13 @@ begin
           -- Un corte a mano que se supo después de cerrar también viene ligado, pero no nació por vencer un plazo.
           if not private.alert_cut_by_hand(v_open) then v_rel := v_prev.related_alert_id; end if;
         else
-          v_same := v_start <= v_prev.closed_when
-                    or (k = 'silent' and (select count(*) from public.guard_beats b
-                                           where b.guard_id = g.guard_id and b.received_at > v_prev.closed_when) < 3);
-          if v_prev.by_person and (v_same or v_prev.case_outcome = 'justified') then
+          -- Si al cerrarla la causa ya había terminado (el teléfono ya había vuelto), lo de ahora es otra cosa.
+          v_ended := private.alert_cause_ended(v_prev.id);
+          v_same := not v_ended
+                    and (v_start <= v_prev.closed_when
+                         or (k = 'silent' and (select count(*) from public.guard_beats b
+                                                where b.guard_id = g.guard_id and b.received_at > v_prev.closed_when) < 3));
+          if v_prev.by_person and not v_ended and (v_same or v_prev.case_outcome = 'justified') then
             if now() < v_prev.closed_when + make_interval(mins => private.closed_alert_minutes()) then
               v_skip := true;
             else
