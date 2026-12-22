@@ -20,3 +20,7 @@ select slot_name, plugin, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_
 select count(*) esperando_bloqueo from pg_locks where not granted;
 \echo '== 6. Autovacuum corriendo ahora'
 select pid, now()-xact_start desde, left(query,90) q from pg_stat_activity where query like 'autovacuum:%';
+\echo '== 7. Desde cuándo está lento: relojes por hora (últimas 12 h)'
+select date_trunc('hour', d.start_time) hora, count(*) corridas, round(avg(extract(epoch from (d.end_time-d.start_time)))::numeric,2) medio_s,
+       round(max(extract(epoch from (d.end_time-d.start_time)))::numeric,2) max_s, count(*) filter (where d.status='failed') fallos
+  from cron.job_run_details d where d.start_time > now()-interval '12 hours' group by 1 order by 1;
