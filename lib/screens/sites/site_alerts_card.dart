@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
@@ -190,7 +191,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
               '${engine ? ', alert_motor_estado' : ''}');
       // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
       q = engine
@@ -459,7 +460,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                 const TextStyle(fontWeight: FontWeight.w800)),
                         Text(
                           a['case_state'] == 'closed'
-                              ? '$sub · Cerrada${a['case_outcome'] == 'fault' ? ' · Falta: ${faultLabel(a['fault_type'] as String?)}' : ' · Justificada'} (${a['closed_name'] ?? ''})'
+                              ? '$sub · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}${a['closed_role'] == 'system' ? '' : ' (${a['closed_name'] ?? ''})'}'
+                              // El detalle ya trae "sin señal de X a Y (N min) · volvió sola" (lo escribe el servidor).
+                              : a['alert_motor_estado'] == 'volvio_sola'
+                                  ? '$sub · ${a['detail'] ?? 'Volvió sola'}'
                               : cover == 'en_camino'
                                   ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}'
                               : cover == 'cubierto'

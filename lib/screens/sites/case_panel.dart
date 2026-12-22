@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -403,8 +404,11 @@ Future<bool> consequenceFlow(BuildContext context, String alertId, {String? init
 }
 
 class CasePanel extends StatefulWidget {
-  const CasePanel({super.key, required this.alertId, this.onChanged});
+  const CasePanel({super.key, required this.alertId, this.onChanged, this.onReturn});
   final String alertId;
+
+  /// La causa terminó sola (o ya no): quien muestra el título lo usa para la duración y la etiqueta.
+  final ValueChanged<AlertReturn?>? onReturn;
   final VoidCallback? onChanged;
 
   @override
@@ -417,6 +421,7 @@ class _CasePanelState extends State<CasePanel> {
   Map<String, dynamic>? _cons;
   List<Map<String, dynamic>> _consEvents = [];
   List<Map<String, dynamic>> _rings = [];
+  AlertReturn? _return;
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
@@ -500,7 +505,12 @@ class _CasePanelState extends State<CasePanel> {
           : runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId})).then<List<Map<String, dynamic>>>(
               (v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)],
               onError: (_) => const <Map<String, dynamic>>[]);
-      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF]);
+      // Alerta de presencia: si la causa terminó sola, cuánto duró y qué dijeron el guarda y su teléfono.
+      final returnF = a?['source'] != 'presence'
+          ? Future<AlertReturn?>.value()
+          : AlertReturn.load(widget.alertId).then<AlertReturn?>((v) => v, onError: (_) => _return);
+      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF, returnF]);
+      final ret = await returnF;
       final rings = await ringsF;
       final guardName = await nameF;
       final photoUrl = await photoF;
@@ -511,6 +521,7 @@ class _CasePanelState extends State<CasePanel> {
         _cons = cons;
         _consEvents = consEv;
         _rings = rings;
+        _return = ret;
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
         _guardName = guardName;
@@ -518,6 +529,7 @@ class _CasePanelState extends State<CasePanel> {
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
         _loaded = true;
       });
+      widget.onReturn?.call(ret);
     } catch (_) {
       if (mounted) setState(() => _loaded = true);
     }
@@ -550,13 +562,14 @@ class _CasePanelState extends State<CasePanel> {
     }
   }
 
-  String _outcomeText(String? o, String? f) => o == 'fault' ? 'Falta: ${faultLabel(f)}' : 'Justificada';
+  String _outcomeText(String? o, String? f) => closedLabel(o, null, fault: 'Falta: ${faultLabel(f)}');
 
   String _eventText(Map<String, dynamic> e) {
     final who = '${roleLabel(e['actor_role'] as String?)}${e['actor_name'] != null && e['actor_role'] != 'system' ? ' ${e['actor_name']}' : ''}';
     final note = (e['note'] as String?)?.isNotEmpty == true ? ' · "${e['note']}"' : '';
     switch (e['kind']) {
       case 'closed':
+        if (e['actor_role'] == 'system' && e['outcome'] != 'fault') return 'Sistema: se cerró sola$note';
         return '$who cerró: ${_outcomeText(e['outcome'] as String?, e['fault_type'] as String?)}$note';
       case 'escalated':
         return '$who lo pasó al administrador$note';
@@ -702,8 +715,9 @@ class _CasePanelState extends State<CasePanel> {
     final fault = a['case_outcome'] == 'fault';
 
     final (String, Color, IconData) st = switch (state) {
-      'closed' => (fault ? 'Cerrado · Falta del guarda' : 'Cerrado · Justificada', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
+      'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
       'escalated' => (auto ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
     };
 
@@ -754,6 +768,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
         ],
         if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
+        if (_return != null) ...[const SizedBox(height: 8), AlertReturnCard(info: _return!)],
         CaseRings(rings: _rings),
         if (_events.isNotEmpty)
           Theme(

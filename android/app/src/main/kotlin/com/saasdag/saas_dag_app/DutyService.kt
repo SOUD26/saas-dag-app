@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -43,16 +45,34 @@ class DutyService : Service() {
     private val retry = Runnable { runRetry() }
     private var retries = 0
 
+    /** Android avisa que el teléfono se apaga o reinicia (solo a quien está corriendo): se anota para "¿Qué pasó?". */
+    private val shutdown = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SHUTDOWN && BeatStore.active(context)) BeatStore.noteShutdown(context)
+        }
+    }
+    private var shutdownOn = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        try {
+            val f = IntentFilter(Intent.ACTION_SHUTDOWN)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(shutdown, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(shutdown, f)
+            shutdownOn = true
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
         // Lo cierra el fin del turno o el sistema. La alarma de guardia NO se quita aquí: si fue el sistema, ella lo revive.
         stopLoop()
+        if (shutdownOn) {
+            try { unregisterReceiver(shutdown) } catch (_: Exception) {}
+            shutdownOn = false
+        }
         if (instance === this) instance = null
         wanted = BeatStore.active(this)
         super.onDestroy()

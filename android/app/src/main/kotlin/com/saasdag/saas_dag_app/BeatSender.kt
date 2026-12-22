@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import android.provider.Settings
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -59,15 +60,21 @@ object BeatSender {
             // "Estuve dormido desde": viaja en cada intento hasta que el servidor conteste.
             val slept = BeatStore.sleptFrom(c)
             if (slept > 0) body.put("p_slept_from", iso(slept)) else body.remove("p_slept_from")
+            // El dato del teléfono (por qué dejó de reportar): viaja en cada intento hasta que el servidor conteste.
+            body.put("p_power", BeatStore.power(c))
             val r = post(c, body)
             if (r != Result.OFFLINE) pending = null
+            if (r == Result.OFFLINE) BeatStore.sendFailed(c, airplaneOn(c))
             return r
         } finally {
             busy.set(false)
         }
     }
 
-    private fun iso(ms: Long): String =
+    private fun airplaneOn(c: Context): Boolean =
+        try { Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 } catch (_: Exception) { false }
+
+    fun iso(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
 
     private fun collect(c: Context): JSONObject {

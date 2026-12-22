@@ -714,6 +714,8 @@ class GuardStore {
         return supabase.rpc('alert_reply', params: op.params);
       case 'fault_reply':
         return supabase.rpc('fault_reply', params: op.params);
+      case 'return_answer':
+        return supabase.rpc('guard_return_answer', params: op.params);
       case 'consequence_answer':
         return supabase.rpc('case_consequence_answer', params: op.params);
       case 'patrol_scan':
