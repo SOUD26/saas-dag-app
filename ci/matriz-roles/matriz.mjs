@@ -139,8 +139,11 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 
 // ---------- 1. ANÓNIMO ----------
 {
-  // Abiertas a anon a propósito: invitación y verificación por enlace; trigger_panic_ticket = pánico sin sesión (PR 141, la llave de pánico del teléfono es el permiso).
-  const abiertasOk = new Set(["member_invite_info", "review_verification", "reopen_verification", "trigger_panic_ticket"]);
+  // Abiertas a anon a propósito: invitación y verificación por enlace; trigger_panic_ticket = pánico sin sesión (PR 141, la llave de pánico del teléfono es el permiso);
+  // panic_lane = el carril propio del pánico (PR 188), misma llave. Sin argumentos estas dos contestan "falta el identificador" (400), no "no autorizado":
+  // que la llave se exija de verdad lo comprueba el ataque con llave inventada, más abajo. guard_beat_ticket y panic_lane_state
+  // NO van en la lista: ya rechazan la llamada vacía, y si un día dejan de hacerlo esto debe fallar.
+  const abiertasOk = new Set(["member_invite_info", "review_verification", "reopen_verification", "trigger_panic_ticket", "panic_lane"]);
   const pool = async (items, fn, n = 8) => { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; };
   const tabs = await pool(tables, async (t) => ({ t, r: await rest("GET", `${t}?select=*&limit=1`, { key: AN }) }));
   const abiertas = tabs.filter((x) => x.r.ok && x.r.text.trim() !== "[]");
@@ -152,6 +155,14 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const llego = (r) => r.ok || (r.status >= 400 && ![401, 403, 404].includes(r.status) && r.json?.code !== "42501"); // 404 = firma no encontrada, no concluyente
   const open = fs.filter((x) => llego(x.r) && !abiertasOk.has(x.f));
   add("1 anónimo", `llamar ${fs.length} funciones con la llave pública`, open.length === 0, open.length ? "ABIERTAS: " + open.map((x) => `${x.f}(${x.r.status})`).join(", ") : "todas denegadas salvo las abiertas a propósito");
+  // Las funciones que se abren con la llave del teléfono: una llave inventada no entra (y no escribe nada).
+  const conLlave = Object.keys(funcs).filter((f) => funcs[f].some((a) => a.name === "p_ticket"));
+  const falsas = await pool(conLlave, async (f) => {
+    const args = Object.fromEntries(funcs[f].map((a) => [a.name, a.name === "p_ticket" ? randomBytes(32).toString("hex") : a.name === "p_id" ? crypto.randomUUID() : null]));
+    return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
+  });
+  const entran = falsas.filter((x) => x.r.json?.code !== "42501");
+  add("1 anónimo", `llave de teléfono inventada en ${conLlave.length} funciones`, conLlave.length > 0 && entran.length === 0, entran.length ? "NO RECHAZAN: " + entran.map((x) => `${x.f}(${x.r.status})`).join(", ") : conLlave.join(", ") + ": rechazada");
   const sinLlave = await http("POST", "/functions/v1/admin-users", { key: AN, body: {} });
   add("1 anónimo", "admin-users con la llave pública", sinLlave.status === 401, `respuesta ${sinLlave.status}`);
 }

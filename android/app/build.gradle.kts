@@ -70,3 +70,8 @@ dependencies {
     // Android simulado, para probar qué revive un pánico pendiente (PanicLaneReviveTest). Solo en pruebas.
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
+
+// El registro nombra cada prueba de Kotlin: un "BUILD SUCCESSFUL" solo no dice cuáles corrieron.
+tasks.withType<Test>().configureEach {
+    testLogging { events("passed", "failed", "skipped") }
+}
