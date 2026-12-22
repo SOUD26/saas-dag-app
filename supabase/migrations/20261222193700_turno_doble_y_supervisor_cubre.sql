@@ -616,7 +616,7 @@ begin
   end if;
 
   v_id := private.shift_apply(p_shift, 'cover_arrived', case when p_dist is null then 'manual' else 'app' end, now(), p_user,
-    case when p_dist is null then 'Llegó al sitio sin GPS: lo marcó con el botón.' else 'Llegó al sitio, a ' || round(p_dist) || ' m del punto' || case when p_auto then ' (lo marcó su teléfono al entrar)' else '' end || '.' end, null, p_event, null, null, v_name, v_role, null, p_event);
+    case when p_dist is null then 'Llegó al sitio (sin GPS): lo marcó con el botón.' else 'Llegó al sitio, a ' || round(p_dist) || ' m del punto' || case when p_auto then ' (lo marcó su teléfono al entrar)' else '' end || '.' end, null, p_event, null, null, v_name, v_role, null, p_event);
   if v_id is null then
     return false;
   end if;
@@ -641,13 +641,6 @@ begin
     '✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name,
     'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (lo marcó con el botón, sin GPS)') || '. El puesto está cubierto.',
     v_site.id, p_shift, p_user);
-  if p_dist is null and not private.site_without_gps(sh.site_id) then
-    insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail, related_guard_id)
-    values (v_site.company_id, v_site.id, private.shift_post(p_shift), 'other', p_event, 'orange', 'Llegó a cubrir sin GPS',
-            coalesce(v_name, 'Quien cubre') || ' marcó "Llegué al sitio" a las ' || v_hm || ' y su teléfono no dio la ubicación. Confirme que está en el puesto. '
-            || 'Si en este sitio el GPS nunca funciona, apague "Guarda sin ubicación" en los tiempos de alertas del sitio.', p_user)
-    on conflict (source, source_id) do nothing;
-  end if;
   return true;
 end $$;
 
@@ -709,11 +702,6 @@ begin
       -- Había salido y volvió: el puesto ya no está solo.
       for k in select c.event_id from private.my_covers(p_user) c where c.arrived_at is not null and c.site_id = v_s.id loop
         perform private.cover_fills_post(k.event_id);
-        update public.alerts a
-           set reviewed_at = now(), review_outcome = 'justified',
-               review_note = 'Confirmado solo: la ubicación de su teléfono (' || private.hora(v_s.company_id, v_at) || ') está dentro del sitio.'
-         where a.source = 'other' and a.source_id = k.event_id and a.title = 'Llegó a cubrir sin GPS' and a.reviewed_at is null
-           and a.case_state <> 'closed';
       end loop;
     end if;
   end if;
@@ -912,7 +900,9 @@ declare
   v_dist real;
   v_radius int;
   v_inside boolean;
-  -- El botón sin GPS es solo de la app (R17): la llave la tiene el servicio del teléfono, el que después dice si sigue ahí.
+  -- Marcar sin ubicación solo vale en un sitio sin GPS y desde la app (R17): la llave la tiene el servicio del teléfono, el que
+  -- después dice si sigue ahí.
+  v_no_gps boolean;
   v_app boolean := exists (select 1 from private.panic_tickets k where k.guard_id = v_uid and k.issued_at > now() - interval '30 days'
                               and k.token_hash = encode(extensions.digest(coalesce(p_ticket, ''), 'sha256'), 'hex'));
 begin
@@ -938,15 +928,20 @@ begin
 
   v_inside := private.fix_inside(v_dist, v_radius, p_accuracy_m, p_is_mocked);
 
-  if v_app and v_inside is not true and (private.site_without_gps(v_site.id) or v_inside is null and not coalesce(p_is_mocked, false)) then
+  v_no_gps := private.site_without_gps(v_site.id);
+  -- Sin GPS y con "Guarda fuera del puesto" también apagada, la ubicación no dice nada, igual que en el latido.
+  if v_no_gps and v_inside is false and not (select l.enabled from private.presence_rule('outside', v_site.id) l) then v_inside := null; end if;
+
+  if v_no_gps and v_app and v_inside is null and not coalesce(p_is_mocked, false) then
     v_dist := null;  -- marcó con el botón: no hay una ubicación que lo pruebe
   elsif v_inside is null then
     perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
-      'Intentó marcar llegada ' || case when p_is_mocked then 'con una ubicación falsa' else 'sin GPS y fuera de la app del teléfono' end || ': no se aceptó.',
+      'Intentó marcar llegada ' || case when p_is_mocked then 'con una ubicación falsa' when v_no_gps then 'fuera de la app del teléfono' else 'sin GPS' end || ': no se aceptó.',
       null, null, null, null, v_name, v_role, null, cov.id);
-    return jsonb_build_object('ok', false, 'need_key', not v_app, 'message', case when p_is_mocked
-      then 'Su teléfono está dando una ubicación falsa. Quite la app que la cambia e intente de nuevo.'
-      else 'No se pudo leer su ubicación. Active el GPS e intente de nuevo. Si el GPS falla en este sitio, marque la llegada desde la app del teléfono.' end);
+    return jsonb_build_object('ok', false, 'need_key', v_no_gps and not v_app, 'message', case
+      when p_is_mocked then 'Su teléfono está dando una ubicación falsa. Quite la app que la cambia e intente de nuevo.'
+      when v_no_gps then 'Este sitio trabaja sin GPS: marque la llegada desde la app del teléfono.'
+      else 'La llegada no se marcó: su teléfono no logra ubicarlo y este sitio exige GPS. Encienda la ubicación, salga a cielo abierto y toque otra vez. Si ya está en el puesto y sigue fallando, llame a la administración.' end);
   elsif not v_inside then
     perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
       'Intentó marcar llegada a ' || round(v_dist) || ' m del sitio (radio ' || v_radius || ' m): no se aceptó.',
@@ -958,7 +953,7 @@ begin
   if not private.cover_arrive_do(v_uid, p_shift, cov.id, v_dist, false) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
-  return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'no_gps', v_dist is null and not private.site_without_gps(v_site.id), 'at', now());
+  return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
 end $function$;
 
 CREATE OR REPLACE FUNCTION public.my_cover_pending()
@@ -2104,10 +2099,10 @@ begin
 end $function$;
 
 -- ===================== Avisos de configuración =====================
--- Algo por configurar o por confirmar, no una emergencia en el sitio: naranja, un solo aviso y solo al administrador. No sube ni se repite.
+-- Algo por configurar, no una emergencia en el sitio: naranja, un solo aviso y solo al administrador. No sube ni se repite.
 create or replace function private.alert_once(a public.alerts)
 returns boolean language sql immutable set search_path to '' as $$
-  select a.source = 'other' and a.title in ('Sin monitoreo', 'Sitio sin números de emergencia', 'Llegó a cubrir sin GPS')
+  select a.source = 'other' and a.title in ('Sin monitoreo', 'Sitio sin números de emergencia')
 $$;
 
 CREATE OR REPLACE FUNCTION private.alert_notify()

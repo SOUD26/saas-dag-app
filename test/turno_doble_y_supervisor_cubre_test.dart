@@ -95,6 +95,20 @@ void main() {
     }
   });
 
+  testWidgets('Llegada no aceptada: dice por qué y qué hacer, y cabe en pantalla', (t) async {
+    const msg = 'La llegada no se marcó: su teléfono no logra ubicarlo y este sitio exige GPS. Encienda la ubicación, salga a cielo '
+        'abierto y toque otra vez. Si ya está en el puesto y sigue fallando, llame a la administración.';
+    await checkLayout(t, () => Builder(builder: (c) => TextButton(onPressed: () => coverNotArrived(c, msg), child: const Text('Probar'))),
+        label: 'Probar', afterPump: (t) async {
+      await t.tap(find.text('Probar'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('llame a la administración'), findsOneWidget);
+      await t.tap(find.text('Entendido'));
+      await t.pumpAndSettle();
+      expect(find.text('La llegada no quedó marcada'), findsNothing);
+    });
+  });
+
   Future<void> settle(WidgetTester t) async {
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));

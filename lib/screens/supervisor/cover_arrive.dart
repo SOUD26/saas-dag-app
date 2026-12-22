@@ -20,7 +20,11 @@ final coverChanged = ValueNotifier<int>(0);
 bool get coverButtonHere => NativeAlarm.available;
 
 /// Lo que se dice en vez del botón cuando se mira desde la web.
-const coverWebHint = 'La llegada se marca sola al entrar al sitio. Si el GPS falla, márquela desde la app del teléfono.';
+const coverWebHint =
+    'La llegada se marca sola al entrar al sitio, con el GPS encendido. Si el sitio trabaja sin GPS, márquela desde la app del teléfono.';
+
+/// Lo que acompaña al botón en la app.
+const coverAppHint = 'Su llegada se marca sola al entrar al sitio, con el GPS encendido; si no, toque el botón.';
 
 /// Pide el permiso de ubicación (si falta). Devuelve si quedó concedido.
 Future<bool> askLocationForCover() async {
@@ -41,9 +45,9 @@ Future<Place> placeNow() async {
   return at == null || DateTime.now().difference(at) > const Duration(minutes: 2) ? Place.none : p;
 }
 
-/// "Llegué al sitio". Manda la ubicación del momento y la llave de este teléfono. El servidor decide: adentro, llegó; lejos,
-/// no; sin GPS solo se acepta con la llave, queda dicho que fue sin GPS y le avisa al administrador (salvo que el sitio esté
-/// marcado sin GPS). Muestra el resultado y devuelve true si quedó marcada.
+/// "Llegué al sitio". Manda la ubicación del momento y la llave de este teléfono. El servidor decide: adentro, llegó; lejos o
+/// sin ubicación, no, y dice qué hacer. Solo en un sitio marcado sin GPS se acepta sin ubicación, con la llave (contrato de
+/// turnos R17). Muestra el resultado y devuelve true si quedó marcada.
 Future<bool> coverArrive(BuildContext context, String shiftId) async {
   final place = await askLocationForCover() ? await placeNow() : Place.none;
   try {
@@ -54,15 +58,11 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
     final ok = m['ok'] == true;
     if (ok) coverChanged.value++;
     if (context.mounted) {
-      toast(
-          context,
-          !ok
-              ? '${m['message'] ?? 'No se pudo marcar la llegada.'}'
-              : m['already'] == true
-                  ? 'Su llegada ya estaba marcada.'
-                  : m['no_gps'] == true
-                      ? 'Llegada marcada sin GPS. El administrador recibe el aviso para confirmarla.'
-                      : 'Llegada marcada. El puesto queda cubierto.');
+      if (ok) {
+        toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : 'Llegada marcada. El puesto queda cubierto.');
+      } else {
+        await coverNotArrived(context, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
+      }
     }
     return ok;
   } catch (e) {
@@ -76,6 +76,16 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
     return false;
   }
 }
+
+/// La llegada no se aceptó: por qué y qué hacer. Se queda en pantalla hasta que la persona la lea.
+Future<void> coverNotArrived(BuildContext context, String message) => showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('La llegada no quedó marcada'),
+        content: Text(message),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
+      ),
+    );
 
 Future<Map<String, dynamic>> _send(String shiftId, Place place, String? ticket) async =>
     Map<String, dynamic>.from(await supabase.rpc('shift_cover_arrive', params: {
@@ -124,7 +134,7 @@ class CoverPendingCard extends StatelessWidget {
             child: Text(
               'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
               'Llegue antes de las ${fmtWhen(DateTime.parse('${it['deadline']}').toLocal())}. '
-              '${here ? 'Su llegada se marca sola al entrar al sitio; si no, toque el botón.' : coverWebHint}',
+              '${here ? coverAppHint : coverWebHint}',
               maxLines: 6,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),

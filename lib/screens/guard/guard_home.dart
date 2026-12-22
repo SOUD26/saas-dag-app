@@ -50,7 +50,7 @@ import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
-import '../supervisor/cover_arrive.dart' show coverArrive, coverButtonHere, coverWebHint;
+import '../supervisor/cover_arrive.dart' show coverAppHint, coverArrive, coverButtonHere, coverWebHint;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -1309,7 +1309,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
                   'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. '
-                  '${coverButtonHere ? 'Su llegada se marca sola al entrar al sitio; si no, toque el botón.' : coverWebHint}',
+                  '${coverButtonHere ? coverAppHint : coverWebHint}',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               if (coverButtonHere) ...[
                 const SizedBox(height: 12),

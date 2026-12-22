@@ -488,7 +488,7 @@ Future<void> showShiftSheet(
               row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
               row('Estado', x.status == 'cubierto_camino'
                   ? 'En camino: aún no llega al sitio'
-                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sin GPS, lo marcó con el botón' : 'GPS dentro del sitio'})' : 'Cubierto')),
+                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sitio sin GPS, lo marcó con el botón' : 'GPS dentro del sitio'})' : 'Cubierto')),
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],

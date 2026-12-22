@@ -132,8 +132,6 @@ begin
   update private.panic_tickets set issued_at = issued_at - interval '1 minute' where guard_id = quien;  -- aquí el reloj no avanza
   return j;
 end $f$;
-create function pg_temp.singps(p_site uuid) returns uuid language sql as $f$
-  select id from public.alerts where site_id = p_site and title = 'Llegó a cubrir sin GPS' and severity = 'orange' and reviewed_at is null $f$;
 create function pg_temp.seva(quien uuid, p_shift uuid) returns jsonb language plpgsql as $f$
 declare j jsonb;
 begin
@@ -688,37 +686,25 @@ begin
   r := pg_temp.t(r, 'S18h tarjeta de relevo a los 5 min, sin alerta todavía: "Voy a cubrir yo" no se acepta',
     pg_temp.rechaza(sup, format('select public.relief_decide(%L, %L)', x.garita, 'supervisor'), 'Todavía no hay alerta%'));
 
-  -- S21 (R17, Isaac 22 dic): el botón "Llegué al sitio" está siempre, para cuando el GPS falla. Solo en la app del teléfono, sin foto
+  -- S21 (R17, Isaac 22 dic): el botón "Llegué al sitio". Un sitio con GPS exige estar adentro; sin ubicación solo vale en un sitio sin GPS y en la app
   foreach v in array array['supervisor', 'administrador', 'guarda enviado'] loop
     x := pg_temp.sitio(co, sup, 40, true);
     update public.post_handovers set kind = 'delivery' where site_id = x.s;
     perform pg_temp.falta(x.s, x.garita);
     ca := case v when 'supervisor' then sup when 'administrador' then adm else x.c end;
     uid := pg_temp.abre(case when v = 'guarda enviado' then sup else ca end, x.s, x.garita, case when v = 'guarda enviado' then ca end);
-    r := pg_temp.t(r, 'S21a ' || v || ' desde la web sin GPS: no', not (pg_temp.boton(ca, uid, null, p_app => false) ->> 'ok')::boolean);
-    r := pg_temp.t(r, 'S21b ' || v || ' con una llave que no es suya: no', not (pg_temp.boton(ca, uid, null, p_llave => 'inventada') ->> 'ok')::boolean);
+    j := pg_temp.boton(ca, uid, null);
+    r := pg_temp.t(r, 'S21a ' || v || ' sin GPS, desde la app: no, y dice por qué', not (j ->> 'ok')::boolean and j ->> 'message' like '%este sitio exige GPS%');
+    r := pg_temp.t(r, 'S21b ' || v || ' con GPS impreciso: no', not (pg_temp.boton(ca, uid, 14.6, p_error => 800) ->> 'ok')::boolean);
     j := pg_temp.boton(ca, uid, 14.7);
     r := pg_temp.t(r, 'S21c ' || v || ' con GPS bueno y lejos: no, y dice a cuántos metros', not (j ->> 'ok')::boolean and (j ->> 'distance_m')::int > 1000);
-    r := pg_temp.t(r, 'S21d ' || v || ' con ubicación falsa: no', not (pg_temp.boton(ca, uid, 14.6, p_falsa => true) ->> 'ok')::boolean and not pg_temp.llego(uid));
-    j := pg_temp.boton(ca, uid, case when v = 'administrador' then 14.7 end, p_error => case when v = 'administrador' then 800 end);
-    r := pg_temp.t(r, 'S21e ' || v || ' sin GPS (o impreciso) en la app: llegó, y queda dicho que fue sin GPS', (j ->> 'ok')::boolean and (j ->> 'no_gps')::boolean and pg_temp.llego(uid)
-      and pg_temp.rojas(x.garita) = 0 and private.shift_facts(uid) @> '{"cover_no_gps": true}');
-    r := pg_temp.t(r, 'S21f ' || v || ': naranja al administrador, no al supervisor', pg_temp.singps(x.s) is not null
-      and exists (select 1 from public.push_outbox where user_id = adm and dedupe_key like 'alert:' || pg_temp.singps(x.s) || '%')
-      and not exists (select 1 from public.push_outbox where user_id = sup and dedupe_key like 'alert:' || pg_temp.singps(x.s) || '%'));
-    r := pg_temp.t(r, 'S21g ' || v || ': cuenta en el puesto quien cubre en persona', v = 'guarda enviado' or (select bool_or(counts and guard_id = ca) from private.post_guards(x.garita)));
-    if v = 'supervisor' then  -- marcó y no estaba: su teléfono lo dice
-      j := pg_temp.latido(ca, 14.7);
-      perform pg_temp.pasan(x.s, 6);
-      perform pg_temp.ticks();
-      r := pg_temp.t(r, 'S21h marcó sin estar: su primera ubicación está lejos y a los 5 min suena la roja', pg_temp.vacias(x.garita) = 1 and pg_temp.singps(x.s) is not null);
-      j := pg_temp.latido(ca, 14.6);
-      r := pg_temp.t(r, 'S21i aparece dentro del sitio: deja de sonar y la naranja se cierra sola', pg_temp.vacias(x.garita) = 0 and pg_temp.singps(x.s) is null);
-    elsif v = 'administrador' then
-      perform pg_temp.pasan(x.s, 31);
-      perform pg_temp.ticks();
-      r := pg_temp.t(r, 'S21j en 31 min no llegó ni una ubicación: suena la roja', pg_temp.vacias(x.garita) = 1);
-    end if;
+    r := pg_temp.t(r, 'S21d ' || v || ' con ubicación falsa: no', not (pg_temp.boton(ca, uid, 14.6, p_falsa => true) ->> 'ok')::boolean);
+    r := pg_temp.t(r, 'S21e ' || v || ': después de esos intentos sigue en camino y el puesto no cuenta como cubierto', not pg_temp.llego(uid) and not exists (select 1 from private.post_guards(x.garita) where counts));
+    perform pg_temp.pasan(x.s, 60);
+    perform pg_temp.ticks();
+    r := pg_temp.t(r, 'S21f ' || v || ': si no llega, vuelve a sonar', pg_temp.rojas(x.garita) > 0);
+    r := pg_temp.t(r, 'S21g ' || v || ' con GPS adentro: llegó', (pg_temp.boton(ca, uid, 14.6) ->> 'ok')::boolean and pg_temp.llego(uid) and pg_temp.rojas(x.garita) = 0
+      and not (private.shift_facts(uid) @> '{"cover_no_gps": true}'));
     if v <> 'guarda enviado' then j := pg_temp.seva(ca, uid); end if;
   end loop;
   -- sitio donde el GPS no se verifica (túnel, parqueo)
@@ -727,9 +713,14 @@ begin
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
   perform pg_temp.falta(x.s, x.garita);
   uid := pg_temp.abre(sup, x.s, x.garita);
-  r := pg_temp.t(r, 'S21k sitio sin GPS: desde la web tampoco', not (pg_temp.boton(sup, uid, null, p_app => false) ->> 'ok')::boolean);
+  r := pg_temp.t(r, 'S21h sitio sin GPS: desde la web no', not (pg_temp.boton(sup, uid, null, p_app => false) ->> 'ok')::boolean);
+  r := pg_temp.t(r, 'S21i sitio sin GPS: con una llave que no es suya, no', not (pg_temp.boton(sup, uid, null, p_llave => 'inventada') ->> 'ok')::boolean);
+  r := pg_temp.t(r, 'S21j sitio sin GPS: una ubicación falsa, no', not (pg_temp.boton(sup, uid, 14.6, p_falsa => true) ->> 'ok')::boolean);
+  r := pg_temp.t(r, 'S21k sitio sin GPS: una ubicación buena y lejos, no', not (pg_temp.boton(sup, uid, 14.7) ->> 'ok')::boolean and not pg_temp.llego(uid));
+  n := (select count(*) from public.alerts where site_id = x.s);
   j := pg_temp.boton(sup, uid, null);
-  r := pg_temp.t(r, 'S21l sitio sin GPS: un toque en la app y listo, sin naranja', (j ->> 'ok')::boolean and pg_temp.llego(uid) and pg_temp.rojas(x.garita) = 0 and pg_temp.singps(x.s) is null);
+  r := pg_temp.t(r, 'S21l sitio sin GPS: un toque en la app y listo, sin ninguna alerta nueva', (j ->> 'ok')::boolean and pg_temp.llego(uid) and pg_temp.rojas(x.garita) = 0
+    and (select count(*) from public.alerts where site_id = x.s) = n and private.shift_facts(uid) @> '{"cover_no_gps": true}');
   foreach n in array array[25, 25, 25] loop
     perform pg_temp.pasan(x.s, n);
     j := pg_temp.latido(sup, null);
@@ -741,6 +732,15 @@ begin
   perform pg_temp.ticks();
   r := pg_temp.t(r, 'S21n su teléfono calla 31 min: suena la roja', pg_temp.vacias(x.garita) = 1);
   j := pg_temp.seva(sup, uid);
+  -- con las dos alertas de ubicación apagadas, tampoco lo frena una que diga que está lejos
+  x := pg_temp.sitio(co, sup, 40, false);
+  insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values (co, x.s, 'gps', 30, 600, false), (co, x.s, 'outside', 30, 600, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  perform pg_temp.falta(x.s, x.garita);
+  uid := pg_temp.abre(adm, x.s, x.garita);
+  j := pg_temp.boton(adm, uid, 14.7);
+  r := pg_temp.t(r, 'S21o sin GPS y sin alerta de fuera del puesto: el botón vale aunque el teléfono diga lejos', (j ->> 'ok')::boolean and pg_temp.llego(uid));
+  j := pg_temp.seva(adm, uid);
 
   -- S20 (R14 #14 y #20, R17): la llegada se marca sola cuando su teléfono entra al sitio, sea el supervisor, el administrador o el guarda enviado
   foreach v in array array['supervisor', 'administrador', 'guarda enviado'] loop
