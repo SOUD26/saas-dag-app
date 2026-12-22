@@ -42,3 +42,17 @@ select case when query ilike '%cron.job_run_details%' then 'relojes: anotar cada
        sum(calls) llamadas, round(sum(total_exec_time)::numeric/1000) total_s,
        round((100*sum(total_exec_time)/1000/extract(epoch from (now()-(select stats_reset from pg_stat_statements_info))))::numeric,1) porcentaje
   from pg_stat_statements group by 1 order by 3 desc;
+\echo '== 10. Relojes AHORA: últimas 200 vueltas, por reloj'
+select j.jobname, count(*) corridas, round(avg(extract(epoch from (d.end_time-d.start_time)))::numeric,2) medio_s, d.status, left(min(d.return_message), 90) mensaje
+  from (select * from cron.job_run_details order by runid desc limit 200) d left join cron.job j using (jobid) group by 1, d.status order by 3 desc nulls last;
+\echo '== 11. Quién usa la base AHORA: lo que corrió en 40 segundos'
+select string_agg(queryid || ':' || calls || ':' || round(total_exec_time), ',') antes
+  from (select queryid, sum(calls) calls, sum(total_exec_time) total_exec_time from pg_stat_statements where queryid is not null group by 1) x \gset
+set local statement_timeout = 60000;
+select pg_sleep(40);
+with antes as (select split_part(v, ':', 1)::bigint queryid, split_part(v, ':', 2)::numeric calls, split_part(v, ':', 3)::numeric ms from unnest(string_to_array(:'antes', ',')) v),
+     ahora as (select queryid, sum(calls) calls, sum(total_exec_time) ms, min(left(regexp_replace(query, '\s+', ' ', 'g'), 110)) q, min(userid::regrole::text) rol from pg_stat_statements group by 1)
+select h.rol, h.calls - coalesce(a.calls, 0) llamadas, round(h.ms - coalesce(a.ms, 0)) ms, h.q
+  from ahora h left join antes a using (queryid) where h.calls > coalesce(a.calls, 0) order by 3 desc limit 25;
+\echo '== 12. Conexiones por programa'
+select usename, left(application_name, 40) programa, state, count(*), max(now() - xact_start) transaccion_mas_larga from pg_stat_activity group by 1, 2, 3 order by 4 desc;
