@@ -110,44 +110,61 @@ object PanicLaneRule {
 
     /**
      * La cuenta de los SMS: dónde está CADA número de la cadena, sin callar a ninguno. Es la única cuenta: la leen la
-     * notificación, la pantalla de quien presionó y el caso.
+     * notificación, la pantalla de quien presionó y el caso. Los grupos no se juntan por el camino: "está saliendo", "no
+     * salió" y "no se sabe" son cosas distintas para quien decide si llama (revisión del PR 201).
+     * Solo sirve para decirlo. Si queda algo por esperar lo contesta [smsPending], no esta cuenta.
      */
     data class Tally(
         /** La red confirmó que salió. */
         val confirmed: Int = 0,
         /** Salió, lo haya confirmado la red o no. Uno recién entregado NO cuenta todavía: puede resultar "sin línea". */
         val sent: Int = 0,
-        /** Primer intento en marcha: la red todavía puede contestar. */
+        /** Está saliendo: es su turno, o Android ya lo tiene y la red todavía puede contestar. */
         val sending: Int = 0,
-        /** No ha salido porque no hay línea (también mientras se le repite). */
+        /** No le salió por falta de línea (se le repite mientras se pueda). */
         val noLine: Int = 0,
-        /** No salió ni va a salir: Android no lo aceptó, o la app murió al entregarlo y nadie contestó. */
-        val failed: Int = 0,
+        /** No salió y ya no va a salir: Android no lo aceptó, o se dejó de mandar antes de su turno. */
+        val dropped: Int = 0,
+        /** La app murió justo al entregarlo y nadie contestó: no se sabe si salió. */
+        val unknown: Int = 0,
         /**
          * Sube cada vez que cambia cualquier número. Dos cuentas pueden llegar cruzadas al servidor: con esto sabe cuál
          * es la última y puede bajar "enviados" sin miedo a que una vieja pise a la nueva.
          */
         val rev: Int = 0,
     ) {
-        val missing get() = sending + noLine + failed
+        /** Con seguridad no les ha salido. */
+        val missing get() = noLine + dropped
         /** Ya se le puede decir al caso: alguien confirmó, o ya se sabe qué pasó con todos. */
-        val telling get() = confirmed > 0 || (sending == 0 && sent + missing > 0)
+        val telling get() = confirmed > 0 || (sending == 0 && sent + missing + unknown > 0)
+
+        /** Las mismas palabras que `panicSmsCount` en la app. */
+        val words get() = listOfNotNull(
+            if (sent > 0) "enviado a $sent, confirmado a $confirmed" else null,
+            if (sent == 0 && missing > 0 && sending + unknown == 0) "no ha salido" else null,
+            if (missing > 0) (if (missing == 1) "falta 1" else "faltan $missing") else null,
+            if (sending > 0) "$sending saliendo" else null,
+            if (unknown > 0) "$unknown sin saber si salió" else null,
+        ).joinToString(", ")
     }
 
-    fun tally(sms: List<Sms>, now: Long): Tally {
+    fun tally(p: P, now: Long): Tally {
+        val open = smsWindow(p, now)
         var t = Tally()
-        for (s in sms) {
+        for (s in p.sms) {
             val flying = inFlight(s, now)
+            // Al repetirle a quien no tenía línea sigue siendo cierto que no le ha salido, hasta que la red diga otra cosa.
             t = when {
                 s.state == SmsState.OK -> t.copy(confirmed = t.confirmed + 1, sent = t.sent + 1)
                 s.state == SmsState.NO_LINE || (flying && s.attempt > 1) -> t.copy(noLine = t.noLine + 1)
-                flying || s.state == SmsState.NEW -> t.copy(sending = t.sending + 1)
+                flying || (s.state == SmsState.NEW && open) -> t.copy(sending = t.sending + 1)
                 s.state == SmsState.WAIT || s.state == SmsState.FAIL -> t.copy(sent = t.sent + 1)
-                else -> t.copy(failed = t.failed + 1)
+                s.state == SmsState.HANDING -> t.copy(unknown = t.unknown + 1)
+                else -> t.copy(dropped = t.dropped + 1)
             }
             // Cada intento pesa más que cualquier respuesta del anterior; dentro de un intento: saliendo < sin respuesta < error < sí.
             val step = when {
-                s.state == SmsState.NEW -> 0
+                s.state == SmsState.NEW -> if (open) 0 else 1
                 s.state == SmsState.OK -> 3
                 s.state == SmsState.WAIT || s.state == SmsState.HANDING -> if (flying) 0 else 1
                 else -> 2
@@ -189,15 +206,24 @@ object PanicLaneRule {
     /** Cada cuánto mira el servicio: cada segundo al principio, cada 10 s cuando ya lleva 10 min insistiendo. */
     fun tickMs(oldestPendingAge: Long): Long = if (oldestPendingAge <= FAST_MS + UNATTENDED_MS) 1_000L else 10_000L
 
-    /** Hay SMS que todavía no han salido y se les va a mandar. */
-    fun smsOpen(p: P, now: Long): Boolean {
-        if (p.smsImpossible || p.cancelled || p.attended || p.refused) return false
-        if (p.sms.isNotEmpty() && p.sms.none { it.missing }) return false
-        return if (p.sentAt == 0L || p.smsOnly) now - p.smsFrom <= FAST_MS else now - p.pressedAt <= UNATTENDED_MS + FAST_MS
+    /** Todavía se vale mandar SMS de este pánico: a tiempo, sin atender, sin "fue un error" y sin rechazo. */
+    fun smsWindow(p: P, now: Long): Boolean = when {
+        p.smsImpossible || p.cancelled || p.attended || p.refused -> false
+        p.sentAt == 0L || p.smsOnly -> now - p.smsFrom <= FAST_MS
+        else -> now - p.pressedAt <= UNATTENDED_MS + FAST_MS
     }
 
-    /** Hay un SMS entregado a Android cuya respuesta todavía se espera. */
-    fun smsSending(p: P, now: Long): Boolean = p.sms.any { inFlight(it, now) }
+    /** Hay SMS que todavía no han salido y se les va a mandar. */
+    fun smsOpen(p: P, now: Long): Boolean = smsWindow(p, now) && (p.sms.isEmpty() || p.sms.any { it.missing })
+
+    /**
+     * Queda algo por esperar del SMS: alguno por mandar o repetir, o cualquier intento (también el segundo) cuya respuesta
+     * no ha llegado. Mientras sea cierto, quien lo sigue no puede irse: falta decir la cuenta y frenarlo si ya atienden.
+     */
+    fun smsPending(p: P, now: Long): Boolean = smsOpen(p, now) || p.sms.any { inFlight(it, now) }
+
+    /** A quien no tenía línea se le sigue intentando. */
+    fun smsRetrying(p: P, now: Long): Boolean = smsWindow(p, now) || p.sms.any { it.attempt > 1 && inFlight(it, now) }
 
     fun next(p: P, now: Long, online: Boolean): Step {
         if (p.refused) return Step.DONE
@@ -206,7 +232,7 @@ object PanicLaneRule {
         val open = smsOpen(p, now)
         val started = p.sms.isNotEmpty()
         val due = open && (!started || p.sms.any { smsDue(it, p.sms.size, now) })
-        val idle = if (open || smsSending(p, now)) Step.WAIT else Step.DONE
+        val idle = if (smsPending(p, now)) Step.WAIT else Step.DONE
         if (p.smsOnly) return if (!due) idle else if (p.sentAt == 0L) Step.SMS_NOT_RECEIVED else Step.SMS_UNATTENDED
         if (p.sentAt == 0L) {
             if (due && (started || age >= SMS_AFTER_MS || !online)) return Step.SMS_NOT_RECEIVED
@@ -240,10 +266,8 @@ object PanicLaneRule {
      * [attendedBy] = quién lo atiende, si se sabe.
      */
     fun notice(p: P, now: Long, attendedBy: String, own: Boolean, hm: (Long) -> String): String {
-        val t = tally(p.sms, now)
-        val sms = if (!t.telling) "" else
-            (if (t.sent == 0) "El mensaje de texto no ha salido" else "Mensaje enviado a ${t.sent}, confirmado a ${t.confirmed}") +
-            when (t.missing) { 0 -> ". "; 1 -> ", falta 1. "; else -> ", faltan ${t.missing}. " }
+        val t = tally(p, now)
+        val sms = if (t.telling) "Mensaje de texto: ${t.words}. " else ""
         return when {
             p.sentAt > 0L -> "Pánico recibido a las ${hm(p.sentAt)}. $sms" +
                 (if (attendedBy.isNotEmpty()) "Lo atiende $attendedBy." else "")

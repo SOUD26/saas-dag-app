@@ -253,26 +253,26 @@ begin
     if exists (select 1 from pg_attribute where attrelid = 'public.panic_events'::regclass and attname = 'sms_missing') then
       update public.panic_events set sms_total = null, sms_confirmed = null, sms_at = null where id = p5;
       perform pg_temp.anon();
-      execute 'select public.panic_lane_sms($1, $2, 1, 1, now(), 2, 13)' using tk_a, p5;
+      execute 'select public.panic_lane_sms($1, $2, 1, 1, now(), 1, 2, 1, 13)' using tk_a, p5;
       reset role;
       perform pg_temp.como(sup);
-      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_missing) from public.panic_events where id = $1' into v using p5;
-      r := pg_temp.t(r, 'N9 el caso sabe cuántos faltan: 1 confirmado, 1 enviado, 2 sin línea  [' || v || ']', v = '1/1/2');
+      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_sending, sms_missing, sms_unknown) from public.panic_events where id = $1' into v using p5;
+      r := pg_temp.t(r, 'N9 el caso sabe quién falta, a quién le está saliendo y de quién no se sabe, cada uno aparte  [' || v || ']', v = '1/1/1/2/1');
       reset role;
       perform pg_temp.anon();
-      execute 'select public.panic_lane_sms($1, $2, 1, 3, now(), 0, 12)' using tk_a, p5; -- una cuenta vieja que llegó tarde
+      execute 'select public.panic_lane_sms($1, $2, 1, 3, now(), 0, 0, 0, 12)' using tk_a, p5; -- una cuenta vieja que llegó tarde
       execute 'select public.panic_lane_sms($1, $2, 1, 3, now())' using tk_a, p5; -- y una sin orden
       reset role;
-      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_missing) from public.panic_events where id = $1' into v using p5;
-      r := pg_temp.t(r, 'N10 una cuenta vieja no pisa a la última  [' || v || ']', v = '1/1/2');
+      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_sending, sms_missing, sms_unknown) from public.panic_events where id = $1' into v using p5;
+      r := pg_temp.t(r, 'N10 una cuenta vieja no pisa a la última  [' || v || ']', v = '1/1/1/2/1');
       perform pg_temp.como(a);
-      execute 'select public.panic_sms_report($1, 1, 2, now(), 1, 20)' using p5;
-      execute 'select public.panic_sms_report($1, 0, 0, now(), 3, 21)' using p5;
+      execute 'select public.panic_sms_report($1, 1, 2, now(), 0, 1, 0, 20)' using p5;
+      execute 'select public.panic_sms_report($1, 0, 0, now(), 0, 3, 0, 21)' using p5;
       reset role;
-      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_missing) from public.panic_events where id = $1' into v using p5;
-      r := pg_temp.t(r, 'N11 la última manda aunque baje, también "no le salió a nadie"  [' || v || ']', v = '0/0/3');
+      execute 'select concat_ws(''/'', sms_confirmed, sms_total, sms_sending, sms_missing, sms_unknown) from public.panic_events where id = $1' into v using p5;
+      r := pg_temp.t(r, 'N11 la última manda aunque baje, también "no le salió a nadie"  [' || v || ']', v = '0/0/0/3/0');
       perform pg_temp.como(a);
-      v := pg_temp.code(format('select public.panic_sms_report(%L, 0, 0, now(), 0, 30)', p5));
+      v := pg_temp.code(format('select public.panic_sms_report(%L, 0, 0, now(), 0, 0, 0, 30)', p5));
       r := pg_temp.t(r, 'N12 una cuenta de cero números no se acepta  [' || v || ']', v = '22023');
       reset role;
     else

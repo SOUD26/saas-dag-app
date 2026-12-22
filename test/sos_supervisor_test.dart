@@ -160,6 +160,41 @@ void main() {
       expect(said, [[0, 1, 1, 9]]);
     });
 
+    // Revisión del PR 201 (F1). Lo que contesta el teléfono en cada momento lo fija PanicLaneSmsTest
+    // (duranteElSegundoIntentoLaAppSabeQueQuedaAlgoPorEsperar).
+    Map<String, Object> noLine(int rev, {bool pending = true}) =>
+        {'sms_ok': 0, 'sms_sent': 0, 'sms_missing': 3, 'sms_no_line': 3, 'sms_telling': true, 'sms_rev': rev, 'sms_pending': pending, 'sms_retrying': pending};
+    void phone(Map<String, Object> Function() now) => messenger.setMockMethodCallHandler(ch, (c) async {
+          if (c.method == 'panicLaneStatus') return now();
+          told.add(c.method);
+          return true;
+        });
+
+    test('sin línea, vuelve la línea y sale el segundo intento: el caso termina en 3 de 3', () async {
+      row = {'attended_at': null, 'closed_at': null};
+      final said = <String>[];
+      PanicLane.reportSms = (id, p) async => said.add('${p.smsOk}/${p.smsSent}/${p.smsMissing}');
+      var st = noLine(18);
+      phone(() => st);
+      final done = PanicLane.followSms('f4', DateTime.now(), received: () => true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      st = noLine(24); // segundo intento en marcha
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      st = {'sms_ok': 3, 'sms_sent': 3, 'sms_telling': true, 'sms_rev': 33, 'sms_pending': false};
+      await done.timeout(const Duration(seconds: 2));
+      expect(said, ['0/0/3', '3/3/0']);
+    });
+
+    test('el segundo intento tampoco tiene línea y ya lo atienden: se frena', () async {
+      row = {'attended_at': null, 'closed_at': null};
+      phone(() => noLine(24, pending: !told.contains('panicLaneMarkAttended')));
+      final done = PanicLane.followSms('f5', DateTime.now(), received: () => true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null};
+      await done.timeout(const Duration(seconds: 2));
+      expect(told, contains('panicLaneMarkAttended'));
+    });
+
     test('F1: una cuenta colgada tampoco atrasa el freno', () async {
       final hung = Completer<void>();
       row = {'attended_at': null, 'closed_at': null};

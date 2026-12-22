@@ -115,27 +115,33 @@ object PanicLaneStore {
     /** Un SMS por entregar a Android. */
     class Hand(val index: Int, val attempt: Int, val number: String)
 
+    /** Cuáles tocan ahora. La primera vez arma la lista, un lugar por número. Vacío = ninguno (o ya lo atienden, o "fue un error"). */
+    fun smsDue(c: Context, id: String, now: Long): List<Int> {
+        val o = update(c, id) { o ->
+            if (o.has("sms") || !PanicLaneRule.smsOpen(rule(o, now), now)) return@update
+            o.put("sms", JSONArray().also { n -> for (x in contactsFor(c, o)) n.put(JSONObject().put("n", x)) })
+        } ?: return emptyList()
+        if (!PanicLaneRule.smsOpen(rule(o, now), now)) return emptyList()
+        val l = smsList(o)
+        return l.indices.filter { PanicLaneRule.smsDue(l[it], l.size, now) }
+    }
+
     /**
-     * Anota que se van a entregar los SMS que tocan ahora y dice cuáles son. Queda en el disco ANTES de entregarlos:
-     * si la app muere en medio, se sabe que pudieron salir. Vacío = ninguno (o ya lo atienden, o "fue un error").
+     * Anota que se va a entregar ESE SMS, justo antes de dárselo a Android. De uno en uno: si la app muere en medio solo
+     * queda la duda de ese (no se repite, pudo haber salido) y los demás salen al revivir. null = ya no toca.
      */
-    fun smsToHand(c: Context, id: String, now: Long): List<Hand> {
-        val out = ArrayList<Hand>()
+    fun smsToHand(c: Context, id: String, index: Int, now: Long): Hand? {
+        var out: Hand? = null
         update(c, id) { o ->
             if (!PanicLaneRule.smsOpen(rule(o, now), now)) return@update
-            val a = o.optJSONArray("sms") ?: JSONArray().also { n ->
-                for (x in contactsFor(c, o)) n.put(JSONObject().put("n", x))
-                o.put("sms", n)
-            }
-            for (i in 0 until a.length()) {
-                val e = a.getJSONObject(i)
-                val s = sms(e)
-                val number = e.optString("n")
-                if (number.isEmpty() || !PanicLaneRule.smsDue(s, a.length(), now)) continue
-                val next = PanicLaneRule.smsHanding(s, now)
-                put(e, next)
-                out.add(Hand(i, next.attempt, number))
-            }
+            val a = o.optJSONArray("sms") ?: return@update
+            val e = a.optJSONObject(index) ?: return@update
+            val s = sms(e)
+            val number = e.optString("n")
+            if (number.isEmpty() || !PanicLaneRule.smsDue(s, a.length(), now)) return@update
+            val next = PanicLaneRule.smsHanding(s, now)
+            put(e, next)
+            out = Hand(index, next.attempt, number)
         }
         return out
     }
@@ -172,26 +178,27 @@ object PanicLaneStore {
         return (0 until a.length()).map { sms(a.getJSONObject(it)) }
     }
 
-    fun smsTally(o: JSONObject, now: Long): PanicLaneRule.Tally = PanicLaneRule.tally(smsList(o), now)
+    fun smsTally(o: JSONObject, now: Long): PanicLaneRule.Tally = PanicLaneRule.tally(rule(o, now), now)
 
-    /** Lo que se le dice al caso, para saber si cambió: "confirmados/enviados/faltan". */
-    fun smsCount(t: PanicLaneRule.Tally): String = "${t.confirmed}/${t.sent}/${t.missing}"
+    /** Lo que se le dice al caso, para saber si cambió. */
+    fun smsCount(t: PanicLaneRule.Tally): String = "${t.confirmed}/${t.sent}/${t.sending}/${t.missing}/${t.unknown}"
 
     /** Lo que la pantalla puede decir del SMS (lo lee PanicProgress). */
     fun smsStatus(o: JSONObject, now: Long): Map<String, Any> {
         val r = rule(o, now)
-        val t = smsTally(o, now)
+        val t = PanicLaneRule.tally(r, now)
         return mapOf(
             "sms_at" to r.smsAt,
             "sms_ok" to t.confirmed,
             "sms_sent" to t.sent,
+            "sms_sending" to t.sending,
             "sms_missing" to t.missing,
             "sms_no_line" to t.noLine,
-            "sms_failed" to t.failed,
+            "sms_unknown" to t.unknown,
             "sms_rev" to t.rev,
             "sms_telling" to t.telling,
-            "sms_sending" to (t.sending > 0),
-            "sms_pending" to PanicLaneRule.smsOpen(r, now),
+            "sms_pending" to PanicLaneRule.smsPending(r, now),
+            "sms_retrying" to PanicLaneRule.smsRetrying(r, now),
             "sms_fail" to when {
                 r.smsImpossible -> o.optString("sms_fail")
                 t.sent == 0 && t.noLine > 0 -> "linea"
@@ -213,11 +220,13 @@ object PanicLaneStore {
         refused = o.optBoolean("refused"),
         keyBad = o.optBoolean("key_bad"),
         askedAt = o.optLong("asked_at"),
-        smsUnreported = o.has("sms") && smsTally(o, now).let { it.telling && o.optString("sms_reported") != smsCount(it) },
         reportTriedAt = o.optLong("report_tried_at"),
         smsOnly = o.optBoolean("sms_only"),
         smsFrom = o.optLong("sms_from", o.optLong("pressed_at")),
-    )
+    ).let { p ->
+        val t = PanicLaneRule.tally(p, now)
+        p.copy(smsUnreported = o.has("sms") && t.telling && o.optString("sms_reported") != smsCount(t))
+    }
 
     /** Pánicos de [owner] que el carril no pudo mandar con la llave y la app debe mandar con la sesión. */
     fun needingApp(c: Context, owner: String, now: Long = System.currentTimeMillis()): List<JSONObject> =

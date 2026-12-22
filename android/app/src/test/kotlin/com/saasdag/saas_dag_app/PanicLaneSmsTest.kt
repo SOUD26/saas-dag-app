@@ -49,8 +49,14 @@ class PanicLaneSmsTest {
         @Implementation fun divideMessage(text: String): ArrayList<String> = arrayListOf(text)
         @Implementation fun sendTextMessage(to: String, sc: String?, text: String, sent: PendingIntent, delivered: PendingIntent?) {
             out.add(Sent(to, text, sent))
+            if (dieAfterFirst) { dieAfterFirst = false; throw Muerte() }
         }
-        companion object { val out = CopyOnWriteArrayList<Sent>() }
+        companion object {
+            val out = CopyOnWriteArrayList<Sent>()
+            @Volatile var dieAfterFirst = false
+        }
+        /** El proceso muere: no es un error que el carril pueda atrapar y seguir. */
+        class Muerte : Error()
     }
 
     private val calls = CopyOnWriteArrayList<Pair<String, JSONObject>>()
@@ -61,6 +67,7 @@ class PanicLaneSmsTest {
     @Before
     fun preparar() {
         Linea.out.clear()
+        Linea.dieAfterFirst = false
         server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         thread(isDaemon = true) {
             while (true) {
@@ -238,7 +245,7 @@ class PanicLaneSmsTest {
         fun last() = calls.lastOrNull { it.first == "panic_lane_sms" }?.second
         until("cuenta: 1 enviado y 2 saliendo") { later(1); pass().join(500); last()?.optInt("p_confirmed") == 1 }
         assertEquals(1, last()!!.getInt("p_total"))
-        assertEquals(2, last()!!.getInt("p_missing"))
+        assertEquals(listOf(2, 0), listOf(last()!!.getInt("p_sending"), last()!!.getInt("p_missing")))
         attended = true // aunque ya lo atiendan, la confirmación tardía corrige la cuenta
         answer(Linea.out[1], Activity.RESULT_OK)
         answer(Linea.out[2], Activity.RESULT_OK)
@@ -264,21 +271,44 @@ class PanicLaneSmsTest {
         assertTrue("se repitió", Linea.out.size > 3)
         until("nada saliendo") { !PanicLaneWork.busy() }
         assertEquals("nunca más de los que salieron, y sin repetir la misma cuenta", listOf(listOf(1, 1, 2)),
-            reports().map { listOf(it.getInt("p_confirmed"), it.getInt("p_total"), it.getInt("p_missing")) })
+            reports().filter { it.getInt("p_sending") == 0 }.map { listOf(it.getInt("p_confirmed"), it.getInt("p_total"), it.getInt("p_missing")) })
+    }
+
+    private fun status() = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
+
+    @Test
+    fun siLaAppMuereAlEntregarElPrimeroLosDemásSalenAlRevivir() {
+        press(13_000)
+        // Revisión del PR 201 (F3): la línea recibe el primero y la app muere ahí mismo, antes de seguir con los demás.
+        Linea.dieAfterFirst = true
+        try { PanicLaneWork.pass(app) } catch (_: Linea.Muerte) {}
+        assertEquals(listOf("1"), Linea.out.map { it.number })
+        until("nada saliendo") { !PanicLaneWork.busy() }
+        pass().join(2_000)
+        assertEquals("salen los que faltaban y el primero no se repite", listOf("1", "2", "3"), Linea.out.map { it.number })
+        answer(Linea.out[1], Activity.RESULT_OK)
+        answer(Linea.out[2], Activity.RESULT_OK)
+        later(100)
+        assertEquals("del primero no se afirma nada", listOf<Any?>(2, 0, 1), status().let { listOf(it["sms_sent"], it["sms_missing"], it["sms_unknown"]) })
+        answer(Linea.out[0], Activity.RESULT_OK) // Android sí lo tenía: su respuesta tardía lo corrige
+        assertEquals(listOf<Any?>(3, 0), status().let { listOf(it["sms_sent"], it["sms_unknown"]) })
     }
 
     @Test
-    fun siLaAppMuereAlEntregarloNoSeAfirmaQueSalióNiSeRepite() {
-        press(13_000)
-        assertEquals(3, PanicLaneStore.smsToHand(app, id, System.currentTimeMillis()).size) // anotado, y la app muere aquí
-        later(100)
+    fun duranteElSegundoIntentoLaAppSabeQueQuedaAlgoPorEsperar() {
+        // SOS del supervisor sin línea (revisión del PR 201, F1): vuelve la línea y sale el segundo intento.
+        val now = System.currentTimeMillis()
+        PanicLaneStore.add(app, JSONObject().put("id", id).put("sms_only", true).put("pressed_at", now).put("sms_from", now)
+            .put("numbers", org.json.JSONArray(listOf("7", "8", "9"))).put("sms_not_received", "A").put("sms_unattended", "B"))
         pass().join(2_000)
-        fun status() = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
-        assertEquals(0, Linea.out.size)
-        assertEquals(listOf<Any?>(0, 3, "otro"), status().let { listOf(it["sms_sent"], it["sms_failed"], it["sms_fail"]) })
-        // Si Android sí lo había recibido, su respuesta tardía lo corrige.
-        PanicLaneStore.smsAnswered(app, id, 0, 1, PanicLaneRule.SmsState.OK)
-        assertEquals(1, status()["sms_sent"])
+        Linea.out.toList().forEach { answer(it, SmsManager.RESULT_ERROR_NO_SERVICE) }
+        later(15)
+        pass().join(2_000)
+        assertEquals(6, Linea.out.size)
+        assertEquals("la app no puede irse todavía", true, status()["sms_pending"])
+        assertEquals("no ha salido, y se le sigue intentando", listOf<Any?>(3, 3, true), status().let { listOf(it["sms_missing"], it["sms_no_line"], it["sms_retrying"]) })
+        Linea.out.drop(3).forEach { answer(it, Activity.RESULT_OK) }
+        assertEquals(listOf<Any?>(3, 0, false), status().let { listOf(it["sms_sent"], it["sms_missing"], it["sms_pending"]) })
     }
 
     @Test

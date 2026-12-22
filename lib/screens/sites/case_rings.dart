@@ -96,23 +96,27 @@ class CasePanicSms extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sent = (panic?['sms_total'] as num?)?.toInt() ?? 0;
-    final missing = (panic?['sms_missing'] as num?)?.toInt() ?? 0;
-    if (sent + missing == 0) return const SizedBox.shrink();
-    final ok = (panic?['sms_confirmed'] as num?)?.toInt() ?? 0;
-    final none = ok == 0; // que falte alguno es normal: la red no siempre avisa
-    final color = none ? AppColors.danger : (missing > 0 ? AppColors.warn : AppColors.ink);
+    int n(String k) => (panic?['sms_$k'] as num?)?.toInt() ?? 0;
+    final (ok, sent, sending, missing, unknown) = (n('confirmed'), n('total'), n('sending'), n('missing'), n('unknown'));
+    final count = panicSmsCount(ok: ok, sent: sent, sending: sending, missing: missing, unknown: unknown);
+    if (count.isEmpty) return const SizedBox.shrink();
+    // Que falte confirmar, o que esté saliendo, es normal. Solo preocupa a quien no le salió o no se sabe.
+    final none = ok == 0;
+    final alarm = none || missing + unknown > 0;
+    final color = none ? AppColors.danger : (alarm ? AppColors.warn : AppColors.ink);
+    // Es lo que el teléfono sabía a esa hora: si se queda sin señal o le cierran la app, no hay cuenta nueva.
+    final at = panic?['sms_told_at'] as String?;
+    final advice = missing > 0
+        ? '. A quien falta no le había salido: llame para asegurarse'
+        : (unknown > 0 || none ? '. Puede que sí les haya llegado: llame para asegurarse' : '');
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(none || missing > 0 ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
+        Icon(alarm ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
         const SizedBox(width: 6),
         Expanded(
-          child: Text(
-              'Mensaje de texto del teléfono: ${panicSmsCount(ok, sent, missing)}'
-              '${none && sent > 0 ? '. Puede que sí les haya llegado: llame para asegurarse' : (missing > 0 ? '. A quien falta no le ha salido: llame para asegurarse' : '')}'
-              '${panic?['sms_at'] == null ? '' : ' · ${chatTime(panic!['sms_at'] as String?)}'}',
-              style: TextStyle(fontSize: 13, color: color, fontWeight: none || missing > 0 ? FontWeight.w800 : FontWeight.w500)),
+          child: Text('Mensaje de texto del teléfono${at == null ? '' : ' (cuenta de las ${chatTime(at)})'}: $count$advice',
+              style: TextStyle(fontSize: 13, color: color, fontWeight: alarm ? FontWeight.w800 : FontWeight.w500)),
         ),
       ]),
     );
