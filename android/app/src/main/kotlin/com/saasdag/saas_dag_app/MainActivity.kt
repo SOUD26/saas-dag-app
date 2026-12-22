@@ -200,6 +200,10 @@ class MainActivity : FlutterActivity() {
                         "lng" to if (o.isNull("lng")) null else o.optDouble("lng"),
                     )
                 })
+                // SMS pedidos por la app que quedaron a medias al cerrarse: ella vuelve a preguntar si ya atienden.
+                "panicSmsPending" -> result.success(PanicLaneStore.smsForApp(this).map { o ->
+                    mapOf("id" to o.optString("id"), "pressed_at" to o.optLong("pressed_at"))
+                })
                 // Al abrir la app: si quedó un pánico a medias, el servicio sigue con él.
                 "panicLaneResume" -> {
                     val work = PanicLaneStore.hasWork(this)

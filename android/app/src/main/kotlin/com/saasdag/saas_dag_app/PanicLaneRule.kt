@@ -6,9 +6,9 @@ package com.saasdag.saas_dag_app
  *
  *  - Mientras el servidor no lo recibe, se reintenta cada 10 s (antes: cada 45 s, en la cola de todo lo demás).
  *    Pasados 10 min sin lograrlo sigue cada minuto, hasta 12 h (para no acabar la batería).
- *  - Si a los 12 s no ha llegado, o el teléfono no tiene internet, sale el SMS a toda la cadena. Cada número lleva su
- *    propia cuenta ([Sms]): al que la red confirmó no se le repite; al que no, se le repite solo (a él) hasta 10 min o
- *    hasta que alguien atienda. En un pánico es mejor un SMS repetido que uno perdido (Isaac, 2026-12-22).
+ *  - Si a los 12 s no ha llegado, o el teléfono no tiene internet, sale UN SMS a cada número de la cadena ([Sms]). Solo se
+ *    repite al que con seguridad no salió: el teléfono dijo "sin línea" (hasta 10 min o hasta que alguien atienda). Que
+ *    la red no confirme no es que no llegó: los SMS siempre han llegado, lo que fallaba era la cuenta (Isaac, 2026-12-22).
  *  - El SMS y el internet no se esperan entre sí: ninguna espera de uno frena al otro (PanicLaneWork).
  *  - Ya recibido por el servidor: si a los 2 min nadie lo atendió, sale el SMS "sin atender". Si el SMS ya había
  *    empezado a salir, se termina con quien falta sin esperar los 2 min.
@@ -53,9 +53,7 @@ object PanicLaneRule {
     /** Sin señal de llamadas el SMS no salió: se insiste cada 10 s. */
     const val SMS_NO_LINE_RETRY_MS = 10_000L
     /** Android frena a la app que manda 30 SMS en un minuto: con muchos números se insiste más despacio (20 por minuto). */
-    const val SMS_NO_LINE_PER_NUMBER_MS = 3_000L
-    /** Sin confirmación pudo haber llegado: se repite a los 30 s, y luego cada vez más espaciado (1, 2, 4, 8 min). */
-    const val SMS_REPEAT_MS = 30_000L
+    const val SMS_PER_NUMBER_MS = 3_000L
     /** Hasta cuándo se dice "está saliendo" de un SMS entregado a Android sin respuesta, y se espera su confirmación. */
     const val SMS_ACK_MS = 90_000L
 
@@ -66,23 +64,29 @@ object PanicLaneRule {
         WAIT,
         /** La red confirmó que salió. */
         OK,
-        /** No salió: el teléfono no tenía señal de llamadas. */
+        /** No salió, seguro: el teléfono no tenía señal de llamadas. Es lo único que se repite. */
         NO_LINE,
-        /** Android dio error: puede haber salido o no (pasó de verdad: error a los 66 s y el SMS sí llegó). */
+        /** La red dio otro error: puede haber salido o no (pasó de verdad: error a los 66 s y el SMS sí llegó). */
         FAIL,
+        /** Android no lo aceptó (número inválido, teléfono sin mensajes): no salió y repetirlo no cambia nada. */
+        REJECTED,
     }
 
-    /** [attempt] = cuántas veces se entregó a Android; [maybe] = cuántas de esas pudieron llegar (no cuenta "sin línea"). */
-    data class Sms(val state: SmsState = SmsState.NEW, val triedAt: Long = 0L, val attempt: Int = 0, val maybe: Int = 0)
+    /** [attempt] = cuántas veces se entregó a Android. */
+    data class Sms(val state: SmsState = SmsState.NEW, val triedAt: Long = 0L, val attempt: Int = 0) {
+        /** Salió del teléfono, la red lo haya confirmado o no. */
+        val sent get() = state == SmsState.WAIT || state == SmsState.OK || state == SmsState.FAIL
+        /** Falta mandarlo (o repetirlo, si no había línea). */
+        val missing get() = state == SmsState.NEW || state == SmsState.NO_LINE
+    }
 
     fun smsDue(s: Sms, total: Int, now: Long): Boolean = when (s.state) {
         SmsState.NEW -> true
-        SmsState.OK -> false
-        SmsState.NO_LINE -> now - s.triedAt >= maxOf(SMS_NO_LINE_RETRY_MS, total * SMS_NO_LINE_PER_NUMBER_MS)
-        SmsState.WAIT, SmsState.FAIL -> now - s.triedAt >= (SMS_REPEAT_MS shl (s.maybe - 1).coerceIn(0, 4))
+        SmsState.NO_LINE -> now - s.triedAt >= maxOf(SMS_NO_LINE_RETRY_MS, total * SMS_PER_NUMBER_MS)
+        SmsState.WAIT, SmsState.OK, SmsState.FAIL, SmsState.REJECTED -> false
     }
 
-    fun smsHanded(s: Sms, now: Long): Sms = Sms(SmsState.WAIT, now, s.attempt + 1, s.maybe + 1)
+    fun smsHanded(s: Sms, now: Long): Sms = Sms(SmsState.WAIT, now, s.attempt + 1)
 
     /**
      * Llegó la respuesta de la red al intento [attempt], aunque sea tarde. Un "sí" de cualquier intento vale para
@@ -92,7 +96,6 @@ object PanicLaneRule {
         s.state == SmsState.OK -> s
         r == SmsState.OK -> s.copy(state = SmsState.OK)
         attempt != s.attempt -> s
-        r == SmsState.NO_LINE -> s.copy(state = r, maybe = (s.maybe - 1).coerceAtLeast(0))
         else -> s.copy(state = r)
     }
 
@@ -124,18 +127,19 @@ object PanicLaneRule {
         /** Desde cuándo se cuentan los 10 min del SMS. */
         val smsFrom: Long = pressedAt,
     ) {
-        val smsTotal get() = sms.size
+        /** A cuántos se les mandó, y a cuántos de esos les confirmó la red. */
+        val smsSent get() = sms.count { it.sent }
         val smsConfirmed get() = sms.count { it.state == SmsState.OK }
-        val noLine get() = sms.isNotEmpty() && sms.all { it.state == SmsState.NO_LINE }
+        val noLine get() = smsSent == 0 && sms.any { it.state == SmsState.NO_LINE }
     }
 
     /** Cada cuánto mira el servicio: cada segundo al principio, cada 10 s cuando ya lleva 10 min insistiendo. */
     fun tickMs(oldestPendingAge: Long): Long = if (oldestPendingAge <= FAST_MS + UNATTENDED_MS) 1_000L else 10_000L
 
-    /** Falta gente por confirmar y todavía se le va a mandar (o repetir) el SMS. */
+    /** Hay SMS que todavía no han salido y se les va a mandar. */
     fun smsOpen(p: P, now: Long): Boolean {
         if (p.smsImpossible || p.cancelled || p.attended || p.refused) return false
-        if (p.sms.isNotEmpty() && p.smsConfirmed == p.smsTotal) return false
+        if (p.sms.isNotEmpty() && p.sms.none { it.missing }) return false
         return if (p.sentAt == 0L || p.smsOnly) now - p.smsFrom <= FAST_MS else now - p.pressedAt <= UNATTENDED_MS + FAST_MS
     }
 
@@ -148,7 +152,7 @@ object PanicLaneRule {
         if (age > GIVE_UP_MS) return Step.DONE
         val open = smsOpen(p, now)
         val started = p.sms.isNotEmpty()
-        val due = open && (!started || p.sms.any { smsDue(it, p.smsTotal, now) })
+        val due = open && (!started || p.sms.any { smsDue(it, p.sms.size, now) })
         val idle = if (open || smsSending(p, now)) Step.WAIT else Step.DONE
         if (p.smsOnly) return if (!due) idle else if (p.sentAt == 0L) Step.SMS_NOT_RECEIVED else Step.SMS_UNATTENDED
         if (p.sentAt == 0L) {
@@ -163,7 +167,9 @@ object PanicLaneRule {
             val ask = if (started) askOld else p.askedAt < p.pressedAt + UNATTENDED_MS
             return if (ask && online) Step.ASK else Step.SMS_UNATTENDED
         }
-        if (p.smsUnreported && !p.keyBad && now - p.sentAt <= UNATTENDED_MS + FAST_MS) {
+        // Con todos sin respuesta todavía pueden resultar "sin línea": no se le dice al caso que salieron.
+        val sure = p.smsConfirmed > 0 || !smsSending(p, now)
+        if (p.smsUnreported && sure && !p.keyBad && now - p.sentAt <= UNATTENDED_MS + FAST_MS) {
             return if (now - p.reportTriedAt >= RETRY_MS) Step.REPORT else Step.WAIT
         }
         return if (open && askOld) Step.ASK else idle
@@ -183,12 +189,8 @@ object PanicLaneRule {
      * [attendedBy] = quién lo atiende, si se sabe.
      */
     fun notice(p: P, now: Long, attendedBy: String, own: Boolean, hm: (Long) -> String): String {
-        val missing = p.smsTotal - p.smsConfirmed
-        val sms = when {
-            p.smsTotal == 0 || p.noLine -> ""
-            missing == 0 -> "Mensaje confirmado a ${p.smsConfirmed} de ${p.smsTotal}. "
-            else -> "Mensaje confirmado a ${p.smsConfirmed} de ${p.smsTotal}, $missing sin confirmar. "
-        }
+        val sms = if (p.smsSent == 0 || (p.smsConfirmed == 0 && smsSending(p, now))) ""
+            else "Mensaje enviado a ${p.smsSent}, confirmado a ${p.smsConfirmed}. "
         return when {
             p.sentAt > 0L -> "Pánico recibido a las ${hm(p.sentAt)}. $sms" +
                 (if (attendedBy.isNotEmpty()) "Lo atiende $attendedBy." else "")

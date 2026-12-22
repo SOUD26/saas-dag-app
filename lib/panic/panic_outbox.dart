@@ -17,8 +17,8 @@ import 'panic_sms.dart';
 /// pánico queda guardado en el teléfono ANTES del primer intento y se reintenta cada 10 s; a los 12 s de presionado
 /// sin haber llegado (o a los 2 min sin que nadie lo atienda) sale un SMS de respaldo desde la línea del teléfono a
 /// toda la cadena (`panic_sms_contacts`: los demás supervisores del sitio, monitoreo y administración).
-/// Límite conocido: la cola vive en la app. Si se cierra, no hay reintento ni SMS hasta volver a abrirla (la pantalla lo
-/// dice). Lo que pasa de verdad se cuenta en el [PanicProgress] de [send], el mismo que usa la pantalla del guarda.
+/// Límite conocido: la cola vive en la app. Si se cierra, el pánico no se reintenta hasta volver a abrirla (la pantalla lo
+/// dice). Un SMS que ya había empezado lo sigue el teléfono, sin saber si ya atienden hasta que la app se abra. Lo que pasa de verdad se cuenta en el [PanicProgress] de [send], el mismo que usa la pantalla del guarda.
 /// Los sitios y el nombre de quien envía se guardan con señal: sin señal el botón sigue sirviendo.
 class PanicOutbox {
   static const _key = 'panic_out_v1';
@@ -146,16 +146,13 @@ class PanicOutbox {
 
   /// Al abrir la pantalla: lo que quedó pendiente de la vez pasada se reintenta.
   static Future<void> resume() async {
+    // Los SMS que ya son del teléfono, aunque su pánico ya haya salido de la cola.
+    unawaited(PanicLane.resumeSms());
     final l = _load(await _prefs());
     if (l.isEmpty) return;
     _ensureTimer();
     for (final e in l) {
-      final at = DateTime.tryParse(e['at'] as String? ?? '');
-      if (e['sms'] == true && at != null) {
-        unawaited(_follow(e['id'] as String, at));
-      } else {
-        unawaited(_backup(e, queued: true));
-      }
+      unawaited(_backup(e, queued: true)); // no hace nada si su SMS ya lo lleva el teléfono
     }
   }
 
@@ -358,7 +355,7 @@ class PanicOutbox {
           now: DateTime.now(),
           phone: e['phone'] as String?,
         );
-    // Desde aquí el SMS es del teléfono: él sabe a quién se le confirmó y a quién repetirle.
+    // Desde aquí el SMS es del teléfono: él sabe a quién se le mandó y a quién le falta por no haber línea.
     if (!await smsStart(id: id, pressedAt: start, numbers: numbers, text: text(queued), textReceived: text(false))) {
       _tell(id, (p) => p.copyWith(smsFail: 'otro'));
       return false;

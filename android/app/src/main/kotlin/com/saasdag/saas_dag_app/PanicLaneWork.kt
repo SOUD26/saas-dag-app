@@ -119,7 +119,7 @@ object PanicLaneWork {
         }
     }
 
-    /** Le dice al caso a cuántos se les confirmó el SMS (lo ven supervisor, monitoreo y administración). */
+    /** Le dice al caso a cuántos se les mandó el SMS y a cuántos se les confirmó (lo ven supervisor, monitoreo y administración). */
     private fun report(c: Context, o: JSONObject) = online("contar", o.optString("id")) {
         val id = o.optString("id")
         val fresh = PanicLaneStore.update(c, id) { it.put("report_tried_at", System.currentTimeMillis()) } ?: return@online
@@ -149,7 +149,7 @@ object PanicLaneWork {
         }
         for (h in PanicLaneStore.smsToHand(c, id, now)) {
             if (!PanicLaneNet.handSms(c, id, h.index, h.attempt, h.number, text)) {
-                PanicLaneStore.smsAnswered(c, id, h.index, h.attempt, PanicLaneRule.SmsState.FAIL)
+                PanicLaneStore.smsAnswered(c, id, h.index, h.attempt, PanicLaneRule.SmsState.REJECTED)
             }
         }
     }

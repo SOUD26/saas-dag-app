@@ -38,7 +38,7 @@ class PanicLaneRuleTest {
         assertEquals(Step.SMS_NOT_RECEIVED, PanicLaneRule.next(p, t0 + 12 * s, true))
     }
 
-    private fun sms(st: SmsState, at: Long, times: Int = 1) = Sms(st, at, times, times)
+    private fun sms(st: SmsState, at: Long) = Sms(st, at, 1)
     private val ok = sms(SmsState.OK, t0 + 12 * s)
 
     @Test
@@ -52,34 +52,42 @@ class PanicLaneRuleTest {
     }
 
     @Test
-    fun unoSoloConfirmadoNoCierraElSmsDeLosDemás() {
-        val p = P(t0, sentAt = t0 + 14 * s, askedAt = t0 + 35 * s,
-            sms = listOf(ok, sms(SmsState.FAIL, t0 + 12 * s), sms(SmsState.WAIT, t0 + 12 * s)))
-        assertEquals(Step.WAIT, PanicLaneRule.next(p, t0 + 41 * s, true))
-        // Ya recibido y ya empezado el SMS: se termina con quien falta sin esperar los 2 min.
-        assertEquals(Step.SMS_UNATTENDED, PanicLaneRule.next(p, t0 + 42 * s, true))
-        // Si hace rato que no se pregunta, primero se pregunta si ya lo atienden.
-        assertEquals(Step.ASK, PanicLaneRule.next(p.copy(askedAt = t0 + 15 * s), t0 + 42 * s, true))
-        assertEquals(Step.DONE, PanicLaneRule.next(p.copy(attended = true), t0 + 200 * s, true))
+    fun faltarLaConfirmaciónNoEsMotivoParaRepetir() {
+        // Los SMS siempre han llegado; lo que fallaba era la cuenta (Isaac, 2026-12-22). Un solo SMS por número.
+        val p = P(t0, triedAt = t0, sms = listOf(ok, sms(SmsState.FAIL, t0), sms(SmsState.WAIT, t0), sms(SmsState.REJECTED, t0)))
+        for (sec in 1..700) {
+            assertFalse("a los $sec s", PanicLaneRule.next(p, t0 + sec * s, false) == Step.SMS_NOT_RECEIVED)
+            assertFalse("a los $sec s", PanicLaneRule.next(p.copy(sentAt = t0), t0 + sec * s, false) == Step.SMS_UNATTENDED)
+        }
+        assertEquals(3, p.smsSent)
+        assertEquals(1, p.smsConfirmed)
     }
 
     @Test
-    fun seRepiteCadaVezMásEspaciadoYHastaDiezMinutos() {
-        var x = PanicLaneRule.smsHanded(Sms(), t0)
-        val veces = mutableListOf(0L)
-        for (sec in 1..599L) if (PanicLaneRule.smsDue(x, 3, t0 + sec * s)) {
-            x = PanicLaneRule.smsHanded(x, t0 + sec * s)
+    fun sinLíneaSeInsisteHastaDiezMinutosOHastaQueAtiendan() {
+        // Revisión del PR 191 (F3): si nadie lo recibió, nunca se insiste menos que antes (cada 10 s).
+        var p = P(t0, triedAt = t0)
+        val veces = mutableListOf<Int>()
+        for (sec in 0..700) {
+            val now = t0 + sec * s
+            if (PanicLaneRule.next(p, now, online = false) != Step.SMS_NOT_RECEIVED) continue
+            p = p.copy(sms = p.sms.ifEmpty { List(3) { Sms() } }
+                .map { PanicLaneRule.smsAnswered(PanicLaneRule.smsHanded(it, now), it.attempt + 1, SmsState.NO_LINE) })
             veces.add(sec)
         }
-        assertEquals(listOf(0L, 30L, 90L, 210L, 450L), veces)
-        assertFalse(PanicLaneRule.smsOpen(P(t0, sms = listOf(x)), t0 + 601 * s))
+        assertEquals((0..600 step 10).toList(), veces)
+        // Ya recibido por el servidor: antes de mandar los que faltan se pregunta si ya atienden.
+        val q = p.copy(sentAt = t0 + 14 * s, sms = listOf(ok, sms(SmsState.NO_LINE, t0 + 12 * s)))
+        assertEquals(Step.ASK, PanicLaneRule.next(q.copy(askedAt = t0 + 15 * s), t0 + 42 * s, true))
+        assertEquals(Step.SMS_UNATTENDED, PanicLaneRule.next(q.copy(askedAt = t0 + 35 * s), t0 + 42 * s, true))
+        assertEquals(Step.DONE, PanicLaneRule.next(q.copy(attended = true), t0 + 200 * s, true))
     }
 
     @Test
     fun conMuchosNúmerosYSinLíneaNoPasaDeVeinteSmsPorMinuto() {
         // Android frena a la app que manda 30 en un minuto, y entonces no saldría ninguno.
         for (n in listOf(1, 3, 5, 12, 40)) {
-            val x = Sms(SmsState.NO_LINE, t0, 1, 0)
+            val x = Sms(SmsState.NO_LINE, t0, 1)
             val every = (1..600).first { PanicLaneRule.smsDue(x, n, t0 + it * s) }
             assertTrue("$n números cada $every s", n * 60.0 / every <= 20.0)
         }
@@ -109,6 +117,10 @@ class PanicLaneRuleTest {
         assertEquals(Step.REPORT, PanicLaneRule.next(p, t0 + 30 * s, true))
         assertEquals(Step.WAIT, PanicLaneRule.next(p.copy(reportTriedAt = t0 + 30 * s), t0 + 35 * s, true))
         assertEquals(Step.DONE, PanicLaneRule.next(p.copy(smsUnreported = false), t0 + 35 * s, true))
+        // Nadie ha confirmado y todavía puede resultar "sin línea": no se le dice al caso que salió.
+        val saliendo = P(t0, sentAt = t0 + 14 * s, askedAt = t0 + 29 * s, sms = listOf(sms(SmsState.WAIT, t0 + 12 * s)), smsUnreported = true)
+        assertEquals(Step.WAIT, PanicLaneRule.next(saliendo, t0 + 30 * s, true))
+        assertEquals(Step.REPORT, PanicLaneRule.next(saliendo, t0 + 103 * s, true))
         // Señal que vuelve a las 2 horas: el caso también se entera de los SMS que ya habían salido.
         assertEquals(Step.REPORT, PanicLaneRule.next(p.copy(sentAt = t0 + 7200 * s), t0 + 7201 * s, true))
     }
@@ -228,7 +240,9 @@ class PanicLaneRuleTest {
         assertTrue(notice(base, t0 + 13 * 3600 * s).contains("se dejó de intentar"))
         assertEquals("Enviando pánico…", notice(base, t0 + 5 * s))
         assertTrue(notice(base.copy(sms = listOf(ok, sms(SmsState.WAIT, t0), sms(SmsState.FAIL, t0))), t0 + 20 * s)
-            .startsWith("Mensaje confirmado a 1 de 3, 2 sin confirmar."))
+            .startsWith("Mensaje enviado a 3, confirmado a 1."))
+        // Todos sin respuesta y recién entregados: pueden resultar "sin línea", no se dice que salieron.
+        assertEquals("Enviando pánico…", notice(base.copy(sms = listOf(sms(SmsState.WAIT, t0))), t0 + 5 * s))
     }
 
     @Test

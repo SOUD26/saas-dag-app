@@ -198,19 +198,19 @@ class PanicLaneSmsTest {
     }
 
     @Test
-    fun aQuienNoConfirmaSeLeRepiteSoloAÉl() {
+    fun unSoloSmsPorNúmeroSalvoQueNoHubieraLínea() {
         press(13_000)
         val p = pass()
         until("SMS entregados") { Linea.out.size == 3 }
-        answer(Linea.out[0], Activity.RESULT_OK)
-        answer(Linea.out[1], SmsManager.RESULT_ERROR_GENERIC_FAILURE) // y el tercero no contesta
+        answer(Linea.out[0], SmsManager.RESULT_ERROR_GENERIC_FAILURE) // error ambiguo: pudo haber llegado
+        answer(Linea.out[1], SmsManager.RESULT_ERROR_NO_SERVICE) // no salió, seguro; y el tercero no contesta
         p.join(25_000)
         until("recibido por el servidor") { pass().join(500); PanicLaneStore.get(app, id)!!.optLong("sent_at") > 0L }
-        later(40)
-        until("repetidos") { pass().join(500); Linea.out.size >= 5 }
-        assertEquals(listOf("1", "2", "3", "2", "3"), Linea.out.map { it.number })
+        repeat(12) { later(40); pass().join(2_000) }
+        assertEquals(listOf("1", "2", "3", "2"), Linea.out.map { it.number })
         // Ya llegó al sistema: el repetido no puede decir "No llego al sistema".
-        assertEquals("Sin atender", Linea.out[4].text)
+        assertEquals("Sin atender", Linea.out[3].text)
+        assertEquals(3, PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())["sms_sent"])
     }
 
     @Test
@@ -219,6 +219,7 @@ class PanicLaneSmsTest {
         press(13_000)
         pass()
         until("SMS entregados") { Linea.out.size == 3 }
+        Linea.out.forEach { answer(it, SmsManager.RESULT_ERROR_NO_SERVICE) } // lo único que se repetiría
         until("recibido por el servidor") { pass().join(500); PanicLaneStore.get(app, id)!!.optLong("sent_at") > 0L }
         until("nada saliendo") { !PanicLaneWork.busy() } // una pregunta de antes de que lo atendieran
         attended = true
@@ -253,15 +254,18 @@ class PanicLaneSmsTest {
         pass().join(2_000)
         assertEquals(listOf("7", "8"), Linea.out.map { it.number })
         answer(Linea.out[0], Activity.RESULT_OK)
+        answer(Linea.out[1], SmsManager.RESULT_ERROR_RADIO_OFF)
         later(40)
         pass().join(2_000)
         assertEquals(listOf("7", "8", "8"), Linea.out.map { it.number })
+        assertEquals("la app lo retoma si se cerró", listOf(id), PanicLaneStore.smsForApp(app).map { it.getString("id") })
         val s = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
         assertEquals(1, s["sms_ok"])
-        assertEquals(2, s["sms_total"])
+        assertEquals(2, s["sms_sent"])
         later(700)
         pass().join(2_000)
         assertEquals("a los 10 min se deja de repetir", 3, Linea.out.size)
+        assertEquals("ya terminó: no hay nada que retomar", 0, PanicLaneStore.smsForApp(app).size)
         assertEquals(0, calls.size)
     }
 }

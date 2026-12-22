@@ -47,6 +47,86 @@ void main() {
     });
   });
 
+  group('Los SMS que faltan (sin línea) se cortan en cuanto atienden (revisión del PR 191)', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('saasdag/alarm');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final (read, report, look, ask) = (PanicLane.readPanic, PanicLane.reportSms, PanicLane.smsLook, PanicLane.smsAsk);
+    late List<String> told; // lo que la app le dijo al teléfono
+    late Map<String, dynamic>? row; // el pánico en el servidor
+
+    setUp(() {
+      told = [];
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null};
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      SharedPreferences.setMockInitialValues({});
+      PanicLane.smsLook = const Duration(milliseconds: 10);
+      PanicLane.smsAsk = const Duration(milliseconds: 30);
+      PanicLane.readPanic = (_) async => row;
+      PanicLane.reportSms = (id, p) async {};
+      messenger.setMockMethodCallHandler(ch, (c) async {
+        final open = !told.contains('panicLaneMarkAttended');
+        if (c.method == 'panicLaneStatus') return {'sms_ok': 0, 'sms_sent': 2, 'sms_pending': open};
+        if (c.method == 'panicSmsPending') return [{'id': 'x', 'pressed_at': DateTime.now().millisecondsSinceEpoch}];
+        told.add(c.method);
+        return true;
+      });
+    });
+    tearDown(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(ch, null);
+      PanicLane.readPanic = read;
+      PanicLane.reportSms = report;
+      PanicLane.smsLook = look;
+      PanicLane.smsAsk = ask;
+    });
+
+    for (final (name, error) in [
+      ('404: la base aún no tiene la función', const PostgrestException(message: '', code: 'PGRST202')),
+      ('503', const PostgrestException(message: '', code: '503')),
+      ('sin respuesta', TimeoutException('')),
+    ]) {
+      test('F1: aunque falle anotar la cuenta en el caso ($name)', () async {
+        var fail = true;
+        PanicLane.reportSms = (id, p) async => fail ? throw error : null;
+        final done = PanicLane.followSms('f1', DateTime.now(), onSms: (_) {}, received: () => true);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(told, containsAllInOrder(['panicLaneMarkSent', 'panicLaneMarkAttended']));
+        fail = false; // la cuenta se sigue intentando hasta que se logra, y ahí termina
+        await done.timeout(const Duration(seconds: 2));
+      });
+    }
+
+    test('F1: una cuenta colgada tampoco atrasa el freno', () async {
+      final hung = Completer<void>();
+      row = {'attended_at': null, 'closed_at': null};
+      PanicLane.reportSms = (id, p) => hung.future;
+      final done = PanicLane.followSms('f1c', DateTime.now(), onSms: (_) {}, received: () => true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(told, ['panicLaneMarkSent']);
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null};
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(told, contains('panicLaneMarkAttended'));
+      hung.complete();
+      await done.timeout(const Duration(seconds: 2));
+    });
+
+    test('F2: el supervisor cerró la app con la cola ya vacía y la reabre: se frena', () async {
+      await PanicOutbox.resume();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(told, containsAllInOrder(['panicLaneMarkSent', 'panicLaneMarkAttended']));
+    });
+
+    test('F2: si el pánico no está en el sistema, no dice que llegó ni que lo atienden', () async {
+      row = null;
+      await PanicOutbox.resume();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(told, isEmpty);
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null}; // para que termine
+    });
+  });
+
   group('La cola del supervisor cuenta el resultado real', () {
     late List<String> smsTo;
     late Map<String, Object?> phone; // lo que contesta el teléfono sobre el SMS
@@ -60,7 +140,7 @@ void main() {
 
     setUp(() {
       smsTo = [];
-      phone = {'sms_ok': 1, 'sms_total': 2, 'sms_repeats': true};
+      phone = {'sms_ok': 1, 'sms_sent': 2, 'sms_pending': true};
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       messenger.setMockMethodCallHandler(ch, (c) async => c.method == 'panicLaneStatus' ? phone : true);
       SharedPreferences.setMockInitialValues({
@@ -100,14 +180,14 @@ void main() {
       expect(smsTo, isEmpty);
     });
 
-    test('error pasajero del servidor: sigue en la cola y el SMS sale; dice a cuántos se les confirmó y a cuántos no', () async {
+    test('error pasajero del servidor: sigue en la cola y el SMS sale; dice a cuántos se mandó y a cuántos se confirmó', () async {
       final (p, _) = await fire(const PostgrestException(message: 'cuota', code: '402'));
       expect(p.value.title, 'ENVIANDO PÁNICO…');
       expect(await queue(), hasLength(1));
       await smsTime();
       expect(smsTo, hasLength(2));
-      expect(p.value.title, 'MENSAJE CONFIRMADO A 1 DE 2');
-      expect(p.value.detail, contains('confirmado a 1 de 2, 1 sin confirmar'));
+      expect(p.value.title, 'MENSAJE ENVIADO');
+      expect(p.value.detail, contains('enviado a 2, confirmado a 1'));
       expect(p.value.detail, contains('No cierre la app'));
     });
 

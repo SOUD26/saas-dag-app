@@ -98,5 +98,5 @@ object PanicLaneNet {
             sm.sendMultipartTextMessage(number, null, parts, answers, null)
         }
         true
-    } catch (_: Exception) { false } // número inválido o teléfono sin línea: cuenta como fallo de ESE número
+    } catch (_: Exception) { false } // número inválido o teléfono sin línea: solo ESE número no salió
 }

@@ -18,7 +18,8 @@ class PanicSmsReceiver : BroadcastReceiver() {
         val attempt = u.getQueryParameter("k")?.toIntOrNull() ?: return
         val state = when (resultCode) {
             Activity.RESULT_OK -> PanicLaneRule.SmsState.OK
-            SmsManager.RESULT_ERROR_RADIO_OFF, SmsManager.RESULT_ERROR_NO_SERVICE -> PanicLaneRule.SmsState.NO_LINE
+            SmsManager.RESULT_ERROR_RADIO_OFF, SmsManager.RESULT_ERROR_NO_SERVICE,
+            SmsManager.RESULT_RADIO_NOT_AVAILABLE, SmsManager.RESULT_RIL_RADIO_NOT_AVAILABLE -> PanicLaneRule.SmsState.NO_LINE
             else -> PanicLaneRule.SmsState.FAIL
         }
         val c = context.applicationContext

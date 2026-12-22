@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// PR 4 del plan de arreglos: el pánico del guarda sale por su carril y la pantalla no dice lo que no pasó.
 void main() {
@@ -30,31 +32,32 @@ void main() {
     });
 
     test('solo con la confirmación de Android dice "mensaje enviado", y a cuántos', () {
-      final p = PanicProgress(pressedAt: t0, smsAt: t0.add(const Duration(seconds: 13)), smsOk: 3, smsTotal: 3);
+      final p = PanicProgress(pressedAt: t0, smsAt: t0.add(const Duration(seconds: 13)), smsOk: 3, smsSent: 3);
       expect(p.title, 'MENSAJE ENVIADO');
-      expect(p.detail, contains('confirmado a 3 de 3.'));
+      expect(p.detail, contains('enviado a 3, confirmado a 3.'));
       expect(p.detail, contains('todavía no llega'));
     });
 
     test('3 mandados y 1 confirmado: lo dice así, no "a 1 persona" (Redmi, 2026-12-22)', () {
-      final p = PanicProgress(pressedAt: t0, smsAt: t0, smsOk: 1, smsTotal: 3, smsRepeats: true);
-      expect(p.title, 'MENSAJE CONFIRMADO A 1 DE 3');
-      expect(p.detail, contains('confirmado a 1 de 3, 2 sin confirmar'));
-      expect(p.detail, contains('Se le repite solo a quien falta'));
+      final p = PanicProgress(pressedAt: t0, smsAt: t0, smsOk: 1, smsSent: 3);
+      expect(p.title, 'MENSAJE ENVIADO');
+      expect(p.detail, contains('enviado a 3, confirmado a 1'));
+      expect(p.detail, contains('La red no siempre avisa'));
       final r = p.copyWith(receivedAt: t0);
       expect(r.title, 'PÁNICO RECIBIDO');
-      expect(r.detail, contains('confirmado a 1 de 3, 2 sin confirmar'));
+      expect(r.detail, contains('enviado a 3, confirmado a 1'));
     });
 
-    test('cuando ya no se repite, no promete que se repite', () {
-      final p = PanicProgress(pressedAt: t0, smsOk: 1, smsTotal: 3);
-      expect(p.detail, isNot(contains('repite')));
+    test('recién entregados y sin respuesta: no cuenta como enviado (puede no haber línea)', () {
+      final p = PanicProgress(pressedAt: t0, smsSent: 3, smsSending: true);
+      expect(p.title, 'ENVIANDO POR MENSAJE…');
+      expect(p.detail, isNot(contains('enviado a')));
     });
 
     test('la red no confirmó ninguno: no dice enviado ni que falló', () {
-      final p = PanicProgress(pressedAt: t0, smsTotal: 3, smsFail: 'otro', smsRepeats: true);
+      final p = PanicProgress(pressedAt: t0, smsSent: 3, smsFail: 'otro');
       expect(p.title, 'MENSAJE SIN CONFIRMAR');
-      expect(p.detail, contains('confirmado a 0 de 3, 3 sin confirmar'));
+      expect(p.detail, contains('enviado a 3, confirmado a 0'));
       expect(p.detail, contains('Llame ahora'));
     });
 
@@ -90,12 +93,12 @@ void main() {
         'sent_at': 0,
         'sms_at': t0.millisecondsSinceEpoch + 12000,
         'sms_ok': 1,
-        'sms_total': 1,
+        'sms_sent': 1,
         'online': false,
       }, fallbackPressed: t0);
       expect(p.received, isFalse);
       expect(p.title, 'MENSAJE ENVIADO');
-      expect(p.detail, contains('confirmado a 1 de 1.'));
+      expect(p.detail, contains('enviado a 1, confirmado a 1.'));
     });
   });
 
@@ -137,10 +140,38 @@ void main() {
     expect(RegExp(r'_freshContacts\(force: true\)').allMatches(home), hasLength(3)); // abrir, volver a la app, iniciar turno
   });
 
-  testWidgets('el caso dice a cuántos se les confirmó el SMS, y calla si no hubo', (tester) async {
+  test('la lista de números: si falla se reintenta en la vuelta siguiente, y un sitio nuevo no espera', () async {
+    SharedPreferences.setMockInitialValues({});
+    final real = PanicLane.readInfo;
+    addTearDown(() => PanicLane.readInfo = real);
+    final asked = <String?>[];
+    Object? error = TimeoutException('sin señal');
+    Completer<void>? slow;
+    PanicLane.readInfo = (site) async {
+      asked.add(site);
+      if (error != null) throw error;
+      await slow?.future;
+      return {'contacts': const []};
+    };
+    await PanicLane.keepFresh('g', siteId: 'casa', force: true);
+    error = null;
+    await PanicLane.keepFresh('g', siteId: 'casa'); // falló: sigue vieja
+    await PanicLane.keepFresh('g', siteId: 'casa'); // ya está al día
+    expect(asked, ['casa', 'casa']);
+    slow = Completer();
+    final first = PanicLane.keepFresh('g', siteId: 'casa', force: true);
+    await PanicLane.keepFresh('g', siteId: 'bodega'); // cambió de sitio mientras cargaba el anterior
+    slow.complete();
+    slow = null;
+    await first;
+    await PanicLane.keepFresh('g', siteId: 'bodega');
+    expect(asked, ['casa', 'casa', 'casa', 'bodega']);
+  });
+
+  testWidgets('el caso dice a cuántos se mandó el SMS y a cuántos se confirmó, y calla si no hubo', (tester) async {
     Future<void> show(Map<String, dynamic>? p) => tester.pumpWidget(MaterialApp(home: Scaffold(body: CasePanicSms(panic: p))));
     await show({'sms_total': 3, 'sms_confirmed': 1, 'sms_at': null});
-    expect(find.textContaining('confirmado a 1 de 3, 2 sin confirmar'), findsOneWidget);
+    expect(find.textContaining('enviado a 3, confirmado a 1'), findsOneWidget);
     await show({'sms_total': null, 'sms_confirmed': null});
     expect(find.byType(Text), findsNothing);
   });

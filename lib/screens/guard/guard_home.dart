@@ -411,6 +411,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         .then((_) => PanicLane.configure(widget.profile.id)));
     _freshContacts(force: true);
     unawaited(PanicLane.resume());
+    unawaited(PanicLane.resumeSms()); // los SMS de un pánico que mandó la app sin llave
     unawaited(_recoverPanics());
     // El puesto manda: ¿este teléfono es el del turno? (sin turno gana este y las otras sesiones se cierran).
     DutyPhone.otherSince.addListener(_changed);

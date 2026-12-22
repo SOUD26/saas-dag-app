@@ -2,7 +2,7 @@
 -- Causa: los SMS salen del teléfono y el servidor no se enteraba; el teléfono contaba "a 1 persona" cuando salieron 3,
 -- y quien atiende no tenía cómo saber a quién podía faltarle el aviso.
 -- El teléfono manda su cuenta (confirmados / a cuántos se mandó) cuando el pánico ya está en el servidor y cada vez que
--- cambia. "Sin confirmar" NO es "no llegó": la red no contestó.
+-- cambia. Los que faltan por confirmar pueden haberles llegado: la red no siempre avisa.
 --   1. private.panic_sms_note: UNA regla para anotar la cuenta (solo quien presionó; los confirmados nunca bajan).
 --   2. public.panic_lane_sms: la puerta del carril del teléfono (guarda, con la llave).
 --   3. public.panic_sms_report: la puerta con sesión (supervisor, administración o guarda sin llave).
