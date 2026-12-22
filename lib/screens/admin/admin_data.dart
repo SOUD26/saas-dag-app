@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
 
 import '../../alerts/alert_engine.dart';
+import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'staff_file.dart';
@@ -128,7 +129,11 @@ class AAlert {
     this.coverSince,
     this.motor,
     this.origSeverity,
+    this.ret,
   });
+
+  /// Si la causa terminó sola: cuánto duró, qué dijo el guarda, qué registró el teléfono y el veredicto.
+  final AlertReturn? ret;
 
   /// Estado del motor nuevo de alertas (`alert_motor_estado`): solo viene si la empresa tiene el interruptor
   /// encendido. Vacío = la regla de siempre. Ver contrato v2 §3 y §9.
@@ -598,7 +603,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
           'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
-          'attend_orig_sev${engine ? ', alert_motor_estado' : ''}')
+          'attend_orig_sev${engine ? ', alert_motor_estado, alert_return_card' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
@@ -804,6 +809,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
           coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
           motor: r['alert_motor_estado'] as String?,
+          ret: AlertReturn.parse(r['alert_return_card']),
           origSeverity: r['attend_orig_sev'] as String?,
         ),
     ],

@@ -36,14 +36,16 @@ String? attendSummary(Map<String, dynamic> a) {
   final name = (a['attend_name'] as String?) ?? 'Alguien';
   final eta = attendHm(a['attend_eta'] as String?);
   switch (a['attend_state']) {
-    case 'en_camino' when a['source'] == 'panic':
-      return 'Lo atiende: $name${eta.isEmpty ? '' : ' · llegada antes de $eta'}';
+    case 'a_distancia':
+      return 'Lo atiende a distancia: $name';
     case 'en_camino':
       return 'En camino: $name${eta.isEmpty ? '' : ' · llega $eta'}';
     case 'tomada':
       return 'Tomada por $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}';
     case 'en_sitio':
       return 'En el sitio: $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}';
+    case 'tarde' when a['source'] == 'panic':
+      return 'Volvió a sonar: nadie marcó la llegada';
     case 'tarde':
       return 'Volvió a rojo: $name no cumplió a tiempo';
   }
@@ -130,12 +132,12 @@ Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = 
   final name = (a?['attend_name'] as String?) ?? 'Alguien';
   final eta = attendHm(a?['attend_eta'] as String?);
   final (IconData, Color, String) v = switch (st) {
-    // Un pánico también lo atiende monitoreo, que no se mueve de su puesto, y la alerta no dice qué rol fue: aquí se dice
-    // solo lo que vale para los dos. Quién va de verdad lo dice PanicHelpStatus (panic_events.attended_role).
-    'en_camino' when a?['source'] == 'panic' =>
-      (Icons.support_agent_rounded, kYellow, '$name lo atiende. Alguien debe marcar "Llegué al sitio"${eta.isEmpty ? '' : ' antes de las $eta'}.'),
+    // Monitoreo no se mueve de su puesto: sin hora ni llegada suya.
+    'a_distancia' => (Icons.support_agent_rounded, kYellow, '$name lo atiende a distancia, desde monitoreo: nadie va en camino todavía. A los 10 min vuelve a sonar y ahí el supervisor puede tocar "VOY EN CAMINO".'),
     'en_camino' => (Icons.directions_walk_rounded, kYellow, '$name va en camino${eta.isEmpty ? '' : ' · llega a las $eta'}. Debe marcar "Llegué al sitio".'),
     'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
+    'tarde' when a?['source'] == 'panic' =>
+      (Icons.warning_amber_rounded, AppColors.danger, 'El pánico volvió a sonar: nadie marcó "Llegué al sitio" a tiempo.'),
     'tarde' => (Icons.warning_amber_rounded, AppColors.danger, '$name no cumplió a tiempo. La alerta volvió a rojo y está en manos del administrador.'),
     _ => (Icons.visibility_rounded, kYellow, '$name la tomó${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
   };

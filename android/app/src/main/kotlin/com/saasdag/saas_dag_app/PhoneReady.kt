@@ -4,11 +4,15 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.telephony.TelephonyManager
 
 /**
  * "¿Este teléfono está preparado?": la ÚNICA lectura de los permisos y ajustes que la app necesita para que el
@@ -47,6 +51,34 @@ object PhoneReady {
         val pm = c.getSystemService(PowerManager::class.java)
         return Build.VERSION.SDK_INT < 23 || (pm?.isIgnoringBatteryOptimizations(c.packageName) ?: true)
     }
+
+    /** "Ahorro de batería" encendido: Android frena la app y la ubicación con la pantalla apagada. */
+    fun powerSave(c: Context): Boolean = c.getSystemService(PowerManager::class.java)?.isPowerSaveMode ?: false
+
+    /**
+     * ¿Está enchufado? Es lo que se muestra como "cargando". BatteryManager.isCharging dice que no con un cargador lento
+     * aunque la batería suba (visto en el Redmi el 21/12): por eso se mira el cable, no la velocidad. Nulo = no lo dice.
+     */
+    fun pluggedIn(c: Context): Boolean? = try {
+        val v = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+        if (v < 0) null else v != 0
+    } catch (_: Exception) { null }
+
+    private fun global(c: Context, key: String, missing: Int): Int =
+        try { Settings.Global.getInt(c.contentResolver, key, missing) } catch (_: Exception) { missing }
+
+    /** Datos móviles encendidos. Si el teléfono no lo dice, se toma como encendidos (no se acusa sin saber). */
+    private fun mobileData(c: Context): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 26) c.getSystemService(TelephonyManager::class.java)?.isDataEnabled ?: true
+        else global(c, "mobile_data", 1) != 0
+    } catch (_: Exception) { global(c, "mobile_data", 1) != 0 }
+
+    /** El interruptor que tiene cortado el internet ahora mismo (PowerRule.switchedOff), o nulo. */
+    fun switchedOff(c: Context): String? = PowerRule.switchedOff(
+        airplane = global(c, Settings.Global.AIRPLANE_MODE_ON, 0) == 1,
+        mobileData = mobileData(c),
+        wifi = global(c, Settings.Global.WIFI_ON, 1) != 0,
+    )
 
     fun notificationsOn(c: Context): Boolean =
         c.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() ?: true
@@ -114,6 +146,7 @@ object PhoneReady {
             "bg_location" to hasBackgroundLocation(c),
             "full_screen" to canFullScreen(c),
             "overlay" to canOverlay(c),
+            "power_save" to powerSave(c),
         )
         autostart(c)?.let { m["autostart"] = it }
         miuiPerms(c)?.let { m["miui"] = it }

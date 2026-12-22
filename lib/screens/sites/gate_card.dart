@@ -229,7 +229,7 @@ class _GateSiteCardState extends State<GateSiteCard> {
               ),
               const SizedBox(height: 10),
               SelectableText('${code.substring(0, 4)} ${code.substring(4)}',
-                  style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 4)),
+                  style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: 4)),
               if (exp != null)
                 Text('Vence a las ${timeOf(exp)} · un solo uso',
                     style: const TextStyle(color: AppColors.muted)),

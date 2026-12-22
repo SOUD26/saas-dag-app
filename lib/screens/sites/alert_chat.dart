@@ -14,7 +14,7 @@ import 'alert_attend.dart';
 import 'case_panel.dart';
 import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
-import 'site_location.dart' show MapButtons, SiteMapButtons;
+import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
 
@@ -105,7 +105,7 @@ Widget alertChatBubble(BuildContext context, Map<String, dynamic> m,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(color: AppColors.danger, borderRadius: BorderRadius.circular(10)),
               child: const Text('NUEVO',
-                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
             ),
           ],
         ]),
@@ -206,7 +206,9 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
       : cover == 'tarde'
       ? ('No llegó a la hora', AppColors.danger)
       : alert?['attend_state'] == 'en_camino'
-      ? (alert?['source'] == 'panic' ? 'Lo atienden' : 'En camino', kYellow)
+      ? ('En camino', kYellow)
+      : alert?['attend_state'] == 'a_distancia'
+      ? ('Lo atienden a distancia', kYellow)
       : alert?['attend_state'] == 'en_sitio'
       ? ('En el sitio', kYellow)
       : alert?['attend_state'] == 'tomada'
@@ -661,33 +663,33 @@ class _AlertChatPageState extends State<AlertChatPage> {
         controller: _scroll,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         children: [
-          Row(children: [
-            Expanded(
-              child: Text(_return == null ? title : '$title · ${_return!.duration}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          Text(_return == null ? title : '$title · ${_return!.duration}',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, height: 1.2)),
+          const SizedBox(height: 6),
+          Align(alignment: Alignment.centerLeft, child: alertStatusPill(a, _msgs, back: _return)),
+          // Lo primero que se lee: si lo que dijo el guarda coincide con lo que registró el teléfono.
+          if (_return != null) AlertReturnCard(info: _return!),
+          const SizedBox(height: 12),
+          if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: () => _callGuard(_loc!['phone'] as String),
+              icon: const Icon(Icons.phone_rounded),
+              label: Text('Llamar al guarda · ${_loc?['guard_name'] ?? ''}'.trim()),
             ),
-            alertStatusPill(a, _msgs, back: _return),
-          ]),
-          if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-                onPressed: () => _callGuard(_loc!['phone'] as String),
-                icon: const Icon(Icons.phone_rounded),
-                label: Text('Llamar al guarda · ${_loc?['guard_name'] ?? ''}'.trim(),
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-              ),
-            ),
-          // "Hace N min" solo dice algo mientras la alerta sigue abierta.
+            const SizedBox(height: 8),
+          ],
+          // La última ubicación del guarda solo dice algo mientras la alerta sigue abierta; si no, la del sitio.
           if (!resolved && a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
-            const SizedBox(height: 10),
+            LocationButton(lat: (_loc!['lat'] as num).toDouble(), lng: (_loc!['lng'] as num).toDouble()),
+            const SizedBox(height: 4),
             Text(
-                'Última ubicación del guarda${_loc?['beat_at'] is String ? ' · ${agoFrom(DateTime.tryParse(_loc!['beat_at'] as String))}' : ''}'
+                'Última del guarda${_loc?['beat_at'] is String ? ' · ${agoFrom(DateTime.tryParse(_loc!['beat_at'] as String))}' : ''}'
                 '${_loc?['battery_pct'] is num ? ' · batería ${_loc!['battery_pct']}%' : ''}',
-                style: const TextStyle(fontSize: 13.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
-            MapButtons(lat: (_loc!['lat'] as num).toDouble(), lng: (_loc!['lng'] as num).toDouble()),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: AppColors.muted)),
           ] else if (a?['site_id'] is String)
-            SiteMapButtons(siteId: a!['site_id'] as String),
+            SiteLocationButton(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
           alertCoverCard(a,
               busy: _busy,
@@ -701,7 +703,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
               alertId: widget.alertId,
-              onReturn: (r) {
+              onReturn: (r, _) {
                 if (mounted) setState(() => _return = r);
               },
               onChanged: _changed),

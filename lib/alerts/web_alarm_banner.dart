@@ -68,6 +68,7 @@ class _WebAlarmBannerState extends State<WebAlarmBanner> {
       return _box(
         tone: AppColors.danger,
         icon: Icons.notifications_off_rounded,
+        solid: true,
         title: 'Este navegador todavía NO suena',
         body: 'Un pánico o una alarma roja no le va a sonar aquí hasta que lo active. $_closed',
         action: 'Activar sonido y avisos',
@@ -77,9 +78,10 @@ class _WebAlarmBannerState extends State<WebAlarmBanner> {
     if (!s.sound) {
       return _box(
         tone: AppColors.warn,
+        solid: true,
         icon: Icons.volume_off_rounded,
-        title: 'El sonido está en pausa hasta que toque la página',
-        body: 'El navegador lo exige cada vez que la página se carga. Mientras tanto solo verá la notificación.',
+        title: 'Sin sonido: una alarma ahora no se oye',
+        body: 'El navegador lo pide cada vez que se abre la página. Toque el botón y queda activado.',
         action: 'Activar sonido',
         onAction: _enable,
       );
@@ -133,32 +135,42 @@ class _WebAlarmBannerState extends State<WebAlarmBanner> {
     required String body,
     String? action,
     VoidCallback? onAction,
+    bool solid = false, // sin sonido: franja llena, para que no pase por un aviso más
   }) {
+    final ink = solid ? Colors.white : AppColors.ink;
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: tone.withValues(alpha: 0.08),
+        color: solid ? tone : tone.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: tone, width: 2),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: tone),
+          Icon(icon, color: solid ? Colors.white : tone, size: solid ? 28 : 24),
           const SizedBox(width: 10),
-          Expanded(child: Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: tone))),
+          Expanded(child: Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: solid ? Colors.white : tone))),
         ]),
         const SizedBox(height: 4),
-        Text(body, style: const TextStyle(fontSize: 15, height: 1.3, color: AppColors.ink)),
+        Text(body, style: TextStyle(fontSize: 15, height: 1.3, color: ink)),
         if (action != null) ...[
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-              onPressed: onAction,
-              child: Text(action),
-            ),
+            child: solid
+                ? FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 52), backgroundColor: Colors.white, foregroundColor: tone),
+                    onPressed: onAction,
+                    icon: const Icon(Icons.volume_up_rounded),
+                    label: Text(action),
+                  )
+                : OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: onAction,
+                    child: Text(action),
+                  ),
           ),
         ],
       ]),

@@ -111,7 +111,7 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
                     ),
                     TextButton(
                       onPressed: _update,
-                      child: Text(_how, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                      child: Text(_how, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                     ),
                   ],
                 ),

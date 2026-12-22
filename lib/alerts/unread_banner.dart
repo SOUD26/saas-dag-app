@@ -42,7 +42,7 @@ class UnreadAlertsBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   header,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: tone),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: tone),
                 ),
               ),
             ]),
@@ -80,7 +80,7 @@ class UnreadAlertsBanner extends StatelessWidget {
                         decoration: BoxDecoration(
                             color: u.dispute ? AppColors.warn : AppColors.danger, borderRadius: BorderRadius.circular(10)),
                         child: Text('${u.count}',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                       ),
                     const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
                   ]),

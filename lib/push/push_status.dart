@@ -276,7 +276,7 @@ class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBinding
           const SizedBox(width: 10),
           Expanded(
             child: Text(title,
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: alert ? tone : AppColors.ink)),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: alert ? tone : AppColors.ink)),
           ),
         ]),
         const SizedBox(height: 4),

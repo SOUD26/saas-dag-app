@@ -166,8 +166,8 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: const Color(0xFFF3F4F6), borderRadius: BorderRadius.circular(12), border: Border.all(color: lbl.$2, width: 2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(lbl.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: lbl.$2)),
-        Text(_consNames[c['kind']] ?? '', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+        Text(lbl.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: lbl.$2)),
+        Text(_consNames[c['kind']] ?? '', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
         if ((c['damage_description'] as String?)?.isNotEmpty == true)
           Text('Equipo: ${c['damage_description']} · monto estimado ${c['damage_amount']}', style: const TextStyle(fontSize: 17)),
         Text('"${c['note']}"', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
@@ -247,9 +247,9 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     return GuardCard(
       border: st.$2,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(st.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: st.$2)),
+        Text(st.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: st.$2)),
         Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${_faultNames[f['fault_type']] ?? 'Falta'}',
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         Text('${f['title'] ?? 'Alerta'}${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
         Text('Registrada por ${_role(f['recorded_role'] as String?)}${f['recorded_by'] != null ? ' ${f['recorded_by']}' : ''} · ${_when(f['recorded_at'] as String?)}',
             style: const TextStyle(fontSize: 16, color: gSoft)),

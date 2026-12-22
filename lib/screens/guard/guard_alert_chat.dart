@@ -200,7 +200,7 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
     return GuardPage(
       title: 'Mi supervisor',
       children: [
-        Text(_thread['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+        Text(_thread['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         if (_thread['site'] != null)
           Text(_thread['site'] as String, style: const TextStyle(fontSize: 17, color: gSoft)),
         const SizedBox(height: 10),

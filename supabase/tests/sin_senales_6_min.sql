@@ -64,22 +64,21 @@ begin
   delete from public.alerts where source = 'presence' and guard_id = g;
   delete from public.push_outbox where company_id = co;
 
-  -- 1 minuto (para pruebas)
+  -- Lo mínimo que se puede poner: 2 latidos (2026-12-22; antes se podía 1 min y un latido tarde bastaba para la alerta)
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  perform public.set_site_alert_timing(s, 'silent', 60, 360);
+  perform public.set_site_alert_timing(s, 'silent', 360, 660);
   reset role;
-  r := r || ' | M1 el administrador puede bajar a 1 min: ' ||
-       case when (select orange_s = 60 and red_s = 360 from private.presence_rule('silent', s)) then 'ok' else 'FALLA' end;
-  update public.guard_presence set last_beat_at = now() - interval '40 seconds' where guard_id = g;
+  r := r || ' | M1 el administrador puede poner el mínimo, 6 min: ' ||
+       case when (select orange_s = 360 and red_s = 660 from private.presence_rule('silent', s)) then 'ok' else 'FALLA' end;
+  update public.guard_presence set last_beat_at = now() - interval '4 minutes' where guard_id = g;
   n := private.presence_tick();
-  r := r || ' | M2 a los 40 s no hay alerta: ' ||
+  r := r || ' | M2 con UN latido perdido (4 min) no hay alerta: ' ||
        case when not exists (select 1 from public.alerts where source = 'presence' and guard_id = g) then 'ok' else 'FALLA' end;
-  update public.guard_presence set last_beat_at = now() - interval '75 seconds' where guard_id = g;
+  update public.guard_presence set last_beat_at = now() - interval '7 minutes' where guard_id = g;
   n := private.presence_tick();
-  r := r || ' | M3 a ~1 min sale la alerta, sin despertar (no daría tiempo): ' ||
-       case when (select count(*) = 1 from public.alerts where source = 'presence' and guard_id = g and title = 'Sin señales del guarda')
-             and not exists (select 1 from public.push_outbox where company_id = co and kind = 'wake') then 'ok' else 'FALLA' end;
+  r := r || ' | M3 con dos perdidos sale la alerta: ' ||
+       case when (select count(*) = 1 from public.alerts where source = 'presence' and guard_id = g and title = 'Sin señales del guarda') then 'ok' else 'FALLA' end;
   r := r || ' | M4 avisa al supervisor una vez: ' ||
        case when (select count(*) = 1 from public.push_outbox where company_id = co and user_id = sup and kind = 'alert') then 'ok' else 'FALLA' end;
   -- vuelve a reportar con regularidad: se cierra sola
@@ -93,9 +92,9 @@ begin
   -- límites
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  begin perform public.set_site_alert_timing(s, 'silent', 30, 400); r := r || ' | L1 menos de 1 min se rechaza: FALLA';
-  exception when sqlstate '22023' then r := r || ' | L1 menos de 1 min se rechaza: ok'; end;
-  begin perform public.set_site_alert_timing(s, 'silent', 60, 300); r := r || ' | L2 el rojo sigue 5 min después: FALLA';
+  begin perform public.set_site_alert_timing(s, 'silent', 60, 660); r := r || ' | L1 menos de 2 latidos se rechaza: FALLA';
+  exception when sqlstate '22023' then r := r || ' | L1 menos de 2 latidos se rechaza: ok'; end;
+  begin perform public.set_site_alert_timing(s, 'silent', 600, 660); r := r || ' | L2 el rojo sigue 5 min después: FALLA';
   exception when sqlstate '22023' then r := r || ' | L2 el rojo sigue 5 min después: ok'; end;
   reset role;
   raise exception E'\nINFORME:\n%', replace(r, ' | ', E'\n');

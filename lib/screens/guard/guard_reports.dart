@@ -164,7 +164,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                     textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, color: gSoft)),
                 Text(point,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: gInk)),
+                    style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: gInk)),
                 const SizedBox(height: 10),
                 if (request && by != null)
                   Text('Lo pide: $by', textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
@@ -246,7 +246,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
                       withIssue
                           ? (request ? '¿Qué pasa?' : '¿Qué pasa en $point?')
                           : (request ? '¿Todo en orden?' : '¿Todo en orden en $point?'),
-                      style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                      style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: gInk)),
                   const SizedBox(height: 10),
                   if (withIssue) ...[
                     TextField(
@@ -417,7 +417,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text('¿Por qué no puede tomar la foto?',
-                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: gInk)),
                 const SizedBox(height: 6),
                 const Text('Le llega a quien la pidió. Escoja una razón o escriba la suya.',
                     style: TextStyle(fontSize: 17, color: gSoft, height: 1.3)),
@@ -536,7 +536,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
               const SizedBox(width: 10),
               Expanded(
                 child: Text(request ? 'Piden foto: $point' : 'Foto: $point',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color)),
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: color)),
               ),
             ],
           ),

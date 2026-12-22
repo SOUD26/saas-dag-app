@@ -58,7 +58,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(12)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color ?? AppColors.ink)),
+          Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: color ?? AppColors.ink)),
           Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           if (sub != null) Text(sub, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
         ]),
@@ -108,7 +108,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: Text('${f['name']}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900))),
+            Expanded(child: Text('${f['name']}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
             if (idle)
               const Pill('Sin actividad', AppColors.danger)
             else

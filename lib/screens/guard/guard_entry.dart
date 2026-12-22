@@ -98,7 +98,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
             child: Padding(
               padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Text('Anunciados para hoy', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+                const Text('Anunciados para hoy', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: q,
@@ -371,7 +371,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text('Entrar sin $_ruleDoc', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+          title: Text('Entrar sin $_ruleDoc', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -780,7 +780,7 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
         TextField(
           controller: _plate,
           textCapitalization: TextCapitalization.characters,
-          style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: 2),
+          style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700, letterSpacing: 2),
           textAlign: TextAlign.center,
           // Ejemplo claramente de ayuda (gris y con "Ej."), para que no parezca una placa ya escrita (#M31).
           decoration: const InputDecoration(

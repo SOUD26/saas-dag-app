@@ -88,7 +88,7 @@ class _GateLinkPageState extends State<GateLinkPage> {
           autofocus: widget.code == null,
           textCapitalization: TextCapitalization.characters,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w900, letterSpacing: 6),
+          style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w700, letterSpacing: 6),
           decoration: const InputDecoration(hintText: 'ABCD2345'),
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _clean.length == 8 ? _link() : null,

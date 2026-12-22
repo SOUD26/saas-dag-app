@@ -47,8 +47,8 @@ const _respLabel = {
 
 /// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
 /// lo que está en manos del administrador o por decidir sigue abierto y se dice.
-String emptyPendingText({required int held, required int decide}) {
-  final open = held + decide;
+String emptyPendingText({required int held, required int decide, int back = 0, int going = 0}) {
+  final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
       ? 'Nada por atender por ti, pero 1 sigue abierta.'
@@ -180,6 +180,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     return (m == 'tomada' || m == 'en_sitio') && !_held(a);
   }
 
+  /// La señal volvió sola y falta que el guarda conteste: se ve gris, no suma y no es "atendida".
+  static bool _backAlone(Map<String, dynamic> a) => a['alert_motor_estado'] == 'volvio_sola';
+
+  static AlertReturn? _ret(Map<String, dynamic> a) => AlertReturn.parse(a['alert_return_card']);
+
   int get pendingCount => _rows.where(_pending).length;
 
   Future<void> reload() async {
@@ -192,7 +197,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
               'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
-              '${engine ? ', alert_motor_estado' : ''}');
+              '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
       // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
       q = engine
           ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
@@ -206,6 +211,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               _whenPossible(r) ||
               _toDecide(r) ||
               _inProgress(r) ||
+              _backAlone(r) ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
@@ -414,7 +420,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
     final red = a['severity'] == 'red';
     final cover = a['cover_state'] as String?;
-    final color = done ? AppColors.muted : (red ? AppColors.danger : (a['severity'] == 'yellow' ? kYellow : kOrange));
+    final ret = _ret(a);
+    final back = _backAlone(a);
+    final color = done || back ? AppColors.muted : (red ? AppColors.danger : (a['severity'] == 'yellow' ? kYellow : kOrange));
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
@@ -427,7 +435,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       padding: const EdgeInsets.only(bottom: 8),
       // Alerta roja pendiente: respira por dentro de su tarjeta.
       child: BreathingSurface(
-        active: red && !done,
+        active: red && !done && !back,
         radius: 12,
         child: Material(
           color: color.withValues(alpha: 0.06),
@@ -445,7 +453,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 Icon(
                     done
                         ? Icons.check_circle_rounded
-                        : (red ? Icons.error_rounded : Icons.warning_rounded),
+                        : back
+                            ? Icons.hourglass_top_rounded
+                            : (red ? Icons.error_rounded : Icons.warning_rounded),
                     color: done ? kOk : color,
                     size: 22),
                 const SizedBox(width: 10),
@@ -453,17 +463,17 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(a['title'] as String? ?? '',
-                            maxLines: 1,
+                        Text('${a['title'] ?? ''}${ret == null ? '' : ' · ${ret.duration}'}',
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style:
                                 const TextStyle(fontWeight: FontWeight.w800)),
+                        if (ret != null) ReturnVerdictLine(ret),
                         Text(
                           a['case_state'] == 'closed'
                               ? '$sub · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}${a['closed_role'] == 'system' ? '' : ' (${a['closed_name'] ?? ''})'}'
-                              // El detalle ya trae "sin señal de X a Y (N min) · volvió sola" (lo escribe el servidor).
-                              : a['alert_motor_estado'] == 'volvio_sola'
-                                  ? '$sub · ${a['detail'] ?? 'Volvió sola'}'
+                              : back
+                                  ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
                               : cover == 'en_camino'
                                   ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}'
                               : cover == 'cubierto'
@@ -473,7 +483,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                               : attendSummary(a) != null
                                   ? '$sub · ${attendSummary(a)}'
                               : a['case_state'] == 'escalated'
-                                  ? '$sub · ${a['escalated_auto'] == true ? 'Nadie la atendió, pasó al administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
+                                  ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Nadie la atendió, pasó al administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
                                       ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
@@ -499,7 +509,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
                       const SizedBox(width: 4),
                       Text(unread == 1 ? 'Nuevo' : '$unread nuevos',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
                     ]),
                   ),
                 if (_busy.contains(id))
@@ -555,7 +565,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final decide = _rows.where(_toDecide).toList();
     final maybe = _rows.where(_whenPossible).toList();
     final going = _rows.where(_inProgress).toList();
-    final done = _rows.where((r) => !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r) && !_inProgress(r)).toList();
+    final back = _rows.where((r) => _backAlone(r) && !_held(r)).toList();
+    final done = _rows.where((r) => !_backAlone(r) && !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r) && !_inProgress(r)).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -590,15 +601,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
                   Icon(
-                      held.isEmpty && decide.isEmpty
+                      held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
                       color: held.isEmpty && decide.isEmpty
-                          ? kOk
+                          ? (back.isEmpty && going.isEmpty ? kOk : AppColors.muted)
                           : AppColors.danger),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text(emptyPendingText(held: held.length, decide: decide.length),
+                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length),
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               )
@@ -607,12 +618,21 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
             ],
+            if (back.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('$kBackAloneTitle (${back.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.muted)),
+              const SizedBox(height: 2),
+              const Text(kBackAloneHint, style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in back) _tile(a, done: false),
+            ],
             if (going.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('En curso (${going.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('Alguien ya va o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
+              const Text('Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in going) _tile(a, done: false),

@@ -237,7 +237,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     final fault = a['case_outcome'] == 'fault';
     final (String, Color) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
-      'escalated' => (a['escalated_auto'] == true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
+      'escalated' => (a['escalated_auto'] == true && AlertReturn.parse(a['alert_return_card'])?.needsPerson != true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
       _ => (a['review_pending'] == true ? 'Por revisar · ${faultLabel(a['suggested_fault'] as String?)}' : 'Abierto', a['review_pending'] == true ? kOrange : AppColors.navy),
     };
     final created = DateTime.tryParse(a['created_at'] as String? ?? '');

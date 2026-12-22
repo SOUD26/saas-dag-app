@@ -40,7 +40,13 @@ object BeatStore {
             .remove("sleptFrom").remove("lastResult").remove("lastOkAt").remove("lastStoredAt").remove("authBad")
             .remove("dutySince").remove("noDutySince").remove("noDutyLast")
             .remove("lastTickBattery").remove("offAt").remove("offBattery").remove("power")
-            .remove("failSince").remove("failCount").remove("failAirplane").remove("failBattery").apply()
+            .also { forgetOffline(it) }.apply()
+    }
+
+    /** Olvida el corte de internet que se venía contando. */
+    private fun forgetOffline(e: SharedPreferences.Editor) {
+        e.remove("failSince").remove("failCount").remove("failBattery")
+            .remove("cutReason").remove("cutFrom").remove("cutMs").remove("cutOn").remove("cutTo").remove("dataOff")
     }
 
     /** Datos para mandar el latido sin sesión. La llave es la del teléfono (la misma del pánico sin sesión). */
@@ -131,12 +137,13 @@ object BeatStore {
             sp.getLong("offAt", 0L), sp.getInt("offBattery", -1), sp.getLong("lastTick", 0L), sp.getInt("lastTickBattery", -1),
             System.currentTimeMillis() - SystemClock.elapsedRealtime()
         )
+        val offAt = sp.getLong("offAt", 0L)
+        val lastTick = sp.getLong("lastTick", 0L)
         val before = PowerRule.beforeBoot(
-            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), sp.getBoolean("failAirplane", false),
-            sp.getInt("failBattery", -1), sp.getLong("offAt", 0L), sp.getLong("lastTick", 0L), MIN_OFFLINE_MS
+            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), cut(sp, maxOf(offAt, lastTick)),
+            sp.getInt("failBattery", -1), offAt, lastTick, MIN_OFFLINE_MS, sp.getBoolean("dataOff", false)
         )
-        sp.edit().remove("offAt").remove("offBattery").remove("failSince").remove("failCount").remove("failAirplane")
-            .remove("failBattery").apply()
+        sp.edit().remove("offAt").remove("offBattery").also { forgetOffline(it) }.apply()
         forgetTick(c)
         (before ?: r)?.let { keepReport(c, it) }
     }
@@ -156,13 +163,56 @@ object BeatStore {
         return o
     }
 
-    /** Un envío no salió (sin señal). [airplane] = el modo avión estaba puesto en ese intento. */
-    fun sendFailed(c: Context, airplane: Boolean) {
+    /** Un envío no salió (sin señal). [off] = el interruptor que lo tiene cortado en este momento (PowerRule.switchedOff). */
+    fun sendFailed(c: Context, off: String?) {
         val sp = p(c)
-        val e = sp.edit().putInt("failCount", sp.getInt("failCount", 0) + 1)
-        if (sp.getLong("failSince", 0L) == 0L) e.putLong("failSince", System.currentTimeMillis()).putInt("failBattery", battery(c))
-        if (airplane) e.putBoolean("failAirplane", true)
-        e.apply()
+        sp.edit().putInt("failCount", sp.getInt("failCount", 0) + 1).apply()
+        offline(c, off)
+    }
+
+    /**
+     * El teléfono está sin internet. Lo llama PhoneWatch en el momento en que se corta y cada envío que falla: anota desde
+     * cuándo (solo la primera vez) y qué interruptor lo cortó. commit(): si apagan el teléfono enseguida, queda anotado.
+     */
+    fun offline(c: Context, off: String?) = synchronized(this) {
+        val hand = off?.takeIf { PowerRule.byHand(it) }
+        val sp = p(c)
+        val now = System.currentTimeMillis()
+        val e = sp.edit()
+        if (sp.getLong("failSince", 0L) == 0L) e.putLong("failSince", now).putInt("failBattery", battery(c))
+        if (off == "sin_datos") e.putBoolean("dataOff", true)
+        val on = sp.getLong("cutOn", 0L)
+        if (hand != null && on == 0L) {
+            e.putLong("cutOn", now).remove("cutTo")
+            if (sp.getString("cutReason", null) == null) e.putString("cutReason", hand).putLong("cutFrom", now)
+        } else if (hand == null && on > 0L) {
+            endCut(e, sp, now)
+        }
+        e.commit()
+        Unit
+    }
+
+    /** Volvió el internet: el corte a mano terminó aquí. El reporte se queda hasta que el servidor lo reciba. */
+    fun online(c: Context) = synchronized(this) {
+        val sp = p(c)
+        if (sp.getLong("cutOn", 0L) > 0L) sp.edit().also { endCut(it, sp, System.currentTimeMillis()) }.commit()
+        Unit
+    }
+
+    /** Hay un corte de internet contado que el servidor todavía no sabe. */
+    fun waiting(c: Context): Boolean = p(c).getLong("failSince", 0L) > 0L
+
+    private fun endCut(e: SharedPreferences.Editor, sp: SharedPreferences, now: Long) {
+        val on = sp.getLong("cutOn", 0L)
+        e.putLong("cutMs", sp.getLong("cutMs", 0L) + (now - on).coerceAtLeast(0L)).putLong("cutTo", now).remove("cutOn")
+    }
+
+    /** El corte a mano contado hasta [now]. Quitarlo y ponerlo otra vez sin que salga ningún latido suma: es el mismo corte. */
+    private fun cut(sp: SharedPreferences, now: Long): PowerRule.Cut? {
+        val reason = sp.getString("cutReason", null) ?: return null
+        val on = sp.getLong("cutOn", 0L)
+        val ms = sp.getLong("cutMs", 0L) + if (on > 0L) (now - on).coerceAtLeast(0L) else 0L
+        return PowerRule.Cut(reason, sp.getLong("cutFrom", 0L), ms, if (on > 0L) 0L else sp.getLong("cutTo", 0L))
     }
 
     /**
@@ -176,9 +226,10 @@ object BeatStore {
         if (kept != null) {
             try { return JSONObject(kept) } catch (_: Exception) {}
         }
+        val now = System.currentTimeMillis()
         val r = PowerRule.offline(
-            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), sp.getBoolean("failAirplane", false),
-            sp.getInt("failBattery", -1), System.currentTimeMillis(), MIN_OFFLINE_MS
+            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), cut(sp, now),
+            sp.getInt("failBattery", -1), now, MIN_OFFLINE_MS, sp.getBoolean("dataOff", false)
         )
         return if (r != null) toJson(r) else JSONObject().put("v", 1)
     }
@@ -196,7 +247,7 @@ object BeatStore {
     fun delivered(c: Context, body: String, stored: Boolean, onDuty: Boolean, at: Long) {
         val e = p(c).edit().putString("lastResult", body).putLong("lastOkAt", at).putBoolean("authBad", false).remove("sleptFrom")
             // El servidor ya recibió el dato del teléfono que viajaba en este latido.
-            .remove("power").remove("failSince").remove("failCount").remove("failAirplane").remove("failBattery")
+            .remove("power").also { forgetOffline(it) }
         if (stored) e.putLong("lastStoredAt", at)
         if (stored && onDuty) e.remove("noDutySince").remove("noDutyLast")
         e.apply()

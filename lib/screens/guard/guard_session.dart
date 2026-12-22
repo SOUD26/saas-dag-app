@@ -171,15 +171,18 @@ class GuardSession extends ChangeNotifier {
           Map<String, dynamic>.from(d as Map),
       ];
 
-  /// Último pánico del guarda (24 h) que todavía no tiene parte del incidente. Se oculta si el parte
-  /// ya está en la cola esperando señal.
-  Map<String, dynamic>? get pendingReport {
-    final p = ctx?['pending_report'];
-    if (p is! Map) return null;
-    final id = p['panic_id'];
-    if (store.outbox.any((o) => o.kind == 'incident' && o.params['p_panic_id'] == id)) return null;
-    if (store.doneReports.contains(id)) return null;
-    return Map<String, dynamic>.from(p);
+  /// Todos los pánicos del guarda que todavía no tienen informe, el más nuevo primero. No sale el que ya está
+  /// en la cola esperando señal. Un servidor anterior solo da el último (`pending_report`).
+  List<Map<String, dynamic>> get pendingReports {
+    final all = ctx?['pending_reports'];
+    final one = ctx?['pending_report'];
+    return [
+      for (final p in all is List ? all : [if (one is Map) one])
+        if (p is Map &&
+            !store.doneReports.contains(p['panic_id']) &&
+            !store.outbox.any((o) => o.kind == 'incident' && o.params['p_panic_id'] == p['panic_id']))
+          Map<String, dynamic>.from(p),
+    ];
   }
 
   /// Conversaciones de las alertas del guarda (se bajan con cada actualización; sin señal quedan las últimas).
@@ -416,9 +419,10 @@ class GuardSession extends ChangeNotifier {
     final postId = duty['post_id'] as String?;
     if (postId != null && postById(postId) != null) {
       // El teléfono no tenía el turno y el servidor sí: se recupera con la hora real de recepción (no la de ahora) y
-      // se le dice al guarda que lo que anotó sin señal antes pudo perderse.
+      // se le dice al guarda que lo que anotó sin señal antes pudo perderse. Si la recepción la acaba de enviar este
+      // mismo teléfono (la tenía retenida y el servidor por fin la aceptó), no se perdió nada: no se avisa.
       store.setDuty(postId, since: DateTime.tryParse('${duty['since']}'));
-      store.setRecovered(DateTime.now());
+      if (!store.sentKinds.contains('handover')) store.setRecovered(DateTime.now());
     }
   }
 
@@ -458,6 +462,23 @@ class GuardSession extends ChangeNotifier {
     }
     notifyListeners();
     return r;
+  }
+
+  /// Recibe ([reception]) o entrega un puesto. El teléfono anota el cambio ANTES de enviarlo: al confirmar, el servidor
+  /// contesta con el puesto ya cambiado y, si el teléfono no lo tiene anotado, parece un turno que se perdió y sale un
+  /// aviso falso ("Su turno se recuperó del servidor" al recibir, "Su inicio no quedó registrado" al entregar).
+  /// Si el servidor no lo acepta, el teléfono vuelve a como estaba.
+  Future<void> handover(GuardOp op, {required String postId, required bool reception}) async {
+    final before = store.dutyRaw;
+    await enqueue(op);
+    await store.setDuty(reception ? postId : null, since: op.at);
+    await sync();
+    if (![...store.held, ...store.rejected].any((o) => o.id == op.id)) return;
+    if (before != null) {
+      await store.restoreDuty(before);
+    } else if (reception) {
+      await store.setDuty(null);
+    }
   }
 
   Future<void> enqueue(GuardOp op) async {

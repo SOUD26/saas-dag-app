@@ -108,7 +108,7 @@ class _GuardInsidePageState extends State<GuardInsidePage> {
                     Expanded(
                       child: Text(_title(e),
                           style: const TextStyle(
-                              fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()])),
+                              fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()])),
                     ),
                     if (!e.synced)
                       const Icon(Icons.cloud_off_rounded, color: gAmber, size: 26),

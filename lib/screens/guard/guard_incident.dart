@@ -53,7 +53,7 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
                   border: Border.all(color: sel ? c : const Color(0xFFD0D5DD), width: 2),
                 ),
                 child: Text(label,
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: sel ? Colors.white : gInk)),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: sel ? Colors.white : gInk)),
               ),
             ),
           ),

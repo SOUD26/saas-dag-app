@@ -6,7 +6,7 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, smallOutline;
 import '../supervisor/site_board.dart' show SiteLevel, SiteLevels;
 import 'share_location.dart';
-import 'site_location.dart' show openInGoogleMaps;
+import 'site_location.dart' show openLocation;
 
 /// Lo que muestra la tarjeta de un sitio en la lista y en el mapa (ya calculado, sin consultas).
 class SiteCardInfo {
@@ -607,9 +607,9 @@ class SiteMapSummary extends StatelessWidget {
         const SizedBox(height: 8),
         OutlinedButton.icon(
           style: smallOutline(),
-          onPressed: () => openInGoogleMaps(context, s.lat!, s.lng!),
-          icon: const Icon(Icons.navigation_rounded),
-          label: const Text('Ir al sitio'),
+          onPressed: () => openLocation(context, s.lat!, s.lng!),
+          icon: const Icon(Icons.location_on_rounded),
+          label: const Text('Ubicación'),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
