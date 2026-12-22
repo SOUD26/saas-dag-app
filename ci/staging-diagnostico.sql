@@ -22,7 +22,23 @@ select slot_name, plugin, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_
 select count(*) esperando_bloqueo from pg_locks where not granted;
 \echo '== 6. Autovacuum corriendo ahora'
 select pid, now()-xact_start desde, left(query,90) q from pg_stat_activity where query like 'autovacuum:%';
-\echo '== 7. Desde cuándo está lento: relojes por hora (últimas 12 h)'
-select date_trunc('hour', d.start_time) hora, count(*) corridas, round(avg(extract(epoch from (d.end_time-d.start_time)))::numeric,2) medio_s,
+\echo '== 7. Desde cuándo está lento: 40 vueltas de reloj de cada tramo (por el índice, sin leer todo el registro)'
+with t as (select max(runid) hasta from cron.job_run_details)
+select min(d.start_time) desde, count(*) corridas, round(avg(extract(epoch from (d.end_time-d.start_time)))::numeric,2) medio_s,
        round(max(extract(epoch from (d.end_time-d.start_time)))::numeric,2) max_s, count(*) filter (where d.status='failed') fallos
-  from cron.job_run_details d where d.start_time > now()-interval '12 hours' group by 1 order by 1;
+  from t cross join generate_series(0, 23) n
+  join lateral (select * from cron.job_run_details x where x.runid <= t.hasta - n * 1000 order by x.runid desc limit 40) d on true
+ group by n order by 1;
+\echo '== 8. ¿Falta CPU o falta disco? Cálculo puro, sin leer ninguna tabla (sano: unos 0,1 s)'
+\timing on
+select count(*) from generate_series(1, 1000000);
+select count(*) from generate_series(1, 1000000);
+\timing off
+\echo '== 9. En qué se va el tiempo de la base (porcentaje de un procesador, desde el reinicio de estadísticas)'
+select case when query ilike '%cron.job_run_details%' then 'relojes: anotar cada vuelta'
+            when query ~* '^\s*select private\.\w+(_tick|_watch|_cleanup)\(' then 'relojes: trabajo'
+            when query ilike '%pgrst%' then 'app, web y pruebas'
+            when query ilike '%wal->>%' or query ilike '%realtime%' then 'avisos en vivo (Realtime)' else 'otros' end grupo,
+       sum(calls) llamadas, round(sum(total_exec_time)::numeric/1000) total_s,
+       round((100*sum(total_exec_time)/1000/extract(epoch from (now()-(select stats_reset from pg_stat_statements_info))))::numeric,1) porcentaje
+  from pg_stat_statements group by 1 order by 3 desc;
