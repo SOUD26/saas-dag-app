@@ -55,6 +55,43 @@
   - "Sitio sin números de emergencia": si el sitio vuelve a quedarse sin números nace una alerta NUEVA (antes se revivía la vieja).
   - Pruebas: `supabase/tests/la_alarma_se_repite.sql`, `test/la_alarma_se_repite_test.dart` y pasos 0, 1 y 8 del simulacro.
 
+## La causa terminó: "volvió sola" (2026-12-21, caso real #324)
+**Problema:** la escalera solo preguntaba "¿alguien respondió?". El teléfono volvió a las 16:57 y a las 17:00 la alerta pasó igual al administrador con número de caso; a las 17:03 la cerró el sistema como "Justificada". Ninguna función era dueña de "la causa terminó".
+
+**Regla y dueñas** (vigiladas por R6 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
+- Leer: `private.alert_cause_over(alerta)`. La usan TODOS los relojes que suben una alerta (`case_escalate_tick`, `alert_escalate_unreachable`, `alert_auto_escalate`, `attend_tick`, `cover_arrival_tick`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
+- Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera).
+- Quién la tiene: `alert_needs_person`. Lo que ya subió al administrador, a mano o por reloj, nunca se congela ni se cierra solo.
+- Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
+- Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
+- Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
+- Texto de una alerta cerrada en pantalla: `closedLabel` (`lib/alerts/alert_return.dart`). Lo que cerró el sistema dice "Se cerró sola", nunca "Justificada".
+
+| Evento | Lo abre | Lo cierra | A quién le llega | Si falta teléfono, señal o permiso |
+|---|---|---|---|---|
+| Sin señales / fuera del puesto / sin ubicación | `presence_check` | la señal que vuelve (`alert_cause_end`) si todavía no subió, o una persona | escalera normal | sigue escalando mientras dure |
+| La señal vuelve cuando el caso YA subió al administrador (a mano o por reloj; los 3 tipos) | el reloj que la subió o la persona que la pasó | **solo una persona** (`case_close`) | sigue en la lista del administrador con su número, y suena hasta que alguien la atienda. Al guarda se le pregunta igual; su respuesta y el dato del teléfono quedan en el caso | igual: tampoco la cierra entregar el puesto. Si nadie del sitio tiene dónde oír, la alerta sube al nacer y también la cierra una persona |
+| Pregunta "¿Qué pasó?" (solo Sin señales) | `alert_return_settle`, una vez por regreso | la respuesta del guarda (`guard_return_answer`, idempotente por alerta) | guarda: aviso `que_paso` y franja en Inicio | sin permiso de avisos sale igual al abrir la app; la respuesta sin señal espera en la cola |
+| Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía que coincide si todavía no subió | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
+| Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | ver la fila siguiente |
+| Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
+| Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
+| Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |
+
+**Si alguien ya la tomó** ("Lo llamo ahora", "Voy a cubrir"): cuando la señal vuelve, el plazo vencido no la sube y nadie recibe un número de caso. El viaje no se cancela solo: el supervisor sigue en camino hasta que marque "Llegué" o lo suelte. Si el guarda no contesta en 10 min o la señal se vuelve a ir, el plazo vuelve a contar.
+
+**Entrega de puesto:** cerrar el turno no borra una pregunta sin contestar ni una revisión pendiente (`alert_return_holds`).
+
+**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+
+**El teléfono nunca exonera solo (revisión del 2026-12-21):** coincide solo si el motivo es el mismo Y explica todo el corte, de inicio a fin. Manda el PRIMER motivo: modo avión y luego reiniciar sigue siendo modo avión (`PowerRule.beforeBoot`), y el apagado vale solo hasta que el teléfono encendió. "App cerrada" y "apagado brusco" no prueban nada: se pregunta igual y queda "Sin comprobar". Sin dato, también.
+
+**Publicación:** primero la migración, después el APK. Un APK anterior no manda el dato ni sabe preguntar: su alerta se pausa al volver y se cierra sola cuando los latidos son estables.
+
+**Reincidente:** una verificación ya justificada o marcada falsa alarma no cuenta como falta (`AVerif.countsAsFault`).
+
+**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno.
+
 ## Pánico con carril propio en el teléfono (2026-12-21, PR 4 del plan de arreglos; migración `20261221224300_panico_carril_propio`)
 Causa que arregla: el pánico del guarda viajaba por la cola de todos los registros (reintento cada 45 s, detrás de un registro trabado), dependía de la pantalla abierta y de la sesión, y la pantalla decía "PÁNICO ENVIADO" al tocar el botón. El supervisor no tenía botón de pánico.
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
@@ -52,7 +53,7 @@ class AlertTile extends StatelessWidget {
   }
 
   Widget _tile(BuildContext context, int unread) {
-    final color = sevColor(a.severity);
+    final color = a.backAlone ? AppColors.muted : sevColor(a.severity);
     // Reincidente solo se marca en casos abiertos: en uno ya cerrado no hay nada que accionar.
     final repeat = a.pending && a.guardId != null && d.repeatGuards.contains(a.guardId);
     final firstLine = (a.detail ?? '').split('\n').first;
@@ -72,13 +73,13 @@ class AlertTile extends StatelessWidget {
     final badges = <Widget>[
       if (unreadBadge != null) unreadBadge,
       if (a.pending) ...[
-        Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
+        if (a.backAlone) const Pill('Volvió sola', AppColors.muted) else Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
         if (a.escalated)
           Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger)
         else if (a.reviewPending)
           const Pill('Por revisar', AppColors.warn),
       ] else
-        Pill(a.caseOutcome == 'fault' ? 'Falta del guarda' : 'Justificada',
+        Pill(closedLabel(a.caseOutcome, a.closedRole),
             a.caseOutcome == 'fault' ? AppColors.danger : AppColors.muted),
       if (repeat) const Pill('Reincidente', AppColors.danger),
     ];
@@ -86,7 +87,7 @@ class AlertTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
-        breathing: a.pending && a.severity == 'red' && unread == 0,
+        breathing: a.pending && !a.backAlone && a.severity == 'red' && unread == 0,
         onTap: () => showAlertSheet(context, d, a, reload),
         padding: EdgeInsets.zero,
         child: IntrinsicHeight(
@@ -175,7 +176,7 @@ class _AlertRow extends StatelessWidget {
       valueListenable: AlertLive.instance.unread,
       builder: (context, _, __) {
         final unread = AlertLive.instance.unreadOf(a.id);
-        final color = a.pending ? sevColor(a.severity) : AppColors.muted;
+        final color = a.pending && !a.backAlone ? sevColor(a.severity) : AppColors.muted;
         final who = a.guardId != null || a.relatedGuardId != null ? d.guardName(a.guardId ?? a.relatedGuardId) : null;
         final tag = !a.pending
             ? (a.caseOutcome == 'fault' ? 'Falta' : 'Cerrada')
@@ -352,7 +353,7 @@ class _AlertsViewState extends State<AlertsView> {
     final filter = widget.filter;
     final repeat = d.repeatGuards;
     final pending = d.pendingAlerts;
-    int count(String s) => pending.where((a) => a.severity == s).length;
+    int count(String s) => pending.where((a) => a.severity == s && !a.backAlone).length;
     final escalated = pending.where((a) => a.escalated).toList();
     final review = pending.where((a) => a.reviewPending).toList();
     final audit = d.alerts.where((a) => !a.pending && a.closedRole != null && a.closedRole != 'admin' && a.closedRole != 'system').toList();
@@ -415,7 +416,7 @@ class _AlertsViewState extends State<AlertsView> {
       case 'red':
       case 'orange':
       case 'yellow':
-        base = pending.where((a) => a.severity == filter).toList();
+        base = pending.where((a) => a.severity == filter && !a.backAlone).toList();
         break;
       case 'repeat':
         base = d.alerts
@@ -459,9 +460,9 @@ class _AlertsViewState extends State<AlertsView> {
     // Con urgencia a la vista: cada alerta cae en uno de tres grupos con su encabezado.
     final grouped = filter != 'repeat' && filter != 'audit';
     final groups = <(String, String, Color, List<AAlert>)>[
-      ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, [for (final a in list) if (a.escalated || a.severity == 'red') a]),
-      ('Para hoy', 'Naranjas: revisar hoy', kOrange, [for (final a in list) if (!a.escalated && a.severity == 'orange') a]),
-      ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, [for (final a in list) if (!a.escalated && a.severity != 'red' && a.severity != 'orange') a]),
+      ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, [for (final a in list) if (!a.backAlone && (a.escalated || a.severity == 'red')) a]),
+      ('Para hoy', 'Naranjas: revisar hoy', kOrange, [for (final a in list) if (!a.backAlone && !a.escalated && a.severity == 'orange') a]),
+      ('Cuando puedas', 'Amarillas y las que volvieron solas: sin prisa', AppColors.muted, [for (final a in list) if (a.backAlone || (!a.escalated && a.severity != 'red' && a.severity != 'orange')) a]),
     ];
 
     return AdminPage(
@@ -648,15 +649,18 @@ class _AlertSheetState extends State<_AlertSheet> {
     // La ficha dice lo mismo que la lista: cerrado = solo "Cerrado" (#15); pasada al admin = urgente (#14).
     final closed = a.caseState == 'closed' || a.reviewedAt != null;
     final head = closed ? null : coverHeadline(a.coverState, a.coverEta);
-    final urgent = !closed && head == null && a.escalated;
-    final color = closed
+    final back = !closed && a.backAlone;
+    final urgent = !closed && !back && head == null && a.escalated;
+    final color = closed || back
         ? AppColors.muted
         : head?.color ?? (urgent ? AppColors.danger : sevColor(a.severity));
-    final label = closed ? 'Cerrado' : head?.label ?? (urgent ? 'Urgente' : sevLabel(a.severity));
+    final label = closed ? 'Cerrado' : back ? 'Volvió sola' : head?.label ?? (urgent ? 'Urgente' : sevLabel(a.severity));
     final hint = closed
         ? (a.reviewPending
             ? 'Caso cerrado. Solo falta que revises la consecuencia.'
             : 'Caso cerrado. Queda en el historial.')
+        : back
+        ? 'La causa ya terminó y no sigue subiendo. Se está averiguando qué pasó.'
         : head?.hint ?? (urgent ? 'Te la pasaron: actuar ya.' : sevHint(a.severity));
     final isIdle = a.title.startsWith('Supervisor sin actividad');
     final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';

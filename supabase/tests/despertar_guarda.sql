@@ -21,6 +21,9 @@ begin
     (g2, co, 'guard', 'Guarda D2', null, 'despertar2');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- El supervisor tiene dónde oír: si no, la alerta sube al administrador al nacer y entonces solo la cierra una persona.
+  insert into auth.sessions (id, user_id) values (sup, sup);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup);
   -- Esta prueba recorre la línea de 10 min (despertar a los 8): el sitio la fija a mano; el por defecto es 6 min (sin_senales_6_min.sql).
   insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s) values (s, 'silent', co, 600, 1800);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);
@@ -64,11 +67,11 @@ begin
   r := r || ' | W3c el supervisor fue avisado una vez: ' ||
        case when (select count(*) = 1 from public.push_outbox where company_id = co and user_id = sup and kind = 'alert') then 'ok' else 'FALLA' end;
 
-  -- W4 un latido suelto: la alerta NO se cierra (no se crea caso cerrado) y dice que volvió a reportar
+  -- W4 un latido suelto: la alerta NO se cierra (no se crea caso cerrado) y dice desde cuándo y hasta cuándo estuvo sin señal
   update public.guard_presence set last_beat_at = now() where guard_id = g;
   n := private.presence_tick();
   r := r || ' | W4 un latido suelto no cierra la alerta: ' ||
-       case when (select reviewed_at is null and case_state <> 'closed' and detail like '%volvió a reportar%' from public.alerts where id = al) then 'ok' else 'FALLA' end;
+       case when (select reviewed_at is null and case_state <> 'closed' and detail like '%sin señal de % a %volvió sola%' from public.alerts where id = al) then 'ok' else 'FALLA' end;
 
   -- W5 el teléfono vuelve a callar: MISMA alerta, sin notificación nueva
   delete from public.push_outbox where company_id = co and kind = 'alert';

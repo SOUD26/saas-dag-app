@@ -45,6 +45,9 @@ class NoticeRouter with WidgetsBindingObserver {
   static bool isCase(Map<String, String> m) =>
       ((m['kind'] ?? '') == 'alert_response' || m['kind'] == 'alert') && (m['alert_id'] ?? '').isNotEmpty;
 
+  /// "¿Qué pasó?" tras un corte del teléfono (kind = que_paso): basta con abrir Inicio, la pregunta sale sola.
+  static bool isReturnQuestion(Map<String, String> m) => m['kind'] == 'que_paso';
+
   /// "Voy" de un compañero desde la alarma de pánico (kind = panic_voy): se avisa al servidor y se muestra a quién va.
   static bool isPanicVoy(Map<String, String> m) => m['kind'] == 'panic_voy' && (m['event_id'] ?? '').isNotEmpty;
 

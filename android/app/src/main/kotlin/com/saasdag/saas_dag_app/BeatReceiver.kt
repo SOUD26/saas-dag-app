@@ -22,9 +22,10 @@ class BeatReceiver : BroadcastReceiver() {
             action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, ACTION_WATCHDOG)
         // La alarma del pánico sonó y ya no queda nada que intentar (pasaron 12 h): se dice, no se calla.
         if (action == ACTION_PANIC && !panic) PanicLaneService.showNotice(c, ongoing = false)
-        // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"). Si este aviso
-        // de encendido no llega (Xiaomi sin "Inicio automático"), BeatStore.markGap lo nota igual por el reloj.
-        if (duty && action == Intent.ACTION_BOOT_COMPLETED) BeatStore.forgetTick(c)
+        // El teléfono estuvo apagado: eso no es "la app estuvo cerrada" (lo cubre "Sin señales"), pero sí se deja
+        // anotado por qué se apagó. Si este aviso de encendido no llega (Xiaomi sin "Inicio automático"),
+        // BeatStore.markGap lo nota igual por el reloj.
+        if (duty && action == Intent.ACTION_BOOT_COMPLETED) BeatStore.bootReport(c)
         if (!panic && !duty) return
         // Los dos trabajos pueden coincidir: el receptor se suelta cuando termina el último.
         val result = goAsync()

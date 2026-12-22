@@ -173,6 +173,9 @@ class AAlert {
   /// lo tomado y "cuando se pueda" se ven pero no suman (decisión de Isaac 2026-12-16).
   bool get counts => motor == null ? pending : const {'nueva', 'tomada_vencida', 'por_decidir'}.contains(motor);
 
+  /// La causa terminó sola (volvió la señal o la ubicación) y la escalera está en pausa: se ve gris y no cuenta.
+  bool get backAlone => motor == 'volvio_sola';
+
   /// Color con que se muestra: con el motor nuevo, "Entendido" no la vuelve amarilla (sigue con su nivel de nacimiento).
   String get shownSeverity =>
       (motor == 'nueva' || motor == 'tomada_vencida') && severity == 'yellow' ? (origSeverity ?? severity) : severity;
@@ -342,6 +345,9 @@ class AVerif {
   final String? outcome;
   bool get reviewed => reviewedAt != null;
   bool get pending => flagged && !reviewed;
+
+  /// ¿Cuenta como falta para "Reincidente"? Lo que alguien ya revisó y justificó (o era falsa alarma) no es falta.
+  bool get countsAsFault => flagged && outcome != Outcome.justified && outcome != Outcome.falseAlarm;
 }
 
 class ARepeatReview {
@@ -463,7 +469,7 @@ class AdminData {
   int flagsSinceReview(String guardId) {
     final since = repeatReviews[guardId]?.at;
     return verifs
-        .where((v) => v.flagged && v.guardId == guardId && (since == null || v.createdAt.isAfter(since)))
+        .where((v) => v.countsAsFault && v.guardId == guardId && (since == null || v.createdAt.isAfter(since)))
         .length;
   }
 
@@ -472,7 +478,7 @@ class AdminData {
   Set<String> get repeatGuards {
     final ids = {
       for (final v in verifs)
-        if (v.flagged && v.guardId != null) v.guardId!,
+        if (v.countsAsFault && v.guardId != null) v.guardId!,
     };
     return {
       for (final g in ids)
@@ -485,7 +491,7 @@ class AdminData {
     final open = repeatGuards;
     return {
       for (final e in repeatReviews.entries)
-        if (!open.contains(e.key) && verifs.where((v) => v.flagged && v.guardId == e.key).length >= 2) e.key,
+        if (!open.contains(e.key) && verifs.where((v) => v.countsAsFault && v.guardId == e.key).length >= 2) e.key,
     };
   }
 

@@ -17,6 +17,9 @@
 --   R5 A quién va el SMS de respaldo del pánico: dueña private.panic_sms_chain (la misma gente que suena al reabrir).
 --      Quien arme la lista con su 'wave' sin llamarla falla. Deuda conocida: public.guard_context todavía arma su
 --      `sms_contacts` (solo supervisores y administración); la app ya no lo lee (PR 4 del plan). Solo se achica.
+--   R6 "La causa terminó" (la alerta se resolvió sola y por eso la escalera está congelada): la anota private.alert_cause_end,
+--      la deshacen private.alert_cause_resume / private.alert_cause_thaw y la LEE solo private.alert_cause_over. Nadie más
+--      nombra las columnas alerts.cause_hold / cause_ended_at; la escalera y el estado le preguntan a la dueña.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -62,6 +65,13 @@ declare
   -- R5
   pat_sms constant text := '''wave''';
   deuda_sms constant text[] := array['public.guard_context'];
+  -- R6
+  pat_causa constant text := '\mcause_(hold|ended_at)\M';
+  duenas_causa constant text[] := array['private.alert_cause_end', 'private.alert_cause_resume', 'private.alert_cause_thaw',
+    'private.alert_cause_over'];
+  pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
+  suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
+    'private.cover_arrived_alerts', 'private.panic_help_tick'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -98,6 +108,23 @@ begin
   r := pg_temp.t(r, 'R5 la lista del SMS de pánico solo sale de private.panic_sms_chain' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran(pat_sms, deuda_sms);
   r := pg_temp.t(r, 'R5 la lista de deuda del SMS se achica: tache de deuda_sms' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan(pat_causa, duenas_causa);
+  r := pg_temp.t(r, 'R6 "la causa terminó" solo la escriben y la leen sus dueñas: use private.alert_cause_over' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_causa, duenas_causa);
+  r := pg_temp.t(r, 'R6 la lista de dueñas de "la causa terminó" no tiene funciones que ya no la usan' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R6 la escalera y el estado le preguntan a la dueña (case_escalate_tick, alert_escalate_unreachable, alert_status)',
+    (select count(*) = 3 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('case_escalate_tick', 'alert_escalate_unreachable', 'alert_status')
+        and p.prosrc ~ '\malert_cause_over\M'));
+
+  -- Todo reloj que sube una alerta le pregunta a la dueña. Las excepciones no son relojes de la causa: las toca una persona
+  -- (case_escalate, case_reopen, cover_release, cover_arrived_alerts) o son del pánico, que nunca se congela (panic_help_tick).
+  v := (select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname in ('public', 'private') and p.prosrc ~* pat_sube and p.prosrc !~ '\malert_cause_over\M'
+           and (n.nspname || '.' || p.proname) <> all (suben_sin_causa));
+  r := pg_temp.t(r, 'R6 quien sube una alerta por reloj pregunta si la causa terminó' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_sube, suben_sin_causa);
+  r := pg_temp.t(r, 'R6 la lista de excepciones de subir no tiene funciones que ya no suben' || coalesce(' (' || v || ')', ''), v is null);
 
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
@@ -108,6 +135,8 @@ begin
   r := pg_temp.t(r, 'S3 detecta una copia del título "Sin señales"', pg_temp.usan(pat_senales, duenas_senales) like '%zz_copia_senales%');
   create function private.zz_copia_panico() returns void language sql as $f$ insert into public.panic_events (id) values (null) $f$;
   r := pg_temp.t(r, 'S5 detecta una copia de crear el pánico', pg_temp.usan(pat_panico, duenas_panico) like '%zz_copia_panico%');
+  create function private.zz_copia_causa() returns int language sql as $f$ select count(*)::int from public.alerts a where a.cause_hold $f$;
+  r := pg_temp.t(r, 'S6 detecta a quien decide por su cuenta si la causa terminó', pg_temp.usan(pat_causa, duenas_causa) like '%zz_copia_causa%');
   r := pg_temp.t(r, 'S4 una función que llama a la dueña no es copia', pg_temp.usan(pat_cola, duenas_cola) not like '%zz_copia_titular%');
 
   raise exception E'\nINFORME:%', r;
