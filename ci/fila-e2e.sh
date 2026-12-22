@@ -19,17 +19,34 @@ done
 # Sin respuesta de GitHub: se toma la hora actual (nunca se adelanta a una corrida que arrancó antes).
 [ -n "$MIO" ] || MIO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "Este intento arrancó ${MIO}"
-for i in $(seq 1 170); do
-  n=0
-  for estado in queued in_progress waiting pending; do
-    c=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?status=${estado}&per_page=100" \
-        --jq "[.workflow_runs[] | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\"))] | length" 2>/dev/null)
-    # GitHub sin respuesta (5xx) devuelve un JSON de error, no un número: NO cuenta como fila libre (antes daba 0 y
-    # se colaba; o rompía la suma y salía del bucle "tras 170 min"). Se cuenta como ocupada y se vuelve a mirar.
-    [[ "$c" =~ ^[0-9]+$ ]] || { echo "GitHub no respondió la consulta de la fila (${estado}); la doy por ocupada."; c=1; }
-    n=$((n + c))
+# Corridas de prueba sin terminar que van delante de esta: un id por línea. Falla si GitHub no contesta bien.
+# Se mira la lista general y además por estado: la general es una sola foto (nadie se escapa al pasar de "en cola" a
+# "corriendo" entre dos preguntas) y la de estado trae los "re-run" viejos, que en la general quedan muy atrás.
+delante() {
+  local filtro salida
+  for filtro in "" "&status=queued" "&status=in_progress" "&status=waiting" "&status=pending"; do
+    salida=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100${filtro}" \
+        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | .id" 2>/dev/null) || return 1
+    # Un 5xx puede devolver un JSON de error en vez de números: no cuenta como fila libre.
+    [ -z "$salida" ] || ! grep -qvE '^[0-9]+$' <<< "$salida" || return 1
+    [ -z "$salida" ] || echo "$salida"
   done
-  if [ "$n" = "0" ]; then echo "Mi turno (corrida ${YO}) tras ${i} revisiones."; exit 0; fi
+}
+# GitHub tarda unos segundos en listar una corrida recién nacida: dos que arrancaron en el mismo segundo no se vieron y
+# corrieron a la vez (2026-12-22, PR 203). Por eso la fila tiene que verse libre dos veces seguidas, con 30 s en medio.
+LIBRE=0
+for i in $(seq 1 170); do
+  if ids=$(delante); then
+    n=$(sort -u <<< "$ids" | grep -c . || true)
+  else
+    echo "GitHub no respondió la consulta de la fila; la doy por ocupada."; n=1
+  fi
+  if [ "$n" = "0" ]; then
+    LIBRE=$((LIBRE + 1))
+    if [ "$LIBRE" = "2" ]; then echo "Mi turno (corrida ${YO}) tras ${i} revisiones."; exit 0; fi
+    echo "Fila libre; lo confirmo en 30 s."; sleep 30; continue
+  fi
+  LIBRE=0
   echo "Hay ${n} prueba(s) de punta a punta más antiguas; espero 1 min (${i}/170)"; sleep 60
 done
 # Antes seguía de todos modos: corría encima de otra prueba y, desde 2026-12-22, le apagaría los relojes a mitad.
