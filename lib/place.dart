@@ -75,6 +75,12 @@ Future<Place> readPlace(
   }
 }
 
+/// La última ubicación que el teléfono recuerda, aunque sea vieja (trae su hora). No prueba dónde está ahora.
+Future<Place> lastKnownPlace() async {
+  final p = await _lastKnown();
+  return p.hasFix && p.mocked != true ? p : rememberedPlace();
+}
+
 Future<Place> _lastKnown() async {
   try {
     final p = await Geolocator.getLastKnownPosition();

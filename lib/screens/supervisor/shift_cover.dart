@@ -149,8 +149,8 @@ Future<bool> showCoverDialog(BuildContext context,
               ),
               Text(
                   'Quedará "en camino". La llegada se marca sola cuando el teléfono de quien cubre entra al sitio: por eso su '
-                  'teléfono usa la ubicación mientras va, y debe tenerla encendida. En un sitio sin GPS la marca con el botón '
-                  '"Llegué al sitio" de la app. '
+                  'teléfono usa la ubicación mientras va, y debe tenerla encendida. En un sitio sin GPS la marca en la app: '
+                  'con el QR de la entrada o, si no hay QR, con el botón "Llegué al sitio". '
                   'Si no llega a la hora estimada, la alerta vuelve a rojo y se avisa al administrador.',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),

@@ -10,6 +10,8 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_version.dart';
+import '../../entry_qr/entry_qr.dart';
+import '../../entry_qr/entry_scan.dart';
 import '../../panic/panic_ticket.dart';
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
@@ -50,7 +52,7 @@ import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
-import '../supervisor/cover_arrive.dart' show coverAppHint, coverArrive, coverButtonHere, coverWebHint;
+import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor, flushCoverArrivals;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -522,6 +524,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     } else {
       await s.sync();
     }
+    if (mounted) await flushCoverArrivals(context);
     _freshContacts();
     await _beat?.tick();
     await _refreshGps();
@@ -536,7 +539,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   // ───────────────────────── Iniciar turno ─────────────────────────
 
-  Future<({double? lat, double? lng, double? acc})> _locate() async {
+  Future<Place> _locate() async {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -557,9 +560,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ),
       ),
     );
-    double? lat;
-    double? lng;
-    double? acc;
+    var here = Place.none;
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -568,15 +569,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         final p = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
         );
-        lat = p.latitude;
-        lng = p.longitude;
-        acc = p.accuracy;
+        here = Place.fromPosition(p);
       }
     } catch (_) {
       // Sin GPS: el servidor lo marca como alerta "sin GPS".
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    return (lat: lat, lng: lng, acc: acc);
+    return here;
   }
 
   /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
@@ -696,9 +695,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// Inicio de turno estricto y sin ubicación: se puede iniciar con una selfie en el puesto (turno "sin ubicación":
   /// el supervisor recibe aviso y el turno se confirma con la primera ubicación del teléfono). Sin interruptor: como siempre.
   /// Devuelve (seguir, conSelfie).
-  Future<({bool go, bool selfie})> _gpsOrSelfie(GuardSession s) async {
+  /// En un sitio sin GPS con QR en la entrada no se exige: la llegada la prueba el QR (R18); quien sigue en el puesto ([stay]) ya
+  /// entró, y le basta su foto.
+  Future<({bool go, bool selfie})> _gpsOrSelfie(GuardSession s, {bool stay = false}) async {
     final g = await readGpsState();
     if (g.isOk) return (go: true, selfie: false);
+    if (EntryQr.hashFor(s.siteId) != null) return (go: true, selfie: stay);
     if (!s.strictStart) return (go: await _ensureGps(), selfie: false);
     if (!mounted) return (go: false, selfie: false);
     final choice = await showDialog<String>(
@@ -709,7 +711,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           title: Text(g.title),
           content: const Text('Lo mejor es activar la ubicación (GPS). Si está en un lugar sin señal de GPS, puede iniciar con una '
               'selfie en el puesto: su supervisor recibe un aviso y el turno se confirma cuando el teléfono mande su ubicación '
-              'dentro del puesto (si pasan 10 minutos sin ubicación, el aviso pasa a rojo).'),
+              'dentro del puesto (donde la ubicación es obligatoria, a los 10 minutos sin ella el aviso pasa a rojo).'),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop('no'), child: const Text('Ahora no')),
             TextButton(onPressed: () => Navigator.of(ctx).pop('selfie'), child: const Text('Iniciar con selfie')),
@@ -757,18 +759,38 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       if (!shot.go || !mounted) return false;
       selfie = shot.path;
     }
-    var pos = (lat: null as double?, lng: null as double?, acc: null as double?);
+    var pos = Place.none;
     if (!withSelfie) pos = await _locate();
     if (!mounted) return false;
-    // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
-    if (s.strictStart && (pos.lat == null || (pos.acc ?? 0) > 100)) {
+    final site = s.site;
+    EntryProof? proof;
+    Map<String, dynamic>? entry;
+    final byQr = !stay && EntryQr.hashFor(siteId) != null;
+    if (byQr &&
+        !insideByGps(pos,
+            lat: (site?['lat'] as num?)?.toDouble(), lng: (site?['lng'] as num?)?.toDouble(), radiusM: site?['radius_m'] as num?)) {
+      // Sitio sin GPS con QR en la entrada (contrato de turnos R18): reemplaza la selfie.
+      if (!coverButtonHere) {
+        await showDone(context,
+            title: 'Inicie turno desde la app', sub: 'En este sitio se escanea el QR de la entrada, y eso solo se hace en la app del teléfono.',
+            color: gOrange, icon: Icons.qr_code_2_rounded);
+        return false;
+      }
+      proof = await askEntry(context, siteId: siteId, id: id);
+      if (proof == null || !mounted) return false;
+      selfie = proof.photo;
+      if (selfie != null && companyId == null) return false;
+      entry = proof.toJson(id, now: pos, last: await lastKnownPlace());
+      if (!mounted) return false;
+    } else if (!byQr && s.strictStart && pos.weak) {
+      // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
       if (selfie == null) {
         if (companyId == null) return false;
         final shot = await _takeSelfie(id);
         if (!shot.go || !mounted) return false;
         selfie = shot.path;
       }
-      pos = (lat: null, lng: null, acc: null);
+      pos = Place.none;
     }
     await s.enqueue(GuardOp(
       id: id,
@@ -785,19 +807,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         'p_matched_guard_id': null,
         'p_lat': pos.lat,
         'p_lng': pos.lng,
-        'p_accuracy_m': pos.acc,
+        'p_accuracy_m': pos.accuracyM,
         'p_fallback_reason': 'reconocimiento facial no instalado',
         'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
         'p_phone_key': await PhoneId.get(),
+        if (entry != null) 'p_entry': entry,
       },
     ));
     if (selfie != null) {
-      // Va después del inicio (la cola envía en orden): sube la selfie a la ruta que el servidor ya anotó.
+      // Va después del inicio (la cola envía en orden): sube la foto a la ruta que el servidor ya anotó.
       await s.enqueue(GuardOp(
         id: newId(),
         kind: 'verif_photo',
-        label: stay ? 'Foto de "Sigo en el puesto"' : 'Selfie de inicio de turno',
+        label: stay ? 'Foto de "Sigo en el puesto"' : (proof != null ? 'Foto de la entrada' : 'Selfie de inicio de turno'),
         at: DateTime.now(),
         params: {
           'local_path': selfie,
@@ -825,12 +848,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       await showDone(context,
           title: 'El inicio de turno no se aceptó',
           sub: s.strictStart
-              ? '$why\nSu supervisor ya fue avisado. Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'
-              : '$why\nSu supervisor ya fue avisado.${stay ? '' : ' Puede seguir y recibir su puesto.'}',
+              ? '$why\nSu supervisor ya fue avisado. ${byQr ? 'Para iniciar, escanee el QR de la entrada de este sitio.' : 'Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'}'
+              : '$why\nSu supervisor ya fue avisado.${byQr ? ' Para iniciar, escanee el QR de la entrada de este sitio.' : (stay ? '' : ' Puede seguir y recibir su puesto.')}',
           color: gOrange,
           icon: Icons.error_rounded);
       if (!mounted) return false;
-      if (s.strictStart || stay) return false;
+      if (s.strictStart || stay || byQr) return false;
     } else if (s.store.results[id] != null) {
       // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
       // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
@@ -848,7 +871,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (s == null || siteId == null || _stayBusy) return;
     setState(() => _stayBusy = true);
     try {
-      final gate = await _gpsOrSelfie(s);
+      final gate = await _gpsOrSelfie(s, stay: true);
       if (!gate.go || !mounted) return;
       if (!await _registerStart(s, siteId, withSelfie: gate.selfie, stay: true) || !mounted) return;
       _changed();
@@ -864,6 +887,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = _s;
     final site = s?.site;
     if (s == null || site == null) return;
+    if (s.online) await EntryQr.load(); // ¿acaban de crear o cambiar el QR de la entrada?
+    if (!mounted) return;
     final gate = await _gpsOrSelfie(s);
     if (!gate.go) return;
     final withSelfie = gate.selfie;
@@ -1309,23 +1334,27 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
                   'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. '
-                  '${coverButtonHere ? coverAppHint : coverWebHint}',
+                  '${coverHintFor(cov['site_id'] as String?)}',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               if (coverButtonHere) ...[
                 const SizedBox(height: 12),
-                GuardButton(
-                  icon: Icons.place_rounded,
-                  label: 'Llegué al sitio',
-                  color: gNavy,
-                  height: 68,
-                  onTap: _coverBusy
-                      ? null
-                      : () async {
-                          setState(() => _coverBusy = true);
-                          final ok = await coverArrive(context, '${cov['shift_id']}');
-                          if (mounted) setState(() => _coverBusy = false);
-                          if (ok) await s.refresh();
-                        },
+                CoverArriveAction(
+                  shiftId: '${cov['shift_id']}',
+                  siteId: cov['site_id'] as String?,
+                  builder: (label, icon) => GuardButton(
+                    icon: icon,
+                    label: label,
+                    color: gNavy,
+                    height: 68,
+                    onTap: _coverBusy
+                        ? null
+                        : () async {
+                            setState(() => _coverBusy = true);
+                            final ok = await coverArrive(context, '${cov['shift_id']}', siteId: cov['site_id'] as String?);
+                            if (mounted) setState(() => _coverBusy = false);
+                            if (ok) await s.refresh();
+                          },
+                  ),
                 ),
               ],
             ]),
@@ -1357,6 +1386,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty == null && s.dutyEnded != null) DutyEndedBanner(ended: s.dutyEnded!),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
         if (duty == null) ...[
+          EntryQrNotice(siteId: s.siteId),
           GuardMainButton(label: DutyEndedBanner.canTakeAnother(s.dutyEnded) ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),

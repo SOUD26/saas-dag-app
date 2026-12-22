@@ -1,0 +1,889 @@
+-- Llegada con QR en sitios sin GPS (contrato de turnos R18, aprobado por Isaac el 22 dic).
+-- En un sitio con "Guarda sin ubicación" apagada y QR de entrada creado, quien llega a cubrir o inicia turno escanea el QR.
+-- Dueñas: private.site_uses_entry_qr (¿aquí se marca con QR?), private.entry_mode (¿este QR vale?), private.entry_scan_add
+-- (qué se guarda y qué alerta sale). La llegada la sigue marcando private.cover_arrive_do y el inicio, record_verification.
+-- Funciona con el APK anterior: no manda p_entry, su llegada vale y sale la naranja.
+
+create table private.site_entry_qr (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  code text not null unique check (length(code) >= 16),
+  created_at timestamptz not null default clock_timestamp(),
+  created_by uuid references public.profiles(id) on delete set null,
+  replaced_at timestamptz
+);
+create unique index site_entry_qr_one_uq on private.site_entry_qr (site_id) where replaced_at is null;
+create index site_entry_qr_site_idx on private.site_entry_qr (site_id);
+
+-- Cada llegada marcada con el QR (o sin poder leerlo). Sin coordenadas: solo a qué distancia estaba y desde cuándo se sabía.
+create table private.site_entry_scans (
+  id uuid primary key,
+  company_id uuid not null references public.companies(id) on delete cascade,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  shift_id uuid references public.shifts(id) on delete set null,
+  what text not null check (what in ('cover', 'start')),
+  mode text not null check (mode in ('qr', 'no_qr', 'old_app')),
+  happened_at timestamptz not null,
+  photo_path text,
+  distance_m real,
+  fix_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index site_entry_scans_shift_idx on private.site_entry_scans (shift_id);
+create index site_entry_scans_site_idx on private.site_entry_scans (site_id, happened_at desc);
+alter table private.site_entry_qr enable row level security;
+alter table private.site_entry_scans enable row level security;
+revoke all on private.site_entry_qr, private.site_entry_scans from public, anon, authenticated;
+
+alter table public.shift_events drop constraint shift_events_via_check;
+alter table public.shift_events add constraint shift_events_via_check check (via in ('app', 'handover', 'manual', 'qr'));
+
+-- ¿En este sitio la llegada se marca con el QR de la entrada?
+create or replace function private.site_uses_entry_qr(p_site uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from private.site_entry_qr q where q.site_id = p_site and q.replaced_at is null)
+     and private.site_without_gps(p_site)
+$$;
+
+-- ¿Esa ubicación lo pone dentro (true), lejos (false), o no dice nada (null)? En un sitio sin GPS que también tiene apagada
+-- "Guarda fuera del puesto", una ubicación lejana no dice nada: puede venir de una antena (tabla de R17).
+create or replace function private.site_fix_inside(p_site uuid, p_dist real, p_accuracy real, p_mocked boolean)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select case when f.i is false and private.site_without_gps(p_site)
+                   and not (select l.enabled from private.presence_rule('outside', p_site) l) then null else f.i end
+    from (select private.fix_inside(p_dist, (select s.radius_m from public.sites s where s.id = p_site), p_accuracy, p_mocked) as i) f
+$$;
+
+-- La hora del escaneo: la del teléfono, nunca del futuro ni de hace más de un día.
+create or replace function private.entry_at(p_at timestamptz)
+returns timestamptz language sql stable set search_path to '' as $$
+  select case when p_at is null or p_at < now() - interval '24 hours' then now() else least(p_at, now()) end
+$$;
+
+-- Cómo marcó en la entrada: 'qr' (el de este sitio, vigente a esa hora), 'bad' (otro QR o uno ya cambiado), 'no_qr' (tocó
+-- "No puedo leer el QR") u 'old_app' (una app que todavía no sabe escanear).
+create or replace function private.entry_mode(p_site uuid, p_entry jsonb, p_at timestamptz)
+returns text language sql stable security definer set search_path to '' as $$
+  select case when p_entry is null then 'old_app'
+              when nullif(p_entry ->> 'code', '') is null then 'no_qr'
+              when exists (select 1 from private.site_entry_qr q
+                            where q.site_id = p_site and q.code = upper(p_entry ->> 'code') and (q.replaced_at is null or q.replaced_at > p_at)) then 'qr'
+              else 'bad' end
+$$;
+
+create or replace function private.entry_alert(a public.alerts)
+returns boolean language sql immutable set search_path to '' as $$
+  select a.source = 'other' and a.title in ('Llegó sin leer el QR', 'La llegada no cuadra')
+$$;
+
+-- La última ubicación que tenía el teléfono, en palabras.
+create or replace function private.entry_place_text(p_dist real, p_fix_at timestamptz, p_at timestamptz)
+returns text language sql immutable set search_path to '' as $$
+  select case when p_dist is null or p_fix_at is null then 'sin ubicación'
+              else 'última ubicación a ' || case when p_dist < 1000 then round(p_dist)::text || ' m' else round((p_dist / 1000)::numeric, 1)::text || ' km' end ||
+                   case when p_at - p_fix_at < interval '1 minute' then ', en ese momento'
+                        when p_at - p_fix_at < interval '1 hour' then ', hace ' || floor(extract(epoch from p_at - p_fix_at) / 60)::int || ' min'
+                        when p_at - p_fix_at < interval '48 hours' then ', hace ' || floor(extract(epoch from p_at - p_fix_at) / 3600)::int || ' h'
+                        else ', hace ' || floor(extract(epoch from p_at - p_fix_at) / 86400)::int || ' días' end end
+$$;
+
+-- Guarda la llegada y, si hace falta, abre su naranja. p_entry->'last' = última ubicación del teléfono {lat, lng, acc, at}.
+create or replace function private.entry_scan_add(p_id uuid, p_user uuid, p_site uuid, p_shift uuid, p_what text, p_mode text,
+                                                  p_at timestamptz, p_photo text, p_entry jsonb)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  s public.sites%rowtype;
+  p public.profiles%rowtype;
+  v_dist real;
+  v_fix timestamptz;
+  v_far real;
+  v_did text;
+  v_text text;
+  v_open uuid;
+  v_n int;
+begin
+  select * into s from public.sites where id = p_site;
+  select * into p from public.profiles where id = p_user;
+  v_fix := least((p_entry -> 'last' ->> 'at')::timestamptz, p_at);
+  v_dist := private.photo_distance((p_entry -> 'last' ->> 'lat')::double precision, (p_entry -> 'last' ->> 'lng')::double precision, s.lat, s.lng);
+  if v_dist is null or v_fix is null then v_dist := null; v_fix := null; end if;
+  insert into private.site_entry_scans (id, company_id, site_id, user_id, shift_id, what, mode, happened_at, photo_path, distance_m, fix_at)
+  values (p_id, s.company_id, p_site, p_user, p_shift, p_what, p_mode, p_at, p_photo, v_dist, v_fix)
+  on conflict (id) do nothing;
+  if not found then return; end if;
+  v_did := coalesce(p.full_name, 'Alguien') || case p_what when 'cover' then ' llegó a cubrir' else ' inició turno' end || ' a las ' || private.hora(s.company_id, p_at);
+
+  if p_mode <> 'qr' then
+    v_text := v_did || case p_mode when 'old_app' then ' con una versión de la app que no sabe escanear el QR de la entrada: pídale actualizarla.'
+                else ' y no pudo leer el QR de la entrada' || case when p_photo is null then ' (la cámara no abrió: no hay foto).' else ' (tomó una foto de la entrada).' end end
+              || ' Teléfono: ' || private.entry_place_text(v_dist, v_fix, p_at) || '. La llegada vale; revise que el QR esté puesto y se lea.';
+    -- Un QR dañado es un solo problema del sitio: mientras la alerta siga abierta, las llegadas se suman a ella.
+    select a.id into v_open from public.alerts a
+     where a.site_id = p_site and a.source = 'other' and a.title = 'Llegó sin leer el QR' and a.case_state <> 'closed'
+       and a.reviewed_at is null and a.resolved_at is null order by a.created_at limit 1 for update;
+    if v_open is not null then
+      update public.alerts set repeat_count = repeat_count + 1, last_repeat_at = now() where id = v_open;
+      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+      values (s.company_id, v_open, p_site, 'Sistema', 'system', 'timeline', left('Otra vez: ' || v_text, 600));
+    else
+      perform private.entry_alert_open(s, p, md5('entry_no_qr|' || p_id::text)::uuid, 'Llegó sin leer el QR', v_text, p_photo);
+    end if;
+  end if;
+
+  -- ¿Pudo llegar? Lo que falta desde el borde del sitio, descontando 100 m de error (o el que diga el teléfono), a más de 80 km/h no se recorre.
+  v_far := v_dist - s.radius_m - greatest(coalesce((p_entry -> 'last' ->> 'acc')::real, 0), 100);
+  if v_far > 0 and v_far / greatest(extract(epoch from p_at - v_fix), 1) > 80 / 3.6 then
+    perform private.entry_alert_open(s, p, md5('entry_far|' || p_id::text)::uuid, 'La llegada no cuadra',
+      v_did || ' en la entrada, pero su teléfono dice: ' || private.entry_place_text(v_dist, v_fix, p_at)
+        || '. Desde ahí no pudo llegar a tiempo. Revise si estuvo en el sitio; si alguien tiene una foto del QR, cámbielo.', p_photo);
+  end if;
+end $$;
+
+-- Abre una de las dos naranjas. Al administrador le avisa private.alert_notify; al supervisor, solo si quien llegó es un guarda.
+create or replace function private.entry_alert_open(s public.sites, p public.profiles, p_source uuid, p_title text, p_detail text, p_photo text)
+returns void language plpgsql security definer set search_path to '' as $$
+declare
+  v_id uuid;
+  v_guard boolean := p.role::text = 'guard';
+  u uuid;
+begin
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, photo_path)
+  values (s.company_id, s.id, case when v_guard then p.id end, 'other', p_source, 'orange', p_title, p_detail, p_photo)
+  on conflict (source, source_id) do nothing returning id into v_id;
+  if v_id is null or not v_guard then return; end if;
+  for u in select r from private.alert_recipients(s.company_id, s.id) r where not exists (
+             select 1 from public.profiles x where x.id = r and x.role::text = 'company_admin') loop
+    perform private.push_enqueue(u, s.company_id, 'alert', '🟠 ' || p_title, left(s.name || ' · ' || p_detail, 400),
+      'alert:' || v_id::text || ':' || u::text, jsonb_build_object('site_id', s.id, 'alert_id', v_id), interval '6 hours');
+  end loop;
+end $$;
+
+-- ───────── Lo que usan las pantallas ─────────
+
+-- El QR del sitio. Solo administrador y súper admin: el supervisor también cubre y podría marcar desde su casa.
+create or replace function public.site_entry_qr(p_site uuid)
+returns jsonb language plpgsql stable security definer set search_path to '' as $$
+declare v jsonb;
+begin
+  if not coalesce((select private.is_admin_of(s.company_id) from public.sites s where s.id = p_site), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select jsonb_build_object('code', q.code, 'created_at', q.created_at, 'by', x.full_name) into v
+    from private.site_entry_qr q left join public.profiles x on x.id = q.created_by where q.site_id = p_site and q.replaced_at is null;
+  return coalesce(v, '{}'::jsonb) || jsonb_build_object('without_gps', private.site_without_gps(p_site),
+    'outside_on', (select l.enabled from private.presence_rule('outside', p_site) l));
+end $$;
+
+-- Crear el QR, o cambiarlo: el anterior deja de valer en ese momento.
+create or replace function public.site_entry_qr_new(p_site uuid)
+returns jsonb language plpgsql security definer set search_path to '' as $$
+declare
+  s public.sites%rowtype;
+  v_old boolean;
+begin
+  select * into s from public.sites where id = p_site for update;
+  if not found or not coalesce(private.is_admin_of(s.company_id), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if not private.site_without_gps(p_site) then
+    raise exception 'Este sitio marca la llegada con GPS. El QR de la entrada es para sitios con "Guarda sin ubicación" apagada.' using errcode = '22023';
+  end if;
+  update private.site_entry_qr set replaced_at = clock_timestamp() where site_id = p_site and replaced_at is null;
+  v_old := found;
+  insert into private.site_entry_qr (company_id, site_id, code, created_by)
+  values (s.company_id, p_site, private.patrol_new_code(), (select auth.uid()));
+  insert into public.audit_log (company_id, actor, action, detail)
+  values (s.company_id, (select auth.uid()), case when v_old then 'site_entry_qr_changed' else 'site_entry_qr_created' end, p_site::text || ' · ' || s.name);
+  return public.site_entry_qr(p_site);
+end $$;
+
+-- Dónde le toca a esta persona marcar con QR: {sitio: md5 del código}. Con el md5 el teléfono comprueba el QR sin internet y no
+-- puede inventarse uno. Guarda: sus sitios; quien va a cubrir: a donde va.
+create or replace function public.my_entry_qr()
+returns jsonb language sql stable security definer set search_path to '' as $$
+  select coalesce(jsonb_object_agg(q.site_id, md5(q.code)), '{}'::jsonb)
+    from private.site_entry_qr q
+   where q.replaced_at is null
+     and q.site_id in (select gs.site_id from public.guard_sites gs where gs.guard_id = (select auth.uid()) and gs.active
+                       union select sh.site_id from private.cover_on_way((select auth.uid())) w join public.shifts sh on sh.id = w.shift_id)
+     and private.site_uses_entry_qr(q.site_id)
+     and private.user_role() is not null
+$$;
+
+-- Cómo marcaron la llegada en este turno, para el detalle.
+create or replace function public.shift_entry_scans(p_shift uuid)
+returns jsonb language plpgsql stable security definer set search_path to '' as $$
+declare sh public.shifts%rowtype;
+begin
+  select * into sh from public.shifts where id = p_shift;
+  if not found or not coalesce(private.is_admin_of(sh.company_id) or (private.user_role() = 'supervisor' and private.sees_site(sh.site_id))
+                               or private.monitor_company() = sh.company_id, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('name', x.full_name, 'what', e.what, 'mode', e.mode, 'at', e.happened_at,
+           'place', private.entry_place_text(e.distance_m, e.fix_at, e.happened_at), 'photo_path', e.photo_path) order by e.happened_at)
+      from private.site_entry_scans e left join public.profiles x on x.id = e.user_id where e.shift_id = p_shift), '[]'::jsonb);
+end $$;
+
+-- ───────── Funciones de siempre, con el QR ─────────
+
+
+-- Avisos de configuración y de llegada: naranja, una sola vez, al administrador, sin escalera.
+CREATE OR REPLACE FUNCTION private.alert_once(a alerts)
+ RETURNS boolean
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  select a.source = 'other' and a.title in ('Sin monitoreo', 'Sitio sin números de emergencia') or private.entry_alert(a)
+$function$
+;
+
+
+-- Las de la llegada con QR solo las cierra el administrador: el supervisor también cubre.
+CREATE OR REPLACE FUNCTION private.case_admin_only(a alerts)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select (a.case_state = 'escalated' and not coalesce(a.escalated_auto, false)) or private.alert_cut_by_hand(a.id) or private.entry_alert(a)
+$function$
+;
+
+
+CREATE OR REPLACE FUNCTION private.can_upload_incident_photo(p_name text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce((
+    select l.author_id = (select auth.uid())
+       and l.category = 'incidente'
+       and private.user_role() = 'guard'
+       and p_name = l.company_id::text || '/' || l.site_id::text || '/' || l.id::text || '.jpg'
+       and exists (select 1 from public.guard_sites gs
+                   where gs.site_id = l.site_id and gs.guard_id = (select auth.uid()) and gs.active)
+    from public.site_log l
+    where l.id = private.try_uuid(split_part(storage.filename(p_name), '.', 1))), false)
+  or coalesce((
+    select true
+    from public.shift_verifications v
+    where v.client_id = private.try_uuid(split_part(storage.filename(p_name), '.', 1))
+      and v.guard_id = (select auth.uid())
+      and v.kind = 'shift_start'
+      and v.photo_path = p_name
+      and private.user_role() = 'guard'), false)
+  -- La foto de la entrada de quien no pudo leer el QR: solo la suya.
+  or coalesce((
+    select true from private.site_entry_scans x
+     where x.id = private.try_uuid(split_part(storage.filename(p_name), '.', 1))
+       and x.user_id = (select auth.uid()) and x.photo_path = p_name), false)
+$function$
+;
+
+
+-- Registrar la verificación. p_entry_ok lo decide solo record_verification; la puerta pública no puede ponerlo.
+CREATE OR REPLACE FUNCTION private.register_verification_do(p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real, p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text, p_photo_path text, p_entry_ok boolean)
+ RETURNS TABLE(r_id uuid, r_within boolean, r_flagged boolean, r_reason text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_site public.sites%rowtype;
+  v_dist double precision;
+  v_within boolean;
+  v_reasons text[] := '{}';
+  v_id uuid;
+  v_face_required boolean;
+begin
+  if private.user_role() is distinct from 'guard' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select s.* into v_site
+  from public.sites s
+  join public.guard_sites gs on gs.site_id = s.id
+  where s.id = p_site_id and s.active and gs.guard_id = v_uid and gs.active;
+  if not found then
+    raise exception 'guarda no asignado a este sitio' using errcode = '42501';
+  end if;
+  if p_kind not in ('shift_start','random_check')
+     or p_method not in ('face','password_fallback','face_rejected') then
+    raise exception 'parámetros inválidos' using errcode = '22023';
+  end if;
+  if p_device_id is null then
+    if exists (select 1 from public.devices d where d.site_id = p_site_id and d.active) then
+      v_reasons := array_append(v_reasons, 'sin dispositivo registrado');
+    end if;
+  elsif not exists (
+       select 1 from public.devices d where d.id = p_device_id and d.site_id = p_site_id and d.active) then
+    raise exception 'teléfono no vinculado a este sitio' using errcode = '42501';
+  end if;
+  if p_photo_path is not null and p_photo_path not like (v_site.company_id::text || '/%') then
+    raise exception 'ruta de foto inválida' using errcode = '22023';
+  end if;
+  select c.face_required into v_face_required from public.companies c where c.id = v_site.company_id;
+
+  if p_entry_ok then
+    v_within := true;  -- llegó con el QR de la entrada (R18): ahí la ubicación no es la prueba
+  elsif p_lat is null or p_lng is null then
+    v_within := false;
+    v_reasons := array_append(v_reasons, 'sin GPS');
+  else
+    v_dist := 6371000 * 2 * asin(least(1, sqrt(
+        power(sin(radians(p_lat - v_site.lat) / 2), 2)
+        + cos(radians(v_site.lat)) * cos(radians(p_lat)) * power(sin(radians(p_lng - v_site.lng) / 2), 2))));
+    v_within := v_dist <= v_site.radius_m;
+    if not v_within then
+      v_reasons := array_append(v_reasons, 'fuera del perímetro (' || round(v_dist)::text || ' m)');
+    end if;
+  end if;
+
+  if p_method = 'password_fallback' then
+    if coalesce(v_face_required, false) then
+      v_reasons := array_append(v_reasons, 'sin cara: ' || coalesce(nullif(trim(p_fallback_reason), ''), 'sin motivo'));
+    end if;
+  elsif p_method = 'face_rejected' then
+    v_reasons := array_append(v_reasons, 'cara no reconocida (posible intruso)');
+  elsif p_matched_guard_id is distinct from v_uid then
+    v_reasons := array_append(v_reasons, 'la cara no coincide con el usuario');
+  end if;
+
+  insert into public.shift_verifications
+    (company_id, guard_id, site_id, device_id, kind, method, face_score, matched_guard_id,
+     lat, lng, distance_m, within_perimeter, flagged, flag_reason, photo_path)
+  values
+    (v_site.company_id, v_uid, p_site_id, p_device_id, p_kind, p_method, p_face_score, p_matched_guard_id,
+     p_lat, p_lng, v_dist::real, v_within, cardinality(v_reasons) > 0, nullif(array_to_string(v_reasons, '; '), ''), p_photo_path)
+  returning id into v_id;
+
+  return query select v_id, v_within, cardinality(v_reasons) > 0, nullif(array_to_string(v_reasons, '; '), '');
+end $function$
+;
+
+
+create or replace function public.register_verification(p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real,
+  p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text, p_photo_path text)
+returns table (r_id uuid, r_within boolean, r_flagged boolean, r_reason text)
+language sql security definer set search_path to '' as $$
+  select * from private.register_verification_do(p_site_id, p_device_id, p_kind, p_method, p_face_score, p_matched_guard_id,
+                                                 p_lat, p_lng, p_fallback_reason, p_photo_path, false)
+$$;
+
+
+drop function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real);
+
+CREATE OR REPLACE FUNCTION public.record_verification(p_client_id uuid, p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real, p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text, p_photo_path text, p_happened_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_phone_key uuid DEFAULT NULL::uuid, p_accuracy_m real DEFAULT NULL::real, p_entry jsonb DEFAULT NULL::jsonb)
+ RETURNS TABLE(r_id uuid, r_within boolean, r_flagged boolean, r_reason text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_lat double precision := p_lat;
+  v_lng double precision := p_lng;
+  v public.shift_verifications%rowtype;
+  rec record;
+  v_co uuid;
+  v_strict boolean := false;
+  v_site public.sites%rowtype;
+  v_dist double precision;
+  v_nogps boolean := false;
+  v_entry text;            -- cómo entró con el QR de la entrada (null = aquí no aplica)
+  v_entry_ok boolean := false;
+  v_at timestamptz := private.entry_at(p_happened_at);
+begin
+  if p_client_id is not null then
+    select * into v from public.shift_verifications where client_id = p_client_id;
+    if found then
+      if v.guard_id is distinct from (select auth.uid()) then
+        raise exception 'no autorizado' using errcode = '42501';
+      end if;
+      return query select v.id, v.within_perimeter, v.flagged, v.flag_reason;
+      return;
+    end if;
+  end if;
+  select p.company_id into v_co from public.profiles p where p.id = (select auth.uid());
+  v_strict := p_kind = 'shift_start' and private.shift_rule(v_co, 'strict_start');
+
+  -- El puesto manda: ya de turno en otro teléfono vivo, desde este no se inicia otro turno.
+  if p_kind = 'shift_start' then perform private.duty_phone_guard(p_phone_key); end if;
+  -- Candado de teléfonos. Estricto: SIEMPRE se valida (un registro atrasado ya no lo salta).
+  if p_kind = 'shift_start' and (v_strict or not private.is_offline(p_happened_at)) then
+    if private.phones_required_for(v_co, p_site_id)
+       and not exists (select 1 from public.company_phones f
+                        where f.company_id = v_co and f.phone_key = p_phone_key and f.status = 'approved')
+       and not private.phone_grant_ok(v_co, (select auth.uid()), true) then
+      raise exception 'teléfono no registrado' using errcode = '22023';
+    end if;
+  end if;
+
+  -- Sitio sin GPS con QR en la entrada (R18): si el GPS no lo ubica adentro, la prueba es el QR.
+  if p_kind = 'shift_start' and private.site_uses_entry_qr(p_site_id) then
+    select s.* into v_site from public.sites s where s.id = p_site_id;
+    if coalesce((p_entry ->> 'mocked')::boolean, false) then
+      raise exception 'su teléfono está dando una ubicación falsa: quite la app que la cambia e intente de nuevo' using errcode = '22023';
+    end if;
+    if private.site_fix_inside(p_site_id, private.photo_distance(v_lat, v_lng, v_site.lat, v_site.lng), p_accuracy_m, false) is null then
+      -- Ya tiene un puesto aquí ("Sigo en el puesto"): no acaba de llegar, no hay entrada que probar.
+      if private.guard_duty_now((select auth.uid())) ->> 'site_id' is distinct from p_site_id::text then
+        v_entry := private.entry_mode(p_site_id, p_entry, v_at);
+        if v_entry = 'bad' then
+          raise exception 'este QR no es el de la entrada de este sitio' using errcode = '22023';
+        end if;
+      end if;
+      v_entry_ok := true;
+      v_lat := null;
+      v_lng := null;
+    end if;
+  end if;
+
+  -- Ubicación del toque (el GPS y la hora que mandó el teléfono, no los de cuando llegó la señal).
+  if v_strict and not v_entry_ok then
+    select s.* into v_site
+      from public.sites s join public.guard_sites gs on gs.site_id = s.id
+     where s.id = p_site_id and s.active and gs.guard_id = (select auth.uid()) and gs.active;
+    if found then   -- si no está asignado, register_verification lo rechaza con su mensaje de siempre
+      -- Precisión del GPS (en metros) peor que 100 = no sirve: se trata como "sin GPS" (selfie).
+      if v_lat is null or v_lng is null or coalesce(p_accuracy_m, 0) > 100 then
+        v_nogps := true;
+        v_lat := null;
+        v_lng := null;
+        if p_photo_path is null or p_client_id is null
+           or p_photo_path <> v_site.company_id::text || '/' || p_site_id::text || '/' || p_client_id::text || '.jpg' then
+          raise exception 'sin ubicación: tome una selfie en el puesto para iniciar el turno' using errcode = '22023';
+        end if;
+      else
+        v_dist := 6371000 * 2 * asin(least(1, sqrt(
+            power(sin(radians(v_lat - v_site.lat) / 2), 2)
+            + cos(radians(v_site.lat)) * cos(radians(v_lat)) * power(sin(radians(v_lng - v_site.lng) / 2), 2))));
+        -- Se descuenta la precisión que reporta el propio GPS: un error de unos metros no deja el puesto sin abrir.
+        if v_dist - greatest(coalesce(p_accuracy_m, 0), 0) > v_site.radius_m then
+          raise exception 'fuera del perímetro del sitio (a % m): debe estar en el puesto para iniciar el turno', round(v_dist)
+            using errcode = '22023';
+        end if;
+      end if;
+    end if;
+  end if;
+
+  select * into rec from private.register_verification_do(p_site_id, p_device_id, p_kind, p_method, p_face_score,
+                                                     p_matched_guard_id, v_lat, v_lng, p_fallback_reason, p_photo_path, v_entry_ok);
+  update public.shift_verifications
+     set client_id = p_client_id, happened_at = private.device_time(p_happened_at), offline = private.is_offline(p_happened_at),
+         location_state = case when v_nogps then 'pending' end
+   where id = rec.r_id;
+  if v_nogps then
+    update public.alerts
+       set photo_path = p_photo_path,
+           detail = 'Inició turno SIN ubicación (GPS apagado, sin señal o muy impreciso), con selfie en el puesto. Se confirma con su primera ubicación; '
+                    || 'si pasan 10 minutos sin ubicación pasa a roja.'
+     where source = 'verification' and source_id = rec.r_id;
+  end if;
+  if v_entry is not null then
+    perform private.entry_scan_add(coalesce(p_client_id, rec.r_id), (select auth.uid()), p_site_id,
+      (select e.shift_id from public.shift_events e where e.event = 'arrival' and e.source_id = rec.r_id), 'start', v_entry, v_at, p_photo_path, p_entry);
+  end if;
+  return query select rec.r_id, rec.r_within, rec.r_flagged, rec.r_reason;
+end $function$
+;
+
+
+-- Selfie sin GPS: en un sitio sin GPS no sale la roja de los 10 minutos (hueco de R5), ni la de "fuera" si también está apagada.
+CREATE OR REPLACE FUNCTION private.shift_location_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v record;
+  b record;
+  v_n int := 0;
+  v_at timestamptz;
+  v_name text;
+  v_sname text;
+  v_hm text;
+  v_out boolean;
+begin
+  for v in select * from public.shift_verifications where location_state = 'pending' and created_at > now() - interval '2 days' loop
+    v_at := coalesce(v.happened_at, v.created_at);
+    select g.full_name, s.name into v_name, v_sname
+      from public.profiles g, public.sites s where g.id = v.guard_id and s.id = v.site_id;
+    select * into b from public.guard_beats x
+     where x.guard_id = v.guard_id and x.site_id = v.site_id and x.happened_at >= v_at and x.inside_site is not null
+     order by x.happened_at limit 1;
+    v_out := found and not b.inside_site;
+    if found and b.inside_site then
+      v_hm := private.hora(v.company_id, b.happened_at);
+      update public.shift_verifications set location_state = 'confirmed', within_perimeter = true where id = v.id;
+      update public.alerts
+         set reviewed_at = now(), review_outcome = 'justified',
+             review_note = 'Confirmado solo: la primera ubicación del guarda (' || v_hm || ') está dentro del perímetro.'
+       where source = 'verification' and source_id = v.id and reviewed_at is null;
+      v_n := v_n + 1;
+    elsif v_out and (select l.enabled from private.presence_rule('outside', v.site_id) l) then
+      v_hm := private.hora(v.company_id, b.happened_at);
+      update public.shift_verifications set location_state = 'outside' where id = v.id;
+      update public.alerts
+         set reviewed_at = now(), review_outcome = 'justified',
+             review_note = 'Pasó a roja: su primera ubicación (' || v_hm || ') está fuera del perímetro.'
+       where source = 'verification' and source_id = v.id and reviewed_at is null;
+      insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, photo_path)
+      values (v.company_id, v.site_id, v.guard_id, 'verification', md5(v.id::text || '|fuera')::uuid, 'red',
+              'Inicio de turno fuera del perímetro',
+              coalesce(v_sname, 'Sitio') || ': ' || coalesce(v_name, 'El guarda') || ' inició turno con selfie y sin GPS; su primera ubicación (' || v_hm
+              || ') quedó a ' || coalesce(round(b.distance_m)::text, '?') || ' m, fuera del perímetro.', v.photo_path)
+      on conflict (source, source_id) do nothing;
+      v_n := v_n + 1;
+    -- El administrador apagó esa alerta en este sitio: que no haya ubicación es lo normal, no una falta.
+    elsif not v_out and now() - v_at >= interval '10 minutes' and not private.site_without_gps(v.site_id) then
+      update public.shift_verifications set location_state = 'timeout' where id = v.id;
+      update public.alerts
+         set reviewed_at = now(), review_outcome = 'justified',
+             review_note = 'Pasó a roja: pasaron 10 minutos sin ninguna ubicación del guarda.'
+       where source = 'verification' and source_id = v.id and reviewed_at is null;
+      insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, photo_path)
+      values (v.company_id, v.site_id, v.guard_id, 'verification', md5(v.id::text || '|sinubicacion')::uuid, 'red',
+              'Inicio de turno sin ubicación (10 min)',
+              coalesce(v_sname, 'Sitio') || ': ' || coalesce(v_name, 'El guarda') || ' inició turno con selfie y sin GPS, y en 10 minutos '
+              || 'no mandó ninguna ubicación. No se sabe si está en el puesto.', v.photo_path)
+      on conflict (source, source_id) do nothing;
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return v_n;
+end $function$
+;
+
+
+drop function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean);
+
+
+-- Llegó a cubrir (única dueña). p_at = la hora del escaneo si se envió después; la presencia cuenta desde ahora: el teléfono acaba de hablar.
+CREATE OR REPLACE FUNCTION private.cover_arrive_do(p_user uuid, p_shift uuid, p_event uuid, p_dist real, p_auto boolean, p_by_phone boolean, p_at timestamptz DEFAULT now(), p_entry text DEFAULT NULL)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  v_name text;
+  v_role text;
+  v_id uuid;
+  v_hm text;
+  -- Cómo se marcó, cuando no hay una ubicación que lo pruebe.
+  v_how text := case p_entry when 'qr' then 'con el QR de la entrada' when 'no_qr' then 'sin leer el QR de la entrada' else 'con el botón, sin GPS' end;
+  r record;
+begin
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  -- El teléfono reporta sin sesión: el rol sale de la persona (las mismas palabras de private.alert_actor_role).
+  select x.full_name, case x.role::text when 'supervisor' then 'supervisor' when 'guard' then 'guard' else 'admin' end
+    into v_name, v_role from public.profiles x where x.id = p_user;
+  if v_role <> 'guard' then
+    -- Una persona, un puesto: si seguía cubriendo otro, ese queda sin ella desde ahora.
+    perform private.cover_leave(p_user, c.post_id, 'Pasó a cubrir otro puesto.')
+      from (select distinct k.post_id from private.my_covers(p_user) k where k.post_id is distinct from private.shift_post(p_shift)) c;
+    -- Empieza otra cobertura: lo que se sabía de la anterior (y si la reportaba el teléfono) ya no vale.
+    delete from private.cover_presence where user_id = p_user;
+    perform private.cover_presence_set(p_user, sh.site_id, now(), true, p_dist, p_by_phone);
+  end if;
+
+  v_id := private.shift_apply(p_shift, 'cover_arrived', case when p_dist is not null then 'app' when p_entry = 'qr' then 'qr' else 'manual' end, p_at, p_user,
+    case when p_dist is null then 'Llegó al sitio (' || v_how || ').' else 'Llegó al sitio, a ' || round(p_dist) || ' m del punto' || case when p_auto then ' (lo marcó su teléfono al entrar)' else '' end || '.' end, null, p_event, null, null, v_name, v_role, null, p_event);
+  if v_id is null then
+    return false;
+  end if;
+  v_hm := private.hora(v_site.company_id, p_at);
+
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema',
+           resolved_note = coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm
+     where a.shift_id = p_shift and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+    returning a.id, a.company_id, a.site_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, null, 'Sistema', 'system', 'resolved',
+            'Caso resuelto · ' || coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm);
+  end loop;
+
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_site.company_id, p_user, 'shift_cover_arrived', p_user,
+          v_site.name || ' · llegó a cubrir a las ' || v_hm || coalesce(' a ' || round(p_dist) || ' m', ' (' || v_how || ')'));
+  perform private.cover_notify(v_id, v_site.company_id, 'arrive',
+    '✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name,
+    'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
+    v_site.id, p_shift, p_user);
+  return true;
+end $function$
+;
+
+
+CREATE OR REPLACE FUNCTION private.cover_arrived_alerts()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  sh public.shifts%rowtype;
+  v_hm text := private.hora(new.company_id, coalesce(new.happened_at, now()));
+  v_absent uuid;
+  v_aname text;
+  v_open uuid[];
+  u uuid;
+begin
+  select * into sh from public.shifts where id = new.shift_id;
+  -- Un turno de cobertura creado al vuelo no tiene guarda ausente que juzgar.
+  v_absent := case when sh.id is not null and coalesce(sh.notes, '') not like 'Cobertura:%'
+                        and sh.guard_id is distinct from new.actor_id then sh.guard_id end;
+  select full_name into v_aname from public.profiles where id = v_absent;
+  v_open := array(select a.id from public.alerts a
+                   where a.cover_event = new.ref_id and a.cover_state in ('en_camino', 'tarde')
+                     and a.resolved_at is null and a.case_state = 'open');
+  for r in
+    update public.alerts a
+       set cover_state = 'cubierto', severity = 'yellow', case_state = 'escalated',
+           escalated_at = coalesce(a.escalated_at, now()), escalated_name = coalesce(a.escalated_name, 'Sistema'),
+           escalated_auto = coalesce(a.escalated_auto, true),
+           guard_id = coalesce(v_absent, a.guard_id),
+           suggested_fault = case when v_absent is not null then 'absent' else a.suggested_fault end,
+           review_pending = case when v_absent is not null then true else a.review_pending end
+     where a.cover_event = new.ref_id and a.cover_state in ('en_camino', 'tarde') and a.resolved_at is null
+       and a.case_state <> 'closed'
+    returning a.id, a.company_id, a.site_id, a.post_id, a.title, a.cover_name, a.guard_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'timeline',
+            'Cubierto: ' || coalesce(r.cover_name, 'quien cubría') || ' llegó al sitio a las ' || v_hm
+            || case when new.via = 'qr' then ' (escaneó el QR de la entrada)' when new.via = 'manual' then ' (lo marcó en la app, sin GPS)' else ' (GPS dentro del sitio)' end || '. La emergencia está resuelta.');
+    if r.id = any(v_open) then
+      insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+      values (r.company_id, r.id, r.site_id, r.guard_id, 'auto_escalated', 'Sistema', 'system',
+              'Puesto cubierto: pasó al administrador para decidir.');
+    end if;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'escalated',
+            'Puesto cubierto, por decidir' || case when v_aname is not null
+              then ': falta decidir si la ausencia de ' || v_aname || ' fue falta o justificada.'
+              else '. El administrador cierra el caso con su resultado.' end);
+    insert into public.site_log (id, company_id, site_id, post_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), r.company_id, r.site_id, r.post_id, 'Sistema', 'Sistema', 'respuesta',
+            left(r.title || ' · Cubierto: ' || coalesce(r.cover_name, '?') || ' llegó a las ' || v_hm, 2000), now());
+    -- Solo el administrador debe decidir: aviso a su teléfono. Monitoreo ve el cambio en pantalla.
+    for u in select p.id from public.profiles p
+              where p.company_id = r.company_id and p.active and p.role::text = 'company_admin' loop
+      perform private.push_enqueue(u, r.company_id, 'alert', left('📋 Puesto cubierto, falta por decidir', 120),
+        r.title || ' · ' || coalesce(v_aname, 'el guarda') || ': decida si fue falta o justificada.',
+        'cover_decide:' || r.id::text || ':' || u::text,
+        jsonb_build_object('site_id', r.site_id, 'alert_id', r.id), interval '12 hours');
+    end loop;
+  end loop;
+  -- Lo que ese puesto tenía abierto sin estar ligado a esta cobertura (la roja nació después del aviso) también termina.
+  perform private.cover_fills_post(new.ref_id);
+  return null;
+exception when others then
+  raise warning 'cover_arrived_alerts: %', sqlerrm;
+  return null;
+end $function$
+;
+
+
+CREATE OR REPLACE FUNCTION private.shift_facts(p_shift uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select jsonb_build_object(
+    'shift_id', sh.id, 'site_id', sh.site_id, 'guard_id', sh.guard_id,
+    'scheduled', sh.starts_at, 'ends_at', sh.ends_at, 'grace', sh.grace_minutes,
+    'arrived_at', att.t, 'via', arr.via, 'arrival_reason', arr.reason, 'arrival_by', arr.actor_name,
+    'phone_at', arr.phone_at, 'server_at', arr.created_at,
+    'clock_flag', clk.id is not null, 'clock_reviewed', rv.id is not null, 'clock_decision', rv.decision,
+    'clock_note', clk.reason,
+    'double_of', dbl.prev_shift, 'stayed', coalesce(dbl.stayed, false),
+    'late_min', case when coalesce(dbl.stayed, false) then 0 when att.t is not null
+                     then greatest(0, floor(extract(epoch from (att.t - sh.starts_at)) / 60)::int - sh.grace_minutes) end,
+    'seen_by', coalesce(seen.actor_name, cl.actor_name),
+    'seen_at', coalesce(seen.happened_at, cl.happened_at),
+    'closed_outcome', cl.outcome, 'closed_by', cl.actor_name, 'closed_at', cl.happened_at,
+    'delivered_at', dl.happened_at,
+    'covered_by', cov.covered_by, 'covered_by_name', cov.covered_by_name, 'covered_from', cov.cover_from,
+    'cover_kind', cov.cover_kind, 'cover_note', cov.reason, 'cover_marked_by', cov.actor_name,
+    'cover_event', cov.id, 'cover_at', cov.happened_at, 'cover_arrived_at', cva.happened_at,
+    'cover_arrival_note', cva.reason, 'cover_no_gps', coalesce(cva.via in ('manual', 'qr'), false), 'cover_needs_arrival', coalesce(cov.needs_arrival, false))
+  from public.shifts sh
+  left join lateral (
+    select e.* from public.shift_events e
+     where e.event = 'arrival'
+       and (e.shift_id = sh.id or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
+                                   and e.happened_at between private.arrival_from(sh.starts_at) and sh.ends_at))
+     order by case e.via when 'app' then 1 when 'handover' then 2 else 3 end, e.happened_at
+     limit 1) arr on true
+  left join lateral (
+    select e.* from public.shift_events e where e.event = 'clock_flag' and e.ref_id = arr.id
+     order by e.happened_at limit 1) clk on true
+  left join lateral (
+    select e.* from public.shift_events e where e.event = 'clock_review' and e.ref_id = arr.id
+     order by e.happened_at desc limit 1) rv on true
+  -- La hora que vale: la del teléfono, salvo que quien revisó haya elegido la del servidor.
+  left join lateral (
+    select case when rv.decision = 'adjust' then arr.created_at else arr.happened_at end as t) att on true
+  left join lateral private.shift_double(sh.id, att.t) dbl on att.t is not null
+  left join lateral (
+    select e.* from public.shift_events e where e.event = 'late_seen' and e.shift_id = sh.id
+     order by e.happened_at limit 1) seen on true
+  left join lateral (
+    select e.* from public.shift_events e where e.event = 'absence_closed' and e.shift_id = sh.id
+     order by e.happened_at desc limit 1) cl on true
+  left join lateral (
+    select e.* from (select x.* from public.shift_events x where x.event in ('covered', 'cover_ended') and x.shift_id = sh.id order by x.happened_at desc limit 1) e where e.event = 'covered') cov on true
+  left join lateral (
+    select e.* from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = cov.id
+     order by e.happened_at limit 1) cva on true
+  left join lateral (
+    select e.* from public.shift_events e
+     where e.event = 'delivered'
+       and (e.shift_id = sh.id or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
+                                   and e.happened_at between private.arrival_from(sh.starts_at) and sh.ends_at + interval '4 hours'))
+       and (arr.happened_at is null or e.happened_at >= arr.happened_at)
+     order by e.happened_at desc limit 1) dl on true
+  where sh.id = p_shift
+$function$
+;
+
+
+drop function public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text);
+
+CREATE OR REPLACE FUNCTION public.shift_cover_arrive(p_shift uuid, p_lat double precision, p_lng double precision, p_accuracy_m real DEFAULT NULL::real, p_is_mocked boolean DEFAULT NULL::boolean, p_ticket text DEFAULT NULL::text, p_entry jsonb DEFAULT NULL::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  cov public.shift_events%rowtype;
+  v_name text;
+  v_role text := private.alert_actor_role();
+  v_dist real;
+  v_radius int;
+  v_inside boolean;
+  -- La llave la tiene el servicio del teléfono, el que después dice si sigue ahí: con ella su silencio cuenta, y sin ella no se
+  -- puede marcar sin ubicación (R17). El APK anterior no la manda (null): le vale solo con GPS adentro.
+  v_no_gps boolean;
+  v_entry text;            -- cómo entró con el QR de la entrada (null = aquí no aplica)
+  v_at timestamptz := private.entry_at((p_entry ->> 'at')::timestamptz);
+  v_eid uuid := coalesce((p_entry ->> 'id')::uuid, gen_random_uuid());
+  v_ask boolean := coalesce((p_entry ->> 'ask')::boolean, false);  -- la app pregunta primero: ¿basta el GPS o hay que escanear?
+  v_app boolean := exists (select 1 from private.panic_tickets k where k.guard_id = v_uid and k.issued_at > now() - interval '30 days'
+                              and k.token_hash = encode(extensions.digest(coalesce(p_ticket, ''), 'sha256'), 'hex'));
+begin
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  if sh.id is null or v_site.id is null then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select e.* into cov from public.shift_events e
+   where e.event = 'covered' and e.shift_id = p_shift order by e.happened_at desc limit 1;
+  -- El mismo envío otra vez (se cortó la señal antes de la respuesta): ya está anotado, solo falta su foto.
+  if exists (select 1 from private.site_entry_scans x where x.id = v_eid and x.user_id = v_uid) then
+    return jsonb_build_object('ok', true, 'already', true, 'photo_path', (select x.photo_path from private.site_entry_scans x where x.id = v_eid));
+  end if;
+  -- Escaneó sin internet y, antes de que llegara el envío, la cobertura terminó: el hecho queda en el historial del turno.
+  if p_entry is not null and not v_ask and cov.covered_by = v_uid and private.entry_mode(v_site.id, p_entry, v_at) in ('qr', 'no_qr')
+     and exists (select 1 from public.shift_events x where x.event = 'cover_ended' and x.ref_id = cov.id and x.happened_at >= v_at) then
+    perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
+      'Marcó la llegada en la entrada a las ' || private.hora(v_site.company_id, v_at) || ' sin internet; el aviso llegó cuando la cobertura ya había terminado.',
+      null, v_eid, null, null, null, null, null, cov.id);
+    return jsonb_build_object('ok', true, 'late', true);
+  end if;
+  if cov.id is null or cov.covered_by is distinct from v_uid or exists (select 1 from public.shift_events x where x.event = 'cover_ended' and x.ref_id = cov.id) then
+    raise exception 'Usted no está cubriendo este turno.' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = cov.id) then
+    return jsonb_build_object('ok', true, 'already', true);
+  end if;
+  if sh.cancelled then
+    raise exception 'La administración canceló este turno: ya no hay que cubrirlo.' using errcode = '22023';
+  end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  v_radius := coalesce(v_site.radius_m, 100);
+  v_dist := private.photo_distance(p_lat, p_lng, v_site.lat, v_site.lng);
+
+  -- Mandó una llave que ya no vale (venció o es de otra vez): si se aceptara, nadie notaría que el teléfono calló.
+  if p_ticket is not null and not v_app then
+    return jsonb_build_object('ok', false, 'need_key', true,
+      'message', 'La llegada no se marcó: no se pudo comprobar este teléfono. Revise su conexión y toque otra vez.');
+  end if;
+  v_no_gps := private.site_without_gps(v_site.id);
+  v_inside := private.site_fix_inside(v_site.id, v_dist, p_accuracy_m, p_is_mocked);
+  if v_inside is null and private.site_uses_entry_qr(v_site.id) then
+    if v_ask and v_app and not coalesce(p_is_mocked, false) then
+      return jsonb_build_object('ok', false, 'need_qr', true,
+        'h', (select md5(q.code) from private.site_entry_qr q where q.site_id = v_site.id and q.replaced_at is null));
+    end if;
+    v_entry := private.entry_mode(v_site.id, p_entry, v_at);
+    if v_entry = 'bad' then
+      perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid, 'Escaneó un QR que no es el de la entrada: no se aceptó.',
+        null, null, null, null, v_name, v_role, null, cov.id);
+      return jsonb_build_object('ok', false, 'bad_qr', true, 'message', 'Este QR no es el de la entrada de este sitio.');
+    end if;
+  end if;
+
+  if v_no_gps and v_app and v_inside is null and not coalesce(p_is_mocked, false) and not coalesce((p_entry ->> 'mocked')::boolean, false) then
+    v_dist := null;  -- marcó con el QR o con el botón: no hay una ubicación que lo pruebe
+  elsif v_inside is null then
+    perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
+      'Intentó marcar llegada ' || case when p_is_mocked or (p_entry ->> 'mocked')::boolean then 'con una ubicación falsa' when v_no_gps then 'fuera de la app del teléfono' else 'sin GPS' end || ': no se aceptó.',
+      null, null, null, null, v_name, v_role, null, cov.id);
+    return jsonb_build_object('ok', false, 'message', case
+      when p_is_mocked or (p_entry ->> 'mocked')::boolean then 'Su teléfono está dando una ubicación falsa. Quite la app que la cambia e intente de nuevo.'
+      when v_no_gps then 'Este sitio trabaja sin GPS: marque la llegada desde la app del teléfono.'
+      else 'La llegada no se marcó: su teléfono no logra ubicarlo y este sitio exige GPS. Encienda la ubicación, salga a cielo abierto y toque otra vez. Si ya está en el puesto y sigue fallando, llame a la administración.' end);
+  elsif not v_inside then
+    perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
+      'Intentó marcar llegada a ' || round(v_dist) || ' m del sitio (radio ' || v_radius || ' m): no se aceptó.',
+      null, null, null, null, v_name, v_role, null, cov.id);
+    return jsonb_build_object('ok', false, 'distance_m', round(v_dist), 'radius_m', v_radius,
+      'message', 'Está a ' || round(v_dist) || ' m del sitio. Debe estar a menos de ' || v_radius || ' m para marcar llegada.');
+  end if;
+
+  if not private.cover_arrive_do(v_uid, p_shift, cov.id, v_dist, false, v_app,
+                                 case when p_entry ? 'at' then greatest(v_at, cov.happened_at) else now() end, v_entry) then
+    return jsonb_build_object('ok', true, 'already', true);
+  end if;
+  if v_entry is not null then
+    perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', v_entry, greatest(v_at, cov.happened_at),
+      case when coalesce((p_entry ->> 'photo')::boolean, false) then v_site.company_id::text || '/' || v_site.id::text || '/' || v_eid::text || '.jpg' end, p_entry);
+  end if;
+  return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now(),
+    'photo_path', (select x.photo_path from private.site_entry_scans x where x.id = v_eid));
+end $function$
+;
+
+
+revoke all on function private.site_uses_entry_qr(uuid), private.site_fix_inside(uuid, real, real, boolean), private.entry_at(timestamptz), private.entry_alert(public.alerts),
+  private.entry_mode(uuid, jsonb, timestamptz), private.entry_place_text(real, timestamptz, timestamptz),
+  private.entry_scan_add(uuid, uuid, uuid, uuid, text, text, timestamptz, text, jsonb),
+  private.entry_alert_open(public.sites, public.profiles, uuid, text, text, text),
+  private.register_verification_do(uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, boolean),
+  private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text) from public, anon, authenticated;
+revoke all on function public.site_entry_qr(uuid), public.site_entry_qr_new(uuid), public.my_entry_qr(), public.shift_entry_scans(uuid),
+  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb),
+  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb) from public, anon;
+grant execute on function public.site_entry_qr(uuid), public.site_entry_qr_new(uuid), public.my_entry_qr(), public.shift_entry_scans(uuid),
+  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb),
+  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb) to authenticated;

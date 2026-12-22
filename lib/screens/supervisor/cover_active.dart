@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../entry_qr/entry_qr.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'cover_beat.dart';
-import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverChanged;
+import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverChanged, flushCoverArrivals;
 
 /// Franjas fijas del supervisor o administrador que cubre (contrato de turnos R17): "Va a cubrir…" mientras va en camino y
 /// "Está cubriendo…" desde que llega, cuando cuenta como el guarda del puesto hasta que llegue el relevo o toque "Me voy".
@@ -49,6 +50,10 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
   Future<void> _load() async {
     await _read();
     if (!mounted) return;
+    if (_onWay.isNotEmpty) await EntryQr.load();
+    if (!mounted) return;
+    await flushCoverArrivals(context);
+    if (!mounted) return;
     final way = _items.isEmpty && _onWay.isNotEmpty;
     final arrived = await _beat.tick(
         _items.isNotEmpty ? '${_items.first['site_name']}' : (way ? '${_onWay.first['site_name']} (en camino)' : null),
@@ -80,7 +85,7 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
 
   Future<void> _arrive(Map<String, dynamic> it) async {
     setState(() => _busy = true);
-    await coverArrive(context, '${it['shift_id']}'); // si llegó, coverChanged vuelve a cargar esta franja
+    await coverArrive(context, '${it['shift_id']}', siteId: it['site_id'] as String?); // si llegó, coverChanged vuelve a cargar esta franja
     if (mounted) setState(() => _busy = false);
   }
 

@@ -183,7 +183,7 @@ class _EscalationCardState extends State<EscalationCard> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Cubrieron y no llegaron', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 Text(
-                    'La llegada se marca sola al entrar al sitio con el GPS encendido. En un sitio sin GPS se marca con el botón "Llegué al sitio" de la app. Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
+                    'La llegada se marca sola al entrar al sitio con el GPS encendido. En un sitio sin GPS se marca en la app, con el QR de la entrada o con el botón "Llegué al sitio". Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
                     style: const TextStyle(color: AppColors.muted, fontSize: 13)),
               ]),
             ),

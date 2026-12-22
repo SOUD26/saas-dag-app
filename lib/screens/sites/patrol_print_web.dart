@@ -25,13 +25,13 @@ String _svg(String data) {
 }
 
 /// Abre una hoja con un QR por punto (nombre grande debajo) y lanza el diálogo de impresión.
-Future<bool> printQrSheet(String siteName, List<QrSheetItem> items) async {
+Future<bool> printQrSheet(String siteName, List<QrSheetItem> items, {String title = 'QR de rondas'}) async {
   final cards = StringBuffer();
   for (final it in items) {
     cards.write('<div class="card">${_svg(it.payload)}<h2>${_esc(it.name)}</h2>'
         '<p>${_esc(siteName)}</p>${it.instructions == null ? '' : '<p class="i">${_esc(it.instructions!)}</p>'}</div>');
   }
-  final html = '<!doctype html><html><head><meta charset="utf-8"><title>QR de rondas · ${_esc(siteName)}</title><style>'
+  final html = '<!doctype html><html><head><meta charset="utf-8"><title>${_esc(title)} · ${_esc(siteName)}</title><style>'
       'body{font-family:sans-serif;margin:16px}.grid{display:flex;flex-wrap:wrap;gap:16px}'
       '.card{width:300px;border:2px dashed #888;padding:12px;text-align:center;page-break-inside:avoid}'
       '.card svg{width:260px;height:260px}h2{margin:8px 0 2px;font-size:26px}p{margin:2px;color:#333}.i{font-size:14px}'
