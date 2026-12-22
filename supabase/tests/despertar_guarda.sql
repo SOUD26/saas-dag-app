@@ -21,6 +21,9 @@ begin
     (g2, co, 'guard', 'Guarda D2', null, 'despertar2');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- El supervisor tiene dónde oír: si no, la alerta sube al administrador al nacer y entonces solo la cierra una persona.
+  insert into auth.sessions (id, user_id) values (sup, sup);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup);
   -- Esta prueba recorre la línea de 10 min (despertar a los 8): el sitio la fija a mano; el por defecto es 6 min (sin_senales_6_min.sql).
   insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s) values (s, 'silent', co, 600, 1800);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);

@@ -22,8 +22,9 @@
 --      "Revisar" (no cuadra) y "sin comprobar" (falta el dato, o el teléfono no prueba quién lo hizo) = caso con número.
 --   5. Se repite (`private.return_repeat_count()` veces en `private.return_repeat_days()` días): esa y TODAS las que
 --      sigan quedan en un caso; si el caso "se repite" sigue abierto se suman a él, y si ya se cerró se abre otro.
---   6. Lo que tiene una PERSONA (pasada a mano al administrador, o ya marcada para revisar) nunca se congela ni la
---      cierra el sistema, y si la causa vuelve la misma alerta se reactiva y suena.
+--   6. Lo que ya subió al administrador (a mano o por reloj) o quedó para revisar nunca se congela ni lo cierra el
+--      sistema: solo una persona (`private.alert_needs_person`). Datos apagados a mano se ven igual que falta de
+--      cobertura, así que ni siquiera "coincide" lo cierra. Al guarda se le pregunta igual. Si la causa vuelve la misma alerta se reactiva y suena.
 --   7. Ningún reloj sube una alerta cuya causa terminó: lo cumple la dueña de subir (`alert_auto_escalate`) y los dos
 --      relojes que suben por su cuenta (`attend_tick`, `cover_arrival_tick`). Lo vigila R6.
 --   8. "Guarda sin ubicación" y "Guarda fuera del puesto" siguen cerrándose solas al terminar la causa, ahora por el
@@ -195,20 +196,20 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- ---------- 3. La regla: "la causa terminó" ----------
--- Lectura (única): la causa terminó y por eso la escalera está congelada. Lo que una persona pasó al administrador
--- nunca está congelado: sigue contando y sonando hasta que alguien lo cierre.
+-- Lectura (única): la causa terminó y por eso la escalera está congelada. Lo que ya subió al administrador, a mano o
+-- por reloj, nunca está congelado: sigue contando hasta que alguien lo cierre.
 create or replace function private.alert_cause_over(a public.alerts) returns boolean
 language sql immutable set search_path = '' as $$
   select a.cause_ended_at is not null and a.cause_hold
-         and not (a.case_state = 'escalated' and not coalesce(a.escalated_auto, false))
+         and a.case_state <> 'escalated'
 $$;
 
--- ¿Esta alerta la tiene que cerrar una persona? La pasaron a mano al administrador, o un regreso anterior quedó para
--- revisar. El sistema no la congela ni la cierra, aunque la causa vuelva a terminar.
+-- ¿Esta alerta la tiene que cerrar una persona? Ya subió al administrador (a mano o por reloj), o un regreso anterior
+-- quedó para revisar. El sistema no la congela ni la cierra, aunque la causa vuelva a terminar.
 create or replace function private.alert_needs_person(p_alert uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.alerts a
-                  where a.id = p_alert and a.case_state = 'escalated' and not coalesce(a.escalated_auto, false))
+                  where a.id = p_alert and a.case_state = 'escalated')
       or exists (select 1 from public.alert_returns r
                   where r.alert_id = p_alert and r.verdict in ('revisar', 'sin_comprobar', 'repetido'))
 $$;
@@ -244,7 +245,8 @@ end $$;
 
 -- La causa volvió y la alerta sigue abierta: ya no está terminada, así que deja de estar congelada SIEMPRE.
 -- Suena si ese regreso ya se había dado por resuelto (settled_at), o si la alerta ya había subido y el teléfono estuvo de
--- vuelta de verdad (2 latidos o más): quien la tiene pudo verla en gris y ahí no queda otro escalón que avise. Un teléfono que va y viene sin llegar a resolverse es la MISMA alerta: sigue su escalera, sin un aviso por cada
+-- vuelta de verdad (2 latidos o más): quien la tiene la vio como "volvió" y ahí no queda otro
+-- escalón que avise. Un teléfono que va y viene sin llegar a resolverse es la MISMA alerta: sigue su escalera, sin un aviso por cada
 -- parpadeo (despertar_guarda.sql W5b y W6). Lo que se preguntó y se respondió queda en
 -- alert_returns y en los mensajes; el próximo regreso es uno nuevo.
 create or replace function private.alert_cause_resume(p_alert uuid) returns boolean

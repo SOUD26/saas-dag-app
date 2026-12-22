@@ -385,6 +385,44 @@ begin
   update public.guard_presence set last_beat_at = now() where guard_id = g;
   delete from public.alert_returns where guard_id = g;
 
+  -- ===== M. La subió el RELOJ y ya la tiene el administrador: la señal que vuelve y la respuesta del guarda no la cierran =====
+  foreach k in array array['silent', 'outside', 'gps'] loop
+    update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
+    update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+    delete from public.alert_returns where guard_id = g;
+    if k = 'silent' then al := pg_temp.corte(g, co, s, 54);
+    else
+      update public.guard_presence set last_beat_at = now(), no_gps_since = case when k = 'gps' then now() - interval '54 minutes' end,
+        outside_since = case when k = 'outside' then now() - interval '54 minutes' end, distance_m = 2000 where guard_id = g;
+      n := private.presence_tick();
+    end if;
+    select t.title into ti from private.presence_rule(k, s) t;
+    select a.id into al from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed';
+    update public.alerts set created_at = now() - interval '16 minutes' where id = al;
+    n := private.case_escalate_tick();
+    r := pg_temp.t(r, 'M0 ' || k || ': nadie la atendió: el reloj la sube con número',
+      (select a.case_state = 'escalated' and a.escalated_auto and a.case_no is not null from public.alerts a where a.id = al));
+    if k = 'silent' then
+      -- Datos móviles apagados a mano se ven igual que no tener cobertura: el guarda y el teléfono "coinciden".
+      j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'sin_internet', 'from', now() - interval '53 minutes', 'battery', 60, 'fails', 18));
+      j := pg_temp.responde(g, al, 'sin_cobertura');
+      r := pg_temp.t(r, 'M1 silent: se le preguntó igual, coincide, y las dos versiones quedan en el caso',
+        j ->> 'verdict' = 'coincide'
+        and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like '%El guarda dijo:%El teléfono registró:%'));
+    else
+      update public.guard_presence set no_gps_since = null, outside_since = null where guard_id = g;
+      n := private.presence_tick();
+    end if;
+    n := private.presence_tick();
+    r := pg_temp.t(r, 'M2 ' || k || ': sigue abierta, con su número y contando para el administrador: solo la cierra una persona',
+      (select a.case_state = 'escalated' and a.reviewed_at is null and a.case_no is not null
+              and private.alert_status(a) not in ('volvio_sola', 'cerrada') from public.alerts a where a.id = al)
+      and coalesce((select sum(numero) from private.alert_counts(co, 'admin', adm)), 0) >= 1);
+  end loop;
+  -- Entregar el puesto tampoco la cierra: private.alert_return_holds pregunta a la misma dueña (F7).
+  update public.guard_presence set no_gps_since = null, outside_since = null, last_beat_at = now() where guard_id = g;
+  delete from public.alert_returns where guard_id = g;
+
   -- ===== L. El supervisor sí respondió ("Lo llamo ahora", "Voy en camino"): al volver la señal, su plazo no la sube =====
   foreach k in array array['tomada', 'en_camino', 'en_sitio'] loop
     al := pg_temp.corte(g, co, s, 6 + length(k));

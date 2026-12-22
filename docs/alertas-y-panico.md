@@ -61,7 +61,7 @@
 **Regla y dueñas** (vigiladas por R6 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
 - Leer: `private.alert_cause_over(alerta)`. La usan TODOS los relojes que suben una alerta (`case_escalate_tick`, `alert_escalate_unreachable`, `alert_auto_escalate`, `attend_tick`, `cover_arrival_tick`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
 - Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera).
-- Quién la tiene: `alert_needs_person`. Lo que una persona pasó a mano nunca se congela ni se cierra solo.
+- Quién la tiene: `alert_needs_person`. Lo que ya subió al administrador, a mano o por reloj, nunca se congela ni se cierra solo.
 - Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
 - Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
 - Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
@@ -69,10 +69,11 @@
 
 | Evento | Lo abre | Lo cierra | A quién le llega | Si falta teléfono, señal o permiso |
 |---|---|---|---|---|
-| Sin señales / fuera del puesto / sin ubicación | `presence_check` | la señal que vuelve (`alert_cause_end`) o una persona | escalera normal | sigue escalando mientras dure |
+| Sin señales / fuera del puesto / sin ubicación | `presence_check` | la señal que vuelve (`alert_cause_end`) si todavía no subió, o una persona | escalera normal | sigue escalando mientras dure |
+| La señal vuelve cuando el caso YA subió al administrador (a mano o por reloj; los 3 tipos) | el reloj que la subió o la persona que la pasó | **solo una persona** (`case_close`) | sigue en la lista del administrador con su número, y suena hasta que alguien la atienda. Al guarda se le pregunta igual; su respuesta y el dato del teléfono quedan en el caso | igual: tampoco la cierra entregar el puesto. Si nadie del sitio tiene dónde oír, la alerta sube al nacer y también la cierra una persona |
 | Pregunta "¿Qué pasó?" (solo Sin señales) | `alert_return_settle`, una vez por regreso | la respuesta del guarda (`guard_return_answer`, idempotente por alerta) | guarda: aviso `que_paso` y franja en Inicio | sin permiso de avisos sale igual al abrir la app; la respuesta sin señal espera en la cola |
-| Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
-| Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | sin dato del teléfono no se compara |
+| Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía que coincide si todavía no subió | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
+| Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | ver la fila siguiente |
 | Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
 | Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
 | Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |
