@@ -46,7 +46,7 @@ object BeatStore {
     /** Olvida el corte de internet que se venía contando. */
     private fun forgetOffline(e: SharedPreferences.Editor) {
         e.remove("failSince").remove("failCount").remove("failBattery")
-            .remove("cutReason").remove("cutFrom").remove("cutMs").remove("cutOn").remove("cutTo")
+            .remove("cutReason").remove("cutFrom").remove("cutMs").remove("cutOn").remove("cutTo").remove("dataOff")
     }
 
     /** Datos para mandar el latido sin sesión. La llave es la del teléfono (la misma del pánico sin sesión). */
@@ -141,7 +141,7 @@ object BeatStore {
         val lastTick = sp.getLong("lastTick", 0L)
         val before = PowerRule.beforeBoot(
             sp.getLong("failSince", 0L), sp.getInt("failCount", 0), cut(sp, maxOf(offAt, lastTick)),
-            sp.getInt("failBattery", -1), offAt, lastTick, MIN_OFFLINE_MS
+            sp.getInt("failBattery", -1), offAt, lastTick, MIN_OFFLINE_MS, sp.getBoolean("dataOff", false)
         )
         sp.edit().remove("offAt").remove("offBattery").also { forgetOffline(it) }.apply()
         forgetTick(c)
@@ -163,22 +163,24 @@ object BeatStore {
         return o
     }
 
-    /** Un envío no salió (sin señal). [hand] = el interruptor que lo tiene cortado en este momento (PowerRule.handCut). */
-    fun sendFailed(c: Context, hand: String?) {
+    /** Un envío no salió (sin señal). [off] = el interruptor que lo tiene cortado en este momento (PowerRule.switchedOff). */
+    fun sendFailed(c: Context, off: String?) {
         val sp = p(c)
         sp.edit().putInt("failCount", sp.getInt("failCount", 0) + 1).apply()
-        offline(c, hand)
+        offline(c, off)
     }
 
     /**
      * El teléfono está sin internet. Lo llama PhoneWatch en el momento en que se corta y cada envío que falla: anota desde
      * cuándo (solo la primera vez) y qué interruptor lo cortó. commit(): si apagan el teléfono enseguida, queda anotado.
      */
-    fun offline(c: Context, hand: String?) = synchronized(this) {
+    fun offline(c: Context, off: String?) = synchronized(this) {
+        val hand = off?.takeIf { PowerRule.byHand(it) }
         val sp = p(c)
         val now = System.currentTimeMillis()
         val e = sp.edit()
         if (sp.getLong("failSince", 0L) == 0L) e.putLong("failSince", now).putInt("failBattery", battery(c))
+        if (off == "sin_datos") e.putBoolean("dataOff", true)
         val on = sp.getLong("cutOn", 0L)
         if (hand != null && on == 0L) {
             e.putLong("cutOn", now).remove("cutTo")
@@ -227,7 +229,7 @@ object BeatStore {
         val now = System.currentTimeMillis()
         val r = PowerRule.offline(
             sp.getLong("failSince", 0L), sp.getInt("failCount", 0), cut(sp, now),
-            sp.getInt("failBattery", -1), now, MIN_OFFLINE_MS
+            sp.getInt("failBattery", -1), now, MIN_OFFLINE_MS, sp.getBoolean("dataOff", false)
         )
         return if (r != null) toJson(r) else JSONObject().put("v", 1)
     }

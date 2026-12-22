@@ -29,6 +29,9 @@ class AlertReturn {
   /// Dicen lo mismo, pero ese motivo no cubre todo el corte.
   bool get partial => _j['partial'] == true;
 
+  /// En esta alerta el teléfono se apagó o se quedó sin internet A MANO: solo la cierra el administrador.
+  bool get byHand => _j['by_hand'] == true;
+
   /// Hasta cuándo tiene el guarda para contestar.
   DateTime? get askUntil => DateTime.tryParse('${_j['ask_until']}')?.toLocal();
   int get minutes => (_j['minutes'] as num?)?.toInt() ?? 0;
@@ -69,8 +72,10 @@ class ReturnVerdict {
 /// Única dueña del texto del veredicto: lo usan las listas, la conversación y la hoja del administrador.
 /// Qué veredicto es lo decide el servidor (`return_check`); aquí solo se escribe.
 extension AlertReturnText on AlertReturn {
-  /// El guarda contestó y ya hay resultado, o se le acabó el plazo: lo decide una persona.
-  bool get needsPerson => const {'revisar', 'a_mano', 'sin_comprobar', 'repetido'}.contains(state);
+  /// Ya hay resultado, o fue un corte a mano y se le acabó el plazo al guarda: subió porque lo decide una persona, no
+  /// porque nadie la atendiera.
+  bool get needsPerson =>
+      const {'revisar', 'a_mano', 'sin_comprobar', 'repetido'}.contains(state) || (byHand && state == 'sin_respuesta');
 
   String get _said {
     final note = ((guard?['note'] as String?) ?? '').trim();
@@ -98,10 +103,12 @@ extension AlertReturnText on AlertReturn {
           ReturnVerdict('Dio otro motivo', 'el guarda dijo $_said; $_phoneSays', AppColors.danger, Icons.report_rounded),
         'revisar' => ReturnVerdict('No coincide', 'el guarda dijo $_said; $_phoneSays', AppColors.danger, Icons.report_rounded),
         'a_mano' => ReturnVerdict(
-            'Cortado a mano', 'el guarda dijo $_said; $_phoneSays. Decida si es falta', AppColors.danger, Icons.pan_tool_rounded),
+            'Cortado a mano', 'el guarda dijo $_said; $_phoneSays. El administrador decide si es falta', AppColors.danger, Icons.pan_tool_rounded),
         'sin_comprobar' => ReturnVerdict('Sin comprobar', 'el guarda dijo $_said; $_phoneSays', AppColors.orange, Icons.help_rounded),
         'repetido' => ReturnVerdict('Se repite', '${repeatN ?? 'varias'} veces en ${repeatDays ?? 7} días. El guarda dijo $_said; $_phoneSays',
             AppColors.orange, Icons.repeat_rounded),
+        'sin_respuesta' when byHand => ReturnVerdict(
+            'Cortado a mano, el guarda no responde', 'no dijo qué pasó; $_phoneSays', AppColors.danger, Icons.pan_tool_rounded),
         'sin_respuesta' =>
           ReturnVerdict('El guarda no responde', 'no dijo qué pasó; $_phoneSays', AppColors.danger, Icons.phone_missed_rounded),
         'coincide' => ReturnVerdict('Coincide', 'el guarda y el teléfono dicen lo mismo, $_said', AppColors.muted, Icons.check_circle_rounded),
@@ -201,9 +208,11 @@ class AlertReturnCard extends StatelessWidget {
         'revisar' => i.partial
             ? 'Los dos dicen lo mismo, pero eso no cubre todo el tiempo sin señal.'
             : 'No dicen lo mismo. El administrador decide con qué resultado se cierra.',
-        'a_mano' => 'Alguien apagó el teléfono o le cortó el internet durante el turno. Decida si es falta.',
+        'a_mano' => 'Alguien apagó el teléfono o le cortó el internet durante el turno. Solo el administrador la cierra y decide si es falta.',
         'sin_comprobar' => 'El teléfono no confirma lo que dijo el guarda. Lo decide una persona.',
         'repetido' => 'Van ${i.repeatN ?? 'varias'} veces en ${i.repeatDays ?? 7} días. Revise el teléfono, la cobertura o al guarda.',
+        'sin_respuesta' when i.byHand =>
+          'Alguien apagó el teléfono o le cortó el internet, y el guarda no contestó qué pasó. Llámelo; solo el administrador la cierra.',
         'sin_respuesta' => 'La señal volvió, pero no contestó qué pasó. Llámelo.',
         _ when i.hold && i.askUntil != null => 'Tiene hasta las ${timeOf(i.askUntil!)} para responder. Si no, vuelve a subir.',
         _ => null,

@@ -63,7 +63,7 @@ object BeatSender {
             body.put("p_power", BeatStore.power(c))
             val r = post(c, body)
             if (r != Result.OFFLINE) pending = null
-            if (r == Result.OFFLINE) BeatStore.sendFailed(c, PhoneReady.handCut(c))
+            if (r == Result.OFFLINE) BeatStore.sendFailed(c, PhoneReady.switchedOff(c))
             return r
         } finally {
             busy.set(false)

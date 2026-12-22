@@ -55,6 +55,7 @@ end $f$;
 
 do $$
 declare
+  mon uuid := gen_random_uuid(); quien uuid; solo boolean; cod text;
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid();
   g2 uuid := gen_random_uuid(); s uuid := gen_random_uuid(); po uuid := gen_random_uuid();
   r text := ''; uid uuid; al uuid; al0 uuid; j jsonb; n int;
@@ -504,6 +505,63 @@ begin
       and (select x.phone_reason = k from public.alert_returns x where x.alert_id = al)
       and (select a.case_state = 'escalated' and a.case_no is not null and a.reviewed_at is null from public.alerts a where a.id = al));
   end loop;
+  -- Datos apagados con el Wi-Fi encendido y sin red: ni acusa ni se cierra sola
+  delete from public.alert_returns where guard_id = g;
+  al := pg_temp.corte(g, co, s, 41);
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'sin_datos', 'from', now() - interval '40 minutes', 'battery', 60, 'fails', 9));
+  j := pg_temp.responde(g, al, 'sin_cobertura');
+  r := pg_temp.t(r, 'N8 solo los datos apagados + "no había señal": sin comprobar, queda para una persona y lo dice  [' || coalesce(j ->> 'verdict', 'nada') || ']',
+    j ->> 'verdict' = 'sin_comprobar' and not private.alert_cut_by_hand(al)
+    and (select a.case_state = 'escalated' and a.reviewed_at is null from public.alerts a where a.id = al)
+    and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like '%datos móviles apagados%'));
+  r := pg_temp.t(r, 'N9 quien dice "se apagó" con el teléfono encendido y sin datos: no coincide', pg_temp.chk('apagado', 'sin_datos', 50) = 'revisar');
+
+  -- ===== P. Un corte a mano SOLO lo cierra el administrador: en pausa, sin respuesta y ya subida (revisión del PR 193, F1) =====
+  insert into auth.users (id, email) values (mon, 'mon.causa@example.com');
+  insert into public.profiles (id, role, full_name, active, company_id, email) values (mon, 'monitoreo', 'Mon Causa', true, co, 'mon.causa@example.com')
+    on conflict (id) do update set role = 'monitoreo', full_name = 'Mon Causa', active = true, company_id = co;
+  foreach k in array array['pausa', 'sin respuesta', 'subida'] loop
+    delete from public.alert_returns where guard_id = g;
+    -- Lo que justifica una persona vale 30 min: se envejece para que salga una alerta nueva.
+    update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
+    al := pg_temp.corte(g, co, s, case k when 'pausa' then 52 when 'subida' then 57 else 58 end);
+    j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'modo_avion', 'from', now() - make_interval(mins => case k when 'pausa' then 51 when 'subida' then 56 else 57 end), 'to', now(), 'battery', 60));
+    if k = 'subida' then j := pg_temp.responde(g, al, 'otro', 'Lo puse un rato'); end if;
+    if k = 'sin respuesta' then
+      update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
+      n := private.alert_return_tick();
+    end if;
+    foreach quien in array array[sup, mon, adm] loop
+      ti := case quien when sup then 'supervisor' when mon then 'monitoreo' else 'administrador' end;
+      perform set_config('request.jwt.claims', json_build_object('sub', quien, 'role', 'authenticated')::text, true);
+      execute 'set local role authenticated';
+      begin
+        select x.alert_admin_only into solo from public.alerts x where x.id = al;
+        perform public.case_close(al, 'justified', null, 'Cierre de prueba');
+        cod := 'cerrada';
+      exception when others then cod := sqlstate || ' ' || sqlerrm;
+      end;
+      reset role;
+      r := pg_temp.t(r, 'P1 ' || k || ', ' || ti || ': ' || case when quien = adm then 'la cierra' else 'rechazado, y la pantalla lo sabe' end || '  [' || cod || ']',
+        cod = case when quien = adm then 'cerrada' else '42501 este caso solo lo cierra el administrador' end and solo
+        and (select (a.case_state = 'closed') = (quien = adm) from public.alerts a where a.id = al));
+    end loop;
+  end loop;
+  -- Lo que sube el reloj sin corte a mano lo sigue pudiendo cerrar el supervisor, como siempre.
+  delete from public.alert_returns where guard_id = g;
+  update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
+  al := pg_temp.corte(g, co, s, 36);
+  update public.alerts set case_state = 'escalated', escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
+  perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select x.alert_admin_only into solo from public.alerts x where x.id = al;
+  perform public.case_close(al, 'justified', null, 'Lo llamé, todo bien');
+  reset role;
+  r := pg_temp.t(r, 'P2 sin corte a mano, lo que subió el reloj lo cierra también el supervisor', not solo and (select a.case_state = 'closed' from public.alerts a where a.id = al));
+  update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
+  al := pg_temp.corte(g, co, s, 38);
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'modo_avion', 'from', now() - interval '37 minutes', 'to', now(), 'battery', 60));
+
   r := pg_temp.t(r, 'N7 el ahorro de batería se ve en lo que le falta al teléfono, pero no impide aprobarlo',
     private.guard_phone_warnings('{"power_save":true}') = array['ahorro de batería encendido'] and private.guard_perms_missing('{"power_save":true}') = '{}');
 

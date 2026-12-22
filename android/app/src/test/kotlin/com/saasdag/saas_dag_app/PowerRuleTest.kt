@@ -74,12 +74,27 @@ class PowerRuleTest {
     }
 
     @Test
+    fun masDeSeisMinutosAManoCuentaAunqueSeaMenosDeLaMitad() {
+        // 9 min de modo avión dentro de un corte de 20: antes solo se decía "sin internet" y podía cerrarse sola.
+        assertEquals(PowerRule.Report("modo_avion", t0 + 5 * min, 50, 6, t0 + 14 * min),
+            PowerRule.offline(t0, 6, avion(t0 + 5 * min, 9 * min, t0 + 14 * min), 50, t0 + 20 * min, 4 * min))
+    }
+
+    @Test
+    fun conLosDatosApagadosLoDiceSinTaparElCorteAMano() {
+        assertEquals("sin_datos", PowerRule.offline(t0, 6, null, 50, t0 + 9 * min, 4 * min, dataOff = true)?.reason)
+        assertEquals("modo_avion", PowerRule.offline(t0, 6, avion(t0, 9 * min), 50, t0 + 9 * min, 4 * min, dataOff = true)?.reason)
+        assertEquals("sin_datos", PowerRule.beforeBoot(t0, 5, null, 60, t0 + 15 * min, t0 + 14 * min, 4 * min, dataOff = true)?.reason)
+    }
+
+    @Test
     fun queInterruptorCorta() {
-        assertEquals("modo_avion", PowerRule.handCut(airplane = true, mobileData = true, wifi = false))
-        assertEquals("datos_apagados", PowerRule.handCut(airplane = false, mobileData = false, wifi = false))
-        // Un teléfono que trabaja con el Wi-Fi del sitio y sin datos no "apagó" nada si se cae el Wi-Fi.
-        assertNull(PowerRule.handCut(airplane = false, mobileData = false, wifi = true))
-        assertNull(PowerRule.handCut(airplane = false, mobileData = true, wifi = false))
+        assertEquals("modo_avion", PowerRule.switchedOff(airplane = true, mobileData = true, wifi = false))
+        assertEquals("datos_apagados", PowerRule.switchedOff(airplane = false, mobileData = false, wifi = false))
+        // Datos apagados y el Wi-Fi encendido sin red: se dice, pero no es un corte a mano (hay quien trabaja con el Wi-Fi del sitio).
+        assertEquals("sin_datos", PowerRule.switchedOff(airplane = false, mobileData = false, wifi = true))
+        assertEquals(listOf(true, true, false, false), listOf("modo_avion", "datos_apagados", "sin_datos", null).map { PowerRule.byHand(it) })
+        assertNull(PowerRule.switchedOff(airplane = false, mobileData = true, wifi = false))
     }
 
     @Test

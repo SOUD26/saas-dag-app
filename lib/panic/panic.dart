@@ -1168,7 +1168,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   padding: const EdgeInsets.only(top: 6),
                   child: big(
                       _remote
-                          ? 'A distancia: llame al guarda y confirme quién va. Si nadie marca "Llegué al sitio" en 10 min, el pánico vuelve a sonar a todos.'
+                          ? 'A distancia: llame al guarda y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
                           : 'Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.',
                       15, w: FontWeight.w600),
                 ),

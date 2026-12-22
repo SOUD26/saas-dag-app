@@ -33,7 +33,7 @@ class PhoneWatch(private val c: Context, private val beat: () -> Unit) {
                 Intent.ACTION_BATTERY_LOW -> low = true
                 Intent.ACTION_BATTERY_OKAY -> low = false
                 // Con el modo avión puesto puede seguir el Wi-Fi: solo es un corte si de verdad no quedó internet.
-                Intent.ACTION_AIRPLANE_MODE_CHANGED -> if (!hasNetwork()) BeatStore.offline(c, PhoneReady.handCut(c))
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> if (!hasNetwork()) BeatStore.offline(c, PhoneReady.switchedOff(c))
             }
             check()
         }
@@ -42,7 +42,7 @@ class PhoneWatch(private val c: Context, private val beat: () -> Unit) {
     private val ops = AppOpsManager.OnOpChangedListener { _, _ -> check() }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) = BeatStore.offline(c, PhoneReady.handCut(c))
+        override fun onLost(network: Network) = BeatStore.offline(c, PhoneReady.switchedOff(c))
         override fun onAvailable(network: Network) {
             BeatStore.online(c)
             if (BeatStore.waiting(c)) beat() // había algo sin avisar: no espera la vuelta
@@ -66,7 +66,7 @@ class PhoneWatch(private val c: Context, private val beat: () -> Unit) {
         quiet { if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED) else c.registerReceiver(receiver, f) }
         quiet { c.getSystemService(AppOpsManager::class.java)?.startWatchingMode(AppOpsManager.OPSTR_FINE_LOCATION, c.packageName, ops) }
         quiet { c.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network) }
-        if (!hasNetwork()) BeatStore.offline(c, PhoneReady.handCut(c)) // el servicio revivió ya sin internet
+        if (!hasNetwork()) BeatStore.offline(c, PhoneReady.switchedOff(c)) // el servicio revivió ya sin internet
     }
 
     fun stop() {

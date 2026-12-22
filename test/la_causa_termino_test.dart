@@ -77,10 +77,14 @@ void main() {
     expect(line({'state': 'revisar', 'partial': true}), startsWith('No explica todo el corte'));
     expect(line({'state': 'revisar', 'guard': {'reason': 'otro', 'label': 'otro motivo', 'note': 'Se me cayó'}}),
         startsWith('Dio otro motivo: el guarda dijo "Se me cayó"'));
-    expect(line({'state': 'a_mano'}), endsWith('Decida si es falta'));
+    expect(line({'state': 'a_mano'}), endsWith('El administrador decide si es falta'));
     expect(line({'state': 'coincide'}), startsWith('Coincide'));
     expect(line({'state': 'repetido', 'repeat_n': 4}), startsWith('Se repite: 4 veces en 7 días'));
     expect(line({'state': 'sin_respuesta', 'guard': null, 'phone': null}), 'El guarda no responde: no dijo qué pasó; el teléfono no guardó el dato');
+    // Cortado a mano y sin respuesta: subió por eso, no porque nadie la atendiera.
+    expect(line({'state': 'sin_respuesta', 'guard': null, 'by_hand': true}), startsWith('Cortado a mano, el guarda no responde'));
+    expect(info({'state': 'sin_respuesta', 'by_hand': true}).needsPerson, isTrue);
+    expect(info({'state': 'sin_respuesta', 'by_hand': false}).needsPerson, isFalse);
     // Fuera del puesto o sin GPS: no hay pregunta, así que no se inventa que falta una respuesta.
     expect(line({'state': 'esperando', 'hold': true, 'guard': null, 'phone': null}), 'Volvió sola');
   });

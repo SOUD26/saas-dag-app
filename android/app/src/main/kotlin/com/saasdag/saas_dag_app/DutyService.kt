@@ -56,6 +56,10 @@ class DutyService : Service() {
     /** Lo que cambia en el teléfono avisa al momento, aunque la app esté cerrada: no espera a la vuelta de 3 min. */
     private val watch = PhoneWatch(this) { beatNow() }
 
+    /** Pidieron un latido inmediato que todavía no empieza. Se toca solo con [clock]. */
+    private var again = false
+    private val clock = Any()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -171,6 +175,7 @@ class DutyService : Service() {
         val h = handler ?: return
         val started = SystemClock.elapsedRealtime()
         h.removeCallbacks(retry)
+        synchronized(clock) { again = false } // lo que se pida desde aquí necesita otro latido
         retries = 0
         holdWake()
         armWatchdog(this)
@@ -186,7 +191,11 @@ class DutyService : Service() {
         refreshNotification()
         // De inicio a inicio: lo que tardó el GPS no atrasa el siguiente latido.
         val spent = SystemClock.elapsedRealtime() - started
-        h.postDelayed(tick, (EVERY_MS - spent).coerceAtLeast(30_000L))
+        // Un solo reloj: si mientras salía este pidieron otro, va ese ahora y no queda una segunda vuelta en paralelo.
+        synchronized(clock) {
+            h.removeCallbacks(tick)
+            h.postDelayed(tick, if (again) 0L else (EVERY_MS - spent).coerceAtLeast(30_000L))
+        }
     }
 
     /** Sin señal: el mismo latido se reintenta dos veces antes del siguiente. */
@@ -204,8 +213,11 @@ class DutyService : Service() {
 
     private fun beatNow() {
         val h = handler ?: return
-        h.removeCallbacks(tick)
-        h.post(tick)
+        synchronized(clock) {
+            again = true
+            h.removeCallbacks(tick)
+            h.post(tick)
+        }
     }
 
     /**

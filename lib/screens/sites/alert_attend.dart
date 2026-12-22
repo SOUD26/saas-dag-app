@@ -133,7 +133,7 @@ Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = 
   final eta = attendHm(a?['attend_eta'] as String?);
   final (IconData, Color, String) v = switch (st) {
     // Monitoreo no se mueve de su puesto: sin hora ni llegada suya.
-    'a_distancia' => (Icons.support_agent_rounded, kYellow, '$name lo atiende a distancia, desde monitoreo. Quien vaya al sitio debe marcar "Llegué al sitio".'),
+    'a_distancia' => (Icons.support_agent_rounded, kYellow, '$name lo atiende a distancia, desde monitoreo: nadie va en camino todavía. A los 10 min vuelve a sonar y ahí el supervisor puede tocar "VOY EN CAMINO".'),
     'en_camino' => (Icons.directions_walk_rounded, kYellow, '$name va en camino${eta.isEmpty ? '' : ' · llega a las $eta'}. Debe marcar "Llegué al sitio".'),
     'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
     'tarde' when a?['source'] == 'panic' =>

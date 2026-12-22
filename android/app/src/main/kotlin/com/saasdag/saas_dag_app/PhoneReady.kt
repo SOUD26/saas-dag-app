@@ -73,8 +73,8 @@ object PhoneReady {
         else global(c, "mobile_data", 1) != 0
     } catch (_: Exception) { global(c, "mobile_data", 1) != 0 }
 
-    /** El interruptor que tiene cortado el internet ahora mismo (modo avión, o datos y Wi-Fi apagados), o nulo. */
-    fun handCut(c: Context): String? = PowerRule.handCut(
+    /** El interruptor que tiene cortado el internet ahora mismo (PowerRule.switchedOff), o nulo. */
+    fun switchedOff(c: Context): String? = PowerRule.switchedOff(
         airplane = global(c, Settings.Global.AIRPLANE_MODE_ON, 0) == 1,
         mobileData = mobileData(c),
         wifi = global(c, Settings.Global.WIFI_ON, 1) != 0,

@@ -333,7 +333,8 @@ async function escribir(p, textoNota) {
   await paso('10. Supervisor toca "Voy en camino" y luego "Llegué al sitio" (GPS): "La ayuda llegó" y se apaga', [sup, mon, adm], async () => {
     await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
     await ui.see(sup, /AYUDA EN CAMINO/);
-    await verRefrescando(mon, /En camino: PRUEBA Supervisor/, { timeout: 40000 }).catch(async () => { await ui.see(mon, /En camino: PRUEBA Supervisor|PÁNICO/); });
+    // Monitoreo lee quién va (franja roja fija de arriba).
+    await ui.see(mon, /PÁNICO · ATENDIDO \(PRUEBA Supervisor[^)]*va en camino\)/, { timeout: 45000 });
     await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
     await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);

@@ -21,7 +21,7 @@ alter table public.alert_returns add constraint alert_returns_verdict_check
   check (verdict in ('coincide', 'revisar', 'sin_comprobar', 'repetido', 'sin_pregunta', 'a_mano'));
 alter table public.alert_returns drop constraint if exists alert_returns_phone_reason_check;
 alter table public.alert_returns add constraint alert_returns_phone_reason_check
-  check (phone_reason in ('apagado_a_mano', 'sin_bateria', 'apagado_brusco', 'sin_internet', 'modo_avion', 'app_cerrada', 'datos_apagados'));
+  check (phone_reason in ('apagado_a_mano', 'sin_bateria', 'apagado_brusco', 'sin_internet', 'modo_avion', 'app_cerrada', 'datos_apagados', 'sin_datos'));
 
 -- Lo que solo pasa si alguien lo hace en el teléfono. Es la única lista: de aquí salen "decida si es falta" y que no se cierre sola.
 create or replace function private.cut_by_hand(p_phone text) returns boolean
@@ -45,6 +45,7 @@ AS $function$
     when 'sin_internet' then 'encendido pero sin internet'
     when 'modo_avion' then 'modo avión activado a mano'
     when 'datos_apagados' then 'datos móviles y Wi-Fi apagados a mano'
+    when 'sin_datos' then 'encendido sin internet, con los datos móviles apagados'
     when 'app_cerrada' then 'la app se cerró con el teléfono encendido (no se sabe quién la cerró)'
   end
 $function$;
@@ -63,7 +64,7 @@ declare
 begin
   if p is null or jsonb_typeof(p) <> 'object' then return null; end if;
   v_reason := p ->> 'reason';
-  if v_reason is null or v_reason not in ('apagado_a_mano', 'sin_bateria', 'apagado_brusco', 'sin_internet', 'modo_avion', 'app_cerrada', 'datos_apagados') then
+  if v_reason is null or v_reason not in ('apagado_a_mano', 'sin_bateria', 'apagado_brusco', 'sin_internet', 'modo_avion', 'app_cerrada', 'datos_apagados', 'sin_datos') then
     return o;
   end if;
   begin
@@ -119,8 +120,10 @@ AS $function$
     when p_guard = 'apagado' and p_phone not in ('apagado_a_mano', 'apagado_brusco', 'sin_bateria') then 'revisar'
     when p_guard = 'sin_bateria' and p_phone <> 'sin_bateria'
          and not (p_phone = 'apagado_brusco' and coalesce(p_battery, 100) <= 15) then 'revisar'
-    when p_guard = 'sin_cobertura' and p_phone not in ('sin_internet', 'app_cerrada') then 'revisar'
-    when p_phone in ('app_cerrada', 'apagado_brusco') then 'sin_comprobar'
+    when p_guard = 'sin_cobertura' and p_phone not in ('sin_internet', 'sin_datos', 'app_cerrada') then 'revisar'
+    -- Datos móviles apagados y el Wi-Fi sin red: puede ser quien trabaja con el Wi-Fi del sitio o quien los apagó. No se
+    -- le acusa, pero tampoco se cierra sola.
+    when p_phone in ('app_cerrada', 'apagado_brusco', 'sin_datos') then 'sin_comprobar'
     -- Que haya estado apagado (o sin internet) un minuto no explica un corte de una hora.
     when p_phone_from is null or p_phone_from > p_from + private.return_slack() then 'revisar'
     when p_phone_to is null and p_phone <> 'sin_internet' then 'revisar'
@@ -757,3 +760,115 @@ update public.alerts a
   from public.panic_events e
  where a.source = 'panic' and a.source_id = e.id and a.attend_state = 'en_camino' and a.case_state <> 'closed'
    and e.closed_at is null and e.attended_role = 'monitoreo';
+
+-- ---------- Qué solo cierra el administrador (revisión del PR 193, F1) ----------
+-- Causa: case_close solo le reservaba lo que alguien pasó a mano; lo que sube el sistema (también un "cortado a mano") lo
+-- podía cerrar el supervisor o monitoreo, y la pantalla repetía esa misma regla por su cuenta. Ahora hay UNA dueña, y la
+-- usan case_close y la pantalla (alert_admin_only). Vale también mientras se espera la respuesta del guarda.
+create or replace function private.case_admin_only(a public.alerts) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select (a.case_state = 'escalated' and not coalesce(a.escalated_auto, false)) or private.alert_cut_by_hand(a.id)
+$$;
+revoke all on function private.case_admin_only(public.alerts) from public, anon, authenticated;
+
+create or replace function private.case_admin_only_of(p_alert uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select private.case_admin_only(x) from public.alerts x where x.id = p_alert
+$$;
+-- Columna calculada de `alerts`. Con las reglas de quien pregunta: sobre una alerta que no ve, no dice nada.
+create or replace function public.alert_admin_only(a public.alerts) returns boolean
+language sql stable set search_path = '' as $$
+  select private.case_admin_only_of(x.id) from public.alerts x where x.id = a.id
+$$;
+revoke all on function private.case_admin_only_of(uuid) from public, anon;
+grant execute on function private.case_admin_only_of(uuid) to authenticated;
+revoke all on function public.alert_admin_only(public.alerts) from public, anon;
+grant execute on function public.alert_admin_only(public.alerts) to authenticated;
+
+CREATE OR REPLACE FUNCTION public.case_close(p_alert_id uuid, p_outcome text, p_fault_type text DEFAULT NULL::text, p_note text DEFAULT NULL::text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text := private.alert_actor_role();
+  v_who text := private.alert_role_label(private.alert_actor_role());
+  v_note text := left(private.norm_text(p_note), 300);
+  v_ft text := p_fault_type;
+  v_text text;
+  v_site text;
+begin
+  if p_outcome is null or p_outcome not in ('justified', 'fault') then
+    raise exception 'elige el resultado: justificada o falta del guarda' using errcode = '22023';
+  end if;
+  if p_outcome = 'fault' and (v_ft is null or v_ft not in
+       ('late', 'unauthorized_break', 'photo_missing', 'round_missed', 'off_site', 'absent', 'other')) then
+    raise exception 'elige el tipo de falta' using errcode = '22023';
+  end if;
+  if p_outcome = 'justified' then v_ft := null; end if;
+  if v_note is null or length(v_note) < 3 then
+    raise exception 'escribe una nota: por qué se cierra así' using errcode = '22023';
+  end if;
+  select * into a from public.alerts where id = p_alert_id for update;
+  if not found or not private.case_can_act(a) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if a.case_state = 'closed' then
+    raise exception 'el caso ya está cerrado' using errcode = '22023';
+  end if;
+  if private.case_admin_only(a) and not private.is_admin_of(a.company_id) then
+    raise exception 'este caso solo lo cierra el administrador' using errcode = '42501';
+  end if;
+  if p_outcome = 'fault' and a.guard_id is null then
+    raise exception 'esta alerta no es de un guarda: no se le puede registrar una falta' using errcode = '22023';
+  end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  v_text := case when p_outcome = 'fault' then 'Falta del guarda: ' || private.fault_label(v_ft) else 'Justificada' end;
+
+  update public.alerts
+     set case_state = 'closed', case_outcome = p_outcome, fault_type = v_ft, case_note = v_note,
+         closed_at = now(), closed_by = v_uid, closed_name = v_name, closed_role = v_role,
+         review_pending = false,
+         resolved_at = now(), resolved_by = v_uid, resolved_name = v_name, resolved_note = v_note,
+         reviewed_at = now(), reviewed_by = v_uid, review_note = v_note,
+         review_outcome = case when p_outcome = 'fault' then 'action_required' else 'justified' end
+   where id = a.id;
+  if a.source = 'verification' then
+    update public.shift_verifications
+       set reviewed_by = v_uid, reviewed_at = now(),
+           review_outcome = case when p_outcome = 'fault' then 'action_required' else 'justified' end
+     where id = a.source_id;
+  end if;
+  insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_id, actor_name,
+                                        actor_role, outcome, fault_type, note)
+  values (a.company_id, a.id, a.site_id, a.guard_id, 'closed', v_uid, v_name, v_role, p_outcome, v_ft, v_note);
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, 'resolved',
+          left('Caso cerrado · ' || v_text || ' · ' || v_note, 600));
+  if a.site_id is not null then
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category,
+                                 body, happened_at)
+    values (gen_random_uuid(), a.company_id, a.site_id, a.post_id, v_uid, v_name, v_who, 'respuesta',
+            left(a.title || ' · RESUELTA: ' || v_text || ' · ' || v_note, 2000), now());
+  end if;
+  -- Al guarda solo le llega el cierre que lo afecta: una FALTA en su historial (Isaac 2026-12-18). Un cierre
+  -- justificado no le pide nada; la consecuencia, si la hay, le llega aparte ("Tienes una consecuencia por firmar").
+  if a.guard_id is not null and a.guard_id <> v_uid and p_outcome = 'fault' then
+    begin
+      select s.name into v_site from public.sites s where s.id = a.site_id;
+      perform private.push_enqueue(
+        a.guard_id, a.company_id, 'alert_response',
+        case when p_outcome = 'fault' then 'Se registró una falta en tu historial'
+             else 'Se cerró el caso #' || coalesce(a.case_no::text, '') end,
+        a.title || coalesce(' · ' || v_site, '') || ' · cerrado por ' || v_who || ' · ' || v_text || ' · ' || v_note,
+        'case_closed:' || a.id::text || ':' || extract(epoch from now())::bigint::text,
+        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id), interval '12 hours');
+    exception when others then
+      raise warning 'case_close push: %', sqlerrm;
+    end;
+  end if;
+end $function$;

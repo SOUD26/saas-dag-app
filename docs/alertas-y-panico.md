@@ -66,6 +66,7 @@
 - Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
 - Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
 - Qué motivos del teléfono son "cortado a mano": `private.cut_by_hand` (apagado, modo avión, datos y Wi-Fi apagados). Si una alerta tuvo un corte a mano: `alert_cut_by_hand`.
+- Qué alerta SOLO cierra el administrador: `private.case_admin_only` (la que alguien le pasó a mano y todo corte a mano, también en pausa). La usan `case_close` y la pantalla (columna calculada `alert_admin_only`). **Prohibido** repetir esa regla en la pantalla.
 - Cada cuánto reporta el teléfono: `private.beat_seconds()` = 180. Los mínimos de tiempos salen de ahí (`presence_limits`).
 - El veredicto en palabras y colores: `AlertReturn.verdict` (`lib/alerts/alert_return.dart`). Lo usan las listas de los tres roles, la conversación y la hoja del administrador. La lista lo lee de la columna calculada `alert_return_card`, que pasa por `alert_return_info`.
 - Abrir una ubicación: `openLocation` y `LocationButton` (`site_location.dart`). **Prohibido** volver a poner botones separados de Maps y Waze.
@@ -79,7 +80,8 @@
 | Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía que coincide si todavía no subió | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
 | Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | ver la fila siguiente |
 | Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
-| Cortado a mano (apagado, modo avión, datos y Wi-Fi) durante el turno, diga lo que diga el guarda | `alert_return_settle` | **solo una persona** | caso con número al administrador: "Cortado a mano. Decida si es falta" | si el guarda no contesta en 10 min, sube al administrador en ese momento |
+| Cortado a mano (apagado, modo avión, datos y Wi-Fi) durante el turno, diga lo que diga el guarda | `alert_return_settle` | **solo el administrador**; supervisor y monitoreo son rechazados por la base, también mientras se espera al guarda (pueden pasárselo ya) | caso con número al administrador: "Cortado a mano. Decida si es falta" | si el guarda no contesta en 10 min, sube al administrador en ese momento |
+| Sin internet con los datos móviles apagados y el Wi-Fi encendido sin red (`sin_datos`) | `alert_return_settle` | una persona | caso "Sin comprobar", que dice "con los datos móviles apagados". No acusa: hay quien trabaja con el Wi-Fi del sitio | igual que arriba |
 | Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
 | Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |
 
@@ -87,7 +89,7 @@
 
 **Entrega de puesto:** cerrar el turno no borra una pregunta sin contestar ni una revisión pendiente (`alert_return_holds`).
 
-**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, datos y Wi-Fi apagados, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Un corte a mano manda si ocupa al menos la mitad del tiempo sin internet. Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, sin internet con los datos apagados (`sin_datos`), modo avión, datos y Wi-Fi apagados, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Un corte a mano manda si duró 6 min o más, u ocupa al menos la mitad del tiempo sin internet. Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
 
 **El teléfono nunca exonera solo (revisión del 2026-12-21):** coincide solo si el motivo es el mismo Y explica todo el corte, de inicio a fin. Manda el PRIMER motivo: modo avión y luego reiniciar sigue siendo modo avión (`PowerRule.beforeBoot`), y el apagado vale solo hasta que el teléfono encendió. "App cerrada" y "apagado brusco" no prueban nada: se pregunta igual y queda "Sin comprobar". Sin dato, también.
 

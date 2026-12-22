@@ -138,6 +138,19 @@ class PhoneWatchTest {
     }
 
     @Test
+    fun soloLosDatosApagadosQuedaAnotadoSinAcusar() {
+        switches(airplane = 0, data = 0, wifi = 1) // el Wi-Fi encendido, pero sin ninguna red cerca
+        lost()
+        pass(9)
+        assertEquals("sin_datos", reason())
+        // Y si después sí corta a mano, manda eso.
+        switches(airplane = 1, data = 0, wifi = 0)
+        say(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+        pass(7)
+        assertEquals("modo_avion", reason())
+    }
+
+    @Test
     fun perderLaCoberturaNoAcusaANadie() {
         lost()
         pass(9)

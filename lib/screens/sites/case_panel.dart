@@ -454,7 +454,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
-              'change_reason, reopen_count, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no')
+              'change_reason, reopen_count, alert_admin_only, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no')
           .eq('id', widget.alertId)
           .maybeSingle());
       final evF = runOnce(supabase
@@ -737,7 +737,10 @@ class _CasePanelState extends State<CasePanel> {
 
     final waiting = canAct && state == 'open' && _return?.hold == true;
     final acts = !waiting || _actNow;
-    final canClose = canAct && acts && (state == 'open' || (state == 'escalated' && (isAdmin || auto)));
+    // Qué queda solo para el administrador lo dice la base (private.case_admin_only), la misma regla con que rechaza el cierre.
+    final adminOnly = a['alert_admin_only'] == true;
+    final byHand = _return?.byHand == true;
+    final canClose = canAct && acts && state != 'closed' && (isAdmin || !adminOnly);
     final canEscalate = acts && state == 'open' && (_role == 'supervisor' || _role == 'monitor');
 
     return Container(
@@ -764,11 +767,16 @@ class _CasePanelState extends State<CasePanel> {
           const SizedBox(height: 4),
           Text(
               auto && forPerson
-                  ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque el resultado lo decide una persona.'
+                  ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque ${byHand ? 'el teléfono se cortó a mano. Solo el administrador la cierra.' : 'el resultado lo decide una persona.'}'
                   : auto
                   ? 'Nadie la atendió a tiempo y pasó sola al administrador y a monitoreo.'
                   : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}. Lo cierra el administrador.',
               style: const TextStyle(fontSize: 14)),
+        ],
+        if (state == 'open' && acts && adminOnly && !isAdmin && canAct) ...[
+          const SizedBox(height: 4),
+          const Text('El teléfono se cortó a mano durante el turno: solo el administrador la cierra. Puede pasársela ya.',
+              style: TextStyle(fontSize: 14)),
         ],
         if (state == 'closed') ...[
           const SizedBox(height: 4),
