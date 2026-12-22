@@ -24,6 +24,9 @@ class AlertReturn {
 
   bool get hold => _j['hold'] == true;
   bool get mismatch => _j['mismatch'] == true;
+
+  /// El teléfono no confirma lo que dijo el guarda (sin dato, o un dato que no prueba nada): queda para una persona.
+  bool get unproven => state == 'sin_comprobar';
   int get minutes => (_j['minutes'] as num?)?.toInt() ?? 0;
   String get state => (_j['state'] as String?) ?? '';
   String get span => (_j['span'] as String?) ?? '';
@@ -53,7 +56,7 @@ class AlertReturnCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final i = info;
     final review = i.mismatch;
-    final color = review || i.state == 'sin_respuesta' ? AppColors.warn : AppColors.muted;
+    final color = review || i.unproven || i.state == 'sin_respuesta' ? AppColors.warn : AppColors.muted;
     final span = i.span.isEmpty ? 'Duró ${i.duration}' : i.span[0].toUpperCase() + i.span.substring(1);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -76,13 +79,18 @@ class AlertReturnCard extends StatelessWidget {
           _line('El teléfono guardó', _phoneText(), i.phone?['reason'] == null),
           if (review) ...[
             const SizedBox(height: 8),
-            const Text('Revisar: lo que dijo el guarda no coincide con lo que guardó el teléfono.',
+            const Text('Revisar: lo que dijo el guarda no coincide con lo que guardó el teléfono, o no explica todo el corte.',
+                style: TextStyle(color: AppColors.warn, fontWeight: FontWeight.w800, fontSize: 14)),
+          ],
+          if (i.unproven) ...[
+            const SizedBox(height: 8),
+            const Text('Sin comprobar: el teléfono no confirma lo que dijo el guarda. Queda para revisar.',
                 style: TextStyle(color: AppColors.warn, fontWeight: FontWeight.w800, fontSize: 14)),
           ],
         ],
         if (i.state == 'repetido') ...[
           const SizedBox(height: 8),
-          Text('Se repite: ${i.repeatN ?? 'varias'} veces en ${i.repeatDays ?? 7} días. Por eso quedó como caso.',
+          Text('Se repite: ${i.repeatN ?? 'varias'} veces en ${i.repeatDays ?? 7} días. Está en un caso para revisar.',
               style: const TextStyle(color: AppColors.warn, fontWeight: FontWeight.w800, fontSize: 14)),
         ],
       ]),
@@ -100,10 +108,12 @@ class AlertReturnCard extends StatelessWidget {
 
   String _phoneText() {
     final p = info.phone;
-    if (p == null || p['reason'] == null) return 'Sin dato de por qué se cortó.';
+    if (p == null || p['reason'] == null) return 'Sin dato del teléfono.';
     final battery = p['battery'];
+    final from = DateTime.tryParse('${p['from']}')?.toLocal(), to = DateTime.tryParse('${p['to']}')?.toLocal();
     return [
       '${p['label'] ?? ''}',
+      if (from != null && to != null) 'de ${timeOf(from)} a ${timeOf(to)}',
       if (battery is num) 'batería $battery%',
       if (p['model'] is String) '${p['model']}',
       if (p['android'] != null) 'Android ${p['android']}',

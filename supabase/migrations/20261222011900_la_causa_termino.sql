@@ -17,12 +17,18 @@
 --      quien toca como "el guarda no responde" (que el teléfono vuelva no prueba que el guarda esté bien).
 --   3. El teléfono manda su propio dato con el latido (`p_power`): apagado a mano, sin batería, apagado brusco, sin
 --      internet, modo avión o app cerrada, con la batería que tenía. Se guarda en `guard_beats.power`.
---   4. Lo que dijo el guarda se compara con lo que registró el teléfono (`private.return_mismatch`). Coincide = se
---      cierra sola, sin número y sin pasar al administrador. No coincide, o se repite
---      (`private.return_repeat_count()` veces en `private.return_repeat_days()` días) = pasa a caso con número.
---   5. "Guarda sin ubicación" y "Guarda fuera del puesto" siguen cerrándose solas al terminar la causa, ahora por el
+--   4. Lo que dijo el guarda se compara con lo que registró el teléfono (`private.return_check`). El dato del teléfono
+--      NUNCA exonera solo: solo "coincide" (los dos dicen lo mismo y el motivo cubre TODO el corte) se cierra sola.
+--      "Revisar" (no cuadra) y "sin comprobar" (falta el dato, o el teléfono no prueba quién lo hizo) = caso con número.
+--   5. Se repite (`private.return_repeat_count()` veces en `private.return_repeat_days()` días): esa y TODAS las que
+--      sigan quedan en un caso; si el caso "se repite" sigue abierto se suman a él, y si ya se cerró se abre otro.
+--   6. Lo que tiene una PERSONA (pasada a mano al administrador, o ya marcada para revisar) nunca se congela ni la
+--      cierra el sistema, y si la causa vuelve la misma alerta se reactiva y suena.
+--   7. Ningún reloj sube una alerta cuya causa terminó: lo cumple la dueña de subir (`alert_auto_escalate`) y los dos
+--      relojes que suben por su cuenta (`attend_tick`, `cover_arrival_tick`). Lo vigila R4.
+--   8. "Guarda sin ubicación" y "Guarda fuera del puesto" siguen cerrándose solas al terminar la causa, ahora por el
 --      mismo camino (queda anotado desde cuándo y hasta cuándo).
--- APK viejo (no manda `p_power`): no se le puede preguntar; se congela igual y se cierra sola cuando el teléfono
+-- APK viejo (nunca ha mandado `p_power`): no se le puede preguntar; se congela igual y se cierra sola cuando el teléfono
 -- reporta con regularidad, como antes.
 -- No toca el pánico ni Condominios. "Sin señales · teléfono" (app cerrada, PR 184) sigue igual.
 
@@ -57,13 +63,14 @@ create table if not exists public.alert_returns (
   guard_answered_at timestamptz,
   phone_reason text check (phone_reason in ('apagado_a_mano', 'sin_bateria', 'apagado_brusco', 'sin_internet', 'modo_avion', 'app_cerrada')),
   phone_from timestamptz,
+  phone_to timestamptz,                 -- hasta cuándo vale ese motivo (p. ej. cuándo encendió); nulo = hasta que volvió
   phone_battery int,
   phone_fails int,
   phone_model text,
   phone_android text,
   phone_build text,
   phone_at timestamptz,
-  verdict text check (verdict in ('coincide', 'revisar', 'repetido', 'sin_pregunta', 'app_cerrada')),
+  verdict text check (verdict in ('coincide', 'revisar', 'sin_comprobar', 'repetido', 'sin_pregunta')),
   verdict_note text,
   repeat_n int,
   settled_at timestamptz
@@ -81,6 +88,9 @@ create or replace function private.return_repeat_count() returns int
 language sql immutable set search_path = '' as $$ select 3 $$;
 create or replace function private.return_repeat_days() returns int
 language sql immutable set search_path = '' as $$ select 7 $$;
+-- Cuánto puede faltar entre el corte y el motivo del teléfono, en cada punta (dos latidos de 3 min).
+create or replace function private.return_slack() returns interval
+language sql immutable set search_path = '' as $$ select interval '6 minutes' $$;
 
 -- Cómo se le dice a cada motivo (del guarda y del teléfono). La pantalla muestra estos textos, no los suyos.
 create or replace function private.return_label(p_reason text) returns text
@@ -92,9 +102,9 @@ language sql immutable set search_path = '' as $$
     when 'otro' then 'otro motivo'
     when 'apagado_a_mano' then 'apagado o reiniciado a mano'
     when 'apagado_brusco' then 'apagado de golpe, sin aviso (batería agotada, trabado o forzado)'
-    when 'sin_internet' then 'encendido pero sin internet'
+    when 'sin_internet' then 'encendido pero sin internet (cobertura, o datos apagados)'
     when 'modo_avion' then 'encendido con el modo avión puesto'
-    when 'app_cerrada' then 'el teléfono cerró la app (no es falla del guarda)'
+    when 'app_cerrada' then 'la app se cerró con el teléfono encendido (no se sabe quién la cerró)'
   end
 $$;
 
@@ -106,17 +116,28 @@ language sql stable security definer set search_path = '' as $$
          || ' (' || private.elapsed_text(greatest(p_to - p_from, interval '0')) || ')'
 $$;
 
--- ¿Lo que dijo el guarda NO cuadra con lo que registró el teléfono? Sin dato del teléfono no se puede comparar.
-create or replace function private.return_mismatch(p_guard text, p_phone text, p_battery int) returns boolean
+-- UNA regla para comparar lo que dijo el guarda con lo que registró el teléfono. El teléfono nunca exonera solo:
+--   revisar        no cuadra, el guarda escribió otro motivo, o el motivo del teléfono no cubre todo el corte.
+--   sin_comprobar  no hay dato, o el dato no prueba nada (la app se cerró, o el teléfono se reinició sin avisar: las dos
+--                  cosas se pueden provocar).
+--   coincide       los dos dicen lo mismo, y ese motivo empezó y terminó con el corte.
+create or replace function private.return_check(p_guard text, p_phone text, p_battery int,
+  p_from timestamptz, p_to timestamptz, p_phone_from timestamptz, p_phone_to timestamptz) returns text
 language sql immutable set search_path = '' as $$
   select case
-    when p_guard is null or p_phone is null then false
-    when p_phone = 'app_cerrada' then false
-    when p_guard = 'otro' then true              -- texto libre: lo lee una persona
-    when p_guard = 'apagado' then p_phone not in ('apagado_a_mano', 'apagado_brusco', 'sin_bateria')
-    when p_guard = 'sin_bateria' then not (p_phone = 'sin_bateria' or (p_phone = 'apagado_brusco' and coalesce(p_battery, 100) <= 15))
-    when p_guard = 'sin_cobertura' then p_phone <> 'sin_internet'
-    else true
+    when p_guard is null then null
+    when p_guard = 'otro' then 'revisar'
+    when p_phone is null then 'sin_comprobar'
+    when p_guard = 'apagado' and p_phone not in ('apagado_a_mano', 'apagado_brusco', 'sin_bateria') then 'revisar'
+    when p_guard = 'sin_bateria' and p_phone <> 'sin_bateria'
+         and not (p_phone = 'apagado_brusco' and coalesce(p_battery, 100) <= 15) then 'revisar'
+    when p_guard = 'sin_cobertura' and p_phone not in ('sin_internet', 'app_cerrada') then 'revisar'
+    when p_phone in ('app_cerrada', 'apagado_brusco') then 'sin_comprobar'
+    -- Que haya estado apagado (o sin internet) un minuto no explica un corte de una hora.
+    when p_phone_from is null or p_phone_from > p_from + private.return_slack() then 'revisar'
+    when p_phone_to is null and p_phone <> 'sin_internet' then 'revisar'
+    when p_phone_to < p_to - private.return_slack() then 'revisar'
+    else 'coincide'
   end
 $$;
 
@@ -126,6 +147,7 @@ language plpgsql immutable set search_path = '' as $$
 declare
   v_reason text;
   v_from timestamptz;
+  v_to timestamptz;
   o jsonb := jsonb_build_object('v', 1);
 begin
   if p is null or jsonb_typeof(p) <> 'object' then return null; end if;
@@ -141,6 +163,12 @@ begin
   -- Solo vale un corte anterior a este latido y de las últimas 24 h.
   if v_from is null or v_from >= p_at or v_from < p_at - interval '24 hours' then return o; end if;
   o := o || jsonb_build_object('reason', v_reason, 'from', v_from);
+  begin
+    v_to := (p ->> 'to')::timestamptz;
+  exception when others then
+    v_to := null;
+  end;
+  if v_to >= v_from and v_to <= p_at then o := o || jsonb_build_object('to', v_to); end if;
   if (p ->> 'battery') ~ '^[0-9]{1,3}$' and (p ->> 'battery')::int <= 100 then
     o := o || jsonb_build_object('battery', (p ->> 'battery')::int);
   end if;
@@ -167,9 +195,23 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- ---------- 3. La regla: "la causa terminó" ----------
--- Lectura (única): la causa terminó y por eso la escalera está congelada.
+-- Lectura (única): la causa terminó y por eso la escalera está congelada. Lo que una persona pasó al administrador
+-- nunca está congelado: sigue contando y sonando hasta que alguien lo cierre.
 create or replace function private.alert_cause_over(a public.alerts) returns boolean
-language sql immutable set search_path = '' as $$ select a.cause_ended_at is not null and a.cause_hold $$;
+language sql immutable set search_path = '' as $$
+  select a.cause_ended_at is not null and a.cause_hold
+         and not (a.case_state = 'escalated' and not coalesce(a.escalated_auto, false))
+$$;
+
+-- ¿Esta alerta la tiene que cerrar una persona? La pasaron a mano al administrador, o un regreso anterior quedó para
+-- revisar. El sistema no la congela ni la cierra, aunque la causa vuelva a terminar.
+create or replace function private.alert_needs_person(p_alert uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.alerts a
+                  where a.id = p_alert and a.case_state = 'escalated' and not coalesce(a.escalated_auto, false))
+      or exists (select 1 from public.alert_returns r
+                  where r.alert_id = p_alert and r.verdict in ('revisar', 'sin_comprobar', 'repetido'))
+$$;
 
 -- Escritura (única): anota que la causa terminó. Devuelve true solo la primera vez.
 create or replace function private.alert_cause_end(p_alert uuid, p_from timestamptz, p_to timestamptz) returns boolean
@@ -191,7 +233,7 @@ begin
   select s.name into v_site from public.sites s where s.id = a.site_id;
   select p.full_name into v_name from public.profiles p where p.id = a.guard_id;
   update public.alerts
-     set cause_from = v_from, cause_ended_at = p_to, cause_hold = true,
+     set cause_from = v_from, cause_ended_at = p_to, cause_hold = not private.alert_needs_person(p_alert),
          detail = coalesce(v_site, 'Sitio') || ': ' || coalesce(v_name, 'El guarda') || ' · '
                   || private.return_span(a.company_id, v_kind, v_from, p_to) || ' · volvió sola.'
    where id = p_alert;
@@ -200,19 +242,27 @@ begin
   return true;
 end $$;
 
--- La causa volvió antes de cerrarse (p. ej. se perdió la señal otra vez): ya no está terminada.
+-- La causa volvió y la alerta sigue abierta: ya no está terminada, así que deja de estar congelada SIEMPRE, y suena a
+-- quien la tiene (supervisor, o administrador y monitoreo si ya subió). Lo que se preguntó y se respondió queda en
+-- alert_returns y en los mensajes; el próximo regreso es uno nuevo.
 create or replace function private.alert_cause_resume(p_alert uuid) returns boolean
 language plpgsql security definer set search_path = '' as $$
+declare
+  v_title text;
 begin
-  -- Si ese regreso ya tuvo resultado (pasó a caso y lo tiene una persona), se deja como está: la alerta ya no está
-  -- congelada y lo que se preguntó y se respondió sigue a la vista.
-  if exists (select 1 from public.alert_returns r where r.alert_id = p_alert and r.superseded_at is null and r.settled_at is not null) then
-    return false;
-  end if;
   update public.alerts set cause_from = null, cause_ended_at = null, cause_hold = false
-   where id = p_alert and cause_ended_at is not null and case_state <> 'closed';
+   where id = p_alert and cause_ended_at is not null and case_state <> 'closed'
+  returning title into v_title;
   if not found then return false; end if;
   update public.alert_returns set superseded_at = now() where alert_id = p_alert and superseded_at is null;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', 'Volvió a pasar: la alerta sigue abierta y activa.'
+    from public.alerts a where a.id = p_alert;
+  begin
+    perform private.alert_ring(p_alert, '⚠ Volvió a pasar: ' || left(v_title, 70), 'Se había resuelto y volvió a pasar. Atiéndala.');
+  exception when others then
+    perform private.server_error('alert_cause_resume', sqlerrm);
+  end;
   return true;
 end $$;
 
@@ -223,22 +273,29 @@ language sql security definer set search_path = '' as $$
 $$;
 
 -- ---------- 4. Qué sigue cuando la causa terminó ----------
--- Cierre del sistema: sin número, sin falta. Si una PERSONA ya la pasó al administrador, no se le cierra encima.
-create or replace function private.alert_return_close(p_alert uuid, p_return uuid, p_verdict text, p_note text) returns void
+-- Cierre del sistema: sin falta. Lo que tiene que cerrar una PERSONA no se cierra encima: queda abierto, sin congelar.
+create or replace function private.alert_return_close(p_alert uuid, p_return uuid, p_verdict text, p_note text,
+  p_case uuid default null) returns boolean
 language plpgsql security definer set search_path = '' as $$
+declare
+  v_person boolean := private.alert_needs_person(p_alert);  -- antes de anotar este resultado
 begin
   update public.alert_returns set verdict = p_verdict, verdict_note = p_note, settled_at = now() where id = p_return;
-  update public.alerts
-     set reviewed_at = now(), review_outcome = 'justified', review_note = left(p_note, 300)
-   where id = p_alert and reviewed_at is null and resolved_at is null
-     and (case_state = 'open' or (case_state = 'escalated' and escalated_auto));
-  if not found then
-    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', left(p_note, 600) from public.alerts a where a.id = p_alert;
+  if not v_person then
+    update public.alerts
+       set reviewed_at = now(), review_outcome = 'justified', review_note = left(p_note, 300),
+           related_alert_id = coalesce(p_case, related_alert_id)
+     where id = p_alert and reviewed_at is null and resolved_at is null and case_state <> 'closed';
+    return true;
   end if;
+  perform private.alert_cause_thaw(p_alert);
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', left(p_note, 600) from public.alerts a where a.id = p_alert;
+  return false;
 end $$;
 
 -- Pasa a caso con número, al administrador y a monitoreo (la subida la hace la dueña, private.alert_auto_escalate).
+-- Si ya había subido, se anota y suena otra vez: el resultado no se queda callado dentro de un caso viejo.
 create or replace function private.alert_return_case(p_alert uuid, p_return uuid, p_verdict text, p_note text, p_push text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -247,8 +304,38 @@ begin
   if not private.alert_auto_escalate(p_alert, left(p_note, 600), p_push, 'Revísela y ciérrela con resultado.') then
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', left(p_note, 600) from public.alerts a where a.id = p_alert;
+    begin
+      perform private.alert_ring(p_alert, p_push || (select left(a.title, 70) from public.alerts a where a.id = p_alert),
+        'Revísela y ciérrela con resultado.');
+    exception when others then
+      perform private.server_error('alert_return_case', sqlerrm);
+    end;
   end if;
 end $$;
+
+-- Una repetición más de un caso "se repite" que sigue abierto: se suma a él (contador, nota y aviso), no abre otro.
+create or replace function private.alert_return_join(p_case uuid, p_note text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+begin
+  update public.alerts set repeat_count = repeat_count + 1, last_repeat_at = now() where id = p_case returning * into a;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', left(p_note, 600));
+  begin
+    perform private.alert_ring(p_case, '⚠ Se repitió otra vez: ' || left(a.title, 70), 'Se sumó a este caso. Revíselo.');
+  exception when others then
+    perform private.server_error('alert_return_join', sqlerrm);
+  end;
+end $$;
+
+-- ¿Tiene una pregunta en curso, o quedó para que la cierre una persona? (no la cierra el fin del turno)
+create or replace function private.alert_return_holds(p_alert uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select private.alert_needs_person(p_alert)
+      or exists (select 1 from public.alert_returns r
+                  where r.alert_id = p_alert and r.superseded_at is null and r.settled_at is null and r.asked_at is not null)
+$$;
 
 create or replace function private.alert_return_settle(p_alert uuid) returns text
 language plpgsql security definer set search_path = '' as $$
@@ -261,6 +348,10 @@ declare
   v_said text;
   v_n int;
   v_orange int;
+  v_case uuid;
+  v_case_no text;
+  v_check text;
+  v_rep text;
 begin
   select * into a from public.alerts where id = p_alert for update;
   if a.id is null or a.reviewed_at is not null or a.resolved_at is not null or a.case_state = 'closed' then
@@ -289,24 +380,25 @@ begin
          set can_ask = true,
              phone_reason = b.power ->> 'reason',
              phone_from = (b.power ->> 'from')::timestamptz,
+             phone_to = (b.power ->> 'to')::timestamptz,
              phone_battery = coalesce((b.power ->> 'battery')::int, b.battery_pct),
              phone_fails = (b.power ->> 'fails')::int,
              phone_model = b.phone_model, phone_android = b.android, phone_build = b.app_build,
              phone_at = case when b.power ? 'reason' then b.received_at end
        where id = r.id
       returning * into r;
+    elsif not r.can_ask and exists (select 1 from public.guard_beats x
+                                     where x.guard_id = r.guard_id and x.power is not null and x.received_at > now() - interval '30 days') then
+      -- Su app sí sabe mandar el dato y esta vez no llegó: no se trata como app anterior. Se le pregunta igual.
+      update public.alert_returns set can_ask = true where id = r.id returning * into r;
     end if;
   end if;
   v_phone := case when r.phone_reason is not null
                   then ' El teléfono registró: ' || private.return_label(r.phone_reason)
+                       || coalesce(', de ' || private.hora(a.company_id, r.phone_from) || ' a '
+                                   || private.hora(a.company_id, coalesce(r.phone_to, r.to_at)), '')
                        || coalesce(', batería ' || r.phone_battery || ' %', '') || '.'
-                  else ' El teléfono no registró el motivo.' end;
-
-  -- El teléfono cerró la app: no es del guarda y no hay nada que preguntarle (lo sigue "Sin señales · teléfono").
-  if r.phone_reason = 'app_cerrada' then
-    perform private.alert_return_close(a.id, r.id, 'app_cerrada', 'Resuelta sola: ' || v_span || '.' || v_phone);
-    return 'app_cerrada';
-  end if;
+                  else ' Sin dato del teléfono.' end;
 
   -- App anterior (no manda su dato): no se le puede preguntar. Se cierra sola cuando reporta con regularidad.
   if not r.can_ask then
@@ -362,31 +454,44 @@ begin
   -- Respondió: se compara con el teléfono y se mira si se repite.
   v_said := ' El guarda dijo: ' || private.return_label(r.guard_reason)
             || coalesce(' ("' || nullif(trim(r.guard_note), '') || '")', '') || '.';
-  if private.return_mismatch(r.guard_reason, r.phone_reason, r.phone_battery) then
-    perform private.alert_return_case(a.id, r.id, 'revisar',
-      'Revisar: lo que dijo el guarda no coincide con lo que registró el teléfono. Estuvo ' || v_span || '.' || v_said || v_phone,
-      '⚠ Revisar (no coincide): ');
-    return 'revisar';
-  end if;
-  -- Se repite: N regresos en los últimos días (no cuentan los que cerró el teléfono), y un solo caso por ventana.
+  v_check := private.return_check(r.guard_reason, r.phone_reason, r.phone_battery, r.from_at, r.to_at, r.phone_from, r.phone_to);
+  -- Cuántos cortes van en los últimos días. Cuentan todos los que terminaron, también los de una alerta que siguió abierta
+  -- y volvió a pasar (superseded con resultado); no el que volvió a cortarse antes de tener resultado: es el mismo.
   select count(*) into v_n from public.alert_returns x
-   where x.guard_id = r.guard_id and x.kind = 'sin_senales' and x.superseded_at is null
-     and x.to_at > now() - make_interval(days => private.return_repeat_days())
-     and x.phone_reason is distinct from 'app_cerrada';
+   where x.guard_id = r.guard_id and x.kind = 'sin_senales' and (x.superseded_at is null or x.settled_at is not null)
+     and x.to_at > now() - make_interval(days => private.return_repeat_days());
   update public.alert_returns set repeat_n = v_n where id = r.id;
-  if v_n >= private.return_repeat_count() and not exists (
-       select 1 from public.alert_returns x
-        where x.guard_id = r.guard_id and x.kind = 'sin_senales' and x.verdict = 'repetido'
-          and x.to_at > now() - make_interval(days => private.return_repeat_days())) then
-    perform private.alert_return_case(a.id, r.id, 'repetido',
-      'Se repite: ' || v_n || ' veces sin señal en ' || private.return_repeat_days() || ' días con este guarda. Esta vez estuvo '
-      || v_span || '.' || v_said || v_phone || ' Revise si es el teléfono, la cobertura del sitio o el guarda.',
-      '⚠ Se repite (' || v_n || ' en ' || private.return_repeat_days() || ' días): ');
+  v_rep := v_n || ' veces sin señal en ' || private.return_repeat_days() || ' días con este guarda.';
+  if v_check <> 'coincide' then
+    perform private.alert_return_case(a.id, r.id, v_check,
+      case when v_check = 'revisar'
+           then 'Revisar: lo que dijo el guarda no coincide con lo que registró el teléfono, o no explica todo el corte.'
+           else 'Sin comprobar: el teléfono no confirma lo que dijo el guarda. Queda para revisar.' end
+      || ' Estuvo ' || v_span || '.' || v_said || v_phone
+      || case when v_n >= private.return_repeat_count() then ' Además se repite: ' || v_rep else '' end,
+      case when v_check = 'revisar' then '⚠ Revisar (no coincide): ' else '⚠ Revisar (sin comprobar): ' end);
+    return v_check;
+  end if;
+  -- Se repite: siempre queda en un caso. Si el caso "se repite" de este guarda sigue abierto, se suma a él.
+  if v_n >= private.return_repeat_count() then
+    select x.alert_id, coalesce(' #' || c.case_no, '') into v_case, v_case_no
+      from public.alert_returns x join public.alerts c on c.id = x.alert_id
+     where x.guard_id = r.guard_id and x.verdict = 'repetido' and x.alert_id <> a.id
+       and c.company_id = a.company_id and c.case_state <> 'closed' and c.reviewed_at is null
+     order by x.settled_at desc limit 1;
+    v_said := v_span || '.' || v_said || v_phone;
+    if v_case is not null then
+      perform private.alert_return_join(v_case, 'Se repitió otra vez: ' || v_rep || ' Esta vez estuvo ' || v_said);
+      perform private.alert_return_close(a.id, r.id, 'repetido',
+        'Se sumó al caso' || v_case_no || ' "se repite", que sigue abierto. Estuvo ' || v_said, v_case);
+    else
+      perform private.alert_return_case(a.id, r.id, 'repetido',
+        'Se repite: ' || v_rep || ' Esta vez estuvo ' || v_said || ' Revise si es el teléfono, la cobertura del sitio o el guarda.',
+        '⚠ Se repite (' || v_n || ' en ' || private.return_repeat_days() || ' días): ');
+    end if;
     return 'repetido';
   end if;
-  perform private.alert_return_close(a.id, r.id, 'coincide',
-    'Resuelta sola: ' || v_span || '.' || v_said || v_phone
-    || case when r.phone_reason is not null then ' Coincide.' else '' end);
+  perform private.alert_return_close(a.id, r.id, 'coincide', 'Resuelta sola: ' || v_span || '.' || v_said || v_phone || ' Coincide.');
   return 'coincide';
 end $$;
 
@@ -495,10 +600,10 @@ language sql stable security definer set search_path = '' as $$
     'guard', case when r.guard_answered_at is not null then jsonb_build_object(
       'reason', r.guard_reason, 'label', private.return_label(r.guard_reason), 'note', r.guard_note, 'at', r.guard_answered_at) end,
     'phone', case when r.can_ask or r.phone_reason is not null then jsonb_build_object(
-      'reason', r.phone_reason, 'label', private.return_label(r.phone_reason), 'from', r.phone_from,
+      'reason', r.phone_reason, 'label', private.return_label(r.phone_reason), 'from', r.phone_from, 'to', coalesce(r.phone_to, r.to_at),
       'battery', r.phone_battery, 'fails', r.phone_fails, 'model', r.phone_model, 'android', r.phone_android,
       'build', r.phone_build) end,
-    'mismatch', private.return_mismatch(r.guard_reason, r.phone_reason, r.phone_battery),
+    'mismatch', coalesce(private.return_check(r.guard_reason, r.phone_reason, r.phone_battery, r.from_at, r.to_at, r.phone_from, r.phone_to) = 'revisar', false),
     'repeat_n', r.repeat_n, 'repeat_days', private.return_repeat_days(),
     'note', r.verdict_note)
   from public.alert_returns r
@@ -623,6 +728,193 @@ begin
 end $$;
 
 
+-- La dueña de subir una alerta por reloj: nunca una cuya causa terminó (quien pasa a caso la descongela primero).
+create or replace function private.alert_auto_escalate(p_alert uuid, p_note text, p_push_title text, p_push_body text)
+returns boolean language plpgsql security definer set search_path to '' as $$
+declare
+  a public.alerts%rowtype;
+  v_site text;
+  v_n int;
+  u uuid;
+begin
+  update public.alerts x
+     set case_state = 'escalated', escalated_at = now(), escalated_name = 'Sistema', escalated_auto = true
+   where x.id = p_alert and x.case_state = 'open' and not private.alert_cause_over(x) -- la causa terminó: no sube
+  returning * into a;
+  if a.id is null then return false; end if;
+  insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+  values (a.company_id, a.id, a.site_id, a.guard_id, 'auto_escalated', 'Sistema', 'system', p_note);
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'escalated', p_note);
+  begin
+    select s.name into v_site from public.sites s where s.id = a.site_id;
+    v_n := private.ring_mark(a.id); -- subir cuenta como una vez más que sonó (y la repetición espera desde aquí)
+    for u in select p.id from public.profiles p
+              where p.company_id = a.company_id and p.active and p.role::text in ('company_admin', 'monitoreo') loop
+      perform private.push_enqueue(u, a.company_id, 'alert', p_push_title || left(a.title, 70),
+        coalesce(v_site || ' · ', '') || p_push_body,
+        'case_auto:' || a.id::text || ':' || u::text,
+        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', v_n, 'sev', a.severity,
+                           'notice_key', 'alert:' || a.id::text),
+        interval '12 hours');
+    end loop;
+  exception when others then
+    perform private.server_error('alert_auto_escalate', sqlerrm);
+  end;
+  return true;
+end $$;
+
+-- Segundo reloj ("Lo llamo ahora", "Voy en camino", "Llegué"): vence el plazo de quien la tomó.
+CREATE OR REPLACE FUNCTION private.attend_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  u uuid;
+  v_n int := 0;
+  v_site text;
+  v_body text;
+  v_hm text;
+  v_title text;
+begin
+  for r in
+    select a.id, a.company_id, a.site_id, a.guard_id, a.title, a.attend_state, a.attend_name, a.attend_eta,
+           a.attend_since, a.attend_arrived_at, a.case_state
+      from public.alerts a
+     where a.attend_state in ('en_camino', 'tomada', 'en_sitio') and a.attend_eta <= now()
+       and a.resolved_at is null and a.case_state <> 'closed'
+       and not private.alert_cause_over(a) -- la causa terminó: el plazo de quien la tomó no la sube
+       and a.created_at > now() - interval '48 hours'
+     order by a.attend_eta
+     limit 100
+     for update of a skip locked
+  loop
+    v_hm := private.hora(r.company_id, r.attend_eta);
+    v_body := case r.attend_state
+      when 'en_camino' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien iba') || ' dijo que llegaba a las ' || v_hm
+                            || ' y no marcó "Llegué al sitio". Pasó al administrador y a monitoreo.'
+      when 'en_sitio' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien llegó') || ' llegó al sitio y la alerta sigue sin resolverse a las '
+                           || v_hm || '. Pasó al administrador y a monitoreo.'
+      else 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien la tomó') || ' la tomó y nadie la resolvió antes de las '
+           || v_hm || '. Pasó al administrador y a monitoreo.' end;
+    update public.alerts
+       set severity = 'red', attend_state = 'tarde', attend_orig_sev = null,
+           case_state = 'escalated', escalated_at = now(), escalated_name = 'Sistema', escalated_auto = true
+     where id = r.id;
+    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+    values (r.company_id, r.id, r.site_id, r.guard_id, 'auto_escalated', 'Sistema', 'system', v_body);
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'escalated', v_body);
+    if r.site_id is not null then
+      insert into public.site_log (id, company_id, site_id, author_name, author_label, category, body, happened_at)
+      values (gen_random_uuid(), r.company_id, r.site_id, 'Sistema', 'Sistema', 'respuesta',
+              left(r.title || ' · ' || v_body, 2000), now());
+    end if;
+    begin
+      select s.name into v_site from public.sites s where s.id = r.site_id;
+      v_title := '🔴 Vuelve a rojo: ' || left(r.title, 70);
+      for u in select p.id from public.profiles p
+                where p.company_id = r.company_id and p.active and p.role::text in ('company_admin', 'monitoreo') loop
+        perform private.push_enqueue(u, r.company_id, 'alert', v_title,
+          coalesce(v_site || ' · ', '') || v_body,
+          'attend_late:' || r.id::text || ':' || u::text || ':' || extract(epoch from r.attend_since)::bigint::text,
+          jsonb_build_object('site_id', r.site_id, 'alert_id', r.id), interval '12 hours');
+      end loop;
+    exception when others then
+      raise warning 'attend_tick push: %', sqlerrm;
+    end;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.cover_arrival_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  v_id uuid;
+  v_n int := 0;
+  u uuid;
+  v_body text;
+  v_hm text;
+  l record;
+  v_linked int;
+begin
+  for r in
+    select e.id as ev, e.company_id, e.site_id, e.shift_id, e.covered_by, e.covered_by_name, e.happened_at,
+           e.cover_from, c.cover_arrival_minutes as mins, st.name as site_name, g.full_name as gname,
+           sh.guard_id as shift_guard
+      from public.shift_events e
+      join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now()
+      join public.sites st on st.id = e.site_id
+      join public.companies c on c.id = e.company_id
+      left join public.profiles g on g.id = sh.guard_id
+     where e.event = 'covered' and e.needs_arrival
+       and private.cover_deadline(e.id, e.happened_at, e.cover_from, c.cover_arrival_minutes) <= now()
+       and e.happened_at > now() - interval '24 hours'
+       and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id
+                        and e2.happened_at > e.happened_at)
+       and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id)
+     limit 50
+  loop
+    v_hm := private.hora(r.company_id, r.happened_at);
+    v_body := coalesce(r.covered_by_name, 'La persona') || ' dijo a las ' || v_hm || ' que cubría ' || r.site_name ||
+              case when r.shift_guard is distinct from r.covered_by then ' (turno de ' || coalesce(r.gname, '?') || ')' else '' end ||
+              ' y no ha marcado "Llegué al sitio" en ' || r.mins || ' minutos. El puesto puede estar sin guarda.';
+    -- Si la cobertura nació de una alerta, esa misma alerta vuelve a rojo y sube al administrador: un hecho, un caso.
+    if exists (select 1 from public.alerts x where x.cover_event = r.ev) then
+      for l in
+        update public.alerts a
+           set severity = 'red', cover_state = 'tarde', case_state = 'escalated',
+               escalated_at = coalesce(a.escalated_at, now()), escalated_name = coalesce(a.escalated_name, 'Sistema'),
+               escalated_auto = coalesce(a.escalated_auto, true)
+         where a.cover_event = r.ev and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
+           and not private.alert_cause_over(a)
+        returning a.id, a.company_id, a.site_id, a.guard_id
+      loop
+        v_n := v_n + 1;
+        insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+        values (l.company_id, l.id, l.site_id, l.guard_id, 'auto_escalated', 'Sistema', 'system',
+                'Pasó solo al administrador y a monitoreo: ' || coalesce(r.covered_by_name, 'quien cubría') || ' no marcó "Llegué al sitio" a tiempo.');
+        insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+        values (l.company_id, l.id, l.site_id, 'Sistema', 'system', 'escalated',
+                'Vuelve a rojo: ' || coalesce(r.covered_by_name, 'quien cubría') || ' dijo a las ' || v_hm
+                || ' que iba a cubrir y no marcó "Llegué al sitio" a tiempo. El puesto puede estar sin guarda.');
+        perform private.cover_notify(r.ev, r.company_id, 'late',
+          '🔴 No ha llegado a cubrir: ' || r.site_name, v_body, r.site_id, r.shift_id);
+      end loop;
+      continue;
+    end if;
+    v_id := null;
+    insert into public.alerts (company_id, site_id, guard_id, related_guard_id, source, source_id, severity, title, detail,
+                               shift_id, case_state, escalated_at, escalated_name, escalated_auto)
+    values (r.company_id, r.site_id, r.covered_by, case when r.shift_guard is distinct from r.covered_by then r.shift_guard end,
+            'other', md5('coverlate|' || r.ev::text)::uuid, 'red',
+            'Dijo que cubría y no ha llegado', v_body, r.shift_id, 'escalated', now(), 'Sistema', true)
+    on conflict (source, source_id) do nothing
+    returning id into v_id;
+    if v_id is not null then
+      v_n := v_n + 1;
+      insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+      values (r.company_id, v_id, r.site_id, r.covered_by, 'auto_escalated', 'Sistema', 'system',
+              'Pasó solo al administrador y a monitoreo: ' || r.mins || ' minutos sin marcar llegada.');
+      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+      values (r.company_id, v_id, r.site_id, 'Sistema', 'system', 'escalated',
+              'Pasó solo al administrador y a monitoreo: ' || r.mins || ' minutos sin marcar llegada.');
+      perform private.cover_notify(r.ev, r.company_id, 'late',
+        '🔴 Dijo que cubría y no ha llegado: ' || r.site_name, v_body, r.site_id, r.shift_id);
+    end if;
+  end loop;
+  return v_n;
+end $function$;
+
 -- ---------- 9. presence_check: al terminar la causa llama a la dueña (ya no decide ni cierra por su cuenta) ----------
 CREATE OR REPLACE FUNCTION private.presence_check(p_guard uuid)
  RETURNS integer
@@ -656,6 +948,7 @@ declare
   v_rel uuid;
   v_al record;
   v_from timestamptz;
+  v_back boolean;
 begin
   for g in
     select gp.*, pr.full_name
@@ -710,7 +1003,9 @@ begin
                                     when v_on then 'Dejaron de llegar reportes del teléfono: lo sigue la alerta de sin señales.'
                                     else 'La condición terminó o el guarda ya no está de turno.' end
            where source = 'presence' and guard_id = g.guard_id and title = v_rule.title
-             and reviewed_at is null and resolved_at is null and case_state <> 'closed';
+             and reviewed_at is null and resolved_at is null and case_state <> 'closed'
+             -- Entregar el puesto no borra la pregunta sin contestar ni lo que quedó para que lo revise una persona.
+             and (v_off or not private.alert_return_holds(id));
           continue;
         end if;
         -- La causa terminó con el guarda de turno (volvió la señal, reactivó la ubicación, regresó al perímetro).
@@ -765,7 +1060,7 @@ begin
         if v_prev.reviewed_at is null and v_prev.resolved_at is null and v_prev.case_state <> 'closed' then
           -- Sigue abierta: es esa (un episodio = una sola alerta, aunque lleguen latidos sueltos).
           v_sid := v_prev.source_id;
-          if k = 'silent' then v_open := v_prev.id; end if;
+          v_open := v_prev.id;
         elsif v_prev.human_just then
           if now() < v_prev.closed_when + interval '30 minutes' then
             v_skip := true;
@@ -785,11 +1080,15 @@ begin
         continue;
       end if;
       if v_open is not null then
-        -- La causa volvió antes de cerrarse (se perdió la señal otra vez): deja de estar congelada.
-        perform private.alert_cause_resume(v_open);
-        -- Misma alerta abierta: solo se actualiza el texto (no es una alerta nueva, no avisa).
-        update public.alerts a set detail = v_detail
-         where a.id = v_open and a.detail is distinct from v_detail;
+        -- La causa volvió con la alerta todavía abierta (las tres: sin señales, fuera del puesto y sin ubicación):
+        -- se reactiva y suena, la tenga quien la tenga.
+        v_back := private.alert_cause_resume(v_open);
+        -- Misma alerta abierta: solo se actualiza el texto (no es una alerta nueva, no avisa). Fuera del puesto y sin
+        -- ubicación, solo al volver a pasar: los metros cambian con cada latido.
+        if v_back or k = 'silent' then
+          update public.alerts a set detail = v_detail
+           where a.id = v_open and a.detail is distinct from v_detail;
+        end if;
       else
         insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, related_alert_id)
         values (g.company_id, g.site_id, g.guard_id, 'presence', v_sid, v_sev, v_rule.title, v_detail, v_rel)
@@ -989,13 +1288,17 @@ revoke all on function private.return_repeat_count() from public, anon, authenti
 revoke all on function private.return_repeat_days() from public, anon, authenticated;
 revoke all on function private.return_label(text) from public, anon, authenticated;
 revoke all on function private.return_span(uuid, text, timestamptz, timestamptz) from public, anon, authenticated;
-revoke all on function private.return_mismatch(text, text, int) from public, anon, authenticated;
+revoke all on function private.return_check(text, text, int, timestamptz, timestamptz, timestamptz, timestamptz) from public, anon, authenticated;
+revoke all on function private.return_slack() from public, anon, authenticated;
+revoke all on function private.alert_needs_person(uuid) from public, anon, authenticated;
+revoke all on function private.alert_return_holds(uuid) from public, anon, authenticated;
+revoke all on function private.alert_return_join(uuid, text) from public, anon, authenticated;
 revoke all on function private.power_clean(jsonb, timestamptz) from public, anon, authenticated;
 revoke all on function private.beats_steady(uuid, int) from public, anon, authenticated;
 revoke all on function private.alert_cause_end(uuid, timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function private.alert_cause_resume(uuid) from public, anon, authenticated;
 revoke all on function private.alert_cause_thaw(uuid) from public, anon, authenticated;
-revoke all on function private.alert_return_close(uuid, uuid, text, text) from public, anon, authenticated;
+revoke all on function private.alert_return_close(uuid, uuid, text, text, uuid) from public, anon, authenticated;
 revoke all on function private.alert_return_case(uuid, uuid, text, text, text) from public, anon, authenticated;
 revoke all on function private.alert_return_settle(uuid) from public, anon, authenticated;
 revoke all on function private.alert_return_tick() from public, anon, authenticated;

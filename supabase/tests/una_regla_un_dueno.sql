@@ -58,6 +58,9 @@ declare
   pat_causa constant text := '\mcause_(hold|ended_at)\M';
   duenas_causa constant text[] := array['private.alert_cause_end', 'private.alert_cause_resume', 'private.alert_cause_thaw',
     'private.alert_cause_over'];
+  pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
+  suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
+    'private.cover_arrived_alerts', 'private.panic_help_tick'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -87,6 +90,15 @@ begin
     (select count(*) = 3 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('case_escalate_tick', 'alert_escalate_unreachable', 'alert_status')
         and p.prosrc ~ '\malert_cause_over\M'));
+
+  -- Todo reloj que sube una alerta le pregunta a la dueña. Las excepciones no son relojes de la causa: las toca una persona
+  -- (case_escalate, case_reopen, cover_release, cover_arrived_alerts) o son del pánico, que nunca se congela (panic_help_tick).
+  v := (select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname in ('public', 'private') and p.prosrc ~* pat_sube and p.prosrc !~ '\malert_cause_over\M'
+           and (n.nspname || '.' || p.proname) <> all (suben_sin_causa));
+  r := pg_temp.t(r, 'R4 quien sube una alerta por reloj pregunta si la causa terminó' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_sube, suben_sin_causa);
+  r := pg_temp.t(r, 'R4 la lista de excepciones de subir no tiene funciones que ya no suben' || coalesce(' (' || v || ')', ''), v is null);
 
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;

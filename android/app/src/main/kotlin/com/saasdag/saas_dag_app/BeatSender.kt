@@ -40,8 +40,6 @@ object BeatSender {
     private const val FRESH_MS = DutyService.EVERY_MS * 3 / 2
     /** Límite TOTAL de un envío, incluida la búsqueda del nombre del servidor (que no respeta los otros límites). */
     private const val POST_LIMIT_MS = 25_000L
-    /** Sin poder enviar por menos de esto no es un corte (queda por debajo de los 6 min de "Sin señales"). */
-    private const val MIN_OFFLINE_MS = 240_000L
 
     private val busy = AtomicBoolean(false)
 
@@ -63,7 +61,7 @@ object BeatSender {
             val slept = BeatStore.sleptFrom(c)
             if (slept > 0) body.put("p_slept_from", iso(slept)) else body.remove("p_slept_from")
             // El dato del teléfono (por qué dejó de reportar): viaja en cada intento hasta que el servidor conteste.
-            body.put("p_power", BeatStore.power(c, MIN_OFFLINE_MS))
+            body.put("p_power", BeatStore.power(c))
             val r = post(c, body)
             if (r != Result.OFFLINE) pending = null
             if (r == Result.OFFLINE) BeatStore.sendFailed(c, airplaneOn(c))

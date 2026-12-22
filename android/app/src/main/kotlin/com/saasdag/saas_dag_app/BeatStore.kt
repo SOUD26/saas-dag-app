@@ -14,6 +14,9 @@ import org.json.JSONObject
 object BeatStore {
     private const val FILE = "saasdag_beat"
 
+    /** Menos de esto sin poder enviar no es un corte: es un envío que falló. */
+    const val MIN_OFFLINE_MS = 240_000L
+
     private fun p(c: Context): SharedPreferences =
         c.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -125,12 +128,17 @@ object BeatStore {
     fun bootReport(c: Context) {
         val sp = p(c)
         val r = PowerRule.afterBoot(
-            sp.getLong("offAt", 0L), sp.getInt("offBattery", -1), sp.getLong("lastTick", 0L), sp.getInt("lastTickBattery", -1)
+            sp.getLong("offAt", 0L), sp.getInt("offBattery", -1), sp.getLong("lastTick", 0L), sp.getInt("lastTickBattery", -1),
+            System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        )
+        val before = PowerRule.beforeBoot(
+            sp.getLong("failSince", 0L), sp.getInt("failCount", 0), sp.getBoolean("failAirplane", false),
+            sp.getInt("failBattery", -1), sp.getLong("offAt", 0L), sp.getLong("lastTick", 0L), MIN_OFFLINE_MS
         )
         sp.edit().remove("offAt").remove("offBattery").remove("failSince").remove("failCount").remove("failAirplane")
             .remove("failBattery").apply()
         forgetTick(c)
-        if (r != null) keepReport(c, r)
+        (before ?: r)?.let { keepReport(c, it) }
     }
 
     /** Guarda el reporte hasta que el servidor lo reciba. Si ya hay uno sin entregar, se queda el primero. */
@@ -143,6 +151,7 @@ object BeatStore {
     private fun toJson(r: PowerRule.Report): JSONObject {
         val o = JSONObject().put("v", 1).put("reason", r.reason).put("from", BeatSender.iso(r.from))
         if (r.battery in 0..100) o.put("battery", r.battery)
+        if (r.to > 0L) o.put("to", BeatSender.iso(r.to))
         if (r.fails > 0) o.put("fails", r.fails)
         return o
     }
@@ -161,7 +170,7 @@ object BeatStore {
      * enviar" si venían fallando los envíos, o solo la marca de versión cuando no hay nada que contar. El servidor
      * sabe por esa marca que a este teléfono se le puede preguntar "¿Qué pasó?".
      */
-    fun power(c: Context, minOfflineMs: Long): JSONObject {
+    fun power(c: Context): JSONObject {
         val sp = p(c)
         val kept = sp.getString("power", null)
         if (kept != null) {
@@ -169,7 +178,7 @@ object BeatStore {
         }
         val r = PowerRule.offline(
             sp.getLong("failSince", 0L), sp.getInt("failCount", 0), sp.getBoolean("failAirplane", false),
-            sp.getInt("failBattery", -1), System.currentTimeMillis(), minOfflineMs
+            sp.getInt("failBattery", -1), System.currentTimeMillis(), MIN_OFFLINE_MS
         )
         return if (r != null) toJson(r) else JSONObject().put("v", 1)
     }

@@ -53,6 +53,19 @@ void main() {
     expect(find.textContaining('Revisar: lo que dijo'), findsOneWidget);
   });
 
+  testWidgets('Sin dato del teléfono: lo dice y queda para revisar', (t) async {
+    await checkLayout(
+        t,
+        () => AlertReturnCard(
+            info: info({
+              'state': 'sin_comprobar', 'phone': {'reason': null},
+              'guard': {'reason': 'apagado', 'label': 'se apagó el teléfono', 'note': null},
+            })),
+        label: 'Sin comprobar');
+    expect(find.text('Sin dato del teléfono.'), findsOneWidget);
+    expect(find.textContaining('Queda para revisar'), findsOneWidget);
+  });
+
   testWidgets('Guarda fuera del puesto que volvió: solo la duración, sin pregunta', (t) async {
     await checkLayout(t, () => AlertReturnCard(info: info({'kind': 'outside', 'state': 'sin_pregunta'})), label: 'Fuera');
     expect(find.text('El guarda dijo'), findsNothing);

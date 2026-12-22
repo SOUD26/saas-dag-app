@@ -47,12 +47,19 @@ begin
   return v;
 end $f$;
 
+-- La comparación con un motivo que sí cubre todo el corte.
+create function pg_temp.chk(g text, p text, b int) returns text language plpgsql as $f$
+begin
+  return private.return_check(g, p, b, now() - interval '20 minutes', now(), now() - interval '19 minutes', now() - interval '1 minute');
+end $f$;
+
 do $$
 declare
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid();
   g2 uuid := gen_random_uuid(); s uuid := gen_random_uuid(); po uuid := gen_random_uuid();
   r text := ''; uid uuid; al uuid; al0 uuid; j jsonb; n int;
-  apagado jsonb := jsonb_build_object('v', 1, 'reason', 'apagado_a_mano', 'from', now() - interval '19 minutes', 'battery', 37);
+  apagado jsonb := jsonb_build_object('v', 1, 'reason', 'apagado_a_mano', 'from', now() - interval '19 minutes', 'to', now() - interval '1 minute', 'battery', 37);
+  c1 uuid; c2 uuid; k text; ti text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Causa');
   insert into public.company_alert_engine (company_id, new_engine) values (co, true)
@@ -126,7 +133,7 @@ begin
                 and a.escalated_at is null and a.fault_type is null
            from public.alerts a where a.id = al));
   r := pg_temp.t(r, 'B2 la nota dice lo que dijo el guarda junto a lo que registró el teléfono',
-    (select a.review_note like 'Resuelta sola: sin señal de %El guarda dijo: se apagó el teléfono.%El teléfono registró: apagado o reiniciado a mano, batería 37 %. Coincide.'
+    (select a.review_note like 'Resuelta sola: sin señal de %El guarda dijo: se apagó el teléfono.%El teléfono registró: apagado o reiniciado a mano, de % a %, batería 37 %. Coincide.'
        from public.alerts a where a.id = al));
   j := pg_temp.responde(g, al, 'sin_cobertura');
   r := pg_temp.t(r, 'B3 responder dos veces no cambia nada (idempotente)',
@@ -153,9 +160,10 @@ begin
     j ->> 'verdict' = 'revisar'
     and (select a.case_state = 'escalated' and a.case_no is not null and not private.alert_cause_over(a) from public.alerts a where a.id = al)
     and exists (select 1 from public.alert_messages m where m.alert_id = al and m.author_role = 'system' and m.body like 'Revisar: lo que dijo el guarda no coincide%'));
-  r := pg_temp.t(r, 'C2 una nueva pérdida de señal no borra lo que se preguntó y se respondió en ese caso',
-    (select private.alert_cause_resume(al)) = false
-    and (select x.verdict = 'revisar' from public.alert_returns x where x.alert_id = al and x.superseded_at is null));
+  perform private.alert_cause_resume(al);
+  r := pg_temp.t(r, 'C2 si la señal se pierde otra vez, el caso sigue abierto y se reactiva; lo preguntado y respondido queda guardado',
+    (select a.case_state = 'escalated' and a.cause_ended_at is null and private.alert_status(a) = 'nueva' from public.alerts a where a.id = al)
+    and (select x.verdict = 'revisar' and x.guard_reason = 'sin_cobertura' and x.superseded_at is not null from public.alert_returns x where x.alert_id = al));
 
   -- ===== D. El guarda no responde: la escalera se descongela =====
   al := pg_temp.corte(g, co, s, 22);
@@ -184,23 +192,75 @@ begin
     and (select a.case_state = 'escalated' from public.alerts a where a.id = al)
     and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like 'Se repite: 3 veces sin señal en 7 días%'));
 
-  -- ===== E. Un solo caso "se repite" por ventana =====
+  -- ===== E. Después de la tercera, ninguna se esconde =====
+  c1 := al;
+  delete from public.push_outbox where company_id = co;
+  -- corte() cierra lo anterior: aquí el caso "se repite" tiene que seguir abierto (de otro día, con su dueño).
   al := pg_temp.corte(g, co, s, 23);
-  j := pg_temp.vuelve(g, apagado);
+  update public.alerts set case_state = 'escalated', reviewed_at = null, review_outcome = null, closed_at = null where id = c1;
+  j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '22 minutes'));
   j := pg_temp.responde(g, al, 'apagado');
-  r := pg_temp.t(r, 'E1 la cuarta, ya avisado el administrador, se cierra sola',
-    j ->> 'verdict' = 'coincide' and (select a.case_state = 'closed' and a.case_no is null from public.alerts a where a.id = al));
+  r := pg_temp.t(r, 'E1 la cuarta, con el caso "se repite" abierto: se suma a ese caso (contador, nota y aviso) y no abre otro',
+    j ->> 'verdict' = 'repetido'
+    and (select a.repeat_count = 1 and a.case_state = 'escalated' from public.alerts a where a.id = c1)
+    and exists (select 1 from public.alert_messages m where m.alert_id = c1 and m.body like 'Se repitió otra vez: 4 veces%')
+    and exists (select 1 from public.push_outbox o where o.user_id = adm and o.title like '%Se repitió otra vez%')
+    and (select a.case_state = 'closed' and a.case_no is null and a.related_alert_id = c1 and a.review_note like 'Se sumó al caso #%' from public.alerts a where a.id = al));
+  al := pg_temp.corte(g, co, s, 26);   -- cierra el caso anterior
+  j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '25 minutes'));
+  j := pg_temp.responde(g, al, 'apagado');
+  r := pg_temp.t(r, 'E2 la quinta, con ese caso ya cerrado: abre otro con número',
+    j ->> 'verdict' = 'repetido' and (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al));
 
-  -- ===== F. El teléfono cerró la app: no se pregunta nada =====
+  -- ===== F. El teléfono nunca exonera solo =====
   al := pg_temp.corte(g, co, s, 24);
   delete from public.push_outbox where company_id = co and kind = 'que_paso';
-  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'app_cerrada', 'from', now() - interval '19 minutes'));
-  r := pg_temp.t(r, 'F1 app cerrada por el teléfono: se cierra sola sin preguntarle al guarda y dice que no es su falla',
-    (select a.case_state = 'closed' and a.case_no is null and a.review_note like '%no es falla del guarda%' from public.alerts a where a.id = al)
-    and not exists (select 1 from public.push_outbox o where o.user_id = g and o.kind = 'que_paso'));
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'app_cerrada', 'from', now() - interval '23 minutes'));
+  r := pg_temp.t(r, 'F1 la app se cerró: no se cierra la alerta, se le pregunta al guarda y no dice que no es su falla',
+    (select a.case_state = 'open' from public.alerts a where a.id = al)
+    and exists (select 1 from public.push_outbox o where o.user_id = g and o.kind = 'que_paso')
+    and not exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like '%no es falla%'));
+  j := pg_temp.responde(g, al, 'sin_cobertura');
+  r := pg_temp.t(r, 'F2 y conteste lo que conteste, queda para que lo revise una persona',
+    j ->> 'verdict' = 'sin_comprobar' and (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al));
+  al := pg_temp.corte(g, co, s, 55);
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'apagado_a_mano', 'from', now() - interval '2 minutes', 'to', now() - interval '1 minute', 'battery', 60));
+  j := pg_temp.responde(g, al, 'apagado');
+  r := pg_temp.t(r, 'F3 55 min de corte y apagado solo el último minuto (modo avión y reinicio): Revisar, no coincide',
+    j ->> 'verdict' = 'revisar' and (select a.case_state = 'escalated' from public.alerts a where a.id = al));
+  al := pg_temp.corte(g, co, s, 56);
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'apagado_a_mano', 'from', now() - interval '55 minutes', 'to', now() - interval '53 minutes', 'battery', 60));
+  j := pg_temp.responde(g, al, 'apagado');
+  r := pg_temp.t(r, 'F4 apagado solo los primeros 2 min de 56 (encendió y siguió sin reportar): Revisar', j ->> 'verdict' = 'revisar');
+  al := pg_temp.corte(g, co, s, 27);
+  j := pg_temp.vuelve(g, '{"v":1}');
+  j := pg_temp.responde(g, al, 'apagado');
+  r := pg_temp.t(r, 'F5 sin dato del teléfono: "sin comprobar" y queda para revisar, nunca "coincide"',
+    j ->> 'verdict' = 'sin_comprobar'
+    and (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al)
+    and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like 'Sin comprobar:%Sin dato del teléfono.%'));
+  al := pg_temp.corte(g, co, s, 28);
+  j := pg_temp.vuelve(g, null);
+  r := pg_temp.t(r, 'F6 un teléfono con la app nueva que esta vez no manda su dato no pasa por "app anterior": se le pregunta',
+    (select x.asked_at is not null from public.alert_returns x where x.alert_id = al));
+  j := pg_temp.responde(g, al, 'apagado');
+  -- entregar el puesto no borra la pregunta ni el caso
+  al := pg_temp.corte(g, co, s, 29);
+  j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '28 minutes'));
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'delivery', g, now());
+  r := pg_temp.t(r, 'F7a el guarda ya entregó el puesto', private.guard_duty_now(g) is null);
+  n := private.presence_tick();
+  r := pg_temp.t(r, 'F7 entregar el puesto sin contestar no cierra la alerta', (select a.case_state = 'open' and a.reviewed_at is null from public.alerts a where a.id = al));
+  update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
+  n := private.presence_tick();
+  r := pg_temp.t(r, 'F8 y al vencer el plazo sube igual como "el guarda no responde"',
+    exists (select 1 from public.push_outbox o where o.user_id = sup and o.title like '%El guarda no responde%' and o.dedupe_key like 'alert_ring:' || al || '%'));
+  delete from public.post_handovers where actor_id = g and kind = 'delivery';
+  delete from public.guard_beats where guard_id = g and power is not null;   -- G: nunca mandó el dato
 
   -- ===== G. App anterior (no manda su dato): congelada, sin pregunta, se cierra al reportar con regularidad =====
   al := pg_temp.corte(g, co, s, 25);
+  delete from public.push_outbox where company_id = co and kind = 'que_paso';
   j := pg_temp.vuelve(g, null);
   n := private.case_escalate_tick();
   r := pg_temp.t(r, 'G1 app anterior: también se congela, pero no se le pregunta',
@@ -238,12 +298,15 @@ begin
 
   -- ===== I. La regla de comparación =====
   r := pg_temp.t(r, 'I1 qué coincide y qué no',
-    not private.return_mismatch('apagado', 'apagado_a_mano', 50) and not private.return_mismatch('apagado', 'apagado_brusco', 50)
-    and not private.return_mismatch('sin_bateria', 'sin_bateria', 2) and not private.return_mismatch('sin_bateria', 'apagado_brusco', 8)
-    and private.return_mismatch('sin_bateria', 'apagado_brusco', 60) and private.return_mismatch('sin_bateria', 'apagado_a_mano', 60)
-    and not private.return_mismatch('sin_cobertura', 'sin_internet', 50) and private.return_mismatch('sin_cobertura', 'modo_avion', 50)
-    and private.return_mismatch('sin_cobertura', 'apagado_a_mano', 50) and private.return_mismatch('otro', 'sin_internet', 50)
-    and not private.return_mismatch('sin_cobertura', null, null) and not private.return_mismatch('otro', 'app_cerrada', 50));
+    pg_temp.chk('apagado', 'apagado_a_mano', 50) = 'coincide' and pg_temp.chk('apagado', 'apagado_brusco', 50) = 'sin_comprobar'
+    and pg_temp.chk('sin_bateria', 'sin_bateria', 2) = 'coincide' and pg_temp.chk('sin_bateria', 'apagado_brusco', 8) = 'sin_comprobar'
+    and pg_temp.chk('sin_bateria', 'apagado_brusco', 60) = 'revisar' and pg_temp.chk('sin_bateria', 'apagado_a_mano', 60) = 'revisar'
+    and pg_temp.chk('sin_cobertura', 'sin_internet', 50) = 'coincide' and pg_temp.chk('sin_cobertura', 'modo_avion', 50) = 'revisar'
+    and pg_temp.chk('sin_cobertura', 'apagado_a_mano', 50) = 'revisar' and pg_temp.chk('otro', 'sin_internet', 50) = 'revisar'
+    and pg_temp.chk('sin_cobertura', null, null) = 'sin_comprobar' and pg_temp.chk('otro', 'app_cerrada', 50) = 'revisar'
+    and pg_temp.chk('apagado', 'app_cerrada', 50) = 'revisar' and pg_temp.chk('sin_cobertura', 'modo_avion', 50) = 'revisar'
+    and not exists (select 1 from unnest(array['apagado','sin_bateria','sin_cobertura','otro']) x, unnest(array['app_cerrada','apagado_brusco','modo_avion']) y
+                     where pg_temp.chk(x, y, 3) = 'coincide'));
   r := pg_temp.t(r, 'I2 "otro" exige que el guarda escriba qué pasó',
     (select count(*) = 0 from public.alert_returns x where x.guard_reason = 'otro'));
   begin
@@ -264,6 +327,72 @@ begin
   r := pg_temp.t(r, 'J1 guard_beat_ticket y guard_beat_store existen una sola vez',
     (select count(*) = 1 from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'public' and p.proname = 'guard_beat_ticket')
     and (select count(*) = 1 from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'private' and p.proname = 'guard_beat_store'));
+
+  -- ===== K. La causa que vuelve reactiva la alerta, aunque la tenga el administrador (las tres causas) =====
+  insert into auth.sessions (id, user_id) select gen_random_uuid(), adm;
+  foreach k in array array['silent', 'outside', 'gps'] loop
+    update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
+    update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+    delete from public.alert_returns where guard_id = g;
+    if k = 'silent' then al := pg_temp.corte(g, co, s, 30);
+    else
+      update public.guard_presence set last_beat_at = now(), no_gps_since = case when k = 'gps' then now() - interval '35 minutes' end,
+        outside_since = case when k = 'outside' then now() - interval '35 minutes' end, distance_m = 2000 where guard_id = g;
+      n := private.presence_tick();
+    end if;
+    select t.title into ti from private.presence_rule(k, s) t;
+    select a.id into al from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed';
+    update public.alerts set case_state = 'escalated', escalated_auto = false, escalated_at = now(), escalated_name = 'Sup Causa' where id = al;
+    if k = 'silent' then
+      j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '29 minutes'));
+      j := pg_temp.responde(g, al, 'apagado');
+    else
+      update public.guard_presence set no_gps_since = null, outside_since = null where guard_id = g;
+      n := private.presence_tick();
+    end if;
+    r := pg_temp.t(r, 'K1 ' || k || ': pasada a mano y la causa terminó: sigue abierta y contando para el administrador',
+      (select a.case_state = 'escalated' and private.alert_status(a) <> 'volvio_sola' from public.alerts a where a.id = al)
+      and coalesce((select sum(numero) from private.alert_counts(co, 'admin', adm)), 0) >= 1);
+    delete from public.push_outbox where company_id = co;
+    update public.guard_presence set last_beat_at = case when k = 'silent' then now() - interval '31 minutes' else now() end,
+      no_gps_since = case when k = 'gps' then now() - interval '25 minutes' end,
+      outside_since = case when k = 'outside' then now() - interval '25 minutes' end where guard_id = g;
+    n := private.presence_tick();
+    r := pg_temp.t(r, 'K2 ' || k || ': vuelve a pasar: misma alerta, activa, y le suena al administrador',
+      (select private.alert_status(a) = 'nueva' and a.cause_ended_at is null from public.alerts a where a.id = al)
+      and exists (select 1 from public.push_outbox o where o.user_id = adm and o.kind = 'alert' and o.title like '%Volvió a pasar%')
+      and (select count(*) = 1 from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed'));
+    n := private.presence_tick();
+    r := pg_temp.t(r, 'K3 ' || k || ': no vuelve a sonar por lo mismo en la siguiente vuelta',
+      (select count(*) = 1 from public.push_outbox o where o.user_id = adm and o.title like '%Volvió a pasar%'));
+  end loop;
+  update public.guard_presence set no_gps_since = null, outside_since = null, last_beat_at = now() where guard_id = g;
+  delete from public.alert_returns where guard_id = g;
+
+  -- ===== L. El supervisor sí respondió ("Lo llamo ahora", "Voy en camino"): al volver la señal, su plazo no la sube =====
+  foreach k in array array['tomada', 'en_camino', 'en_sitio'] loop
+    al := pg_temp.corte(g, co, s, 6 + length(k));
+    update public.alerts set attend_state = k, attend_by = sup, attend_name = 'Sup Causa', attend_since = now() - interval '12 minutes',
+      attend_eta = now() + interval '1 minute', first_response_at = now() - interval '12 minutes' where id = al;
+    j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - make_interval(mins => 5 + length(k))));
+    update public.alerts set attend_eta = now() - interval '1 second' where id = al;
+    delete from public.push_outbox where company_id = co;
+    n := private.attend_tick();
+    r := pg_temp.t(r, 'L1 ' || k || ': vence el plazo con la causa terminada: no pasa a rojo, ni al administrador, ni recibe número',
+      (select a.case_state = 'open' and a.case_no is null and a.severity = 'orange' and a.attend_state = k from public.alerts a where a.id = al)
+      and not exists (select 1 from public.push_outbox o where o.company_id = co));
+    if k = 'tomada' then
+      update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
+      n := private.alert_return_tick(); n := private.attend_tick();
+      r := pg_temp.t(r, 'L2 si el guarda no contesta, el plazo vencido vuelve a contar y sube',
+        (select a.case_state = 'escalated' and a.attend_state = 'tarde' from public.alerts a where a.id = al));
+    end if;
+    delete from public.alert_returns where guard_id = g;
+  end loop;
+  al := pg_temp.corte(g, co, s, 50);
+  j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '49 minutes'));
+  r := pg_temp.t(r, 'L3 la dueña de subir se niega con la causa terminada, la llame quien la llame',
+    private.alert_auto_escalate(al, 'x', 'x', 'x') = false and (select a.case_state = 'open' from public.alerts a where a.id = al));
 
   raise exception E'\nINFORME:%', r;
 end $$;
