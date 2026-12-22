@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
 import 'package:saas_dag_app/panic/fresh_contacts.dart';
@@ -206,9 +207,15 @@ void main() {
     await show({'sms_total': 3, 'sms_confirmed': 1, 'sms_at': null});
     expect(find.textContaining('enviado a 3, confirmado a 1'), findsOneWidget);
     expect(find.textContaining('falta'), findsNothing); // APK anterior: no dice los que faltan
-    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': '2026-12-22T14:05:00'});
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': '2020-03-05T14:05:00'});
     expect(find.textContaining('enviado a 1, confirmado a 1, faltan 2. A quien falta no le había salido: llame'), findsOneWidget);
-    expect(find.textContaining('cuenta de las'), findsOneWidget);
+    // La frase entera, como se lee: con fecha si es de otro día y "hoy" si es de hoy.
+    String line(String when) => 'Mensaje de texto del teléfono (cuenta: $when): enviado a 1, confirmado a 1, faltan 2. '
+        'A quien falta no le había salido: llame para asegurarse';
+    expect(find.text(line('05/03 ${timeOf(DateTime(2020, 3, 5, 14, 5))}')), findsOneWidget);
+    final now = DateTime.now();
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': now.toIso8601String()});
+    expect(find.text(line('hoy ${timeOf(now)}')), findsOneWidget);
     // Revisión del PR 201 (F2): 2 saliendo. El 2026-12-22 llegaron los 3 y la red solo confirmó 1.
     await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_sending': 2, 'sms_missing': 0, 'sms_told_at': '2026-12-22T14:05:00'});
     final going = tester.widget<Text>(find.textContaining('enviado a 1, confirmado a 1, 2 saliendo'));

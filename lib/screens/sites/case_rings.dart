@@ -115,7 +115,7 @@ class CasePanicSms extends StatelessWidget {
         Icon(alarm ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
         const SizedBox(width: 6),
         Expanded(
-          child: Text('Mensaje de texto del teléfono${at == null ? '' : ' (cuenta de las ${chatTime(at)})'}: $count$advice',
+          child: Text('Mensaje de texto del teléfono${at == null ? '' : ' (cuenta: ${chatTime(at)})'}: $count$advice',
               style: TextStyle(fontSize: 13, color: color, fontWeight: alarm ? FontWeight.w800 : FontWeight.w500)),
         ),
       ]),
