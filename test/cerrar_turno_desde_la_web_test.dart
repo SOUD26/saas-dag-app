@@ -24,6 +24,13 @@ Map<String, dynamic> ended(String reason, {Duration ago = const Duration(hours: 
     };
 
 void main() {
+  test('"Cerrar turno" en el detalle solo sale si el servidor dice que el puesto es de ese turno', () {
+    DutyClosePreview de(Object? v) => DutyClosePreview.fromJson(
+        {'reception_id': 'r1', 'post': 'Garita', 'since': '2026-12-22T10:00:00Z', 'alone': true, 'of_shift': v});
+    expect(de(true).ofShift, isTrue);
+    expect(de(false).ofShift, isFalse);
+    expect(de(null).ofShift, isFalse);
+  });
   group('Qué hace el teléfono con el puesto que cree tener', () {
     const closed = {'reason': 'admin_closed', 'post_id': 'p1', 'post': 'Garita', 'site_id': 's1', 'at': '2026-12-22T10:00:00Z'};
     final before = DateTime.parse('2026-12-22T04:00:00Z');
