@@ -883,6 +883,63 @@ $function$
 ;
 
 
+-- Escaneó sin internet y, antes de que entrara su aviso, mandaron a otro. ¿Ya estaba ahí? Entonces sigue cubriendo (R17: cuenta desde que
+-- llega, y que otro diga "voy" no lo saca; R18: vale la hora del escaneo). Devuelve su cobertura, o null si no cuenta: llegó después de que
+-- mandaran al otro, el otro ya llegó, un guarda recibió el puesto, cancelaron antes de que llegara, o ella ya había llegado a cubrir otro puesto.
+create or replace function private.cover_was_first(p_user uuid, p_shift uuid, p_at timestamptz)
+returns uuid language sql stable security definer set search_path to '' as $$
+  select m.id
+    from (select e.id, e.happened_at from public.shift_events e
+           where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = p_user order by e.happened_at desc limit 1) m
+    join public.shifts sh on sh.id = p_shift
+   where p_at < (select min(n.happened_at) from public.shift_events n where n.event = 'covered' and n.shift_id = p_shift and n.happened_at > m.happened_at)
+     and not exists (select 1 from public.shift_events n join public.shift_events x on x.ref_id = n.id and x.event in ('cover_arrived', 'cover_ended')
+                      where n.event = 'covered' and n.shift_id = p_shift and n.happened_at >= m.happened_at)
+     and not exists (select 1 from public.post_handovers h where h.post_id = private.shift_post(p_shift) and h.kind = 'reception' and h.created_at >= p_at)
+     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.actor_id = p_user and a.shift_id <> p_shift and a.happened_at > p_at)
+     and (not sh.cancelled or exists (select 1 from private.shift_cancellations c where c.shift_id = p_shift and p_at <= c.cancelled_at))
+$$;
+
+-- Vuelve a quedar como quien cubre: termina la cobertura de quien iba en camino, las alertas pasan a su nombre y se le avisa al otro.
+-- Devuelve la cobertura nueva; la llegada la marca después private.cover_arrive_do, como siempre.
+create or replace function private.cover_keep(p_mine uuid, p_other uuid, p_at timestamptz)
+returns uuid language plpgsql security definer set search_path to '' as $$
+declare
+  m public.shift_events%rowtype;
+  o public.shift_events%rowtype;
+  v_site text;
+  v_text text;
+  v_id uuid;
+  u uuid;
+begin
+  select * into m from public.shift_events where id = p_mine;
+  select * into o from public.shift_events where id = p_other;
+  select name into v_site from public.sites where id = m.site_id;
+  v_text := coalesce(m.covered_by_name, 'Quien cubría') || ' ya estaba en el puesto desde las ' || private.hora(m.company_id, p_at)
+            || ' (su aviso entró tarde por falta de señal): ' || coalesce(o.covered_by_name, 'quien iba en camino') || ' ya no tiene que ir.';
+  insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, actor_id, actor_name, actor_role, reason, ref_id, source_id)
+  values (o.company_id, o.site_id, o.shift_id, o.guard_id, 'cover_ended', 'app', clock_timestamp(), m.covered_by, m.covered_by_name, m.cover_kind, left(v_text, 500), o.id, o.id);
+  insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, actor_id, actor_name, actor_role, reason,
+                                   covered_by, covered_by_name, cover_from, cover_kind)
+  values (m.company_id, m.site_id, m.shift_id, m.guard_id, 'covered', 'app', clock_timestamp(), m.covered_by, m.covered_by_name, m.cover_kind, left(v_text, 500),
+          m.covered_by, m.covered_by_name, m.cover_from, m.cover_kind)
+  returning id into v_id;
+  with mine as (
+    update public.alerts a set cover_event = v_id, cover_by = m.covered_by, cover_name = m.covered_by_name
+     where a.cover_event = o.id and a.case_state <> 'closed' returning a.id, a.company_id, a.site_id)
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  select k.company_id, k.id, k.site_id, 'Sistema', 'system', 'timeline', v_text from mine k;
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (m.company_id, m.covered_by, 'shift_cover_ended', o.covered_by, v_site || ' · ' || v_text);
+  -- A quien iba en camino y, si lo mandó otra persona, también a ella.
+  for u in select distinct q from unnest(array[o.covered_by, o.actor_id]) q where q is not null and q <> m.covered_by loop
+    perform private.push_enqueue(u, o.company_id, 'alert', '✅ ' || coalesce(m.covered_by_name, 'Quien cubría') || ' ya está en ' || v_site, v_text,
+      'cover_kept:' || o.id::text || ':' || u::text, jsonb_build_object('site_id', o.site_id, 'shift_id', o.shift_id), interval '12 hours');
+  end loop;
+  return v_id;
+end $$;
+
+
 drop function public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text);
 
 CREATE OR REPLACE FUNCTION public.shift_cover_arrive(p_shift uuid, p_lat double precision, p_lng double precision, p_accuracy_m real DEFAULT NULL::real, p_is_mocked boolean DEFAULT NULL::boolean, p_ticket text DEFAULT NULL::text, p_entry jsonb DEFAULT NULL::jsonb, p_clock jsonb DEFAULT NULL::jsonb)
@@ -912,6 +969,7 @@ declare
   v_photo text;
   v_scanned boolean;       -- marcó en la entrada (con el QR o con "No puedo leer el QR"): ese hecho se guarda aunque ya no cuente
   v_late text;             -- por qué ya no cuenta
+  v_first uuid;            -- su cobertura, si había llegado antes de que mandaran a otro
   v_ask boolean := coalesce((p_entry ->> 'ask')::boolean, false);  -- la app pregunta primero: ¿basta el GPS o hay que escanear?
   v_app boolean := exists (select 1 from private.panic_tickets k where k.guard_id = v_uid and k.issued_at > now() - interval '30 days'
                               and k.token_hash = encode(extensions.digest(coalesce(p_ticket, ''), 'sha256'), 'hex'));
@@ -933,8 +991,15 @@ begin
                and private.entry_mode(v_site.id, p_entry, v_at) in ('qr', 'no_qr');
   v_photo := case when coalesce((p_entry ->> 'photo')::boolean, false) then v_site.company_id::text || '/' || v_site.id::text || '/' || v_eid::text || '.jpg' end;
 
+  -- Sin la llave del teléfono nadie sabría si se va (R17), y con una hora que no se puede comprobar no se sabe quién llegó primero.
+  if v_scanned and v_app and v_sure and cov.covered_by is distinct from v_uid then
+    v_first := private.cover_was_first(v_uid, p_shift, v_at);
+  end if;
+
   -- Escaneó sin internet y, antes de que entrara el aviso, mandaron a otro, la cobertura terminó o cancelaron el turno.
-  if cov.covered_by is distinct from v_uid or exists (select 1 from public.shift_events x where x.event = 'cover_ended' and x.ref_id = cov.id) then
+  if v_first is not null then
+    null;  -- ya estaba ahí: sigue cubriendo
+  elsif cov.covered_by is distinct from v_uid or exists (select 1 from public.shift_events x where x.event = 'cover_ended' and x.ref_id = cov.id) then
     if not v_scanned or not exists (select 1 from public.shift_events e where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = v_uid) then
       raise exception 'Usted no está cubriendo este turno.' using errcode = '42501';
     end if;
@@ -1010,6 +1075,12 @@ begin
       'message', 'Está a ' || round(v_dist) || ' m del sitio. Debe estar a menos de ' || v_radius || ' m para marcar llegada.');
   end if;
 
+  if v_first is not null then
+    -- Desde aquí la llegada ya vale: lo que se comprueba arriba (llave, ubicación, QR) es igual para todos.
+    v_first := private.cover_keep(v_first, cov.id, v_at);
+    select * into cov from public.shift_events where id = v_first;
+    cov.happened_at := v_at;  -- esa fila nace ahora; la llegada es la del escaneo
+  end if;
   if not private.cover_arrive_do(v_uid, p_shift, cov.id, v_dist, false, v_app,
                                  case when p_entry ? 'at' then greatest(v_at, cov.happened_at) else now() end, v_entry) then
     return jsonb_build_object('ok', true, 'already', true);
@@ -1024,6 +1095,7 @@ end $function$
 
 
 revoke all on function private.site_uses_entry_qr(uuid), private.site_fix_inside(uuid, real, real, boolean), private.entry_at(timestamptz, jsonb, timestamptz), private.shift_cancelled_note(),
+  private.cover_was_first(uuid, uuid, timestamptz), private.cover_keep(uuid, uuid, timestamptz),
   private.entry_last(uuid, jsonb, timestamptz, timestamptz), private.entry_scans_json(uuid, uuid), private.entry_alert(public.alerts),
   private.entry_mode(uuid, jsonb, timestamptz), private.entry_place_text(real, timestamptz, timestamptz),
   private.entry_scan_add(uuid, uuid, uuid, uuid, text, text, timestamptz, text, jsonb, timestamptz, boolean, text),
