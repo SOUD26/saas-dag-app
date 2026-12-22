@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
@@ -409,7 +410,9 @@ class CasePanel extends StatefulWidget {
 
   /// La causa terminó sola (o ya no): quien muestra el título pone la duración, la etiqueta y el veredicto
   /// ([AlertReturnCard]) arriba de todo, antes del expediente.
-  final void Function(AlertReturn? back, String caseState)? onReturn;
+  ///
+  /// `card` es el grupo, color y puesto de ahora: la ficha se abre con lo que tenía la lista y se pone al día con esto.
+  final void Function(AlertReturn? back, String caseState, AlertCard card)? onReturn;
   final VoidCallback? onChanged;
 
   @override
@@ -454,7 +457,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, cover_state, changed_at, changed_name, '
-              'change_reason, reopen_count, alert_admin_only, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no')
+              'change_reason, reopen_count, alert_admin_only, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card')
           .eq('id', widget.alertId)
           .maybeSingle());
       final evF = runOnce(supabase
@@ -539,7 +542,7 @@ class _CasePanelState extends State<CasePanel> {
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
         _loaded = true;
       });
-      widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open');
+      widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open', AlertCard.parse(a?['alert_card']));
     } catch (_) {
       if (mounted) setState(() => _loaded = true);
     }

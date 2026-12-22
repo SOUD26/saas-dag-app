@@ -1,7 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/alerts/alert_card.dart';
 import 'package:saas_dag_app/screens/admin/admin_data.dart';
 
-AAlert _a(String? motor, {String sev = 'red', String? orig, DateTime? reviewed, String caseState = 'open'}) => AAlert(
+// Lo que contesta el servidor para cada estado (private.alert_group; se prueba en que_urge_una_sola_regla.sql).
+const _groups = {
+  'nueva': 'actuar_ya', 'tomada_vencida': 'actuar_ya', 'por_decidir': 'por_decidir', 'tomada': 'en_curso',
+  'en_sitio': 'en_curso', 'cuando_se_pueda': 'cuando_se_pueda',
+};
+
+AAlert _a(String? motor, {String sev = 'red', String? color, DateTime? reviewed, String caseState = 'open'}) => AAlert(
       id: 'x',
       source: 'other',
       severity: sev,
@@ -10,7 +17,7 @@ AAlert _a(String? motor, {String sev = 'red', String? orig, DateTime? reviewed, 
       reviewedAt: reviewed,
       caseState: caseState,
       motor: motor,
-      origSeverity: orig,
+      card: AlertCard.parse({'group': _groups[motor], 'color': color}),
     );
 
 void main() {
@@ -37,10 +44,10 @@ void main() {
     expect(_a('resuelta').pending, isFalse);
   });
 
-  test('"Entendido" = Recibido: con el motor nuevo la alerta conserva su color de nacimiento', () {
-    final a = _a('nueva', sev: 'yellow', orig: 'red');
+  test('"Entendido" = Recibido: el color lo dice el servidor, no el nivel guardado', () {
+    final a = _a('nueva', sev: 'yellow', color: 'rojo');
     expect(a.shownSeverity, 'red');
     expect(a.rank, 3);
-    expect(_a(null, sev: 'yellow', orig: 'red').shownSeverity, 'yellow');
+    expect(_a(null, sev: 'yellow').shownSeverity, 'yellow');
   });
 }

@@ -172,9 +172,9 @@ async function escribir(p, textoNota) {
     // El supervisor entró antes de que naciera el aviso: su lista se actualiza sola cada ~20 s, así que se le da
     // margen y, si no llega, se le recarga la página (el aviso ya existe en la base).
     const s = await verRefrescando(sup, /El puesto sigue sin guarda/, { timeout: 70000 });
-    if (cuenta(s, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
-    const m = await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
-    if (cuenta(m, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
+    if (cuenta(s, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/g) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
+    const m = await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/);
+    if (cuenta(m, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/g) !== 1) throw new Error('Monitoreo ve la alerta repetida');
     // "A quién se avisó": el caso anota que al supervisor le sonó en su página abierta.
     if (webEscucha) {
       let visto = [];
@@ -246,7 +246,7 @@ async function escribir(p, textoNota) {
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
     await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
     await cerrarHoja(adm);
-    await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)\s+PRUEBA Sitio B/);
+    await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
   });
 
@@ -542,7 +542,8 @@ async function escribir(p, textoNota) {
       await ui.recargar(sup);
       await irAInicio(sup);
       await ui.tap(sup, /Alertas/, { wait: 2500 });
-      await verRefrescando(sup, /Puesto sin guarda/);
+      // Con dos puestos solos, cada fila dice cuál es (sin eso el supervisor no sabe qué abrir).
+      await verRefrescando(sup, (t) => /Puesto sin guarda · E2E Garita/.test(t) && /Puesto sin guarda · E2E Patio/.test(t));
       await ui.tapText(sup, /Puesto sin guarda/, { wait: 4000 });
       await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
       // La ventana dice a qué puesto va: tiene que ser el de la alerta que tocó, y el otro no se toca.

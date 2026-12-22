@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
@@ -12,7 +13,7 @@ import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_history.dart';
 import 'case_panel.dart' show faultLabel;
-import 'site_data.dart' show kOrange, kYellow;
+import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
@@ -47,13 +48,20 @@ const _respLabel = {
 
 /// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
 /// lo que está en manos del administrador o por decidir sigue abierto y se dice.
-String emptyPendingText({required int held, required int decide, int back = 0, int going = 0}) {
+String emptyPendingText({required int held, required int decide, int back = 0, int going = 0, int ringing = 0}) {
+  if (ringing > 0) return ringing == 1 ? 'Hay 1 roja que nadie atiende todavía.' : 'Hay $ringing rojas que nadie atiende todavía.';
   final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
       ? 'Nada por atender por ti, pero 1 sigue abierta.'
       : 'Nada por atender por ti, pero $open siguen abiertas.';
 }
+
+const kRingingTitle = 'Sin atender, también la tiene el administrador';
+const kRingingHint = 'Nadie la atiende y la alarma sigue sonando. Si está cerca, puede atenderla usted.';
+
+/// Partes de la tarjeta.
+enum _Part { pending, ringing, back, going, decide, held, maybe, done }
 
 class SiteAlertsCard extends StatefulWidget {
   /// [siteId] null = todos los sitios que ve el usuario (pantalla del supervisor o monitoreo).
@@ -121,67 +129,58 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (mounted) setState(() {});
   }
 
-  /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
-  /// o con una contestación del guarda más nueva que la última respuesta.
-  bool _pending(Map<String, dynamic> a) {
-    // Motor nuevo (interruptor de la empresa): el estado lo da el servidor; mismo número que las demás pantallas.
-    final motor = a['alert_motor_estado'] as String?;
-    if (motor != null) {
-      if (motor != 'nueva' && motor != 'tomada_vencida') return false;
-      return a['case_state'] != 'escalated' || widget.includeEscalated;
+  /// En qué parte de la tarjeta va: una sola, siempre. Con el motor nuevo lo contesta el servidor (`alert_card.group`); lo
+  /// que ya está con el administrador va aparte para quien no es administrador: sigue abierto, pero ya no es suyo.
+  _Part _part(Map<String, dynamic> a) {
+    if (!widget.includeEscalated && a['reviewed_at'] == null && a['case_state'] == 'escalated') {
+      return a['alert_motor_estado'] != null && _card(a).rings ? _Part.ringing : _Part.held;
     }
-    if (a['reviewed_at'] != null) return false;
-    if (_whenPossible(a)) return false;
-    if (a['case_state'] == 'escalated') return widget.includeEscalated;
-    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
-    if (a['guard_id'] != null) {
-      // El guarda ya llegó y solo falta decidir si fue falta: sale de "por atender" (va en "Por decidir falta").
-      if (_toDecide(a)) return false;
-      return a['case_state'] != 'closed';
-    }
-    final kind = a['response_kind'];
-    if (kind == null || kind == 'text') return true;
-    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
-    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
-    return reply != null && (at == null || reply.isAfter(at));
+    if (a['alert_motor_estado'] == null) return _partOff(a);
+    return switch (_card(a).serverGroup) {
+      AlertGroup.actNow || AlertGroup.today => _Part.pending,
+      AlertGroup.toDecide => _Part.decide,
+      AlertGroup.inProgress => _Part.going,
+      AlertGroup.backAlone => _Part.back,
+      AlertGroup.whenPossible => _Part.maybe,
+      null => _Part.done,
+    };
   }
 
-  /// Amarillas abiertas ("revisar cuando se pueda"): se ven, pero no cuentan como por atender.
-  static bool _whenPossible(Map<String, dynamic> a) => a['alert_motor_estado'] != null
-      ? a['alert_motor_estado'] == 'cuando_se_pueda'
-      : a['severity'] == 'yellow' &&
-      a['reviewed_at'] == null &&
-      a['case_state'] != 'closed' &&
-      a['case_state'] != 'escalated' &&
-      a['cover_state'] == null &&
-      a['attend_state'] == null;
+  /// Motor apagado: la regla de siempre. Por atender = sin respuesta, solo con un mensaje escrito (preguntar no es
+  /// resolver), o con una contestación del guarda más nueva que la última respuesta.
+  static _Part _partOff(Map<String, dynamic> a) {
+    if (a['reviewed_at'] != null) return _Part.done;
+    final state = a['case_state'];
+    if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && a['cover_state'] == null && a['attend_state'] == null) {
+      return _Part.maybe;
+    }
+    if (state == 'escalated') return _Part.pending;
+    // La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
+    if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
+    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
+    if (_aboutGuard(a)) return state == 'closed' ? _Part.done : _Part.pending;
+    final kind = a['response_kind'];
+    if (kind == null || kind == 'text') return _Part.pending;
+    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
+    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
+    return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
+  }
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
 
-  /// La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-  static bool _toDecide(Map<String, dynamic> a) => a['alert_motor_estado'] != null
-      ? a['alert_motor_estado'] == 'por_decidir'
-      : a['review_pending'] == true &&
-      a['resolved_at'] != null &&
-      a['reviewed_at'] == null &&
-      a['case_state'] == 'open';
+  bool _pending(Map<String, dynamic> a) => _part(a) == _Part.pending;
 
-  /// Pasadas al administrador (para quien no es administrador): siguen abiertas, pero ya no son suyas.
-  bool _held(Map<String, dynamic> a) =>
-      !widget.includeEscalated &&
-      a['reviewed_at'] == null &&
-      a['case_state'] == 'escalated';
+  /// Grupo, color y puesto según el servidor: la misma respuesta que ven administrador y monitoreo.
+  static AlertCard _card(Map<String, dynamic> a) => AlertCard.parse(a['alert_card']);
+  /// Lo que ya tiene el administrador, para quien no lo es: gris y quieto, salvo la roja que le sigue sonando, que va aparte
+  /// y en rojo ([_Part.ringing], contrato v2 §5 y §9). Con el motor apagado, el color de siempre.
+  bool _notMine(Map<String, dynamic> a) => _part(a) == _Part.held && a['alert_motor_estado'] != null;
 
-  /// Motor nuevo: alguien ya la tomó ("Voy a cubrir", "Asigné a…") o está en el sitio.
-  /// Se ve abierta con quién va y a qué hora llega, pero no suma al número (contrato v2).
-  bool _inProgress(Map<String, dynamic> a) {
-    final m = a['alert_motor_estado'] as String?;
-    return (m == 'tomada' || m == 'en_sitio') && !_held(a);
-  }
+  Color _color(Map<String, dynamic> a) => _notMine(a) ? AppColors.muted : sevColor(_level(a));
 
-  /// La señal volvió sola y falta que el guarda conteste: se ve gris, no suma y no es "atendida".
-  static bool _backAlone(Map<String, dynamic> a) => a['alert_motor_estado'] == 'volvio_sola';
+  static String _level(Map<String, dynamic> a) => _card(a).level((a['severity'] as String?) ?? 'yellow');
+  static String _title(Map<String, dynamic> a) => _card(a).title((a['title'] as String?) ?? '');
 
   static AlertReturn? _ret(Map<String, dynamic> a) => AlertReturn.parse(a['alert_return_card']);
 
@@ -196,7 +195,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name)'
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name), alert_card'
               '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
       // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
       q = engine
@@ -207,11 +206,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final cut = DateTime.now().subtract(const Duration(hours: 48));
       final list = <Map<String, dynamic>>[
         for (final r in rows)
-          if (_pending(r) ||
-              _whenPossible(r) ||
-              _toDecide(r) ||
-              _inProgress(r) ||
-              _backAlone(r) ||
+          if (_part(r) != _Part.done ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
@@ -223,8 +218,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
         final ua = AlertLive.instance.unreadOf(a['id'] as String) > 0 ? 0 : 1;
         final ub = AlertLive.instance.unreadOf(b['id'] as String) > 0 ? 0 : 1;
         if (ua != ub) return ua.compareTo(ub);
-        final s = (a['severity'] == 'red' ? 0 : 1)
-            .compareTo(b['severity'] == 'red' ? 0 : 1);
+        final s = (_level(a) == 'red' ? 0 : 1)
+            .compareTo(_level(b) == 'red' ? 0 : 1);
         return s != 0
             ? s
             : (b['created_at'] as String).compareTo(a['created_at'] as String);
@@ -261,14 +256,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Detalle y acciones en una hoja que sube desde abajo: la lista queda corta.
   Future<void> _open(Map<String, dynamic> a) async {
-    final red = a['severity'] == 'red';
-    final color = red ? AppColors.danger : kOrange;
+    final red = _level(a) == 'red' && !_notMine(a);
+    final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
     final guard = _aboutGuard(a);
     if (guard) {
-      await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: widget.onChanged);
+      await openAlertChat(context, a['id'] as String, title: _title(a), site: site, onChanged: widget.onChanged);
       if (mounted) await reload();
       widget.onChanged?.call();
       return;
@@ -289,7 +284,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     color: color),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: Text(a['title'] as String? ?? '',
+                    child: Text(_title(a),
                         style: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.w800))),
               ]),
@@ -418,11 +413,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   }
 
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
-    final red = a['severity'] == 'red';
+    final red = _level(a) == 'red' && !_notMine(a);
     final cover = a['cover_state'] as String?;
     final ret = _ret(a);
-    final back = _backAlone(a);
-    final color = done || back ? AppColors.muted : (red ? AppColors.danger : (a['severity'] == 'yellow' ? kYellow : kOrange));
+    final back = _card(a).serverGroup == AlertGroup.backAlone;
+    final color = done || back ? AppColors.muted : _color(a);
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
@@ -463,7 +458,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${a['title'] ?? ''}${ret == null ? '' : ' · ${ret.duration}'}',
+                        Text('${_title(a)}${ret == null ? '' : ' · ${ret.duration}'}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style:
@@ -531,14 +526,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   /// Las rojas se ven siempre todas; hasta completar 3 se suman las siguientes (ya vienen por gravedad).
   List<Map<String, dynamic>> _visible(List<Map<String, dynamic>> pending) {
     if (_showAll) return pending;
-    final reds = pending.where((a) => a['severity'] == 'red').length;
+    final reds = pending.where((a) => _level(a) == 'red').length;
     final n = reds > 3 ? reds : 3;
     return pending.take(n).toList();
   }
 
   Widget _moreButton(List<Map<String, dynamic>> pending) {
     final hidden = pending.skip(_visible(pending).length).toList();
-    final r = hidden.where((a) => a['severity'] == 'red').length;
+    final r = hidden.where((a) => _level(a) == 'red').length;
     final o = hidden.length - r;
     final what = [
       if (r > 0) '$r roja${r == 1 ? '' : 's'}',
@@ -560,13 +555,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   @override
   Widget build(BuildContext context) {
-    final pending = _rows.where(_pending).toList();
-    final held = _rows.where(_held).toList();
-    final decide = _rows.where(_toDecide).toList();
-    final maybe = _rows.where(_whenPossible).toList();
-    final going = _rows.where(_inProgress).toList();
-    final back = _rows.where((r) => _backAlone(r) && !_held(r)).toList();
-    final done = _rows.where((r) => !_backAlone(r) && !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r) && !_inProgress(r)).toList();
+    List<Map<String, dynamic>> of(_Part p) => [for (final a in _rows) if (_part(a) == p) a];
+    final pending = of(_Part.pending), ringing = of(_Part.ringing), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
+    final going = of(_Part.going), back = of(_Part.back), done = of(_Part.done);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -601,15 +592,21 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
                   Icon(
-                      held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
+                      ringing.isEmpty && held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
-                      color: held.isEmpty && decide.isEmpty
-                          ? (back.isEmpty && going.isEmpty ? kOk : AppColors.muted)
-                          : AppColors.danger),
+                      color: ringing.isNotEmpty
+                          ? AppColors.danger
+                          : decide.isNotEmpty
+                          ? _color(decide.first)
+                          : held.any((a) => !_notMine(a))
+                              ? AppColors.danger
+                              : held.isEmpty && back.isEmpty && going.isEmpty
+                                  ? kOk
+                                  : AppColors.muted),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length),
+                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length, ringing: ringing.length),
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               )
@@ -617,6 +614,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),
+            ],
+            if (ringing.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('$kRingingTitle (${ringing.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
+              const SizedBox(height: 2),
+              const Text(kRingingHint, style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              for (final a in ringing) _tile(a, done: false),
             ],
             if (back.isNotEmpty) ...[
               const SizedBox(height: 4),
@@ -629,20 +635,20 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
             ],
             if (going.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('En curso (${going.length})',
+              Text('$kInProgressTitle (${going.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
+              const Text(kInProgressHint,
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in going) _tile(a, done: false),
             ],
             if (decide.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('Por decidir falta (${decide.length})',
+              Text('$kDecideTitle (${decide.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('El guarda ya llegó. Decida si fue falta o justifíquela.',
+              const Text(kDecideHint,
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in decide) _tile(a, done: false),
