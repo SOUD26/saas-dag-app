@@ -59,19 +59,23 @@ module.exports = (aud) => {
       return r;
     };
     const g = {
-      ...p, latido, boleto: null, ultimo: null,
-      async preparar() {
-        g.id = (await p.ya()).id; g.nombre = (await p.ya()).nombre;
-        const t = await p.rpc('panic_ticket_issue', {});
-        g.boleto = typeof t === 'string' ? t : (t.token || t.ticket);
-        if (!g.boleto) throw new Error(`la llave del latido llegó como ${JSON.stringify(Object.keys(t || {}))}`);
+      ...p, latido, boleto: null, ultimo: null, telefono: uuid(),
+      // La empresa exige teléfonos registrados: el guarda pide registrar el suyo y el administrador lo aprueba.
+      async preparar(admin) {
+        const yo = await p.ya();
+        g.id = yo.id; g.nombre = yo.nombre;
+        const etiqueta = `Guion ${g.telefono.slice(0, 8)}`;
+        await p.rpc('phone_request', { p_phone_key: g.telefono, p_label: etiqueta, p_ready: PERMS });
+        g.registro = (await admin.rpc('phones_list', { p_company: yo.company_id })).find((f) => f.label === etiqueta).id;
+        await admin.rpc('phone_decide', { p_id: g.registro, p_approve: true });
+        g.boleto = await p.rpc('panic_ticket_issue', { p_phone_key: g.telefono });
       },
       iniciar: (sitio) => p.rpc('record_verification', {
         p_client_id: uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
         p_face_score: null, p_matched_guard_id: null, p_lat: GEO.lat, p_lng: GEO.lng, p_fallback_reason: 'reconocimiento facial no instalado',
-        p_photo_path: null, p_happened_at: new Date().toISOString(),
+        p_photo_path: null, p_happened_at: new Date().toISOString(), p_phone_key: g.telefono,
       }),
-      puesto: (post, kind = 'reception') => p.rpc('record_handover', { p_client_id: uuid(), p_post_id: post, p_kind: kind, p_items: [] }),
+      puesto: (post, kind = 'reception') => p.rpc('record_handover', { p_client_id: uuid(), p_post_id: post, p_kind: kind, p_items: [], p_phone_key: g.telefono }),
       conSenal(perms) {
         extra = { perms }; clearInterval(reloj);
         reloj = setInterval(() => latido().catch((e) => aud.anota(`  - latido de ${g.nombre} falló: ${e.message.slice(0, 120)}`)), 60e3);
@@ -119,5 +123,8 @@ module.exports = (aud) => {
     if (pestana) await aud.ui.tap(p, pestana, { wait: 3500 });
     return aud.ui.text(p);
   }
-  return { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, pantalla, resultados };
+  const soltarTelefonos = async (admin, guardas) => {
+    for (const g of guardas) if (g.registro) await admin.rpc('phone_decide', { p_id: g.registro, p_approve: false }).catch((e) => aud.anota(`  - teléfono: ${e.message.slice(0, 150)}`));
+  };
+  return { soltarTelefonos, GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, pantalla, resultados };
 };

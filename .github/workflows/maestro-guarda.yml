@@ -22,6 +22,10 @@ on:
         description: 'Intentar también el pánico sin señal (en el emulador suele caerse)'
         type: boolean
         default: false
+      solo:
+        description: 'Correr un solo grupo: "telefono" (vacío = todos)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
       E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
       E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
       CORRER_PANICO: ${{ inputs.probar_panico || false }}
+      SOLO: ${{ inputs.solo || '' }}
       CODIGO_EMPRESA: AB3F3C # código de "PRUEBA Claude (borrar)"; no es secreto
     steps:
       - uses: actions/checkout@v4

@@ -2,11 +2,11 @@
 // Lista de Isaac sin el teléfono, parte 1: PR 195 (un guarda mudo no queda tapado), PR 193 (tarjeta, corte a mano, GPS,
 // ahorro de batería, pánico a distancia) y el paso 7 del PR 197 (el relevo no llegó a los 30 min). Tiempos REALES, sin mover horas.
 module.exports = async (aud) => {
-  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitor = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
-  for (const g of [ga, gb, gc]) await g.preparar();
+  for (const g of [ga, gb, gc]) await g.preparar(admin);
   const idSup = (await supervisor.ya()).id;
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id], [idSup]);
   const R = await sitio(admin, 'PRUEBA Relevo', ['Garita principal'], [gb.id, gc.id], [idSup]);
@@ -161,6 +161,7 @@ module.exports = async (aud) => {
   } finally {
     await limpiar(admin, S, [ga]).catch((e) => aud.anota(`- limpieza: ${e.message.slice(0, 200)}`));
     await limpiar(admin, R, [gb]).catch((e) => aud.anota(`- limpieza: ${e.message.slice(0, 200)}`));
+    await soltarTelefonos(admin, [ga, gb, gc]);
   }
   const malos = resultados.filter((r) => !r.bien).length;
   aud.anota(`\n**${resultados.length - malos} bien, ${malos} mal.**`);
