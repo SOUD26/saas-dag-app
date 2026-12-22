@@ -4,7 +4,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
-import 'shift_rules.dart' show loadDutyClosed, loadShiftRules;
+import 'shift_rules.dart' show loadDutyEnded, loadShiftRules;
 import 'readers.dart' show newId;
 
 /// El teléfono guarda "estoy en el puesto" al recibirlo y antes no lo volvía a preguntar: el guarda seguía
@@ -21,21 +21,18 @@ enum LocalDuty {
   /// Se queda como está (también cuando todavía no se sabe).
   keep,
 
-  /// La administración lo cerró desde la web (contrato de turnos, R15).
-  closedByAdmin,
+  /// El servidor lo terminó y dice por qué: lo cerró la administración, otro guarda lo recibió o lo liberó el sistema.
+  ended,
 
   /// El inicio nunca llegó al servidor y no queda nada por enviar.
   startLost,
-
-  /// Otro guarda recibió el puesto y lo reemplazó.
-  displaced,
 
   /// Recepción vieja que el servidor ya da por vencida.
   expired,
 }
 
-/// Una sola decisión para soltar el puesto local. `context` es la última respuesta del servidor:
-/// `duty`, `duty_lost`, `duty_closed` y `duty_closed_unknown` (no se pudo preguntar si la administración lo cerró).
+/// Una sola decisión para soltar el puesto local. `context` es la última respuesta del servidor: `duty`, `duty_ended`
+/// y `duty_ended_unknown` (no se pudo preguntar por qué ya no lo tiene).
 LocalDuty localDutyVerdict(
   Map<String, dynamic>? context, {
   required String localPost,
@@ -46,26 +43,21 @@ LocalDuty localDutyVerdict(
 }) {
   // Con un relevo por enviar no se decide nada: el teléfono sabe algo que el servidor todavía no.
   if (!handoverPending && context?['duty'] == null) {
-    if (closedAfter(context?['duty_closed'], localSince, post: localPost)) return LocalDuty.closedByAdmin;
-    // "No pude preguntar" no es "no lo cerraron": se decide en la próxima consulta, sin culpar al inicio de turno.
-    if (context?['duty_closed_unknown'] == true) return LocalDuty.keep;
+    // Primero la razón que da el servidor. El fin de un turno anterior no explica un puesto que se volvió a recibir.
+    final ended = context?['duty_ended'];
+    if (ended is Map && ended['post_id'] == localPost) {
+      final at = DateTime.tryParse('${ended['at']}');
+      if (at != null && (localSince == null || at.isAfter(localSince))) return LocalDuty.ended;
+    }
+    // "No pude preguntar" no es "no hay razón": se decide en la próxima consulta, sin culpar al inicio de turno.
+    if (context?['duty_ended_unknown'] == true) return LocalDuty.keep;
     if (localSince != null && now.difference(localSince) > const Duration(minutes: 2) && !verificationPending) {
       return LocalDuty.startLost;
     }
-    final lost = context?['duty_lost'];
-    if (lost is Map && lost['post_id'] == localPost) return LocalDuty.displaced;
   }
   return dutyExpired(context?['duty'], localSince: localSince, handoverPending: handoverPending)
       ? LocalDuty.expired
       : LocalDuty.keep;
-}
-
-/// ¿El cierre de la administración es de ese puesto y posterior a ese inicio? El de un turno anterior no puede soltar un
-/// puesto que se volvió a recibir.
-bool closedAfter(Object? closed, DateTime? since, {required String post}) {
-  if (closed is! Map || closed['post_id'] != post) return false;
-  final at = DateTime.tryParse('${closed['at']}');
-  return at != null && (since == null || at.isAfter(since));
 }
 
 /// Estado del turno tal como lo puede afirmar el teléfono. Una sola regla para toda la pantalla del guarda.
@@ -293,11 +285,11 @@ class GuardSession extends ChangeNotifier {
       await _checkClock(fresh['server_time'], t0, t1);
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
       fresh['shift_rules'] = await loadShiftRules() ?? ctx?['shift_rules'];
-      // Con turno en el servidor no hay nada que preguntar; sin él, puede ser que la administración lo cerró.
+      // Con turno en el servidor no hay nada que preguntar; sin él, puede que se lo hayan terminado.
       if (fresh['duty'] == null) {
-        final closed = await loadDutyClosed();
-        fresh['duty_closed'] = closed ?? ctx?['duty_closed'];
-        fresh['duty_closed_unknown'] = closed == null;
+        final ended = await loadDutyEnded();
+        fresh['duty_ended'] = ended ?? ctx?['duty_ended'];
+        fresh['duty_ended_unknown'] = ended == null;
       }
       await store.setContext(fresh);
       await store.markContextFresh(DateTime.now());
@@ -361,19 +353,11 @@ class GuardSession extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Lo reemplazaron en su puesto (otro guarda lo recibió lleno) y aún no ha recibido otro: quién, cuál y a qué hora.
-  Map<String, dynamic>? get dutyLost {
-    final l = ctx?['duty_lost'];
-    if (l is! Map || l['post_id'] == null || store.dutyPostId != null) return null;
-    if (l['site_id'] != siteId) return null;
-    return Map<String, dynamic>.from(l);
-  }
-
-  /// La administración cerró su turno desde la web y aún no ha recibido otro puesto: cuál y a qué hora.
-  Map<String, dynamic>? get dutyClosed {
-    final c = ctx?['duty_closed'];
-    if (c is! Map || c['post_id'] == null || store.dutyPostId != null || c['site_id'] != siteId) return null;
-    return Map<String, dynamic>.from(c);
+  /// Ya no tiene el puesto y aún no ha recibido otro: por qué, cuál y a qué hora (`guard_duty_ended`).
+  Map<String, dynamic>? get dutyEnded {
+    final e = ctx?['duty_ended'];
+    if (e is! Map || e['post_id'] == null || store.dutyPostId != null || e['site_id'] != siteId) return null;
+    return Map<String, dynamic>.from(e);
   }
 
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
@@ -409,14 +393,12 @@ class GuardSession extends ChangeNotifier {
       )) {
         case LocalDuty.keep:
           return;
-        case LocalDuty.closedByAdmin:
+        case LocalDuty.ended:
           store.setDuty(null);
           startLost = false;
         case LocalDuty.startLost:
           store.setDuty(null);
           startLost = true;
-        case LocalDuty.displaced:
-          store.setDuty(null);
         case LocalDuty.expired:
           store.setDuty(null);
           staleReception = true;

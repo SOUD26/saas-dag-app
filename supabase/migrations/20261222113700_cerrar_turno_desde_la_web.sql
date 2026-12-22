@@ -344,19 +344,23 @@ revoke all on function public.duty_close_by_admin(uuid, text) from public, anon;
 grant execute on function public.duty_close_by_admin(uuid, text) to authenticated;
 
 -- ───────────────────────── Lo que lee el teléfono del guarda ─────────────────────────
+-- "¿Por qué ya no tengo el puesto?": una sola respuesta con la razón (lo cerró la administración, otro guarda lo recibió, el
+-- sistema lo liberó). Sin ella el teléfono decía "Su inicio de turno no quedó registrado", que es falso.
 -- Vale hasta que vuelva a recibir o entregar: lo normal es que abra la app en su siguiente turno, más de 14 h después.
--- Va aparte de guard_context: el APK anterior leería este cierre como "otro guarda recibió su puesto".
-create or replace function public.guard_duty_closed()
+-- Va aparte de guard_context.duty_lost, que se queda para el APK anterior (solo entiende el reemplazo, y por 14 h).
+create or replace function public.guard_duty_ended()
 returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('post_id', e.post_id, 'post', sp.name, 'site_id', e.site_id, 'at', e.ended_at)
+  select jsonb_build_object('reason', e.reason, 'post_id', e.post_id, 'post', sp.name, 'site_id', e.site_id, 'at', e.ended_at,
+                            'by', case when e.reason = 'displaced' then pr.full_name end)
     from public.post_holder_ends e
     join public.site_posts sp on sp.id = e.post_id
+    left join public.profiles pr on pr.id = e.by_guard_id
    where e.guard_id = (select auth.uid()) and private.user_role() = 'guard'
-     and e.reason = 'admin_closed' and e.ended_at > now() - interval '15 days'
+     and e.reason in ('admin_closed', 'displaced', 'abandoned') and e.ended_at > now() - interval '15 days'
      and not exists (select 1 from public.post_handovers h
                       where h.actor_id = e.guard_id and h.kind in ('reception', 'delivery') and h.created_at > e.ended_at)
    order by e.ended_at desc limit 1
 $$;
-revoke all on function public.guard_duty_closed() from public, anon;
-grant execute on function public.guard_duty_closed() to authenticated;
+revoke all on function public.guard_duty_ended() from public, anon;
+grant execute on function public.guard_duty_ended() to authenticated;

@@ -119,7 +119,8 @@ begin
   -- ===== Teléfono =====
   perform pg_temp.como(a);
   r := pg_temp.t(r, 'T1 su teléfono sabe que lo cerró la administración (y no "otro guarda lo recibió")',
-    public.guard_duty_closed() ->> 'post' = 'Garita' and public.guard_context() -> 'duty_lost' = 'null'::jsonb
+    public.guard_duty_ended() ->> 'reason' = 'admin_closed' and public.guard_duty_ended() ->> 'by' is null
+    and public.guard_duty_ended() ->> 'post' = 'Garita' and public.guard_context() -> 'duty_lost' = 'null'::jsonb
     and public.guard_context() -> 'duty' = 'null'::jsonb);
   reset role;
   perform set_config('request.jwt.claims', '{}', true);
@@ -149,7 +150,7 @@ begin
   perform pg_temp.acta(a, garita, 'reception');
   perform pg_temp.como(a);
   r := pg_temp.t(r, 'L2 si vuelve a recibir, tiene turno otra vez y el aviso desaparece',
-    public.guard_duty_closed() is null and public.guard_context() -> 'duty' ->> 'post_id' = garita::text);
+    public.guard_duty_ended() is null and public.guard_context() -> 'duty' ->> 'post_id' = garita::text);
   reset role;
   -- El administrador tenía abierta la ventana de una recepción vieja: el guarda entregó mientras escribía.
   select x.id into rb from public.post_handovers x where x.actor_id = a and x.kind = 'reception' order by x.created_at desc limit 1;

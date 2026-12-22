@@ -760,24 +760,40 @@ class GuardChip extends StatelessWidget {
   }
 }
 
-/// "La administración cerró su turno": el guarda no entregó y lo cerraron desde la web.
-class DutyClosedBanner extends StatelessWidget {
-  const DutyClosedBanner({super.key, required this.closed});
-  final Map<String, dynamic> closed; // {post, at}
+/// Ya no tiene el puesto: la razón de verdad (`guard_duty_ended`), con el puesto y la hora.
+class DutyEndedBanner extends StatelessWidget {
+  const DutyEndedBanner({super.key, required this.ended});
+  final Map<String, dynamic> ended; // {reason, post, at, by}
+
+  /// Otro guarda acaba de recibir su puesto: sigue en su jornada y puede recibir otro.
+  static bool canTakeAnother(Map<String, dynamic>? ended) {
+    final at = DateTime.tryParse('${ended?['at']}');
+    return ended?['reason'] == 'displaced' && at != null && DateTime.now().difference(at) < const Duration(hours: 14);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final at = DateTime.tryParse('${closed['at']}')?.toLocal();
+    final at = DateTime.tryParse('${ended['at']}')?.toLocal();
     final now = DateTime.now();
-    // Lo normal es que lo lea en su siguiente turno: si no fue hoy, también va el día.
+    // Puede leerlo en su siguiente turno: si no fue hoy, también va el día.
     final today = at != null && at.year == now.year && at.month == now.month && at.day == now.day;
-    final when = at == null ? '' : ' desde ${today ? '' : 'el ${at.day}/${at.month} a '}las ${hhmm(at)}';
-    return GuardAlertBanner(
-      level: GuardAlertLevel.orange,
-      icon: Icons.person_off_rounded,
-      title: 'La administración cerró su turno',
-      sub: 'Ya no tiene el puesto ${closed['post'] ?? ''}$when. '
-          'Si es un error, llame a su supervisor.',
-    );
+    final when = at == null ? '' : '${today ? '' : 'el ${at.day}/${at.month} '}a las ${hhmm(at)}';
+    final post = 'el puesto ${ended['post'] ?? ''}'.trim();
+    final (title, sub) = switch (ended['reason']) {
+      'displaced' => (
+          'Ya no tiene $post',
+          '${ended['by'] ?? 'Otro guarda'} lo recibió $when. '
+              '${canTakeAnother(ended) ? 'Reciba otro puesto o llame a su supervisor.' : 'Su turno anterior terminó ahí.'}',
+        ),
+      'abandoned' => (
+          'Su turno anterior se cerró solo',
+          'No entregó $post y su teléfono dejó de reportar. Se cerró $when. Si es un error, llame a su supervisor.',
+        ),
+      _ => (
+          'La administración cerró su turno',
+          'Dejó de tener $post $when. Si es un error, llame a su supervisor.',
+        ),
+    };
+    return GuardAlertBanner(level: GuardAlertLevel.orange, icon: Icons.person_off_rounded, title: title, sub: sub);
   }
 }

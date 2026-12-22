@@ -156,7 +156,22 @@ begin
   update public.post_holder_ends set ended_at = now() - interval '20 hours' where guard_id = x.a;
   update public.post_handovers set created_at = now() - interval '28 hours' where actor_id = x.a;
   perform pg_temp.como(x.a);
-  r := pg_temp.t(r, 'H1 20 h después su teléfono todavía sabe que lo cerró la administración', public.guard_duty_closed() ->> 'post_id' = x.p::text);
+  r := pg_temp.t(r, 'H1 20 h después su teléfono todavía sabe que lo cerró la administración', public.guard_duty_ended() ->> 'post_id' = x.p::text);
+  reset role;
+
+  -- ===== J: otro guarda recibió el puesto lleno (reemplazo), o el sistema lo liberó: también sabe por qué =====
+  x := pg_temp.sitio(co, sup, 5);
+  perform pg_temp.recibe(x.c, x.p);
+  perform pg_temp.como(x.a);
+  j := public.guard_duty_ended();
+  r := pg_temp.t(r, 'J1 al reemplazado se le dice quién lo recibió, no que lo cerró la administración',
+    j ->> 'reason' = 'displaced' and j ->> 'by' = 'Guarda C' and j ->> 'post_id' = x.p::text);
+  perform pg_temp.como(x.c);
+  r := pg_temp.t(r, 'J2 quien tiene el puesto no recibe ningún aviso', public.guard_duty_ended() is null);
+  reset role;
+  update public.post_holder_ends set reason = 'abandoned', by_guard_id = null where guard_id = x.a;
+  perform pg_temp.como(x.a);
+  r := pg_temp.t(r, 'J3 si el sistema liberó el puesto, también', public.guard_duty_ended() ->> 'reason' = 'abandoned');
   reset role;
 
   raise exception E'\nINFORME:%', r;

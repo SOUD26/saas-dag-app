@@ -16,9 +16,16 @@ DutyClosePreview _p({DateTime? beat, bool? inside, bool alone = true}) => DutyCl
       inside: inside,
     );
 
+Map<String, dynamic> ended(String reason, {Duration ago = const Duration(hours: 1)}) => {
+      'reason': reason,
+      'post': 'Garita principal del centro comercial',
+      'by': reason == 'displaced' ? 'Ciolyh Alejandra Pichardo Hernández' : null,
+      'at': DateTime.now().subtract(ago).toIso8601String(),
+    };
+
 void main() {
   group('Qué hace el teléfono con el puesto que cree tener', () {
-    const closed = {'post_id': 'p1', 'post': 'Garita', 'site_id': 's1', 'at': '2026-12-22T10:00:00Z'};
+    const closed = {'reason': 'admin_closed', 'post_id': 'p1', 'post': 'Garita', 'site_id': 's1', 'at': '2026-12-22T10:00:00Z'};
     final before = DateTime.parse('2026-12-22T04:00:00Z');
     LocalDuty run(Map<String, dynamic>? ctx,
             {String post = 'p1', bool pending = false, bool verification = false, DateTime? since, String now = '2026-12-22T10:05:00Z'}) =>
@@ -30,27 +37,34 @@ void main() {
             now: DateTime.parse(now));
 
     test('cerrado por la administración: se suelta y NO dice que el inicio no quedó registrado', () {
-      expect(run({'duty': null, 'duty_closed': closed}), LocalDuty.closedByAdmin);
-      expect(run({'duty': null, 'duty_closed': closed}, now: '2026-12-23T08:00:00Z'), LocalDuty.closedByAdmin);
+      expect(run({'duty': null, 'duty_ended': closed}), LocalDuty.ended);
+      expect(run({'duty': null, 'duty_ended': closed}, now: '2026-12-23T08:00:00Z'), LocalDuty.ended);
+    });
+    test('otro guarda recibió su puesto, o lo liberó el sistema: tampoco dice que el inicio no quedó registrado', () {
+      for (final reason in ['displaced', 'abandoned']) {
+        final ctx = {'duty': null, 'duty_ended': {...closed, 'reason': reason, 'by': 'Ana'}};
+        expect(run(ctx), LocalDuty.ended);
+        expect(run(ctx, now: '2026-12-23T08:00:00Z'), LocalDuty.ended);
+      }
     });
     test('no se pudo preguntar por el cierre: no decide nada todavía', () {
-      expect(run({'duty': null, 'duty_closed': null, 'duty_closed_unknown': true}), LocalDuty.keep);
-      expect(run({'duty': null, 'duty_closed': const {}, 'duty_closed_unknown': true}), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_ended': null, 'duty_ended_unknown': true}), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_ended': const {}, 'duty_ended_unknown': true}), LocalDuty.keep);
       // La consulta siguiente sí contesta.
-      expect(run({'duty': null, 'duty_closed': closed, 'duty_closed_unknown': false}), LocalDuty.closedByAdmin);
-      expect(run({'duty': null, 'duty_closed': const {}, 'duty_closed_unknown': false}), LocalDuty.startLost);
+      expect(run({'duty': null, 'duty_ended': closed, 'duty_ended_unknown': false}), LocalDuty.ended);
+      expect(run({'duty': null, 'duty_ended': const {}, 'duty_ended_unknown': false}), LocalDuty.startLost);
     });
     test('un inicio perdido de verdad se sigue avisando', () {
-      expect(run({'duty': null, 'duty_closed': const {}}), LocalDuty.startLost);
-      expect(run({'duty': null, 'duty_closed': closed}, post: 'p2'), LocalDuty.startLost);
+      expect(run({'duty': null, 'duty_ended': const {}}), LocalDuty.startLost);
+      expect(run({'duty': null, 'duty_ended': closed}, post: 'p2'), LocalDuty.startLost);
       // Volvió a recibir después del cierre y ese inicio nuevo se perdió: el cierre viejo no lo explica.
-      expect(run({'duty': null, 'duty_closed': closed}, since: DateTime.parse('2026-12-22T11:00:00Z'), now: '2026-12-22T11:10:00Z'),
+      expect(run({'duty': null, 'duty_ended': closed}, since: DateTime.parse('2026-12-22T11:00:00Z'), now: '2026-12-22T11:10:00Z'),
           LocalDuty.startLost);
     });
     test('con un relevo o un inicio por enviar, o turno vigente: no se toca', () {
-      expect(run({'duty': null, 'duty_closed': closed}, pending: true), LocalDuty.keep);
-      expect(run({'duty': null, 'duty_closed': const {}}, verification: true), LocalDuty.keep);
-      expect(run({'duty': {'post_id': 'p1', 'since': '2026-12-22T04:00:00Z'}, 'duty_closed': closed}), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_ended': closed}, pending: true), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_ended': const {}}, verification: true), LocalDuty.keep);
+      expect(run({'duty': {'post_id': 'p1', 'since': '2026-12-22T04:00:00Z'}, 'duty_ended': closed}), LocalDuty.keep);
     });
   });
 
@@ -83,12 +97,9 @@ void main() {
         label: 'Cerrar turno',
       );
     }
-    await checkLayout(
-      tester,
-      () => DutyClosedBanner(
-          closed: {'post': 'Garita principal del centro comercial', 'at': DateTime.now().toIso8601String()}),
-      label: 'Turno cerrado por la administración',
-    );
+    for (final reason in ['admin_closed', 'displaced', 'abandoned']) {
+      await checkLayout(tester, () => DutyEndedBanner(ended: ended(reason)), label: 'Aviso: $reason');
+    }
   });
 
   testWidgets('No deja cerrar sin motivo y devuelve el que se escribió', (tester) async {
@@ -114,5 +125,23 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Cerrar turno'));
     await tester.pumpAndSettle();
     expect(got, 'Se fue sin entregar');
+  });
+
+  testWidgets('Cada razón tiene su texto: al reemplazado se le dice quién recibió el puesto', (tester) async {
+    Future<void> show(Map<String, dynamic> e) =>
+        tester.pumpWidget(MaterialApp(home: Scaffold(body: DutyEndedBanner(ended: e))));
+    await show(ended('displaced'));
+    expect(find.textContaining('Ciolyh Alejandra Pichardo Hernández lo recibió'), findsOneWidget);
+    expect(find.textContaining('Reciba otro puesto'), findsOneWidget);
+    expect(find.textContaining('administración'), findsNothing);
+    // Lo abre en su siguiente turno: ya no se le pide recibir otro puesto, inicia turno normal.
+    await show(ended('displaced', ago: const Duration(hours: 20)));
+    expect(find.textContaining('Su turno anterior terminó ahí'), findsOneWidget);
+    expect(DutyEndedBanner.canTakeAnother(ended('displaced', ago: const Duration(hours: 20))), isFalse);
+    expect(DutyEndedBanner.canTakeAnother(ended('admin_closed')), isFalse);
+    await show(ended('admin_closed'));
+    expect(find.text('La administración cerró su turno'), findsOneWidget);
+    await show(ended('abandoned'));
+    expect(find.text('Su turno anterior se cerró solo'), findsOneWidget);
   });
 }

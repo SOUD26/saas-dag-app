@@ -491,7 +491,7 @@ async function escribir(p, textoNota) {
       // El guarda ya no figura de turno, la alerta roja existe una vez y el teléfono del guarda se entera.
       const rojas = await api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&title=like.*Puesto%20sin%20guarda*&select=severity,detail`);
       if (rojas.length !== 1 || rojas[0].severity !== 'red') throw new Error(`Se esperaba UNA alerta roja "Puesto sin guarda" y hay ${JSON.stringify(rojas)}`);
-      const aviso = await api.rpc('guard', 'guard_duty_closed', {});
+      const aviso = await api.rpc('guard', 'guard_duty_ended', {});
       if (!aviso || aviso.post_id !== puesto.id) throw new Error('El teléfono del guarda no se entera de que cerraron su turno');
       await ui.recargar(adm);
       await irAInicio(adm);

@@ -17,14 +17,14 @@ Future<Map<String, dynamic>?> loadShiftRules() async {
   }
 }
 
-/// ¿La administración cerró su turno desde la web? {post_id, post, site_id, at}; vacío = no.
+/// ¿Por qué ya no tiene el puesto? {reason, post_id, post, site_id, at, by}; vacío = no lo ha perdido.
 /// null = no se pudo preguntar: quien llama no debe concluir nada ("todavía no sé").
-Future<Map<String, dynamic>?> loadDutyClosed() async {
+Future<Map<String, dynamic>?> loadDutyEnded() async {
   try {
-    final r = await supabase.rpc('guard_duty_closed').timeout(const Duration(seconds: 6));
+    final r = await supabase.rpc('guard_duty_ended').timeout(const Duration(seconds: 6));
     return r is Map ? Map<String, dynamic>.from(r) : const {};
   } on PostgrestException catch (e) {
-    return e.code == 'PGRST202' ? const {} : null; // base sin esta función todavía: nadie pudo cerrarlo desde la web
+    return e.code == 'PGRST202' ? const {} : null; // base sin esta función todavía: se decide como antes
   } catch (_) {
     return null;
   }
