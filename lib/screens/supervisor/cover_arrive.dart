@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../widgets/load_state.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -171,6 +172,7 @@ class CoverArriveButton extends StatefulWidget {
 }
 
 class _CoverArriveButtonState extends State<CoverArriveButton> {
+  final LoadState _state = LoadState();
   Map<String, dynamic>? _mine;
   bool _busy = false;
 
@@ -188,10 +190,15 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
         final it = Map<String, dynamic>.from(x as Map);
         if ('${it['shift_id']}' == widget.shiftId) m = it;
       }
-      if (mounted) setState(() => _mine = m);
+      if (mounted) {
+        setState(() {
+          _mine = m;
+          _state.ok();
+        });
+      }
     } catch (e) {
-      // Sin señal: no se muestra; la franja de arriba también lo tiene.
       debugPrint('En camino: no se pudo preguntar ($e)');
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -207,11 +214,13 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
   @override
   Widget build(BuildContext context) {
     final it = _mine;
-    if (it == null) return const SizedBox.shrink();
+    final strip = StaleStrip.card(since: _state.at, what: 'si usted va en camino', onRetry: _load);
+    if (it == null) return _state.failed ? strip : const SizedBox.shrink();
     final dl = DateTime.tryParse('${it['deadline']}')?.toLocal();
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_state.failed) ...[strip, const SizedBox(height: 8)],
         Text('Usted va en camino${dl == null ? '' : ' · llegue antes de las ${fmtWhen(dl)}'}',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
         const SizedBox(height: 8),

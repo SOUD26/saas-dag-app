@@ -4,6 +4,7 @@ import '../../alerts/alert_card.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
+import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
@@ -376,7 +377,8 @@ class ARepeatReview {
 enum AdminPart {
   docs('documentos'),
   supervisors('supervisores de cada sitio'),
-  repeats('guardas reincidentes');
+  repeats('guardas reincidentes'),
+  shifts('turnos');
 
   const AdminPart(this.label);
   final String label;
@@ -393,8 +395,8 @@ class AdminData {
     this.companies = const [],
     this.isSuper = false,
     this.shifts = const [],
-    this.shiftsFailed = false,
-    this.notLoaded = const {},
+    this.stale = const {},
+    DateTime? loadedAt,
     this.staff = const [],
     this.perms = const [],
     this.userPerms = const {},
@@ -404,7 +406,7 @@ class AdminData {
     this.alerts = const [],
     this.supAssign = const {},
     this.repeatReviews = const {},
-  });
+  }) : loadedAt = loadedAt ?? DateTime.now();
 
   /// Sitios que ve cada supervisor (tabla `supervisor_sites`): supervisorId -> siteIds.
   final Map<String, Set<String>> supAssign;
@@ -470,11 +472,29 @@ class AdminData {
   /// Turnos de los últimos 30 días y los próximos 30 (con su resultado).
   final List<AShift> shifts;
 
-  /// La lista de turnos no cargó (el resto del panel sí).
-  final bool shiftsFailed;
+  /// Hora de esta carga.
+  final DateTime loadedAt;
 
-  /// Partes del panel que no cargaron (el resto sí). Lo que sale de ellas no se escribe como "0" ni como "sin asignar".
-  final Set<AdminPart> notLoaded;
+  /// Partes que no se pudieron renovar (el resto sí) y de qué hora es lo que se conserva de cada una; null = nunca
+  /// cargó. Lo que sale de ellas no se escribe como "0" ni como "sin asignar", y no se edita.
+  final Map<AdminPart, DateTime?> stale;
+
+  bool fresh(AdminPart p) => !stale.containsKey(p);
+
+  /// Hora del último dato bueno de una parte (null = nunca cargó).
+  DateTime? partAt(AdminPart p) => fresh(p) ? loadedAt : stale[p];
+
+  /// Lo que hay que decir de las partes viejas: qué y de qué hora (la más vieja). Las que nunca cargaron van aparte.
+  List<(String, DateTime?)> get staleNotes {
+    String names(Iterable<AdminPart> l) => [for (final p in l) p.label].join(', ');
+    final never = [for (final e in stale.entries) if (e.value == null) e.key];
+    final old = [for (final e in stale.entries) if (e.value != null) e.key];
+    return [
+      if (never.isNotEmpty) (names(never), null),
+      if (old.isNotEmpty)
+        (names(old), old.map((p) => stale[p]!).reduce((a, b) => a.isBefore(b) ? a : b)),
+    ];
+  }
 
   List<AShift> shiftsOf(String guardId) =>
       shifts.where((x) => x.guardId == guardId).toList();
@@ -586,7 +606,8 @@ class AdminData {
 
 double? _num(dynamic v) => v == null ? null : (v as num).toDouble();
 
-Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
+/// [last]: lo que el panel ya mostraba. Si una parte opcional falla, se conserva la suya con su hora.
+Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) async {
   final uid = supabase.auth.currentUser!.id;
   final since = DateTime.now().toUtc().subtract(const Duration(days: 7));
   final nowUtc = DateTime.now().toUtc();
@@ -632,7 +653,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
-  final shiftF = runOnce(supabase
+  final shiftF = loadPart(runOnce(supabase
       .from('shift_log')
       .select(
           kShiftLogCols)
@@ -640,18 +661,15 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .gte('starts_at', todayStartUtc().toIso8601String())
       .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
       .order('starts_at', ascending: false)
-      .limit(2000))
-      // Opcional: si la lista de turnos falla (p. ej. se pasa de tiempo), el panel y las
-      // alertas cargan igual; la pestaña Turnos avisa que no cargó.
-      .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
-  // Opcionales: si fallan, el panel sigue y dice cuál falta (AdminData.notLoaded).
-  final supF = runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
-  final repeatF = runOnce(supabase
-          .from('guard_repeat_reviews')
-          .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
-          .order('reviewed_at', ascending: false)
-          .limit(500))
-      .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
+      .limit(2000)));
+  // Estas y los turnos son opcionales: si fallan (p. ej. los turnos se pasan de tiempo), el panel y las alertas
+  // cargan igual y se dice cuál es vieja (AdminData.stale).
+  final supF = loadPart(runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)));
+  final repeatF = loadPart(runOnce(supabase
+      .from('guard_repeat_reviews')
+      .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
+      .order('reviewed_at', ascending: false)
+      .limit(500)));
   // Quién entró y qué empresa mira, a la vez que lo demás. El súper administrador no pertenece a una empresa:
   // elige cuál administrar.
   final whoF = () async {
@@ -669,9 +687,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     }
     return (isSuper: isSuper, cid: cid, companies: companies);
   }();
-  final docF = whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)).then<List<DocAlert>?>(
-      (v) => v,
-      onError: (_) => null);
+  final docF = loadPart(whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)));
 
   // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
   await Future.wait<Object?>(
@@ -691,17 +707,19 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   final assignRows = await assignF;
   final verifRows = await verifF;
   final alertRows = await alertF;
-  final shiftRowsAll = await shiftF;
-  final supRows = await supF;
-  final docAlerts = await docF;
-  final rr = await repeatF;
+  final shiftPart = await shiftF;
+  final supPart = await supF;
+  final docPart = await docF;
+  final repeatPart = await repeatF;
+  // Lo último que se vio, solo si es de la misma empresa.
+  final seen = last != null && last.companyId == cid ? last : null;
 
   final clientRows = clientRowsAll.where(mine).toList();
   final siteRows = siteRowsAll.where(mine).toList();
   final guardRows = guardRowsAll.where(mine).toList();
   final guardIds = {for (final r in guardRows) r['id'] as String};
   final siteIds = {for (final r in siteRows) r['id'] as String};
-  final shiftRows = (shiftRowsAll ?? const <Map<String, dynamic>>[]).where(mine).toList();
+  final shiftRows = shiftPart.or(const []).where(mine).toList();
 
   final assign = <String, Set<String>>{};
   for (final r in assignRows) {
@@ -710,9 +728,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
   }
 
-  // Sitios de cada supervisor. Si falló, el panel sigue y lo dice (notLoaded).
+  // Sitios de cada supervisor.
   final supAssign = <String, Set<String>>{};
-  for (final r in supRows ?? const <Map<String, dynamic>>[]) {
+  for (final r in supPart.or(const [])) {
     if (!siteIds.contains(r['site_id'])) continue;
     (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
   }
@@ -724,9 +742,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   };
   final signed = await signedAvatarUrls(avatarPaths.values.toList());
 
-  // Revisiones de guardas reincidentes (solo administración). Si falló, todo sigue como antes.
+  // Revisiones de guardas reincidentes (solo administración).
   final repeatReviews = <String, ARepeatReview>{};
-  for (final r in rr ?? const <Map<String, dynamic>>[]) {
+  for (final r in repeatPart.or(const [])) {
     final g = r['guard_id'] as String;
     if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
     repeatReviews[g] = ARepeatReview(
@@ -737,15 +755,15 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
   }
 
   return AdminData(
-    repeatReviews: repeatReviews,
-    supAssign: supAssign,
+    repeatReviews: repeatPart.ok ? repeatReviews : seen?.repeatReviews ?? const {},
+    supAssign: supPart.ok ? supAssign : seen?.supAssign ?? const {},
     companyId: cid,
     myId: uid,
     avatarUrls: {
       for (final e in avatarPaths.entries)
         if (signed[e.value] != null) e.key: signed[e.value]!,
     },
-    docAlerts: docAlerts ?? const [],
+    docAlerts: docPart.or(seen?.docAlerts ?? const []),
     staff: [
       for (final r in staffRows)
         AStaff(
@@ -847,15 +865,13 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
         ),
     ],
     assign: assign,
-    shiftsFailed: shiftRowsAll == null,
-    notLoaded: {
-      if (docAlerts == null) AdminPart.docs,
-      if (supRows == null) AdminPart.supervisors,
-      if (rr == null) AdminPart.repeats,
+    stale: {
+      if (!docPart.ok) AdminPart.docs: seen?.partAt(AdminPart.docs),
+      if (!supPart.ok) AdminPart.supervisors: seen?.partAt(AdminPart.supervisors),
+      if (!repeatPart.ok) AdminPart.repeats: seen?.partAt(AdminPart.repeats),
+      if (!shiftPart.ok) AdminPart.shifts: seen?.partAt(AdminPart.shifts),
     },
-    shifts: [
-      for (final r in shiftRows) AShift.fromRow(r),
-    ],
+    shifts: shiftPart.ok ? [for (final r in shiftRows) AShift.fromRow(r)] : seen?.shifts ?? const [],
     verifs: [
       for (final r in verifRows.where((r) => !isSuper || siteIds.contains(r['site_id'])))
         AVerif(

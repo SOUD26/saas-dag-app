@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../errors/error_reporter.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import 'admin_ui.dart' show Panel, Pill, kOk;
 
@@ -28,7 +29,7 @@ class PushPeopleCard extends StatefulWidget {
 
 class _PushPeopleCardState extends State<PushPeopleCard> {
   List<Map<String, dynamic>>? _rows;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _all = false;
 
   bool get _isTest => widget.testRows != null || widget.testFailed;
@@ -37,14 +38,19 @@ class _PushPeopleCardState extends State<PushPeopleCard> {
   void initState() {
     super.initState();
     _rows = widget.testRows;
-    _failed = widget.testFailed;
+    if (widget.testRows != null) _state.ok();
+    if (widget.testFailed) _state.fail();
     if (!_isTest) _load();
   }
 
   @override
   void didUpdateWidget(covariant PushPeopleCard old) {
     super.didUpdateWidget(old);
-    if (old.companyId != widget.companyId && !_isTest) _load();
+    if (old.companyId != widget.companyId && !_isTest) {
+      _rows = null; // los de la otra empresa no van bajo este nombre
+      _state.reset();
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -53,11 +59,11 @@ class _PushPeopleCardState extends State<PushPeopleCard> {
       if (!mounted) return;
       setState(() {
         _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)];
-        _failed = false;
+        _state.ok();
       });
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'push-personas');
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -79,7 +85,7 @@ class _PushPeopleCardState extends State<PushPeopleCard> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
-    if (rows == null && !_failed) return const SizedBox.shrink(); // primera carga en curso
+    if (_state.waiting) return const SizedBox.shrink(); // primera carga en curso
     final without = rows == null ? 0 : rows.where(_deaf).length;
     // Con mucha gente, la lista abre solo con los que NO reciben; el resto se ve con "Ver a todos".
     final shown = rows == null
@@ -97,23 +103,17 @@ class _PushPeopleCardState extends State<PushPeopleCard> {
                 child: Text('Quién recibe avisos', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
             IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh_rounded), onPressed: _isTest ? null : _load),
           ]),
-          if (rows == null) ...[
-            const Text('No se pudo cargar quién recibe avisos. Toque actualizar.',
-                style: TextStyle(color: AppColors.danger, fontSize: 14, fontWeight: FontWeight.w700)),
-          ] else ...[
+          if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+          if (rows != null) LoadScope(good: _state.good, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-                without == 0
+                without == 0 && !_state.good
+                    ? kNoData
+                    : without == 0
                     ? 'Todos tienen dónde les suenen las alarmas (teléfono con la app o la página abierta).'
                     : '$without de ${rows.length} ${rows.length == 1 ? 'persona' : 'personas'} no '
                         '${without == 1 ? 'tiene' : 'tienen'} dónde recibir ahora: ni teléfono con la app ni la página '
                         'abierta. Las alarmas no les suenan. Deben instalar la app en un teléfono y entrar con su usuario.',
                 style: TextStyle(color: without > 0 ? AppColors.danger : AppColors.muted, fontSize: 13)),
-            if (_failed)
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text('No se pudo actualizar: esta lista puede estar atrasada.',
-                    style: TextStyle(color: AppColors.warn, fontSize: 13, fontWeight: FontWeight.w700)),
-              ),
             const SizedBox(height: 8),
             for (final r in shown) _row(r),
             if (rows.length > 8)
@@ -121,7 +121,7 @@ class _PushPeopleCardState extends State<PushPeopleCard> {
                 onPressed: () => setState(() => _all = !_all),
                 child: Text(_all ? 'Ver solo a quienes no reciben' : 'Ver a todos (${rows.length})'),
               ),
-          ],
+          ])),
         ]),
       ),
     );

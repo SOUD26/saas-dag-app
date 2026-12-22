@@ -48,7 +48,7 @@ class _CompanyPageState extends State<CompanyPage> {
   Future<void> _load() async {
     try {
       final info = await loadCompany(widget.companyId);
-      final d = await loadAdminData(selectedCompanyId: widget.companyId);
+      final d = await loadAdminData(selectedCompanyId: widget.companyId, last: _d);
       final modules = await loadCompanyModules(widget.companyId);
       if (!mounted) return;
       setState(() {
@@ -360,8 +360,8 @@ class _CompanyPageState extends State<CompanyPage> {
             Text(licText, style: TextStyle(fontWeight: FontWeight.w700, color: licColor)),
             if (info.licenseNumber != null)
               Text('Número: ${info.licenseNumber}', style: const TextStyle(color: AppColors.muted)),
-            if (d.notLoaded.contains(AdminPart.docs))
-              StaleStrip.card(since: null, what: AdminPart.docs.label, onRetry: _load),
+            if (!d.fresh(AdminPart.docs))
+              StaleStrip.card(since: d.partAt(AdminPart.docs), what: AdminPart.docs.label, onRetry: _load),
             for (final x in companyAlerts.where((a) => a.typeKey != 'digessp_license'))
               Padding(
                 padding: const EdgeInsets.only(top: 4),

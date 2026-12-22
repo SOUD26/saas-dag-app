@@ -364,7 +364,7 @@ class _AlertsViewState extends State<AlertsView> {
               padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
               child: Text('Tipo de alerta', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
             ),
-            if (names.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No hay alertas por atender.')),
+            if (names.isEmpty) const Padding(padding: EdgeInsets.all(16), child: NoneText('No hay alertas por atender.')),
             ListTile(
               title: const Text('Todos los tipos'),
               trailing: Text('${base.length}', style: const TextStyle(fontWeight: FontWeight.w800)),

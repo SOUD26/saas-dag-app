@@ -61,6 +61,7 @@ class _AdminHomeState extends State<AdminHome> {
   String _flagFilter = 'pending';
   String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
   AdminData? _data;
+  List<(String, String)> _companies = const []; // solo súper: se conserva para poder volver a otra empresa
   final LoadState _state = LoadState();
   String? _companyId; // solo súper administrador: empresa elegida
 
@@ -112,11 +113,12 @@ class _AdminHomeState extends State<AdminHome> {
 
   Future<void> _load() async {
     try {
-      final d = await loadAdminData(selectedCompanyId: _companyId);
+      final d = await loadAdminData(selectedCompanyId: _companyId, last: _data);
       if (!mounted) return;
       setState(() {
         _data = d;
         _companyId = d.isSuper ? d.companyId : null;
+        if (d.isSuper) _companies = d.companies;
         _state.ok();
       });
     } catch (_) {
@@ -172,10 +174,10 @@ class _AdminHomeState extends State<AdminHome> {
           // Detrás de la barra flotante de abajo, el mismo gris en que termina el fondo de las pantallas.
           backgroundColor: wide ? null : AppColors.bgBottom,
           appBar: AppBar(
-            title: (d != null && d.isSuper && d.companies.isNotEmpty)
+            title: _companies.isNotEmpty
                 ? DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      value: d.companyId,
+                      value: _companyId,
                       dropdownColor: Colors.white,
                       iconEnabledColor: AppColors.ink,
                       style: const TextStyle(
@@ -184,14 +186,14 @@ class _AdminHomeState extends State<AdminHome> {
                         fontWeight: FontWeight.w600,
                       ),
                       selectedItemBuilder: (_) => [
-                        for (final c in d.companies)
+                        for (final c in _companies)
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
                           ),
                       ],
                       items: [
-                        for (final c in d.companies)
+                        for (final c in _companies)
                           DropdownMenuItem(
                               value: c.$1,
                               child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
@@ -267,8 +269,8 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
               if (d != null && _state.failed)
                 StaleStrip(since: _state.at, onRetry: _load)
-              else if (d != null && d.notLoaded.isNotEmpty)
-                StaleStrip(since: null, what: [for (final p in d.notLoaded) p.label].join(', '), onRetry: _load),
+              else if (d != null)
+                for (final (what, at) in d.staleNotes) StaleStrip(since: at, what: what, onRetry: _load),
               Expanded(
                 child: Row(
                   children: [
@@ -360,8 +362,8 @@ class _Dashboard extends StatelessWidget {
     // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
     final live = d.sites.where((x) => x.active && x.status == 'approved').toList();
     final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
-    final supKnown = !d.notLoaded.contains(AdminPart.supervisors);
-    final noSup = !supKnown ? 0 : live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
+    final supKnown = d.fresh(AdminPart.supervisors);
+    final noSup = d.partAt(AdminPart.supervisors) == null ? 0 : live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
 
     final reds = pending.where((a) => a.counts && a.shownSeverity == 'red').length;
     final kpis = [
@@ -392,7 +394,7 @@ class _Dashboard extends StatelessWidget {
         Kpi(
           label: 'Sitios sin supervisor',
           value: '$noSup',
-          known: supKnown,
+          known: noSup > 0 || supKnown,
           icon: Icons.supervisor_account_rounded,
           color: kOrange,
           onTap: () => go(2, filter: 'nosup'),
@@ -400,7 +402,7 @@ class _Dashboard extends StatelessWidget {
       Kpi(
         label: 'Guardas reincidentes',
         value: '${repeat.length}',
-        known: repeat.isNotEmpty || !d.notLoaded.contains(AdminPart.repeats),
+        known: repeat.isNotEmpty || d.fresh(AdminPart.repeats),
         icon: Icons.repeat_rounded,
         color: repeat.isEmpty ? kOk : AppColors.danger,
         onTap: () => go(1, filter: 'repeat'),
@@ -424,7 +426,7 @@ class _Dashboard extends StatelessWidget {
             ? 'Documentos vencidos o faltantes (+$docSoon por vencer)'
             : 'Documentos vencidos o faltantes',
         value: '$docUrgent',
-        known: !d.notLoaded.contains(AdminPart.docs),
+        known: docUrgent > 0 || d.fresh(AdminPart.docs),
         icon: Icons.assignment_late_rounded,
         color: docUrgent > 0 ? AppColors.danger : (docSoon > 0 ? kWarn : kOk),
         onTap: () {

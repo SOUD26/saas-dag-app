@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show smallOutline, toast;
 
@@ -232,7 +233,7 @@ class ShiftClosureSection extends StatefulWidget {
 class _ShiftClosureSectionState extends State<ShiftClosureSection> {
   Map<String, dynamic>? _closure;
   bool _holds = false;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -260,11 +261,11 @@ class _ShiftClosureSectionState extends State<ShiftClosureSection> {
         setState(() {
           _closure = closure;
           _holds = holds;
-          _failed = false;
+          _state.ok();
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -272,8 +273,11 @@ class _ShiftClosureSectionState extends State<ShiftClosureSection> {
   Widget build(BuildContext context) {
     final c = _closure;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      if (_failed)
-        TextButton(onPressed: _load, child: const Text('No se pudo ver si el turno sigue abierto. Volver a cargar')),
+      if (_state.failed)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: StaleStrip.card(since: _state.at, what: 'si el turno sigue abierto', onRetry: _load),
+        ),
       if (c != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),

@@ -353,7 +353,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
             'Hola,',
             widget.profile.firstName,
             mine.isEmpty
-                ? 'Sin sitios asignados.'
+                ? (_state.good ? 'Sin sitios asignados.' : 'Sitios: $kNoData')
                 : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
         CompanyCodeLine(code: widget.profile.companyCode, companyId: widget.profile.companyId),
         const UnreadAlertsBanner(),

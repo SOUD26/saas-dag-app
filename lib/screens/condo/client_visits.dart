@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill;
 import '../guard/readers.dart' show fmtPlate;
 import 'condo_data.dart';
@@ -27,9 +28,10 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
   final _q = TextEditingController();
   int _period = 2;
   List<Map<String, dynamic>>? _rows;
-  String? _error;
+  final LoadState _state = LoadState();
   Timer? _debounce;
   int _req = 0;
+  String? _asked;
 
   @override
   void initState() {
@@ -59,6 +61,10 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
 
   Future<void> _search() async {
     final req = ++_req;
+    // Otro filtro es otra pregunta: lo que se veía ya no la contesta.
+    final asked = '$_period|${_q.text.trim()}';
+    if (asked != _asked) setState(_state.reset);
+    _asked = asked;
     try {
       final rows = await supabase.rpc('client_visits', params: {
         'p_site': widget.siteId,
@@ -69,11 +75,11 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
       if (!mounted || req != _req) return;
       setState(() {
         _rows = asList(rows);
-        _error = null;
+        _state.ok();
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted || req != _req) return;
-      setState(() => _error = condoError(e));
+      setState(_state.fail);
     }
   }
 
@@ -154,7 +160,7 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     return LayoutBuilder(builder: (context, box) {
       final side = ((box.maxWidth - 760) / 2).clamp(12.0, double.infinity);
       return RefreshIndicator(
@@ -197,24 +203,21 @@ class _ClientVisitsTabState extends State<ClientVisitsTab> {
                 ),
             ]),
             const SizedBox(height: 10),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: AppColors.danger))
-            else if (rows == null)
-              const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-            else if (rows.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('No hay visitas con ese filtro.', style: TextStyle(color: AppColors.muted)),
-              )
-            else ...[
-              if (rows.length >= _limit)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text('Se muestran las $_limit más recientes. Afine la búsqueda o el período.',
-                      style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                ),
-              for (final r in rows) _visit(r),
-            ],
+            LoadGate.card(
+              load: _state,
+              onRetry: _search,
+              builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (rows.isEmpty)
+                  const Padding(padding: EdgeInsets.all(24), child: NoneText('No hay visitas con ese filtro.')),
+                if (rows.length >= _limit)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('Se muestran las $_limit más recientes. Afine la búsqueda o el período.',
+                        style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                  ),
+                for (final r in rows) _visit(r),
+              ]),
+            ),
           ],
         ),
       );

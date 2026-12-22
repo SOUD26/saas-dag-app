@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/date_field.dart';
 import '../../modules.dart';
@@ -45,7 +46,7 @@ class ClientFormPage extends StatefulWidget {
 
 class _ClientFormPageState extends State<ClientFormPage> {
   late String? _id = widget.clientId;
-  bool _loading = true;
+  final _state = LoadState();
   bool _busy = false;
   String? _error;
   String? _type;
@@ -76,7 +77,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
 
   Future<void> _load() async {
     if (_id == null) {
-      setState(() => _loading = false);
+      setState(_state.ok);
       return;
     }
     try {
@@ -94,10 +95,11 @@ class _ClientFormPageState extends State<ClientFormPage> {
       }
       _type = r['client_type'] as String?;
       _active = (r['active'] as bool?) ?? true;
+      if (mounted) setState(_state.ok);
     } catch (_) {
-      _error = 'No se pudo cargar el cliente. Revisa tu conexión.';
+      // Sin la ficha no se muestra el formulario: guardar vacío borraría lo que ya tiene el cliente.
+      if (mounted) setState(_state.fail);
     }
-    if (mounted) setState(() => _loading = false);
   }
 
   String? _t(String k) {
@@ -233,9 +235,10 @@ class _ClientFormPageState extends State<ClientFormPage> {
       appBar: AppBar(
         title: Text(_id == null ? 'Nuevo cliente' : (_f['name']!.text.isEmpty ? 'Cliente' : _f['name']!.text)),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : LayoutBuilder(builder: (context, box) {
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => LayoutBuilder(builder: (context, box) {
               final side = ((box.maxWidth - 720) / 2).clamp(16.0, double.infinity);
               return ListView(
                 padding: EdgeInsets.fromLTRB(side, 16, side, 32),
@@ -328,7 +331,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
                       subtitle: 'Personas del cliente que entran a la app (administrador del condominio, condóminos).',
                       children: [
                         if (accounts.isEmpty)
-                          const Text('Ninguna todavía.', style: TextStyle(color: AppColors.muted))
+                          const NoneText('Ninguna todavía.')
                         else
                           for (final p in accounts)
                             ListTile(
@@ -380,8 +383,8 @@ class _ClientFormPageState extends State<ClientFormPage> {
                   ],
                 ],
               );
-            }),
-      bottomNavigationBar: SafeArea(
+            })),
+      bottomNavigationBar: !_state.good ? null : SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: Column(
@@ -395,7 +398,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
                 ),
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
-                onPressed: (_busy || _loading) ? null : _save,
+                onPressed: _busy ? null : _save,
                 child: _busy
                     ? const SizedBox(
                         width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))

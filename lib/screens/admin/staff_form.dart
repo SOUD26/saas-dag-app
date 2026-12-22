@@ -150,7 +150,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
   // Estado
   StaffFile? _file;
   String? _createdId; // alta: cuenta ya creada (si algo falla después, no se vuelve a crear)
-  bool _loading = false;
+  final _state = LoadState();
+  bool _docsStale = false; // ya se guardaron documentos y falta releer sus números
   bool _busy = false;
   String _step = ''; // qué se está haciendo ahora, para que la espera se entienda
   String? _error;
@@ -164,10 +165,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
   @override
   void initState() {
     super.initState();
-    if (!_isNew) {
-      _loading = true;
-      _load();
-    }
+    _isNew ? _state.ok() : _load();
   }
 
   Future<void> _load() async {
@@ -201,14 +199,11 @@ class _StaffFormPageState extends State<StaffFormPage> {
         }
         _avatarPath = f.avatarPath;
         _avatarUrl = url;
-        _loading = false;
+        _state.ok();
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'No se pudo abrir la ficha. Revisa tu conexión.';
-      });
+      // Sin la ficha no se muestra el formulario: guardar vacío borraría lo que ya tiene la persona.
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -457,9 +452,10 @@ class _StaffFormPageState extends State<StaffFormPage> {
 
       // 3) Ficha, teléfono y documentos: todo o nada.
       if (mounted) setState(() => _step = 'Guardando la ficha…');
+      if (_docsStale) await _syncDocIds(id); // reintento: sin sus números se repetirían los documentos
       if (_staff) {
         await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text), record: _record(), documents: _documents());
-        await _syncDocIds(id); // si algo falla después y se reintenta, no se duplican documentos
+        _docsStale = true;
       } else {
         if (!_isNew && _fullName.text.trim() != (_file?.fullName ?? '')) {
           await saveFullName(id, _fullName.text.trim());
@@ -491,19 +487,16 @@ class _StaffFormPageState extends State<StaffFormPage> {
   }
 
   Future<void> _syncDocIds(String id) async {
-    try {
-      final f = await loadStaffFile(id);
-      for (final e in _docs.entries) {
-        final doc = f.docs[e.key];
-        e.value
-          ..id = doc?.id
-          ..current = doc
-          ..renew = false;
-      }
-      _file = f;
-    } catch (_) {
-      // Si no se pudo releer, el siguiente guardado igual funciona (puede repetir un documento).
+    final f = await loadStaffFile(id);
+    for (final e in _docs.entries) {
+      final doc = f.docs[e.key];
+      e.value
+        ..id = doc?.id
+        ..current = doc
+        ..renew = false;
     }
+    _file = f;
+    _docsStale = false;
   }
 
   void _fail(String msg) {
@@ -523,9 +516,10 @@ class _StaffFormPageState extends State<StaffFormPage> {
       appBar: AppBar(
         title: Text(title),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.navy))
-          : LayoutBuilder(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => LayoutBuilder(
               builder: (context, c) {
                 final side = ((c.maxWidth - 720) / 2).clamp(16.0, double.infinity);
                 return ListView(
@@ -533,8 +527,8 @@ class _StaffFormPageState extends State<StaffFormPage> {
                   children: _sections(),
                 );
               },
-            ),
-      bottomNavigationBar: _loading
+            )),
+      bottomNavigationBar: !_state.good
           ? null
           : SafeArea(
               child: Padding(

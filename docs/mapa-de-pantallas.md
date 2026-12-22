@@ -4,6 +4,8 @@ Qué pantallas tiene la app, qué hace cada una y de dónde saca sus datos. Sale
 
 Cómo leerlo: "RPC" = función de la base de datos que la pantalla llama; "tabla" = consulta directa; "Edge" = función de servidor. Si una pantalla cambia, se actualiza su fila en el mismo PR.
 
+> **Si no se pudo cargar (todas las pantallas de esta lista menos guarda, garita, pánico y entrada):** franja "No se pudo actualizar" con la hora del último dato bueno y Reintentar; ningún verde, ningún "no hay" y ningún Guardar sobre lo que no cargó. Regla y piezas: `docs/pantallas-y-diseno.md`.
+
 ## 1. Cómo se decide qué pantalla ve cada quien
 
 Lo decide `lib/auth/auth_gate.dart`, en este orden:

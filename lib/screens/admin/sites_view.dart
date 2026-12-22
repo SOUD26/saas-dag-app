@@ -138,7 +138,7 @@ class _SitesViewState extends State<SitesView> {
       case 'noguards':
         return s.approved && s.active && d.guardsAt(s.id).isEmpty;
       case 'nosup':
-        return s.approved && s.active && !d.notLoaded.contains(AdminPart.supervisors) && !d.supAssign.values.any((v) => v.contains(s.id));
+        return s.approved && s.active && d.partAt(AdminPart.supervisors) != null && !d.supAssign.values.any((v) => v.contains(s.id));
       case 'noverif':
         return d.sitesWithoutCheckToday.any((x) => x.id == s.id);
       default:
@@ -186,7 +186,7 @@ class _SitesViewState extends State<SitesView> {
       client: s.clientId == null ? '' : d.clientName(s.clientId),
       region: ex?.$1 ?? '',
       supervisor: _supervisors(s.id),
-      supervisorKnown: !d.notLoaded.contains(AdminPart.supervisors),
+      supervisorKnown: d.fresh(AdminPart.supervisors),
       confirmed: good,
       onDuty: ov == null ? null : (ov['on_duty'] as List? ?? const []).length,
       posts: ov == null ? null : ((ov['posts'] as num?) ?? 0).toInt(),

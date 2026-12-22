@@ -406,9 +406,7 @@ Future<SiteFull> loadSiteFull(String id) async {
           .select('guard_id, post_id')
           .eq('site_id', id)
           .eq('active', true).limit(kMaxRows));
-  // La provincia va aparte: si la base aún no tiene la columna, la ficha se carga igual.
-  final regionF = runOnce(supabase.from('sites').select('region').eq('id', id).maybeSingle())
-      .then<String?>((r) => r?['region'] as String?, onError: (_) => null);
+  final regionF = runOnce(supabase.from('sites').select('region').eq('id', id).maybeSingle());
 
   await Future.wait<Object?>([sF, postsF, implF, contactsF, assignF, regionF]);
   final s = await sF;
@@ -416,7 +414,7 @@ Future<SiteFull> loadSiteFull(String id) async {
   final impl = await implF;
   final contacts = await contactsF;
   final assign = await assignF;
-  final region = await regionF;
+  final region = (await regionF)?['region'] as String?;
 
   final postList = <EditPost>[
     for (final p in posts)

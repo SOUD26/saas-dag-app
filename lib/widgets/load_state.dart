@@ -153,16 +153,120 @@ class AllGood extends StatelessWidget {
   final String text;
 
   @override
+  Widget build(BuildContext context) =>
+      LoadScope.of(context) ? _EmptyNote(Icons.verified_rounded, text) : const NotSure();
+}
+
+/// Lo que va en lugar de "no hay nada" cuando no se pudo confirmar.
+class NotSure extends StatelessWidget {
+  const NotSure({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _EmptyNote(
+      Icons.cloud_off_rounded, 'No se pudo actualizar. Puede haber algo pendiente que aquí no se ve.');
+}
+
+class _EmptyNote extends StatelessWidget {
+  const _EmptyNote(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+        child: Column(children: [
+          Icon(icon, size: 40, color: AppColors.line),
+          const SizedBox(height: 10),
+          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted)),
+        ]),
+      );
+}
+
+/// Frase corta de "no hay ninguno" dentro de una tarjeta: solo se dice si el dato es bueno; si no, "—".
+class NoneText extends StatelessWidget {
+  const NoneText(this.text, {super.key, this.style = const TextStyle(color: AppColors.muted), this.textAlign});
+  final String text;
+  final TextStyle style;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(LoadScope.of(context) ? text : kNoData, style: style, textAlign: textAlign);
+}
+
+/// Pantalla o tarjeta que lee del servidor, con la regla completa: mientras no haya nada, cargando o "No se pudo
+/// actualizar"; con datos que no se pudieron renovar, la franja encima y los datos tal como se vieron.
+/// Es la forma normal de usar este archivo: [builder] solo se llama cuando ya hubo una carga buena.
+class LoadGate extends StatelessWidget {
+  const LoadGate({super.key, required this.load, required this.onRetry, required this.builder, this.what}) : inCard = false;
+
+  /// Dentro de una tarjeta, una ventana o una lista (no ocupa toda la pantalla).
+  const LoadGate.card({super.key, required this.load, required this.onRetry, required this.builder, this.what})
+      : inCard = true;
+
+  final LoadState load;
+  final FutureOr<void> Function() onRetry;
+  final WidgetBuilder builder;
+  final String? what;
+  final bool inCard;
+
+  @override
   Widget build(BuildContext context) {
-    final good = LoadScope.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-      child: Column(children: [
-        Icon(good ? Icons.verified_rounded : Icons.cloud_off_rounded, size: 40, color: AppColors.line),
-        const SizedBox(height: 10),
-        Text(good ? text : 'No se pudo actualizar. Puede haber algo pendiente que aquí no se ve.',
-            textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted)),
-      ]),
+    final never = load.at == null;
+    if (!inCard) {
+      if (never) return FirstLoad(load: load, onRetry: onRetry);
+      return Column(children: [
+        if (load.failed) StaleStrip(since: load.at, what: what, onRetry: onRetry),
+        Expanded(child: LoadScope(good: load.good, child: Builder(builder: builder))),
+      ]);
+    }
+    if (never && !load.failed) {
+      return const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: LinearProgressIndicator());
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (load.failed)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: StaleStrip.card(since: load.at, what: what, onRetry: onRetry),
+        ),
+      if (!never) LoadScope(good: load.good, child: Builder(builder: builder)),
+    ]);
+  }
+}
+
+/// Lo que se edita y se guarda entero (ajustes, puntos, horarios): sin un dato bueno no se toca, porque guardar
+/// escribiría encima de lo que hay de verdad. La franja de arriba dice por qué está apagado.
+class EditLock extends StatelessWidget {
+  const EditLock({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = !LoadScope.of(context);
+    return ExcludeFocus(
+      excluding: locked,
+      child: AbsorbPointer(absorbing: locked, child: Opacity(opacity: locked ? 0.55 : 1, child: child)),
     );
   }
 }
+
+/// Resultado de una parte que puede fallar sin tumbar a las demás ([loadPart]).
+class PartResult<T> {
+  const PartResult.ok(T value)
+      : ok = true,
+        _value = value;
+  const PartResult.failed()
+      : ok = false,
+        _value = null;
+  final bool ok;
+  final T? _value;
+
+  /// El dato nuevo o, si no llegó, el último que se vio: un fallo nunca borra lo que ya se sabía.
+  T or(T last) => ok ? _value as T : last;
+
+  void mark(LoadState s) => ok ? s.ok() : s.fail();
+}
+
+/// Carga una parte aparte: si falla lo dice en el resultado, en lugar de volverse una lista vacía o un "no hay".
+Future<PartResult<T>> loadPart<T>(Future<T> f) =>
+    f.then<PartResult<T>>(PartResult<T>.ok, onError: (Object _) => PartResult<T>.failed());

@@ -114,7 +114,8 @@ class _JustificationsViewState extends State<JustificationsView> {
     }
 
     final list = all.where(matches).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final good = widget.load.good;
+    return LoadScope(good: good, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.load.failed) ...[
         StaleStrip.card(since: widget.load.at, onRetry: widget.onChanged),
         const SizedBox(height: 10),
@@ -131,9 +132,9 @@ class _JustificationsViewState extends State<JustificationsView> {
           ),
           const SizedBox(height: 10),
           Wrap(spacing: 18, runSpacing: 6, children: [
-            _Stat('$todayCount', 'hoy'),
-            _Stat('$pending', 'por revisar'),
-            _Stat('${all.length}', 'en 30 días'),
+            _Stat(countText(todayCount, good: good), 'hoy'),
+            _Stat(countText(pending, good: good), 'por revisar'),
+            _Stat(countText(all.length, good: good), 'en 30 días'),
           ]),
           if (top.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -175,7 +176,7 @@ class _JustificationsViewState extends State<JustificationsView> {
         )
       else
         for (final j in list) _JustCard(j: j, busy: _busy == j.id, onConfirm: () => _confirm(j), onRectify: () => _rectify(j)),
-    ]);
+    ]));
   }
 }
 

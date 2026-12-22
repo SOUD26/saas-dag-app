@@ -40,7 +40,7 @@ class SiteCardInfo {
   final String client;
   final String region; // departamento o provincia ('' si no se sabe)
   final String supervisor; // '' = sin supervisor
-  final bool supervisorKnown; // falso = no se pudo leer quién supervisa
+  final bool supervisorKnown; // falso = no está al día quién supervisa
   final bool confirmed; // falso = algo no cargó: un cero no se escribe como cero
   final int? onDuty; // guardas que recibieron puesto (null = no se pudo leer)
   final int? posts;
@@ -86,7 +86,7 @@ List<(String, List<SiteCardInfo>)> groupSites(List<SiteCardInfo> all, SitesSort 
   }
   final empty = sort != SitesSort.supervisor
       ? 'Sin departamento o provincia'
-      : (rest.every((s) => s.supervisorKnown) ? 'Sin supervisor' : 'Supervisor: no se pudo actualizar');
+      : (rest.every((s) => s.supervisorKnown) ? 'Sin supervisor' : 'Supervisor: $kNoData');
   String key(SiteCardInfo s) => (sort == SitesSort.supervisor ? s.supervisor : s.region).trim();
   final names = {for (final s in rest) key(s)}.toList()
     ..sort((a, b) {
@@ -193,7 +193,7 @@ class SiteCard extends StatelessWidget {
                   TextSpan(children: [
                     const TextSpan(text: 'Supervisor: '),
                     TextSpan(
-                        text: !s.supervisorKnown ? kNoData : (s.supervisor.isEmpty ? 'sin asignar' : s.supervisor),
+                        text: s.supervisor.isNotEmpty ? s.supervisor : (s.supervisorKnown ? 'sin asignar' : kNoData),
                         style: TextStyle(
                             fontWeight: FontWeight.w700, color: s.supervisorKnown && s.supervisor.isEmpty ? AppColors.warn : AppColors.ink)),
                   ]),
@@ -404,8 +404,9 @@ class SiteGroupHead extends StatelessWidget {
 
 Future<void> openSitesMap(BuildContext context,
     {required List<SiteCardInfo> sites, required void Function(String id) onOpen}) {
+  final good = LoadScope.of(context); // otra pantalla: se lleva consigo si la lista es buena
   return Navigator.of(context).push<void>(MaterialPageRoute(
-    builder: (_) => SitesMapPage(sites: sites, onOpen: onOpen),
+    builder: (_) => LoadScope(good: good, child: SitesMapPage(sites: sites, onOpen: onOpen)),
   ));
 }
 
@@ -480,8 +481,7 @@ class _SitesMapPageState extends State<SitesMapPage> {
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('Ningún sitio tiene ubicación todavía. Márquela en Editar sitio.',
-                    textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted)),
+                child: NoneText('Ningún sitio tiene ubicación todavía. Márquela en Editar sitio.', textAlign: TextAlign.center),
               ),
             )
           : LayoutBuilder(builder: (context, c) {
@@ -608,7 +608,7 @@ class SiteMapSummary extends StatelessWidget {
         const SizedBox(height: 4),
         line('Guardas en turno', s.guardsText),
         line('Alertas abiertas', countText(s.alerts, good: s.confirmed)),
-        line('Supervisor', !s.supervisorKnown ? kNoData : s.supervisor.isEmpty ? 'sin asignar' : s.supervisor),
+        line('Supervisor', s.supervisor.isNotEmpty ? s.supervisor : (s.supervisorKnown ? 'sin asignar' : kNoData)),
         const SizedBox(height: 14),
         FilledButton(onPressed: onOpen, child: const Text('Abrir sitio')),
         const SizedBox(height: 8),

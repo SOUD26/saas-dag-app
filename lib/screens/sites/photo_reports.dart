@@ -306,9 +306,8 @@ class PhotoReportsPage extends StatefulWidget {
 }
 
 class _PhotoReportsPageState extends State<PhotoReportsPage> {
-  bool _loading = true;
+  final LoadState _state = LoadState();
   bool _busy = false;
-  String? _error;
   Map<String, dynamic> _cfg = {};
   List<_Point> _points = [];
   List<Map<String, dynamic>> _tasks = [];
@@ -402,16 +401,10 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
             ),
         ];
         _tasks = [for (final t in tasks) Map<String, dynamic>.from(t)];
-        _loading = false;
-        _error = null;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = 'No se pudo cargar. Revisa tu conexión.';
-        });
-      }
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -532,11 +525,10 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           onPressed: () => showPhotoReportsHelp(context),
         ),
       ]),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : (_error != null
-              ? Center(child: Text(_error!))
-              : RefreshIndicator(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
@@ -546,7 +538,13 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
                           constraints: const BoxConstraints(maxWidth: 760),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [_reviewBanner(), _timeline(), _pointsCard(), _settingsCard(), _retentionCard()],
+                            children: [
+                              _reviewBanner(),
+                              _timeline(),
+                              EditLock(child: _pointsCard()),
+                              EditLock(child: _settingsCard()),
+                              EditLock(child: _retentionCard()),
+                            ],
                           ),
                         ),
                       ),
@@ -656,7 +654,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     return _section(
       'Línea de tiempo (7 días)',
       [
-        if (_tasks.isEmpty) const Text('Aún no hay reportes.', style: TextStyle(color: AppColors.muted)),
+        if (_tasks.isEmpty) const NoneText('Aún no hay reportes.'),
         for (final e in byPoint.entries) ...[
           const SizedBox(height: 6),
           Text(names[e.key]!, style: const TextStyle(fontWeight: FontWeight.w800)),

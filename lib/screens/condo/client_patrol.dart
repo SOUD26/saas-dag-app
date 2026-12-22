@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill;
 import 'condo_data.dart';
@@ -30,7 +31,7 @@ class ClientPatrolTab extends StatefulWidget {
 
 class _ClientPatrolTabState extends State<ClientPatrolTab> {
   Map<String, dynamic>? _data;
-  String? _error;
+  final LoadState _state = LoadState();
   int _back = 0; // días hacia atrás desde hoy (0 = hoy)
   final _urls = <String, String>{};
 
@@ -49,7 +50,10 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
 
   Future<void> _load() async {
     if (widget.testData != null) {
-      setState(() => _data = widget.testData);
+      setState(() {
+        _data = widget.testData;
+        _state.ok();
+      });
       return;
     }
     try {
@@ -62,16 +66,18 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
           if (path == null || _urls.containsKey(path)) continue;
           try {
             _urls[path] = await supabase.storage.from('patrol_photos').createSignedUrl(path, 600);
-          } catch (_) {}
+          } catch (_) {
+            // La foto se dice abajo que no cargó; la ronda se muestra igual.
+          }
         }
       }
       if (!mounted) return;
       setState(() {
         _data = m;
-        _error = null;
+        _state.ok();
       });
-    } catch (e) {
-      if (mounted) setState(() => _error = condoError(e));
+    } catch (_) {
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -81,6 +87,7 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
     setState(() {
       _back = next;
       _data = null;
+      _state.reset();
     });
     _load();
   }
@@ -113,12 +120,13 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
                 icon: const Icon(Icons.chevron_right_rounded)),
           ]),
           const SizedBox(height: 6),
-          if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppColors.muted))
-          else if (d == null)
-            const LinearProgressIndicator()
-          else
-            ..._body(d),
+          LoadGate.card(
+            load: _state,
+            onRetry: _load,
+            builder: (_) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _body(d ?? const {})),
+          ),
         ]),
       );
     });
@@ -137,7 +145,7 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Rondas ${_back == 0 ? 'de hoy' : 'del día'}', style: const TextStyle(color: AppColors.muted)),
-          Text(total == 0 ? 'Todavía no hay rondas' : '$done de $total hechas',
+          Text(total == 0 ? (_state.good ? 'Todavía no hay rondas' : kNoData) : '$done de $total hechas',
               style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
           if (missed > 0) Text(missed == 1 ? '1 no se completó' : '$missed no se completaron', style: const TextStyle(color: AppColors.danger)),
           if (pending > 0) Text('$pending en curso', style: const TextStyle(color: AppColors.muted)),
@@ -180,6 +188,7 @@ class _ClientPatrolTabState extends State<ClientPatrolTab> {
                 if (DateTime.tryParse('${p['at']}') != null) timeOf(DateTime.parse('${p['at']}').toLocal()),
               ].join(' · '),
             ),
+            if (p['photo'] != null && _urls[p['photo']] == null) const Text('Foto: $kNoData', style: TextStyle(color: AppColors.muted)),
             if (_urls[p['photo']] != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),

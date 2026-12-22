@@ -393,7 +393,9 @@ class _MonitorHomeState extends State<MonitorHome> {
   Future<void> _endCover() async {
     try {
       await supabase.rpc('monitor_cover_end');
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) toast(context, 'No se pudo avisar que terminó el relevo: puede seguir contando como suyo.');
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -647,8 +649,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                         style: TextStyle(color: AppColors.muted, fontSize: 13)),
                     const SizedBox(height: 8),
                     if (_sites!.isEmpty)
-                      const Text('No hay sitios activos.',
-                          style: TextStyle(color: AppColors.muted))
+                      NoneText(_sitesState.good ? 'No hay sitios activos.' : kNoData)
                     else
                       SiteGrid(
                           sites: _sites!,

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 import '../../place.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast, kOk;
 import '../guard/guard_patrol.dart' show PatrolScanPage;
 import '../guard/patrol_code.dart';
@@ -30,6 +31,7 @@ class CoverPatrolCard extends StatefulWidget {
 
 class _CoverPatrolCardState extends State<CoverPatrolCard> {
   Map<String, dynamic>? _round;
+  final LoadState _state = LoadState();
   bool _busy = false;
   String _method = 'qr';
   String? _prefix;
@@ -54,11 +56,19 @@ class _CoverPatrolCardState extends State<CoverPatrolCard> {
           _round = round is Map ? Map<String, dynamic>.from(round) : null;
           _method = m['method'] == 'photo' ? 'photo' : 'qr';
           _prefix = m['photo_prefix'] as String?;
+          _state.ok();
         });
       }
+    } on PostgrestException catch (e) {
+      // No cubre ningún puesto de este sitio: no le toca ronda.
+      if (!mounted) return;
+      setState(() {
+        if (e.code != '42501') return _state.fail();
+        _round = null;
+        _state.ok();
+      });
     } catch (_) {
-      // No cubre ningún puesto de este sitio (o sin señal): la tarjeta no se muestra.
-      if (mounted) setState(() => _round = null);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -163,9 +173,21 @@ class _CoverPatrolCardState extends State<CoverPatrolCard> {
 
   @override
   Widget build(BuildContext context) {
-    final photo = _method == 'photo';
     final r = _round;
-    if (r == null) return const SizedBox.shrink();
+    if (_state.failed) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(children: [
+          StaleStrip.card(since: _state.at, what: 'ronda que le toca', onRetry: _load),
+          if (r != null) _card(r),
+        ]),
+      );
+    }
+    return r == null ? const SizedBox.shrink() : _card(r);
+  }
+
+  Widget _card(Map<String, dynamic> r) {
+    final photo = _method == 'photo';
     final points = _points;
     final done = points.where((p) => p['done'] == true).length;
     final exp = DateTime.tryParse(r['expires_at'] as String? ?? '');

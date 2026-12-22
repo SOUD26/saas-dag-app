@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'cover_beat.dart';
@@ -22,6 +23,7 @@ class CoverActiveBanner extends StatefulWidget {
 
 class _CoverActiveBannerState extends State<CoverActiveBanner> {
   final _beat = CoverBeat();
+  final LoadState _state = LoadState();
   List<Map<String, dynamic>> _items = const [];
   List<Map<String, dynamic>> _onWay = const [];
   Timer? _t;
@@ -67,10 +69,12 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
       setState(() {
         _items = l[0];
         _onWay = l[1];
+        _state.ok();
       });
     } catch (e) {
       // Sin señal: se queda lo que había y el teléfono sigue reportando.
       debugPrint('Cubrir: no se pudo actualizar ($e)');
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -118,6 +122,11 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
 
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_state.failed)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: StaleStrip.card(since: _state.at, what: 'puestos que usted cubre', onRetry: _load),
+          ),
         for (final it in _onWay) CoverPendingCard(item: it, onArrive: _busy ? null : () => _arrive(it)),
         for (final it in _items) CoverActiveCard(item: it, onLeave: _busy ? null : () => _leave(it)),
       ]);

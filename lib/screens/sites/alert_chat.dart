@@ -9,6 +9,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
@@ -148,7 +149,9 @@ Future<PhotoLink?> loadRequestPhoto(Map<String, dynamic>? a) async {
       if (pp == null) return const PhotoLink(note: 'La foto todavía no llega al servidor.');
       path = pp;
     }
-  } catch (_) {}
+  } catch (_) {
+    // Sin esa consulta se prueba con la ruta de siempre: si tampoco abre, abajo se dice.
+  }
   try {
     final url = await supabase.storage.from('photo_reports').createSignedUrl(path, 3600);
     return PhotoLink(url: url);
@@ -324,8 +327,7 @@ class _AlertChatState extends State<AlertChat> {
   }
   Map<String, dynamic>? _alert;
   List<Map<String, dynamic>> _msgs = [];
-  bool _loaded = false;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -350,23 +352,20 @@ class _AlertChatState extends State<AlertChat> {
       setState(() {
         _alert = a == null ? null : Map<String, dynamic>.from(a);
         _msgs = [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
-        _loaded = true;
-        _failed = false;
+        _state.ok();
       });
       _askPhoto();
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) {
-      return const Text('No se pudo cargar la conversación. Revisa tu conexión.', style: TextStyle(color: AppColors.muted));
-    }
-    if (!_loaded) {
-      return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-    }
+    return LoadGate.card(load: _state, what: 'conversación', onRetry: _load, builder: _body);
+  }
+
+  Widget _body(BuildContext context) {
     final me = supabase.auth.currentUser?.id;
     final resolved = _alert?['resolved_at'] != null;
     final unread = AlertLive.instance.unreadOf(widget.alertId);
@@ -385,7 +384,7 @@ class _AlertChatState extends State<AlertChat> {
         if (_msgs.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('Todavía nadie ha respondido esta alerta.', style: TextStyle(color: AppColors.muted)),
+            child: NoneText('Todavía nadie ha respondido esta alerta.'),
           ),
         for (var i = 0; i < _msgs.length; i++)
           alertChatBubble(context, _msgs[i],
@@ -440,10 +439,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Map<String, dynamic>? _alert;
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
   bool _locAsked = false;
+  final LoadState _locState = LoadState();
   AlertReturn? _return; // la causa terminó sola: duración y respuesta (lo carga el expediente)
   List<Map<String, dynamic>> _msgs = [];
-  bool _loaded = false;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
   DateTime? _cut; // lo leído antes de abrir: lo posterior de otros se marca NUEVO
   bool _cutSet = false;
@@ -457,9 +456,6 @@ class _AlertChatPageState extends State<AlertChatPage> {
   void initState() {
     super.initState();
     _load();
-    currentCaseRole().then((r) {
-      if (mounted) setState(() => _role = r);
-    });
     _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
     try {
       _channel = supabase
@@ -512,7 +508,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .eq('alert_id', widget.alertId)
           .order('created_at', ascending: false)
           .limit(kHistoryRows));
-      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF]);
+      final roleF = currentCaseRole();
+      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF, roleF]);
+      final role = await roleF;
       if (readF != null) {
         _cut = DateTime.tryParse(((await readF)?['read_at'] as String?) ?? '');
         _cutSet = true;
@@ -526,10 +524,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
       }
       final grew = rows.length != _msgs.length;
       setState(() {
+        _role = role;
         _alert = a == null ? null : Map<String, dynamic>.from(a);
         _msgs = [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
-        _loaded = true;
-        _failed = false;
+        _state.ok();
       });
       _askPhoto();
       if (grew) {
@@ -553,17 +551,23 @@ class _AlertChatPageState extends State<AlertChatPage> {
         }
       } catch (_) {}
     } catch (_) {
-      if (mounted && !_loaded) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
   Future<void> _loadGuardLocation() async {
     try {
       final r = await supabase.rpc('alert_guard_location', params: {'p_alert_id': widget.alertId});
-      if (!mounted || r is! List || r.isEmpty) return;
-      setState(() => _loc = Map<String, dynamic>.from(r.first as Map));
+      if (!mounted) return;
+      setState(() {
+        if (r is List && r.isNotEmpty) _loc = Map<String, dynamic>.from(r.first as Map);
+        _locState.ok();
+      });
+    } on PostgrestException catch (e) {
+      // Quien no atiende esta alerta no ve la ubicación: no le falta nada.
+      if (mounted && e.code != '42501') setState(_locState.fail);
     } catch (_) {
-      // Sin permiso o sin señal: la pantalla queda sin esos botones.
+      if (mounted) setState(_locState.fail);
     }
   }
 
@@ -662,14 +666,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
     final title = widget.title ?? (a == null ? 'Alerta' : AlertCard.parse(a['alert_card']).title((a['title'] as String?) ?? 'Alerta'));
     final resolved = a?['case_state'] == 'closed' || a?['resolved_at'] != null;
     final me = supabase.auth.currentUser?.id;
-    Widget body;
-    if (_failed) {
-      body = const Center(child: Text('No se pudo cargar la conversación. Revisa tu conexión.'));
-    } else if (!_loaded) {
-      body = const Center(child: CircularProgressIndicator());
-    } else {
+    Widget body(BuildContext context) {
       final firstNew = _msgs.indexWhere((m) => _isNew(m, me));
-      body = ListView(
+      return ListView(
         controller: _scroll,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         children: [
@@ -680,6 +679,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
           // Lo primero que se lee: si lo que dijo el guarda coincide con lo que registró el teléfono.
           if (_return != null) AlertReturnCard(info: _return!),
           const SizedBox(height: 12),
+          if (_locState.failed) ...[
+            StaleStrip.card(since: _locState.at, what: 'teléfono y ubicación del guarda', onRetry: _loadGuardLocation),
+            const SizedBox(height: 8),
+          ],
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
@@ -720,7 +723,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           if (_msgs.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('Todavía nadie ha respondido esta alerta.', style: TextStyle(color: AppColors.muted)),
+              child: NoneText('Todavía nadie ha respondido esta alerta.'),
             ),
           for (var i = 0; i < _msgs.length; i++) ...[
             if (i == firstNew)
@@ -752,12 +755,12 @@ class _AlertChatPageState extends State<AlertChatPage> {
         ],
       );
     }
-    final canWrite = _loaded && a?['guard_id'] != null && !resolved;
+    final canWrite = _state.at != null && a?['guard_id'] != null && !resolved;
     return Scaffold(
       appBar: AppBar(title: Text(site ?? 'Conversación')),
       body: SafeArea(
         child: Column(children: [
-          Expanded(child: body),
+          Expanded(child: LoadGate(load: _state, onRetry: _load, builder: body)),
           if (canWrite)
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),

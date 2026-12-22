@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/app_sheet.dart';
 import '../sites/guard_assign.dart' show editGuardSites;
@@ -130,7 +131,7 @@ class _PersonnelViewState extends State<PersonnelView> {
                             x.role == 'guard'
                                 ? '${(d.assign[x.id] ?? const <String>{}).length} sitios · ${d.flagCount(x.id)} alertas en 7 días'
                                 : x.role == 'supervisor'
-                                    ? '${d.notLoaded.contains(AdminPart.supervisors) ? 'Sitios: no se pudo actualizar' : (d.supAssign[x.id] ?? const <String>{}).isEmpty ? 'Sin sitios asignados' : '${d.supAssign[x.id]!.length} sitios'} · ${x.login ?? ''}'
+                                    ? '${(d.supAssign[x.id] ?? const <String>{}).isNotEmpty ? '${d.supAssign[x.id]!.length} sitios' : d.fresh(AdminPart.supervisors) ? 'Sin sitios asignados' : 'Sitios: $kNoData'} · ${x.login ?? ''}'
                                     : (x.login ?? roleLabels[x.role] ?? x.role),
                             style: const TextStyle(color: AppColors.muted, fontSize: 13),
                           ),
@@ -192,16 +193,32 @@ class _AccessBodyState extends State<_AccessBody> {
   late Set<String> _supSites = {...(widget.d.supAssign[widget.s.id] ?? const <String>{})};
   late Set<String> _guardSites = {...(widget.d.assign[widget.s.id] ?? const <String>{})};
 
-  bool get _supSitesKnown => !widget.d.notLoaded.contains(AdminPart.supervisors);
+  /// Los sitios que supervisa: vienen con el panel; si ahí no se renovaron, se piden aquí con Reintentar.
+  late final LoadState _supState = () {
+    final at = widget.d.partAt(AdminPart.supervisors);
+    final s = LoadState();
+    if (at != null) s.ok(now: at);
+    if (!widget.d.fresh(AdminPart.supervisors)) s.fail();
+    return s;
+  }();
+
+  Future<void> _loadSupSites() async {
+    try {
+      final rows =
+          await supabase.from('supervisor_sites').select('site_id').eq('supervisor_id', widget.s.id).limit(kMaxRows);
+      if (!mounted) return;
+      setState(() {
+        _supSites = {for (final r in rows) r['site_id'] as String};
+        _supState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_supState.fail);
+    }
+  }
 
   /// El admin elige los sitios que ve este supervisor (alertas, pánico, relevos, bitácora).
   Future<void> _pickSites() async {
     final d = widget.d;
-    // Sin saber qué sitios tiene hoy, guardar le quitaría los que ya tenía.
-    if (!_supSitesKnown) {
-      toast(context, 'No se pudo actualizar qué sitios supervisa. Actualice el panel antes de cambiarlos.');
-      return;
-    }
     final options = d.sites
         .where((x) => (x.active && x.status == 'approved') || _supSites.contains(x.id))
         .toList()
@@ -289,15 +306,15 @@ class _AccessBodyState extends State<_AccessBody> {
     }
   }
 
-  /// Si es un guarda con puesto recibido y sin entregar: «Sitio · Puesto» de cada uno. Si no se puede consultar, vacío
-  /// (el cambio de clave no depende de esto).
-  Future<List<String>> _dutyPosts() async {
+  /// Si es un guarda con puesto recibido y sin entregar: «Sitio · Puesto» de cada uno. null = no se pudo consultar (el
+  /// cambio de clave no depende de esto, pero la ventana lo dice).
+  Future<List<String>?> _dutyPosts() async {
     if (widget.s.role != 'guard') return const [];
     try {
       final rows = await supabase.rpc('guard_duty_for_admin', params: {'p_user': widget.s.id}) as List;
       return [for (final r in rows) '${(r as Map)['site_name']} · ${r['post_name']}'];
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
@@ -316,7 +333,7 @@ class _AccessBodyState extends State<_AccessBody> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (duty.isNotEmpty) ...[
+              if (duty == null || duty.isNotEmpty) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -325,7 +342,7 @@ class _AccessBodyState extends State<_AccessBody> {
                     border: Border.all(color: AppColors.danger),
                   ),
                   child: Text(
-                    'Este guarda está en turno en ${duty.join(' y ')}. Al desactivarlo se cierra su turno y, si nadie '
+                    '${_dutyText(duty)} Al desactivarlo se cierra su turno y, si nadie '
                     'más tiene el puesto, su supervisor recibe en el acto la alerta roja «Puesto sin guarda».',
                     style: const TextStyle(fontWeight: FontWeight.w700, height: 1.35),
                   ),
@@ -453,7 +470,7 @@ class _AccessBodyState extends State<_AccessBody> {
           if (_guardSites.isEmpty)
             const Padding(
               padding: EdgeInsets.only(bottom: 8),
-              child: Text(
+              child: NoneText(
                 'Ninguno. Sin sitio no puede iniciar turno ni aparece en Turnos.',
                 style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
               ),
@@ -474,34 +491,33 @@ class _AccessBodyState extends State<_AccessBody> {
             children: [
               const Expanded(child: Text('Sitios que supervisa', style: TextStyle(fontWeight: FontWeight.w700))),
               TextButton.icon(
-                onPressed: (_busy || !_canManage || cid == null) ? null : _pickSites,
+                // Sin saber qué sitios tiene hoy, guardar le quitaría los que ya tenía: la franja dice por qué se apaga.
+                onPressed: (_busy || !_canManage || cid == null || !_supState.good) ? null : _pickSites,
                 icon: const Icon(Icons.edit_location_alt_rounded),
                 label: const Text('Asignar'),
               ),
             ],
           ),
-          if (!_supSitesKnown)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text('No se pudo actualizar qué sitios supervisa.', style: TextStyle(color: AppColors.muted)),
-            )
-          else if (_supSites.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text(
-                'Ninguno. Sin sitios no le llegan alertas ni pánicos, y su pantalla sale vacía.',
-                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
-              ),
-            )
-          else
-            Padding(
+          LoadGate.card(
+            load: _supState,
+            what: 'sitios que supervisa',
+            onRetry: _loadSupSites,
+            builder: (_) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [for (final id in _supSites) Chip(label: Text(d.siteName(id)))],
-              ),
+              child: _supSites.isNotEmpty
+                  ? Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [for (final id in _supSites) Chip(label: Text(d.siteName(id)))],
+                    )
+                  : _supState.good
+                      ? const NoneText(
+                'Ninguno. Sin sitios no le llegan alertas ni pánicos, y su pantalla sale vacía.',
+                          style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+                        )
+                      : const SizedBox.shrink(),
             ),
+          ),
         ],
         const Divider(),
         const Text('Funciones extra', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -556,11 +572,15 @@ class _AccessBodyState extends State<_AccessBody> {
   }
 }
 
-class _PasswordDialog extends StatefulWidget {
-  const _PasswordDialog({this.duty = const []});
+String _dutyText(List<String>? duty) => duty == null
+    ? 'La consulta falló y no sabemos si está en turno. Si lo está:'
+    : 'Este guarda está en turno en ${duty.join(' y ')}.';
 
-  /// Puestos donde el guarda está en turno ahora («Sitio · Puesto»); vacío si no está en turno.
-  final List<String> duty;
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({required this.duty});
+
+  /// Puestos donde el guarda está en turno ahora («Sitio · Puesto»); vacío si no está en turno, null si no se pudo saber.
+  final List<String>? duty;
 
   @override
   State<_PasswordDialog> createState() => _PasswordDialogState();
@@ -586,7 +606,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.duty.isNotEmpty) ...[
+            if (widget.duty == null || widget.duty!.isNotEmpty) ...[
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -595,7 +615,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                   border: Border.all(color: const Color(0xFFE8A33D)),
                 ),
                 child: Text(
-                  'Este guarda está en turno en ${widget.duty.join(' y ')}. Al cambiar la clave su teléfono le pedirá '
+                  '${_dutyText(widget.duty)} Al cambiar la clave su teléfono le pedirá '
                   'entrar de nuevo (el turno no se cierra) y su supervisor recibirá un aviso para confirmar quién cubre.',
                   style: const TextStyle(fontWeight: FontWeight.w600, height: 1.35),
                 ),

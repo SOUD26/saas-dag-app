@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill;
 import '../admin/staff_file.dart' show fmtDpi;
 import '../guard/readers.dart' show fmtPlate;
@@ -65,7 +66,8 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
   late String? _site = widget.siteId;
   int _period = 0;
   List<Map<String, dynamic>>? _rows;
-  String? _error;
+  final LoadState _state = LoadState();
+  String? _shownFor; // de qué búsqueda es lo que se ve
   bool _loading = false;
   Timer? _debounce;
   int _req = 0;
@@ -100,7 +102,15 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
 
   Future<void> _search() async {
     final req = ++_req;
-    setState(() => _loading = true);
+    final what = '${_q.text.trim()}|$_site|$_period';
+    setState(() {
+      _loading = true;
+      // Otra búsqueda: lo que se veía no la responde.
+      if (_shownFor != what) {
+        _rows = null;
+        _state.reset();
+      }
+    });
     try {
       final rows = await supabase.rpc('search_visits', params: {
         'p_q': _q.text.trim().isEmpty ? null : _q.text.trim(),
@@ -113,13 +123,14 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
       if (!mounted || req != _req) return;
       setState(() {
         _rows = [for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map)];
-        _error = null;
+        _shownFor = what;
+        _state.ok();
         _loading = false;
       });
     } catch (_) {
       if (!mounted || req != _req) return;
       setState(() {
-        _error = 'No se pudo buscar. Revisa tu conexión.';
+        _state.fail();
         _loading = false;
       });
     }
@@ -375,17 +386,11 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                if (_loading && rows == null)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator(color: AppColors.navy)),
-                  )
-                else if (_error != null)
-                  Text(_error!, style: const TextStyle(color: AppColors.danger))
-                else if (rows != null && rows.isEmpty)
+                LoadGate.card(load: _state, onRetry: _search, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (rows != null && rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Text(
+                    child: NoneText(
                       q.isEmpty ? 'Aún no hay visitas en este período.' : 'No se encontró nada con «$q».',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: AppColors.muted),
@@ -397,6 +402,7 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
                   const SizedBox(height: 10),
                   for (final r in rows) _visit(r),
                 ],
+                ])),
               ],
             ),
           );

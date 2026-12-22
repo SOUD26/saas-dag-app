@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../errors/error_reporter.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 
 /// Ficha del guarda: qué versión de la app tiene su teléfono, cuándo reportó por última vez y qué le falta
@@ -19,8 +20,7 @@ class GuardPhoneInfo extends StatefulWidget {
 
 class _GuardPhoneInfoState extends State<GuardPhoneInfo> {
   Map<String, dynamic>? _info;
-  bool _loaded = false;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -34,12 +34,11 @@ class _GuardPhoneInfoState extends State<GuardPhoneInfo> {
       if (!mounted) return;
       setState(() {
         _info = r is Map ? Map<String, dynamic>.from(r) : null;
-        _loaded = true;
-        _failed = false;
+        _state.ok();
       });
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'ficha-telefono-guarda');
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -56,8 +55,8 @@ class _GuardPhoneInfoState extends State<GuardPhoneInfo> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return _row('App', 'No se pudo leer. Revise su conexión.', color: AppColors.muted);
-    if (!_loaded) return _row('App', 'Leyendo…', color: AppColors.muted);
+    if (_state.failed) return StaleStrip.card(since: _state.at, what: 'app del guarda', onRetry: _load);
+    if (_state.waiting) return _row('App', 'Leyendo…', color: AppColors.muted);
     final i = _info;
     if (i == null) return _row('App', 'Este guarda todavía no ha reportado desde un teléfono.', color: AppColors.muted);
     final seen = DateTime.tryParse('${i['seen_at']}')?.toLocal();

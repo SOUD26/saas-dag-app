@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 
 /// Lista de empresas que visitan (la que elige el guarda al registrar un ingreso).
@@ -22,7 +23,7 @@ class VisitorCompaniesPage extends StatefulWidget {
 
 class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
   List<Map<String, dynamic>>? _rows;
-  String? _error;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -41,10 +42,10 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
       if (!mounted) return;
       setState(() {
         _rows = rows;
-        _error = null;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se pudo cargar la lista.');
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -100,7 +101,7 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Empresas que visitan'),
@@ -110,9 +111,10 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
         icon: const Icon(Icons.add_rounded),
         label: const Text('Nueva'),
       ),
-      body: rows == null
-          ? Center(child: _error == null ? const CircularProgressIndicator(color: AppColors.navy) : Text(_error!))
-          : LayoutBuilder(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => LayoutBuilder(
               builder: (context, c) {
                 final side = ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
                 return ListView(
@@ -144,7 +146,7 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
                   ],
                 );
               },
-            ),
+            )),
     );
   }
 }

@@ -605,7 +605,7 @@ class SiteDetailsPanel extends StatelessWidget {
                 if (missing != null) Pill('Falta $missing', AppColors.danger),
                 if (pDone + pMiss > 0)
                   Pill('Reportes con foto 24 h: $pDone de ${pDone + pMiss}',
-                      pMiss > 0 ? kOrange : kOk),
+                      pMiss > 0 ? kOrange : (LoadScope.of(context) ? kOk : AppColors.muted)),
                 if ((inside ?? 0) > 0)
                   Pill('$inside visita${inside == 1 ? '' : 's'} dentro',
                       AppColors.navy),

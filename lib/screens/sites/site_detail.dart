@@ -1,4 +1,6 @@
 import '../../widgets/phone.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../modules.dart';
@@ -243,7 +245,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       try {
         clients = await loadClientOptions(s.companyId);
       } catch (_) {
-        // Sin la lista, igual se puede crear el cliente propuesto.
+        // Sin la lista parecería que la empresa no tiene clientes y se crearía uno repetido.
+        if (mounted) toast(context, 'No se pudo cargar la lista de clientes. Revisa tu conexión e intenta de nuevo.');
+        return;
       }
       if (!mounted) return;
       final hasProposal = s.proposedClientName.trim().isNotEmpty;
@@ -388,7 +392,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ),
         child: s == null
             ? FirstLoad(load: _state, onRetry: _load)
-            : LayoutBuilder(
+            : LoadScope(good: _state.good, child: LayoutBuilder(
                 builder: (context, c) {
                   final side =
                       ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
@@ -401,7 +405,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     ),
                   );
                 },
-              ),
+              )),
       ),
       bottomNavigationBar: s == null ? null : _actions(s),
     );
@@ -480,16 +484,22 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 
   List<String>? _units; // unidades del sitio (se cargan al abrir la tarjeta)
+  final LoadState _unitsState = LoadState();
   bool _unitsAsked = false;
+
+  Future<void> _loadUnits(String siteId) async {
+    final r = await loadPart(loadSiteUnits(siteId));
+    if (!mounted) return;
+    setState(() {
+      if (r.ok) _units = r.or(const []);
+      r.mark(_unitsState);
+    });
+  }
 
   Widget _modeCard(SiteFull s) {
     if (!_unitsAsked && s.siteMode == 'residential' && s.id != null) {
       _unitsAsked = true;
-      loadSiteUnits(s.id!).then((u) {
-        if (mounted) setState(() => _units = u);
-      }).catchError((Object _) {
-        _unitsAsked = false;
-      });
+      unawaited(_loadUnits(s.id!));
     }
     Future<void> setMode(String m) async {
       final old = s.siteMode;
@@ -527,13 +537,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       ),
       if (res) ...[
         const SizedBox(height: 10),
+        if (_unitsState.failed)
+          StaleStrip.card(since: _unitsState.at, what: 'casas', onRetry: () => _loadUnits(s.id!)),
         Row(children: [
           Expanded(
               child: Text(
-                  n == null ? 'Cargando casas…' : (n == 1 ? '1 casa / apartamento' : '$n casas / apartamentos'))),
+                  n == null ? (_unitsState.failed ? 'Casas: $kNoData' : 'Cargando casas…') : (n == 1 ? '1 casa / apartamento' : '$n casas / apartamentos'))),
           FilledButton.tonal(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: n == null ? null : () => _editUnits(s),
+            onPressed: _unitsState.good ? () => _editUnits(s) : null,
             child: const Text('Editar lista'),
           ),
         ]),
@@ -660,7 +672,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       final n = await saveSiteUnits(s.id!, labels);
       final fresh = await loadSiteUnits(s.id!);
       if (!mounted) return;
-      setState(() => _units = fresh);
+      setState(() {
+        _units = fresh;
+        _unitsState.ok();
+      });
       toast(context, (n == 1 ? 'Guardada 1 casa / apartamento' : 'Guardadas $n casas / apartamentos'));
     } catch (_) {
       if (mounted)
@@ -941,7 +956,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         Text('Implementos (${p.implements.length})',
             style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         if (p.implements.isEmpty)
-          const Text('Sin implementos registrados.')
+          const NoneText('Sin implementos registrados.')
         else
           for (final i in p.implements) _implLine(i),
       ],
@@ -955,8 +970,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Widget _contactsCard(SiteFull s) =>
       _card('Administradores y contactos del cliente', [
         if (s.contacts.isEmpty)
-          const Text('Sin contactos registrados.',
-              style: TextStyle(color: AppColors.muted)),
+          const NoneText('Sin contactos registrados.'),
         for (final c in s.contacts)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1032,7 +1046,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ),
             child: ValueListenableBuilder<int>(
               valueListenable: _tick,
-              builder: (context, _, __) => LayoutBuilder(
+              builder: (context, _, __) => LoadScope(good: _state.good, child: LayoutBuilder(
                 builder: (context, c) {
                   final side =
                       ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
@@ -1042,7 +1056,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     children: s == null ? const [] : [..._stale(), ...build(s)],
                   );
                 },
-              ),
+              )),
             ),
           ),
         ),
@@ -1417,8 +1431,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         const Padding(
           padding: EdgeInsets.only(bottom: 14),
           child: Panel(
-              child: Text('Nadie de turno en este momento.',
-                  style: TextStyle(color: AppColors.muted))),
+              child: NoneText('Nadie de turno en este momento.')),
         ),
       if (s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
@@ -1589,9 +1602,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         const SizedBox(height: 10),
         const Text('Últimos registros',
             style: TextStyle(color: AppColors.muted, fontSize: 13)),
-        if (_state.good && _entries!.isEmpty)
-          const Text('Aún no hay ingresos.',
-              style: TextStyle(color: AppColors.muted)),
+        if ((_entries ?? const []).isEmpty)
+          const NoneText('Aún no hay ingresos.'),
         for (final e in _entries ?? const <Map<String, dynamic>>[])
           InkWell(
             onTap: () => openVisitHistory(
@@ -1694,9 +1706,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     };
     final d = widget.d;
     return _card('Bitácora de novedades', [
-      if (_state.good && _log!.isEmpty)
-        const Text('Sin anotaciones recientes.',
-            style: TextStyle(color: AppColors.muted)),
+      if ((_log ?? const []).isEmpty)
+        const NoneText('Sin anotaciones recientes.'),
       for (final l in _log ?? const <Map<String, dynamic>>[])
         Builder(builder: (_) {
           final cat = l['category'] as String? ?? '';

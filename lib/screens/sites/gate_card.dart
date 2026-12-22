@@ -301,7 +301,7 @@ class _GateSiteCardState extends State<GateSiteCard> {
             if (_state.waiting)
               const LinearProgressIndicator()
             else ...[
-              if (active.isEmpty && _state.good) const Text('Ninguna garita vinculada.', style: TextStyle(color: AppColors.muted)),
+              if (active.isEmpty && _state.good) const NoneText('Ninguna garita vinculada.'),
               for (final d in active)
                 ListTile(
                   contentPadding: EdgeInsets.zero,

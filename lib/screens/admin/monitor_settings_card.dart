@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_ui.dart' show Panel, Pill, kOk, toast;
 
 /// Central de monitoreo, en el panel del administrador: si la empresa exige monitoreo 24/7,
@@ -18,7 +19,8 @@ class MonitorSettingsCard extends StatefulWidget {
 
 class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
   bool? _required;
-  bool _failed = false; // no se pudo leer la configuración: NO se dibuja como "apagado"
+  final LoadState _state = LoadState(); // la configuración: sin leerla NO se dibuja como "apagado"
+  final LoadState _dutyState = LoadState(); // quién está de turno: va aparte, porque el súper admin no lo ve
   int _minutes = 20;
   int? _operators;
   List<Map<String, dynamic>> _onDuty = const [];
@@ -39,26 +41,32 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
           .select('monitoring_required, monitor_presence_minutes')
           .eq('id', cid)
           .single();
-      int? ops;
-      var duty = const <Map<String, dynamic>>[];
-      try {
-        // Solo el admin de la empresa (el súper admin ve la configuración, no el turno).
-        final s = await supabase.rpc('monitor_status');
-        if (s is Map) {
-          ops = (s['operators'] as num?)?.toInt();
-          duty = [for (final x in (s['on_duty'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
-        }
-      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _required = (c['monitoring_required'] as bool?) ?? false;
-        _failed = false;
         _minutes = (c['monitor_presence_minutes'] as num?)?.toInt() ?? 20;
-        _operators = ops;
-        _onDuty = duty;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
+    }
+    await _loadDuty();
+  }
+
+  Future<void> _loadDuty() async {
+    try {
+      final s = await supabase.rpc('monitor_status') as Map;
+      if (!mounted) return;
+      setState(() {
+        _operators = (s['operators'] as num?)?.toInt();
+        _onDuty = [for (final x in (s['on_duty'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+        _dutyState.ok();
+      });
+    } on PostgrestException catch (e) {
+      // El turno de la central es solo del admin de la empresa: al súper admin no le falta nada.
+      if (mounted && e.code != '42501') setState(_dutyState.fail);
+    } catch (_) {
+      if (mounted) setState(_dutyState.fail);
     }
   }
 
@@ -123,30 +131,18 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
             const Expanded(
               child: Text('Central de monitoreo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ),
-            if (req == true)
+            if (req == true && _dutyState.good)
               Pill(_onDuty.isEmpty ? 'Nadie de turno' : '${_onDuty.length} de turno',
                   _onDuty.isEmpty ? AppColors.danger : kOk),
           ]),
-          if (req == null && _failed)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(children: [
-                const Expanded(
-                    child: Text('No se pudo leer si se exige monitoreo 24/7. Revisa tu conexión.',
-                        style: TextStyle(color: AppColors.muted))),
-                TextButton(onPressed: _load, child: const Text('Reintentar')),
-              ]),
-            )
-          else if (req == null)
-            const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator())
-          else ...[
+          LoadGate.card(load: _state, onRetry: _load, builder: (_) => EditLock(child: Column(children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Exigir monitoreo 24/7'),
               subtitle: const Text(
                   'Si nadie está de turno en la central, a los 5 min queda la alerta naranja '
                   '"Sin monitoreo" y se avisa una vez a los administradores.'),
-              value: req,
+              value: req ?? false,
               onChanged: _busy ? null : (v) => _save(v, _minutes),
             ),
             ListTile(
@@ -155,16 +151,20 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
               subtitle: Text('Cada $_minutes min sin tocar nada le sale "¿Sigue ahí?" con sirena y 60 s para responder.'),
               trailing: TextButton(onPressed: _busy ? null : _editMinutes, child: const Text('Cambiar')),
             ),
-            if (_operators != null)
+          ]))),
+          if (_dutyState.failed)
+            StaleStrip.card(since: _dutyState.at, what: 'quién está de turno', onRetry: _loadDuty),
+          if (_operators != null)
               Text(
-                _operators == 0
+                !_dutyState.good && (_operators == 0 || _onDuty.isEmpty)
+                    ? kNoData
+                    : _operators == 0
                     ? 'No hay operadores de monitoreo. Créelos en Personal → Nuevo usuario → rol Monitoreo.'
                     : _onDuty.isEmpty
                         ? '$_operators operador${_operators == 1 ? '' : 'es'}; ninguno de turno ahora.'
                         : 'De turno: ${_onDuty.map((x) => x['name'] ?? '').join(', ')}',
-                style: TextStyle(color: _operators == 0 ? AppColors.danger : AppColors.muted, fontSize: 13),
+                style: TextStyle(color: _operators == 0 && _dutyState.good ? AppColors.danger : AppColors.muted, fontSize: 13),
               ),
-          ],
         ]),
       ),
     );

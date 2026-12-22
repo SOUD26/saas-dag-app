@@ -161,7 +161,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
         for (final p in pending) _alertRow(p, '${p['minutes']} min esperando${p['escalated'] == true ? ' · ya subió al administrador' : ''}'),
       const SectionHead('Subieron por no responder'),
       if (esc.isEmpty)
-        const Panel(child: Text('Ninguno en este período.', style: TextStyle(color: AppColors.muted)))
+        const Panel(child: NoneText('Ninguno en este período.'))
       else
         for (final p in esc) _alertRow(p, 'Subió tras ${p['waited_min']} min sin respuesta'),
     ];

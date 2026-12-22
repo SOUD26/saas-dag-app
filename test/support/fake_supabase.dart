@@ -16,6 +16,9 @@ class FakeSupabase {
   /// Lo que el servidor rechaza: función → {code, message}.
   static final Map<String, Object> failures = {};
 
+  /// Se cayó todo: cualquier consulta contesta con este error.
+  static Object? allDown;
+
   static Future<void> start() async {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
@@ -28,7 +31,7 @@ class FakeSupabase {
           return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
         }
         final path = req.url.path.replaceFirst('/rest/v1/', '');
-        final fail = failures[path];
+        final fail = allDown ?? failures[path];
         if (fail != null) {
           return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
         }

@@ -153,6 +153,8 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Una lista vacía solo quiere decir "no hay" si el dato es bueno.
+    if (!LoadScope.of(context)) return const NotSure();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
       child: Column(

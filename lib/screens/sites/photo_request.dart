@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'site_data.dart' show EditContact, kOrange;
 import '../../util/clock.dart';
@@ -357,7 +358,7 @@ class MyPhotoRequestsPage extends StatefulWidget {
 class _MyPhotoRequestsPageState extends State<MyPhotoRequestsPage> {
   List<Map<String, dynamic>>? _rows;
   final Map<String, String> _urls = {};
-  String? _error;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -365,6 +366,7 @@ class _MyPhotoRequestsPageState extends State<MyPhotoRequestsPage> {
     final t = widget.testRows;
     if (t != null) {
       _rows = t;
+      _state.ok();
     } else {
       _load();
     }
@@ -390,11 +392,11 @@ class _MyPhotoRequestsPageState extends State<MyPhotoRequestsPage> {
       if (mounted) {
         setState(() {
           _rows = r;
-          _error = null;
+          _state.ok();
         });
       }
-    } catch (e) {
-      if (mounted) setState(() => _error = photoAskError(e));
+    } catch (_) {
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -404,7 +406,7 @@ class _MyPhotoRequestsPageState extends State<MyPhotoRequestsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     return Scaffold(
       appBar: AppBar(title: Text('Fotos pedidas · ${widget.siteName}')),
       body: RefreshIndicator(
@@ -424,11 +426,14 @@ class _MyPhotoRequestsPageState extends State<MyPhotoRequestsPage> {
                   const SizedBox(height: 16),
                   const Text('Mis solicitudes (30 días)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 8),
-                  if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.danger)),
-                  if (rows == null && _error == null) const Center(child: CircularProgressIndicator()),
-                  if (rows != null && rows.isEmpty)
-                    const Text('Aún no ha pedido fotos en este sitio.', style: TextStyle(color: AppColors.muted)),
-                  for (final t in rows ?? const <Map<String, dynamic>>[]) _row(t),
+                  LoadGate.card(
+                    load: _state,
+                    onRetry: _load,
+                    builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (rows.isEmpty) const NoneText('Aún no ha pedido fotos en este sitio.'),
+                      for (final t in rows) _row(t),
+                    ]),
+                  ),
                 ]),
               ),
             ),
