@@ -81,6 +81,10 @@ void main() {
     expect(line({'state': 'coincide'}), startsWith('Coincide'));
     expect(line({'state': 'repetido', 'repeat_n': 4}), startsWith('Se repite: 4 veces en 7 días'));
     expect(line({'state': 'sin_respuesta', 'guard': null, 'phone': null}), 'El guarda no responde: no dijo qué pasó; el teléfono no guardó el dato');
+    // Se supo después de cerrarla: al guarda no se le preguntó y no se inventa lo que dijo.
+    final late = line({'state': 'a_mano', 'guard': null, 'by_hand': true});
+    expect(late, startsWith('Cortado a mano: se supo cuando ya la habían cerrado; el teléfono registró modo avión activado a mano'));
+    expect(late, isNot(contains('el guarda dijo')));
     // Cortado a mano y sin respuesta: subió por eso, no porque nadie la atendiera.
     expect(line({'state': 'sin_respuesta', 'guard': null, 'by_hand': true}), startsWith('Cortado a mano, el guarda no responde'));
     expect(info({'state': 'sin_respuesta', 'by_hand': true}).needsPerson, isTrue);

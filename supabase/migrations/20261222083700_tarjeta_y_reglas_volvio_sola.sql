@@ -872,3 +872,161 @@ begin
     end;
   end if;
 end $function$;
+
+-- ===== Cortado a mano, pero cerraron la alerta antes de que el teléfono volviera (2.ª revisión del PR 193, F3) =====
+-- Mientras el teléfono está apagado nadie puede saber que fue a mano: el supervisor o monitoreo cierran de buena fe. El
+-- dato llega después, con el primer latido, cuando ya no hay alerta abierta que lo reciba. Dueña única de ese caso: se
+-- mira la última alerta "Sin señales" de ESE corte; si está cerrada, no la cerró un administrador y nunca tuvo dato del
+-- teléfono, nace un caso ligado, ya en manos del administrador. La vieja no se reabre. Una vez por alerta.
+CREATE OR REPLACE FUNCTION private.alert_notify()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_site text;
+  u uuid;
+begin
+  if new.severity not in ('red', 'orange') or new.source = 'panic'
+     or (new.source = 'relief' and new.title not in ('Puesto sin guarda', 'Falta un guarda en el puesto'))
+     -- Nace con la causa ya terminada (private.hand_cut_after_close): no está pasando nada en el sitio. Avisa quien la sube.
+     or private.alert_cause_over(new) then
+    return new;
+  end if;
+  begin
+    select s.name into v_site from public.sites s where s.id = new.site_id;
+    for u in select * from private.alert_recipients(new.company_id, new.site_id) loop
+      if u is distinct from new.guard_id then
+        perform private.push_enqueue(
+          u, new.company_id, 'alert',
+          case new.severity when 'red' then '🔴 ' else '🟠 ' end || new.title,
+          coalesce(v_site || ' · ', '') || coalesce(left(case when v_site is not null and new.detail like v_site || ': %'
+                                                       then substr(new.detail, length(v_site) + 3) else new.detail end, 300), ''),
+          'alert:' || new.id::text || ':' || u::text,
+          jsonb_build_object('site_id', new.site_id, 'alert_id', new.id, 'ring', 0, 'sev', new.severity,
+                             'notice_key', 'alert:' || new.id::text),
+          interval '6 hours');
+      end if;
+    end loop;
+    perform private.ring_mark(new.id);
+    perform private.alert_escalate_unreachable(new.id);
+  exception when others then
+    perform private.server_error('alert_notify', sqlerrm);
+  end;
+  return new;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.case_files(p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_to timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 800)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(t order by t ->> 'created_at' desc), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', al.id, 'case_no', al.case_no, 'title', al.title, 'severity', al.severity, 'source', al.source,
+      'created_at', al.created_at,
+      'site_id', al.site_id, 'site_name', s.name,
+      'guard_id', al.guard_id, 'guard_name', g.full_name,
+      'case_state', al.case_state, 'case_outcome', al.case_outcome, 'fault_type', al.fault_type,
+      'suggested_fault', al.suggested_fault, 'review_pending', al.review_pending,
+      'case_note', al.case_note,
+      'closed_at', al.closed_at, 'closed_name', al.closed_name, 'closed_role', al.closed_role,
+      'escalated_at', al.escalated_at, 'escalated_auto', al.escalated_auto, 'escalated_name', al.escalated_name,
+      'first_response_at', al.first_response_at, 'first_response_name', al.first_response_name,
+      'first_response_role', al.first_response_role,
+      -- Para decir por qué subió: lo decide una persona, o nadie la atendió (AlertReturn.needsPerson).
+      'alert_return_card', case when al.case_state = 'escalated' then private.alert_return_data(al.id) end,
+      'reopen_count', al.reopen_count, 'resolved_at', al.resolved_at,
+      'cons_kind', c.kind, 'cons_state', c.state
+    ) as t
+    from public.alerts al
+    left join public.sites s on s.id = al.site_id
+    left join public.profiles g on g.id = al.guard_id
+    left join public.case_consequences c on c.alert_id = al.id and c.state <> 'void'
+                                        and (private.is_admin_of(al.company_id)
+                                             or (private.user_role() = 'supervisor' and al.site_id is not null
+                                                 and private.sees_site(al.site_id)))
+    where al.created_at >= coalesce(p_from, now() - interval '30 days')
+      and al.created_at <= coalesce(p_to, now())
+      and (private.is_admin_of(al.company_id)
+           or (private.user_role() = 'supervisor' and al.site_id is not null and private.sees_site(al.site_id))
+           or private.monitor_company() = al.company_id)
+    order by al.created_at desc
+    limit least(coalesce(p_limit, 800), 2000)
+  ) x
+$function$;
+
+create or replace function private.hand_cut_after_close() returns trigger
+language plpgsql security definer set search_path to '' as $f$
+declare
+  a public.alerts%rowtype;
+  v_rule record;
+  v_from timestamptz := (new.power ->> 'from')::timestamptz;
+  v_to timestamptz := coalesce((new.power ->> 'to')::timestamptz, new.happened_at);
+  v_start timestamptz;
+  v_id uuid := gen_random_uuid();
+  v_ret uuid;
+  v_who text;
+  v_span text;
+begin
+  select * into v_rule from private.presence_rule('silent', new.site_id);
+  if not v_rule.enabled then return null; end if; -- apagada para este sitio
+
+  -- La última "Sin señales" cuyo silencio (del latido anterior al siguiente) se cruza con el corte que registró el teléfono.
+  select x.* into a from public.alerts x
+   where x.source = 'presence' and x.guard_id = new.guard_id and x.title = v_rule.title and x.created_at > now() - interval '24 hours'
+     and v_from < (select min(b.received_at) from public.guard_beats b
+                    where b.guard_id = new.guard_id and b.happened_at > now() - interval '3 days' and b.received_at >= x.created_at)
+     and v_to > coalesce((select max(b.received_at) from public.guard_beats b
+                    where b.guard_id = new.guard_id and b.happened_at > now() - interval '3 days' and b.received_at < x.created_at), '-infinity')
+   order by x.created_at desc limit 1;
+  -- Abierta: es el camino normal (private.alert_return_settle). Cerrada por el administrador: ya lo decidió.
+  if a.id is null or a.case_state <> 'closed' or a.closed_role = 'admin'
+     or exists (select 1 from public.alert_returns r where r.alert_id = a.id and r.phone_reason is not null) then
+    return null;
+  end if;
+
+  select coalesce(max(b.received_at), a.created_at) into v_start from public.guard_beats b
+   where b.guard_id = new.guard_id and b.happened_at > now() - interval '3 days' and b.received_at < a.created_at;
+  v_span := private.return_span(a.company_id, private.alert_kind(a), v_start, new.received_at);
+  v_who := case when a.closed_by is null then 'El sistema' else private.alert_role_label(a.closed_role) || coalesce(' (' || a.closed_name || ')', '') end;
+
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, related_alert_id,
+                             cause_from, cause_ended_at, cause_hold)
+  select v_id, a.company_id, a.site_id, a.guard_id, 'presence', md5('hand_cut|' || a.id::text)::uuid, 'orange', a.title,
+         coalesce((select s.name from public.sites s where s.id = a.site_id), 'Sitio') || ': '
+           || coalesce((select p.full_name from public.profiles p where p.id = a.guard_id), 'El guarda') || ' · ' || v_span
+           || ' · cortado a mano. ' || v_who || ' ya la había cerrado.',
+         a.id, v_start, new.received_at, true
+  on conflict (source, source_id) do nothing;
+  if not found then return null; end if;
+
+  insert into public.alert_returns (alert_id, company_id, site_id, guard_id, kind, from_at, to_at, can_ask, phone_reason, phone_from,
+                                    phone_to, phone_battery, phone_fails, phone_model, phone_android, phone_build, phone_at)
+  values (v_id, a.company_id, a.site_id, a.guard_id, private.alert_kind(a), v_start, new.received_at, true, new.power ->> 'reason', v_from,
+          (new.power ->> 'to')::timestamptz, coalesce((new.power ->> 'battery')::int, new.battery_pct), (new.power ->> 'fails')::int,
+          new.phone_model, new.android, new.app_build, new.received_at)
+  returning id into v_ret;
+  perform private.alert_return_case(v_id, v_ret, 'a_mano',
+    'Cortado a mano. ' || v_who || ' ya la había cerrado' || coalesce(' ("' || left(a.case_note, 120) || '")', '')
+      || ': decida si es falta. Estuvo ' || v_span || '. El teléfono registró: ' || private.return_label(new.power ->> 'reason')
+      || ', de ' || private.hora(a.company_id, v_from) || ' a ' || private.hora(a.company_id, v_to) || '.',
+    '⚠ Cortado a mano: ');
+  -- La vieja no se reabre, pero quien la lea sabe que siguió.
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note',
+         'El teléfono volvió después de cerrarla y registró: ' || private.return_label(new.power ->> 'reason') || '. Sigue en el caso #'
+         || n.case_no || ', con el administrador.'
+    from public.alerts n where n.id = v_id;
+  return null;
+exception when others then
+  perform private.server_error('hand_cut_after_close', sqlerrm); -- el latido del guarda nunca se pierde por esto
+  return null;
+end $f$;
+revoke all on function private.hand_cut_after_close() from public, anon, authenticated;
+drop trigger if exists trg_hand_cut_after_close on public.guard_beats;
+create trigger trg_hand_cut_after_close after insert on public.guard_beats
+  for each row when (private.cut_by_hand(new.power ->> 'reason')) execute function private.hand_cut_after_close();

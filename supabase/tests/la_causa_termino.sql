@@ -558,6 +558,55 @@ begin
   perform public.case_close(al, 'justified', null, 'Lo llamé, todo bien');
   reset role;
   r := pg_temp.t(r, 'P2 sin corte a mano, lo que subió el reloj lo cierra también el supervisor', not solo and (select a.case_state = 'closed' from public.alerts a where a.id = al));
+
+  -- ===== Q. Cerraron la alerta con el teléfono todavía apagado y después se supo que fue a mano (2.ª revisión del PR 193, F3) =====
+  foreach quien in array array[sup, mon, adm] loop
+    ti := case quien when sup then 'supervisor' when mon then 'monitoreo' else 'administrador' end;
+    delete from public.alert_returns where guard_id = g;
+    update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
+    al := pg_temp.corte(g, co, s, case quien when sup then 45 when mon then 46 else 47 end);
+    perform set_config('request.jwt.claims', json_build_object('sub', quien, 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+    perform public.case_close(al, 'justified', null, 'Fui y todo bien');
+    reset role;
+    delete from public.push_outbox where company_id = co;
+    j := jsonb_build_object('v', 1, 'reason', 'modo_avion', 'from', now() - interval '44 minutes', 'to', now(), 'battery', 60);
+    perform pg_temp.vuelve(g, j);
+    perform pg_temp.vuelve(g, j);  -- el teléfono puede repetir el dato en otro latido
+    n := private.presence_tick(); n := private.alert_return_tick();
+    if quien = adm then
+      r := pg_temp.t(r, 'Q3 la cerró el administrador: ya lo decidió, no nace nada ni avisa',
+        not exists (select 1 from public.alerts a where a.related_alert_id = al)
+        and not exists (select 1 from public.push_outbox o where o.company_id = co and o.kind = 'alert'));
+    else
+      r := pg_temp.t(r, 'Q1 la cerró ' || ti || ' y el teléfono volvió con modo avión: UN caso ligado, con número, del administrador, y le avisa una vez',
+        (select count(*) = 1 and bool_and(a.case_state = 'escalated' and a.case_no is not null and a.alert_admin_only and a.severity = 'orange'
+                                          and a.detail like '%ya la había cerrado%') from public.alerts a where a.related_alert_id = al)
+        and (select count(*) = 1 from public.push_outbox o where o.user_id = adm and o.title like '%Cortado a mano%')
+        and not exists (select 1 from public.push_outbox o where o.user_id = sup and o.kind = 'alert'));
+      r := pg_temp.t(r, 'Q2 ' || ti || ': la vieja sigue cerrada como la dejó, con una nota, y el caso trae lo que registró el teléfono',
+        (select a.case_state = 'closed' and a.closed_by = quien from public.alerts a where a.id = al)
+        and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like 'El teléfono volvió después de cerrarla%')
+        and (select x.phone_reason = 'modo_avion' and x.verdict = 'a_mano' from public.alert_returns x join public.alerts a on a.id = x.alert_id where a.related_alert_id = al));
+    end if;
+  end loop;
+  -- Un corte a mano de OTRO momento no cuenta contra una alerta ya cerrada; y lo que no es a mano, tampoco.
+  foreach k in array array['modo_avion', 'sin_internet'] loop
+    delete from public.alert_returns where guard_id = g;
+    update public.alerts set case_state = 'closed', closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g;
+    al := pg_temp.corte(g, co, s, case k when 'modo_avion' then 53 else 49 end);
+    perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+    perform public.case_close(al, 'justified', null, 'Lo llamé, todo bien');
+    reset role;
+    if k = 'modo_avion' then
+      insert into public.guard_beats (id, guard_id, company_id, site_id, received_at, happened_at)
+      values (gen_random_uuid(), g, co, s, now() - interval '12 minutes', now() - interval '12 minutes');
+    end if;
+    j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', k, 'from', now() - interval '10 minutes', 'to', now(), 'battery', 60));
+    r := pg_temp.t(r, 'Q4 ' || case k when 'modo_avion' then 'el corte a mano fue después, ya con señal de vuelta' else 'se quedó sin internet, no fue a mano' end || ': no nace nada',
+      not exists (select 1 from public.alerts a where a.related_alert_id = al));
+  end loop;
   update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
   al := pg_temp.corte(g, co, s, 38);
   j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'modo_avion', 'from', now() - interval '37 minutes', 'to', now(), 'battery', 60));

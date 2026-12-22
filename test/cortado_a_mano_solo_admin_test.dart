@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/screens/sites/alert_history.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 
 import 'support/fake_supabase.dart';
@@ -72,6 +73,32 @@ void main() {
   testWidgets('sin corte a mano sigue como siempre: lo que subió el reloj también lo cierra el supervisor', (t) async {
     await open(t, adminOnly: false, state: 'escalated', ret: 'sin_respuesta');
     expect(closeButton, findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('Expedientes: solo dice "nadie atendió" cuando de verdad nadie atendió', (t) async {
+    final at = DateTime.now().toUtc().toIso8601String();
+    Map<String, dynamic> row(int no, Object? ret) => {
+          'id': 'c$no', 'case_no': no, 'title': 'Sin señales del guarda', 'created_at': at, 'case_state': 'escalated',
+          'escalated_auto': true, 'alert_return_card': ret,
+        };
+    Map<String, dynamic> ret(String state, {bool byHand = false}) => {'to': at, 'state': state, 'by_hand': byHand};
+    FakeSupabase.answers['rpc/case_files'] = [
+      row(1, ret('a_mano', byHand: true)),
+      row(2, ret('revisar')),
+      row(3, ret('sin_respuesta', byHand: true)),
+      row(4, null),
+    ];
+    t.view.physicalSize = const Size(800, 2000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: AlertHistoryPage()));
+    for (var i = 0; i < 12; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Pasado al administrador'), findsNWidgets(3));
+    expect(find.text('Escalado (nadie atendió)'), findsOneWidget);
     await close(t);
   });
 }

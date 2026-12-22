@@ -60,7 +60,7 @@
 
 **Regla y dueñas** (vigiladas por R6 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
 - Leer: `private.alert_cause_over(alerta)`. La usan TODOS los relojes que suben una alerta (`case_escalate_tick`, `alert_escalate_unreachable`, `alert_auto_escalate`, `attend_tick`, `cover_arrival_tick`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
-- Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera).
+- Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera). `hand_cut_after_close` crea un caso que nace con la causa ya terminada (no suena en el sitio).
 - Quién la tiene: `alert_needs_person`. Lo que ya subió al administrador, a mano o por reloj, nunca se congela ni se cierra solo.
 - Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
 - Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
@@ -81,6 +81,7 @@
 | Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | ver la fila siguiente |
 | Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
 | Cortado a mano (apagado, modo avión, datos y Wi-Fi) durante el turno, diga lo que diga el guarda | `alert_return_settle` | **solo el administrador**; supervisor y monitoreo son rechazados por la base, también mientras se espera al guarda (pueden pasárselo ya) | caso con número al administrador: "Cortado a mano. Decida si es falta" | si el guarda no contesta en 10 min, sube al administrador en ese momento |
+| Cortado a mano, pero alguien cerró la alerta con el teléfono todavía apagado (nadie podía saberlo) | `hand_cut_after_close`, con el primer latido que trae el dato; una vez por alerta | **solo el administrador** | caso nuevo con número al administrador y monitoreo, ligado a la cerrada (`related_alert_id`): "Cortado a mano. Supervisor (nombre) ya la había cerrado: decida si es falta". La vieja no se reabre: queda con una nota. Si la cerró un administrador, no nace nada | si el teléfono vuelve cuando el guarda ya terminó su turno, el latido no se guarda (fuera del turno no se recibe nada) y no hay caso |
 | Sin internet con los datos móviles apagados y el Wi-Fi encendido sin red (`sin_datos`) | `alert_return_settle` | una persona | caso "Sin comprobar", que dice "con los datos móviles apagados". No acusa: hay quien trabaja con el Wi-Fi del sitio | igual que arriba |
 | Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
 | Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |

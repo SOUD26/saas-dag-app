@@ -102,6 +102,9 @@ extension AlertReturnText on AlertReturn {
         'revisar' when guard?['reason'] == 'otro' =>
           ReturnVerdict('Dio otro motivo', 'el guarda dijo $_said; $_phoneSays', AppColors.danger, Icons.report_rounded),
         'revisar' => ReturnVerdict('No coincide', 'el guarda dijo $_said; $_phoneSays', AppColors.danger, Icons.report_rounded),
+        // La cerraron con el teléfono todavía apagado: al guarda no se le preguntó.
+        'a_mano' when guard == null => ReturnVerdict('Cortado a mano',
+            'se supo cuando ya la habían cerrado; $_phoneSays. El administrador decide si es falta', AppColors.danger, Icons.pan_tool_rounded),
         'a_mano' => ReturnVerdict(
             'Cortado a mano', 'el guarda dijo $_said; $_phoneSays. El administrador decide si es falta', AppColors.danger, Icons.pan_tool_rounded),
         'sin_comprobar' => ReturnVerdict('Sin comprobar', 'el guarda dijo $_said; $_phoneSays', AppColors.orange, Icons.help_rounded),
