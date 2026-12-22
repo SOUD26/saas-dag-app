@@ -5,6 +5,7 @@
 -- y supabase/tests/ventana_de_llegada_una_regla.sql.
 -- NO son esta regla y se quedan como están: la pausa de hasta 2 h entre los dos turnos de un turno doble (R16: shift_double,
 -- shift_double_gap), las 2 h de la asignación de emergencia después del turno (R12) y el turno que terminó antes de recibir (guard_duty).
+-- Tampoco se toca aquí el margen de 1 h de private.post_guards (shift_at_reception): mueve "Puesto sin guarda" y va en su propio PR.
 
 -- Pánico: compañeros con el turno iniciado.
 create or replace function private.panic_peers(p_site uuid, p_sender uuid)
@@ -212,7 +213,8 @@ begin
 end $function$;
 
 -- "Cerrar turno" en el detalle de un turno: ¿el puesto que tiene ahora lo recibió para ESTE turno? Lo calculaba la pantalla con su propia
--- copia de las 2 h; ahora lo dice el servidor (of_shift; null si no se pregunta por un turno). En un turno doble lo tiene desde el anterior.
+-- copia de las 2 h; ahora lo dice el servidor (of_shift; null si no se pregunta por un turno) con la dueña de "¿a qué turno pertenece un
+-- toque?", private.shift_for. Única suma: en un turno doble (shift_double) lo tiene desde el turno anterior.
 -- La web anterior sigue llamando con dos datos y recibe lo mismo de siempre.
 drop function public.duty_close_preview(uuid, uuid);
 create or replace function public.duty_close_preview(p_site uuid, p_guard uuid, p_shift uuid default null)
@@ -231,8 +233,9 @@ begin
     select jsonb_build_object(
              'reception_id', g.reception_id, 'post', sp.name, 'since', g.since,
              'last_beat_at', gp.last_beat_at, 'inside', gp.inside_site,
-             'of_shift', (select g.since < sh.ends_at
-                                 and (g.since >= private.arrival_from(sh.starts_at) or private.shift_facts(sh.id) ->> 'double_of' is not null)
+             'of_shift', (select not sh.cancelled
+                                 and (sh.id is not distinct from private.shift_for(p_guard, p_site, g.since)
+                                      or (g.since < sh.ends_at and private.shift_facts(sh.id) ->> 'double_of' is not null))
                             from public.shifts sh where sh.id = p_shift and sh.site_id = p_site and sh.guard_id = p_guard),
              'alone', not exists (select 1 from private.post_guards(sp.id) o where o.counts and o.guard_id <> g.guard_id))
       from public.site_posts sp

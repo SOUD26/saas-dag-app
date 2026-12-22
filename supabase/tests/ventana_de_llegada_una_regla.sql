@@ -58,6 +58,7 @@ declare
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); r text := ''; k text; v jsonb;
   dentro jsonb; fuera jsonb; movida jsonb;
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); p uuid := gen_random_uuid(); g uuid := gen_random_uuid(); a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); viejo uuid := gen_random_uuid();
+  g2 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); a2 uuid := gen_random_uuid(); b2 uuid := gen_random_uuid();
 begin
   insert into public.companies (id, name) values (co, 'Empresa Ventana');
   insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
@@ -89,6 +90,22 @@ begin
   r := pg_temp.t(r, 'B3 un turno viejo del mismo guarda no', not (public.duty_close_preview(s, g, viejo) ->> 'of_shift')::boolean);
   v := public.duty_close_preview(s, g);
   r := pg_temp.t(r, 'B4 la web anterior (dos datos) recibe lo de siempre', v ->> 'post' = 'Garita' and v ? 'since' and v ? 'alone' and v ->> 'of_shift' is null);
+  -- Dos turnos seguidos: al primero le falta 1 h y recibió hace 20 min. El puesto es del que está corriendo (private.shift_for).
+  insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+  values (g2, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', g2 || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, role, full_name, username) values (g2, co, 'guard', 'Guarda Seguidos', 'ventanaseguidos');
+  insert into public.guard_sites (guard_id, site_id, company_id) values (g2, s, co);
+  insert into public.site_posts (id, company_id, site_id, name) values (p2, co, s, 'Portón');
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+    (a2, co, s, p2, g2, now() - interval '7 hours', now() + interval '1 hour'), (b2, co, s, p2, g2, now() + interval '1 hour', now() + interval '9 hours');
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p2, 'reception', g2, now() - interval '20 minutes');
+  r := pg_temp.t(r, 'B6 dos turnos seguidos: es del que corre y no del que sigue, igual que shift_for',
+    (public.duty_close_preview(s, g2, a2) ->> 'of_shift')::boolean and not (public.duty_close_preview(s, g2, b2) ->> 'of_shift')::boolean
+    and private.shift_for(g2, s, now() - interval '20 minutes') = a2);
+  update public.shifts set cancelled = true where id = a2;
+  r := pg_temp.t(r, 'B7 un turno cancelado no', not (public.duty_close_preview(s, g2, a2) ->> 'of_shift')::boolean);
+  update public.shifts set cancelled = true where id = b;
+  r := pg_temp.t(r, 'B8 un turno doble cancelado tampoco', not (public.duty_close_preview(s, g, b) ->> 'of_shift')::boolean);
   update public.shifts set site_id = s2, post_id = null where id = viejo;
   r := pg_temp.t(r, 'B5 un turno de otro sitio no dice nada', public.duty_close_preview(s, g, viejo) ->> 'of_shift' is null);
   perform set_config('request.jwt.claims', '{}', true);

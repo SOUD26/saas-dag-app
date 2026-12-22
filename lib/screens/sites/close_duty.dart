@@ -30,7 +30,7 @@ class DutyClosePreview {
   final DateTime? lastBeatAt;
   final bool? inside;
 
-  /// Recibió este puesto para el turno por el que se preguntó. Lo decide el servidor (`private.arrival_from`).
+  /// Recibió este puesto para el turno por el que se preguntó. Lo decide el servidor (`private.shift_for`).
   final bool ofShift;
 
   factory DutyClosePreview.fromJson(Map<String, dynamic> j) => DutyClosePreview(
