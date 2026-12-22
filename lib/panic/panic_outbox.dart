@@ -7,18 +7,18 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../errors/error_reporter.dart';
 import '../place.dart';
-import '../push/native_alarm.dart' show NativeAlarm, sendPanicSms;
+import '../push/native_alarm.dart' show NativeAlarm;
 import '../screens/guard/readers.dart' show newId;
 import '../supabase.dart';
-import 'panic_lane.dart' show PanicProgress, panicRefusedForever;
+import 'panic_lane.dart' show PanicLane, PanicProgress, panicRefusedForever;
 import 'panic_sms.dart';
 
 /// Cola del pánico para supervisor y administrador (el guarda usa el carril propio del teléfono, `PanicLane`): el
 /// pánico queda guardado en el teléfono ANTES del primer intento y se reintenta cada 10 s; a los 12 s de presionado
 /// sin haber llegado (o a los 2 min sin que nadie lo atienda) sale un SMS de respaldo desde la línea del teléfono a
 /// toda la cadena (`panic_sms_contacts`: los demás supervisores del sitio, monitoreo y administración).
-/// Límite conocido: la cola vive en la app. Si se cierra, no hay reintento ni SMS hasta volver a abrirla (la pantalla lo
-/// dice). Lo que pasa de verdad se cuenta en el [PanicProgress] de [send], el mismo que usa la pantalla del guarda.
+/// Límite conocido: la cola vive en la app. Si se cierra, el pánico no se reintenta hasta volver a abrirla (la pantalla lo
+/// dice). Un SMS que ya había empezado lo sigue el teléfono, sin saber si ya atienden hasta que la app se abra. Lo que pasa de verdad se cuenta en el [PanicProgress] de [send], el mismo que usa la pantalla del guarda.
 /// Los sitios y el nombre de quien envía se guardan con señal: sin señal el botón sigue sirviendo.
 class PanicOutbox {
   static const _key = 'panic_out_v1';
@@ -35,7 +35,12 @@ class PanicOutbox {
   @visibleForTesting
   static Future<void> Function(Map<String, dynamic> e) trigger = _trigger;
   @visibleForTesting
-  static Future<int> Function(List<String> numbers, String text) smsSender = sendPanicSms;
+  static Future<bool> Function(
+      {required String id,
+      required DateTime pressedAt,
+      required List<String> numbers,
+      required String text,
+      required String textReceived}) smsStart = PanicLane.startSms;
   static Timer? _timer;
   static bool _busy = false;
   // Pánicos con un SMS ya en marcha o ya mandado: send, la cola y resume pueden pedirlo a la vez.
@@ -44,6 +49,8 @@ class PanicOutbox {
   static final Set<String> _cancelled = {};
   // Rechazados para siempre: no se intentan más, ni por SMS.
   static final Set<String> _refused = {};
+  // El servidor ya los tiene.
+  static final Set<String> _received = {};
   // La pantalla que está mirando cada pánico.
   static final Map<String, ValueNotifier<PanicProgress>> _live = {};
 
@@ -127,6 +134,7 @@ class PanicOutbox {
   /// "Fue un error": el pánico ya salió (o saldrá igual); solo se anota.
   static Future<void> cancel(String id) async {
     _cancelled.add(id);
+    unawaited(PanicLane.cancel(id)); // si el SMS ya iba saliendo, deja de repetirse
     var queued = false;
     await _edit((l) {
       for (final e in l.where((e) => e['id'] == id)) {
@@ -138,11 +146,13 @@ class PanicOutbox {
 
   /// Al abrir la pantalla: lo que quedó pendiente de la vez pasada se reintenta.
   static Future<void> resume() async {
+    // Los SMS que ya son del teléfono, aunque su pánico ya haya salido de la cola.
+    unawaited(PanicLane.resumeSms());
     final l = _load(await _prefs());
     if (l.isEmpty) return;
     _ensureTimer();
     for (final e in l) {
-      if (e['sms'] != true) unawaited(_backup(e, queued: true));
+      unawaited(_backup(e, queued: true)); // no hace nada si su SMS ya lo lleva el teléfono
     }
   }
 
@@ -216,12 +226,14 @@ class PanicOutbox {
       ErrorReporter.report(ex, st, area: 'panico');
       if (!panicRefusedForever(ex.code)) return 'retry';
       _refused.add(id);
+      unawaited(PanicLane.markRefused(id, ex.message)); // si el SMS ya iba saliendo, deja de repetirse
       await _leave(id);
       _tell(id, (p) => p.copyWith(refused: true, serverMessage: ex.message));
       return 'refused';
     } catch (_) {
       return 'offline';
     }
+    _received.add(id);
     _tell(id, (p) => p.copyWith(receivedAt: DateTime.now()));
     if (await _leave(id)) await _sendCancel(id);
     unawaited(_evidence(e));
@@ -281,7 +293,10 @@ class PanicOutbox {
     }
   }
 
-  /// Un solo SMS por pánico. Si no llegó a salir (atendido, sin números o falló) se puede volver a pedir.
+  static Future<void> _follow(String id, DateTime start) => PanicLane.followSms(id, start,
+      onSms: (p) => _tell(id, (q) => q.withSmsOf(p)), received: () => _received.contains(id));
+
+  /// Un solo encargo de SMS por pánico. Si no se llegó a pedir (atendido o sin números) se puede volver a pedir.
   static Future<void> _backup(Map<String, dynamic> e, {required bool queued}) async {
     final id = e['id'] as String;
     if (!NativeAlarm.available || e['sms'] == true || _noSms(e)) return;
@@ -330,23 +345,23 @@ class PanicOutbox {
     }
     final lat = (e['lat'] as num?)?.toDouble();
     final lng = (e['lng'] as num?)?.toDouble();
-    final text = panicSmsText(
-      name: (e['name'] as String?) ?? 'Alguien',
-      site: (e['site_name'] as String?) ?? 'un sitio',
-      start: start,
-      queued: queued,
-      pos: lat != null && lng != null
-          ? Place(lat: lat, lng: lng, at: DateTime.tryParse('${e['pos_at']}'))
-          : await rememberedPlace(),
-      now: DateTime.now(),
-      phone: e['phone'] as String?,
-    );
-    _tell(id, (p) => p.copyWith(smsSending: true));
-    final sent = await smsSender(numbers, text);
-    _tell(id, (p) => sent > 0
-        ? p.copyWith(smsSending: false, smsAt: DateTime.now(), smsCount: sent, smsFail: '')
-        : p.copyWith(smsSending: false, smsFail: sent < 0 ? 'permiso' : 'otro'));
-    if (sent <= 0) return false;
+    final pos = lat != null && lng != null ? Place(lat: lat, lng: lng, at: DateTime.tryParse('${e['pos_at']}')) : await rememberedPlace();
+    String text(bool queued) => panicSmsText(
+          name: (e['name'] as String?) ?? 'Alguien',
+          site: (e['site_name'] as String?) ?? 'un sitio',
+          start: start,
+          queued: queued,
+          pos: pos,
+          now: DateTime.now(),
+          phone: e['phone'] as String?,
+        );
+    // Desde aquí el SMS es del teléfono: él sabe a quién se le mandó y a quién le falta por no haber línea.
+    if (!await smsStart(id: id, pressedAt: start, numbers: numbers, text: text(queued), textReceived: text(false))) {
+      _tell(id, (p) => p.copyWith(smsFail: 'otro'));
+      return false;
+    }
+    if (!queued) await PanicLane.markSent(id);
+    unawaited(_follow(id, start));
     // Si sigue en cola, se anota para no repetir el SMS cada vez que se abre la app.
     await _edit((l) {
       for (final x in l.where((x) => x['id'] == id)) {

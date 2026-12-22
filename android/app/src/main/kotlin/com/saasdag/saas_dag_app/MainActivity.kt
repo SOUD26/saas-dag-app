@@ -92,16 +92,21 @@ class MainActivity : FlutterActivity() {
                     if (!tryStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) openAppDetails()
                     result.success(true)
                 }
-                "sendSms" -> {
-                    val nums = call.argument<List<String>>("numbers") ?: emptyList()
+                // SMS de un pánico que manda la app (supervisor, o guarda sin llave): el carril lleva SOLO el SMS, con la
+                // misma cuenta por número y la misma repetición. Cómo va: `panicLaneStatus`.
+                "panicSmsStart" -> {
+                    val id = call.argument<String>("id")
                     val text = call.argument<String>("text") ?: ""
-                    // Un solo camino para el SMS de pánico (PanicLaneNet.sms): cuenta los que Android CONFIRMÓ, no los
-                    // intentos. Espera la confirmación fuera del hilo de la pantalla (-1 = sin permiso).
-                    Thread {
-                        val r = PanicLaneNet.sms(applicationContext, nums, text)
-                        val n = if (r.fail == PanicLaneNet.SmsFail.NO_PERMISSION) -1 else r.sent
-                        runOnUiThread { result.success(n) }
-                    }.start()
+                    val saved = !id.isNullOrEmpty() && PanicLaneStore.add(this, org.json.JSONObject()
+                        .put("id", id)
+                        .put("sms_only", true)
+                        .put("pressed_at", call.argument<Long>("pressed_at") ?: System.currentTimeMillis())
+                        .put("sms_from", System.currentTimeMillis())
+                        .put("numbers", org.json.JSONArray((call.argument<List<String>>("numbers") ?: emptyList()).distinct()))
+                        .put("sms_not_received", text)
+                        .put("sms_unattended", call.argument<String>("text_received") ?: text))
+                    if (saved) PanicLaneService.kick(this)
+                    result.success(saved)
                 }
                 // ---------- Carril propio del pánico (PanicLaneService) ----------
                 // La llave del teléfono y la dirección del servidor: con eso el carril manda sin sesión.
@@ -151,17 +156,14 @@ class MainActivity : FlutterActivity() {
                         "pressed_at" to o.optLong("pressed_at"),
                         "sent_at" to o.optLong("sent_at"),
                         "site_name" to o.optString("site_name"),
-                        "sms_at" to o.optLong("sms_at"),
-                        "sms_count" to o.optInt("sms_count"),
-                        "sms_sending" to o.optBoolean("sms_sending"),
-                        "sms_fail" to o.optString("sms_fail"),
                         "refused" to o.optBoolean("refused"),
                         "key_bad" to o.optBoolean("key_bad"),
                         "server_message" to o.optString("server_message"),
                         "attended" to o.optBoolean("attended"),
                         "attended_name" to o.optString("attended_name"),
+                        "closed" to o.optBoolean("closed"),
                         "online" to PanicLaneNet.online(this),
-                    ))
+                    ) + PanicLaneStore.smsStatus(o, System.currentTimeMillis()))
                 }
                 // "Fue un error": el pánico sigue saliendo; solo se evita el SMS.
                 "panicLaneCancel" -> {
@@ -197,6 +199,10 @@ class MainActivity : FlutterActivity() {
                         "lat" to if (o.isNull("lat")) null else o.optDouble("lat"),
                         "lng" to if (o.isNull("lng")) null else o.optDouble("lng"),
                     )
+                })
+                // SMS pedidos por la app que quedaron a medias al cerrarse: ella vuelve a preguntar si ya atienden.
+                "panicSmsPending" -> result.success(PanicLaneStore.smsForApp(this).map { o ->
+                    mapOf("id" to o.optString("id"), "pressed_at" to o.optLong("pressed_at"))
                 })
                 // Al abrir la app: si quedó un pánico a medias, el servicio sigue con él.
                 "panicLaneResume" -> {

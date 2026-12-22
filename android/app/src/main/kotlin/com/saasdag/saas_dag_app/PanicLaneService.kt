@@ -29,7 +29,8 @@ import java.util.Locale
  * Ahora cada pánico presionado se guarda en un archivo propio (PanicLaneStore) y ESTE servicio lo saca:
  *  - con la llave del teléfono, como visitante (`panic_lane`): no depende de la sesión;
  *  - con su propio reloj y el procesador despierto: no depende de la pantalla ni de que la app siga abierta;
- *  - reintento cada 10 s; SMS a toda la cadena a los 12 s, o ya si no hay internet; SMS a los 2 min sin atender;
+ *  - reintento cada 10 s; un SMS a cada número de la cadena a los 12 s, o ya si no hay internet, o a los 2 min sin atender;
+ *    solo se repite si no había línea; el SMS y el internet no se esperan entre sí;
  *  - anota solo lo que de verdad pasó (el servidor contestó, Android confirmó el SMS): eso lee la pantalla.
  * Qué toca en cada momento lo decide UNA regla: PanicLaneRule.
  *
@@ -140,6 +141,8 @@ class PanicLaneService : Service() {
                     ensureChannel(c)
                     val until = SystemClock.elapsedRealtime() + DIRECT_MS
                     while (PanicLaneWork.pass(c).pending && SystemClock.elapsedRealtime() < until) Thread.sleep(1_000L)
+                    // Lo que va saliendo por internet tiene su propio límite (8 s): no se le corta a la mitad.
+                    while (PanicLaneWork.busy() && SystemClock.elapsedRealtime() < until + 10_000L) Thread.sleep(200L)
                     showNotice(c, ongoing = false)
                 } finally {
                     try { if (wake?.isHeld == true) wake.release() } catch (_: Exception) {}
@@ -212,8 +215,7 @@ class PanicLaneService : Service() {
             val all = PanicLaneStore.all(context)
             val o = all.lastOrNull { PanicLaneRule.unresolved(PanicLaneStore.rule(it), now) } ?: all.lastOrNull()
                 ?: return "Sin pánicos pendientes."
-            return PanicLaneRule.notice(PanicLaneStore.rule(o), now, o.optString("sms_fail") == "linea",
-                o.optString("attended_name"), own = PanicLaneStore.isOwn(context, o)) { hm(context, it) }
+            return PanicLaneRule.notice(PanicLaneStore.rule(o), now, o.optString("attended_name"), own = PanicLaneStore.isOwn(context, o)) { hm(context, it) }
         }
 
         private fun notification(context: Context, text: String, ongoing: Boolean = true): Notification {

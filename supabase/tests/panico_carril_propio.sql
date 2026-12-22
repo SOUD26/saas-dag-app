@@ -184,5 +184,48 @@ begin
     r := pg_temp.t(r, 'A0 existe panic_events.attended_role', false);
   end if;
 
+  -- ===== 4b. El aviso al guarda: monitoreo atiende a distancia, supervisor y administración van =====
+  foreach quien in array array[mon, sup, adm] loop
+    update public.panic_events set attended_by = null, attended_name = null, attended_at = null where id = p5;
+    delete from public.push_outbox where user_id = a;
+    perform pg_temp.como(quien);
+    perform public.attend_panic(p5);
+    reset role;
+    select string_agg(title || ' ' || body, ' / ') into v from public.push_outbox where user_id = a and kind = 'alert_response';
+    r := pg_temp.t(r, 'M8 ' || case when quien = mon then 'monitoreo: el aviso no dice que alguien va' else 'quien va: el aviso dice que va' end
+      || '  [' || coalesce(v, 'nada') || ']',
+      v is not null and (v ~* 'va hacia usted|en camino|llega a las') = (quien <> mon));
+  end loop;
+
+  -- ===== 5. A cuántos se les confirmó el SMS (lo cuenta el teléfono; lo ve quien abre el caso) =====
+  if pg_temp.existe('public.panic_lane_sms') then
+    -- p5 lo presionó el guarda A; la llave de B no puede hablar de él, ni una inventada, ni el supervisor.
+    perform pg_temp.anon();
+    v := pg_temp.code(format('select public.panic_lane_sms(%L, %L, 1, 3, now())', tk_b, p5));
+    r := pg_temp.t(r, 'N1 la llave de otro guarda no anota en este pánico  [' || v || ']', v = '42501');
+    v := pg_temp.code(format('select public.panic_lane_sms(%L, %L, 1, 3, now())', 'inventada', p5));
+    r := pg_temp.t(r, 'N2 una llave inventada tampoco  [' || v || ']', v = '42501');
+    v := pg_temp.code(format('select public.panic_sms_report(%L, 1, 3, now())', p5));
+    r := pg_temp.t(r, 'N3 la puerta con sesión no se abre sin sesión  [' || v || ']', v = '42501');
+    v := pg_temp.code(format('select public.panic_lane_sms(%L, %L, 4, 3, now())', tk_a, p5));
+    r := pg_temp.t(r, 'N4 no pueden confirmar más de los que se mandaron  [' || v || ']', v = '22023');
+    perform public.panic_lane_sms(tk_a, p5, 1, 3, now());
+    reset role;
+    perform pg_temp.como(sup);
+    execute 'select sms_confirmed || ''/'' || sms_total from public.panic_events where id = $1' into v using p5;
+    r := pg_temp.t(r, 'N5 el supervisor del sitio lee la cuenta  [' || coalesce(v, 'nada') || ']', v = '1/3');
+    v := pg_temp.code(format('select public.panic_sms_report(%L, 3, 3, now())', p5));
+    r := pg_temp.t(r, 'N6 solo quien presionó dice la cuenta  [' || v || ']', v = '42501');
+    reset role;
+    perform pg_temp.como(a);
+    perform public.panic_sms_report(p5, 3, 3, now());
+    perform public.panic_sms_report(p5, 2, 3, now());
+    reset role;
+    execute 'select sms_confirmed || ''/'' || sms_total from public.panic_events where id = $1' into v using p5;
+    r := pg_temp.t(r, 'N7 la confirmación tardía sube la cuenta, y una respuesta cruzada no la baja  [' || v || ']', v = '3/3');
+  else
+    r := pg_temp.t(r, 'N0 existe public.panic_lane_sms (el caso sabe a cuántos se les confirmó el SMS)', false);
+  end if;
+
   raise exception E'\nINFORME:%', r;
 end $$;

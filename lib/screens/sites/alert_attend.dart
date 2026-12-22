@@ -36,6 +36,8 @@ String? attendSummary(Map<String, dynamic> a) {
   final name = (a['attend_name'] as String?) ?? 'Alguien';
   final eta = attendHm(a['attend_eta'] as String?);
   switch (a['attend_state']) {
+    case 'en_camino' when a['source'] == 'panic':
+      return 'Lo atiende: $name${eta.isEmpty ? '' : ' · llegada antes de $eta'}';
     case 'en_camino':
       return 'En camino: $name${eta.isEmpty ? '' : ' · llega $eta'}';
     case 'tomada':
@@ -128,6 +130,10 @@ Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = 
   final name = (a?['attend_name'] as String?) ?? 'Alguien';
   final eta = attendHm(a?['attend_eta'] as String?);
   final (IconData, Color, String) v = switch (st) {
+    // Un pánico también lo atiende monitoreo, que no se mueve de su puesto, y la alerta no dice qué rol fue: aquí se dice
+    // solo lo que vale para los dos. Quién va de verdad lo dice PanicHelpStatus (panic_events.attended_role).
+    'en_camino' when a?['source'] == 'panic' =>
+      (Icons.support_agent_rounded, kYellow, '$name lo atiende. Alguien debe marcar "Llegué al sitio"${eta.isEmpty ? '' : ' antes de las $eta'}.'),
     'en_camino' => (Icons.directions_walk_rounded, kYellow, '$name va en camino${eta.isEmpty ? '' : ' · llega a las $eta'}. Debe marcar "Llegué al sitio".'),
     'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
     'tarde' => (Icons.warning_amber_rounded, AppColors.danger, '$name no cumplió a tiempo. La alerta volvió a rojo y está en manos del administrador.'),

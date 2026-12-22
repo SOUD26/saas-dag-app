@@ -421,6 +421,7 @@ class _CasePanelState extends State<CasePanel> {
   Map<String, dynamic>? _cons;
   List<Map<String, dynamic>> _consEvents = [];
   List<Map<String, dynamic>> _rings = [];
+  Map<String, dynamic>? _sms;
   AlertReturn? _return;
   String? _guardName;
   String? _photoUrl;
@@ -451,7 +452,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, changed_at, changed_name, '
-              'change_reason, reopen_count, resolved_at, source, title, detail, created_at, photo_path, case_no')
+              'change_reason, reopen_count, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no')
           .eq('id', widget.alertId)
           .maybeSingle());
       final evF = runOnce(supabase
@@ -505,11 +506,17 @@ class _CasePanelState extends State<CasePanel> {
           : runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId})).then<List<Map<String, dynamic>>>(
               (v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)],
               onError: (_) => const <Map<String, dynamic>>[]);
+      // Pánico: a cuántos se les confirmó el SMS que mandó el teléfono (lo dice el teléfono; null = no mandó).
+      final smsF = !seesRings || a?['source'] != 'panic' || a?['source_id'] == null
+          ? Future<Map<String, dynamic>?>.value()
+          : runOnce(supabase.from('panic_events').select().eq('id', a!['source_id'] as Object).maybeSingle())
+              .then<Map<String, dynamic>?>((v) => v, onError: (_) => _sms);
       // Alerta de presencia: si la causa terminó sola, cuánto duró y qué dijeron el guarda y su teléfono.
       final returnF = a?['source'] != 'presence'
           ? Future<AlertReturn?>.value()
           : AlertReturn.load(widget.alertId).then<AlertReturn?>((v) => v, onError: (_) => _return);
-      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF, returnF]);
+      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF, returnF, smsF]);
+      final sms = await smsF;
       final ret = await returnF;
       final rings = await ringsF;
       final guardName = await nameF;
@@ -521,6 +528,7 @@ class _CasePanelState extends State<CasePanel> {
         _cons = cons;
         _consEvents = consEv;
         _rings = rings;
+        _sms = sms;
         _return = ret;
         _role = role;
         _a = a == null ? null : Map<String, dynamic>.from(a);
@@ -770,6 +778,7 @@ class _CasePanelState extends State<CasePanel> {
         if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
         if (_return != null) ...[const SizedBox(height: 8), AlertReturnCard(info: _return!)],
         CaseRings(rings: _rings),
+        CasePanicSms(panic: _sms),
         if (_events.isNotEmpty)
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../config.dart';
 import '../errors/error_reporter.dart';
@@ -18,6 +19,10 @@ import 'panic_ticket.dart';
 /// Cualquier otro error es pasajero: el pánico se sigue intentando.
 bool panicRefusedForever(String? code) => code == '22023';
 
+/// Cómo se cuenta el SMS de respaldo, igual para quien presionó y para quien ve el caso. Que la red no confirme no es que
+/// no llegó (el 2026-12-22 llegaron 3 y la red solo confirmó 1): se dicen los dos números.
+String panicSmsCount(int ok, int sent) => 'enviado a $sent, confirmado a $ok';
+
 /// Cómo va un pánico presionado, con lo que DE VERDAD pasó: el servidor contestó, Android confirmó el SMS.
 /// La pantalla solo dice "recibido" o "mensaje enviado" cuando esto lo dice (antes decía "PÁNICO ENVIADO" al tocar).
 @immutable
@@ -26,8 +31,10 @@ class PanicProgress {
     required this.pressedAt,
     this.receivedAt,
     this.smsAt,
-    this.smsCount = 0,
+    this.smsOk = 0,
+    this.smsSent = 0,
     this.smsSending = false,
+    this.smsPending = false,
     this.smsFail = '',
     this.refused = false,
     this.keyBad = false,
@@ -35,6 +42,7 @@ class PanicProgress {
     this.online = true,
     this.onlyWhileOpen = false,
     this.attendedName = '',
+    this.closed = false,
   });
 
   /// Recién presionado. En la web no hay mensaje de texto de respaldo: se dice desde el primer segundo.
@@ -50,10 +58,18 @@ class PanicProgress {
   /// El servidor lo recibió (hora de este teléfono).
   final DateTime? receivedAt;
 
-  /// Android confirmó que el SMS salió.
+  /// Hora del primer SMS que la red confirmó.
   final DateTime? smsAt;
-  final int smsCount;
+
+  /// A cuántos números se les confirmó, y a cuántos se les mandó.
+  final int smsOk;
+  final int smsSent;
+
+  /// Hay mensajes entregados a Android y la red todavía no contesta.
   final bool smsSending;
+
+  /// Hay mensajes que no han salido (sin línea) y el teléfono los va a mandar; pasado el tiempo, ya no.
+  final bool smsPending;
 
   /// '' | 'linea' (sin señal de llamadas) | 'permiso' | 'numeros' | 'web' (no existe en el navegador) | 'otro'
   final String smsFail;
@@ -72,24 +88,26 @@ class PanicProgress {
   /// Quién lo atiende, si el carril del teléfono lo supo (sirve sin sesión). Vacío = no se sabe.
   final String attendedName;
 
+  /// El caso ya se cerró, si el carril del teléfono lo supo.
+  final bool closed;
+
   bool get received => receivedAt != null;
 
   PanicProgress copyWith({
     DateTime? receivedAt,
     bool? refused,
     String? serverMessage,
-    DateTime? smsAt,
-    int? smsCount,
-    bool? smsSending,
     String? smsFail,
     bool? onlyWhileOpen,
   }) =>
       PanicProgress(
         pressedAt: pressedAt,
         receivedAt: receivedAt ?? this.receivedAt,
-        smsAt: smsAt ?? this.smsAt,
-        smsCount: smsCount ?? this.smsCount,
-        smsSending: smsSending ?? this.smsSending,
+        smsAt: smsAt,
+        smsOk: smsOk,
+        smsSent: smsSent,
+        smsSending: smsSending,
+        smsPending: smsPending,
         smsFail: smsFail ?? this.smsFail,
         refused: refused ?? this.refused,
         keyBad: keyBad,
@@ -97,6 +115,26 @@ class PanicProgress {
         online: online,
         onlyWhileOpen: onlyWhileOpen ?? this.onlyWhileOpen,
         attendedName: attendedName,
+        closed: closed,
+      );
+
+  /// Lo del SMS sale de [p] (el teléfono); lo demás se queda como está (lo lleva la app).
+  PanicProgress withSmsOf(PanicProgress p) => PanicProgress(
+        pressedAt: pressedAt,
+        receivedAt: receivedAt,
+        smsAt: p.smsAt,
+        smsOk: p.smsOk,
+        smsSent: p.smsSent,
+        smsSending: p.smsSending,
+        smsPending: p.smsPending,
+        smsFail: p.smsFail,
+        refused: refused,
+        keyBad: keyBad,
+        serverMessage: serverMessage,
+        online: online,
+        onlyWhileOpen: onlyWhileOpen,
+        attendedName: attendedName,
+        closed: closed,
       );
 
   static PanicProgress fromNative(Map<Object?, Object?> m, {required DateTime fallbackPressed}) {
@@ -105,26 +143,36 @@ class PanicProgress {
       pressedAt: at(m['pressed_at']) ?? fallbackPressed,
       receivedAt: at(m['sent_at']),
       smsAt: at(m['sms_at']),
-      smsCount: (m['sms_count'] as int?) ?? 0,
+      smsOk: (m['sms_ok'] as int?) ?? 0,
+      smsSent: (m['sms_sent'] as int?) ?? 0,
       smsSending: m['sms_sending'] == true,
+      smsPending: m['sms_pending'] == true,
       smsFail: (m['sms_fail'] as String?) ?? '',
       refused: m['refused'] == true,
       keyBad: m['key_bad'] == true,
       serverMessage: (m['server_message'] as String?) ?? '',
       online: m['online'] != false,
       attendedName: (m['attended_name'] as String?) ?? '',
+      closed: m['closed'] == true,
     );
   }
 
-  String get _people => '$smsCount ${smsCount == 1 ? 'persona' : 'personas'}';
+  /// "Mensaje de texto: enviado a 3, confirmado a 1." Mientras nadie confirma y todavía están saliendo, no se cuenta:
+  /// pueden resultar "sin línea".
+  String get _sms {
+    if (smsSent == 0 || (smsOk == 0 && smsSending)) return '';
+    return 'Mensaje de texto: ${panicSmsCount(smsOk, smsSent)}.'
+        '${smsOk > 0 && smsOk < smsSent ? ' La red no siempre avisa aunque el mensaje llegue.' : ''}';
+  }
 
   /// Título corto en mayúsculas para la pantalla roja.
   String get title {
     if (refused) return 'NO SE PUDO ENVIAR';
     if (received) return 'PÁNICO RECIBIDO';
-    if (smsAt != null) return 'MENSAJE ENVIADO';
+    if (smsOk > 0) return 'MENSAJE ENVIADO';
     if (smsSending) return 'ENVIANDO POR MENSAJE…';
     if (smsFail == 'linea') return 'SIN SEÑAL: NO HA SALIDO';
+    if (smsSent > 0) return 'MENSAJE SIN CONFIRMAR';
     return 'ENVIANDO PÁNICO…';
   }
 
@@ -146,12 +194,12 @@ class PanicProgress {
     if (refused) {
       return '${serverMessage.isEmpty ? 'El sistema no aceptó el pánico.' : serverMessage} Llame ahora: las llamadas sí funcionan.';
     }
-    final sms = smsAt == null ? '' : 'Mensaje enviado a las ${timeOf(smsAt!)} a $_people.';
+    final sms = _sms;
     if (received) {
       return 'El sistema lo recibió a las ${timeOf(receivedAt!)}.${sms.isEmpty ? '' : ' $sms'} '
           '${attendedName.isEmpty ? 'Aquí verá quién lo atiende.' : 'Lo atiende $attendedName.'} Póngase a salvo y llame si puede.';
     }
-    if (smsAt != null) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
+    if (smsOk > 0) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
     if (smsSending) return 'No llega por internet: está saliendo un mensaje de texto a quienes pueden ayudarle.';
     switch (smsFail) {
       case 'linea':
@@ -164,7 +212,8 @@ class PanicProgress {
       case 'web':
         return 'Todavía no llega al sistema: se sigue intentando solo. Aquí no hay mensaje de texto de respaldo: llame ahora.';
       case 'otro':
-        return 'Por internet todavía no llega y el mensaje de texto no pudo salir. Se sigue intentando solo. Llame ahora.';
+        return 'Por internet todavía no llega y la red no confirma el mensaje de texto. ${sms.isEmpty ? '' : '$sms '}'
+            'Se sigue intentando solo. Llame ahora.';
     }
     return online
         ? 'Todavía no llega al sistema: se sigue intentando solo.'
@@ -205,20 +254,182 @@ class PanicLane {
         false;
   }
 
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function(String? siteId) readInfo = _readInfo;
+
+  static Future<Map<String, dynamic>> _readInfo(String? siteId) async => Map<String, dynamic>.from(
+      await supabase.rpc('panic_lane_info', params: {'p_site': siteId}).timeout(const Duration(seconds: 8)) as Map);
+
   /// Con señal: guarda en el teléfono a qué sitio va el pánico y a quién va el SMS (toda la cadena).
-  /// La regla vive en el servidor (`panic_lane_info`); aquí solo se guarda su respuesta.
-  static Future<void> warm(String uid, {String? siteId}) async {
+  /// La regla vive en el servidor (`panic_lane_info`); aquí solo se guarda su respuesta. false = no se pudo.
+  static Future<bool> warm(String uid, {String? siteId}) async {
     try {
-      final r = await supabase.rpc('panic_lane_info', params: {'p_site': siteId}).timeout(const Duration(seconds: 8));
-      final m = Map<String, dynamic>.from(r as Map);
+      final m = await readInfo(siteId);
       final numbers = <String>{
         for (final c in (m['contacts'] as List? ?? const []))
           if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
       }.toList();
       await (await SharedPreferences.getInstance()).setString(_infoKey, jsonEncode({'uid': uid, ...m}));
       await _call<bool>('panicLaneContacts', {'numbers': numbers});
+      return true;
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'carril-panico-contactos'); // queda lo guardado antes
+      return false;
+    }
+  }
+
+  /// UNA regla para "la lista de números está vieja": pasaron 5 min desde la última vez que el servidor la dio, o
+  /// cambió el guarda o el sitio. Tiene su propio reloj: antes dependía del refresco general de la pantalla, que cada
+  /// uso de la app volvía a poner en cero, y la lista podía no renovarse en todo el turno.
+  @visibleForTesting
+  static bool contactsOld({required DateTime? freshAt, required String? freshFor, required String now, required DateTime at}) =>
+      freshAt == null || freshFor != now || at.difference(freshAt).abs() >= const Duration(minutes: 5);
+
+  static DateTime? _freshAt;
+  static String? _freshFor;
+  static bool _warming = false;
+
+  /// Renueva la lista si está vieja, o ya con [force] (al abrir, al volver a la app, al iniciar turno). Si no se
+  /// pudo, sigue contando como vieja: la próxima vuelta lo intenta otra vez.
+  static Future<void> keepFresh(String uid, {String? siteId, bool force = false}) async {
+    final key = '$uid/$siteId';
+    if (_warming || (!force && !contactsOld(freshAt: _freshAt, freshFor: _freshFor, now: key, at: DateTime.now()))) return;
+    _warming = true;
+    try {
+      if (await warm(uid, siteId: siteId)) {
+        _freshAt = DateTime.now();
+        _freshFor = key;
+      } else {
+        _freshAt = null;
+      }
+    } finally {
+      _warming = false;
+    }
+  }
+
+  // ───── SMS de un pánico que manda la app (supervisor, o guarda sin llave) ─────
+
+  /// El teléfono lleva el SMS: a quién se le mandó, a quién se le confirmó y a quién repetirle por falta de línea.
+  /// [text] mientras el pánico no llega al sistema;
+  /// [textReceived] cuando ya llegó y nadie lo atiende. false = no se pudo guardar en el teléfono.
+  static Future<bool> startSms(
+          {required String id, required DateTime pressedAt, required List<String> numbers, required String text, required String textReceived}) async =>
+      await _call<bool>('panicSmsStart', {
+        'id': id,
+        'pressed_at': pressedAt.millisecondsSinceEpoch,
+        'numbers': numbers,
+        'text': text,
+        'text_received': textReceived,
+      }) ??
+      false;
+
+  /// Lo que habla con el servidor, separado para poder probarlo sin él.
+  @visibleForTesting
+  static Future<Map<String, dynamic>?> Function(String id) readPanic = _readPanic;
+  @visibleForTesting
+  static Future<void> Function(String id, PanicProgress p) reportSms = _reportSms;
+  @visibleForTesting
+  static Duration smsLook = const Duration(seconds: 1), smsAsk = const Duration(seconds: 10);
+
+  static Future<Map<String, dynamic>?> _readPanic(String id) =>
+      supabase.from('panic_events').select('attended_at, closed_at').eq('id', id).maybeSingle().timeout(const Duration(seconds: 8));
+
+  static Future<void> _reportSms(String id, PanicProgress p) => supabase.rpc('panic_sms_report', params: {
+        'p_id': id,
+        'p_confirmed': p.smsOk,
+        'p_total': p.smsSent,
+        'p_at': p.smsAt?.toUtc().toIso8601String(),
+      }).timeout(const Duration(seconds: 8));
+
+  static final Set<String> _following = {};
+
+  /// Sigue ese SMS mientras la app viva: cuenta en [onSms] lo que confirma la red, avisa al teléfono en cuanto alguien
+  /// atiende el pánico (para que no mande los que faltan por no tener línea) y le dice la cuenta al caso. Termina solo; el mismo pánico no se sigue dos veces.
+  /// [received] = la app ya sabe que llegó al sistema (si no, lo dice el servidor al preguntarle).
+  static Future<void> followSms(String id, DateTime pressedAt, {void Function(PanicProgress p)? onSms, bool Function()? received}) async {
+    if (!_following.add(id)) return;
+    try {
+      await _followSms(id, pressedAt, onSms, received);
+    } finally {
+      _following.remove(id);
+    }
+  }
+
+  static Future<void> _followSms(
+      String id, DateTime pressedAt, void Function(PanicProgress p)? onSms, bool Function()? received) async {
+    final until = DateTime.now().add(const Duration(minutes: 12));
+    var inSystem = false, attended = false;
+    var told = '';
+    var asking = false, telling = false;
+    final failed = <String>{}; // cada error se informa una vez, no cada 10 s
+
+    void note(Object e, StackTrace st, String area) {
+      if (e is PostgrestException && failed.add('$area ${e.code}')) ErrorReporter.report(e, st, area: area);
+      // Lo demás es sin señal: se vuelve a intentar en la siguiente vuelta.
+    }
+
+    Future<void> arrived() async {
+      if (inSystem) return;
+      inSystem = true;
+      await markSent(id);
+    }
+
+    // El freno: nada más puede atrasarlo ni impedirlo (revisión del PR 191, F1).
+    Future<void> ask() async {
+      asking = true;
+      try {
+        if (received?.call() ?? false) await arrived();
+        final r = await readPanic(id);
+        if (r == null) return;
+        await arrived();
+        if (r['attended_at'] == null && r['closed_at'] == null) return;
+        attended = true;
+        await _call<bool>('panicLaneMarkAttended', {'id': id});
+      } catch (e, st) {
+        note(e, st, 'panico-sms-atendido');
+      } finally {
+        asking = false;
+      }
+    }
+
+    // La cuenta para el caso: solo una anotación, va aparte.
+    Future<void> tell(PanicProgress p, String count) async {
+      telling = true;
+      try {
+        await reportSms(id, p);
+        told = count;
+      } catch (e, st) {
+        note(e, st, 'panico-sms-cuenta');
+        if (e is PostgrestException && (e.code == '42501' || e.code == '22023')) told = count; // no cambia por insistir
+      } finally {
+        telling = false;
+      }
+    }
+
+    var next = DateTime.now();
+    while (DateTime.now().isBefore(until)) {
+      final p = await status(id, pressedAt: pressedAt);
+      if (p == null) return;
+      onSms?.call(p);
+      final count = '${p.smsOk}/${p.smsSent}';
+      if (!DateTime.now().isBefore(next)) {
+        next = DateTime.now().add(smsAsk);
+        if (!attended && !asking) unawaited(ask());
+        // Con todos sin respuesta todavía pueden resultar "sin línea": no se le dice al caso que salieron.
+        if (inSystem && !telling && p.smsSent > 0 && (p.smsOk > 0 || !p.smsSending) && count != told) unawaited(tell(p, count));
+      }
+      final settled = !p.smsPending && !p.smsSending;
+      if (settled && inSystem && (p.smsSent == 0 || count == told)) return;
+      await Future<void>.delayed(smsLook);
+    }
+  }
+
+  /// Al abrir la app: los SMS que ella había pedido y el teléfono siguió mandando solo se vuelven a seguir. Sin esto nadie
+  /// le decía al teléfono que ya atienden el pánico (revisión del PR 191, F2).
+  static Future<void> resumeSms() async {
+    final rows = await _call<List<Object?>>('panicSmsPending') ?? const [];
+    for (final m in rows.whereType<Map<Object?, Object?>>()) {
+      unawaited(followSms(m['id'] as String, DateTime.fromMillisecondsSinceEpoch(m['pressed_at'] as int)));
     }
   }
 
