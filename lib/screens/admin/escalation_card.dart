@@ -57,7 +57,7 @@ class _EscalationCardState extends State<EscalationCard> {
   Future<void> _editCover() => _edit(
       rpc: 'set_cover_arrival_minutes',
       title: 'Minutos para llegar a cubrir',
-      label: 'Minutos para marcar "Llegué al sitio" (5 a 480)',
+      label: 'Minutos para llegar al sitio (5 a 480)',
       current: _cover ?? 45,
       min: 5,
       max: 480,
@@ -167,7 +167,7 @@ class _EscalationCardState extends State<EscalationCard> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Cubrieron y no llegaron', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 Text(
-                    'Debe marcar "Llegué al sitio" con el GPS dentro del sitio. Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
+                    'La llegada se marca sola al entrar al sitio con el GPS encendido. En un sitio sin GPS se marca con el botón "Llegué al sitio" de la app. Si no llega en ${_cover ?? 45} minutos, se abre una alerta roja que sube al administrador y a monitoreo.',
                     style: const TextStyle(color: AppColors.muted, fontSize: 13)),
               ]),
             ),

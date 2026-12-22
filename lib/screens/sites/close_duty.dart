@@ -212,7 +212,11 @@ class ShiftClosureSection extends StatefulWidget {
     required this.startsAt,
     required this.endsAt,
     required this.onClosed,
+    this.doubleShift = false,
   });
+
+  /// Turno doble: tiene el puesto desde el turno anterior.
+  final bool doubleShift;
   final String shiftId;
   final String siteId;
   final String guardId;
@@ -251,7 +255,7 @@ class _ShiftClosureSectionState extends State<ShiftClosureSection> {
       final p = await loadDutyClosePreview(widget.siteId, widget.guardId);
       final holds = p != null &&
           p.since.isBefore(widget.endsAt) &&
-          p.since.isAfter(widget.startsAt.subtract(const Duration(hours: 2)));
+          (widget.doubleShift || p.since.isAfter(widget.startsAt.subtract(const Duration(hours: 2))));
       if (mounted) {
         setState(() {
           _closure = closure;

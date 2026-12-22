@@ -48,8 +48,9 @@ import 'guard_ui.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
+import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
-import '../supervisor/shift_cover.dart' show coverArrive;
+import '../supervisor/cover_arrive.dart' show coverAppHint, coverArrive, coverButtonHere, coverWebHint;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -362,12 +363,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void _syncDutyService() {
     final s = _s;
     if (s == null || !NativeAlarm.available) return;
-    final on = s.onDuty;
+    final on = s.reports; // de turno, o en camino a cubrir
     if (on == _dutyOn) return;
     _dutyOn = on;
     if (on) {
       _freshContacts(force: true); // empezó el turno: quién es su supervisor y sus compañeros pudo cambiar
-      NativeAlarm.dutyStart('${s.site?['name'] ?? 'su sitio'}');
+      NativeAlarm.dutyStart(s.reportsAt);
     } else {
       NativeAlarm.dutyStop();
     }
@@ -418,7 +419,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     unawaited(_claimPhone());
     _syncDutyService();
     // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
-    if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
+    if (!s.reports) unawaited(NativeAlarm.dutyStop());
     unawaited(_refreshGps());
     // El interruptor de ubicación del teléfono avisa al momento (no hay que esperar la vuelta de 45 s).
     try {
@@ -516,7 +517,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = _s;
     if (s == null) return;
     final last = s.lastRefresh;
-    if (last == null || DateTime.now().difference(last).inMinutes >= 10) {
+    if (last == null || s.coverOnWay != null || DateTime.now().difference(last).inMinutes >= 10) {
       await s.refresh();
     } else {
       await s.sync();
@@ -723,18 +724,139 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   }
 
   /// Selfie en el puesto: solo cámara (frontal), comprimida. Se guarda en el teléfono hasta que se pueda enviar.
-  Future<String?> _takeSelfie(String id) async {
+  /// Cancelar la foto detiene todo. Si la cámara falla y la foto era [optional] (hay GPS), se sigue sin ella: una cámara
+  /// dañada nunca bloquea el turno.
+  Future<({bool go, String? path})> _takeSelfie(String id, {bool optional = false}) async {
     try {
       final x = await ImagePicker().pickImage(
           source: ImageSource.camera, maxWidth: 1280, imageQuality: 60, preferredCameraDevice: CameraDevice.front);
-      if (x == null) return null;
-      return await keepPhoto(x.path, 'inicio_$id');
+      if (x == null) return (go: false, path: null);
+      return (go: true, path: await keepPhoto(x.path, 'inicio_$id'));
     } on Exception {
+      if (optional) return (go: true, path: null);
       if (mounted) {
         await showDone(context,
             title: 'No se pudo abrir la cámara', sub: 'Sin ubicación y sin selfie no se puede iniciar el turno.', color: gRed, icon: Icons.no_photography_rounded);
       }
-      return null;
+      return (go: false, path: null);
+    }
+  }
+
+  /// Registra el inicio de turno (GPS, y selfie si falta el GPS). Con [stay] es el segundo turno de quien ya tiene el puesto:
+  /// siempre pide la foto de la cara. Devuelve si quedó registrado o esperando señal.
+  Future<bool> _registerStart(GuardSession s, String siteId, {required bool withSelfie, bool stay = false}) async {
+    // Si la empresa exige teléfonos registrados, este debe estarlo (solo el inicio de turno).
+    if (!await ensurePhoneAllowed(context, siteId: siteId)) return false;
+    if (!mounted) return false;
+    final id = newId();
+    String? selfie;
+    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+    if (withSelfie || stay) {
+      if (companyId == null) return false;
+      final shot = await _takeSelfie(id, optional: !withSelfie);
+      if (!shot.go || !mounted) return false;
+      selfie = shot.path;
+    }
+    var pos = (lat: null as double?, lng: null as double?, acc: null as double?);
+    if (!withSelfie) pos = await _locate();
+    if (!mounted) return false;
+    // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
+    if (s.strictStart && (pos.lat == null || (pos.acc ?? 0) > 100)) {
+      if (selfie == null) {
+        if (companyId == null) return false;
+        final shot = await _takeSelfie(id);
+        if (!shot.go || !mounted) return false;
+        selfie = shot.path;
+      }
+      pos = (lat: null, lng: null, acc: null);
+    }
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'verification',
+      label: stay ? 'Sigo en el puesto' : 'Inicio de turno',
+      at: DateTime.now(),
+      params: {
+        'p_client_id': id,
+        'p_site_id': siteId,
+        'p_device_id': null,
+        'p_kind': 'shift_start',
+        'p_method': 'password_fallback',
+        'p_face_score': null,
+        'p_matched_guard_id': null,
+        'p_lat': pos.lat,
+        'p_lng': pos.lng,
+        'p_accuracy_m': pos.acc,
+        'p_fallback_reason': 'reconocimiento facial no instalado',
+        'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
+        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+        'p_phone_key': await PhoneId.get(),
+      },
+    ));
+    if (selfie != null) {
+      // Va después del inicio (la cola envía en orden): sube la selfie a la ruta que el servidor ya anotó.
+      await s.enqueue(GuardOp(
+        id: newId(),
+        kind: 'verif_photo',
+        label: stay ? 'Foto de "Sigo en el puesto"' : 'Selfie de inicio de turno',
+        at: DateTime.now(),
+        params: {
+          'local_path': selfie,
+          'path': '$companyId/$siteId/$id.jpg',
+          'p_verification_id': id,
+        },
+      ));
+    }
+    await s.sync();
+    if (!mounted) return false;
+    // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
+    final refusedOp = [...s.store.rejected, ...s.store.held].where((o) => o.id == id).toList();
+    if (refusedOp.isNotEmpty) {
+      final why = refusedOp.first.error ?? '';
+      if (why.contains('teléfono no registrado')) {
+        await showDone(context,
+            title: 'Este teléfono no puede iniciar turno aquí',
+            sub: 'Este sitio solo acepta teléfonos registrados. Su administrador ya fue avisado. '
+                'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
+            color: gRed,
+            icon: Icons.phonelink_lock_rounded);
+        if (mounted) await ensurePhoneAllowed(context, siteId: siteId);
+        return false;
+      }
+      await showDone(context,
+          title: 'El inicio de turno no se aceptó',
+          sub: s.strictStart
+              ? '$why\nSu supervisor ya fue avisado. Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'
+              : '$why\nSu supervisor ya fue avisado.${stay ? '' : ' Puede seguir y recibir su puesto.'}',
+          color: gOrange,
+          icon: Icons.error_rounded);
+      if (!mounted) return false;
+      if (s.strictStart || stay) return false;
+    } else if (s.store.results[id] != null) {
+      // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
+      // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
+      await s.store.markVerified(siteId);
+    }
+    return true;
+  }
+
+  bool _stayBusy = false;
+
+  /// "Sigo en el puesto": un toque y la foto. El puesto ya es suyo, así que no se vuelve a recibir.
+  Future<void> _confirmStay() async {
+    final s = _s;
+    final siteId = s?.siteId;
+    if (s == null || siteId == null || _stayBusy) return;
+    setState(() => _stayBusy = true);
+    try {
+      final gate = await _gpsOrSelfie(s);
+      if (!gate.go || !mounted) return;
+      if (!await _registerStart(s, siteId, withSelfie: gate.selfie, stay: true) || !mounted) return;
+      _changed();
+      await showDone(context,
+          title: 'Listo, sigue en el puesto',
+          sub: s.online ? 'Quedó registrado su segundo turno.' : 'No hay señal: se envía solo cuando vuelva.');
+    } finally {
+      if (mounted) setState(() => _stayBusy = false);
     }
   }
 
@@ -759,95 +881,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final siteId = site['site_id'] as String;
 
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
-    if (!s.store.recentlyVerified(siteId)) {
-      // Si la empresa exige teléfonos registrados, este debe estarlo (solo el inicio de turno).
-      if (!await ensurePhoneAllowed(context, siteId: siteId)) return;
-      if (!mounted) return;
-      final id = newId();
-      String? selfie;
-      final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
-      if (withSelfie) {
-        if (companyId == null) return;
-        selfie = await _takeSelfie(id);
-        if (selfie == null || !mounted) return;
-      }
-      var pos = (lat: null as double?, lng: null as double?, acc: null as double?);
-      if (!withSelfie) pos = await _locate();
-      if (!mounted) return;
-      // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
-      if (selfie == null && s.strictStart && (pos.lat == null || (pos.acc ?? 0) > 100)) {
-        if (companyId == null) return;
-        selfie = await _takeSelfie(id);
-        if (selfie == null || !mounted) return;
-        pos = (lat: null, lng: null, acc: null);
-      }
-      await s.enqueue(GuardOp(
-        id: id,
-        kind: 'verification',
-        label: 'Inicio de turno',
-        at: DateTime.now(),
-        params: {
-          'p_client_id': id,
-          'p_site_id': siteId,
-          'p_device_id': null,
-          'p_kind': 'shift_start',
-          'p_method': 'password_fallback',
-          'p_face_score': null,
-          'p_matched_guard_id': null,
-          'p_lat': pos.lat,
-          'p_lng': pos.lng,
-          'p_accuracy_m': pos.acc,
-          'p_fallback_reason': 'reconocimiento facial no instalado',
-          'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
-          'p_happened_at': DateTime.now().toUtc().toIso8601String(),
-          'p_phone_key': await PhoneId.get(),
-        },
-      ));
-      if (selfie != null) {
-        // Va después del inicio (la cola envía en orden): sube la selfie a la ruta que el servidor ya anotó.
-        await s.enqueue(GuardOp(
-          id: newId(),
-          kind: 'verif_photo',
-          label: 'Selfie de inicio de turno',
-          at: DateTime.now(),
-          params: {
-            'local_path': selfie,
-            'path': '$companyId/$siteId/$id.jpg',
-            'p_verification_id': id,
-          },
-        ));
-      }
-      await s.sync();
-      if (!mounted) return;
-      // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
-      final refusedOp = [...s.store.rejected, ...s.store.held].where((o) => o.id == id).toList();
-      if (refusedOp.isNotEmpty) {
-        final why = refusedOp.first.error ?? '';
-        if (why.contains('teléfono no registrado')) {
-          await showDone(context,
-              title: 'Este teléfono no puede iniciar turno aquí',
-              sub: 'Este sitio solo acepta teléfonos registrados. Su administrador ya fue avisado. '
-                  'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
-              color: gRed,
-              icon: Icons.phonelink_lock_rounded);
-          if (mounted) await ensurePhoneAllowed(context, siteId: siteId);
-          return;
-        }
-        await showDone(context,
-            title: 'El inicio de turno no se aceptó',
-            sub: s.strictStart
-                ? '$why\nSu supervisor ya fue avisado. Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'
-                : '$why\nSu supervisor ya fue avisado. Puede seguir y recibir su puesto.',
-            color: gOrange,
-            icon: Icons.error_rounded);
-        if (!mounted) return;
-        if (s.strictStart) return;
-      } else if (s.store.results[id] != null) {
-        // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
-        // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
-        await s.store.markVerified(siteId);
-      }
-    }
+    if (!s.store.recentlyVerified(siteId) && !await _registerStart(s, siteId, withSelfie: withSelfie)) return;
     if (!mounted) return;
 
     // 2. Consignas del puesto.
@@ -939,6 +973,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// "Qué sigue" estando de turno: faltando 30 min o menos (o ya pasada la hora), entregar el puesto.
   /// Mientras tanto, una línea tranquila con la hora de salida; las fotos y rondas aparecen abajo cuando tocan.
   List<Widget> _nextWhenOnDuty(GuardSession s) {
+    // Turno doble: ya empezó el segundo, o el primero está por terminar y él mismo sigue: no se le pide entregar.
+    final now = DateTime.now();
+    final stay = s.stay;
+    if (stay != null && stay.startsAt.difference(now) <= const Duration(minutes: 30)) {
+      return [StayOnPostCard(shift: stay, now: now, busy: _stayBusy, onConfirm: _confirmStay)];
+    }
     final sh = s.shift ?? s.covering;
     final end = sh == null ? null : DateTime.tryParse('${sh['ends_at']}')?.toLocal();
     final start = sh == null ? null : DateTime.tryParse('${sh['starts_at'] ?? sh['since']}')?.toLocal();
@@ -1268,24 +1308,26 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             border: const Color(0xFFE8780C),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
-                  '(se verifica con el GPS).',
+                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. '
+                  '${coverButtonHere ? coverAppHint : coverWebHint}',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              GuardButton(
-                icon: Icons.place_rounded,
-                label: 'Llegué al sitio',
-                color: gNavy,
-                height: 68,
-                onTap: _coverBusy
-                    ? null
-                    : () async {
-                        setState(() => _coverBusy = true);
-                        final ok = await coverArrive(context, '${cov['shift_id']}');
-                        if (mounted) setState(() => _coverBusy = false);
-                        if (ok) await s.refresh();
-                      },
-              ),
+              if (coverButtonHere) ...[
+                const SizedBox(height: 12),
+                GuardButton(
+                  icon: Icons.place_rounded,
+                  label: 'Llegué al sitio',
+                  color: gNavy,
+                  height: 68,
+                  onTap: _coverBusy
+                      ? null
+                      : () async {
+                          setState(() => _coverBusy = true);
+                          final ok = await coverArrive(context, '${cov['shift_id']}');
+                          if (mounted) setState(() => _coverBusy = false);
+                          if (ok) await s.refresh();
+                        },
+                ),
+              ],
             ]),
           ),
         // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).

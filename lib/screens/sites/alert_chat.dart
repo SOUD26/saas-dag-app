@@ -13,7 +13,8 @@ import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
 import 'case_panel.dart';
-import '../supervisor/shift_cover.dart' show coverArrive, showSiteCoverPicker;
+import '../supervisor/cover_arrive.dart' show coverArrive, coverButtonHere, coverWebHint;
+import '../supervisor/shift_cover.dart' show showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -248,7 +249,7 @@ String _hmLocal(String? iso) {
 }
 
 /// Tarjeta "quién va a cubrir y cuándo llega" de una alerta con cobertura. Con [onArrive], quien cubre
-/// ve el botón "Llegué al sitio".
+/// ve el botón "Llegué al sitio" (solo en la app del teléfono; la llegada también se marca sola).
 Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = false}) {
   final st = a?['cover_state'] as String?;
   if (st == null || a?['resolved_at'] != null) return const SizedBox.shrink();
@@ -258,7 +259,7 @@ Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool bus
       ? (Icons.verified_rounded, kOk, 'Cubierto: $name ya está en el sitio. La emergencia está resuelta; el administrador decide el resultado del caso.')
       : st == 'tarde'
           ? (Icons.warning_amber_rounded, AppColors.danger,
-              '$name dijo que iba a cubrir y no marcó "Llegué al sitio"${eta.isEmpty ? '' : ' a las $eta'}. El puesto puede estar sin guarda.')
+              '$name dijo que iba a cubrir y no ha llegado al sitio${eta.isEmpty ? '' : ' a las $eta'}. El puesto puede estar sin guarda.')
           : (Icons.directions_walk_rounded, kYellow, '$name va en camino a cubrir el puesto${eta.isEmpty ? '' : ' · llega a las $eta'}.');
   return Container(
     margin: const EdgeInsets.only(bottom: 8),
@@ -276,7 +277,10 @@ Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool bus
       ]),
       if (onArrive != null && st != 'cubierto') ...[
         const SizedBox(height: 10),
-        FilledButton(onPressed: busy ? null : onArrive, child: const Text('Llegué al sitio')),
+        if (coverButtonHere)
+          FilledButton(onPressed: busy ? null : onArrive, child: const Text('Llegué al sitio'))
+        else
+          const Text(coverWebHint),
       ],
     ]),
   );
@@ -618,7 +622,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
     widget.onChanged?.call();
   }
 
-  /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y "Llegué al sitio" con GPS).
+  /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y llegada que se marca sola).
   Future<void> _cover() async {
     final siteId = _alert?['site_id'] as String?;
     if (siteId == null) return;

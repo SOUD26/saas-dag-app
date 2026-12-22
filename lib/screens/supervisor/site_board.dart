@@ -9,6 +9,7 @@ import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/novelties.dart';
 import '../sites/site_data.dart' show kOrange;
+import 'cover_arrive.dart' show CoverArriveButton;
 import 'shift_cover.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
@@ -738,8 +739,7 @@ class _PunctualityLineState extends State<PunctualityLine> {
     if (id == null) return;
     final done = await showCoverDialog(context,
         shiftId: '$id',
-        guardName: (widget.p['name'] as String?) ?? 'el guarda',
-        startsAt: DateTime.tryParse('${widget.p['scheduled']}')?.toLocal());
+        guardName: (widget.p['name'] as String?) ?? 'el guarda');
     if (done) await widget.onChanged?.call();
   }
 
@@ -873,9 +873,9 @@ class _PunctualityLineState extends State<PunctualityLine> {
     final label = status == 'late'
         ? 'Visto'
         : (status == 'clock' ? 'Revisar hora' : 'Marcar llegada');
-    // Cubrir: el guarda no llega, se enfermó o se retiró (no aplica a turnos ya terminados o cerrados).
+    // Cubrir: solo con una alerta de que a ese puesto le falta gente (lo dice el servidor, contrato de turnos R17).
     final canCover = widget.canMark &&
-        canCoverState(p['state'] as String?) &&
+        p['can_cover'] == true &&
         status != 'covered_way';
     return Padding(
       padding: const EdgeInsets.only(top: 2),

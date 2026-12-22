@@ -90,6 +90,7 @@ begin
   r := r || ' | 4 no se cierra dos veces: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
 
   -- 5 sitio sin turnos: el supervisor abre cobertura y llega; luego llega el guarda del sitio
+  insert into public.alerts (company_id, site_id, source, severity, title, detail) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió');
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   sh2 := public.site_cover_open(s2, null, now() + interval '4 hours', 'Nadie llegó al puesto', now() + interval '5 minutes');
