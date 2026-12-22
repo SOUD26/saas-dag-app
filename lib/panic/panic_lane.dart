@@ -12,6 +12,7 @@ import '../place.dart';
 import '../push/native_alarm.dart' show NativeAlarm;
 import '../supabase.dart';
 import '../util/clock.dart';
+import 'fresh_contacts.dart';
 import 'panic_sms.dart';
 import 'panic_ticket.dart';
 
@@ -20,8 +21,16 @@ import 'panic_ticket.dart';
 bool panicRefusedForever(String? code) => code == '22023';
 
 /// Cómo se cuenta el SMS de respaldo, igual para quien presionó y para quien ve el caso. Que la red no confirme no es que
-/// no llegó (el 2026-12-22 llegaron 3 y la red solo confirmó 1): se dicen los dos números.
-String panicSmsCount(int ok, int sent) => 'enviado a $sent, confirmado a $ok';
+/// no llegó (el 2026-12-22 llegaron 3 y la red solo confirmó 1): se dicen los dos números. Tampoco se calla a los demás, y
+/// cada grupo con su nombre: [missing] = con seguridad no les ha salido; [sending] = está saliendo; [unknown] = no se sabe.
+/// La cuenta la hace el teléfono (`PanicLaneRule.tally`); aquí solo se dice.
+String panicSmsCount({required int ok, required int sent, int sending = 0, int missing = 0, int unknown = 0}) => [
+      if (sent > 0) 'enviado a $sent, confirmado a $ok',
+      if (sent == 0 && missing > 0 && sending + unknown == 0) 'no ha salido',
+      if (missing > 0) missing == 1 ? 'falta 1' : 'faltan $missing',
+      if (sending > 0) '$sending saliendo',
+      if (unknown > 0) '$unknown sin saber si salió',
+    ].join(', ');
 
 /// Cómo va un pánico presionado, con lo que DE VERDAD pasó: el servidor contestó, Android confirmó el SMS.
 /// La pantalla solo dice "recibido" o "mensaje enviado" cuando esto lo dice (antes decía "PÁNICO ENVIADO" al tocar).
@@ -33,8 +42,14 @@ class PanicProgress {
     this.smsAt,
     this.smsOk = 0,
     this.smsSent = 0,
-    this.smsSending = false,
+    this.smsMissing = 0,
+    this.smsNoLine = 0,
+    this.smsUnknown = 0,
+    this.smsRev = 0,
+    this.smsTelling = false,
+    this.smsSending = 0,
     this.smsPending = false,
+    this.smsRetrying = false,
     this.smsFail = '',
     this.refused = false,
     this.keyBad = false,
@@ -65,11 +80,28 @@ class PanicProgress {
   final int smsOk;
   final int smsSent;
 
-  /// Hay mensajes entregados a Android y la red todavía no contesta.
-  final bool smsSending;
+  /// A cuántos no les ha salido con seguridad, y cuántos de esos por falta de línea.
+  final int smsMissing;
+  final int smsNoLine;
 
-  /// Hay mensajes que no han salido (sin línea) y el teléfono los va a mandar; pasado el tiempo, ya no.
+  /// De cuántos no se sabe si salió (la app murió justo al entregarlo).
+  final int smsUnknown;
+
+  /// Número de orden de la cuenta: el servidor se queda con la última aunque dos lleguen cruzadas.
+  final int smsRev;
+
+  /// La cuenta ya se le puede decir al caso (lo decide el teléfono, `PanicLaneRule.Tally.telling`).
+  final bool smsTelling;
+
+  /// A cuántos les está saliendo: la red todavía no contesta.
+  final int smsSending;
+
+  /// Queda algo por esperar del SMS (alguno por mandar, por repetir o sin respuesta): hay que seguir pendiente de él.
+  /// No sirve para armar las palabras; para eso están los grupos de la cuenta.
   final bool smsPending;
+
+  /// A quien no tenía línea se le sigue intentando; pasado el tiempo, o si ya atienden, no.
+  final bool smsRetrying;
 
   /// '' | 'linea' (sin señal de llamadas) | 'permiso' | 'numeros' | 'web' (no existe en el navegador) | 'otro'
   final String smsFail;
@@ -106,8 +138,14 @@ class PanicProgress {
         smsAt: smsAt,
         smsOk: smsOk,
         smsSent: smsSent,
+        smsMissing: smsMissing,
+        smsNoLine: smsNoLine,
+        smsUnknown: smsUnknown,
+        smsRev: smsRev,
+        smsTelling: smsTelling,
         smsSending: smsSending,
         smsPending: smsPending,
+        smsRetrying: smsRetrying,
         smsFail: smsFail ?? this.smsFail,
         refused: refused ?? this.refused,
         keyBad: keyBad,
@@ -125,8 +163,14 @@ class PanicProgress {
         smsAt: p.smsAt,
         smsOk: p.smsOk,
         smsSent: p.smsSent,
+        smsMissing: p.smsMissing,
+        smsNoLine: p.smsNoLine,
+        smsUnknown: p.smsUnknown,
+        smsRev: p.smsRev,
+        smsTelling: p.smsTelling,
         smsSending: p.smsSending,
         smsPending: p.smsPending,
+        smsRetrying: p.smsRetrying,
         smsFail: p.smsFail,
         refused: refused,
         keyBad: keyBad,
@@ -145,8 +189,14 @@ class PanicProgress {
       smsAt: at(m['sms_at']),
       smsOk: (m['sms_ok'] as int?) ?? 0,
       smsSent: (m['sms_sent'] as int?) ?? 0,
-      smsSending: m['sms_sending'] == true,
+      smsMissing: (m['sms_missing'] as int?) ?? 0,
+      smsNoLine: (m['sms_no_line'] as int?) ?? 0,
+      smsUnknown: (m['sms_unknown'] as int?) ?? 0,
+      smsRev: (m['sms_rev'] as int?) ?? 0,
+      smsTelling: m['sms_telling'] == true,
+      smsSending: (m['sms_sending'] as int?) ?? 0,
       smsPending: m['sms_pending'] == true,
+      smsRetrying: m['sms_retrying'] == true,
       smsFail: (m['sms_fail'] as String?) ?? '',
       refused: m['refused'] == true,
       keyBad: m['key_bad'] == true,
@@ -157,11 +207,14 @@ class PanicProgress {
     );
   }
 
-  /// "Mensaje de texto: enviado a 3, confirmado a 1." Mientras nadie confirma y todavía están saliendo, no se cuenta:
-  /// pueden resultar "sin línea".
+  /// "Mensaje de texto: enviado a 1, confirmado a 1, faltan 2 (no hay línea, se sigue intentando)." Mientras nadie
+  /// confirma y todavía están saliendo, no se cuenta: pueden resultar "sin línea".
   String get _sms {
-    if (smsSent == 0 || (smsOk == 0 && smsSending)) return '';
-    return 'Mensaje de texto: ${panicSmsCount(smsOk, smsSent)}.'
+    if (smsOk == 0 && smsSending > 0) return '';
+    final count = panicSmsCount(ok: smsOk, sent: smsSent, sending: smsSending, missing: smsMissing, unknown: smsUnknown);
+    if (count.isEmpty) return '';
+    final why = smsNoLine == 0 ? '' : (smsRetrying ? ' (no hay línea, se sigue intentando)' : ' (no hubo línea)');
+    return 'Mensaje de texto: $count$why.'
         '${smsOk > 0 && smsOk < smsSent ? ' La red no siempre avisa aunque el mensaje llegue.' : ''}';
   }
 
@@ -170,9 +223,9 @@ class PanicProgress {
     if (refused) return 'NO SE PUDO ENVIAR';
     if (received) return 'PÁNICO RECIBIDO';
     if (smsOk > 0) return 'MENSAJE ENVIADO';
-    if (smsSending) return 'ENVIANDO POR MENSAJE…';
+    if (smsSending > 0) return 'ENVIANDO POR MENSAJE…';
     if (smsFail == 'linea') return 'SIN SEÑAL: NO HA SALIDO';
-    if (smsSent > 0) return 'MENSAJE SIN CONFIRMAR';
+    if (smsSent + smsUnknown > 0) return 'MENSAJE SIN CONFIRMAR';
     return 'ENVIANDO PÁNICO…';
   }
 
@@ -200,7 +253,7 @@ class PanicProgress {
           '${attendedName.isEmpty ? 'Aquí verá quién lo atiende.' : 'Lo atiende $attendedName.'} Póngase a salvo y llame si puede.';
     }
     if (smsOk > 0) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
-    if (smsSending) return 'No llega por internet: está saliendo un mensaje de texto a quienes pueden ayudarle.';
+    if (smsSending > 0) return 'No llega por internet: está saliendo un mensaje de texto a quienes pueden ayudarle.';
     switch (smsFail) {
       case 'linea':
         return 'El teléfono no tiene internet ni señal de llamadas (¿modo avión?). Se sigue intentando solo. '
@@ -278,34 +331,11 @@ class PanicLane {
     }
   }
 
-  /// UNA regla para "la lista de números está vieja": pasaron 5 min desde la última vez que el servidor la dio, o
-  /// cambió el guarda o el sitio. Tiene su propio reloj: antes dependía del refresco general de la pantalla, que cada
-  /// uso de la app volvía a poner en cero, y la lista podía no renovarse en todo el turno.
-  @visibleForTesting
-  static bool contactsOld({required DateTime? freshAt, required String? freshFor, required String now, required DateTime at}) =>
-      freshAt == null || freshFor != now || at.difference(freshAt).abs() >= const Duration(minutes: 5);
+  static final _fresh = FreshContacts();
 
-  static DateTime? _freshAt;
-  static String? _freshFor;
-  static bool _warming = false;
-
-  /// Renueva la lista si está vieja, o ya con [force] (al abrir, al volver a la app, al iniciar turno). Si no se
-  /// pudo, sigue contando como vieja: la próxima vuelta lo intenta otra vez.
-  static Future<void> keepFresh(String uid, {String? siteId, bool force = false}) async {
-    final key = '$uid/$siteId';
-    if (_warming || (!force && !contactsOld(freshAt: _freshAt, freshFor: _freshFor, now: key, at: DateTime.now()))) return;
-    _warming = true;
-    try {
-      if (await warm(uid, siteId: siteId)) {
-        _freshAt = DateTime.now();
-        _freshFor = key;
-      } else {
-        _freshAt = null;
-      }
-    } finally {
-      _warming = false;
-    }
-  }
+  /// Renueva la lista si está vieja (`FreshContacts`), o ya con [force].
+  static Future<void> keepFresh(String uid, {String? siteId, bool force = false}) =>
+      _fresh.keep('$uid/$siteId', () => warm(uid, siteId: siteId), force: force);
 
   // ───── SMS de un pánico que manda la app (supervisor, o guarda sin llave) ─────
 
@@ -338,6 +368,10 @@ class PanicLane {
         'p_id': id,
         'p_confirmed': p.smsOk,
         'p_total': p.smsSent,
+        'p_sending': p.smsSending,
+        'p_missing': p.smsMissing,
+        'p_unknown': p.smsUnknown,
+        'p_rev': p.smsRev,
         'p_at': p.smsAt?.toUtc().toIso8601String(),
       }).timeout(const Duration(seconds: 8));
 
@@ -411,15 +445,13 @@ class PanicLane {
       final p = await status(id, pressedAt: pressedAt);
       if (p == null) return;
       onSms?.call(p);
-      final count = '${p.smsOk}/${p.smsSent}';
+      final count = '${p.smsOk}/${p.smsSent}/${p.smsSending}/${p.smsMissing}/${p.smsUnknown}';
       if (!DateTime.now().isBefore(next)) {
         next = DateTime.now().add(smsAsk);
         if (!attended && !asking) unawaited(ask());
-        // Con todos sin respuesta todavía pueden resultar "sin línea": no se le dice al caso que salieron.
-        if (inSystem && !telling && p.smsSent > 0 && (p.smsOk > 0 || !p.smsSending) && count != told) unawaited(tell(p, count));
+        if (inSystem && !telling && p.smsTelling && count != told) unawaited(tell(p, count));
       }
-      final settled = !p.smsPending && !p.smsSending;
-      if (settled && inSystem && (p.smsSent == 0 || count == told)) return;
+      if (!p.smsPending && inSystem && (!p.smsTelling || count == told)) return;
       await Future<void>.delayed(smsLook);
     }
   }

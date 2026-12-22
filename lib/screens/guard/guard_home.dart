@@ -352,7 +352,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     _syncDutyService();
   }
 
-  /// A qué sitio y a quién va el SMS del pánico: se renueva solo cuando la lista está vieja (`PanicLane.contactsOld`).
+  /// A qué sitio y a quién va el SMS del pánico: se renueva solo cuando la lista está vieja (`FreshContacts`).
   void _freshContacts({bool force = false}) {
     final s = _s;
     if (s == null) return;

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/panic/fresh_contacts.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/panic/panic_outbox.dart';
 import 'package:saas_dag_app/place.dart';
@@ -22,6 +23,60 @@ void main() {
   });
 
   final t0 = DateTime(2026, 12, 21, 14);
+
+  // El reloj de los números del supervisor (nota M4 de la revisión del PR 191).
+  test('la lista de números del supervisor se renueva a los 5 min, y si falla no espera otros 5', () async {
+    SharedPreferences.setMockInitialValues({'panic_sms:b': '[{"phone":"viejo"}]'});
+    final (sites, contacts, fresh) = (PanicOutbox.readSites, PanicOutbox.readContacts, PanicOutbox.fresh);
+    addTearDown(() {
+      PanicOutbox.readSites = sites;
+      PanicOutbox.readContacts = contacts;
+      PanicOutbox.fresh = fresh;
+    });
+    var now = t0;
+    var sitesFresh = true;
+    final failing = <String>{};
+    final asked = <(int, String)>[];
+    int seconds() => now.difference(t0).inSeconds;
+    PanicOutbox.fresh = FreshContacts(now: () => now);
+    PanicOutbox.readSites = () async => ([for (final id in ['a', 'b']) {'id': id}], sitesFresh);
+    PanicOutbox.readContacts = (id) async {
+      asked.add((seconds(), id));
+      if (failing.contains(id)) throw TimeoutException('sin señal');
+      return [{'phone': 'nuevo ${seconds()}'}];
+    };
+    // La pantalla llama en cada vuelta, cada 20 s, como en PanicHost.
+    Future<void> screen({required int until}) async {
+      while (seconds() < until) {
+        now = now.add(const Duration(seconds: 20));
+        await PanicOutbox.keepFresh('sup');
+      }
+    }
+
+    await PanicOutbox.keepFresh('sup', force: true); // al abrir
+    await screen(until: 280);
+    expect(asked, [(0, 'a'), (0, 'b')], reason: 'antes de los 5 min no se pregunta');
+    failing.add('b');
+    await screen(until: 320);
+    expect(asked.skip(2), [(300, 'a'), (300, 'b'), (320, 'a'), (320, 'b')], reason: 'a los 5 min; falló un sitio y se reintenta en la vuelta siguiente');
+    expect((await SharedPreferences.getInstance()).getString('panic_sms:b'), contains('nuevo 0'), reason: 'si falla queda la anterior');
+    failing.clear();
+    sitesFresh = false; // los sitios salieron de lo guardado: puede faltar uno nuevo
+    await screen(until: 340);
+    sitesFresh = true;
+    await screen(until: 380);
+    expect(asked.skip(6), [(340, 'a'), (340, 'b'), (360, 'a'), (360, 'b')]);
+    expect((await SharedPreferences.getInstance()).getString('panic_sms:b'), contains('nuevo 360'));
+    await PanicOutbox.keepFresh('sup', force: true); // al volver a la app no espera
+    expect(asked, hasLength(12));
+  });
+
+  test('la pantalla del supervisor llama a ese reloj en cada vuelta y al volver a la app', () {
+    final host = File('lib/panic/panic.dart').readAsStringSync();
+    expect(host, contains('if (_ownContacts) _freshContacts();'));
+    expect(host, contains('if (_ownContacts) _freshContacts(force: true);'));
+    expect(host, isNot(contains('PanicOutbox.warm(')));
+  });
   String all(PanicProgress p) => '${p.title} ${p.detail}';
 
   group('El SOS del supervisor dice solo lo que pasó', () {
@@ -66,7 +121,7 @@ void main() {
       PanicLane.reportSms = (id, p) async {};
       messenger.setMockMethodCallHandler(ch, (c) async {
         final open = !told.contains('panicLaneMarkAttended');
-        if (c.method == 'panicLaneStatus') return {'sms_ok': 0, 'sms_sent': 2, 'sms_pending': open};
+        if (c.method == 'panicLaneStatus') return {'sms_ok': 0, 'sms_sent': 1, 'sms_missing': 1, 'sms_no_line': 1, 'sms_telling': true, 'sms_rev': 9, 'sms_pending': open};
         if (c.method == 'panicSmsPending') return [{'id': 'x', 'pressed_at': DateTime.now().millisecondsSinceEpoch}];
         told.add(c.method);
         return true;
@@ -97,6 +152,48 @@ void main() {
         await done.timeout(const Duration(seconds: 2));
       });
     }
+
+    test('al caso se le dicen también los que faltan', () async {
+      final said = <List<int>>[];
+      PanicLane.reportSms = (id, p) async => said.add([p.smsOk, p.smsSent, p.smsMissing, p.smsRev]);
+      await PanicLane.followSms('f3', DateTime.now(), received: () => true).timeout(const Duration(seconds: 2));
+      expect(said, [[0, 1, 1, 9]]);
+    });
+
+    // Revisión del PR 201 (F1). Lo que contesta el teléfono en cada momento lo fija PanicLaneSmsTest
+    // (duranteElSegundoIntentoLaAppSabeQueQuedaAlgoPorEsperar).
+    Map<String, Object> noLine(int rev, {bool pending = true}) =>
+        {'sms_ok': 0, 'sms_sent': 0, 'sms_missing': 3, 'sms_no_line': 3, 'sms_telling': true, 'sms_rev': rev, 'sms_pending': pending, 'sms_retrying': pending};
+    void phone(Map<String, Object> Function() now) => messenger.setMockMethodCallHandler(ch, (c) async {
+          if (c.method == 'panicLaneStatus') return now();
+          told.add(c.method);
+          return true;
+        });
+
+    test('sin línea, vuelve la línea y sale el segundo intento: el caso termina en 3 de 3', () async {
+      row = {'attended_at': null, 'closed_at': null};
+      final said = <String>[];
+      PanicLane.reportSms = (id, p) async => said.add('${p.smsOk}/${p.smsSent}/${p.smsMissing}');
+      var st = noLine(18);
+      phone(() => st);
+      final done = PanicLane.followSms('f4', DateTime.now(), received: () => true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      st = noLine(24); // segundo intento en marcha
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      st = {'sms_ok': 3, 'sms_sent': 3, 'sms_telling': true, 'sms_rev': 33, 'sms_pending': false};
+      await done.timeout(const Duration(seconds: 2));
+      expect(said, ['0/0/3', '3/3/0']);
+    });
+
+    test('el segundo intento tampoco tiene línea y ya lo atienden: se frena', () async {
+      row = {'attended_at': null, 'closed_at': null};
+      phone(() => noLine(24, pending: !told.contains('panicLaneMarkAttended')));
+      final done = PanicLane.followSms('f5', DateTime.now(), received: () => true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null};
+      await done.timeout(const Duration(seconds: 2));
+      expect(told, contains('panicLaneMarkAttended'));
+    });
 
     test('F1: una cuenta colgada tampoco atrasa el freno', () async {
       final hung = Completer<void>();
