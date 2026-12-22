@@ -53,10 +53,11 @@ module.exports = async (aud) => {
       if (!e || e.reason !== 'admin_closed' || e.post_id !== garita) throw new Error(`motivo: ${JSON.stringify(e)}`);
       return `${e.reason}, ${e.post}`;
     });
-    await paso('194-7 Turnos, ese turno: "Cierre sin entrega" con motivo, nombre y hora', [adm], async () => {
+    await paso('194-7 Turnos, ese turno: "Cierre sin entrega" con motivo, nombre y hora, y ya no ofrece "Cerrar turno"', [adm], async () => {
       await pantalla(adm, /Turnos/);
       await ui.tapText(adm, new RegExp(`${ga.nombre}[^\\n]*PRUEBA Pendientes|PRUEBA Pendientes`), { wait: 4000 });
       const t = await ui.see(adm, /Cierre sin entrega[\s\S]{0,40}Cerrado por admin[^\n]*/, { timeout: 20000 });
+      if (/^Cerrar turno$/m.test(await ui.text(adm))) throw Object.assign(new Error('el detalle todavía ofrece "Cerrar turno" y el guarda ya no tiene el puesto'), { screen: t });
       return t.match(/Cerrado por admin[^\n]*/)[0];
     });
     await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm, sup], async () => {
