@@ -140,6 +140,17 @@ begin
   execute 'reset role';
   return j;
 end $f$;
+-- El latido del servicio del teléfono: con su llave y sin sesión.
+create function pg_temp.latido_app(quien uuid, p_lat double precision) returns jsonb language plpgsql as $f$
+declare j jsonb; v text;
+begin
+  perform pg_temp.como(quien);
+  v := public.panic_ticket_issue(gen_random_uuid());
+  execute 'reset role';
+  j := public.guard_beat_ticket(v, gen_random_uuid(), now(), p_lat, case when p_lat is not null then -90.5 end, 10);
+  update private.panic_tickets set issued_at = issued_at - interval '1 minute' where guard_id = quien;
+  return j;
+end $f$;
 create function pg_temp.latido(quien uuid, p_lat double precision, p_error real default 10, p_falsa boolean default false, p_hace int default 0) returns jsonb language plpgsql as $f$
 declare j jsonb;
 begin
@@ -466,7 +477,7 @@ begin
   perform pg_temp.pasan(x.s, 45);
   perform private.relief_tick();
   r := pg_temp.t(r, 'S7a en la web (o con el APK anterior) el silencio no se toma como que se fue', pg_temp.rojas(x.garita) = 0);
-  update private.cover_presence set by_phone = true where user_id = sup;
+  j := pg_temp.latido_app(sup, null);
   perform private.relief_tick();
   r := pg_temp.t(r, 'S7b el teléfono que reporta solo calló 45 min: sí', pg_temp.vacias(x.garita) = 1);
   -- pasada la hora que cubría, sigue contando mientras reporte
@@ -583,9 +594,8 @@ begin
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
-  j := pg_temp.llega(sup, uid);
+  j := pg_temp.boton(sup, uid, 14.6);
   j := pg_temp.latido(sup, 14.6);
-  update private.cover_presence set by_phone = true where user_id = sup;
   perform pg_temp.pasan(x.s, 31);
   perform pg_temp.ticks();
   r := pg_temp.t(r, 'S15a a los 31 min de silencio suena, pero la cobertura no termina todavía', pg_temp.vacias(x.garita) = 1 and not pg_temp.libre(uid));
@@ -595,7 +605,6 @@ begin
   j := pg_temp.latido(sup, 14.6);
   r := pg_temp.t(r, 'S15c vuelve la señal y nunca se fue: se apaga y sigue contando', (j ->> 'stored')::boolean and pg_temp.rojas(x.garita) = 0
     and (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
-  update private.cover_presence set by_phone = true where user_id = sup;
   perform pg_temp.pasan(x.s, 61);
   perform pg_temp.ticks();
   j := pg_temp.latido(sup, 14.6);
@@ -727,10 +736,53 @@ begin
     perform pg_temp.ticks();
   end loop;
   r := pg_temp.t(r, 'S21m su teléfono sigue reportando sin ubicación: 75 min después sigue contando', pg_temp.rojas(x.garita) = 0 and not pg_temp.libre(uid) and (select bool_or(counts) from private.post_guards(x.garita)));
-  update private.cover_presence set by_phone = true where user_id = sup;
   perform pg_temp.pasan(x.s, 31);
   perform pg_temp.ticks();
   r := pg_temp.t(r, 'S21n su teléfono calla 31 min: suena la roja', pg_temp.vacias(x.garita) = 1);
+  j := pg_temp.seva(sup, uid);
+  -- S22 (3.ª revisión, H1): llega y el teléfono calla enseguida. Una sola regla, sin importar cómo se marcó la llegada
+  foreach v in array array['botón y se apaga', 'botón y reporta sin ubicación', 'botón, y después abre la web', 'sola y se apaga', 'sola en la web, y el teléfono reporta sin ubicación'] loop
+    x := pg_temp.sitio(co, sup, 40, false);
+    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    perform pg_temp.falta(x.s, x.garita);
+    uid := pg_temp.abre(sup, x.s, x.garita);
+    if v like 'botón%' then
+      j := pg_temp.boton(sup, uid, 14.6);
+    elsif v like 'sola en la web%' then
+      j := pg_temp.latido(sup, 14.6);
+    else
+      j := pg_temp.latido_app(sup, 14.6);
+    end if;
+    r := pg_temp.t(r, 'S22a ' || v || ': llegó y el puesto cuenta', pg_temp.llego(uid) and pg_temp.rojas(x.garita) = 0 and (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
+    if v like '%sin ubicación' then
+      foreach n in array array[10, 10] loop
+        perform pg_temp.pasan(x.s, n);
+        j := pg_temp.latido_app(sup, null);
+        perform pg_temp.ticks();
+      end loop;
+      r := pg_temp.t(r, 'S22b ' || v || ': a los 20 min todavía no suena', pg_temp.vacias(x.garita) = 0);
+      perform pg_temp.pasan(x.s, 11);
+    else
+      if v like '%la web' then j := pg_temp.latido(sup, 14.6); end if;
+      perform pg_temp.pasan(x.s, 31);
+    end if;
+    perform pg_temp.ticks();
+    r := pg_temp.t(r, 'S22c ' || v || ': a los 31 min suena la roja', pg_temp.vacias(x.garita) = 1 and not pg_temp.libre(uid));
+    perform pg_temp.pasan(x.s, 31);
+    perform pg_temp.ticks();
+    r := pg_temp.t(r, 'S22d ' || v || ': 30 min más sin volver, la cobertura termina', pg_temp.libre(uid) and not exists (select 1 from private.post_guards(x.garita) where counts));
+  end loop;
+  -- la cobertura nueva no hereda el teléfono de la anterior
+  x := pg_temp.sitio(co, sup, 40, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  perform pg_temp.falta(x.s, x.garita);
+  uid := pg_temp.abre(sup, x.s, x.garita);
+  j := pg_temp.boton(sup, uid, 14.6, p_llave => 'vencida');
+  r := pg_temp.t(r, 'S22e con una llave vencida y GPS adentro: pide otra y no marca a medias', (j ->> 'need_key')::boolean and not pg_temp.llego(uid));
+  j := pg_temp.latido(sup, 14.6);
+  perform pg_temp.pasan(x.s, 45);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S22f después cubre solo desde la web: su silencio no prueba nada', pg_temp.llego(uid) and pg_temp.rojas(x.garita) = 0);
   j := pg_temp.seva(sup, uid);
   -- con las dos alertas de ubicación apagadas, tampoco lo frena una que diga que está lejos
   x := pg_temp.sitio(co, sup, 40, false);

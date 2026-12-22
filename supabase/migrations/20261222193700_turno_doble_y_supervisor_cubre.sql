@@ -23,7 +23,7 @@ create table if not exists private.cover_presence (
   by_phone boolean not null default false
 );
 comment on table private.cover_presence is
-  'Último reporte de quien cubre un puesto (supervisor o administrador). by_phone = lo manda solo el teléfono (APK): entonces su silencio también cuenta.';
+  'Último reporte de quien cubre un puesto (supervisor o administrador). by_phone = en esta cobertura el teléfono (APK) ya se identificó con su llave, al llegar o en un latido: desde ahí su silencio cuenta, aunque después también abra la web.';
 revoke all on private.cover_presence from public, anon, authenticated;
 
 -- ¿Una ubicación prueba que está dentro? Falsa o con más de 100 m de error no prueba nada (null). Regla única de guardas y de quien cubre.
@@ -566,7 +566,7 @@ returns void language sql security definer set search_path to '' as $$
   values (p_user, p_site, p_at, p_at, p_inside, p_dist, case when not p_inside then p_at end, p_by_phone)
   on conflict (user_id) do update
      set site_id = excluded.site_id, happened_at = excluded.happened_at, last_fix_at = excluded.last_fix_at,
-         inside_site = excluded.inside_site, distance_m = excluded.distance_m, by_phone = excluded.by_phone,
+         inside_site = excluded.inside_site, distance_m = excluded.distance_m, by_phone = f.by_phone or excluded.by_phone,
          outside_since = case when not p_inside then coalesce(case when f.site_id = excluded.site_id then f.outside_since end, p_at) end
    where f.happened_at <= excluded.happened_at
 $$;
@@ -592,7 +592,7 @@ returns boolean language sql stable security definer set search_path to '' as $$
   select not l.enabled from private.presence_rule('gps', p_site) l
 $$;
 
-create or replace function private.cover_arrive_do(p_user uuid, p_shift uuid, p_event uuid, p_dist real, p_auto boolean)
+create or replace function private.cover_arrive_do(p_user uuid, p_shift uuid, p_event uuid, p_dist real, p_auto boolean, p_by_phone boolean)
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
   sh public.shifts%rowtype;
@@ -612,7 +612,9 @@ begin
     -- Una persona, un puesto: si seguía cubriendo otro, ese queda sin ella desde ahora.
     perform private.cover_leave(p_user, c.post_id, 'Pasó a cubrir otro puesto.')
       from (select distinct k.post_id from private.my_covers(p_user) k where k.post_id is distinct from private.shift_post(p_shift)) c;
-    perform private.cover_presence_set(p_user, sh.site_id, now(), true, p_dist, p_dist is null);
+    -- Empieza otra cobertura: lo que se sabía de la anterior (y si la reportaba el teléfono) ya no vale.
+    delete from private.cover_presence where user_id = p_user;
+    perform private.cover_presence_set(p_user, sh.site_id, now(), true, p_dist, p_by_phone);
   end if;
 
   v_id := private.shift_apply(p_shift, 'cover_arrived', case when p_dist is null then 'manual' else 'app' end, now(), p_user,
@@ -647,7 +649,7 @@ end $$;
 -- Llegada automática (R14 #14 y #20, R17): el teléfono de quien va a cubrir entró al sitio. Una ubicación falsa, imprecisa o vieja
 -- no prueba nada. Si dijo que cubría dos puestos del mismo sitio, va al último que dijo.
 create or replace function private.cover_auto_arrive(p_user uuid, p_at timestamptz, p_lat double precision, p_lng double precision,
-                                                     p_accuracy_m real, p_is_mocked boolean)
+                                                     p_accuracy_m real, p_is_mocked boolean, p_by_phone boolean)
 returns boolean language plpgsql security definer set search_path to '' as $$
 declare
   k record;
@@ -659,7 +661,7 @@ begin
      order by w.site_id, w.since desc
   loop
     if p_at >= k.since and private.fix_inside(k.dist, k.radius_m, p_accuracy_m, p_is_mocked) then
-      perform private.cover_arrive_do(p_user, k.shift_id, k.event_id, k.dist, true);
+      perform private.cover_arrive_do(p_user, k.shift_id, k.event_id, k.dist, true, p_by_phone);
       return true;
     end if;
   end loop;
@@ -674,7 +676,7 @@ returns jsonb language plpgsql security definer set search_path to '' as $$
 declare
   v_s public.sites%rowtype;
   v_at timestamptz := least(private.device_time(p_at), now());
-  v_arrived boolean := p_at is not null and private.cover_auto_arrive(p_user, least(private.device_time(p_at), now()), p_lat, p_lng, p_accuracy_m, p_is_mocked);
+  v_arrived boolean := p_at is not null and private.cover_auto_arrive(p_user, least(private.device_time(p_at), now()), p_lat, p_lng, p_accuracy_m, p_is_mocked, p_by_phone);
   v_dist real;
   v_inside boolean;
   k record;
@@ -691,10 +693,14 @@ begin
   v_inside := private.fix_inside(v_dist, v_s.radius_m, p_accuracy_m, p_is_mocked);
   perform private.location_flag(v_s.company_id, v_s.id, p_user, 'supervisor', 'cubriendo', p_accuracy_m, p_is_mocked, v_at);
   if v_inside is false and not (select l.enabled from private.presence_rule('outside', v_s.id) l) then v_inside := null; end if;
+  -- El teléfono se identificó, aunque no traiga ubicación: desde ahora su silencio cuenta.
+  if p_by_phone then
+    update private.cover_presence f set by_phone = true where f.user_id = p_user and f.site_id = v_s.id and not f.by_phone;
+  end if;
   -- Sin una ubicación que pruebe algo no se guarda: el silencio se cuenta desde la última buena. En un sitio sin GPS la señal del
   -- teléfono es lo único que hay: mientras llegue, sigue ahí.
   if v_inside is null and private.site_without_gps(v_s.id) then
-    update private.cover_presence f set last_fix_at = v_at, happened_at = v_at, by_phone = p_by_phone
+    update private.cover_presence f set last_fix_at = v_at, happened_at = v_at
      where f.user_id = p_user and f.site_id = v_s.id and f.happened_at <= v_at;
   elsif v_inside is not null then
     perform private.cover_presence_set(p_user, v_s.id, v_at, v_inside, v_dist, p_by_phone);
@@ -758,7 +764,7 @@ begin
   end if;
 
   -- Va a cubrir otro sitio: en cuanto entra, llegó.
-  perform private.cover_auto_arrive(p_uid, v_at, p_lat, p_lng, p_accuracy_m, p_is_mocked);
+  perform private.cover_auto_arrive(p_uid, v_at, p_lat, p_lng, p_accuracy_m, p_is_mocked, false);
 
   -- "Estuve dormido desde": solo vale si es anterior a este latido y de las últimas 24 h.
   if p_slept_from is not null and p_slept_from < v_at and p_slept_from > v_at - interval '24 hours' then
@@ -900,8 +906,8 @@ declare
   v_dist real;
   v_radius int;
   v_inside boolean;
-  -- Marcar sin ubicación solo vale en un sitio sin GPS y desde la app (R17): la llave la tiene el servicio del teléfono, el que
-  -- después dice si sigue ahí.
+  -- La llave la tiene el servicio del teléfono, el que después dice si sigue ahí: con ella su silencio cuenta, y sin ella no se
+  -- puede marcar sin ubicación (R17). El APK anterior no la manda (null): le vale solo con GPS adentro.
   v_no_gps boolean;
   v_app boolean := exists (select 1 from private.panic_tickets k where k.guard_id = v_uid and k.issued_at > now() - interval '30 days'
                               and k.token_hash = encode(extensions.digest(coalesce(p_ticket, ''), 'sha256'), 'hex'));
@@ -928,6 +934,11 @@ begin
 
   v_inside := private.fix_inside(v_dist, v_radius, p_accuracy_m, p_is_mocked);
 
+  -- Mandó una llave que ya no vale (venció o es de otra vez): si se aceptara, nadie notaría que el teléfono calló.
+  if p_ticket is not null and not v_app then
+    return jsonb_build_object('ok', false, 'need_key', true,
+      'message', 'La llegada no se marcó: no se pudo comprobar este teléfono. Revise su conexión y toque otra vez.');
+  end if;
   v_no_gps := private.site_without_gps(v_site.id);
   -- Sin GPS y con "Guarda fuera del puesto" también apagada, la ubicación no dice nada, igual que en el latido.
   if v_no_gps and v_inside is false and not (select l.enabled from private.presence_rule('outside', v_site.id) l) then v_inside := null; end if;
@@ -938,7 +949,7 @@ begin
     perform private.shift_apply(p_shift, 'cover_arrival_failed', 'app', now(), v_uid,
       'Intentó marcar llegada ' || case when p_is_mocked then 'con una ubicación falsa' when v_no_gps then 'fuera de la app del teléfono' else 'sin GPS' end || ': no se aceptó.',
       null, null, null, null, v_name, v_role, null, cov.id);
-    return jsonb_build_object('ok', false, 'need_key', v_no_gps and not v_app, 'message', case
+    return jsonb_build_object('ok', false, 'message', case
       when p_is_mocked then 'Su teléfono está dando una ubicación falsa. Quite la app que la cambia e intente de nuevo.'
       when v_no_gps then 'Este sitio trabaja sin GPS: marque la llegada desde la app del teléfono.'
       else 'La llegada no se marcó: su teléfono no logra ubicarlo y este sitio exige GPS. Encienda la ubicación, salga a cielo abierto y toque otra vez. Si ya está en el puesto y sigue fallando, llame a la administración.' end);
@@ -950,7 +961,7 @@ begin
       'message', 'Está a ' || round(v_dist) || ' m del sitio. Debe estar a menos de ' || v_radius || ' m para marcar llegada.');
   end if;
 
-  if not private.cover_arrive_do(v_uid, p_shift, cov.id, v_dist, false) then
+  if not private.cover_arrive_do(v_uid, p_shift, cov.id, v_dist, false, v_app) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
   return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
@@ -1140,8 +1151,8 @@ begin
     coalesce(v_who_name, 'La persona') || ' va en camino a ' || v_site.name ||
       case when sh.guard_id = v_who then '' else ' (turno de ' || coalesce(v_gname, '?') || ')' end ||
       case when p_eta is not null
-           then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || ' y debe marcar "Llegué al sitio".'
-           else '. Debe marcar "Llegué al sitio" dentro de ' || v_mins || ' min.' end,
+           then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || '. Su llegada se marca sola al entrar al sitio.'
+           else '. Tiene ' || v_mins || ' min para llegar; su llegada se marca sola al entrar al sitio.' end,
     v_site.id, p_shift, v_uid,
     case when v_who is distinct from v_uid then v_who end);
 end $function$;
@@ -2336,8 +2347,8 @@ update public.alerts set severity = 'orange', attend_orig_sev = case when attend
 
 -- La versión de tres datos (apps anteriores) queda cubierta por los valores por defecto de la nueva.
 revoke all on function private.cover_alerts(uuid, uuid, uuid), private.cover_allowed(uuid, uuid, uuid), private.cover_on_way(uuid),
-  private.cover_arrive_do(uuid, uuid, uuid, real, boolean), private.site_without_gps(uuid),
-  private.cover_auto_arrive(uuid, timestamptz, double precision, double precision, real, boolean) from public, anon, authenticated;
+  private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean), private.site_without_gps(uuid),
+  private.cover_auto_arrive(uuid, timestamptz, double precision, double precision, real, boolean, boolean) from public, anon, authenticated;
 revoke all on function public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text) from public, anon;
 grant execute on function public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text) to authenticated;
 revoke all on function private.fix_inside(real, integer, real, boolean), private.cover_open(uuid), private.my_covers(uuid),

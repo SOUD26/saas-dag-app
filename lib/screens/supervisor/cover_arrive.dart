@@ -16,7 +16,7 @@ import '../guard/phone_gate.dart' show PhoneId;
 final coverChanged = ValueNotifier<int>(0);
 
 /// El botón "Llegué al sitio" es solo de la app del teléfono (contrato de turnos R17, Isaac 22 dic): después de tocarlo el
-/// teléfono es el que dice si la persona sigue ahí, y una página web no puede. El servidor también lo exige.
+/// teléfono es el que dice si la persona sigue ahí, y una página web no puede.
 bool get coverButtonHere => NativeAlarm.available;
 
 /// Lo que se dice en vez del botón cuando se mira desde la web.
@@ -51,9 +51,17 @@ Future<Place> placeNow() async {
 Future<bool> coverArrive(BuildContext context, String shiftId) async {
   final place = await askLocationForCover() ? await placeNow() : Place.none;
   try {
-    var m = await _send(shiftId, place, await _phoneTicket());
+    final ticket = await _phoneTicket();
+    if (ticket == null) {
+      // Sin la llave el servidor no sabría que este teléfono calló: no se marca a medias.
+      if (context.mounted) {
+        await coverNotArrived(context, 'No se pudo comprobar este teléfono. Revise su conexión y toque otra vez.');
+      }
+      return false;
+    }
+    var m = await _send(shiftId, place, ticket);
     // La llave guardada venció o es de otra vez: se pide una nueva y se intenta de nuevo.
-    if (m['need_key'] == true && coverButtonHere) m = await _send(shiftId, place, await _phoneTicket(renew: true));
+    if (m['need_key'] == true) m = await _send(shiftId, place, await _phoneTicket(renew: true));
     if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
     final ok = m['ok'] == true;
     if (ok) coverChanged.value++;
