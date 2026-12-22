@@ -91,6 +91,12 @@ jobs:
         with:
           version: 2.75.0
 
+      - name: Prender los relojes del staging (solo durante la prueba)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+
       - name: Dejar lista la empresa de prueba en el staging
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
@@ -127,11 +133,20 @@ jobs:
           emulator-options: -no-window -memory 4096 -cores 4 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash maestro/correr.sh
 
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
+
       # Deja la empresa de PRUEBA limpia para quien venga después (simulacro web).
       # Solo si esta corrida tuvo su turno en la fila: una corrida cancelada mientras compilaba o esperaba NO debe
       # limpiar, porque pisaría a la que está probando en ese momento (2026-12-18: sacó al guarda del Sitio A a mitad
       # de la prueba de otra corrida).
       - name: Limpiar el escenario
+        timeout-minutes: 3
         if: always() && steps.fila.outcome == 'success'
         run: |
           node -e "require('./e2e/setup').reset().then(console.log)"

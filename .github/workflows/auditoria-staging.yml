@@ -90,10 +90,17 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ci/fila-e2e.sh
+
+      - name: Prender los relojes del staging (solo durante la prueba)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
 
       - name: Correr el guion
         timeout-minutes: 60
@@ -103,6 +110,14 @@ jobs:
         run: |
           mkdir -p auditoria/salida/capturas
           node auditoria/correr.js "${{ steps.guion.outputs.archivo }}" 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]+/[OCULTO]/g'
+
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
 
       - name: Resumen
         if: always()
