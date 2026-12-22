@@ -52,17 +52,11 @@ void main() {
     await settle(t);
   }
 
-  Future<void> close(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
-    await FakeSupabase.quiet();
-    await t.pump(const Duration(minutes: 2));
-  }
-
   testWidgets('alerta de la Garita, con el único turno en el Portón: cubre la Garita, no ese turno', (t) async {
     await open(t, postId: 'p1', posts: [garita, porton], shifts: [shift('t2', 'Guarda B', 'p2', 'Portón')]);
     expect(find.text('Cubrir Garita'), findsOneWidget);
     expect(find.textContaining('Guarda B'), findsNothing);
-    await close(t);
+    await FakeSupabase.closeScreen(t);
   });
 
   testWidgets('alerta del Portón: abre directo el turno del Portón', (t) async {
@@ -72,7 +66,7 @@ void main() {
     ]);
     expect(find.text('Cubrir Portón'), findsOneWidget);
     expect(find.textContaining('Turno de Guarda B'), findsOneWidget);
-    await close(t);
+    await FakeSupabase.closeScreen(t);
   });
 
   testWidgets('ficha del sitio con dos puestos: se elige, aunque haya un solo turno', (t) async {
@@ -81,15 +75,15 @@ void main() {
     await t.tap(find.text('Garita está sin guarda'));
     await settle(t);
     expect(find.text('Cubrir Garita'), findsOneWidget);
-    await close(t);
+    await FakeSupabase.closeScreen(t);
   });
 
   testWidgets('sitio con un puesto o ninguno: igual que antes, sin pasos de más', (t) async {
     await open(t, posts: [garita], shifts: [shift('t1', 'Guarda A', 'p1', 'Garita')]);
     expect(find.textContaining('Turno de Guarda A'), findsOneWidget);
-    await close(t);
+    await FakeSupabase.closeScreen(t);
     await open(t, posts: [], shifts: []);
     expect(find.text('Cubrir el sitio sin guarda'), findsOneWidget);
-    await close(t);
+    await FakeSupabase.closeScreen(t);
   });
 }
