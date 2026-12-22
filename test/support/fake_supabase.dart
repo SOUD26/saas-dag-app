@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Servidor de mentira para ver pantallas completas en las pruebas: cada tabla o función devuelve lo que diga
-/// [answers] (`alerts`, `rpc/alert_rings`…). Lo que no está contesta vacío. Nunca sale a internet.
+/// [answers] (`alerts`, `rpc/alert_rings`…), un valor o una función que recibe la consulta. Lo que no está contesta vacío. Nunca sale a internet.
 class FakeSupabase {
   static final Map<String, Object?> answers = {};
 
@@ -30,6 +30,7 @@ class FakeSupabase {
           return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
         }
         var v = answers[path];
+        if (v is Object? Function(Uri)) v = v(req.url); // la prueba mira los filtros de la consulta
         final single = (req.headers['Accept'] ?? req.headers['accept'] ?? '').contains('vnd.pgrst.object');
         if (single && v is List) v = v.isEmpty ? null : v.first;
         return http.Response(jsonEncode(v ?? (path.startsWith('rpc/') ? null : [])), 200,

@@ -206,7 +206,9 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
       : cover == 'tarde'
       ? ('No llegó a la hora', AppColors.danger)
       : alert?['attend_state'] == 'en_camino'
-      ? (alert?['source'] == 'panic' ? 'Lo atienden' : 'En camino', kYellow)
+      ? ('En camino', kYellow)
+      : alert?['attend_state'] == 'a_distancia'
+      ? ('Lo atienden a distancia', kYellow)
       : alert?['attend_state'] == 'en_sitio'
       ? ('En el sitio', kYellow)
       : alert?['attend_state'] == 'tomada'

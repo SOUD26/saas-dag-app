@@ -184,6 +184,8 @@ begin
     r := pg_temp.t(r, 'A0 existe panic_events.attended_role', false);
   end if;
 
+  insert into public.alerts (company_id, site_id, source, source_id, title, severity)
+  values (co, s, 'panic', p5, 'PÁNICO', 'red');
   -- ===== 4b. El aviso al guarda: monitoreo atiende a distancia, supervisor y administración van =====
   foreach quien in array array[mon, sup, adm] loop
     update public.panic_events set attended_by = null, attended_name = null, attended_at = null where id = p5;
@@ -195,6 +197,21 @@ begin
     r := pg_temp.t(r, 'M8 ' || case when quien = mon then 'monitoreo: el aviso no dice que alguien va' else 'quien va: el aviso dice que va' end
       || '  [' || coalesce(v, 'nada') || ']',
       v is not null and (v ~* 'va hacia usted|en camino|llega a las') = (quien <> mon));
+    -- La tarjeta de todos los roles sale de la alerta: monitoreo nunca queda "en camino" ni con hora de llegada (#332).
+    select a2.attend_state || case when a2.attend_eta is null then ' sin hora' else ' con hora' end || ', ' || private.alert_status(a2)
+      into v from public.alerts a2 where a2.source = 'panic' and a2.source_id = p5;
+    r := pg_temp.t(r, 'M9 la alerta dice quién va y quién atiende a distancia, y nunca vuelve a "nueva"  [' || coalesce(v, 'nada') || ']',
+      v = case when quien = mon then 'a_distancia sin hora, tomada' else 'en_camino con hora, tomada' end);
+    if quien = mon then
+      -- El reloj sigue: si nadie llega, vuelve a sonar, y el caso no dice que monitoreo iba a llegar.
+      update public.panic_events set help_eta = now() - interval '1 minute' where id = p5;
+      perform private.panic_help_tick();
+      select m.body into v from public.alert_messages m join public.alerts a2 on a2.id = m.alert_id
+       where a2.source_id = p5 and m.kind = 'escalated' order by m.created_at desc limit 1;
+      r := pg_temp.t(r, 'M10 sin llegada el pánico vuelve a sonar y no dice que monitoreo llegaba  [' || coalesce(v, 'nada') || ']',
+        v like '%a distancia%' and v not like '%dijo que llegaba%'
+        and (select attended_at is null and reopen_count = 1 from public.panic_events where id = p5));
+    end if;
   end loop;
 
   -- ===== 5. A cuántos se les confirmó el SMS (lo cuenta el teléfono; lo ve quien abre el caso) =====

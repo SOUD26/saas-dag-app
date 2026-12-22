@@ -654,17 +654,17 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   /// "Ayuda en camino" vive en el servidor, no solo en la memoria de la app: si quien atendió sale de la app (o
-  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". Monitoreo no marca
-  /// llegada (atiende a distancia), así que a ellos no se les devuelve.
+  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". A monitoreo, que atiende a
+  /// distancia y no marca llegada, le vuelve reducida a la pastilla. Cerrado el caso se quita en todos los roles,
+  /// también "LA AYUDA LLEGÓ".
   Future<void> _loadMine(String since) async {
     final me = supabase.auth.currentUser?.id;
-    if (me == null || widget.profile.role == AppRole.monitoreo) return;
+    if (me == null) return;
     try {
       final rows = await supabase
           .from('panic_events')
           .select('*, sites(name, lat, lng)')
           .eq('attended_by', me)
-          .isFilter('help_arrived_at', null)
           .isFilter('closed_at', null)
           .gt('created_at', since)
           .order('created_at', ascending: false)
@@ -673,16 +673,22 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       final ids = <String>{};
       for (final e in List<Map<String, dynamic>>.from(rows as List)) {
         final id = e['id'] as String;
+        // La ayuda ya llegó: solo sigue en pantalla para quien acaba de marcarlo, hasta que lo oculte.
+        if (e['help_arrived_at'] != null && !(_arrived.contains(id) && _mine.containsKey(id))) continue;
         ids.add(id);
+        if (_remote && !_mine.containsKey(id)) _mineHidden.add(id);
         _mine[id] = e;
       }
-      // Cerrado o atendido por otro: ya no es "mío". Lo que ya llegó se deja hasta que la persona lo oculte.
-      setState(() => _mine.removeWhere((id, _) => !ids.contains(id) && !_arrived.contains(id)));
+      // Cerrado o atendido por otro: ya no es "mío".
+      setState(() => _mine.removeWhere((id, _) => !ids.contains(id)));
       _mineHidden.removeWhere((id) => !_mine.containsKey(id));
     } catch (_) {
       // Sin señal: se queda lo que había.
     }
   }
+
+  /// Monitoreo atiende a distancia: nunca va al sitio, no tiene hora de llegada ni la marca.
+  bool get _remote => widget.profile.role == AppRole.monitoreo;
 
   bool get _hasBanner =>
       const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
@@ -1065,14 +1071,14 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(22),
                       onTap: () => setState(() => _mineHidden.remove(mineHidden.first['id'])),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.directions_run_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 6),
+                          Icon(_remote ? Icons.support_agent_rounded : Icons.directions_run_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 6),
                           Flexible(
-                            child: Text('AYUDA EN CAMINO · MARCAR LLEGADA',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                            child: Text(_remote ? 'PÁNICO · LO ATIENDE USTED · VER' : 'AYUDA EN CAMINO · MARCAR LLEGADA',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
                           ),
                         ]),
                       ),
@@ -1156,11 +1162,15 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Icon(Icons.warning_rounded, color: Colors.white, size: 84),
-              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : 'AYUDA EN CAMINO') : 'PÁNICO', 40),
+              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : 'PÁNICO', 40),
               if (mine && !_arrived.contains(e['id']))
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: big('Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.', 15, w: FontWeight.w600),
+                  child: big(
+                      _remote
+                          ? 'A distancia: llame al guarda y confirme quién va. Si nadie marca "Llegué al sitio" en 10 min, el pánico vuelve a sonar a todos.'
+                          : 'Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.',
+                      15, w: FontWeight.w600),
                 ),
               const SizedBox(height: 14),
               big(name, 30),
@@ -1211,7 +1221,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   () => _attend(e),
                   solid: e['guard_cancel_at'] == null,
                 ),
-              if (mine && !_arrived.contains(e['id']) && widget.profile.role != AppRole.monitoreo)
+              if (mine && !_arrived.contains(e['id']) && !_remote)
                 btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
                   if (!_arriving) _arrive(e);
                 }),

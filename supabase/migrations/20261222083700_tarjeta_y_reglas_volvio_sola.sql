@@ -583,3 +583,177 @@ begin
                               where f.company_id = v_co and f.phone_key = gp.phone_key))
       from public.guard_presence gp where gp.guard_id = p_guard);
 end $function$;
+
+-- ---------- Monitoreo atiende a distancia: nunca "en camino" ni con hora de llegada (pánico #332 de Seguridad Guatemala) ----------
+-- Causa: attend_panic anotaba en la alerta lo mismo para todos (attend_state = 'en_camino' y attend_eta a 10 min), y de ahí
+-- leen las tarjetas de todos los roles. Ahora hay un estado propio, 'a_distancia', sin hora. El reloj del pánico no cambia:
+-- vive en panic_events.help_eta y, si nadie marca "Llegué al sitio", vuelve a sonar, lo atienda quien lo atienda.
+alter table public.alerts drop constraint if exists alerts_attend_state_check;
+alter table public.alerts add constraint alerts_attend_state_check
+  check (attend_state in ('en_camino', 'tomada', 'a_distancia', 'en_sitio', 'tarde'));
+
+CREATE OR REPLACE FUNCTION private.alert_status(a alerts)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  select case
+    when a.case_state = 'closed' then 'cerrada'
+    when a.review_pending and a.resolved_at is not null and a.reviewed_at is null and a.case_state = 'open' then 'por_decidir'
+    when a.reviewed_at is not null or a.resolved_at is not null then 'resuelta'
+    when private.alert_cause_over(a) then 'volvio_sola'
+    when a.cover_state = 'cubierto' or a.attend_state = 'en_sitio' then 'en_sitio'
+    when a.cover_state = 'tarde' or a.attend_state = 'tarde' then 'tomada_vencida'
+    when a.cover_state = 'en_camino' or a.attend_state in ('en_camino', 'a_distancia')
+         or (a.attend_state = 'tomada' and a.response_kind = 'on_way') then 'tomada'
+    when private.alert_level(a) = 'yellow' then 'cuando_se_pueda'
+    else 'nueva'
+  end
+$function$;
+
+CREATE OR REPLACE FUNCTION private.alert_state(a alerts)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  select case
+    when a.case_state = 'closed' then 'caso_cerrado'
+    when a.resolved_at is not null or a.reviewed_at is not null then 'resuelta'
+    when a.cover_state = 'cubierto' or a.attend_state = 'en_sitio' then 'en_sitio'
+    when a.cover_state = 'en_camino' or a.attend_state in ('en_camino', 'tomada', 'a_distancia') then 'en_camino'
+    else 'abierta'
+  end
+$function$;
+
+CREATE OR REPLACE FUNCTION public.attend_panic(p_id uuid, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role public.app_role := private.user_role();
+  e public.panic_events%rowtype;
+  v_name text;
+  v_eta timestamptz;
+  v_hm text;
+  v_goes boolean;
+begin
+  select * into e from public.panic_events where id = p_id for update;
+  if not found or not coalesce(
+       (v_role = 'company_admin' and private.user_company() = e.company_id)
+       or (v_role = 'supervisor' and exists (select 1 from public.supervisor_sites ss
+                                             where ss.site_id = e.site_id and ss.supervisor_id = v_uid))
+       or private.monitor_company() = e.company_id, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Ya cerrado: no se atiende, no se avisa a nadie (ni al guarda) y no se toca el caso.
+  if e.closed_at is not null then
+    return false;
+  end if;
+  if e.attended_at is not null then
+    return e.attended_by = v_uid;
+  end if;
+  if p_eta is not null and (p_eta < now() - interval '1 minute' or p_eta > now() + interval '30 minutes') then
+    raise exception 'La hora estimada de llegada debe ser dentro de los próximos 30 minutos.' using errcode = '22023';
+  end if;
+  v_eta := coalesce(p_eta, now() + interval '10 minutes');
+  -- Va al sitio quien toca "VOY EN CAMINO" (supervisor y administración); monitoreo toca "ATENDIENDO". Es el mismo
+  -- criterio de la pantalla (PanicHelpStatus.onTheWay).
+  v_goes := v_role in ('supervisor', 'company_admin');
+  v_hm := private.hora(e.company_id, v_eta);
+  select full_name into v_name from public.profiles where id = v_uid;
+  update public.panic_events
+     set attended_by = v_uid, attended_name = v_name, attended_at = now(), help_eta = v_eta,
+         help_arrived_at = null, help_arrived_by = null, help_arrived_name = null
+   where id = p_id;
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (e.company_id, v_uid, 'panic_attended', e.sender_id, p_id::text);
+  -- La alerta del pánico pasa a "en camino" (o "a distancia", sin hora de llegada, si la atiende monitoreo) y SIGUE
+  -- ROJA (abierta hasta que alguien la cierre).
+  update public.alerts a
+     set severity = 'red', attend_state = case when v_goes then 'en_camino' else 'a_distancia' end, attend_by = v_uid, attend_name = v_name,
+         attend_eta = case when v_goes then v_eta end, attend_since = now(), attend_arrived_at = null
+   where a.source = 'panic' and a.source_id = p_id and a.resolved_at is null and a.case_state <> 'closed';
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, v_uid, v_name, 'system', 'timeline',
+         case when v_goes then 'Ayuda en camino: ' || coalesce(v_name, 'alguien') || ' llega a las ' || v_hm || '. Si nadie marca "Llegué al sitio" a esa hora'
+              else 'Monitoreo lo atiende a distancia: ' || coalesce(v_name, 'alguien') || '. Si nadie marca "Llegué al sitio" antes de las ' || v_hm end
+         || ', el pánico vuelve a sonar.'
+    from public.alerts a where a.source = 'panic' and a.source_id = p_id;
+  begin
+    perform private.push_enqueue(e.sender_id, e.company_id, 'alert_response',
+      case when v_goes then '🚨 Ayuda en camino' else '🚨 Ya lo atienden' end,
+      coalesce(v_name, 'Alguien')
+        || case when v_goes then ' va hacia usted · llega a las ' || v_hm || '. Mantenga la calma y su ubicación.'
+                else ' atiende su pánico a distancia, desde monitoreo. Póngase a salvo y llame si puede.' end,
+      'panic_help:' || p_id::text || ':' || extract(epoch from now())::bigint::text,
+      jsonb_build_object('site_id', e.site_id), interval '2 hours');
+  exception when others then
+    raise warning 'attend_panic push: %', sqlerrm;
+  end;
+  return true;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.panic_help_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  e record;
+  n int := 0;
+  v_hm text;
+begin
+  for e in
+    select pe.id, pe.company_id, pe.site_id, pe.post_id, pe.attended_name, pe.attended_role::text as attended_role, pe.help_eta
+      from public.panic_events pe
+     where pe.closed_at is null and pe.attended_at is not null and pe.help_arrived_at is null and pe.help_eta <= now()
+       and pe.created_at > now() - interval '12 hours'
+     for update skip locked
+  loop
+    v_hm := private.hora(e.company_id, e.help_eta);
+    update public.panic_events
+       set attended_by = null, attended_name = null, attended_at = null, help_eta = null,
+           escalated_at = now(), reopen_count = reopen_count + 1
+     where id = e.id;
+    update public.alerts a
+       set severity = 'red', attend_state = 'tarde', attend_orig_sev = null,
+           case_state = 'escalated', escalated_at = coalesce(a.escalated_at, now()),
+           escalated_name = coalesce(a.escalated_name, 'Sistema'), escalated_auto = coalesce(a.escalated_auto, true)
+     where a.source = 'panic' and a.source_id = e.id and a.resolved_at is null and a.case_state <> 'closed';
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'escalated',
+           'El pánico vuelve a sonar: ' || coalesce(e.attended_name, 'quien atendía')
+           || case when e.attended_role = 'monitoreo' then ' lo atendía a distancia y a las ' || v_hm || ' nadie había marcado "Llegué al sitio".'
+                   else ' dijo que llegaba a las ' || v_hm || ' y nadie marcó "Llegué al sitio".' end
+      from public.alerts a where a.source = 'panic' and a.source_id = e.id;
+    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+    select a.company_id, a.id, a.site_id, a.guard_id, 'auto_escalated', 'Sistema', 'system',
+           'El pánico volvió a sonar: nadie marcó llegada antes de las ' || v_hm || '.'
+      from public.alerts a where a.source = 'panic' and a.source_id = e.id;
+    if e.site_id is not null then
+      insert into public.site_log (id, company_id, site_id, post_id, author_name, author_label, category, body, happened_at)
+      values (gen_random_uuid(), e.company_id, e.site_id, e.post_id, 'Sistema', 'Sistema', 'panico',
+              'El pánico vuelve a sonar: nadie marcó llegada antes de las ' || v_hm, now());
+    end if;
+    begin
+      perform private.panic_ring(e.id, 'reopen');
+    exception when others then
+      perform private.server_error('panic_help_tick', sqlerrm);
+    end;
+    n := n + 1;
+  end loop;
+  return n;
+end $function$;
+
+-- Lo que esté abierto en este momento queda dicho igual que lo nuevo.
+update public.alerts a
+   set attend_state = 'a_distancia', attend_eta = null
+  from public.panic_events e
+ where a.source = 'panic' and a.source_id = e.id and a.attend_state = 'en_camino' and a.case_state <> 'closed'
+   and e.closed_at is null and e.attended_role = 'monitoreo';

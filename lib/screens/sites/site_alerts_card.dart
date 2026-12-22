@@ -47,8 +47,8 @@ const _respLabel = {
 
 /// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
 /// lo que está en manos del administrador o por decidir sigue abierto y se dice.
-String emptyPendingText({required int held, required int decide, int back = 0}) {
-  final open = held + decide + back;
+String emptyPendingText({required int held, required int decide, int back = 0, int going = 0}) {
+  final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
       ? 'Nada por atender por ti, pero 1 sigue abierta.'
@@ -601,15 +601,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
                   Icon(
-                      held.isEmpty && decide.isEmpty && back.isEmpty
+                      held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
                       color: held.isEmpty && decide.isEmpty
-                          ? (back.isEmpty ? kOk : AppColors.muted)
+                          ? (back.isEmpty && going.isEmpty ? kOk : AppColors.muted)
                           : AppColors.danger),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length),
+                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length),
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               )
@@ -632,7 +632,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               Text('En curso (${going.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text('Alguien ya va o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
+              const Text('Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in going) _tile(a, done: false),

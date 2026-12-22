@@ -266,9 +266,10 @@ void main() {
     test('sin lectura', () => expect(why(LocationPermission.always, fix: false), contains('lugar abierto')));
   });
 
-  test('la fila de un pánico atendido no dice que alguien va: puede ser monitoreo, a distancia', () {
-    final base = {'attend_state': 'en_camino', 'attend_name': 'Mon', 'attend_eta': null};
-    expect(attendSummary({...base, 'source': 'panic'}), 'Lo atiende: Mon');
-    expect(attendSummary({...base, 'source': 'round'}), 'En camino: Mon');
+  test('la fila del pánico dice quién va y quién atiende a distancia', () {
+    final base = {'source': 'panic', 'attend_name': 'Mon', 'attend_eta': null};
+    expect(attendSummary({...base, 'attend_state': 'a_distancia'}), 'Lo atiende a distancia: Mon');
+    expect(attendSummary({...base, 'attend_state': 'en_camino'}), 'En camino: Mon');
+    expect(attendSummary({...base, 'attend_state': 'tarde'}), isNot(contains('Mon')));
   });
 }

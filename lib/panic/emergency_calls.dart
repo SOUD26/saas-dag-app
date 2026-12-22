@@ -155,7 +155,11 @@ class PanicHelpStatus {
   /// El mismo estado, dicho para quien responde (franja de pánico abierto de administración, supervisor y monitoreo).
   String get forStaff {
     if (arrivedName != null) return 'AYUDA EN EL SITIO ($arrivedName)';
-    if (attendedName != null) return onTheWay ? 'ATENDIDO ($attendedName va en camino)' : 'ATENDIDO ($attendedName)';
+    if (attendedName != null) {
+      return onTheWay
+          ? 'ATENDIDO ($attendedName va en camino)'
+          : 'ATENDIDO ${attendedRole == 'monitoreo' ? 'A DISTANCIA ' : ''}($attendedName)';
+    }
     return 'SIN ATENDER';
   }
 
