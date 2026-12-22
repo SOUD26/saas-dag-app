@@ -357,8 +357,8 @@ class _MonitorHomeState extends State<MonitorHome> {
       builder: (ctx) => AlertDialog(
         title: const Text('¿Terminar el turno de monitoreo?'),
         content: Text(widget.asAdmin
-            ? 'Si nadie más está de turno, la alarma de "Sin monitoreo" volverá a sonar a los 5 minutos.'
-            : 'Si nadie más está de turno, la administración recibirá una alarma a los 5 minutos.'),
+            ? 'Si nadie más está de turno, a los 5 minutos queda la alerta naranja "Sin monitoreo" con un aviso a la administración.'
+            : 'Si nadie más está de turno, la administración recibirá un aviso a los 5 minutos.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),

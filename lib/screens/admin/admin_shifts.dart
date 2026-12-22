@@ -6,6 +6,7 @@ import '../../widgets/app_sheet.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'shift_face_photo.dart';
 import '../sites/close_duty.dart' show ShiftClosureSection;
 import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
@@ -307,8 +308,8 @@ class ShiftTile extends StatelessWidget {
                 ),
                 Text(
                   showGuard
-                      ? '${_hours(x)} · ${d.siteName(x.siteId)}'
-                      : '${_dayTitle(x.startsAt)} · ${_hours(x)}',
+                      ? '${_hours(x)} · ${d.siteName(x.siteId)}${x.doubleShift ? ' · Turno doble' : ''}'
+                      : '${_dayTitle(x.startsAt)} · ${_hours(x)}${x.doubleShift ? ' · Turno doble' : ''}',
                   style: const TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
               ],
@@ -424,7 +425,7 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
               title: Text('${_dayTitle(x.startsAt)} · ${_hours(x)}'),
               subtitle: Text(
                 '${d.siteName(x.siteId)}'
-                '${x.arrivedAt != null ? ' · llegó ${fmtTime(x.arrivedAt!)}' : ''}',
+                '${x.arrivedAt != null ? ' · llegó ${fmtTime(x.arrivedAt!)}' : ''}${x.doubleShift ? ' · Turno doble' : ''}',
               ),
               trailing: Pill(shiftStatusLabel(x), shiftStatusColor(x.status)),
               onTap: () => showShiftSheet(context, d, x, () async {}),
@@ -480,16 +481,18 @@ Future<void> showShiftSheet(
             row('Llegada', x.arrivedAt == null ? 'Sin registro' : fmtTime(x.arrivedAt!)),
             if (x.arrivedAt != null && (x.lateMinutes ?? 0) > 0)
               row('Diferencia', '${x.lateMinutes} min después de la hora'),
+            if (x.doubleShift) row('Turno doble', 'Venía del turno anterior en el mismo puesto'),
             row('Alertas', '${x.flags}'),
             if (x.notes != null && x.notes!.isNotEmpty) row('Notas', x.notes!),
             if (x.status == 'cubierto' || x.status == 'cubierto_camino') ...[
               row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
               row('Estado', x.status == 'cubierto_camino'
-                  ? 'En camino: aún no marca "Llegué al sitio"'
-                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (GPS dentro del sitio)' : 'Cubierto')),
+                  ? 'En camino: aún no llega al sitio'
+                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sitio sin GPS, lo marcó con el botón' : 'GPS dentro del sitio'})' : 'Cubierto')),
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
+            if (x.arrivedAt != null) ShiftFacePhoto(shiftId: x.id),
             const SizedBox(height: 16),
             if (x.arrivedAt != null && !x.cancelled)
               ShiftClosureSection(
@@ -499,6 +502,7 @@ Future<void> showShiftSheet(
                 guardName: d.guardName(x.guardId),
                 startsAt: x.startsAt,
                 endsAt: x.endsAt,
+                doubleShift: x.doubleShift,
                 onClosed: reload,
               ),
             if (x.status == 'reloj_revisar') ...[
@@ -514,24 +518,6 @@ Future<void> showShiftSheet(
                 },
                 icon: const Icon(Icons.watch_later_outlined),
                 label: const Text('Revisar la hora de llegada'),
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (!x.cancelled &&
-                x.endsAt.isAfter(DateTime.now().toUtc()) &&
-                const {'programado', 'por_iniciar', 'sin_llegada', 'ausente', 'a_tiempo', 'tarde', 'reloj_revisar', 'cubierto_camino'}.contains(x.status)) ...[
-              OutlinedButton.icon(
-                style: smallOutline(),
-                onPressed: () async {
-                  final done = await showCoverDialog(sheetCtx,
-                      shiftId: x.id, guardName: d.guardName(x.guardId), startsAt: x.startsAt.toLocal());
-                  if (done) {
-                    await reload();
-                    if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-                  }
-                },
-                icon: const Icon(Icons.swap_horiz_rounded),
-                label: const Text('Cubrir turno'),
               ),
               const SizedBox(height: 10),
             ],

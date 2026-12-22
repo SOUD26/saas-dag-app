@@ -495,11 +495,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// Pánicos abiertos que se muestran en pantalla grande (los reducidos no).
   List<Map<String, dynamic>> get _full => [for (final e in _open) if (!_minimized.containsKey(e['id'])) e];
   RealtimeChannel? _channel;
-  // Sin monitoreo (solo administración): hueco abierto con alerta roja y silencio local de 10 min.
-  bool _gap = false;
-  DateTime? _gapSnooze;
-
-  bool get _gapShown => _gap && (_gapSnooze == null || DateTime.now().isAfter(_gapSnooze!));
 
   @override
   void initState() {
@@ -624,17 +619,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               // para que la pantalla siga funcionando mientras la base aún no tiene la columna `closed_at`.
               if (e['closed_at'] == null && (!admin || e['escalated_at'] != null)) e,
           ]);
-      if (admin) {
-        try {
-          final g = await supabase
-              .from('monitor_gaps')
-              .select('id')
-              .isFilter('ended_at', null)
-              .not('alerted_at', 'is', null)
-              .limit(1);
-          if (mounted) setState(() => _gap = (g as List).isNotEmpty);
-        } catch (_) {}
-      }
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);
@@ -858,7 +842,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   void _syncAlarm() {
     unawaited(_loadPeers());
     _minimized.removeWhere((id, _) => !_open.any((e) => e['id'] == id)); // atendido o cerrado: ya no hay qué reducir
-    if (_full.isEmpty && !_gapShown) {
+    if (_full.isEmpty) {
       _alarm?.cancel();
       _alarm = null;
       _firstSeen = null;
@@ -885,7 +869,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
 
     beep();
     _alarm = Timer.periodic(const Duration(seconds: 2), (t) {
-      if (_full.isEmpty && !_gapShown) return;
+      if (_full.isEmpty) return;
       beep();
       // Después de 2 minutos sin atender, más insistente.
       final waited = DateTime.now().difference(_firstSeen ?? DateTime.now());
@@ -985,13 +969,12 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   Widget _layer(BuildContext context) {
     final mineShown = [for (final e in _mine.entries) if (!_mineHidden.contains(e.key)) e.value];
     final mineHidden = [for (final e in _mine.entries) if (_mineHidden.contains(e.key)) e.value];
-    final showGap = _full.isEmpty && mineShown.isEmpty && _gapShown;
     final showMine = mineShown.isNotEmpty;
     final current = _full.isNotEmpty ? _full.first : (showMine ? mineShown.first : null);
     final reduced = [for (final e in _open) if (_minimized.containsKey(e['id'])) e];
     final isMine = current != null && _mine.containsKey(current['id']);
     // La franja va cuando no está la pantalla grande (que ya lo dice todo). Las pantallas se bajan su alto.
-    final banner = current == null && !showGap && _banner.isNotEmpty;
+    final banner = current == null && _banner.isNotEmpty;
     final pillTop = 6 + (banner ? PanicOpenBanner.height : 0.0);
     final inset = banner ? PanicOpenBanner.height : 0.0;
     if (TopLayer.topInset.value != inset) {
@@ -1002,44 +985,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
         // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
         // llegando la alarma de abajo igual que antes.
-        if (showGap)
-          Positioned.fill(
-            child: Material(
-              color: _red,
-              child: SafeArea(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.support_agent_rounded, color: Colors.white, size: 84),
-                        const Text('SIN MONITOREO',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 12),
-                        const Text('Nadie está de turno en la central. Los sitios están sin vigilancia remota.',
-                            textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 22)),
-                        const SizedBox(height: 22),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size(280, 66)),
-                          onPressed: () {
-                            setState(() => _gapSnooze = DateTime.now().add(const Duration(minutes: 10)));
-                            _syncAlarm();
-                          },
-                          child: const Text('ENTERADO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text('Vuelve a sonar en 10 min si sigue sin monitoreo.',
-                            style: TextStyle(color: Colors.white70)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
         if (current != null)
           Positioned.fill(
             child: Material(

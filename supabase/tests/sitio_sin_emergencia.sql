@@ -32,7 +32,7 @@ begin
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio sin emergencia', 14.6, -90.5);
   perform private.emergency_gap_tick();
   select count(*), max(severity) into n, sev from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia' and reviewed_at is null;
-  r := pg_temp.t(r, 'E1 sin números: una alerta abierta roja', n = 1 and sev = 'red');
+  r := pg_temp.t(r, 'E1 sin números: una alerta abierta naranja (aviso de configuración)', n = 1 and sev = 'orange');
   perform private.emergency_gap_tick();
   select count(*) into n from public.alerts where source = 'other' and site_id = s and title = 'Sitio sin números de emergencia';
   r := pg_temp.t(r, 'E2 repetir el reloj no duplica la alerta', n = 1);

@@ -6,6 +6,7 @@ import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
 import 'shift_rules.dart' show loadDutyEnded, loadShiftRules;
 import 'readers.dart' show newId;
+import 'stay_on_post.dart' show StayShift, stayShiftOf;
 
 /// El teléfono guarda "estoy en el puesto" al recibirlo y antes no lo volvía a preguntar: el guarda seguía
 /// "En turno" de ayer mientras el supervisor no veía a nadie. Manda el servidor (`guard_context.duty.stale`),
@@ -153,6 +154,19 @@ class GuardSession extends ChangeNotifier {
   Map<String, dynamic>? get dutyPost => postById(store.dutyPostId);
   bool get onDuty => dutyPost != null;
 
+  /// Va en camino a cubrir otro puesto y todavía no llega (null = no).
+  Map<String, dynamic>? get coverOnWay {
+    final c = ctx?['covering'];
+    return c is Map && c['needs_arrival'] == true && c['arrived_at'] == null ? Map<String, dynamic>.from(c) : null;
+  }
+
+  /// ¿Su teléfono debe reportar? De turno, o en camino a cubrir: así la llegada se marca sola al entrar al sitio.
+  bool get reports => onDuty || coverOnWay != null;
+
+  /// Lo que dice la notificación fija del teléfono mientras reporta.
+  String get reportsAt =>
+      onDuty || coverOnWay == null ? '${site?['name'] ?? 'su sitio'}' : '${coverOnWay!['site_name'] ?? 'su sitio'} (en camino)';
+
   /// Su puesto habitual en el sitio (o el primero).
   Map<String, dynamic>? get myPost {
     final p = postById(site?['my_post_id'] as String?);
@@ -258,6 +272,20 @@ class GuardSession extends ChangeNotifier {
     }
     return best;
   }
+
+  /// Inicios de turno hechos desde que se abrió la app: el servidor ya aceptó uno, pero puede que todavía no se haya vuelto
+  /// a bajar el contexto que lo dice.
+  final List<GuardOp> _starts = [];
+
+  /// Su siguiente turno en el mismo puesto, sin confirmar todavía (turno doble).
+  StayShift? get stay => stayShiftOf(ctx?['stay'],
+      siteId: siteId,
+      postId: store.dutyPostId,
+      now: DateTime.now(),
+      confirmedAt: [
+        for (final o in [...store.outbox, ..._starts.where((o) => store.results[o.id] != null)])
+          if (o.params['p_kind'] == 'shift_start' && o.params['p_site_id'] == siteId) o.at,
+      ]);
 
   /// Si cubre el turno de otro guarda en este sitio: {for_name, since, ends_at, site_name}.
   Map<String, dynamic>? get covering {
@@ -482,6 +510,7 @@ class GuardSession extends ChangeNotifier {
   }
 
   Future<void> enqueue(GuardOp op) async {
+    if (op.kind == 'verification') _starts.add(op);
     await store.enqueue(op);
     notifyListeners();
   }

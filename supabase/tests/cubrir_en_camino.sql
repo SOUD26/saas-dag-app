@@ -29,6 +29,10 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
+  -- El relevo no llegó y el de antes se quedó (sin alerta ligada a la cobertura: C8 prueba el aviso propio de quien no llega).
+  insert into public.site_posts (id, company_id, site_id, name) values (a1, co, s, 'Garita');
+  insert into public.shift_coverages (company_id, site_id, post_id, shift_id, covering_id, kind, started_at)
+  values (co, s, a1, sh, g3, 'stayed', now() - interval '1 hour');
   r := 'E0 turno sin llegada: ' || case when private.shift_state(sh) ->> 'state' = 'sin_llegada' or private.shift_state(sh) ->> 'state' = 'tarde' or private.shift_state(sh) ->> 'state' = 'ausente' then 'ok' else 'FALLA ' || (private.shift_state(sh) ->> 'state') end;
 
   -- C0 candidatos: guardas del sitio primero y luego los de la empresa
@@ -95,6 +99,7 @@ begin
   r := r || ' | C13 marcar dos veces no duplica: ' || case when (select count(*) from public.shift_events where shift_id = sh and event = 'cover_arrived') = 1 then 'ok' else 'FALLA' end;
 
   -- C14 sitio sin turnos: se crea un turno de cobertura, cubre otro guarda, queda en camino
+  insert into public.alerts (company_id, site_id, source, severity, title, detail) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió');
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   sh2 := public.site_cover_open(s2, g2, now() + interval '4 hours', 'Nadie llegó al puesto');
@@ -123,6 +128,7 @@ begin
   values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours');
   insert into public.supervisor_activity (user_id, company_id, last_seen_at) values (sup, co, now() - interval '2 hours')
   on conflict (user_id) do update set last_seen_at = now() - interval '2 hours';
+  update public.alert_messages set created_at = now() - interval '3 hours' where author_id = sup;  -- mandar a cubrir también es actividad
   perform private.supervisor_idle_tick();
   perform private.supervisor_idle_tick();
   select count(*) into n from public.alerts where company_id = co and title like 'Supervisor sin actividad%';

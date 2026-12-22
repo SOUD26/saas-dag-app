@@ -73,8 +73,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
   Future<void> _cover(Map<String, dynamic> g) async {
     final ok = await showCoverDialog(context,
         shiftId: g['shift_id'] as String,
-        guardName: '${g['name']}',
-        startsAt: DateTime.tryParse('${g['starts_at']}')?.toLocal());
+        guardName: '${g['name']}');
     if (ok) {
       widget.onChanged?.call();
       await _load();
@@ -141,12 +140,14 @@ class _ReliefContactsState extends State<ReliefContacts> {
                   icon: const Icon(Icons.forum_rounded, size: 18),
                   label: const Text('Conversación'),
                 ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-                  onPressed: _busy ? null : () => _cover(g),
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                  label: const Text('Cubrir turno'),
-                ),
+                // Un turno que todavía no empieza no se cubre: se cubre el puesto que está solo ahora.
+                if (DateTime.tryParse('${g['starts_at']}')?.isBefore(DateTime.now()) ?? false)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: _busy ? null : () => _cover(g),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Cubrir turno'),
+                  ),
               ]),
         if (!covering) const Divider(height: 24) else const SizedBox(height: 10),
         const Text('Supervisor del sitio', style: TextStyle(fontWeight: FontWeight.w800)),

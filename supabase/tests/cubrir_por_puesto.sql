@@ -215,6 +215,7 @@ begin
 
   -- Cobertura avisada hace 6 h para un turno que empezó hace 10 min; A tomó el puesto en medio, hace 4 h
   x := pg_temp.sitio(co, sup, 10, false);
+  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail) values (co, x.s, x.garita, 'relief', 'red', 'Puesto sin guarda', 'Prueba');
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
@@ -279,18 +280,21 @@ begin
   r := pg_temp.t(r, 'K5f y se dice qué pasó', exists (select 1 from public.shift_events e where e.event = 'cover_ended' and e.shift_id = uid
     and e.reason like '%Guarda B recibió Portón a las %'));
 
-  -- nada lo ubica en el sitio: quien cubre sigue
+  -- nada lo ubica en el sitio, pero recibió el puesto: ese es el hecho (R17). La ubicación tiene su propio aviso
   x := pg_temp.sitio(co, sup, 40, true);
+  perform private.start_tick();
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
   reset role;
   perform pg_temp.inicia(x.b, x.s, 14.9);
+  r := pg_temp.t(r, 'K5g0 solo iniciar turno lejos no libera a nadie', not pg_temp.libre(uid));
   perform pg_temp.recibe(x.b, x.porton);
-  r := pg_temp.t(r, 'K5g inició lejos del sitio y recibe sin ubicación: la cobertura sigue', not pg_temp.libre(uid));
+  r := pg_temp.t(r, 'K5g inició lejos del sitio (eso no basta) y recibe sin ubicación: la cobertura termina', pg_temp.libre(uid));
 
-  -- la recepción trae ubicación, lejos: manda esa y no la del inicio
+  -- la recepción trae ubicación, lejos: igual lo recibió
   x := pg_temp.sitio(co, sup, 40, true);
+  perform private.start_tick();
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
@@ -299,7 +303,7 @@ begin
   perform pg_temp.como(x.b);
   perform public.record_handover(gen_random_uuid(), x.porton, 'reception', '[]'::jsonb, p_lat => 14.9, p_lng => -90.5);
   reset role;
-  r := pg_temp.t(r, 'K5h inició en el sitio y recibe con ubicación lejos: la cobertura sigue', not pg_temp.libre(uid));
+  r := pg_temp.t(r, 'K5h inició en el sitio y recibe con ubicación lejos: la cobertura termina', pg_temp.libre(uid));
 
   raise exception E'\nINFORME:%', r;
 end $$;
