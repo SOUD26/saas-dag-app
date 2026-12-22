@@ -496,7 +496,8 @@ async function escribir(p, textoNota) {
       if (!aviso || aviso.post_id !== puesto.id) throw new Error('El teléfono del guarda no se entera de que cerraron su turno');
       await ui.recargar(adm);
       await irAInicio(adm);
-      await ui.tap(adm, /^Alertas/, { wait: 2500 });
+      // Con alertas abiertas el botón se lee "1 Alertas": sin ancla al principio, como en los demás pasos.
+      await ui.tap(adm, /Alertas/, { wait: 2500 });
       await verRefrescando(adm, /Puesto sin guarda/);
       await ui.screenshot(adm, '13b-puesto-sin-guarda-admin');
     } finally {
