@@ -17,25 +17,50 @@ DutyClosePreview _p({DateTime? beat, bool? inside, bool alone = true}) => DutyCl
     );
 
 void main() {
-  group('El teléfono suelta el turno cerrado por la administración', () {
+  group('Qué hace el teléfono con el puesto que cree tener', () {
     const closed = {'post_id': 'p1', 'post': 'Garita', 'site_id': 's1', 'at': '2026-12-22T10:00:00Z'};
     final before = DateTime.parse('2026-12-22T04:00:00Z');
-    bool run(Map<String, dynamic>? ctx, {String post = 'p1', bool pending = false, DateTime? since}) =>
-        closedByAdmin(ctx, localPost: post, localSince: since ?? before, handoverPending: pending);
+    LocalDuty run(Map<String, dynamic>? ctx,
+            {String post = 'p1', bool pending = false, bool verification = false, DateTime? since, String now = '2026-12-22T10:05:00Z'}) =>
+        localDutyVerdict(ctx,
+            localPost: post,
+            localSince: since ?? before,
+            handoverPending: pending,
+            verificationPending: verification,
+            now: DateTime.parse(now));
 
-    test('sin turno en el servidor y cerrado por la administración: se suelta', () {
-      expect(run({'duty': null, 'duty_closed': closed}), isTrue);
+    test('cerrado por la administración: se suelta y NO dice que el inicio no quedó registrado', () {
+      expect(run({'duty': null, 'duty_closed': closed}), LocalDuty.closedByAdmin);
+      expect(run({'duty': null, 'duty_closed': closed}, now: '2026-12-23T08:00:00Z'), LocalDuty.closedByAdmin);
     });
-    test('con un relevo por enviar, otro puesto, turno vigente o sin cierre: no se toca', () {
-      expect(run({'duty': null, 'duty_closed': closed}, pending: true), isFalse);
-      expect(run({'duty': null, 'duty_closed': closed}, post: 'p2'), isFalse);
-      expect(run({'duty': {'post_id': 'p1'}, 'duty_closed': closed}), isFalse);
-      expect(run({'duty': null, 'duty_closed': const {}}), isFalse);
-      expect(run(null), isFalse);
+    test('no se pudo preguntar por el cierre: no decide nada todavía', () {
+      expect(run({'duty': null, 'duty_closed': null, 'duty_closed_unknown': true}), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_closed': const {}, 'duty_closed_unknown': true}), LocalDuty.keep);
+      // La consulta siguiente sí contesta.
+      expect(run({'duty': null, 'duty_closed': closed, 'duty_closed_unknown': false}), LocalDuty.closedByAdmin);
+      expect(run({'duty': null, 'duty_closed': const {}, 'duty_closed_unknown': false}), LocalDuty.startLost);
     });
-    test('volvió a recibir el mismo puesto después del cierre: el cierre viejo no lo suelta', () {
-      expect(run({'duty': null, 'duty_closed': closed}, since: DateTime.parse('2026-12-22T11:00:00Z')), isFalse);
+    test('un inicio perdido de verdad se sigue avisando', () {
+      expect(run({'duty': null, 'duty_closed': const {}}), LocalDuty.startLost);
+      expect(run({'duty': null, 'duty_closed': closed}, post: 'p2'), LocalDuty.startLost);
+      // Volvió a recibir después del cierre y ese inicio nuevo se perdió: el cierre viejo no lo explica.
+      expect(run({'duty': null, 'duty_closed': closed}, since: DateTime.parse('2026-12-22T11:00:00Z'), now: '2026-12-22T11:10:00Z'),
+          LocalDuty.startLost);
     });
+    test('con un relevo o un inicio por enviar, o turno vigente: no se toca', () {
+      expect(run({'duty': null, 'duty_closed': closed}, pending: true), LocalDuty.keep);
+      expect(run({'duty': null, 'duty_closed': const {}}, verification: true), LocalDuty.keep);
+      expect(run({'duty': {'post_id': 'p1', 'since': '2026-12-22T04:00:00Z'}, 'duty_closed': closed}), LocalDuty.keep);
+    });
+  });
+
+  test('La web dice lo que de verdad pasó con el caso', () {
+    String say(Map<String, dynamic> r) => closeDutyResult(r, guardName: 'Ana', post: 'Garita');
+    expect(say({'closed': false}), contains('No se cerró'));
+    expect(say({'closed': true, 'empty': true, 'alert': 'red'}), contains('alerta roja abierta'));
+    expect(say({'closed': true, 'empty': true, 'alert': 'open'}), isNot(contains('roja')));
+    expect(say({'closed': true, 'empty': false, 'alert': 'open'}), contains('decidir si fue falta'));
+    expect(say({'closed': true, 'empty': false, 'alert': 'closed'}), contains('ya se había cerrado'));
   });
 
   test('"Sigue ahí" solo si reportó hace menos de 10 min y dentro del sitio', () {

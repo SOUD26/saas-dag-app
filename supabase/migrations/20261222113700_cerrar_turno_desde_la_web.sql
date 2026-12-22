@@ -16,6 +16,25 @@ alter table public.post_holder_ends drop constraint if exists post_holder_ends_r
 alter table public.post_holder_ends add constraint post_holder_ends_reason_check
   check (reason in ('displaced', 'deactivated', 'abandoned', 'admin_closed'));
 
+-- ───────────────────────── El caso de una llave del puesto ─────────────────────────
+-- Un aviso del puesto vive en su propia alerta o en el caso al que alert_one_case lo juntó (public.alert_merged).
+create or replace function private.relief_case(p_key uuid)
+returns public.alerts
+language sql stable security definer set search_path = '' as $$
+  select a from public.alerts a
+   where (a.source = 'relief' and a.source_id = p_key)
+      or a.id = (select m.case_alert from public.alert_merged m where m.source = 'relief' and m.source_id = p_key)
+   limit 1
+$$;
+revoke all on function private.relief_case(uuid) from public, anon, authenticated;
+
+create or replace function private.relief_case_open(a public.alerts)
+returns boolean
+language sql immutable set search_path = '' as $$
+  select a.case_state <> 'closed' and a.reviewed_at is null and a.resolved_at is null
+$$;
+revoke all on function private.relief_case_open(public.alerts) from public, anon, authenticated;
+
 -- ───────────────────────── La dueña: sacar a un guarda del puesto sin entrega ─────────────────────────
 -- p_note = texto completo con el motivo (administrador, supervisor, monitoreo). p_log = texto de la bitácora del sitio, que
 -- también leen los demás guardas: el que llama decide si lleva el motivo.
@@ -32,7 +51,9 @@ declare
   v_title text;
   v_key uuid;
   v_detail text;
-  v_case uuid;
+  v_rings jsonb;
+  v_new boolean := false;
+  c public.alerts%rowtype;
 begin
   select * into h from public.post_handovers where id = p_reception and kind = 'reception';
   if not found then return null; end if;
@@ -74,37 +95,105 @@ begin
   v_empty := not exists (select 1 from private.post_guards(h.post_id) g where g.counts);
   if not v_empty and p_reason <> 'admin_closed' then return jsonb_build_object('empty', false); end if;
   v_title := case when v_empty then 'Puesto sin guarda' else 'No entregó el puesto' end;
+  v_detail := v_post || ': ' || v_name || ' ya no tiene el puesto. ' || p_note
+              || case when v_empty then '. Nadie tiene el puesto. Confirme quién cubre.'
+                      else '. Queda otro guarda en el puesto. Decida si fue falta o justificada.' end;
+  -- Cuántas veces ha sonado cada caso del sitio: al final suena el que siga abierto, pero solo si nadie lo hizo sonar aquí.
+  select coalesce(jsonb_object_agg(k.subject_id, k.ring_count), '{}'::jsonb) into v_rings
+    from private.alarm_rings k join public.alerts a on a.id = k.subject_id where a.site_id = h.site_id;
+
   v_key := md5(h.id::text || case when v_empty then '|left' else '|noentrego' end)::uuid;
-  if exists (select 1 from public.alerts a where a.source = 'relief' and a.source_id = v_key)
-     or exists (select 1 from public.alert_merged m where m.source = 'relief' and m.source_id = v_key) then
-    -- El aviso ya había salido por el reloj: el cierre se anota en ese mismo caso.
-    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', left(v_name || ': ' || p_note, 600)
-      from public.alerts a
-     where a.case_state <> 'closed'
-       and ((a.source = 'relief' and a.source_id = v_key)
-            or a.id in (select m.case_alert from public.alert_merged m where m.source = 'relief' and m.source_id = v_key));
-  else
-    v_detail := v_post || ': ' || p_note
-                || case when v_empty then '. Nadie tiene el puesto. Confirme quién cubre.'
-                        else '. Queda otro guarda en el puesto. Decida si fue falta o justificada.' end;
+  c := private.relief_case(v_key);
+  if c.id is not null and not private.relief_case_open(c) then
+    -- Una persona ya cerró ese caso. La falta ya se decidió, pero un puesto solo no se queda sin alerta: nace otra.
+    if not v_empty then return jsonb_build_object('empty', false, 'alert', 'closed'); end if;
+    v_key := md5(h.id::text || '|left2')::uuid;
+    c := null;
+  end if;
+  if c.id is null then
+    v_new := true;
     insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
     values (h.company_id, h.site_id, h.post_id, h.actor_id, 'relief', v_key, case when v_empty then 'red' else 'yellow' end, v_title, v_detail)
     on conflict (source, source_id) do nothing;
-    -- Un caso por hecho (alert_one_case) pudo juntarla con uno que ya era rojo ("El relevo no llegó… sigue en el puesto"):
-    -- ese caso ya no dice la verdad. Toma el título y el texto de ahora, y vuelve a sonar: el puesto quedó solo.
-    if v_empty then
-      update public.alerts a set title = v_title, detail = v_detail
-        from public.alert_merged m
-       where m.source = 'relief' and m.source_id = v_key and a.id = m.case_alert and a.source = 'relief'
-         and a.case_state <> 'closed' and a.title <> v_title
-      returning a.id into v_case;
-      if v_case is not null then perform private.alert_ring(v_case, '🔴 ' || v_title, v_detail); end if;
+    c := private.relief_case(v_key);
+  end if;
+
+  if c.source = 'relief' and c.source_id = v_key and v_new then
+    null;  -- nació aquí, con su título, su texto y su primer aviso
+  else
+    -- Es un caso que ya estaba abierto (el mismo, o uno al que alert_one_case lo juntó: "El relevo no llegó", "El guarda no
+    -- ha iniciado su turno"…). Lo que decía ya no es verdad: toma el título y el texto de ahora y lo anterior queda en su historial.
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left(v_name || ': ' || p_note, 600)),
+           (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left('Antes decía: ' || coalesce(c.detail, c.title), 600));
+    update public.alerts set title = v_title, detail = v_detail, post_id = coalesce(post_id, h.post_id) where id = c.id;
+    -- El puesto quedó solo AHORA: vuelve a sonar, salvo que ya haya sonado en este mismo cierre, que ya dijera lo mismo, o
+    -- que alguien vaya en camino (amarilla).
+    if v_empty and c.severity = 'red' and (v_new or c.title <> v_title)
+       and coalesce((select k.ring_count from private.alarm_rings k where k.subject_id = c.id), 0) = coalesce((v_rings ->> c.id::text)::int, 0) then
+      perform private.alert_ring(c.id, '🔴 ' || v_title, v_detail);
+    end if;
+    -- El caso era de OTRO guarda (el que no llegó): la falta de este se decide en el suyo, no a nombre del otro.
+    if v_empty and p_reason = 'admin_closed' and c.guard_id is distinct from h.actor_id then
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
+      values (h.company_id, h.site_id, h.post_id, h.actor_id, 'relief', md5(h.id::text || '|noentrego')::uuid, 'yellow', 'No entregó el puesto',
+              v_post || ': ' || v_name || ' ya no tiene el puesto. ' || p_note || '. Decida si fue falta o justificada.')
+      on conflict (source, source_id) do nothing;
     end if;
   end if;
-  return jsonb_build_object('empty', v_empty);
+  return jsonb_build_object('empty', v_empty, 'alert', case when c.severity = 'red' then 'red' else 'open' end);
 end $$;
 revoke all on function private.duty_end(uuid, text, uuid, timestamptz, text, text) from public, anon, authenticated;
+
+-- ───────────────────────── Llega el relevo: se cierra el caso, sea cual sea su origen ─────────────────────────
+-- Antes solo miraba casos nacidos como 'relief'. Si "Puesto sin guarda" se juntó con el caso de quien no inició turno
+-- (late_start), al recibir un tercero el puesto ya tenía guarda y la roja seguía sonando.
+create or replace function private.shift_end_close()
+returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  with k as (
+    select md5(h.id::text || '|' || x.suf)::uuid as key
+      from public.post_handovers h cross join (values ('noentrego'), ('left'), ('left2')) x(suf)
+     where h.post_id = new.post_id and h.kind = 'reception' and h.created_at > now() - interval '15 days'
+       and ((new.kind = 'delivery' and h.actor_id = new.actor_id)
+            or (new.kind = 'reception' and h.actor_id is distinct from new.actor_id))
+  )
+  update public.alerts a
+     set reviewed_at = now(), review_outcome = 'justified',
+         review_note = case when new.kind = 'delivery' then 'Resuelta: el guarda entregó el puesto.' else 'Resuelta: llegó el relevo.' end
+   where a.source = 'relief' and a.reviewed_at is null and a.post_id = new.post_id
+     and a.title in ('No entregó el puesto', 'Puesto sin guarda')
+     and (a.source_id in (select k.key from k)
+          or (a.title = 'Puesto sin guarda'
+              and exists (select 1 from public.alert_merged g
+                           where g.case_alert = a.id and g.source = 'relief' and g.source_id in (select k.key from k))));
+  if new.kind <> 'reception' then return null; end if;
+  -- El caso de quien no inició turno: el puesto ya tiene guarda, así que se RESUELVE (deja de sonar), pero su falta no se
+  -- perdona sola: si estaba por revisar, sigue por revisar (igual que cuando el guarda llega tarde, late_start_close).
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema', resolved_note = 'Llegó el relevo: el puesto ya tiene guarda.'
+     where a.source = 'late_start' and a.site_id = new.site_id and a.title = 'Puesto sin guarda' and private.relief_case_open(a)
+       and exists (select 1 from public.alert_merged g
+                    join public.post_handovers h on g.source_id in (md5(h.id::text || '|left')::uuid, md5(h.id::text || '|left2')::uuid)
+                   where g.case_alert = a.id and g.source = 'relief' and h.post_id = new.post_id and h.kind = 'reception'
+                     and h.created_at > now() - interval '15 days' and h.actor_id is distinct from new.actor_id)
+    returning a.id, a.company_id, a.site_id, a.source_id, a.title
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'resolved', 'Caso resuelto · Llegó el relevo: el puesto ya tiene guarda.');
+    -- El aviso de los 30 min de ese mismo turno ("El puesto sigue sin guarda") ya es parte de este caso: no abre otro.
+    insert into public.alert_merged (source, source_id, case_alert, title)
+    select 'late_start', md5(sh.id::text || '|30')::uuid, r.id, 'El puesto sigue sin guarda (30 min)'
+      from public.shifts sh
+     where sh.site_id = r.site_id and md5(sh.id::text || '|late')::uuid = r.source_id
+    on conflict do nothing;
+  end loop;
+  return null;
+end $$;
+revoke all on function private.shift_end_close() from public, anon, authenticated;
 
 -- ───────────────────────── La baja de la cuenta usa la dueña ─────────────────────────
 create or replace function private.close_duty_on_deactivation(p_guard uuid, p_actor uuid, p_at timestamptz)
@@ -255,6 +344,7 @@ revoke all on function public.duty_close_by_admin(uuid, text) from public, anon;
 grant execute on function public.duty_close_by_admin(uuid, text) to authenticated;
 
 -- ───────────────────────── Lo que lee el teléfono del guarda ─────────────────────────
+-- Vale hasta que vuelva a recibir o entregar: lo normal es que abra la app en su siguiente turno, más de 14 h después.
 -- Va aparte de guard_context: el APK anterior leería este cierre como "otro guarda recibió su puesto".
 create or replace function public.guard_duty_closed()
 returns jsonb
@@ -263,7 +353,7 @@ language sql stable security definer set search_path = '' as $$
     from public.post_holder_ends e
     join public.site_posts sp on sp.id = e.post_id
    where e.guard_id = (select auth.uid()) and private.user_role() = 'guard'
-     and e.reason = 'admin_closed' and e.ended_at > now() - interval '14 hours'
+     and e.reason = 'admin_closed' and e.ended_at > now() - interval '15 days'
      and not exists (select 1 from public.post_handovers h
                       where h.actor_id = e.guard_id and h.kind in ('reception', 'delivery') and h.created_at > e.ended_at)
    order by e.ended_at desc limit 1

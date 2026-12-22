@@ -56,6 +56,20 @@ String _when(DateTime t) {
   return today ? timeOf(l) : '${two(l.day)}/${two(l.month)} ${timeOf(l)}';
 }
 
+/// Lo que se le dice al administrador después de cerrar: lo que el servidor dice que pasó con el caso (`alert`), no lo
+/// que debería haber pasado.
+String closeDutyResult(Map<dynamic, dynamic> r, {required String guardName, required String post}) {
+  if (r['closed'] != true) return 'No se cerró: $guardName entregó o cambió de puesto mientras tanto.';
+  if (r['empty'] == true) {
+    return r['alert'] == 'red'
+        ? 'Turno cerrado. $post quedó sin guarda: hay una alerta roja abierta.'
+        : 'Turno cerrado. $post quedó sin guarda. Su caso sigue abierto en Alertas: revise si alguien va en camino.';
+  }
+  return r['alert'] == 'closed'
+      ? 'Turno cerrado. El caso de $guardName ya se había cerrado antes.'
+      : 'Turno cerrado. El caso quedó en Alertas para decidir si fue falta.';
+}
+
 /// Pide el motivo y cierra. Devuelve true si algo cambió y hay que volver a cargar la pantalla.
 Future<bool> closeGuardDuty(BuildContext context,
     {required String siteId, required String guardId, required String guardName}) async {
@@ -83,11 +97,7 @@ Future<bool> closeGuardDuty(BuildContext context,
     if (context.mounted) {
       toast(
           context,
-          r['closed'] != true
-              ? 'No se cerró: $guardName entregó o cambió de puesto mientras tanto.'
-              : r['empty'] == true
-                  ? 'Turno cerrado. ${preview.post} quedó sin guarda: salió la alerta roja.'
-                  : 'Turno cerrado. El caso quedó en Alertas para decidir si fue falta.');
+          closeDutyResult(r, guardName: guardName, post: preview.post));
     }
     return true;
   } on PostgrestException catch (e) {

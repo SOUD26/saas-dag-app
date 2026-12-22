@@ -767,12 +767,16 @@ class DutyClosedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final at = DateTime.tryParse('${closed['at']}');
+    final at = DateTime.tryParse('${closed['at']}')?.toLocal();
+    final now = DateTime.now();
+    // Lo normal es que lo lea en su siguiente turno: si no fue hoy, también va el día.
+    final today = at != null && at.year == now.year && at.month == now.month && at.day == now.day;
+    final when = at == null ? '' : ' desde ${today ? '' : 'el ${at.day}/${at.month} a '}las ${hhmm(at)}';
     return GuardAlertBanner(
       level: GuardAlertLevel.orange,
       icon: Icons.person_off_rounded,
       title: 'La administración cerró su turno',
-      sub: 'Ya no tiene el puesto ${closed['post'] ?? ''}${at == null ? '' : ' desde las ${hhmm(at.toLocal())}'}. '
+      sub: 'Ya no tiene el puesto ${closed['post'] ?? ''}$when. '
           'Si es un error, llame a su supervisor.',
     );
   }

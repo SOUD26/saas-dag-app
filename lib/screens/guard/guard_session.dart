@@ -16,17 +16,56 @@ bool dutyExpired(Object? serverDuty, {required DateTime? localSince, required bo
   return since != null && localSince.difference(since) < const Duration(hours: 1);
 }
 
-/// El servidor ya no conoce este turno porque la administración lo cerró desde la web (contrato de turnos, R15).
-/// Con un relevo por enviar no se decide nada: el teléfono sabe algo que el servidor todavía no. Y el cierre tiene que
-/// ser posterior a este turno: el de un turno anterior no puede soltar un puesto que se volvió a recibir.
-bool closedByAdmin(Map<String, dynamic>? context,
-    {required String? localPost, required DateTime? localSince, required bool handoverPending}) {
-  final c = context?['duty_closed'];
-  if (handoverPending || localPost == null || context?['duty'] != null || c is! Map || c['post_id'] != localPost) {
-    return false;
+/// Qué hacer con el puesto que este teléfono cree tener, después de preguntarle al servidor.
+enum LocalDuty {
+  /// Se queda como está (también cuando todavía no se sabe).
+  keep,
+
+  /// La administración lo cerró desde la web (contrato de turnos, R15).
+  closedByAdmin,
+
+  /// El inicio nunca llegó al servidor y no queda nada por enviar.
+  startLost,
+
+  /// Otro guarda recibió el puesto y lo reemplazó.
+  displaced,
+
+  /// Recepción vieja que el servidor ya da por vencida.
+  expired,
+}
+
+/// Una sola decisión para soltar el puesto local. `context` es la última respuesta del servidor:
+/// `duty`, `duty_lost`, `duty_closed` y `duty_closed_unknown` (no se pudo preguntar si la administración lo cerró).
+LocalDuty localDutyVerdict(
+  Map<String, dynamic>? context, {
+  required String localPost,
+  required DateTime? localSince,
+  required bool handoverPending,
+  required bool verificationPending,
+  required DateTime now,
+}) {
+  // Con un relevo por enviar no se decide nada: el teléfono sabe algo que el servidor todavía no.
+  if (!handoverPending && context?['duty'] == null) {
+    if (closedAfter(context?['duty_closed'], localSince, post: localPost)) return LocalDuty.closedByAdmin;
+    // "No pude preguntar" no es "no lo cerraron": se decide en la próxima consulta, sin culpar al inicio de turno.
+    if (context?['duty_closed_unknown'] == true) return LocalDuty.keep;
+    if (localSince != null && now.difference(localSince) > const Duration(minutes: 2) && !verificationPending) {
+      return LocalDuty.startLost;
+    }
+    final lost = context?['duty_lost'];
+    if (lost is Map && lost['post_id'] == localPost) return LocalDuty.displaced;
   }
-  final at = DateTime.tryParse('${c['at']}');
-  return at != null && (localSince == null || at.isAfter(localSince));
+  return dutyExpired(context?['duty'], localSince: localSince, handoverPending: handoverPending)
+      ? LocalDuty.expired
+      : LocalDuty.keep;
+}
+
+/// ¿El cierre de la administración es de ese puesto y posterior a ese inicio? El de un turno anterior no puede soltar un
+/// puesto que se volvió a recibir.
+bool closedAfter(Object? closed, DateTime? since, {required String post}) {
+  if (closed is! Map || closed['post_id'] != post) return false;
+  final at = DateTime.tryParse('${closed['at']}');
+  return at != null && (since == null || at.isAfter(since));
 }
 
 /// Estado del turno tal como lo puede afirmar el teléfono. Una sola regla para toda la pantalla del guarda.
@@ -255,7 +294,11 @@ class GuardSession extends ChangeNotifier {
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
       fresh['shift_rules'] = await loadShiftRules() ?? ctx?['shift_rules'];
       // Con turno en el servidor no hay nada que preguntar; sin él, puede ser que la administración lo cerró.
-      if (fresh['duty'] == null) fresh['duty_closed'] = await loadDutyClosed() ?? ctx?['duty_closed'];
+      if (fresh['duty'] == null) {
+        final closed = await loadDutyClosed();
+        fresh['duty_closed'] = closed ?? ctx?['duty_closed'];
+        fresh['duty_closed_unknown'] = closed == null;
+      }
       await store.setContext(fresh);
       await store.markContextFresh(DateTime.now());
       online = true;
@@ -354,33 +397,30 @@ class GuardSession extends ChangeNotifier {
     staleReception = false;
     if (store.context?['duty'] != null) startLost = false;
     if (store.dutyPostId != null) {
-      final handoverPending = store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate');
-      // El teléfono cree estar de turno, no queda nada por enviar y el servidor recién consultado no sabe de
-      // ese turno: el inicio se perdió. Se suelta el turno local y se le dice (nunca se queda "en turno" falso).
-      final since = store.dutySince;
-      // La administración cerró este turno desde la web: se suelta el puesto y se le dice (no es "no quedó registrado").
-      if (closedByAdmin(store.context,
-          localPost: store.dutyPostId, localSince: since, handoverPending: handoverPending)) {
-        store.setDuty(null);
-        startLost = false;
-        return;
+      // El teléfono cree estar de turno: el servidor recién consultado manda (nunca se queda "en turno" falso) y al
+      // guarda se le dice la razón de verdad.
+      switch (localDutyVerdict(
+        store.context,
+        localPost: store.dutyPostId!,
+        localSince: store.dutySince,
+        handoverPending: store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate'),
+        verificationPending: store.outbox.any((o) => o.kind == 'verification'),
+        now: DateTime.now(),
+      )) {
+        case LocalDuty.keep:
+          return;
+        case LocalDuty.closedByAdmin:
+          store.setDuty(null);
+          startLost = false;
+        case LocalDuty.startLost:
+          store.setDuty(null);
+          startLost = true;
+        case LocalDuty.displaced:
+          store.setDuty(null);
+        case LocalDuty.expired:
+          store.setDuty(null);
+          staleReception = true;
       }
-      if (!handoverPending && store.context?['duty'] == null && since != null &&
-          DateTime.now().difference(since) > const Duration(minutes: 2) &&
-          !store.outbox.any((o) => o.kind == 'verification')) {
-        store.setDuty(null);
-        startLost = true;
-        return;
-      }
-      // Otro guarda recibió este puesto lleno y lo reemplazó: el teléfono deja de decir que lo tiene.
-      final lost = store.context?['duty_lost'];
-      if (!handoverPending && store.context?['duty'] == null && lost is Map && lost['post_id'] == store.dutyPostId) {
-        store.setDuty(null);
-        return;
-      }
-      if (!dutyExpired(store.context?['duty'], localSince: store.dutySince, handoverPending: handoverPending)) return;
-      store.setDuty(null);
-      staleReception = true;
       return;
     }
     final pendingDelivery = store.outbox.any((o) => o.kind == 'handover' && o.params['p_kind'] == 'delivery');
