@@ -1,0 +1,60 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Servidor de mentira para ver pantallas completas en las pruebas: cada tabla o función devuelve lo que diga
+/// [answers] (`alerts`, `rpc/alert_rings`…). Lo que no está contesta vacío. Nunca sale a internet.
+class FakeSupabase {
+  static final Map<String, Object?> answers = {};
+
+  /// Lo que el servidor rechaza: función → {code, message}.
+  static final Map<String, Object> failures = {};
+
+  static Future<void> start() async {
+    SharedPreferences.setMockInitialValues({});
+    await Supabase.initialize(
+      url: 'http://prueba.local',
+      anonKey: 'prueba',
+      debug: false,
+      authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false, autoRefreshToken: false),
+      httpClient: MockClient((req) async {
+        if (req.url.path == '/auth/v1/token') {
+          return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
+        }
+        final path = req.url.path.replaceFirst('/rest/v1/', '');
+        final fail = failures[path];
+        if (fail != null) {
+          return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
+        }
+        var v = answers[path];
+        final single = (req.headers['Accept'] ?? req.headers['accept'] ?? '').contains('vnd.pgrst.object');
+        if (single && v is List) v = v.isEmpty ? null : v.first;
+        return http.Response(jsonEncode(v ?? (path.startsWith('rpc/') ? null : [])), 200,
+            headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
+      }),
+    );
+  }
+
+  static const uid = '00000000-0000-0000-0000-000000000001';
+
+  static Map<String, Object> get _session {
+    final exp = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+    String part(Object o) => base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
+    return {
+      'access_token': '${part({'alg': 'HS256', 'typ': 'JWT'})}.${part({'sub': uid, 'exp': exp, 'role': 'authenticated'})}.${part('firma')}',
+      'token_type': 'bearer',
+      'expires_in': 3600,
+      'refresh_token': 'prueba',
+      'user': {'id': uid, 'aud': 'authenticated', 'app_metadata': {}, 'user_metadata': {}, 'created_at': '2026-01-01T00:00:00Z'},
+    };
+  }
+
+  /// Suelta el tiempo real (sin servidor se queda reintentando y la prueba termina con relojes vivos).
+  static Future<void> quiet() async => Supabase.instance.client.realtime.disconnect();
+
+  /// Entra con una persona inventada (la cola del guarda no envía nada sin sesión).
+  static Future<void> signIn() => Supabase.instance.client.auth.signInWithPassword(email: 'guarda@prueba.local', password: 'x');
+}

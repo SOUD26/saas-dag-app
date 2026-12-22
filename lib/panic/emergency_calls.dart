@@ -263,7 +263,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
           ),
           onPressed: () => callNumber(phone),
           icon: Icon(icon, size: 32),
-          label: Text('$label · $phone', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+          label: Text('$label · $phone', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
         ),
       );
 
@@ -279,7 +279,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
         backgroundColor: _red,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: const Text('Emergencia', style: TextStyle(fontWeight: FontWeight.w900)),
+        title: const Text('Emergencia', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
       body: SafeArea(
         child: Center(
@@ -291,7 +291,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
                 Text(
                   head,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w900),
+                  style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 6),
                 Container(

@@ -23,11 +23,11 @@ class GuardProgress {
 }
 
 class ShiftProgressBar extends StatefulWidget {
-  const ShiftProgressBar({super.key, required this.reportId, this.docs = 0, this.unsent = 0});
+  const ShiftProgressBar({super.key, this.reports = const [], this.docs = 0, this.unsent = 0});
   /// Registros en cola, retenidos o rechazados: con alguno nunca dice "Al día" (#8/M12).
   final int unsent;
-  /// Pánico sin parte del incidente (cuenta como 1 pendiente), o null.
-  final String? reportId;
+  /// Pánicos sin informe del guarda (cada uno cuenta como un pendiente).
+  final List<String> reports;
   /// Documentos que le faltan o vencen al guarda (lo que debe entregar a su supervisor).
   final int docs;
 
@@ -39,8 +39,10 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
   @override
   void didUpdateWidget(covariant ShiftProgressBar old) {
     super.didUpdateWidget(old);
-    // El parte que estaba pendiente ya no lo está: se llenó.
-    if (old.reportId != null && widget.reportId == null) GuardProgress.markDone('report:${old.reportId}');
+    // El informe que estaba pendiente ya no lo está: se llenó.
+    for (final id in old.reports) {
+      if (!widget.reports.contains(id)) GuardProgress.markDone('report:$id');
+    }
     // Entregó un documento: uno menos pendiente y uno más hecho.
     for (var i = widget.docs; i < old.docs; i++) {
       GuardProgress.markDone('doc:${DateTime.now().microsecondsSinceEpoch}:$i');
@@ -53,7 +55,7 @@ class _ShiftProgressBarState extends State<ShiftProgressBar> {
       listenable: Listenable.merge([GuardProgress.done, GuardProgress.pending]),
       builder: (context, _) {
         final done = GuardProgress.done.value;
-        final open = GuardProgress.pending.value + (widget.reportId != null ? 1 : 0) + widget.docs;
+        final open = GuardProgress.pending.value + widget.reports.length + widget.docs;
         final total = done + open;
         final f = total == 0 ? 1.0 : done / total;
         final full = open == 0 && widget.unsent == 0;

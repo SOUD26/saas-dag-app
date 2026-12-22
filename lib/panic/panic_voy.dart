@@ -7,7 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../errors/error_reporter.dart';
-import '../screens/sites/site_location.dart' show MapButtons;
+import '../screens/sites/site_location.dart' show LocationButton;
 import '../supabase.dart';
 
 /// "Voy" de un compañero del mismo sitio cuando suena el pánico de otro guarda.
@@ -121,7 +121,7 @@ class PanicVoy {
       useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         title: Text(title,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: failed ? const Color(0xFFC62828) : Colors.green.shade800)),
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: failed ? const Color(0xFFC62828) : Colors.green.shade800)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -134,7 +134,7 @@ class PanicVoy {
                 const SizedBox(height: 14),
                 const Text('Última ubicación conocida', style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
-                MapButtons(lat: lat, lng: lng, big: true),
+                LocationButton(lat: lat, lng: lng, big: true),
               ],
               if (phone.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -146,7 +146,7 @@ class PanicVoy {
                     } catch (_) {}
                   },
                   icon: const Icon(Icons.call_rounded),
-                  label: Text('LLAMAR A ${name.split(' ').first.toUpperCase()}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                  label: Text('LLAMAR A ${name.split(' ').first.toUpperCase()}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 ),
               ],
             ],

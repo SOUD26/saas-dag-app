@@ -66,7 +66,7 @@ class AlertTile extends StatelessWidget {
               const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 14),
               const SizedBox(width: 4),
               Text(unread == 1 ? 'Mensaje nuevo' : '$unread nuevos',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
             ]),
           )
         : null;
@@ -75,7 +75,7 @@ class AlertTile extends StatelessWidget {
       if (a.pending) ...[
         if (a.backAlone) const Pill('Volvió sola', AppColors.muted) else Pill(coverHeadline(a.coverState, a.coverEta)?.label ?? sevLabel(a.severity), coverHeadline(a.coverState, a.coverEta)?.color ?? color),
         if (a.escalated)
-          Pill(a.escalatedAuto ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger)
+          Pill(_autoByNobody(a) ? 'Supervisor sin responder' : 'Pasada a ti', AppColors.danger)
         else if (a.reviewPending)
           const Pill('Por revisar', AppColors.warn),
       ] else
@@ -107,7 +107,8 @@ class AlertTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(_titleOf(a), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      if (a.ret != null) ReturnVerdictLine(a.ret!),
                       const SizedBox(height: 2),
                       Text(
                         [
@@ -124,7 +125,7 @@ class AlertTile extends StatelessWidget {
                       if (a.repeatCount > 0)
                         Text('Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'}',
                             style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w700)),
-                      if (firstLine.isNotEmpty)
+                      if (a.ret == null && firstLine.isNotEmpty)
                         Text(firstLine, style: const TextStyle(fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis),
                       if (narrow && badges.isNotEmpty) ...[
                         const SizedBox(height: 6),
@@ -161,6 +162,13 @@ class AlertTile extends StatelessWidget {
 /// Tipo de alerta para el filtro: el título sin la parte variable (nombre, hora).
 String alertType(AAlert a) => alertTypeOfTitle(a.title);
 
+/// "#331 · Sin señales del guarda · 19 min": con la duración si la señal ya volvió.
+String _titleOf(AAlert a) =>
+    '${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}${a.ret == null ? '' : ' · ${a.ret!.duration}'}';
+
+/// Subió sola porque nadie la atendió (y no porque el resultado lo tenga que decidir una persona).
+bool _autoByNobody(AAlert a) => a.escalatedAuto && a.ret?.needsPerson != true;
+
 String _ago(DateTime t) => agoFrom(t);
 
 /// Fila compacta de la lista "Por atender": tipo, sitio y hace cuánto.
@@ -181,7 +189,7 @@ class _AlertRow extends StatelessWidget {
         final tag = !a.pending
             ? (a.caseOutcome == 'fault' ? 'Falta' : 'Cerrada')
             : a.escalated
-                ? (a.escalatedAuto ? 'Sin responder' : 'Pasada a ti')
+                ? (_autoByNobody(a) ? 'Sin responder' : 'Pasada a ti')
                 : a.reviewPending
                     ? 'Por revisar'
                     : null;
@@ -201,8 +209,9 @@ class _AlertRow extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${a.caseNo != null ? '#${a.caseNo} · ' : ''}${a.title}',
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(_titleOf(a),
+                          maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      if (a.ret != null) ReturnVerdictLine(a.ret!),
                       Text(
                         [_ago(a.createdAt), if (a.siteId != null) d.siteName(a.siteId), if (who != null) who].join(' · '),
                         maxLines: 1,
@@ -230,7 +239,7 @@ class _AlertRow extends StatelessWidget {
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         const Icon(Icons.chat_bubble_rounded, color: AppColors.danger, size: 14),
                         const SizedBox(width: 3),
-                        Text('$unread', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w900, fontSize: 12)),
+                        Text('$unread', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700, fontSize: 12)),
                       ]),
                     if (a.repeatCount > 0)
                       Text('×${a.repeatCount + 1}', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w800, fontSize: 12)),
@@ -462,7 +471,8 @@ class _AlertsViewState extends State<AlertsView> {
     final groups = <(String, String, Color, List<AAlert>)>[
       ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, [for (final a in list) if (!a.backAlone && (a.escalated || a.severity == 'red')) a]),
       ('Para hoy', 'Naranjas: revisar hoy', kOrange, [for (final a in list) if (!a.backAlone && !a.escalated && a.severity == 'orange') a]),
-      ('Cuando puedas', 'Amarillas y las que volvieron solas: sin prisa', AppColors.muted, [for (final a in list) if (a.backAlone || (!a.escalated && a.severity != 'red' && a.severity != 'orange')) a]),
+      (kBackAloneTitle, 'No suman hasta que venza su plazo', AppColors.muted, [for (final a in list) if (a.backAlone) a]),
+      ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, [for (final a in list) if (!a.backAlone && !a.escalated && a.severity != 'red' && a.severity != 'orange') a]),
     ];
 
     return AdminPage(
@@ -607,9 +617,12 @@ class _GroupHead extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 8),
-        Text('$title ($n)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: color == AppColors.muted ? AppColors.ink : color)),
-        const SizedBox(width: 8),
-        Expanded(child: Text(hint, style: const TextStyle(color: AppColors.muted, fontSize: 12.5), overflow: TextOverflow.ellipsis)),
+        Expanded(
+          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('$title ($n)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: color == AppColors.muted ? AppColors.ink : color)),
+            Text(hint, style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+          ]),
+        ),
       ]),
     );
   }
@@ -631,6 +644,12 @@ class _AlertSheet extends StatefulWidget {
 }
 
 class _AlertSheetState extends State<_AlertSheet> {
+  // La hoja se abre con lo que tenía la lista y se pone al día con lo que lee el expediente: si no, seguía
+  // naranja ("Revisar hoy") mientras el supervisor ya la veía en pausa.
+  late AlertReturn? _ret = widget.a.ret;
+  late String _state = widget.a.caseState;
+  late bool _back = widget.a.backAlone;
+
   Widget _row(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -647,10 +666,10 @@ class _AlertSheetState extends State<_AlertSheet> {
     final a = widget.a;
     final d = widget.d;
     // La ficha dice lo mismo que la lista: cerrado = solo "Cerrado" (#15); pasada al admin = urgente (#14).
-    final closed = a.caseState == 'closed' || a.reviewedAt != null;
+    final closed = _state == 'closed' || a.reviewedAt != null;
     final head = closed ? null : coverHeadline(a.coverState, a.coverEta);
-    final back = !closed && a.backAlone;
-    final urgent = !closed && !back && head == null && a.escalated;
+    final back = !closed && _back;
+    final urgent = !closed && !back && head == null && _state == 'escalated';
     final color = closed || back
         ? AppColors.muted
         : head?.color ?? (urgent ? AppColors.danger : sevColor(a.severity));
@@ -660,7 +679,7 @@ class _AlertSheetState extends State<_AlertSheet> {
             ? 'Caso cerrado. Solo falta que revises la consecuencia.'
             : 'Caso cerrado. Queda en el historial.')
         : back
-        ? 'La causa ya terminó y no sigue subiendo. Se está averiguando qué pasó.'
+        ? 'La señal ya volvió. No sigue subiendo mientras el guarda contesta.'
         : head?.hint ?? (urgent ? 'Te la pasaron: actuar ya.' : sevHint(a.severity));
     final isIdle = a.title.startsWith('Supervisor sin actividad');
     final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
@@ -687,13 +706,14 @@ class _AlertSheetState extends State<_AlertSheet> {
               Icon(_sourceIcon(a.source), color: color),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(a.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                child: Text(_ret == null ? a.title : '${a.title} · ${_ret!.duration}',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
               ),
               Pill(label, color),
             ],
           ),
           const SizedBox(height: 4),
-          Text(hint, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+          if (_ret == null) Text(hint, style: TextStyle(color: color, fontWeight: FontWeight.w600)) else AlertReturnCard(info: _ret!),
           const SizedBox(height: 12),
           if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
             CoverNowBlock(
@@ -771,7 +791,17 @@ class _AlertSheetState extends State<_AlertSheet> {
             ),
           ],
           const SizedBox(height: 14),
-          CasePanel(alertId: a.id, onChanged: () => widget.reload()),
+          CasePanel(
+              alertId: a.id,
+              onReturn: (r, state) {
+                if (!mounted) return;
+                setState(() {
+                  _ret = r;
+                  _state = state;
+                  _back = r?.hold == true;
+                });
+              },
+              onChanged: () => widget.reload()),
         ],
       ),
     );

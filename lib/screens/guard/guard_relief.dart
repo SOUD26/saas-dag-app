@@ -107,7 +107,7 @@ class _ReliefBannerState extends State<ReliefBanner> with WidgetsBindingObserver
               children: [
                 const Icon(Icons.people_alt_rounded, size: 32),
                 const SizedBox(width: 10),
-                Expanded(child: Text(title, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900))),
+                Expanded(child: Text(title, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700))),
               ],
             ),
             const SizedBox(height: 6),

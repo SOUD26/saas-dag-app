@@ -65,6 +65,10 @@
 - Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
 - Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
 - Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
+- Qué motivos del teléfono son "cortado a mano": `private.cut_by_hand` (apagado, modo avión, datos y Wi-Fi apagados). Si una alerta tuvo un corte a mano: `alert_cut_by_hand`.
+- Cada cuánto reporta el teléfono: `private.beat_seconds()` = 180. Los mínimos de tiempos salen de ahí (`presence_limits`).
+- El veredicto en palabras y colores: `AlertReturn.verdict` (`lib/alerts/alert_return.dart`). Lo usan las listas de los tres roles, la conversación y la hoja del administrador. La lista lo lee de la columna calculada `alert_return_card`, que pasa por `alert_return_info`.
+- Abrir una ubicación: `openLocation` y `LocationButton` (`site_location.dart`). **Prohibido** volver a poner botones separados de Maps y Waze.
 - Texto de una alerta cerrada en pantalla: `closedLabel` (`lib/alerts/alert_return.dart`). Lo que cerró el sistema dice "Se cerró sola", nunca "Justificada".
 
 | Evento | Lo abre | Lo cierra | A quién le llega | Si falta teléfono, señal o permiso |
@@ -75,6 +79,7 @@
 | Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía que coincide si todavía no subió | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
 | Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | ver la fila siguiente |
 | Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
+| Cortado a mano (apagado, modo avión, datos y Wi-Fi) durante el turno, diga lo que diga el guarda | `alert_return_settle` | **solo una persona** | caso con número al administrador: "Cortado a mano. Decida si es falta" | si el guarda no contesta en 10 min, sube al administrador en ese momento |
 | Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
 | Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |
 
@@ -82,9 +87,15 @@
 
 **Entrega de puesto:** cerrar el turno no borra una pregunta sin contestar ni una revisión pendiente (`alert_return_holds`).
 
-**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, datos y Wi-Fi apagados, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Un corte a mano manda si ocupa al menos la mitad del tiempo sin internet. Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
 
 **El teléfono nunca exonera solo (revisión del 2026-12-21):** coincide solo si el motivo es el mismo Y explica todo el corte, de inicio a fin. Manda el PRIMER motivo: modo avión y luego reiniciar sigue siendo modo avión (`PowerRule.beforeBoot`), y el apagado vale solo hasta que el teléfono encendió. "App cerrada" y "apagado brusco" no prueban nada: se pregunta igual y queda "Sin comprobar". Sin dato, también.
+
+**El teléfono avisa al momento (2026-12-22, `PhoneWatch.kt`, dentro de `DutyService`, sin depender de que la app esté abierta):** con internet, manda un latido inmediato si cambian el GPS, el permiso de ubicación, el ahorro de batería, la batería baja o la conexión. Si lo que se corta es el internet, anota causa y hora (`BeatStore`) y lo manda al volver la señal. GPS apagado: alerta en menos de 1 min 30 s (latido inmediato + 30 s de la regla + reloj de un minuto), en vez de hasta 4 min y medio.
+
+**Mínimos (Isaac, 2026-12-22):** "Fuera del puesto" y "Sin señales" no bajan de 2 latidos (6 min). "Sin ubicación" sigue en 30 s.
+
+**Mientras falta la respuesta** los tres roles ven lo mismo: grupo gris "Volvió sola · falta la respuesta del guarda". No suma, y nunca aparece "Todo atendido". Prueba `tarjeta_de_alerta_test.dart`.
 
 **Publicación:** primero la migración, después el APK. Un APK anterior no manda el dato ni sabe preguntar: su alerta se pausa al volver y se cierra sola cuando los latidos son estables.
 

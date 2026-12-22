@@ -407,8 +407,9 @@ class CasePanel extends StatefulWidget {
   const CasePanel({super.key, required this.alertId, this.onChanged, this.onReturn});
   final String alertId;
 
-  /// La causa terminó sola (o ya no): quien muestra el título lo usa para la duración y la etiqueta.
-  final ValueChanged<AlertReturn?>? onReturn;
+  /// La causa terminó sola (o ya no): quien muestra el título pone la duración, la etiqueta y el veredicto
+  /// ([AlertReturnCard]) arriba de todo, antes del expediente.
+  final void Function(AlertReturn? back, String caseState)? onReturn;
   final VoidCallback? onChanged;
 
   @override
@@ -423,6 +424,7 @@ class _CasePanelState extends State<CasePanel> {
   List<Map<String, dynamic>> _rings = [];
   Map<String, dynamic>? _sms;
   AlertReturn? _return;
+  bool _actNow = false; // en pausa: las acciones se abren a mano
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
@@ -537,7 +539,7 @@ class _CasePanelState extends State<CasePanel> {
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
         _loaded = true;
       });
-      widget.onReturn?.call(ret);
+      widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open');
     } catch (_) {
       if (mounted) setState(() => _loaded = true);
     }
@@ -597,7 +599,8 @@ class _CasePanelState extends State<CasePanel> {
 
   /// Lo que reportó el guarda (o el detalle de la alerta): siempre arriba del caso, para cualquier rol.
   Widget _report(Map<String, dynamic> a) {
-    final detail = (a['detail'] as String?)?.trim() ?? '';
+    // Si la señal volvió, el detalle ya lo dice (mejor) el veredicto de arriba: no se repite.
+    final detail = _return != null ? '' : (a['detail'] as String?)?.trim() ?? '';
     final hasPhoto = a['photo_path'] != null;
     if (detail.isEmpty && !hasPhoto) return const SizedBox.shrink();
     final byGuard = _guardName != null && (a['source'] == 'other' || a['source'] == 'panic');
@@ -657,7 +660,7 @@ class _CasePanelState extends State<CasePanel> {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: col)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Consecuencia · ${c == null ? 'Por decidir' : consequenceStateLabel(st)}',
-            style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 15)),
+            style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 15)),
         if (c == null)
           const Padding(
             padding: EdgeInsets.only(top: 4),
@@ -722,30 +725,35 @@ class _CasePanelState extends State<CasePanel> {
     final auto = a['escalated_auto'] == true;
     final fault = a['case_outcome'] == 'fault';
 
+    // Subió porque el resultado lo decide una persona, no porque nadie la atendiera.
+    final forPerson = _return?.needsPerson == true;
+
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
-      'escalated' => (auto ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (auto && !forPerson ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
     };
 
-    final canClose = canAct && (state == 'open' || (state == 'escalated' && (isAdmin || auto)));
-    final canEscalate = state == 'open' && (_role == 'supervisor' || _role == 'monitor');
+    final waiting = canAct && state == 'open' && _return?.hold == true;
+    final acts = !waiting || _actNow;
+    final canClose = canAct && acts && (state == 'open' || (state == 'escalated' && (isAdmin || auto)));
+    final canEscalate = acts && state == 'open' && (_role == 'supervisor' || _role == 'monitor');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: st.$2.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: st.$2, width: 2),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _report(a),
         Row(children: [
           Icon(st.$3, color: st.$2),
           const SizedBox(width: 8),
-          Expanded(child: Text('Expediente${a['case_no'] != null ? ' #${a['case_no']}' : ''} · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w900, fontSize: 16))),
+          Expanded(child: Text('Expediente${a['case_no'] != null ? ' #${a['case_no']}' : ''} · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w700, fontSize: 16))),
         ]),
         if (pending && suggested != null && hasGuard) ...[
           const SizedBox(height: 6),
@@ -755,7 +763,9 @@ class _CasePanelState extends State<CasePanel> {
         if (state == 'escalated') ...[
           const SizedBox(height: 4),
           Text(
-              auto
+              auto && forPerson
+                  ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque el resultado lo decide una persona.'
+                  : auto
                   ? 'Nadie la atendió a tiempo y pasó sola al administrador y a monitoreo.'
                   : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}. Lo cierra el administrador.',
               style: const TextStyle(fontSize: 14)),
@@ -776,11 +786,12 @@ class _CasePanelState extends State<CasePanel> {
             ),
         ],
         if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
-        if (_return != null) ...[const SizedBox(height: 8), AlertReturnCard(info: _return!)],
         CaseRings(rings: _rings),
         CasePanicSms(panic: _sms),
         if (_events.isNotEmpty)
-          Theme(
+          Material(
+            type: MaterialType.transparency,
+            child: Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
               tilePadding: EdgeInsets.zero,
@@ -798,11 +809,21 @@ class _CasePanelState extends State<CasePanel> {
                   ),
               ],
             ),
+            ),
           ),
         if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Teléfono no registrado:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
+        // En pausa: se espera al guarda. Quien quiera resolverla ya, abre las acciones.
+        if (waiting && !_actNow)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => setState(() => _actNow = true),
+              child: const Text('Resolverla sin esperar al guarda'),
+            ),
+          ),
         // Paso 3 del motor nuevo: un aviso suelto no tiene número; se vuelve caso a mano.
-        if (canAct && state != 'closed' && a['case_no'] == null) ...[
+        if (canAct && acts && state != 'closed' && a['case_no'] == null) ...[
           const SizedBox(height: 8),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),

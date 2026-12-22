@@ -79,7 +79,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
       Navigator.of(context).pop(items);
       return;
     }
-    await s.enqueue(GuardOp(
+    await s.handover(postId: _postId, reception: _reception, GuardOp(
       id: id,
       kind: 'handover',
       label: '${_reception ? 'Recepción' : 'Entrega'} · ${widget.post['name']}',
@@ -100,18 +100,11 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
         if (_reception) 'p_phone_key': await PhoneId.get(),
       },
     ));
-    // Al entregar, el teléfono deja de tener el puesto YA (antes de enviar): si no, al confirmar con el servidor
-    // parecía un turno perdido y salía el aviso rojo falso "Su inicio de turno no quedó registrado".
-    final prevDuty = _reception ? null : s.store.dutyRaw;
-    if (!_reception) await s.store.setDuty(null);
-    await s.sync();
     if (!mounted) return;
 
     final res = s.store.results[id];
     final refused = s.store.rejected.where((o) => o.id == id).toList();
     final held = s.store.held.where((o) => o.id == id).toList();
-    if ((held.isNotEmpty || refused.isNotEmpty) && prevDuty != null) await s.store.restoreDuty(prevDuty);
-    if (!mounted) return;
     final why = [...held, ...refused].firstOrNull?.error ?? '';
     if (refused.isNotEmpty && why.contains('teléfono no registrado')) {
       // Un solo mensaje: el que explica qué hacer y trae "Pedir registro".
@@ -190,7 +183,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
                     Icon(icon, color: on ? Colors.white : color, size: 28),
                     Text(label,
                         style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w900, color: on ? Colors.white : color)),
+                            fontSize: 15, fontWeight: FontWeight.w700, color: on ? Colors.white : color)),
                   ],
                 ),
               ),
@@ -235,7 +228,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
             Expanded(
               child: Center(
                 child: Text(m.counted == null ? '—' : '${m.counted}',
-                    style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w900, color: gInk)),
+                    style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w700, color: gInk)),
               ),
             ),
             round(Icons.add_rounded, () => setState(() => m.counted = (m.counted ?? 0) + 1)),
@@ -299,7 +292,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(i['type_name'] as String? ?? 'Implemento',
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 if ((i['label'] as String?)?.isNotEmpty == true || (i['serial'] as String?)?.isNotEmpty == true)
                   Text(
                     [

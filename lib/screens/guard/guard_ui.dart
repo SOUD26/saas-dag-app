@@ -467,7 +467,7 @@ class GuardTitle extends StatelessWidget {
         children: [
           Text(text,
               style: const TextStyle(
-                  fontSize: 26, fontWeight: FontWeight.w900, color: gInk)),
+                  fontSize: 26, fontWeight: FontWeight.w700, color: gInk)),
           if (sub != null) ...[
             const SizedBox(height: 4),
             Text(sub!,
@@ -503,7 +503,7 @@ Future<void> showDone(BuildContext context,
               Text(title,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 24, fontWeight: FontWeight.w900, color: color)),
+                      fontSize: 24, fontWeight: FontWeight.w700, color: color)),
               if (sub != null) ...[
                 const SizedBox(height: 8),
                 Text(sub,
@@ -545,7 +545,7 @@ Future<bool> askYesNo(BuildContext context, String title,
             children: [
               Text(title,
                   style: const TextStyle(
-                      fontSize: 23, fontWeight: FontWeight.w900, color: gInk)),
+                      fontSize: 23, fontWeight: FontWeight.w700, color: gInk)),
               if (sub != null) ...[
                 const SizedBox(height: 8),
                 Text(sub,

@@ -868,7 +868,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       ),
     );
     if (received == true) {
-      await s.store.setDuty(post['id'] as String);
       _changed();
       await _askBattery();
     }
@@ -892,7 +891,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         },
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (unread)
-            const Text('● MENSAJE NUEVO', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: gOrange)),
+            const Text('● MENSAJE NUEVO', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: gOrange)),
           Text(t['title'] as String? ?? 'Alerta', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           if (last != null)
             Text('$who: ${last['body']}',
@@ -1336,21 +1335,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         ],
         ReturnQuestionBanner(session: s),
-        if (s.pendingReport != null)
-          PendingReportBanner(
-            panicId: s.pendingReport!['panic_id'] as String?,
-            onTap: () async {
-              await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => GuardIncidentPage(session: s, panicId: s.pendingReport!['panic_id'] as String?)));
-              _changed();
-            },
-          ),
+        PendingReportBanner(
+          reports: s.pendingReports,
+          onTap: (panicId) async {
+            await Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => GuardIncidentPage(session: s, panicId: panicId)));
+            _changed();
+          },
+        ),
         // Qué sigue: con el turno por terminar, la acción principal es entregar el puesto.
         if (duty != null) ..._nextWhenOnDuty(s),
         // Los mensajes juntos en una sola tarjeta con su contador.
         ..._messages(s),
         if (duty != null) ShiftProgressBar(
-            reportId: s.pendingReport?['panic_id'] as String?,
+            reports: [for (final r in s.pendingReports) '${r['panic_id']}'],
             docs: s.docs.length,
             unsent: s.pending + s.heldCount + s.rejectedCount),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
@@ -1586,7 +1584,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       builder: (ctx) => guardFrame(
         ctx,
         AlertDialog(
-          title: const Text('Retenidos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          title: const Text('Retenidos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1624,7 +1622,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       builder: (ctx) => guardFrame(
         ctx,
         AlertDialog(
-          title: const Text('No se aceptaron', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          title: const Text('No se aceptaron', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1677,7 +1675,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 radius: 40,
                 backgroundColor: gNavy,
                 foregroundImage: _photoUrl != null ? NetworkImage(_photoUrl!) : null,
-                child: Text(initials, style: const TextStyle(fontSize: 26, color: Colors.white, fontWeight: FontWeight.w900)),
+                child: Text(initials, style: const TextStyle(fontSize: 26, color: Colors.white, fontWeight: FontWeight.w700)),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -1685,7 +1683,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Su supervisor', style: TextStyle(fontSize: 17, color: gSoft)),
-                    Text(name, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+                    Text(name, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
                     if (phone != null && phone.isNotEmpty) Text(PhoneRules.current.show(phone), style: const TextStyle(fontSize: 19)),
                   ],
                 ),

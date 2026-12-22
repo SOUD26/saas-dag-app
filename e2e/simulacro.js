@@ -132,9 +132,9 @@ async function escribir(p, textoNota) {
     }
     for (const per of todos) {
       // Recién cargada, el navegador no deja sonar hasta que haya un toque: la franja lo dice en rojo.
-      const t = await ui.see(per, /Este navegador todavía NO suena|El sonido está en pausa|notificaciones están bloqueadas|Falta permitir las notificaciones/, { timeout: 30000 });
+      const t = await ui.see(per, /Este navegador todavía NO suena|Sin sonido: una alarma ahora no se oye|notificaciones están bloqueadas|Falta permitir las notificaciones/, { timeout: 30000 });
       if (/Este navegador todavía NO suena/.test(t)) await ui.tap(per, 'Activar sonido y avisos', { wait: 1500 });
-      else if (/El sonido está en pausa/.test(t)) await ui.tap(per, 'Activar sonido', { wait: 1500 });
+      else if (/Sin sonido: una alarma ahora no se oye/.test(t)) await ui.tap(per, 'Activar sonido', { wait: 1500 });
       // El navegador de la prueba no permite notificaciones: con sonido, la franja debe decir justo eso (nunca "todo bien").
       await ui.see(per, /Las notificaciones están bloqueadas en este navegador|Este navegador suena con pánicos/, { timeout: 20000 });
     }
