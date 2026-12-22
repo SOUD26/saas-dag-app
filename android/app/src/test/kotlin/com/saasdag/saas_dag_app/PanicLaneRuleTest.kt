@@ -157,7 +157,37 @@ class PanicLaneRuleTest {
         assertTrue(PanicLaneRule.smsPending(p, t0 + 31 * s))
         assertTrue(PanicLaneRule.smsRetrying(p, t0 + 31 * s))
         assertTrue("también si ya atienden: falta su respuesta", PanicLaneRule.smsPending(p.copy(attended = true), t0 + 31 * s))
-        assertFalse(PanicLaneRule.smsPending(p, t0 + 120 * s))
+        // Sin respuesta se espera mientras dure el plazo del SMS (10 min), no solo los 90 s de "está saliendo".
+        assertTrue(PanicLaneRule.smsPending(p, t0 + 120 * s))
+        assertFalse(PanicLaneRule.smsPending(p, t0 + 601 * s))
+    }
+
+    @Test
+    fun unSinLíneaQueLlegaDespuésDe90sTodavíaTieneQuienLoSiga() {
+        // Menor m2 de la revisión del PR 201: a los 90 s el carril daba el SMS por terminado (borraba el número) y la app
+        // del supervisor se iba. Si después la red decía "sin línea", ni se repetía de verdad ni había quien lo frenara.
+        val sinRespuesta = sms(SmsState.WAIT, t0 + 12 * s)
+        val tarde = t0 + 150 * s
+        for (p in listOf(
+            P(t0, smsOnly = true, sentAt = t0 + s, sms = listOf(ok, sinRespuesta)), // supervisor: el carril solo lleva el SMS
+            P(t0, sentAt = t0 + 14 * s, askedAt = tarde, sms = listOf(ok, sinRespuesta)), // guarda con llave
+        )) {
+            assertEquals("ya no dice que está saliendo", listOf(2, 0), PanicLaneRule.tally(p, tarde).let { listOf(it.sent, it.sending) })
+            assertTrue("pero todavía puede resultar sin línea", PanicLaneRule.smsPending(p, tarde))
+            assertEquals("el carril no lo da por terminado", Step.WAIT, PanicLaneRule.next(p, tarde, true))
+            // Llega el "sin línea": se repite, y quien lo sigue todavía está ahí.
+            val sinLínea = p.copy(sms = listOf(ok, PanicLaneRule.smsAnswered(sinRespuesta, 1, SmsState.NO_LINE)))
+            assertTrue(PanicLaneRule.smsPending(sinLínea, tarde))
+            assertTrue(PanicLaneRule.next(sinLínea.copy(askedAt = 0L), tarde, false) == Step.SMS_UNATTENDED)
+            assertEquals(1, PanicLaneRule.tally(sinLínea, tarde).noLine)
+            // Ya lo atienden: ese "sin línea" tardío no se repite.
+            assertEquals(Step.DONE, PanicLaneRule.next(sinLínea.copy(attended = true), tarde, true))
+            // Atendido y todavía sin respuesta: se sigue esperando para corregir la cuenta, sin mandar nada.
+            assertEquals(Step.WAIT, PanicLaneRule.next(p.copy(attended = true), tarde, true))
+            // Pasado el plazo del SMS ya no se espera a nadie.
+            assertFalse(PanicLaneRule.smsPending(p, t0 + 721 * s))
+            assertEquals(Step.DONE, PanicLaneRule.next(p, t0 + 721 * s, true))
+        }
     }
 
     @Test
