@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,7 +57,16 @@ class FakeSupabase {
   }
 
   /// Suelta el tiempo real (sin servidor se queda reintentando y la prueba termina con relojes vivos).
-  static Future<void> quiet() async => Supabase.instance.client.realtime.disconnect();
+  /// No devuelve un Future a propósito: si la conexión está a medio abrir, el cierre espera hasta 6 s del reloj de la prueba,
+  /// y esperarlo con `await` la cuelga 10 min (pasó en GitHub, según la red). Quien llama mueve el reloj: ver [closeScreen].
+  static void _quiet() => unawaited(Supabase.instance.client.realtime.disconnect());
+
+  /// Cierra la pantalla y deja la prueba sin relojes vivos. Única forma de terminar una prueba que abrió una pantalla.
+  static Future<void> closeScreen(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    _quiet();
+    await tester.pump(const Duration(minutes: 2));
+  }
 
   /// Entra con una persona inventada (la cola del guarda no envía nada sin sesión).
   static Future<void> signIn() => Supabase.instance.client.auth.signInWithPassword(email: 'guarda@prueba.local', password: 'x');

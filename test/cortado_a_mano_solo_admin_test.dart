@@ -43,10 +43,8 @@ void main() {
   }
 
   Future<void> close(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
     FakeSupabase.answers.clear();
-    await FakeSupabase.quiet();
-    await t.pump(const Duration(minutes: 2));
+    await FakeSupabase.closeScreen(t);
   }
 
   final closeButton = find.text('Cerrar el caso con resultado');

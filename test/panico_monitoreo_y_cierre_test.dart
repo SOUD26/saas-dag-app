@@ -73,10 +73,8 @@ void main() {
   }
 
   Future<void> finish(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
     FakeSupabase.answers.clear();
-    unawaited(FakeSupabase.quiet()); // con el canal en vivo abierto termina con el reloj de la prueba
-    await t.pump(const Duration(minutes: 2));
+    await FakeSupabase.closeScreen(t);
   }
 
   final arrivalWords = find.textContaining(RegExp('MARCAR LLEGADA|EN CAMINO|^LLEGUÉ AL SITIO'));
