@@ -556,9 +556,16 @@ async function escribir(p, textoNota) {
       const bien = despues.length === 2 && despues.every((a) => (a.post_id === va
         ? a.severity === 'yellow' && a.cover_state === 'en_camino' : a.severity === 'red' && a.cover_state === null));
       if (!bien) throw new Error(`Va a ${elegido}: solo ese puesto debía quedar en camino, y quedó ${JSON.stringify(despues)}`);
+      // Un guarda recibe ese puesto: el supervisor queda libre (su turno de cobertura se cancela solo) y el otro sigue en rojo.
+      await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: va, p_kind: 'reception', p_items: [] });
+      const cubriendo = await api.rest('admin', `shifts?site_id=eq.${sitio}&guard_id=eq.${supId}&cancelled=eq.false&select=id`);
+      if (cubriendo.length) throw new Error(`Un guarda recibió ${elegido} y el supervisor no quedó libre`);
+      const otra = (await abiertas()).find((a) => a.post_id !== va);
+      if (!otra || otra.severity !== 'red') throw new Error(`Un guarda recibió ${elegido} y la alerta del otro puesto dejó de estar en rojo`);
     } finally {
+      const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
+      if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });
       await setup.reset();
-      await api.rest('admin', `shifts?site_id=eq.${sitio}&cancelled=eq.false`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
       await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
       await api.rpc('admin', 'set_site_supervisors', { p_site: sitio, p_supervisor_ids: [] });
       await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
