@@ -60,7 +60,7 @@ module.exports = async (aud) => {
         await aud.captura(adm, 'admin-cierra-dialogo');
         await ui.tap(adm, /^Justificada/, { wait: 800 });
         await adm.page.getByRole('textbox').last().click(); await adm.page.keyboard.type('Prueba de Claude: revisado', { delay: 15 });
-        await ui.tap(adm, /^(Cerrar caso|Cerrar el caso|Guardar|Confirmar)/, { wait: 4000 });
+        await ui.tap(adm, /^Guardar$/, { wait: 4000 });
         const [x] = (await alertas(admin, S)).filter((a) => a.id === a1.id);
         if (x.case_state !== 'closed') throw new Error(`el caso quedó ${x.case_state}`);
       });
