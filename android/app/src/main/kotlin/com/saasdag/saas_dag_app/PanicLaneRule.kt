@@ -104,9 +104,11 @@ object PanicLaneRule {
         else -> s.copy(state = r)
     }
 
-    /** Entregado a Android y todavía a tiempo de recibir la respuesta de la red. */
-    private fun inFlight(s: Sms, now: Long) =
-        (s.state == SmsState.WAIT || s.state == SmsState.HANDING) && now - s.triedAt < SMS_ACK_MS
+    /** Se entregó (o se estaba entregando) a Android y la red no ha contestado nada de ese intento. */
+    private fun unanswered(s: Sms) = s.state == SmsState.WAIT || s.state == SmsState.HANDING
+
+    /** Sin respuesta y dentro de los 90 s en que se dice "está saliendo". Solo sirve para las palabras de la cuenta. */
+    private fun inFlight(s: Sms, now: Long) = unanswered(s) && now - s.triedAt < SMS_ACK_MS
 
     /**
      * La cuenta de los SMS: dónde está CADA número de la cadena, sin callar a ninguno. Es la única cuenta: la leen la
@@ -138,7 +140,11 @@ object PanicLaneRule {
         /** Ya se le puede decir al caso: alguien confirmó, o ya se sabe qué pasó con todos. */
         val telling get() = confirmed > 0 || (sending == 0 && sent + missing + unknown > 0)
 
-        /** Las mismas palabras que `panicSmsCount` en la app. */
+        /**
+         * Las mismas palabras que `panicSmsCount` en la app. Están escritas dos veces porque la notificación tiene que
+         * salir con la app cerrada; que sigan iguales lo vigila la lista `test/fixtures/panico_sms_palabras.txt`, que
+         * leen PanicSmsWordsTest (aquí) y `panico_sms_palabras_test.dart` (app). Cambiar una sin la otra rompe una de las dos.
+         */
         val words get() = listOfNotNull(
             if (sent > 0) "enviado a $sent, confirmado a $confirmed" else null,
             if (sent == 0 && missing > 0 && sending + unknown == 0) "no ha salido" else null,
@@ -206,12 +212,13 @@ object PanicLaneRule {
     /** Cada cuánto mira el servicio: cada segundo al principio, cada 10 s cuando ya lleva 10 min insistiendo. */
     fun tickMs(oldestPendingAge: Long): Long = if (oldestPendingAge <= FAST_MS + UNATTENDED_MS) 1_000L else 10_000L
 
+    /** No ha pasado el plazo del SMS de este pánico. Solo el tiempo: lo atiendan o no. */
+    fun smsInTime(p: P, now: Long): Boolean =
+        if (p.sentAt == 0L || p.smsOnly) now - p.smsFrom <= FAST_MS else now - p.pressedAt <= UNATTENDED_MS + FAST_MS
+
     /** Todavía se vale mandar SMS de este pánico: a tiempo, sin atender, sin "fue un error" y sin rechazo. */
-    fun smsWindow(p: P, now: Long): Boolean = when {
-        p.smsImpossible || p.cancelled || p.attended || p.refused -> false
-        p.sentAt == 0L || p.smsOnly -> now - p.smsFrom <= FAST_MS
-        else -> now - p.pressedAt <= UNATTENDED_MS + FAST_MS
-    }
+    fun smsWindow(p: P, now: Long): Boolean =
+        !(p.smsImpossible || p.cancelled || p.attended || p.refused) && smsInTime(p, now)
 
     /** Hay SMS que todavía no han salido y se les va a mandar. */
     fun smsOpen(p: P, now: Long): Boolean = smsWindow(p, now) && (p.sms.isEmpty() || p.sms.any { it.missing })
@@ -219,8 +226,14 @@ object PanicLaneRule {
     /**
      * Queda algo por esperar del SMS: alguno por mandar o repetir, o cualquier intento (también el segundo) cuya respuesta
      * no ha llegado. Mientras sea cierto, quien lo sigue no puede irse: falta decir la cuenta y frenarlo si ya atienden.
+     *
+     * Un intento sin respuesta se espera mientras dure el plazo del SMS, no solo los 90 s de "está saliendo": la red puede
+     * contestar "sin línea" más tarde y [smsAnswered] lo acepta, así que ese SMS se vuelve a mandar. Antes aquí se daba
+     * por terminado a los 90 s: el carril borraba el número (ya no se podía repetir) y la app del supervisor dejaba de
+     * seguirlo (ni lo frenaba ni corregía la cuenta). Las dos reglas tienen que decir lo mismo (menor m2 del PR 201).
      */
-    fun smsPending(p: P, now: Long): Boolean = smsOpen(p, now) || p.sms.any { inFlight(it, now) }
+    fun smsPending(p: P, now: Long): Boolean =
+        smsOpen(p, now) || p.sms.any { inFlight(it, now) } || (smsInTime(p, now) && p.sms.any { unanswered(it) })
 
     /** A quien no tenía línea se le sigue intentando. */
     fun smsRetrying(p: P, now: Long): Boolean = smsWindow(p, now) || p.sms.any { it.attempt > 1 && inFlight(it, now) }
