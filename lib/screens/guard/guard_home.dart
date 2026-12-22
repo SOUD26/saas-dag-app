@@ -1311,19 +1311,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               await openAppSettings();
             },
           ),
-        // Lo reemplazaron en su puesto: se le dice quién y cuándo (antes el teléfono seguía diciendo que lo tenía).
-        if (duty == null && s.dutyLost != null)
-          GuardAlertBanner(
-            level: GuardAlertLevel.orange,
-            icon: Icons.person_off_rounded,
-            title: 'Ya no tiene el puesto ${s.dutyLost!['post'] ?? ''}',
-            sub: '${s.dutyLost!['by'] ?? 'Otro guarda'} lo recibió'
-                '${DateTime.tryParse('${s.dutyLost!['at']}') != null ? ' a las ${hhmm(DateTime.parse('${s.dutyLost!['at']}').toLocal())}' : ''}'
-                '. Reciba otro puesto o llame a su supervisor.',
-          ),
+        // Ya no tiene el puesto (lo cerró la administración, otro guarda lo recibió, lo liberó el sistema): se le dice por qué.
+        if (duty == null && s.dutyEnded != null) DutyEndedBanner(ended: s.dutyEnded!),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
         if (duty == null) ...[
-          GuardMainButton(label: s.dutyLost != null ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
+          GuardMainButton(label: DutyEndedBanner.canTakeAnother(s.dutyEnded) ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
             child: Text(

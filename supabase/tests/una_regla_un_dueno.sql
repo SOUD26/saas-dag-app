@@ -45,7 +45,7 @@ declare
   -- R1
   pat_titular constant text := '\m(post_occupants|post_holders)\M';
   deuda_titular constant text[] := array[
-    'private.close_duty_on_deactivation', 'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
+    'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
     'private.patrol_alarm_missed', 'private.patrol_people', 'private.photo_on_duty', 'private.post_guards',
     'private.site_on_duty', 'private.temp_assign_tick', 'private.trg_site_post_deactivate',
     'public.post_occupancy', 'public.rotate_post', 'public.submit_handover'];

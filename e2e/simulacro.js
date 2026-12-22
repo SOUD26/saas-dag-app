@@ -449,6 +449,64 @@ async function escribir(p, textoNota) {
     await ui.tap(adm, /^Cancelar$/, { wait: 1000 });
   });
 
+  // ---------- Cerrar desde la web el turno abandonado (contrato de turnos, R15) ----------
+  await paso('13. El guarda se va sin entregar: el administrador cierra su turno con motivo y sale "Puesto sin guarda"', [adm], async () => {
+    const SITIO = 'PRUEBA Turno abandonado';
+    const guardId = (await api.rest('admin', 'profiles?username=eq.e2eguarda&select=id'))[0].id;
+    // La función llega con la migración de este PR: en staging, antes de fusionar, todavía no existe.
+    const hay = await api.rpc('admin', 'duty_close_preview', { p_site: api.SITE, p_guard: guardId }).then(() => true).catch((e) => {
+      if (e && (e.status === 404 || /PGRST202/.test(String(e.message)))) return false;
+      throw e;
+    });
+    if (!hay) return { noProbado: 'la migración de este PR se aplica al fusionar; se prueba en el simulacro siguiente' };
+    await setup.reset();
+    // Sitio propio con un puesto (el Sitio B no tiene puestos): se crea una vez y se apaga al final.
+    const previo = await api.rest('admin', `sites?company_id=eq.${api.COMPANY}&name=eq.${encodeURIComponent(SITIO)}&select=id`);
+    const sitio = previo[0] ? previo[0].id : await api.rpc('admin', 'save_site', {
+      p_site_id: null, p_submit: false,
+      p_payload: {
+        name: SITIO, lat: SITE_GEO.lat, lng: SITE_GEO.lng, radius_m: 300, address: 'Sitio de prueba automática (no es real)',
+        posts: [{ name: 'E2E Portón', cover_from: '06:00', shift_hours: 12, guards_required: 1 }],
+      },
+    });
+    await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: true } });
+    const puesto = (await api.rest('admin', `site_posts?site_id=eq.${sitio}&active=eq.true&select=id`))[0];
+    await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [{ guard_id: guardId, post_id: puesto.id }] });
+    try {
+      await api.rpc('guard', 'record_verification', {
+        p_client_id: api.uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
+        p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
+        p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
+      });
+      await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: puesto.id, p_kind: 'reception', p_items: [] });
+      await ui.recargar(adm);
+      await irAInicio(adm);
+      await ui.tap(adm, /^Sitios/, { wait: 3000 });
+      await ui.tapText(adm, /PRUEBA Turno abandonado/, { wait: 4000 });
+      await ui.tap(adm, /^Cerrar turno$/, { wait: 2500 });
+      await ui.see(adm, /¿Cerrar el turno de /);
+      await ui.see(adm, /El puesto queda sin guarda/);
+      await ui.screenshot(adm, '13a-cerrar-turno-admin');
+      await ui.tap(adm, /^Se fue sin entregar$/, { wait: 800 });
+      await ui.tap(adm, /^Cerrar turno$/, { wait: 4000 });
+      // El guarda ya no figura de turno, la alerta roja existe una vez y el teléfono del guarda se entera.
+      const rojas = await api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&title=like.*Puesto%20sin%20guarda*&select=severity,detail`);
+      if (rojas.length !== 1 || rojas[0].severity !== 'red') throw new Error(`Se esperaba UNA alerta roja "Puesto sin guarda" y hay ${JSON.stringify(rojas)}`);
+      const aviso = await api.rpc('guard', 'guard_duty_ended', {});
+      if (!aviso || aviso.post_id !== puesto.id) throw new Error('El teléfono del guarda no se entera de que cerraron su turno');
+      await ui.recargar(adm);
+      await irAInicio(adm);
+      // Con alertas abiertas el botón se lee "1 Alertas": sin ancla al principio, como en los demás pasos.
+      await ui.tap(adm, /Alertas/, { wait: 2500 });
+      await verRefrescando(adm, /Puesto sin guarda/);
+      await ui.screenshot(adm, '13b-puesto-sin-guarda-admin');
+    } finally {
+      await setup.reset();
+      await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
+      await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
+    }
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();

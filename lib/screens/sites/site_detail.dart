@@ -21,6 +21,7 @@ import 'novelties.dart';
 import 'site_phones_card.dart';
 import 'alert_history.dart';
 import 'alert_timings_card.dart';
+import 'close_duty.dart';
 import 'cover_patrol.dart';
 import 'patrol.dart';
 import 'photo_reports.dart';
@@ -1510,6 +1511,18 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ].join(' · '),
               style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
             ),
+            // Se fue sin entregar el puesto: solo el administrador (el servidor lo exige).
+            if (widget.asAdmin && g['guard_id'] != null)
+              TextButton(
+                style: TextButton.styleFrom(
+                    foregroundColor: AppColors.danger, padding: EdgeInsets.zero, minimumSize: const Size(0, 44)),
+                onPressed: () async {
+                  final changed = await closeGuardDuty(context,
+                      siteId: widget.siteId, guardId: g['guard_id'] as String, guardName: name);
+                  if (changed && mounted) await _load();
+                },
+                child: const Text('Cerrar turno'),
+              ),
           ]),
         ),
         if (phone != null)
