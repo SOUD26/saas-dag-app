@@ -513,9 +513,6 @@ Future<void> showShiftSheet(
                 siteId: x.siteId,
                 guardId: x.guardId,
                 guardName: d.guardName(x.guardId),
-                startsAt: x.startsAt,
-                endsAt: x.endsAt,
-                doubleShift: x.doubleShift,
                 onClosed: reload,
               ),
             if (x.status == 'reloj_revisar') ...[

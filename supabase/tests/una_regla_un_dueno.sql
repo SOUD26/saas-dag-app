@@ -20,6 +20,8 @@
 --   R6 "La causa terminó" (la alerta se resolvió sola y por eso la escalera está congelada): la anota private.alert_cause_end,
 --      la deshacen private.alert_cause_resume / private.alert_cause_thaw y la LEE solo private.alert_cause_over. Nadie más
 --      nombra las columnas alerts.cause_hold / cause_ended_at; la escalera y el estado le preguntan a la dueña.
+--   R7 "¿Desde cuándo vale una llegada a un turno?" (2 h antes): dueña private.arrival_from. Nadie más le resta horas al inicio de un
+--      turno. Excepción: private.shift_double, que mide la pausa entre los dos turnos de un turno doble (R16), otra regla.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -71,6 +73,9 @@ declare
     'private.alert_cause_over', 'private.alert_cause_ended',
     -- Crea el caso de un corte a mano que se supo después de cerrar la alerta: nace con la causa ya terminada.
     'private.hand_cut_after_close'];
+  -- R7 (starts_at - 2 h, o starts_at <= ahora + 2 h, que es lo mismo dicho al revés)
+  pat_ventana constant text := '(starts_at|p_start|p_from)\s*-\s*interval\s*''(2 hours?|120 min|0?2:00)|starts_at\s*<=?\s*[a-z_.()]+\s*\+\s*interval\s*''(2 hours?|120 min|0?2:00)';
+  duenas_ventana constant text[] := array['private.arrival_from', 'private.shift_double'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_alerts', 'private.panic_help_tick'];
@@ -128,6 +133,11 @@ begin
   v := pg_temp.sobran(pat_sube, suben_sin_causa);
   r := pg_temp.t(r, 'R6 la lista de excepciones de subir no tiene funciones que ya no suben' || coalesce(' (' || v || ')', ''), v is null);
 
+  v := pg_temp.usan(pat_ventana, duenas_ventana);
+  r := pg_temp.t(r, 'R7 la ventana de llegada solo la dice private.arrival_from' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_ventana, duenas_ventana);
+  r := pg_temp.t(r, 'R7 la lista de la ventana de llegada no tiene funciones que ya no la usan' || coalesce(' (' || v || ')', ''), v is null);
+
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
   create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
@@ -139,6 +149,10 @@ begin
   r := pg_temp.t(r, 'S5 detecta una copia de crear el pánico', pg_temp.usan(pat_panico, duenas_panico) like '%zz_copia_panico%');
   create function private.zz_copia_causa() returns int language sql as $f$ select count(*)::int from public.alerts a where a.cause_hold $f$;
   r := pg_temp.t(r, 'S6 detecta a quien decide por su cuenta si la causa terminó', pg_temp.usan(pat_causa, duenas_causa) like '%zz_copia_causa%');
+  create function private.zz_copia_ventana() returns int language sql as $f$ select count(*)::int from public.shifts s where now() >= s.starts_at - interval '2 hours' $f$;
+  create function private.zz_copia_ventana2() returns int language sql as $f$ select count(*)::int from public.shifts s where s.starts_at <= now() + interval '2 hours' $f$;
+  r := pg_temp.t(r, 'S7 detecta una copia de la ventana de llegada, escrita de las dos formas',
+    pg_temp.usan(pat_ventana, duenas_ventana) like '%zz_copia_ventana, %zz_copia_ventana2%');
   r := pg_temp.t(r, 'S4 una función que llama a la dueña no es copia', pg_temp.usan(pat_cola, duenas_cola) not like '%zz_copia_titular%');
 
   raise exception E'\nINFORME:%', r;
