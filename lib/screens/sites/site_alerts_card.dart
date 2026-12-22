@@ -56,6 +56,9 @@ String emptyPendingText({required int held, required int decide, int back = 0, i
       : 'Nada por atender por ti, pero $open siguen abiertas.';
 }
 
+/// Partes de la tarjeta.
+enum _Part { pending, back, going, decide, held, maybe, done }
+
 class SiteAlertsCard extends StatefulWidget {
   /// [siteId] null = todos los sitios que ve el usuario (pantalla del supervisor o monitoreo).
   /// [onOpenSite] abre la ficha del sitio (para alertas que se resuelven ahí, como los números
@@ -122,65 +125,45 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (mounted) setState(() {});
   }
 
-  /// Por atender: sin respuesta, solo con un mensaje escrito (preguntar no es resolver),
-  /// o con una contestación del guarda más nueva que la última respuesta.
-  bool _pending(Map<String, dynamic> a) {
-    // Motor nuevo (interruptor de la empresa): el estado lo da el servidor; mismo número que las demás pantallas.
-    final motor = a['alert_motor_estado'] as String?;
-    if (motor != null) {
-      if (motor != 'nueva' && motor != 'tomada_vencida') return false;
-      return a['case_state'] != 'escalated' || widget.includeEscalated;
-    }
-    if (a['reviewed_at'] != null) return false;
-    if (_whenPossible(a)) return false;
-    if (a['case_state'] == 'escalated') return widget.includeEscalated;
-    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
-    if (a['guard_id'] != null) {
-      // El guarda ya llegó y solo falta decidir si fue falta: sale de "por atender" (va en "Por decidir falta").
-      if (_toDecide(a)) return false;
-      return a['case_state'] != 'closed';
-    }
-    final kind = a['response_kind'];
-    if (kind == null || kind == 'text') return true;
-    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
-    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
-    return reply != null && (at == null || reply.isAfter(at));
+  /// En qué parte de la tarjeta va: una sola, siempre. Con el motor nuevo lo contesta el servidor (`alert_card.group`); lo
+  /// que ya está con el administrador va aparte para quien no es administrador: sigue abierto, pero ya no es suyo.
+  _Part _part(Map<String, dynamic> a) {
+    if (!widget.includeEscalated && a['reviewed_at'] == null && a['case_state'] == 'escalated') return _Part.held;
+    if (a['alert_motor_estado'] == null) return _partOff(a);
+    return switch (_card(a).serverGroup) {
+      AlertGroup.actNow || AlertGroup.today => _Part.pending,
+      AlertGroup.toDecide => _Part.decide,
+      AlertGroup.inProgress => _Part.going,
+      AlertGroup.backAlone => _Part.back,
+      AlertGroup.whenPossible => _Part.maybe,
+      null => _Part.done,
+    };
   }
 
-  /// Amarillas abiertas ("revisar cuando se pueda"): se ven, pero no cuentan como por atender.
-  static bool _whenPossible(Map<String, dynamic> a) => a['alert_motor_estado'] != null
-      ? a['alert_motor_estado'] == 'cuando_se_pueda'
-      : a['severity'] == 'yellow' &&
-      a['reviewed_at'] == null &&
-      a['case_state'] != 'closed' &&
-      a['case_state'] != 'escalated' &&
-      a['cover_state'] == null &&
-      a['attend_state'] == null;
+  /// Motor apagado: la regla de siempre. Por atender = sin respuesta, solo con un mensaje escrito (preguntar no es
+  /// resolver), o con una contestación del guarda más nueva que la última respuesta.
+  static _Part _partOff(Map<String, dynamic> a) {
+    if (a['reviewed_at'] != null) return _Part.done;
+    final state = a['case_state'];
+    if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && a['cover_state'] == null && a['attend_state'] == null) {
+      return _Part.maybe;
+    }
+    if (state == 'escalated') return _Part.pending;
+    // La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
+    if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
+    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
+    if (_aboutGuard(a)) return state == 'closed' ? _Part.done : _Part.pending;
+    final kind = a['response_kind'];
+    if (kind == null || kind == 'text') return _Part.pending;
+    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
+    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
+    return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
+  }
 
   /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
   static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
 
-  /// La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-  /// Las que ya tiene el administrador van en su propio grupo ([_held]).
-  bool _toDecide(Map<String, dynamic> a) => a['alert_motor_estado'] != null
-      ? _card(a).serverGroup == AlertGroup.toDecide && !_held(a)
-      : a['review_pending'] == true &&
-      a['resolved_at'] != null &&
-      a['reviewed_at'] == null &&
-      a['case_state'] == 'open';
-
-  /// Pasadas al administrador (para quien no es administrador): siguen abiertas, pero ya no son suyas.
-  bool _held(Map<String, dynamic> a) =>
-      !widget.includeEscalated &&
-      a['reviewed_at'] == null &&
-      a['case_state'] == 'escalated';
-
-  /// Motor nuevo: alguien ya la tomó ("Voy a cubrir", "Asigné a…") o está en el sitio.
-  /// Se ve abierta con quién va y a qué hora llega, pero no suma al número (contrato v2).
-  bool _inProgress(Map<String, dynamic> a) => _card(a).serverGroup == AlertGroup.inProgress && !_held(a);
-
-  /// La señal volvió sola y falta que el guarda conteste: se ve gris, no suma y no es "atendida".
-  static bool _backAlone(Map<String, dynamic> a) => a['alert_motor_estado'] == 'volvio_sola';
+  bool _pending(Map<String, dynamic> a) => _part(a) == _Part.pending;
 
   /// Grupo, color y puesto según el servidor: la misma respuesta que ven administrador y monitoreo.
   static AlertCard _card(Map<String, dynamic> a) => AlertCard.parse(a['alert_card']);
@@ -211,11 +194,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final cut = DateTime.now().subtract(const Duration(hours: 48));
       final list = <Map<String, dynamic>>[
         for (final r in rows)
-          if (_pending(r) ||
-              _whenPossible(r) ||
-              _toDecide(r) ||
-              _inProgress(r) ||
-              _backAlone(r) ||
+          if (_part(r) != _Part.done ||
               r['case_state'] == 'escalated' ||
               (DateTime.tryParse(r['created_at'] as String? ?? '')
                       ?.isAfter(cut) ??
@@ -425,7 +404,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final red = _level(a) == 'red';
     final cover = a['cover_state'] as String?;
     final ret = _ret(a);
-    final back = _backAlone(a);
+    final back = _card(a).serverGroup == AlertGroup.backAlone;
     final color = done || back ? AppColors.muted : sevColor(_level(a));
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
@@ -564,13 +543,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   @override
   Widget build(BuildContext context) {
-    final pending = _rows.where(_pending).toList();
-    final held = _rows.where(_held).toList();
-    final decide = _rows.where(_toDecide).toList();
-    final maybe = _rows.where(_whenPossible).toList();
-    final going = _rows.where(_inProgress).toList();
-    final back = _rows.where((r) => _backAlone(r) && !_held(r)).toList();
-    final done = _rows.where((r) => !_backAlone(r) && !_pending(r) && !_held(r) && !_toDecide(r) && !_whenPossible(r) && !_inProgress(r)).toList();
+    List<Map<String, dynamic>> of(_Part p) => [for (final a in _rows) if (_part(a) == p) a];
+    final pending = of(_Part.pending), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
+    final going = of(_Part.going), back = of(_Part.back), done = of(_Part.done);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(

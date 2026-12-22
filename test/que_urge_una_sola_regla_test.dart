@@ -27,10 +27,10 @@ Map<String, dynamic> _row(String id, String motor, Map<String, dynamic> card, [M
 
 const _resuelto = {'review_pending': true, 'resolved_at': '2026-12-22T14:00:00Z', 'suggested_fault': 'off_site'};
 
-AAlert _a(String id, String motor, Map<String, dynamic> card, {String state = 'open', String sev = 'red', bool review = false, String? cover}) =>
+AAlert _a(String id, String motor, Map<String, dynamic> card, {String state = 'open', String sev = 'red', bool review = false, bool auto = false, String? cover}) =>
     AAlert(
       id: id, source: 'relief', severity: sev, title: 'Puesto sin guarda', createdAt: _at, siteId: 's1', caseState: state,
-      motor: motor, card: AlertCard.parse(card), reviewPending: review, coverState: cover,
+      motor: motor, card: AlertCard.parse(card), reviewPending: review, escalatedAuto: auto, coverState: cover,
     );
 
 void main() {
@@ -77,12 +77,13 @@ void main() {
   testWidgets('Administrador: por decidir no va en Urgente, ni abierta ni pasada a él', (t) async {
     await pump(t, admin([
       _a('a1', 'por_decidir', _decidir, review: true),
-      _a('a2', 'en_sitio', const {'group': 'por_decidir', 'color': 'amarillo', 'post': 'Garita principal'},
+      _a('a2', 'en_sitio', const {'group': 'por_decidir', 'color': 'naranja', 'post': 'Garita principal'},
           state: 'escalated', sev: 'yellow', review: true, cover: 'cubierto'),
     ]));
     expect(find.textContaining('Urgente · actuar ya'), findsNothing);
     expect(find.text('Por decidir falta (2)'), findsOneWidget);
-    expect(find.text('Por revisar'), findsNWidgets(2));
+    expect(find.text('Por decidir'), findsNWidgets(2));
+    expect(find.text('2'), findsOneWidget); // las dos suman a su número
     expect(find.text('Rojas (0)'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });
@@ -104,6 +105,73 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  // F1 y F4 de la revisión: fila y ficha dicen lo mismo que el grupo, y las dos dicen el puesto.
+  const grupos = {
+    'actuar_ya': ('Urgente · actuar ya (1)', 'rojo', true),
+    'por_decidir': ('Por decidir falta (1)', 'naranja', false),
+    'en_curso': ('En curso (1)', 'amarillo', false),
+    'volvio_sola': ('Volvió sola · falta la respuesta del guarda (1)', 'gris', false),
+  };
+  for (final e in grupos.entries) {
+    testWidgets('Administrador, pasada a él y grupo ${e.key}: fila y ficha no se contradicen', (t) async {
+      final (head, color, urge) = e.value;
+      final card = {'group': e.key, 'color': color, 'post': 'Portón'};
+      FakeSupabase.answers['alerts'] = [_row('a1', 'x', card, {'case_state': 'escalated', 'escalated_auto': true, 'reopen_count': 0})];
+      await pump(t, admin([_a('a1', 'x', card, state: 'escalated', sev: urge ? 'red' : 'yellow', auto: true)]));
+      expect(find.text(head), findsOneWidget);
+      expect(find.text('Sin responder'), urge ? findsOneWidget : findsNothing);
+      await t.tap(find.text('Puesto sin guarda · Portón'));
+      for (var i = 0; i < 12; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('Urgente'), urge ? findsOneWidget : findsNothing);
+      expect(find.text('Te la pasaron: actuar ya.'), urge ? findsOneWidget : findsNothing);
+      expect(find.text('Puesto sin guarda · Portón'), findsNWidgets(2)); // la fila y el título de la ficha
+      FakeSupabase.answers.clear();
+      await FakeSupabase.closeScreen(t);
+    });
+  }
+
+  testWidgets('Ficha abierta: si el supervisor sale en camino, deja de decir Urgente sin cerrarla', (t) async {
+    const antes = {'group': 'actuar_ya', 'color': 'rojo', 'post': 'Portón'};
+    const ahora = {'group': 'en_curso', 'color': 'amarillo', 'post': 'Portón'};
+    FakeSupabase.answers['alerts'] = [_row('a1', 'tomada', ahora, {'case_state': 'escalated', 'reopen_count': 0})];
+    await pump(t, admin([_a('a1', 'nueva', antes, state: 'escalated')]));
+    await t.tap(find.text('Puesto sin guarda · Portón'));
+    for (var i = 0; i < 12; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Urgente'), findsNothing);
+    expect(find.text('En curso'), findsOneWidget);
+    FakeSupabase.answers.clear();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  // F2 de la revisión: una amarilla que le pasan al administrador.
+  const pasada = {'group': 'actuar_ya', 'color': 'rojo'};
+  Map<String, dynamic> amarilla() => _row('a1', 'cuando_se_pueda', pasada, {'severity': 'yellow', 'case_state': 'escalated', 'source': 'other'});
+
+  testWidgets('Amarilla pasada al administrador: urgente en Alertas, por atender en la ficha del sitio, y suma', (t) async {
+    final a = _a('a1', 'cuando_se_pueda', pasada, state: 'escalated', sev: 'yellow');
+    expect(a.counts, isTrue);
+    await pump(t, admin([a]));
+    expect(find.text('Urgente · actuar ya (1)'), findsOneWidget);
+    await pump(t, SiteAlertsCard(key: UniqueKey(), testRows: [amarilla()], includeEscalated: true));
+    expect(find.text('1 por atender'), findsOneWidget);
+    expect(find.textContaining('Todo atendido'), findsNothing);
+    expect(find.textContaining('Para revisar cuando pueda'), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('Amarilla pasada al administrador: al supervisor le sale una sola vez', (t) async {
+    await pump(t, SiteAlertsCard(testRows: [amarilla()]));
+    expect(find.text('En manos del administrador (1)'), findsOneWidget);
+    expect(find.textContaining('Para revisar cuando pueda'), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
   test('El servidor manda: cada grupo y color que puede contestar se entiende', () {
     for (final g in ['actuar_ya', 'hoy', 'por_decidir', 'en_curso', 'volvio_sola', 'cuando_se_pueda']) {
       expect(AlertCard.parse({'group': g}).serverGroup, isNotNull, reason: g);
@@ -122,11 +190,17 @@ void main() {
     expect(c.group(severity: 'yellow', escalated: false), AlertGroup.whenPossible);
   });
 
-  test('Las listas de alertas no vuelven a decidir la urgencia con el nivel guardado', () {
-    for (final f in ['lib/screens/admin/alert_views.dart', 'lib/screens/sites/site_alerts_card.dart']) {
-      final hits = RegExp(r"(a\.severity\b|\['severity'\]\s*==)").allMatches(File(f).readAsStringSync()).length;
-      // Queda una sola en la tarjeta del supervisor: la regla de siempre con el motor apagado (`_whenPossible`).
-      expect(hits, f.contains('site_alerts_card') ? 1 : 0, reason: '$f: use alert_card (shownSeverity, group)');
+  test('Las pantallas de alertas no vuelven a decidir la urgencia: ni con el nivel guardado ni con el estado del motor', () {
+    int hits(String f, String re) => RegExp(re).allMatches(File(f).readAsStringSync()).length;
+    const lista = 'lib/screens/admin/alert_views.dart', tarjeta = 'lib/screens/sites/site_alerts_card.dart';
+    // 'tomada' y 'en_sitio' también son valores de attend_state (qué botones se ofrecen): no se vigilan.
+    const estados = r"'(nueva|tomada_vencida|por_decidir|volvio_sola|cuando_se_pueda)'";
+    // Solo para dárselo a AlertCard, que lo usa con el motor apagado.
+    expect(hits(lista, r'a\.severity\b'), hits(lista, r'(level\(|severity: )a\.severity\b'), reason: lista);
+    // Una sola en la tarjeta: la regla de siempre con el motor apagado (`_partOff`).
+    expect(hits(tarjeta, r"\['severity'\]\s*=="), 1, reason: tarjeta);
+    for (final f in [lista, tarjeta, 'lib/screens/admin/admin_data.dart']) {
+      expect(hits(f, estados), 0, reason: '$f: use el grupo (AlertCard)');
     }
   });
 }

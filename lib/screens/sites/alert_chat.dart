@@ -708,7 +708,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
               alertId: widget.alertId,
-              onReturn: (r, _) {
+              onReturn: (r, _, __) {
                 if (mounted) setState(() => _return = r);
               },
               onChanged: _changed),

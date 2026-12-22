@@ -80,6 +80,12 @@ begin
   perform private.fault_to_decide(a6, 'Llegó el relevo.', 'Guarda Dos');
   r := pg_temp.t(r, 'D3 pasada al administrador y ya cubierta: por decidir y no rojo',
     pg_temp.ve(adm, a6) ->> 'group' = 'por_decidir' and pg_temp.ve(adm, a6) ->> 'color' <> 'rojo');
+  r := pg_temp.t(r, 'D4 por decidir es lo mismo haya subido o no: mismo grupo, mismo color, y las dos suman al administrador',
+    pg_temp.ve(adm, a5) - 'post' = pg_temp.ve(adm, a6) - 'post'
+    and (select sum(por_decidir) = 2 from private.alert_counts(co, 'admin', adm)));
+  r := pg_temp.t(r, 'D5 al supervisor y a monitoreo no les suma lo que falta decidir',
+    (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'supervisor', sup))
+    and (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'monitoreo', mon)));
 
   -- ===== El resto del ciclo =====
   update public.alerts set cover_state = 'en_camino', cover_name = 'Sup' where id = a1;
@@ -94,11 +100,31 @@ begin
   r := pg_temp.t(r, 'C4 amarilla: cuando se pueda', pg_temp.ve(sup, a3) ->> 'group' = 'cuando_se_pueda');
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = a3;
   r := pg_temp.t(r, 'C4b si se la pasan al administrador, actuar ya', pg_temp.ve(adm, a3) ->> 'group' = 'actuar_ya');
+  r := pg_temp.t(r, 'C4c y suma a su número, en rojo; en Sitios cuenta como pasada sin respuesta',
+    (select sum(con_admin) = 1 from private.alert_counts(co, 'admin', adm))
+    and (select escalated = 1 from public.sites_attention() q where q.site_id = s));
   update public.alerts set case_state = 'closed' where id = a5;
   r := pg_temp.t(r, 'C5 cerrada: sin grupo', pg_temp.ve(adm, a5) ->> 'group' is null);
   r := pg_temp.t(r, 'C6 las rojas del número del administrador son exactamente las rojas que se pintan y cuentan',
     (select coalesce(sum(numero_rojo), 0) from private.alert_counts(co, 'admin', adm))
     = (select count(*) from public.alerts q where q.company_id = co and private.alert_status_color(q) = 'rojo' and private.alert_group(q) = 'actuar_ya'));
+
+  r := pg_temp.t(r, 'C7 el número del administrador es lo que ve en Urgente, Para hoy y Por decidir',
+    (select sum(numero) from private.alert_counts(co, 'admin', adm))
+    = (select count(*) from public.alerts q where q.company_id = co and private.alert_group(q) in ('actuar_ya', 'hoy', 'por_decidir')));
+  update public.alerts set attend_state = 'en_camino', attend_orig_sev = 'red', severity = 'yellow', case_state = 'escalated',
+         escalated_auto = true, escalated_at = now() where id = a2;
+  r := pg_temp.t(r, 'C8 subió sola y después alguien va en camino: en curso, en amarillo, y no suma como pasada',
+    pg_temp.ve(adm, a2) ->> 'group' = 'en_curso' and pg_temp.ve(adm, a2) ->> 'color' = 'amarillo'
+    and (select sum(con_admin) = 1 from private.alert_counts(co, 'admin', adm)));
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (co, a2, s, g, 'Guarda', 'guard', 'text', 'Hola');
+  perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  r := pg_temp.t(r, 'P7 el aviso de mensaje nuevo dice el puesto', (select title = 'Puesto sin guarda · Portón' from public.alert_unread() where alert_id = a2));
+  execute 'reset role';
+  update public.site_posts set name = 'Puesto' where id = p1;
+  r := pg_temp.t(r, 'P8 un puesto cuyo nombre ya es parte del título también se dice', pg_temp.ve(sup, a1) ->> 'post' = 'Puesto');
 
   -- ===== Interruptor apagado: la regla de siempre, pero el puesto sí se dice =====
   update public.company_alert_engine set new_engine = false where company_id = co;

@@ -29,7 +29,7 @@ Map<String, dynamic> alert(Map<String, dynamic>? ret, [Map<String, dynamic> more
       'id': 'a1', 'site_id': 's1', 'guard_id': 'g1', 'source': 'presence', 'severity': 'orange',
       'title': 'Sin señales del guarda', 'detail': 'El guarda lleva 6 min sin dar señales.', 'created_at': t(21, 57),
       'case_state': 'escalated', 'case_no': 331, 'escalated_auto': true, 'escalated_at': t(22, 12),
-      'sites': {'name': 'Casa'}, 'alert_motor_estado': 'nueva', 'alert_return_card': ret, 'reopen_count': 0, ...more,
+      'sites': {'name': 'Casa'}, 'alert_motor_estado': 'nueva', 'alert_card': {'group': 'actuar_ya', 'color': 'rojo'}, 'alert_return_card': ret, 'reopen_count': 0, ...more,
     };
 
 void main() {
@@ -85,7 +85,7 @@ void main() {
   testWidgets('Volvió sola sin respuesta: grupo gris, nunca "Todo atendido"', (tester) async {
     final wait = back({'hold': true, 'state': 'preguntando', 'mismatch': false, 'guard': null, 'ask_until': t(22, 20)});
     await checkLayout(tester,
-        () => SiteAlertsCard(testRows: [alert(wait, {'alert_motor_estado': 'volvio_sola', 'case_state': 'open'})]),
+        () => SiteAlertsCard(testRows: [alert(wait, {'alert_motor_estado': 'volvio_sola', 'alert_card': {'group': 'volvio_sola', 'color': 'gris'}, 'case_state': 'open'})]),
         label: 'Volvió sola');
     expect(find.textContaining('Volvió sola · falta la respuesta del guarda (1)'), findsOneWidget);
     expect(find.textContaining('Todo atendido'), findsNothing);
@@ -127,7 +127,7 @@ void main() {
 
   testWidgets('En pausa: la tarjeta espera al guarda y no empuja a cerrar', (tester) async {
     final wait = back({'hold': true, 'state': 'preguntando', 'mismatch': false, 'guard': null, 'ask_until': t(22, 20)});
-    await openCard(tester, wait, alert(wait, {'alert_motor_estado': 'volvio_sola', 'case_state': 'open', 'case_no': null}));
+    await openCard(tester, wait, alert(wait, {'alert_motor_estado': 'volvio_sola', 'alert_card': {'group': 'volvio_sola', 'color': 'gris'}, 'case_state': 'open', 'case_no': null}));
     expect(find.text('Falta la respuesta del guarda'), findsOneWidget);
     expect(find.textContaining('Tiene hasta las 10:20 PM'), findsOneWidget);
     expect(find.text('Volvió sola'), findsOneWidget);

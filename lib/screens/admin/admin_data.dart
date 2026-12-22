@@ -173,14 +173,14 @@ class AAlert {
   final String? outcome;
   final String? note;
   /// Sigue abierta (se ve en la bandeja). Motor nuevo: todo lo que no está cerrado ni resuelto, sin ventana de tiempo.
-  bool get pending => motor == null ? reviewedAt == null : motor != 'cerrada' && motor != 'resuelta';
+  bool get pending => motor == null ? reviewedAt == null : card.serverGroup != null;
 
   /// Suma en el número rojo del administrador. Motor nuevo: sin tomar (o compromiso vencido), pasadas a él y por decidir;
   /// lo tomado y "cuando se pueda" se ven pero no suman (decisión de Isaac 2026-12-16).
-  bool get counts => motor == null ? pending : const {'nueva', 'tomada_vencida', 'por_decidir'}.contains(motor);
+  bool get counts => motor == null ? pending : const {AlertGroup.actNow, AlertGroup.today, AlertGroup.toDecide}.contains(card.serverGroup);
 
   /// La causa terminó sola (volvió la señal o la ubicación) y la escalera está en pausa: se ve gris y no cuenta.
-  bool get backAlone => motor == 'volvio_sola';
+  bool get backAlone => card.serverGroup == AlertGroup.backAlone;
 
   /// Color con que se muestra. `severity` es solo el nivel guardado: nunca se pinta directo.
   String get shownSeverity => card.level(severity);

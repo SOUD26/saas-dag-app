@@ -181,15 +181,16 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 - **Datos viejos:** la migración cierra (`closed_at`) los pánicos cuyo caso se cerró antes del 2026-12-05, cuando el cierre del caso todavía no cerraba el pánico. Un pánico cuyo caso sigue abierto mantiene la franja hasta que el administrador lo cierre: un pánico sin cerrar no debe poder olvidarse.
 
 ## Qué urge y de qué puesto es: una sola respuesta (2026-12-22)
-- Dueñas: `private.alert_group(a)` (grupo de la bandeja), `private.alert_status_color(a)` (color) y `private.alert_post_name(id)` (puesto). Las pantallas las leen juntas en `public.alert_card(a)` = `{group, color, post}` y en Dart solo por `lib/alerts/alert_card.dart` (`AlertCard`). **Prohibido** pintar, agrupar o contar una lista de alertas mirando `severity`: es el nivel guardado, no si todavía urge (`que_urge_una_sola_regla_test.dart` lo vigila).
-- Interruptor "motor nuevo" apagado: `group` y `color` vienen vacíos y manda la regla de siempre (`severity`); `post` viene igual.
-- El puesto solo sale en alertas de relevo o de inicio de turno cuyo título no lo dice ya. `title` en la base no cambia: hay reglas que lo comparan.
+- Dueña: `private.alert_group(a)` (grupo de la bandeja). De él salen el color (`private.alert_status_color`), el número (`private.alert_counts`: administrador = `actuar_ya` + `hoy` + `por_decidir`; supervisor y monitoreo = `actuar_ya` + `hoy` que no estén con el administrador) y "sin respuesta" de Sitios (`sites_attention`). El puesto lo da `private.alert_post_name(id)`. `private.alert_status` no cambió: es el estado del que sale el grupo y lo lee `alarm_repeat_tick`.
+- Las pantallas lo leen junto en `public.alert_card(a)` = `{group, color, post}` y en Dart solo por `lib/alerts/alert_card.dart` (`AlertCard`). Fila, tarjeta, ficha, número y tarjeta del sitio usan el grupo. **Prohibido** decidir la urgencia con `severity` (es el nivel guardado), con `escalated` o con `alert_motor_estado` (`que_urge_una_sola_regla_test.dart` lo vigila). `alert_motor_estado` solo dice en la app si el motor está encendido.
+- Interruptor "motor nuevo" apagado: `group` y `color` vienen vacíos y manda la regla de siempre; `post` viene igual.
+- El puesto solo sale en alertas abiertas de relevo o de inicio de turno cuyo título no lo dice ya. `title` en la base no cambia: hay reglas que lo comparan.
 
 | Grupo | Entra cuando | Sale cuando | Color | Cómo lo ve administrador | Cómo lo ven supervisor y monitoreo |
 |---|---|---|---|---|---|
-| `actuar_ya` | nace roja sin tomar, vence un compromiso o la pasan al administrador | alguien la toma, se cubre el puesto o se cierra | el del estado | Urgente · actuar ya | por atender (o "En manos del administrador") |
+| `actuar_ya` | nace roja sin tomar, vence un compromiso o la pasan al administrador | alguien la toma, se cubre el puesto o se cierra | rojo | Urgente · actuar ya | por atender (o "En manos del administrador") |
 | `hoy` | naranja sin tomar | la toman, sube o se cierra | naranja | Para hoy | por atender |
-| `por_decidir` | lo urgente terminó y falta decidir la falta, también si ya estaba con el administrador | una persona decide | naranja (amarillo si ya había subido) | Por decidir falta | Por decidir falta (o "En manos del administrador") |
+| `por_decidir` | lo urgente terminó y falta decidir la falta, también si ya estaba con el administrador | una persona decide | naranja | Por decidir falta | Por decidir falta (o "En manos del administrador") |
 | `en_curso` | alguien va en camino o llegó | vence (vuelve a `actuar_ya`) o se cierra | amarillo | En curso | En curso |
 | `volvio_sola` | la señal volvió y se espera al guarda | contesta o vence el plazo | gris | Volvió sola | Volvió sola |
 | `cuando_se_pueda` | nace amarilla | se cierra | amarillo | Cuando puedas | Para revisar cuando pueda |
