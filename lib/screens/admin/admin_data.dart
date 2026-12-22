@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
@@ -128,7 +129,7 @@ class AAlert {
     this.coverEta,
     this.coverSince,
     this.motor,
-    this.origSeverity,
+    this.card = const AlertCard(),
     this.ret,
   });
 
@@ -139,8 +140,8 @@ class AAlert {
   /// encendido. Vacío = la regla de siempre. Ver contrato v2 §3 y §9.
   final String? motor;
 
-  /// Nivel con que nació (las respuestas de hoy la repintan amarilla y guardan el original aquí).
-  final String? origSeverity;
+  /// Grupo, color y puesto según el servidor (la misma respuesta para todos los roles).
+  final AlertCard card;
   final String? coverState; // en_camino | cubierto | tarde
   final String? coverName;
   final DateTime? coverEta;
@@ -172,18 +173,21 @@ class AAlert {
   final String? outcome;
   final String? note;
   /// Sigue abierta (se ve en la bandeja). Motor nuevo: todo lo que no está cerrado ni resuelto, sin ventana de tiempo.
-  bool get pending => motor == null ? reviewedAt == null : motor != 'cerrada' && motor != 'resuelta';
+  bool get pending => motor == null ? reviewedAt == null : card.serverGroup != null;
 
   /// Suma en el número rojo del administrador. Motor nuevo: sin tomar (o compromiso vencido), pasadas a él y por decidir;
   /// lo tomado y "cuando se pueda" se ven pero no suman (decisión de Isaac 2026-12-16).
-  bool get counts => motor == null ? pending : const {'nueva', 'tomada_vencida', 'por_decidir'}.contains(motor);
+  bool get counts => motor == null ? pending : const {AlertGroup.actNow, AlertGroup.today, AlertGroup.toDecide}.contains(card.serverGroup);
 
   /// La causa terminó sola (volvió la señal o la ubicación) y la escalera está en pausa: se ve gris y no cuenta.
-  bool get backAlone => motor == 'volvio_sola';
+  bool get backAlone => card.serverGroup == AlertGroup.backAlone;
 
-  /// Color con que se muestra: con el motor nuevo, "Entendido" no la vuelve amarilla (sigue con su nivel de nacimiento).
-  String get shownSeverity =>
-      (motor == 'nueva' || motor == 'tomada_vencida') && severity == 'yellow' ? (origSeverity ?? severity) : severity;
+  /// Color con que se muestra. `severity` es solo el nivel guardado: nunca se pinta directo.
+  String get shownSeverity => card.level(severity);
+
+  /// Grupo de la bandeja en que va.
+  AlertGroup get group => card.group(severity: severity, escalated: escalated);
+  bool get urgent => group == AlertGroup.actNow;
   int get rank => shownSeverity == 'red' ? 3 : (shownSeverity == 'orange' ? 2 : 1);
 }
 
@@ -395,7 +399,8 @@ class AdminData {
   List<AAlert> get pendingAlerts {
     final l = alerts.where((a) => a.pending).toList();
     l.sort((a, b) {
-      // Lo que le pasaron al administrador va primero.
+      // Lo que urge ahora va primero y, dentro, lo que le pasaron al administrador.
+      if (a.urgent != b.urgent) return a.urgent ? -1 : 1;
       if (a.escalated != b.escalated) return a.escalated ? -1 : 1;
       final r = b.rank.compareTo(a.rank);
       return r != 0 ? r : b.createdAt.compareTo(a.createdAt);
@@ -603,7 +608,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
           'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
-          'attend_orig_sev${engine ? ', alert_motor_estado, alert_return_card' : ''}')
+          'alert_card${engine ? ', alert_motor_estado, alert_return_card' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
@@ -810,7 +815,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
           coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
           motor: r['alert_motor_estado'] as String?,
           ret: AlertReturn.parse(r['alert_return_card']),
-          origSeverity: r['attend_orig_sev'] as String?,
+          card: AlertCard.parse(r['alert_card']),
         ),
     ],
     guards: [
