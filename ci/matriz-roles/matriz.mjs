@@ -25,6 +25,13 @@ if (!URL_.includes("vculwfdymwjfekrhwiwj")) { console.error("Esta prueba solo co
 const results = [];
 const add = (fase, prueba, ok, detalle = "", gravedad = "Alta") =>
   results.push({ fase, prueba, ok, detalle: String(detalle).slice(0, 300), gravedad });
+// Aviso: algo que no se pudo probar. No es "resistió" ni, por sí solo, falla.
+const sinComprobar = (fase, prueba, detalle, ok) => results.push({ fase, prueba, ok, aviso: ok, detalle: String(detalle).slice(0, 300), gravedad: "Aviso" });
+// PostgREST contesta 404 PGRST202 cuando la función (con esos parámetros) no existe: pasa en un PR que la estrena,
+// porque las migraciones llegan al staging al fusionar.
+const noEsta = (r) => r.status === 404 && r.json?.code === "PGRST202";
+// Corriendo a mano o programada sobre app-login, el staging ya tiene todas las migraciones: ahí que falte sí es falla.
+const STAGING_AL_DIA = process.env.GITHUB_EVENT_NAME !== "pull_request" && process.env.GITHUB_REF_NAME === "app-login";
 const rnd = () => randomBytes(18).toString("base64url") + "aA1!";
 
 async function http(method, path, { key = SR, jwt = null, body, headers = {}, raw = false } = {}) {
@@ -161,8 +168,11 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     const args = Object.fromEntries(funcs[f].map((a) => [a.name, a.name === "p_ticket" ? randomBytes(32).toString("hex") : a.name === "p_id" ? crypto.randomUUID() : null]));
     return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
   });
-  const entran = falsas.filter((x) => x.r.json?.code !== "42501");
-  add("1 anónimo", `llave de teléfono inventada en ${conLlave.length} funciones`, conLlave.length > 0 && entran.length === 0, entran.length ? "NO RECHAZAN: " + entran.map((x) => `${x.f}(${x.r.status})`).join(", ") : conLlave.join(", ") + ": rechazada");
+  const faltan = falsas.filter((x) => noEsta(x.r)).map((x) => x.f);
+  const probadas = falsas.filter((x) => !noEsta(x.r));
+  const entran = probadas.filter((x) => x.r.json?.code !== "42501");
+  add("1 anónimo", `llave de teléfono inventada en ${probadas.length} funciones`, probadas.length > 0 && entran.length === 0, entran.length ? "NO RECHAZAN: " + entran.map((x) => `${x.f}(${x.r.status})`).join(", ") : probadas.map((x) => x.f).join(", ") + ": rechazada");
+  if (faltan.length) sinComprobar("1 anónimo", "llave de teléfono inventada: funciones que no están en staging", (STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + faltan.join(", "), !STAGING_AL_DIA);
   const sinLlave = await http("POST", "/functions/v1/admin-users", { key: AN, body: {} });
   add("1 anónimo", "admin-users con la llave pública", sinLlave.status === 401, `respuesta ${sinLlave.status}`);
 }
@@ -320,8 +330,10 @@ if (process.env.VERIFICAR_FRENO === "1") {
 // ---------- informe ----------
 const fallas = results.filter((r) => !r.ok);
 let md = `## Matriz de roles (staging)\n\n| Fase | Prueba | Resultado | Detalle |\n|---|---|---|---|\n`;
-for (const r of results) md += `| ${r.fase} | ${r.prueba} | ${r.ok ? "resistió" : "**FALLÓ**"} | ${r.detalle.replace(/\|/g, "/")} |\n`;
-md += `\n**${results.length - fallas.length} de ${results.length} resistieron; ${fallas.length} fallaron.** Catálogo: ${tables.length} tablas, ${Object.keys(funcs).length} funciones.\n`;
+for (const r of results) md += `| ${r.fase} | ${r.prueba} | ${r.aviso ? "**SIN COMPROBAR**" : r.ok ? "resistió" : "**FALLÓ**"} | ${r.detalle.replace(/\|/g, "/")} |\n`;
+const avisos = results.filter((r) => r.aviso);
+for (const r of avisos) console.log(`::warning title=Matriz de roles::${r.detalle}`); // se ve en la página del PR
+md += `\n**${results.length - fallas.length - avisos.length} de ${results.length} resistieron; ${fallas.length} fallaron; ${avisos.length} sin comprobar.** Catálogo: ${tables.length} tablas, ${Object.keys(funcs).length} funciones.\n`;
 md += `\nLímite: las llamadas a funciones usan datos de B elegidos por el nombre del parámetro; una función que rechaza el dato por forma antes de revisar permisos cuenta como "resistió". Complementa, no reemplaza, las pruebas SQL por rol.\n`;
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
