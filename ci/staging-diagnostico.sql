@@ -29,11 +29,19 @@ select min(d.start_time) desde, count(*) corridas, round(avg(extract(epoch from 
   from t cross join generate_series(0, 23) n
   join lateral (select * from cron.job_run_details x where x.runid <= t.hasta - n * 1000 order by x.runid desc limit 40) d on true
  group by n order by 1;
-\echo '== 8. ¿Falta CPU o falta disco? Cálculo puro, sin leer ninguna tabla (sano: unos 0,1 s)'
+\echo '== 8. ¿Falta CPU o falta disco? (sano, medido en la real: a y b menos de 0,5 s)'
 \timing on
+\echo 'a) solo CPU: un millón de sumas sin guardar nada'
+select count(*) from (select generate_series(1, 1000000)) x;
+select count(*) from (select generate_series(1, 1000000)) x;
+\echo 'b) CPU + disco: lo mismo, pero no cabe en memoria y pasa por un archivo temporal'
 select count(*) from generate_series(1, 1000000);
 select count(*) from generate_series(1, 1000000);
 \timing off
+select current_setting('work_mem') work_mem, current_setting('shared_buffers') shared_buffers, current_setting('track_io_timing') mide_disco,
+       round(100.0 * blks_hit / nullif(blks_hit + blks_read, 0), 2) acierto_memoria_pct, pg_size_pretty(blks_read * 8192) leido_del_disco,
+       round(blk_read_time::numeric / 1000) leyendo_s, round(blk_write_time::numeric / 1000) escribiendo_s, pg_size_pretty(temp_bytes) temporales, stats_reset
+  from pg_stat_database where datname = current_database();
 \echo '== 9. En qué se va el tiempo de la base (porcentaje de un procesador, desde el reinicio de estadísticas)'
 select case when query ilike '%cron.job_run_details%' then 'relojes: anotar cada vuelta'
             when query ~* '^\s*select private\.\w+(_tick|_watch|_cleanup)\(' then 'relojes: trabajo'
