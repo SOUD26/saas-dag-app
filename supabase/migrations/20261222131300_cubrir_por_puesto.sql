@@ -29,6 +29,22 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function private.shift_post(uuid) from public, anon, authenticated;
 
+-- Desde cuándo tiene ese guarda ese puesto SIN interrupción (recibirlo otra vez no empieza de nuevo). Null = no lo tiene.
+-- El relevo siempre es otra persona: quien ya lo tenía no se releva a sí mismo, ni recibiendo ni iniciando turno.
+create or replace function private.post_held_since(p_guard uuid, p_post uuid)
+returns timestamptz
+language sql stable security definer set search_path = '' as $$
+  select min(r.created_at)
+    from public.post_handovers r
+   where r.post_id = p_post and r.actor_id = p_guard and r.kind = 'reception' and r.created_at > now() - interval '15 days'
+     and not exists (select 1 from public.post_handovers h
+                      where h.site_id = r.site_id and h.actor_id = p_guard and h.kind in ('reception', 'delivery')
+                        and (h.created_at, h.id) > (r.created_at, r.id) and (h.kind = 'delivery' or h.post_id <> p_post))
+     and not exists (select 1 from public.post_handovers h join public.post_holder_ends e on e.reception_id = h.id
+                      where h.post_id = p_post and h.actor_id = p_guard and h.created_at >= r.created_at)
+$$;
+revoke all on function private.post_held_since(uuid, uuid) from public, anon, authenticated;
+
 -- ¿Este caso dice que SU PUESTO está sin nadie? Además de "Puesto sin guarda", el de los 30 min.
 create or replace function private.case_post_empty(a public.alerts)
 returns boolean
@@ -178,7 +194,8 @@ exception when others then
 end $function$;
 
 -- ───────────────────────── La cobertura termina cuando un guarda RECIBE ese puesto ─────────────────────────
--- Iniciar turno no es recibir: en un sitio con puestos, quien cubre queda libre solo cuando el guarda ya tiene ESE puesto.
+-- Iniciar turno no es recibir: en un sitio con puestos, quien cubre queda libre solo cuando un guarda recibe ESE puesto
+-- después de que se empezó a cubrir (quien ya lo tenía no es el relevo).
 -- En un sitio sin puestos no hay qué recibir: vale el inicio de turno, como hasta ahora.
 CREATE OR REPLACE FUNCTION private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
@@ -216,6 +233,7 @@ begin
      where e.event = 'covered' and e.site_id = p_site and e.cover_kind in ('supervisor', 'admin')
        and e.covered_by is distinct from p_guard
        and (private.shift_post(e.shift_id) is null or private.shift_post(e.shift_id) = v_post)
+       and coalesce(private.post_held_since(p_guard, v_post) >= e.happened_at, true)
        and coalesce(e.cover_from, e.happened_at) <= now()
        and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id
                         and e2.happened_at > e.happened_at)
@@ -295,7 +313,7 @@ begin
 end $function$;
 
 -- La app recibe el puesto sin mandar ubicación (la tomó al iniciar turno), así que la prueba de que el guarda está en el sitio es
--- la de la recepción o la de su inicio de turno. Antes solo contaba la primera: funcionaba porque el inicio ya había terminado la
+-- la de la recepción o, si no la trae, la de su inicio de turno. Antes solo contaba la primera: funcionaba porque el inicio ya había terminado la
 -- cobertura. Sin ninguna de las dos, quien cubre sigue cubriendo, como hasta ahora.
 CREATE OR REPLACE FUNCTION private.cover_release_from_handover()
  RETURNS trigger
@@ -310,7 +328,7 @@ begin
       select * into v_site from public.sites where id = new.site_id;
       v_dist := private.photo_distance(new.lat, new.lng, v_site.lat, v_site.lng);
       if v_dist <= coalesce(v_site.radius_m, 100)
-         or exists (select 1 from public.shift_verifications v
+         or v_dist is null and exists (select 1 from public.shift_verifications v
                      where v.guard_id = new.actor_id and v.site_id = new.site_id and v.kind = 'shift_start'
                        and v.within_perimeter and v.method in ('face', 'password_fallback')
                        and v.created_at > now() - interval '14 hours') then
@@ -447,12 +465,7 @@ begin
      where x.post_id = new.post_id and x.source in ('relief', 'late_start') and private.relief_case_open(x)
        and case when new.kind = 'reception' and private.case_post_empty(x) then true
                 -- El anterior sigue en el puesto: el relevo es otra persona, no él mismo recibiendo otra vez.
-                when new.kind = 'reception' and private.case_needs_guard(x) then not coalesce((
-                  select h.kind = 'reception' and h.post_id = new.post_id
-                         and not exists (select 1 from public.post_holder_ends e where e.reception_id = h.id)
-                    from public.post_handovers h
-                   where h.site_id = new.site_id and h.actor_id = new.actor_id and h.id <> new.id and h.kind in ('reception', 'delivery')
-                   order by h.created_at desc, h.id desc limit 1), false)
+                when new.kind = 'reception' and private.case_needs_guard(x) then coalesce(private.post_held_since(new.actor_id, new.post_id) >= new.created_at, true)
                 when x.source <> 'relief' or x.title not in ('No entregó el puesto', 'Puesto sin guarda') then false
                 else exists (
                   select 1 from public.post_handovers h
