@@ -59,8 +59,8 @@ class PanicLaneRuleTest {
             assertFalse("a los $sec s", PanicLaneRule.next(p, t0 + sec * s, false) == Step.SMS_NOT_RECEIVED)
             assertFalse("a los $sec s", PanicLaneRule.next(p.copy(sentAt = t0), t0 + sec * s, false) == Step.SMS_UNATTENDED)
         }
-        assertEquals(3, p.smsSent)
-        assertEquals(1, p.smsConfirmed)
+        val t = PanicLaneRule.tally(p, t0 + 100 * s)
+        assertEquals(listOf(1, 3, 1), listOf(t.confirmed, t.sent, t.missing)) // el que Android no aceptó no salió
     }
 
     @Test
@@ -72,7 +72,7 @@ class PanicLaneRuleTest {
             val now = t0 + sec * s
             if (PanicLaneRule.next(p, now, online = false) != Step.SMS_NOT_RECEIVED) continue
             p = p.copy(sms = p.sms.ifEmpty { List(3) { Sms() } }
-                .map { PanicLaneRule.smsAnswered(PanicLaneRule.smsHanded(it, now), it.attempt + 1, SmsState.NO_LINE) })
+                .map { PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(it, now), it.attempt + 1, SmsState.NO_LINE) })
             veces.add(sec)
         }
         assertEquals((0..600 step 10).toList(), veces)
@@ -95,7 +95,7 @@ class PanicLaneRuleTest {
 
     @Test
     fun laRespuestaTardíaDeUnIntentoViejo() {
-        val dos = PanicLaneRule.smsHanded(PanicLaneRule.smsHanded(Sms(), t0), t0 + 30 * s)
+        val dos = PanicLaneRule.smsHanded(PanicLaneRule.smsHanding(PanicLaneRule.smsHanding(Sms(), t0), t0 + 30 * s), 2)
         // El error del primero (a los 66 s) no dice nada del segundo, que sigue saliendo.
         assertEquals(SmsState.WAIT, PanicLaneRule.smsAnswered(dos, 1, SmsState.FAIL).state)
         assertEquals(SmsState.FAIL, PanicLaneRule.smsAnswered(dos, 2, SmsState.FAIL).state)
@@ -118,11 +118,59 @@ class PanicLaneRuleTest {
         assertEquals(Step.WAIT, PanicLaneRule.next(p.copy(reportTriedAt = t0 + 30 * s), t0 + 35 * s, true))
         assertEquals(Step.DONE, PanicLaneRule.next(p.copy(smsUnreported = false), t0 + 35 * s, true))
         // Nadie ha confirmado y todavía puede resultar "sin línea": no se le dice al caso que salió.
-        val saliendo = P(t0, sentAt = t0 + 14 * s, askedAt = t0 + 29 * s, sms = listOf(sms(SmsState.WAIT, t0 + 12 * s)), smsUnreported = true)
-        assertEquals(Step.WAIT, PanicLaneRule.next(saliendo, t0 + 30 * s, true))
-        assertEquals(Step.REPORT, PanicLaneRule.next(saliendo, t0 + 103 * s, true))
+        val saliendo = listOf(sms(SmsState.WAIT, t0 + 12 * s))
+        assertFalse(PanicLaneRule.tally(P(t0, sms = saliendo), t0 + 30 * s).telling)
+        assertTrue(PanicLaneRule.tally(P(t0, sms = saliendo), t0 + 103 * s).telling)
+        assertEquals(Step.WAIT, PanicLaneRule.next(P(t0, sentAt = t0 + 14 * s, askedAt = t0 + 29 * s, sms = saliendo), t0 + 30 * s, true))
         // Señal que vuelve a las 2 horas: el caso también se entera de los SMS que ya habían salido.
         assertEquals(Step.REPORT, PanicLaneRule.next(p.copy(sentAt = t0 + 7200 * s), t0 + 7201 * s, true))
+    }
+
+    @Test
+    fun laCuentaNoCallaANadieYNoCuentaLosQueTodavíaPuedenResultarSinLínea() {
+        fun t(vararg l: Sms, at: Long = 20 * s) = PanicLaneRule.tally(P(t0, sms = l.toList()), t0 + at)
+        val saliendo = sms(SmsState.WAIT, t0 + 12 * s)
+        val sinLínea = sms(SmsState.NO_LINE, t0 + 12 * s)
+        // Antes esto decía "enviado a 3" y después eran menos (nota M2 del PR 191).
+        val a = t(ok, saliendo, saliendo)
+        assertEquals(listOf(1, 1, 2, 0), listOf(a.confirmed, a.sent, a.sending, a.missing)) // saliendo no es "no salió"
+        val b = t(ok, sinLínea, sinLínea)
+        assertEquals(listOf(1, 1, 2, 2), listOf(b.confirmed, b.sent, b.noLine, b.missing))
+        // Al que se le repite por falta de línea sigue faltándole: la cuenta no parpadea en cada intento.
+        val c = t(ok, Sms(SmsState.WAIT, t0 + 22 * s, 2), sinLínea, at = 23 * s)
+        assertEquals(b.copy(rev = 0), c.copy(rev = 0))
+        // La red no contestó en 90 s: pudo haber salido, cuenta como enviado sin confirmar.
+        assertEquals(3, t(ok, saliendo, saliendo, at = 102 * s).sent)
+        // La app murió al entregarlo a Android y nadie contestó: no se afirma que salió (nota M3).
+        val m = t(ok, sms(SmsState.HANDING, t0 + 12 * s), at = 102 * s)
+        assertEquals(listOf(1, 1, 0), listOf(m.sent, m.unknown, m.missing))
+        // Ya lo atienden y a uno no le había llegado el turno: no se queda "saliendo" para siempre.
+        val n = PanicLaneRule.tally(P(t0, sentAt = t0, attended = true, sms = listOf(ok, Sms())), t0 + 20 * s)
+        assertEquals(listOf(0, 1), listOf(n.sending, n.missing))
+    }
+
+    @Test
+    fun mientrasElSegundoIntentoSaleQuedaAlgoPorEsperar() {
+        // Revisión del PR 201 (F1): si dice que no, la app deja de seguir el SMS: ni corrige la cuenta ni lo frena.
+        val dos = Sms(SmsState.WAIT, t0 + 30 * s, 2)
+        val p = P(t0, smsOnly = true, sentAt = t0 + s, sms = listOf(dos))
+        assertTrue(PanicLaneRule.smsPending(p, t0 + 31 * s))
+        assertTrue(PanicLaneRule.smsRetrying(p, t0 + 31 * s))
+        assertTrue("también si ya atienden: falta su respuesta", PanicLaneRule.smsPending(p.copy(attended = true), t0 + 31 * s))
+        assertFalse(PanicLaneRule.smsPending(p, t0 + 120 * s))
+    }
+
+    @Test
+    fun elOrdenDeLaCuentaSubeConCadaCambio() {
+        val now = t0 + 200 * s
+        fun rev(x: Sms, at: Long = now) = PanicLaneRule.tally(P(t0, sms = listOf(x)), at).rev
+        val uno = PanicLaneRule.smsHanding(Sms(), now)
+        val fallo = PanicLaneRule.smsAnswered(uno, 1, SmsState.NO_LINE)
+        val dos = PanicLaneRule.smsHanding(fallo, now)
+        for (camino in listOf(
+            listOf(rev(Sms()), rev(uno), rev(fallo), rev(dos), rev(PanicLaneRule.smsAnswered(dos, 1, SmsState.OK))),
+            listOf(rev(uno), rev(uno, now + 90 * s), rev(PanicLaneRule.smsAnswered(uno, 1, SmsState.FAIL)), rev(PanicLaneRule.smsAnswered(uno, 1, SmsState.OK))),
+        )) assertEquals(camino, camino.distinct().sorted())
     }
 
     @Test
@@ -239,8 +287,11 @@ class PanicLaneRuleTest {
         assertTrue(notice(base.copy(keyBad = true), t0 + 961 * s).contains("abra la app"))
         assertTrue(notice(base, t0 + 13 * 3600 * s).contains("se dejó de intentar"))
         assertEquals("Enviando pánico…", notice(base, t0 + 5 * s))
-        assertTrue(notice(base.copy(sms = listOf(ok, sms(SmsState.WAIT, t0), sms(SmsState.FAIL, t0))), t0 + 20 * s)
-            .startsWith("Mensaje enviado a 3, confirmado a 1."))
+        val tres = base.copy(sms = listOf(ok, sms(SmsState.WAIT, t0), sms(SmsState.FAIL, t0)))
+        assertTrue(notice(tres, t0 + 20 * s).startsWith("Mensaje de texto: enviado a 2, confirmado a 1, 1 saliendo."))
+        assertTrue(notice(tres, t0 + 100 * s).startsWith("Mensaje de texto: enviado a 3, confirmado a 1."))
+        val nadie = base.copy(sentAt = t0 + s, sms = List(3) { sms(SmsState.NO_LINE, t0) })
+        assertTrue(notice(nadie, t0 + 20 * s).contains("Mensaje de texto: no ha salido, faltan 3."))
         // Todos sin respuesta y recién entregados: pueden resultar "sin línea", no se dice que salieron.
         assertEquals("Enviando pánico…", notice(base.copy(sms = listOf(sms(SmsState.WAIT, t0))), t0 + 5 * s))
     }
