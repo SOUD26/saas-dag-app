@@ -1,5 +1,7 @@
 -- SOLO LECTURA. Qué consume CPU en el staging en reposo. Solo SELECT: no cambia nada.
 \pset format aligned
+-- Si una sección se pasa de tiempo, las demás se miden igual (antes la primera que fallaba dejaba todo en blanco).
+\set ON_ERROR_ROLLBACK on
 \echo '== 1. Consultas que más tiempo de base gastan (desde el último reinicio de estadísticas)'
 select left(regexp_replace(query,'\s+',' ','g'),100) consulta, calls, round(total_exec_time::numeric/1000,1) total_s, round(mean_exec_time::numeric,1) medio_ms
   from pg_stat_statements order by total_exec_time desc limit 15;
