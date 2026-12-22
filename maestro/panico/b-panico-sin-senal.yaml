@@ -1,28 +1,22 @@
 # Flujo 3, parte B: SIN señal (la corrida apagó wifi y datos del emulador) el guarda aprieta SOS dos segundos.
-# El aviso de pánico sale en pantalla y el registro queda guardado en el teléfono, sin perderse.
+# Desde el PR 4 del plan de arreglos el pánico sale por su carril propio (PanicLaneService): la pantalla dice
+# "ENVIANDO PÁNICO…" y NUNCA "recibido" ni "enviado" mientras no haya señal. Este flujo está apagado por defecto
+# (ver correr.sh) y no se ha corrido con el carril nuevo: el pánico se prueba en el teléfono real.
 appId: com.saasdag.saas_dag_app
 ---
 # La app sigue abierta con la misma sesión del guarda de la parte A (no se relanza).
 - longPressOn:
     point: "14%,89%"
-# Android puede preguntar por el SMS (negado en esta prueba): se responde y se sigue esperando el aviso.
-- repeat:
-    while:
-      notVisible: "(?s).*PÁNICO ENVIADO.*"
-    times: 20
-    commands:
-      - runFlow: ../guarda/_negar-sms.yaml
-      - extendedWaitUntil:
-          visible: "(?s).*PÁNICO ENVIADO.*"
-          timeout: 3000
-          optional: true
-- assertVisible: "(?s).*PÁNICO ENVIADO.*"
-- takeScreenshot: maestro-out/03-panico-enviado-sin-senal
-# La cuenta regresiva del aviso termina sola (no se toca "FUE UN ERROR").
 - extendedWaitUntil:
-    notVisible: "(?s).*PÁNICO ENVIADO.*"
-    timeout: 60000
+    visible: "(?s).*ENVIANDO PÁNICO.*"
+    timeout: 20000
+- assertNotVisible: "(?s).*PÁNICO RECIBIDO.*"
+- assertNotVisible: "(?s).*MENSAJE ENVIADO.*"
+- takeScreenshot: maestro-out/03-panico-enviando-sin-senal
+# La cuenta regresiva del aviso termina sola (no se toca "FUE UN ERROR") y queda la pantalla de emergencia,
+# que sigue sin decir que se recibió.
 - extendedWaitUntil:
-    visible: "(?s).*por enviar.*"
+    notVisible: "FUE UN ERROR"
     timeout: 60000
-- takeScreenshot: maestro-out/03-panico-en-cola
+- assertNotVisible: "(?s).*PÁNICO RECIBIDO.*"
+- takeScreenshot: maestro-out/03-panico-sigue-intentando

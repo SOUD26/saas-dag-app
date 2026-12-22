@@ -76,9 +76,9 @@ jobs:
             --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
           ls -la build/app/outputs/flutter-apk/
 
-      # Reglas del latido que no dependen de Android (NoDutyRule: cuándo se apaga solo el servicio de turno).
+      # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado).
       # Va después de compilar: usa el gradlew que deja `flutter build`.
-      - name: Pruebas de Kotlin (reglas del latido)
+      - name: Pruebas de Kotlin (latido y carril del pánico)
         run: |
           cd android
           ./gradlew :app:testDebugUnitTest --console=plain

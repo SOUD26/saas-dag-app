@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../supabase.dart';
 import '../theme.dart';
+import '../util/clock.dart';
 
 /// Cómo se nombra el resultado de una alerta cerrada. Una alerta que cerró el sistema NO la justificó nadie:
 /// decir "Justificada" ahí es inventar una decisión humana. Única dueña de este texto.

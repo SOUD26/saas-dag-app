@@ -58,9 +58,12 @@
 ## La causa terminó: "volvió sola" (2026-12-21, caso real #324)
 **Problema:** la escalera solo preguntaba "¿alguien respondió?". El teléfono volvió a las 16:57 y a las 17:00 la alerta pasó igual al administrador con número de caso; a las 17:03 la cerró el sistema como "Justificada". Ninguna función era dueña de "la causa terminó".
 
-**Regla y dueñas** (vigiladas por R4 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
-- Leer: `private.alert_cause_over(alerta)`. La usan la escalera (`case_escalate_tick`, `alert_escalate_unreachable`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
+**Regla y dueñas** (vigiladas por R6 en `una_regla_un_dueno.sql`; solo ellas nombran `cause_ended_at` y `cause_hold`):
+- Leer: `private.alert_cause_over(alerta)`. La usan TODOS los relojes que suben una alerta (`case_escalate_tick`, `alert_escalate_unreachable`, `alert_auto_escalate`, `attend_tick`, `cover_arrival_tick`) y el estado (`alert_status` = `volvio_sola`, gris, no cuenta).
 - Escribir: `alert_cause_end` (terminó), `alert_cause_resume` (volvió a pasar), `alert_cause_thaw` (sigue la escalera).
+- Quién la tiene: `alert_needs_person`. Lo que una persona pasó a mano nunca se congela ni se cierra solo.
+- Comparar lo que dijo el guarda con el teléfono: `return_check` (margen `return_slack()` = 6 min).
+- Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
 - Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
 - Texto de una alerta cerrada en pantalla: `closedLabel` (`lib/alerts/alert_return.dart`). Lo que cerró el sistema dice "Se cerró sola", nunca "Justificada".
 
@@ -70,12 +73,75 @@
 | Pregunta "¿Qué pasó?" (solo Sin señales) | `alert_return_settle`, una vez por regreso | la respuesta del guarda (`guard_return_answer`, idempotente por alerta) | guarda: aviso `que_paso` y franja en Inicio | sin permiso de avisos sale igual al abrir la app; la respuesta sin señal espera en la cola |
 | Sin respuesta a los 10 min | `alert_return_tick` (reloj de presencia) | una persona, o la respuesta tardía | vuelve a sonar "El guarda no responde" y sigue la escalera | la escalera pasa al siguiente si nadie tiene dónde oír |
 | Respuesta que no coincide con el teléfono, u "otro" | `alert_return_settle` | una persona | caso con número, "Revisar" | sin dato del teléfono no se compara |
-| Tercera vez en 7 días | `alert_return_settle` | una persona | caso con número, "se repite" | igual |
+| Respuesta sin dato del teléfono, o con un dato que no prueba nada | `alert_return_settle` | una persona | la alerta queda para revisar: "Sin comprobar" | es justo este caso |
+| Tercera vez en 7 días y siguientes | `alert_return_settle` | una persona | la 3.ª abre un caso con número, "se repite"; de la 4.ª en adelante se suman a ese caso y vuelve a sonar. Si ya lo cerraron, abre otro | igual |
+| Vuelve a pasar (los 3 tipos) | `alert_cause_resume` | igual que la primera vez | se reactiva siempre. Suena si ya se había dado por resuelta o si ya había subido y el teléfono estuvo de vuelta 2 latidos o más. Un teléfono que va y viene es la misma alerta: sigue su escalera sin un aviso por cada parpadeo | sigue la escalera normal |
 
-**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, app cerrada (no es falla del guarda: se cierra sin preguntar). Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+**Si alguien ya la tomó** ("Lo llamo ahora", "Voy a cubrir"): cuando la señal vuelve, el plazo vencido no la sube y nadie recibe un número de caso. El viaje no se cancela solo: el supervisor sigue en camino hasta que marque "Llegué" o lo suelte. Si el guarda no contesta en 10 min o la señal se vuelve a ir, el plazo vuelve a contar.
+
+**Entrega de puesto:** cerrar el turno no borra una pregunta sin contestar ni una revisión pendiente (`alert_return_holds`).
+
+**Dato del teléfono** (`guard_beats.power`, regla pura en `PowerRule.kt`): apagado a mano (aviso de apagado con batería buena), sin batería (5 % o menos), apagado brusco (sin aviso), sin internet, modo avión, app cerrada (con el teléfono encendido; no se sabe quién la cerró). Algunos Xiaomi pueden no mandar el aviso de apagado: queda como "apagado brusco".
+
+**El teléfono nunca exonera solo (revisión del 2026-12-21):** coincide solo si el motivo es el mismo Y explica todo el corte, de inicio a fin. Manda el PRIMER motivo: modo avión y luego reiniciar sigue siendo modo avión (`PowerRule.beforeBoot`), y el apagado vale solo hasta que el teléfono encendió. "App cerrada" y "apagado brusco" no prueban nada: se pregunta igual y queda "Sin comprobar". Sin dato, también.
 
 **Publicación:** primero la migración, después el APK. Un APK anterior no manda el dato ni sabe preguntar: su alerta se pausa al volver y se cierra sola cuando los latidos son estables.
 
 **Reincidente:** una verificación ya justificada o marcada falsa alarma no cuenta como falta (`AVerif.countsAsFault`).
 
 **Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno.
+
+## Pánico con carril propio en el teléfono (2026-12-21, PR 4 del plan de arreglos; migración `20261221224300_panico_carril_propio`)
+Causa que arregla: el pánico del guarda viajaba por la cola de todos los registros (reintento cada 45 s, detrás de un registro trabado), dependía de la pantalla abierta y de la sesión, y la pantalla decía "PÁNICO ENVIADO" al tocar el botón. El supervisor no tenía botón de pánico.
+
+### Requisitos (botón, pantalla, rol, prueba)
+| # | Hecho que lo dispara | Qué se ve y dónde | Rol | Prueba |
+|---|---|---|---|---|
+| P1 | SOS 2 s en la barra del guarda | Pantalla roja "ENVIANDO PÁNICO…" y solo con la respuesta del servidor "PÁNICO RECIBIDO" | Guarda (APK) | `panico_carril_propio_test.dart`; Redmi paso 1 |
+| P2 | SOS sin internet (datos y Wi-Fi apagados, línea viva) | "ENVIANDO POR MENSAJE…" y luego "MENSAJE ENVIADO a N personas" solo con la confirmación de Android; llega el SMS a supervisor, monitoreo, compañeros y administración | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 2 |
+| P3 | SOS en modo avión (sin internet ni línea) | "SIN SEÑAL: NO HA SALIDO"; al volver la señal sale solo en ≤10 s | Guarda (APK) | `PanicLaneRuleTest`; Redmi paso 3 |
+| P4 | SOS con un registro trabado en la cola | El pánico sale igual (no usa la cola) | Guarda (APK) | `GuardStore.nextToSend` (respaldo) + Redmi paso 4 |
+| P5 | SOS y la app se quita de recientes | El servicio propio sigue insistiendo (notificación "Pánico" con el estado). Si Android mata la app entera, el carril revive solo con su propia alarma, haya turno o no | Guarda (APK) | Redmi pasos 5, 9 y 10 |
+| P6 | SOS sin sitio elegido, o con uno elegido que ya no es suyo | El pánico cae en el sitio del guarda (puesto recibido, turno, asignación). Si el elegido sigue siendo suyo, va a ese | Guarda | `panico_carril_propio.sql` C1-C3 |
+| P7 | SOS 2 s en la barra del supervisor | Mismo botón y misma pantalla viva que el guarda (`PanicProgress`): dice "recibido" solo si el servidor contestó y "mensaje enviado" solo si Android lo confirmó. Cola de la app con reintento cada 10 s y, en el APK, SMS a los 12 s. En la web dice que no hay mensaje de texto y manda a llamar. Mientras no llega dice "No cierre la app/página" | Supervisor (APK y web) | `sos_supervisor_test.dart`; Redmi paso 6 |
+| P8 | "LLEGUÉ AL SITIO" sin permiso de ubicación, con GPS apagado o sin lectura | El motivo exacto dentro de la pantalla roja, en ≤40 s; nunca se queda "LEYENDO GPS…" | Supervisor, administrador | `panico_carril_propio_test.dart`; Redmi paso 7 |
+
+### Quién abre, quién cierra, a quién le llega (con acuse)
+| Evento | Lo abre | Lo cierra | A quién le llega y cómo se sabe | Sin teléfono / sin señal / sin permiso |
+|---|---|---|---|---|
+| Pánico del guarda | Guarda (SOS) → `panic_lane` con la llave del teléfono, o `trigger_panic` con sesión | Administrador al cerrar el caso (`case_close`) | Supervisor, monitoreo y compañeros ya; administración a los 2 min (PR 182, sin cambios). Acuse: `push_outbox` entregado y "A quién se avisó" del caso; el guarda ve "PÁNICO RECIBIDO" y luego quién lo atiende | Sin internet: SMS a toda la cadena a los 12 s (o al instante si el teléfono sabe que no hay red), reintentado cada 10 s hasta 10 min; acuse = confirmación de Android. Sin permiso de SMS o sin números guardados: la pantalla lo dice y manda a llamar. Sin línea: "NO HA SALIDO" |
+| SMS "sin atender" | El teléfono, si a los 2 min el servidor dice que nadie atendió (`panic_lane_state`) | Se evita si alguien atiende o si el guarda marcó "fue un error" | Misma cadena | Igual que arriba |
+| Pánico del supervisor | Supervisor (SOS) → `trigger_panic` (cola `PanicOutbox`) | Administrador | La misma cadena del pánico (PR 182, sin cambios), sin contarse a sí mismo | APK: SMS a los 12 s por la misma función confirmada, reintentado hasta 10 min; sin permiso o sin números, la pantalla lo dice. Web: no hay SMS y lo dice. Límite: la cola vive en la app; cerrada, no reintenta ni manda SMS hasta reabrirla |
+| "Voy en camino" | Supervisor/monitoreo/administrador (`attend_panic`) | "Llegué" o cierre | El guarda lo ve en su pantalla con sesión (`panic_events`, cada 8 s). Sin sesión lo sabe el carril (`panic_lane_state`) solo mientras espera para decidir el SMS "sin atender" (primeros 2 min). "Va hacia usted" solo si quien atiende no es monitoreo | Sin respuesta: "No quedó marcado" y el pánico sigue sonando a los demás |
+| "Llegué al sitio" | Supervisor/administrador (`panic_arrive`, GPS leído en el momento, dentro del radio) | Cierre del caso | El guarda ve "LA AYUDA LLEGÓ" | Sin GPS/permiso: no se acepta y se dice por qué; queda anotado en el caso |
+
+### Una regla, un dueño
+- **A qué sitio va el pánico de un guarda:** `private.panic_site_for` (el elegido si es suyo → puesto recibido → turno abierto o más reciente → primer sitio asignado). La usan `trigger_panic` y `private.panic_by_ticket`. Un guarda sin ningún sitio recibe 22023 con el texto para la pantalla.
+- **A quién va el SMS de pánico:** `private.panic_sms_chain(sitio, quien lo envía)`: supervisores del sitio, monitoreo y compañeros (ola 1), administración (ola 2). La leen `panic_lane_info` (guarda) y `panic_sms_contacts` (supervisor, administrador). **Prohibido** leer `guard_context.sms_contacts` (deuda: la función todavía lo arma; la app ya no lo usa).
+- **Crear el pánico:** solo `private.panic_create` inserta en `panic_events`; es idempotente por id (el carril, la cola y el SMS pueden coincidir). `panic_events.via` = `sesion` o `llave`.
+- **Con la llave del teléfono:** `private.panic_by_ticket` (tope 5 en 10 min; cuenta desactivada: rechazado siempre y llave borrada). La usan `panic_lane` y `trigger_panic_ticket` (APK anteriores).
+- **Qué toca hacer con un pánico presionado en el teléfono:** `PanicLaneRule.next` (Kotlin, `PanicLaneRuleTest`): reintento cada 10 s (cada minuto después de 10 min, hasta 12 h), SMS a los 12 s o sin red, SMS "sin atender" a los 2 min.
+- **Cuándo un "no" del servidor es definitivo:** solo con el código `22023` (`PanicLaneRule.answer` en Android, `panicRefusedForever` en la app). Un 402 (sin cuota), 404, 5xx, límite de peticiones o tardanza es pasajero: ni frena el reintento ni cancela el SMS. **Prohibido** decidirlo por el número HTTP.
+- **Llave rechazada (`42501`: vencida, cuenta desactivada o más de 5 pánicos en 10 min):** el SMS sale igual; el carril reintenta cada minuto durante 15 min y, si sigue sin pasar, el pánico queda para la app, que lo manda con la sesión al abrirse o volver a ella (`PanicLaneRule.needsApp` → `PanicLane.recover`), con su mismo id y hora, hasta 12 h. Con la llave rechazada el carril no puede preguntar si ya lo atienden: lo pregunta la app con la sesión (`PanicLane.watchAttended`). Si la app se cierra en esos 2 min puede salir un SMS "Sin atender" de más; se prefiere a que falte uno.
+- **Qué dice la notificación del carril:** `PanicLaneRule.notice`. Nunca "enviando" ni "se sigue intentando" si ya nadie lo intenta: dice "abra la app para mandarlo" o "se dejó de intentar", y a quién llamar.
+- **Si quien atiende va al sitio:** `panic_events.attended_role` (lo pone la base, `trg_panic_attended_role`) → `PanicHelpStatus.onTheWay`: supervisor y administración van ("VOY EN CAMINO"); monitoreo atiende a distancia ("ATENDIENDO"). Sin rol conocido no se afirma. Pendiente aparte: el aviso al teléfono que manda `attend_panic` todavía dice "va hacia usted" aunque atienda monitoreo.
+- **Mandar un SMS de pánico:** `PanicLaneNet.sms` (cuenta solo los que Android confirmó). El canal `sendSms` de la app llama a esa misma función.
+- **Qué dice la pantalla del guarda:** `PanicProgress.title/detail` (`lib/panic/panic_lane.dart`).
+- Vigilado en `supabase/tests/una_regla_un_dueno.sql`: quién inserta en `panic_events` (R4) y quién arma la cadena del SMS (R5).
+
+### Cómo funciona el carril
+- Al abrir la pantalla del guarda con señal, la app deja en el teléfono (fuera de la copia de seguridad) la llave, la dirección del servidor y los teléfonos de la cadena (`panic_lane_info`). Al presionar, el pánico se guarda y `PanicLaneService` (servicio en primer plano con su propio hilo) lo saca. El trabajo está en `PanicLaneWork.pass`.
+- **Qué lo revive si Android mata la app** (sin depender del turno): `START_STICKY`; la alarma propia del carril (`PanicLaneService.armAlarm`, puesta al presionar y empujada un minuto en cada vuelta, así que solo suena si el carril murió); la alarma de guardia del turno; el encendido del teléfono (`BOOT_COMPLETED`), la actualización de la app, el aviso "despertar" del servidor y abrir la app. Si Android no deja arrancar el servicio en ese momento, la alarma hace el trabajo sin él y se vuelve a poner.
+- **Límites honestos:** con el teléfono dormido Android puede atrasar la alarma hasta unos 9 min. En Xiaomi/Redmi/Poco sin "Inicio automático", al reiniciar puede no llegar el encendido (el reinicio también borra las alarmas): el pánico pendiente sale al abrir la app. "Forzar detención" apaga todo hasta que alguien abra la app. Esto solo se comprueba en el Redmi.
+- Cada pánico guarda la llave y los números de quien lo presionó: en un teléfono compartido, el pendiente de un guarda no sale a nombre del que entró después. Al terminar se borran. La notificación de un pánico ajeno no le pide abrir la app a quien no puede mandarlo.
+- El texto del SMS se arma al presionar (nombre, sitio, hora y última ubicación).
+- Si la llave ya no vale, la app lo manda con la sesión y el carril sigue llevando el SMS. Sin carril (web, teléfono sin llave) vale el camino anterior: sesión y, si no sale, la cola del guarda, donde el pánico va primero.
+- Publicación: solo migración y APK. Los APK anteriores siguen funcionando (`trigger_panic` y `trigger_panic_ticket` conservan su firma).
+- No depende de ningún interruptor por empresa.
+
+### Franja roja de pánico abierto (2026-12-21, mismo PR; pedido de Isaac tras probar: en Alertas del administrador el pánico se perdía entre el texto)
+- **Qué:** mientras haya un pánico abierto (`panic_events.closed_at` vacío) que el usuario pueda ver, administración, supervisor y monitoreo tienen una franja roja fija arriba en TODAS las pantallas (web y APK): "PÁNICO · SIN ATENDER / ATENDIDO (quién; "va en camino" solo si no es monitoreo) / AYUDA EN EL SITIO (quién)", guarda, sitio y hora, y un solo botón **Abrir** que lleva al caso. Con varios, primero el que nadie atiende y "y N más". Se quita sola al cerrarse el caso. No suena ni escala nada: la sirena y la pantalla grande siguen con sus reglas (al administrador le suena a los 2 min, pero la franja la ve desde el primer segundo).
+- **Dónde vive:** `panic/panic_open_banner.dart`, dibujada por `PanicHost` en `TopLayer` (encima de cualquier pantalla abierta); las pantallas se bajan el alto de la franja (`TopLayer.topInset`) para que no tape su barra. No sale mientras está la pantalla grande de alarma.
+- **Una regla:** el estado es `PanicHelpStatus.fromRow` (`emergency_calls.dart`), la misma lectura de `panic_events` que ve el guarda; `forStaff` solo cambia las palabras. Qué pánicos ve cada quien lo deciden los permisos de la base (el supervisor, los de sus sitios).
+- **Requisito:** hecho = pánico abierto en la base → pantalla = todas, franja arriba → rol = administrador, supervisor, monitoreo → prueba = `panic_open_banner_test.dart`, simulacro paso 7 (el administrador la ve antes de que le suene) y en Seguridad Guatemala: Josselyn la ve en cualquier pestaña con un pánico del Redmi.
+- **Datos viejos:** la migración cierra (`closed_at`) los pánicos cuyo caso se cerró antes del 2026-12-05, cuando el cierre del caso todavía no cerraba el pánico. Un pánico cuyo caso sigue abierto mantiene la franja hasta que el administrador lo cierre: un pánico sin cerrar no debe poder olvidarse.

@@ -11,7 +11,7 @@
 --   1. UNA dueña de "la causa terminó": `private.alert_cause_end` lo anota (columnas `alerts.cause_from`,
 --      `cause_ended_at`, `cause_hold`) y `private.alert_cause_over` lo lee. La escalera (`case_escalate_tick`,
 --      `alert_escalate_unreachable`) y el estado (`private.alert_status` → `volvio_sola`, gris, no cuenta ni suena)
---      le preguntan a ella. Solo esas funciones tocan esas columnas (lo vigila `una_regla_un_dueno.sql`, R4).
+--      le preguntan a ella. Solo esas funciones tocan esas columnas (lo vigila `una_regla_un_dueno.sql`, R6).
 --   2. "Sin señales": al volver el teléfono se le pregunta al guarda "¿Qué pasó?" (aviso + pantalla). Tiene
 --      `private.return_answer_minutes()` (10) para responder; si no responde, la escalera se descongela y suena a
 --      quien toca como "el guarda no responde" (que el teléfono vuelva no prueba que el guarda esté bien).
@@ -25,7 +25,7 @@
 --   6. Lo que tiene una PERSONA (pasada a mano al administrador, o ya marcada para revisar) nunca se congela ni la
 --      cierra el sistema, y si la causa vuelve la misma alerta se reactiva y suena.
 --   7. Ningún reloj sube una alerta cuya causa terminó: lo cumple la dueña de subir (`alert_auto_escalate`) y los dos
---      relojes que suben por su cuenta (`attend_tick`, `cover_arrival_tick`). Lo vigila R4.
+--      relojes que suben por su cuenta (`attend_tick`, `cover_arrival_tick`). Lo vigila R6.
 --   8. "Guarda sin ubicación" y "Guarda fuera del puesto" siguen cerrándose solas al terminar la causa, ahora por el
 --      mismo camino (queda anotado desde cuándo y hasta cuándo).
 -- APK viejo (nunca ha mandado `p_power`): no se le puede preguntar; se congela igual y se cierra sola cuando el teléfono
@@ -242,22 +242,31 @@ begin
   return true;
 end $$;
 
--- La causa volvió y la alerta sigue abierta: ya no está terminada, así que deja de estar congelada SIEMPRE, y suena a
--- quien la tiene (supervisor, o administrador y monitoreo si ya subió). Lo que se preguntó y se respondió queda en
+-- La causa volvió y la alerta sigue abierta: ya no está terminada, así que deja de estar congelada SIEMPRE.
+-- Suena si ese regreso ya se había dado por resuelto (settled_at), o si la alerta ya había subido y el teléfono estuvo de
+-- vuelta de verdad (2 latidos o más): quien la tiene pudo verla en gris y ahí no queda otro escalón que avise. Un teléfono que va y viene sin llegar a resolverse es la MISMA alerta: sigue su escalera, sin un aviso por cada
+-- parpadeo (despertar_guarda.sql W5b y W6). Lo que se preguntó y se respondió queda en
 -- alert_returns y en los mensajes; el próximo regreso es uno nuevo.
 create or replace function private.alert_cause_resume(p_alert uuid) returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare
   v_title text;
+  v_up boolean;
+  v_ring boolean;
 begin
   update public.alerts set cause_from = null, cause_ended_at = null, cause_hold = false
    where id = p_alert and cause_ended_at is not null and case_state <> 'closed'
-  returning title into v_title;
+  returning title, case_state = 'escalated' into v_title, v_up;
   if not found then return false; end if;
+  select r.settled_at is not null
+         or (v_up and (select count(*) from public.guard_beats b
+                        where b.guard_id = r.guard_id and b.received_at >= r.to_at - interval '10 seconds') >= 2)
+    into v_ring from public.alert_returns r where r.alert_id = p_alert and r.superseded_at is null;
   update public.alert_returns set superseded_at = now() where alert_id = p_alert and superseded_at is null;
   insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
   select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'note', 'Volvió a pasar: la alerta sigue abierta y activa.'
     from public.alerts a where a.id = p_alert;
+  if not coalesce(v_ring, false) then return true; end if;
   begin
     perform private.alert_ring(p_alert, '⚠ Volvió a pasar: ' || left(v_title, 70), 'Se había resuelto y volvió a pasar. Atiéndala.');
   exception when others then
@@ -1081,7 +1090,7 @@ begin
       end if;
       if v_open is not null then
         -- La causa volvió con la alerta todavía abierta (las tres: sin señales, fuera del puesto y sin ubicación):
-        -- se reactiva y suena, la tenga quien la tenga.
+        -- se reactiva, la tenga quien la tenga (cuándo suena lo decide alert_cause_resume).
         v_back := private.alert_cause_resume(v_open);
         -- Misma alerta abierta: solo se actualiza el texto (no es una alerta nueva, no avisa). Fuera del puesto y sin
         -- ubicación, solo al volver a pasar: los metros cambian con cada latido.

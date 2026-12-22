@@ -369,6 +369,22 @@ begin
   update public.guard_presence set no_gps_since = null, outside_since = null, last_beat_at = now() where guard_id = g;
   delete from public.alert_returns where guard_id = g;
 
+  -- K4: había subido sola, el teléfono estuvo de vuelta 2 latidos (la vieron en gris) y se volvió a ir sin que el guarda
+  -- contestara. No queda otro escalón que avise: suena. (Un solo latido suelto no suena: despertar_guarda.sql W5b y W6.)
+  update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+  al := pg_temp.corte(g, co, s, 33);
+  update public.alerts set case_state = 'escalated', escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
+  j := pg_temp.vuelve(g, apagado);
+  j := pg_temp.vuelve(g, '{"v": 1}');
+  delete from public.push_outbox where company_id = co;
+  update public.guard_presence set last_beat_at = now() - interval '18 minutes' where guard_id = g;
+  n := private.presence_tick();
+  r := pg_temp.t(r, 'K4 ya había subido, volvió de verdad y se fue otra vez: activa y suena una vez',
+    (select a.cause_ended_at is null and not a.cause_hold from public.alerts a where a.id = al)
+    and (select count(*) = 1 from public.push_outbox o where o.user_id = adm and o.title like '%Volvió a pasar%'));
+  update public.guard_presence set last_beat_at = now() where guard_id = g;
+  delete from public.alert_returns where guard_id = g;
+
   -- ===== L. El supervisor sí respondió ("Lo llamo ahora", "Voy en camino"): al volver la señal, su plazo no la sube =====
   foreach k in array array['tomada', 'en_camino', 'en_sitio'] loop
     al := pg_temp.corte(g, co, s, 6 + length(k));
