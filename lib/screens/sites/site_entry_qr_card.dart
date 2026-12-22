@@ -8,6 +8,7 @@ import '../../theme.dart';
 import '../../util/clock.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
+import '../admin/shift_entry_scans.dart';
 import 'patrol_print.dart';
 import 'site_data.dart' show siteDbError;
 
@@ -141,6 +142,7 @@ class _SiteEntryQrCardState extends State<SiteEntryQrCard> {
           const Text('Para imprimirlo, abra esta ficha en la web.', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         OutlinedButton(onPressed: _busy ? null : () => _create(change: true), child: const Text('Cambiar QR')),
+        ShiftEntryScans.ofSite(siteId: widget.siteId),
       ],
     ]);
   }

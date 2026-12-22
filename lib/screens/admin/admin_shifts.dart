@@ -506,7 +506,7 @@ Future<void> showShiftSheet(
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
-            if (x.arrivedAt != null || x.coverArrivedAt != null) ShiftEntryScans(shiftId: x.id),
+            ShiftEntryScans(shiftId: x.id), // también si no contó: por ejemplo, llegó y ya cubría otro
             if (x.arrivedAt != null) ShiftFacePhoto(shiftId: x.id),
             const SizedBox(height: 16),
             if (x.arrivedAt != null && !x.cancelled)

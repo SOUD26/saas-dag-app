@@ -765,10 +765,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final site = s.site;
     EntryProof? proof;
     Map<String, dynamic>? entry;
-    final byQr = !stay && EntryQr.hashFor(siteId) != null;
-    if (byQr &&
-        !insideByGps(pos,
-            lat: (site?['lat'] as num?)?.toDouble(), lng: (site?['lng'] as num?)?.toDouble(), radiusM: site?['radius_m'] as num?)) {
+    final qrSite = EntryQr.hashFor(siteId) != null;
+    final byQr = !stay && qrSite;
+    final outside = !insideByGps(pos,
+        lat: (site?['lat'] as num?)?.toDouble(), lng: (site?['lng'] as num?)?.toDouble(), radiusM: site?['radius_m'] as num?);
+    if (byQr && outside) {
       // Sitio sin GPS con QR en la entrada (contrato de turnos R18): reemplaza la selfie.
       if (!coverButtonHere) {
         await showDone(context,
@@ -782,7 +783,19 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       if (selfie != null && companyId == null) return false;
       entry = proof.toJson(id, now: pos, last: await lastKnownPlace());
       if (!mounted) return false;
-    } else if (!byQr && s.strictStart && pos.weak) {
+    } else if (stay && qrSite && outside) {
+      // "Sigo en el puesto" sin una ubicación que lo pruebe: la prueba es su foto, así que aquí no puede faltar.
+      if (selfie == null) {
+        await showDone(context,
+            title: 'No se pudo abrir la cámara',
+            sub: 'Sin ubicación y sin foto no se puede confirmar que sigue en el puesto. Llame a su supervisor: usted todavía tiene el puesto.',
+            color: gRed,
+            icon: Icons.no_photography_rounded);
+        return false;
+      }
+      entry = stayEntry(now: pos, last: await lastKnownPlace());
+      if (!mounted) return false;
+    } else if (!qrSite && s.strictStart && pos.weak) {
       // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
       if (selfie == null) {
         if (companyId == null) return false;
@@ -845,11 +858,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (mounted) await ensurePhoneAllowed(context, siteId: siteId);
         return false;
       }
+      final fix = why.contains('fuera del perímetro') ? '' : ' Para iniciar, escanee el QR de la entrada de este sitio.';
       await showDone(context,
           title: 'El inicio de turno no se aceptó',
           sub: s.strictStart
-              ? '$why\nSu supervisor ya fue avisado. ${byQr ? 'Para iniciar, escanee el QR de la entrada de este sitio.' : 'Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'}'
-              : '$why\nSu supervisor ya fue avisado.${byQr ? ' Para iniciar, escanee el QR de la entrada de este sitio.' : (stay ? '' : ' Puede seguir y recibir su puesto.')}',
+              ? '$why\nSu supervisor ya fue avisado. ${byQr ? fix.trim() : 'Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'}'
+              : '$why\nSu supervisor ya fue avisado.${byQr ? fix : (stay ? '' : ' Puede seguir y recibir su puesto.')}',
           color: gOrange,
           icon: Icons.error_rounded);
       if (!mounted) return false;

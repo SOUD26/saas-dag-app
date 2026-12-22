@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/entry_qr/entry_outbox.dart';
 import 'package:saas_dag_app/entry_qr/entry_qr.dart';
 import 'package:saas_dag_app/entry_qr/entry_scan.dart';
+import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/place.dart';
 import 'package:saas_dag_app/screens/admin/shift_entry_scans.dart';
+import 'package:saas_dag_app/screens/guard/guard_home.dart';
 import 'package:saas_dag_app/screens/guard/patrol_code.dart';
 import 'package:saas_dag_app/screens/sites/site_entry_qr_card.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart';
@@ -16,7 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
-import 'support/load_fail.dart' show settle;
+import 'support/load_fail.dart' show person, settle, show;
 
 /// Contrato de turnos v1.9, R18: en un sitio sin GPS la llegada se marca con el QR de la entrada.
 void main() {
@@ -34,6 +36,16 @@ void main() {
     for (final e in ['event', 'deviceOrientation']) {
       m.setMockMethodCallHandler(MethodChannel('$scanner/$e'), (_) async => null);
     }
+    // Un teléfono en un túnel: con permiso y GPS encendido, pero sin ubicación.
+    m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/geolocator'), (c) async => switch (c.method) {
+          'checkPermission' || 'requestPermission' => 2,
+          'isLocationServiceEnabled' => true,
+          'getLastKnownPosition' => null,
+          _ => throw PlatformException(code: 'LOCATION_UPDATE_FAILURE'),
+        });
+    m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/geolocator_service_updates'), (_) async => null);
+    m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/permissions/methods'),
+        (c) async => c.method == 'requestPermissions' ? {for (final p in c.arguments as List) p: 1} : 1);
   });
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -120,8 +132,24 @@ void main() {
       FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
       await add();
       FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': '42501', 'message': 'Usted no está cubriendo este turno.'};
-      expect(await EntryOutbox.flush(), ['Usted no está cubriendo este turno.']);
+      final r = (await EntryOutbox.flush()).single;
+      expect((r.state, r.message), (EntryState.refused, 'Usted no está cubriendo este turno.'));
       expect(await saved(), isEmpty);
+    });
+    test('si al llegar el aviso ya cubría otro, se registra y se le dice', () async {
+      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+      await add();
+      FakeSupabase.failures.clear();
+      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true, 'late': true, 'message': 'Su llegada quedó registrada, pero ya cubría Otro.'};
+      final r = (await EntryOutbox.flush()).single;
+      expect((r.state, r.message), (EntryState.late, 'Su llegada quedó registrada, pero ya cubría Otro.'));
+      expect(await saved(), isEmpty);
+    });
+    test('manda la hora de envío, para corregir un reloj equivocado', () async {
+      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true};
+      await add();
+      final sent = DateTime.parse('${(FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_sent_at']}');
+      expect(DateTime.now().difference(sent).inSeconds.abs(), lessThan(30));
     });
   });
 
@@ -256,6 +284,110 @@ void main() {
         expect(find.textContaining('«Guarda fuera del puesto» sigue encendida'), findsOneWidget);
       });
     });
+    testWidgets('con QR: las últimas llegadas, también la de quien no tenía turno, con su foto', (t) async {
+      FakeSupabase.answers['rpc/site_entry_scans'] = [
+        {'name': 'Guarda Tres', 'what': 'start', 'mode': 'no_qr', 'at': '2026-12-22T18:02:00Z', 'received_at': '2026-12-22T18:02:01Z', 'no_shift': true, 'place': 'sin ubicación', 'photo_path': 'c/s/e.jpg'},
+      ];
+      await card(t, {'without_gps': true, 'outside_on': false, 'code': code, 'created_at': '2026-12-22T20:00:00Z', 'by': 'Josselyn'}, () {
+        expect(find.text('Últimas llegadas'), findsOneWidget);
+        expect(find.textContaining(RegExp(r'Guarda Tres llegó sin leer el QR .*sin turno programado$')), findsOneWidget);
+        expect(find.text('Ver la foto de la entrada'), findsOneWidget);
+      });
+    });
+  });
+
+  /// La pantalla de verdad: del botón que toca la persona a lo que recibe el servidor.
+  group('Recorrido completo', () {
+    Map<String, dynamic> guardContext({bool stay = false}) {
+      final now = DateTime.now().toUtc();
+      String at(int min) => now.add(Duration(minutes: min)).toIso8601String();
+      return {
+        'server_time': now.toIso8601String(),
+        'company': {'id': 'c1', 'name': 'Empresa'},
+        'sites': [
+          {
+            'site_id': 's1', 'name': 'Túnel Norte', 'lat': 14.6, 'lng': -90.5, 'radius_m': 50, 'my_post_id': 'p1',
+            'posts': [{'id': 'p1', 'name': 'Garita'}],
+          },
+        ],
+        if (stay) 'duty': {'post_id': 'p1', 'site_id': 's1', 'since': at(-480), 'stale': false},
+        if (stay) 'stay': [{'shift_id': 't2', 'site_id': 's1', 'post_id': 'p1', 'starts_at': at(-5), 'ends_at': at(400)}],
+      };
+    }
+
+    Future<void> tapText(WidgetTester t, String text) async {
+      await t.ensureVisible(find.text(text).last);
+      await t.tap(find.text(text).last);
+      await settle(t);
+    }
+
+    Future<void> openHome(WidgetTester t, {bool stay = false}) async {
+      FakeSupabase.answers['rpc/guard_context'] = guardContext(stay: stay);
+      FakeSupabase.answers['rpc/post_checklist'] = [];
+      await show(t, GuardHome(profile: person(AppRole.guard)), size: const Size(400, 3000));
+      if (find.text('Entendido').evaluate().isNotEmpty) await tapText(t, 'Entendido'); // el aviso de la primera vez
+    }
+
+    testWidgets('"Iniciar turno" abre la cámara, y lo escaneado llega al servidor con su hora', (t) async {
+      await openHome(t);
+      expect(find.textContaining('para iniciar turno se escanea el QR'), findsOneWidget);
+      FakeSupabase.answers['rpc/record_verification'] = [{'r_id': 'v1', 'r_within': true, 'r_flagged': false, 'r_reason': null}];
+      await tapText(t, 'Iniciar turno');
+      expect(find.byType(QrScanPage), findsOneWidget);
+      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
+      await settle(t);
+      final sent = FakeSupabase.sent['rpc/record_verification']! as Map;
+      expect((sent['p_entry'] as Map)['code'], code);
+      expect(sent['p_photo_path'], isNull);
+      expect(sent['p_sent_at'], isNotNull);
+      await FakeSupabase.closeScreen(t);
+    });
+    testWidgets('sin señal: el inicio escaneado queda en la cola del teléfono con la hora del escaneo', (t) async {
+      await openHome(t);
+      FakeSupabase.failures['rpc/record_verification'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+      await tapText(t, 'Iniciar turno');
+      Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
+      await settle(t);
+      final prefs = await SharedPreferences.getInstance();
+      final queue = prefs.getKeys().where((k) => k.contains('outbox')).map((k) => '${prefs.get(k)}').join();
+      expect(queue, contains(code));
+      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      await FakeSupabase.closeScreen(t);
+    });
+    testWidgets('"Sigo en el puesto" sin ubicación y con la cámara dañada: no manda nada y dice qué hacer', (t) async {
+      await openHome(t, stay: true);
+      await tapText(t, 'Sigo en el puesto');
+      expect(find.text('No se pudo abrir la cámara'), findsOneWidget);
+      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      expect(find.byType(QrScanPage), findsNothing);
+      await FakeSupabase.closeScreen(t);
+    });
+    testWidgets('Quien cubre: "Escanear", sin señal, y sale sola al volver', (t) async {
+      late BuildContext ctx;
+      await show(t, Scaffold(body: Builder(builder: (c) {
+        ctx = c;
+        return CoverArriveAction(
+            shiftId: 't1', siteId: 's1', builder: (label, _) => FilledButton(onPressed: () => coverArrive(c, 't1', siteId: 's1'), child: Text(label)));
+      })), size: const Size(400, 900));
+      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+      await tapText(t, entryScanLabel);
+      expect(find.byType(QrScanPage), findsOneWidget);
+      Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
+      await settle(t);
+      expect(find.text(coverWaitingHint), findsWidgets);
+      FakeSupabase.failures.clear();
+      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true, 'late': true, 'message': 'Quedó registrada, pero ya cubría Otro.'};
+      final done = flushCoverArrivals(ctx);
+      await settle(t);
+      expect((FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_entry']['code'], code);
+      expect(find.text('Su llegada no cuenta como cobertura'), findsOneWidget);
+      await t.tap(find.text('Entendido'));
+      await settle(t);
+      await done;
+      expect(find.text(entryScanLabel), findsOneWidget);
+      await FakeSupabase.closeScreen(t);
+    });
   });
 
   testWidgets('Detalle del turno: cómo llegó, y nada en los demás turnos', (t) async {
@@ -268,6 +400,15 @@ void main() {
       expect(find.textContaining(RegExp(r'Sahir llegó con QR .* a cubrir · última ubicación a 340 m, hace 4 min')), findsOneWidget);
       expect(find.textContaining('Guarda Uno llegó sin leer el QR'), findsOneWidget);
       expect(find.text('Ver la foto de la entrada'), findsOneWidget);
+    });
+    FakeSupabase.answers['rpc/shift_entry_scans'] = [
+      {'name': 'Sahir', 'what': 'cover', 'mode': 'qr', 'at': '2026-12-22T12:02:00Z', 'received_at': '2026-12-22T12:45:00Z', 'late': 'ya cubría Otro', 'place': 'sin ubicación', 'photo_path': null},
+      {'name': 'Guarda Uno', 'what': 'start', 'mode': 'qr', 'at': '2026-12-22T12:02:00Z', 'received_at': '2026-12-22T12:02:03Z', 'late': null, 'place': 'sin ubicación', 'photo_path': null},
+    ];
+    await checkLayout(t, () => ShiftEntryScans(key: UniqueKey(), shiftId: 't1'), label: 'Entró tarde', afterPump: (t) async {
+      await settle(t);
+      expect(find.textContaining(RegExp(r'Sahir llegó con QR .* el aviso entró .*, cuando ya cubría Otro: no contó$')), findsOneWidget);
+      expect(find.textContaining(RegExp(r'Guarda Uno llegó con QR .* sin ubicación$')), findsOneWidget);
     });
     FakeSupabase.answers['rpc/shift_entry_scans'] = [];
     await t.pumpWidget(const MaterialApp(home: ShiftEntryScans(shiftId: 't2')));

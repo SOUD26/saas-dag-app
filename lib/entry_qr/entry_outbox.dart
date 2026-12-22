@@ -26,6 +26,7 @@ Future<Map<String, dynamic>> sendCoverArrival(String shiftId, Place place, Map<S
         // Vacía = todavía no tiene llave: el servidor contesta need_key y se pide una.
         'p_ticket': await PanicTicket.tokenFor(uid) ?? '',
         'p_entry': entry,
+        'p_sent_at': DateTime.now().toUtc().toIso8601String(), // con esto el servidor corrige un reloj equivocado
       }).timeout(const Duration(seconds: 20)) as Map);
   final r = await send();
   if (r['need_key'] != true) return r;
@@ -33,8 +34,9 @@ Future<Map<String, dynamic>> sendCoverArrival(String shiftId, Place place, Map<S
   return send();
 }
 
-/// Cómo quedó una llegada: la recibió el servidor, espera señal, o el servidor dijo que no ([message] = por qué).
-enum EntryState { sent, waiting, refused }
+/// Cómo quedó una llegada: la recibió el servidor, espera señal, entró cuando ya no contaba (mandaron a otro, cancelaron el turno)
+/// o el servidor dijo que no. En las dos últimas [message] dice por qué.
+enum EntryState { sent, waiting, late, refused }
 
 typedef EntryResult = ({EntryState state, String? message});
 
@@ -48,6 +50,9 @@ class EntryOutbox {
 
   /// El servidor contestó que no y volver a mandarlo no lo cambia.
   static const _final = {'22023', '42501', 'P0001', '22P02', '23503'};
+
+  /// ¿El servidor contestó que no? Lo demás (sin red, servidor caído) se vuelve a intentar.
+  static bool isFinal(Object e) => e is PostgrestException && _final.contains(e.code);
 
   static Future<void> _last = Future.value();
 
@@ -91,18 +96,18 @@ class EntryOutbox {
         return _send(key, item);
       });
 
-  /// Manda lo que espera. Devuelve lo que el servidor rechazó, para decírselo a la persona.
-  static Future<List<String>> flush() => _turn(() async {
+  /// Manda lo que espera. Devuelve lo que no quedó como llegada, para decírselo a la persona.
+  static Future<List<EntryResult>> flush() => _turn(() async {
         final key = _key;
         if (key == null) return const [];
         final l = await _read(key);
         await _write(key, l); // al abrir la app, [waiting] se llena desde lo guardado
-        final refused = <String>[];
+        final tell = <EntryResult>[];
         for (final item in l) {
           final r = await _send(key, item);
-          if (r.state == EntryState.refused) refused.add(r.message ?? 'No se pudo marcar la llegada.');
+          if (r.state == EntryState.refused || r.state == EntryState.late) tell.add(r);
         }
-        return refused;
+        return tell;
       });
 
   static Future<EntryResult> _send(String key, Map<String, dynamic> item) async {
@@ -123,17 +128,17 @@ class EntryOutbox {
         }
         item['arrived'] = true;
         item['path'] = r['photo_path'];
+        if (r['late'] == true) item['late'] = '${r['message']}';
         await _write(key, [for (final x in await _read(key)) x['id'] == item['id'] ? item : x]);
       }
       await _upload(item);
       await _drop(key, item);
-      return (state: EntryState.sent, message: null);
-    } on PostgrestException catch (e) {
-      if (!_final.contains(e.code)) return _wait(item, e);
-      await _drop(key, item);
-      return (state: EntryState.refused, message: e.message);
+      final late = item['late'] as String?;
+      return (state: late == null ? EntryState.sent : EntryState.late, message: late);
     } catch (e) {
-      return _wait(item, e);
+      if (!isFinal(e)) return _wait(item, e);
+      await _drop(key, item);
+      return (state: EntryState.refused, message: (e as PostgrestException).message);
     }
   }
 

@@ -6,10 +6,14 @@ import '../../util/clock.dart';
 import '../../widgets/load_state.dart';
 
 /// Cómo se marcó la llegada en un sitio sin GPS (contrato de turnos R18): "Llegó con QR 6:02 · última ubicación a 340 m, hace
-/// 4 min". En los demás turnos no aparece nada.
+/// 4 min". También la que entró cuando ya no contaba, con el porqué. En los demás turnos no aparece nada.
 class ShiftEntryScans extends StatefulWidget {
-  const ShiftEntryScans({super.key, required this.shiftId});
-  final String shiftId;
+  const ShiftEntryScans({super.key, required String this.shiftId}) : siteId = null;
+
+  /// Las últimas llegadas de un sitio, para la tarjeta del QR (solo administrador).
+  const ShiftEntryScans.ofSite({super.key, required String this.siteId}) : shiftId = null;
+  final String? shiftId;
+  final String? siteId;
 
   @override
   State<ShiftEntryScans> createState() => _ShiftEntryScansState();
@@ -27,7 +31,9 @@ class _ShiftEntryScansState extends State<ShiftEntryScans> {
 
   Future<void> _load() async {
     try {
-      final r = await supabase.rpc('shift_entry_scans', params: {'p_shift': widget.shiftId});
+      final r = widget.shiftId != null
+          ? await supabase.rpc('shift_entry_scans', params: {'p_shift': widget.shiftId})
+          : await supabase.rpc('site_entry_scans', params: {'p_site': widget.siteId});
       if (!mounted) return;
       setState(() {
         _rows = [for (final x in (r as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
@@ -39,14 +45,21 @@ class _ShiftEntryScansState extends State<ShiftEntryScans> {
     }
   }
 
-  static String lineOf(Map<String, dynamic> x) {
+  String _lineOf(Map<String, dynamic> x) {
+    final at = DateTime.parse('${x['at']}').toLocal();
+    final got = DateTime.tryParse('${x['received_at']}')?.toLocal();
+    final late = x['late'] as String?;
+    // Se hizo sin internet: también se dice cuándo se supo.
+    final delayed = got != null && (late != null || got.difference(at) >= const Duration(minutes: 5));
+    final when = widget.siteId == null ? timeOf : fmtDayTime;
     final how = switch (x['mode']) {
       'qr' => 'con QR',
       'no_qr' => 'sin leer el QR',
       _ => 'sin QR (su app no estaba actualizada)',
     };
-    return '${x['name'] ?? 'Sin nombre'} llegó $how ${timeOf(DateTime.parse('${x['at']}').toLocal())}'
-        '${x['what'] == 'cover' ? ' a cubrir' : ''} · ${x['place']}';
+    return '${x['name'] ?? 'Sin nombre'} llegó $how ${when(at)}${x['what'] == 'cover' ? ' a cubrir' : ''} · ${x['place']}'
+        '${delayed ? ' · el aviso entró ${when(got)}' : ''}${late == null ? '' : ', cuando $late: no contó'}'
+        '${widget.siteId != null && x['no_shift'] == true ? ' · sin turno programado' : ''}';
   }
 
   Future<void> _photo(String path) async {
@@ -76,11 +89,11 @@ class _ShiftEntryScansState extends State<ShiftEntryScans> {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Llegada en la entrada', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
+        Text(widget.siteId == null ? 'Llegada en la entrada' : 'Últimas llegadas', style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
         for (final x in _rows) ...[
-          Text(lineOf(x), style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(_lineOf(x), style: const TextStyle(fontWeight: FontWeight.w600)),
           if (x['photo_path'] != null)
             TextButton.icon(
                 onPressed: () => _photo('${x['photo_path']}'),

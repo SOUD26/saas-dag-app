@@ -677,7 +677,8 @@ class GuardStore {
   Future<dynamic> _send(GuardOp op) {
     switch (op.kind) {
       case 'verification':
-        return supabase.rpc('record_verification', params: op.params);
+        // La hora de envío va aparte: con ella el servidor corrige un reloj equivocado.
+        return supabase.rpc('record_verification', params: {...op.params, 'p_sent_at': DateTime.now().toUtc().toIso8601String()});
       case 'handover':
         return supabase.rpc('record_handover', params: op.params);
       case 'rotate':

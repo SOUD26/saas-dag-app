@@ -66,18 +66,25 @@ class EntryProof {
   final DateTime at;
 
   /// Lo que se le manda al servidor. [now] = ubicación de este momento (o ninguna); [last] = la última que recordaba el teléfono.
-  Map<String, dynamic> toJson(String id, {required Place now, required Place last}) {
-    final fix = now.hasFix ? now : last;
-    return {
-      'id': id,
-      'at': at.toUtc().toIso8601String(),
-      if (code != null) 'code': code,
-      if (photo != null) 'photo': true,
-      if (now.mocked == true) 'mocked': true,
-      if (fix.hasFix && fix.at != null)
-        'last': {'lat': fix.lat, 'lng': fix.lng, 'acc': fix.accuracyM, 'at': fix.at!.toUtc().toIso8601String()},
-    };
-  }
+  Map<String, dynamic> toJson(String id, {required Place now, required Place last}) => {
+        'id': id,
+        'at': at.toUtc().toIso8601String(),
+        if (code != null) 'code': code,
+        if (photo != null) 'photo': true,
+        ..._whereJson(now, last),
+      };
+}
+
+/// "Sigo en el puesto" en un sitio así: no hay entrada que escanear; va con su foto y la última ubicación del teléfono.
+Map<String, dynamic> stayEntry({required Place now, required Place last}) => {'stay': true, ..._whereJson(now, last)};
+
+Map<String, dynamic> _whereJson(Place now, Place last) {
+  final fix = now.hasFix ? now : last;
+  return {
+    if (now.mocked == true) 'mocked': true,
+    if (fix.hasFix && fix.at != null)
+      'last': {'lat': fix.lat, 'lng': fix.lng, 'acc': fix.accuracyM, 'at': fix.at!.toUtc().toIso8601String()},
+  };
 }
 
 /// ¿El GPS ya lo pone adentro, y no hace falta escanear? La regla es del servidor (private.fix_inside); aquí solo se decide si se

@@ -83,10 +83,9 @@ Future<bool> coverArrive(BuildContext context, String shiftId, {required String?
     Map<String, dynamic> m;
     try {
       m = await sendCoverArrival(shiftId, place, const {'ask': true});
-    } on PostgrestException {
-      rethrow;
-    } catch (_) {
-      if (EntryQr.hashFor(siteId) == null) rethrow;
+    } catch (e) {
+      // Sin red o con el servidor caído, en un sitio con QR se escanea igual y la llegada espera en el teléfono.
+      if (EntryOutbox.isFinal(e) || EntryQr.hashFor(siteId) == null) rethrow;
       m = const {'need_qr': true};
     }
     if (m['need_qr'] == true && siteId != null) {
@@ -118,7 +117,7 @@ Future<bool> coverArrive(BuildContext context, String shiftId, {required String?
 const _arrived = 'Llegada marcada. El puesto queda cubierto.';
 
 /// Lo que se dice mientras una llegada escaneada sin internet espera en el teléfono.
-const coverWaitingHint = 'Su llegada está guardada en este teléfono con su hora: se envía sola al volver la señal.';
+const coverWaitingHint = 'Su llegada está guardada en este teléfono con su hora: se envía sola al volver la señal, con la app abierta.';
 
 Future<bool> _arriveWithQr(BuildContext context, String shiftId, String siteId, Place place) async {
   final id = newId();
@@ -126,35 +125,38 @@ Future<bool> _arriveWithQr(BuildContext context, String shiftId, String siteId, 
   if (proof == null) return false;
   final r = await EntryOutbox.add(
       id: id, shiftId: shiftId, place: place, photo: proof.photo, entry: proof.toJson(id, now: place, last: await lastKnownPlace()));
-  if (r.state != EntryState.refused) coverChanged.value++;
+  coverChanged.value++;
   if (context.mounted) {
     switch (r.state) {
       case EntryState.sent:
         toast(context, _arrived);
       case EntryState.waiting:
         toast(context, coverWaitingHint);
-      case EntryState.refused:
-        await coverNotArrived(context, r.message ?? 'No se pudo marcar la llegada.');
+      case EntryState.late || EntryState.refused:
+        await _tell(context, r);
     }
   }
-  return r.state != EntryState.refused;
+  return r.state == EntryState.sent || r.state == EntryState.waiting;
 }
 
-/// Manda las llegadas que esperaban señal y dice las que el servidor no aceptó.
+Future<void> _tell(BuildContext context, EntryResult r) => coverNotArrived(context, r.message ?? 'No se pudo marcar la llegada.',
+    title: r.state == EntryState.late ? 'Su llegada no cuenta como cobertura' : 'La llegada no quedó marcada');
+
+/// Manda las llegadas que esperaban señal y dice las que no quedaron como llegada.
 Future<void> flushCoverArrivals(BuildContext context) async {
   final before = EntryOutbox.waiting.value;
-  final refused = await EntryOutbox.flush();
+  final tell = await EntryOutbox.flush();
   if (!setEquals(before, EntryOutbox.waiting.value)) coverChanged.value++;
-  for (final why in refused) {
-    if (context.mounted) await coverNotArrived(context, why);
+  for (final r in tell) {
+    if (context.mounted) await _tell(context, r);
   }
 }
 
 /// La llegada no se aceptó: por qué y qué hacer. Se queda en pantalla hasta que la persona la lea.
-Future<void> coverNotArrived(BuildContext context, String message) => showDialog<void>(
+Future<void> coverNotArrived(BuildContext context, String message, {String title = 'La llegada no quedó marcada'}) => showDialog<void>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('La llegada no quedó marcada'),
+        title: Text(title),
         content: Text(message),
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
       ),

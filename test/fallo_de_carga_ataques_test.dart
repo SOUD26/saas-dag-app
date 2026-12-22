@@ -280,6 +280,7 @@ void main() {
     'Tiempos de alertas': (() => const SiteAlertTimingsCard(siteId: 's1'), false),
     'QR de la entrada': (() => const SiteEntryQrCard(siteId: 's1', siteName: 'S'), false),
     'Llegada en la entrada': (() => const ShiftEntryScans(shiftId: 't1'), false),
+    'Últimas llegadas del sitio': (() => const ShiftEntryScans.ofSite(siteId: 's1'), false),
     'Teléfonos del sitio': (() => const SitePhonesCard(siteId: 's1'), false),
     'Novedades': (() => const NoveltiesCard(siteId: 's1'), false),
     'Expedientes': (() => const AlertHistoryPage(siteId: 's1'), true),
