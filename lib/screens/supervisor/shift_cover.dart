@@ -251,6 +251,13 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
   }
 }
 
+/// Desde cuándo se puede marcar "Llegué al sitio" si todavía es temprano; null = ya se puede. La regla (2 h antes del turno)
+/// es del servidor: llega como `arrive_from` y es él quien acepta o no la llegada.
+DateTime? coverTooEarly(Map<String, dynamic> cover, {DateTime? now}) {
+  final from = DateTime.tryParse('${cover['arrive_from']}')?.toLocal();
+  return from != null && from.isAfter(now ?? DateTime.now()) ? from : null;
+}
+
 /// Aviso fijo arriba para quien dijo que cubría y todavía no marcó "Llegué al sitio"
 /// (supervisor y administrador; el guarda lo ve en su propio inicio). Se actualiza solo.
 class CoverPendingBanner extends StatefulWidget {
@@ -293,49 +300,59 @@ class _CoverPendingBannerState extends State<CoverPendingBanner> {
   Widget build(BuildContext context) {
     if (_items.isEmpty) return const SizedBox.shrink();
     return Column(children: [
-      for (final it in _items)
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF4E5),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE8780C)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
-                  'Marque su llegada al estar en el sitio antes de las ${_hm(DateTime.parse('${it['deadline']}'))}.',
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            // El tema pone a los botones ancho infinito: va debajo, nunca dentro de un Row.
-            FilledButton(
-              onPressed: _busy
-                  ? null
-                  : () async {
-                      setState(() => _busy = true);
-                      final ok = await coverArrive(context, '${it['shift_id']}');
-                      if (mounted) setState(() => _busy = false);
-                      if (ok) {
-                        await _load();
-                        await widget.onChanged?.call();
-                      }
-                    },
-              child: const Text('Llegué al sitio'),
-            ),
-          ]),
-        ),
+      for (final it in _items) CoverPendingCard(item: it, onArrive: _busy ? null : () => _arrive(it)),
     ]);
+  }
+
+  Future<void> _arrive(Map<String, dynamic> it) async {
+    setState(() => _busy = true);
+    final ok = await coverArrive(context, '${it['shift_id']}');
+    if (mounted) setState(() => _busy = false);
+    if (ok) {
+      await _load();
+      await widget.onChanged?.call();
+    }
+  }
+}
+
+/// Una cobertura sin llegada (una fila de `my_cover_pending`).
+class CoverPendingCard extends StatelessWidget {
+  const CoverPendingCard({super.key, required this.item, required this.onArrive});
+  final Map<String, dynamic> item;
+  final VoidCallback? onArrive;
+
+  @override
+  Widget build(BuildContext context) {
+    final it = item;
+    final early = coverTooEarly(it);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE8780C)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
+              '${early != null ? 'Todavía no empieza: podrá marcar su llegada desde las ${fmtWhen(early)}.' : 'Marque su llegada al estar en el sitio antes de las ${fmtWhen(DateTime.parse('${it['deadline']}').toLocal())}.'}',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        // El tema pone a los botones ancho infinito: va debajo, nunca dentro de un Row.
+        FilledButton(onPressed: early != null ? null : onArrive, child: const Text('Llegué al sitio')),
+      ]),
+    );
   }
 }
 
@@ -460,11 +477,18 @@ class CoverArriveButton extends StatefulWidget {
 class _CoverArriveButtonState extends State<CoverArriveButton> {
   Map<String, dynamic>? _mine;
   bool _busy = false;
+  Timer? _opens; // cuando llega la hora en que ya se puede marcar
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _opens?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -475,7 +499,11 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
         final it = Map<String, dynamic>.from(x as Map);
         if ('${it['shift_id']}' == widget.shiftId) m = it;
       }
-      if (mounted) setState(() => _mine = m);
+      if (!mounted) return;
+      setState(() => _mine = m);
+      _opens?.cancel();
+      final early = m == null ? null : coverTooEarly(m);
+      if (early != null) _opens = Timer(early.difference(DateTime.now()) + const Duration(seconds: 1), () => setState(() {}));
     } catch (_) {
       // Sin señal: no se muestra el botón.
     }
@@ -486,15 +514,19 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
     final it = _mine;
     if (it == null) return const SizedBox.shrink();
     final dl = DateTime.tryParse('${it['deadline']}')?.toLocal();
+    final early = coverTooEarly(it);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Usted va en camino${dl == null ? '' : ' · llegue antes de las ${_hm(dl)}'}',
+        Text(
+            early != null
+                ? 'Usted cubre este turno. Podrá marcar su llegada desde las ${fmtWhen(early)}'
+                : 'Usted va en camino${dl == null ? '' : ' · llegue antes de las ${fmtWhen(dl)}'}',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
         const SizedBox(height: 8),
         FilledButton.icon(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-          onPressed: _busy
+          onPressed: _busy || early != null
               ? null
               : () async {
                   setState(() => _busy = true);

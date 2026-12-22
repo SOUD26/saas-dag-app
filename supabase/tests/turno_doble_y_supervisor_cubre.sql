@@ -629,6 +629,75 @@ begin
     and not exists (select 1 from private.post_cover(x.garita)) and not exists (select 1 from private.post_cover(x.porton)));
   j := pg_temp.seva(sup, uid);
 
+  -- S18 (2.ª revisión, G1): la llegada vale desde 2 h antes del turno. Con el turno de mañana, estar hoy en el sitio no cuenta
+  foreach n in array array[1200, 121] loop
+    x := pg_temp.sitio(co, sup, -n, false);
+    update public.shifts set starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' where site_id = x.s and guard_id = x.a;
+    update public.post_handovers set created_at = now() - interval '1 hour', happened_at = now() - interval '1 hour' where site_id = x.s;
+    uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+    perform pg_temp.cubre(sup, uid);
+    j := pg_temp.llega(sup, uid);
+    r := pg_temp.t(r, 'S18a faltan ' || n || ' min: "Llegué" no se acepta y dice desde cuándo', not (j ->> 'ok')::boolean and j ->> 'message' like '%desde las%'
+      and (j ->> 'arrive_from')::timestamptz = (select starts_at - interval '2 hours' from public.shifts where id = uid) and not exists (select 1 from private.post_cover(x.garita)));
+    perform pg_temp.como(sup);
+    r := pg_temp.t(r, 'S18b ' || n || ' min: el botón sabe desde cuándo se puede', exists (select 1 from jsonb_array_elements(public.my_cover_pending()) e
+      where e ->> 'shift_id' = uid::text and (e ->> 'arrive_from')::timestamptz > now()));
+    reset role;
+    perform pg_temp.entrega(x.a, x.garita);
+    perform pg_temp.pasan(x.s, 10);
+    perform pg_temp.ticks();
+    r := pg_temp.t(r, 'S18c ' || n || ' min: A entrega hoy y el puesto queda solo: suena', pg_temp.vacias(x.garita) = 1);
+    r := pg_temp.t(r, 'S18d ' || n || ' min: y la cobertura anotada sigue en pie', not pg_temp.libre(uid));
+  end loop;
+  x := pg_temp.sitio(co, sup, -119, false);
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  r := pg_temp.t(r, 'S18e faltan 119 min: se acepta y cuenta', (j ->> 'ok')::boolean and (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
+  -- la misma pregunta al avisar: "cubro el turno de mañana" no pone en camino lo que suena hoy
+  x := pg_temp.sitio(co, sup, -1200, false);
+  update public.shifts set starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' where site_id = x.s and guard_id = x.a;
+    update public.post_handovers set created_at = now() - interval '1 hour', happened_at = now() - interval '1 hour' where site_id = x.s;
+  perform pg_temp.entrega(x.a, x.garita);
+  perform pg_temp.pasan(x.s, 10);
+  perform pg_temp.ticks();
+  n := pg_temp.vacias(x.garita);
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.cubre(sup, uid);
+  r := pg_temp.t(r, 'S18f "Voy a cubrir" el turno de mañana no apaga la roja de hoy', n = 1 and pg_temp.vacias(x.garita) = 1);
+
+  -- S19 (2.ª revisión, G2): cancelan el turno que está cubriendo. Él sigue en el puesto
+  x := pg_temp.sitio(co, sup, 40, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.pasan(x.s, 10);
+  update public.site_posts set cover_from = '00:00', cover_to = '23:59' where id = x.garita;
+  perform pg_temp.como(adm);
+  update public.shifts set cancelled = true where id = uid;
+  reset role;
+  perform pg_temp.ticks();
+  perform pg_temp.como(sup);
+  j := public.my_cover_active();
+  reset role;
+  r := pg_temp.t(r, 'S19a cancelan el turno de B con él ahí: no suena, cuenta y conserva su franja', (select cancelled from public.shifts where id = uid) and pg_temp.rojas(x.garita) = 0
+    and (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)) and exists (select 1 from jsonb_array_elements(j) e where e ->> 'shift_id' = uid::text));
+  j := pg_temp.latido(sup, 14.7);
+  perform pg_temp.pasan(x.s, 6);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S19b si después sale del sitio, suena', pg_temp.vacias(x.garita) = 1);
+  j := pg_temp.latido(sup, 14.6);
+  perform pg_temp.recibe(x.c, x.garita);
+  r := pg_temp.t(r, 'S19c vuelve, y C recibe: queda libre', pg_temp.libre(uid) and pg_temp.rojas(x.garita) = 0);
+  -- cancelado cuando iba en camino: ya no tiene que ir
+  x := pg_temp.sitio(co, sup, 5, false);
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  update public.shifts set cancelled = true where id = uid;
+  begin j := pg_temp.llega(sup, uid); v := 'aceptó'; exception when others then v := sqlerrm; reset role; end;
+  r := pg_temp.t(r, 'S19d cancelado cuando iba en camino: no se marca llegada, y dice por qué', v like 'La administración canceló este turno%');
+
   -- S9: el administrador también puede cubrir, y otro supervisor no puede irse por él
   x := pg_temp.sitio(co, sup, 5, false);
   update public.post_handovers set kind = 'delivery' where site_id = x.s;

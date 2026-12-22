@@ -33,6 +33,14 @@ returns boolean language sql immutable set search_path to '' as $$
               else p_dist <= coalesce(p_radius, 100) end
 $$;
 
+-- DUEÑO de "¿desde cuándo vale una llegada a este turno?": 2 h antes de que empiece. La misma ventana para el guarda que inicia,
+-- el relevo que recibe y quien cubre. Antes de eso, estar en el sitio no dice nada de ese turno. (Sin "set": así se integra en
+-- las consultas y usa los índices.)
+create or replace function private.arrival_from(p_start timestamptz)
+returns timestamptz language sql immutable as $$ select p_start - interval '2 hours' $$;
+revoke all on function private.arrival_from(timestamptz) from public, anon;
+grant execute on function private.arrival_from(timestamptz) to authenticated;
+
 -- ¿Sigue vigente este "Voy a cubrir"? En camino: hasta que alguien más lo tome o termine. Ya en el sitio: hasta que termine, y
 -- solo termina por lo que pasa en el puesto: un guarda lo recibe (cover_release) o él se va (cover_leave).
 create or replace function private.cover_open(p_event uuid)
@@ -46,7 +54,8 @@ returns boolean language sql stable security definer set search_path to '' as $$
                               and n.happened_at > e.happened_at)))
 $$;
 
--- Lo que esta persona (supervisor o administrador) está cubriendo; arrived_at null = en camino.
+-- Lo que esta persona (supervisor o administrador) está cubriendo; arrived_at null = en camino. Si cancelan el turno: quien iba en
+-- camino ya no tiene que ir; quien ya está en el puesto sigue ahí hasta que lo releven o se vaya.
 create or replace function private.my_covers(p_user uuid)
 returns table (event_id uuid, shift_id uuid, site_id uuid, post_id uuid, arrived_at timestamptz, ends_at timestamptz, notes text)
 language sql stable security definer rows 2 set search_path to '' as $$
@@ -54,15 +63,16 @@ language sql stable security definer rows 2 set search_path to '' as $$
   with k as materialized (
     select e.id as event_id, sh.id as shift_id, sh.site_id, a.happened_at as arrived_at, sh.ends_at, sh.notes
       from public.shift_events e
-      join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
+      join public.shifts sh on sh.id = e.shift_id and sh.ends_at > now() - interval '12 hours'
       left join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
-     where e.event = 'covered' and e.covered_by = p_user and e.cover_kind in ('supervisor', 'admin'))
+     where e.event = 'covered' and e.covered_by = p_user and e.cover_kind in ('supervisor', 'admin')
+       and (not sh.cancelled or a.id is not null))
   select k.event_id, k.shift_id, k.site_id, private.shift_post(k.shift_id), k.arrived_at, k.ends_at, k.notes
     from k where private.cover_open(k.event_id)
 $$;
 
--- DUEÑO de "quién cubre este puesto y sigue ahí". Cuenta desde que marca "Llegué al sitio", aunque el turno que cubre no haya
--- empezado. left_at = desde cuándo ya no está (null = está); gone_at = desde cuándo se le da por ido:
+-- DUEÑO de "quién cubre este puesto y sigue ahí". Cuenta desde que marca "Llegué al sitio" (se acepta desde 2 h antes del turno,
+-- private.arrival_from), aunque después cancelen ese turno. left_at = desde cuándo ya no está (null = está); gone_at = desde cuándo se le da por ido:
 --   * fuera del perímetro: desde que salió;
 --   * el teléfono que reporta solo (APK) calló, o no logra ubicarse: left_at es su última ubicación y se le da por ido al
 --     cumplirse el tiempo rojo de "Sin señales" del sitio;
@@ -76,7 +86,7 @@ language sql stable security definer rows 2 set search_path to '' as $$
   with k as materialized (
     select e.id as event_id, sh.id as shift_id, sh.site_id, e.covered_by as user_id, a.happened_at as since, sh.ends_at
       from public.site_posts sp
-      join public.shifts sh on sh.site_id = sp.site_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
+      join public.shifts sh on sh.site_id = sp.site_id and sh.ends_at > now() - interval '12 hours'
       join public.shift_events e on e.shift_id = sh.id and e.event = 'covered' and e.cover_kind in ('supervisor', 'admin')
       join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
      where sp.id = p_post)
@@ -102,7 +112,7 @@ create or replace function private.shift_for(p_guard uuid, p_site uuid, p_at tim
 returns uuid language sql stable security definer set search_path to '' as $$
   select sh.id from public.shifts sh
    where sh.guard_id = p_guard and sh.site_id = p_site and not coalesce(sh.cancelled, false)
-     and p_at between sh.starts_at - interval '2 hours' and sh.ends_at + p_after
+     and p_at between private.arrival_from(sh.starts_at) and sh.ends_at + p_after
      and not (sh.starts_at > p_at and exists (
            select 1 from public.shifts x
             where x.guard_id = p_guard and x.site_id = p_site and not coalesce(x.cancelled, false)
@@ -179,7 +189,7 @@ CREATE OR REPLACE FUNCTION private.is_relief_for(p_guard uuid, p_post uuid, p_st
 AS $function$
   select coalesce(coalesce(private.post_held_since(p_guard, p_post),
                            (select min(c.since) from private.post_cover(p_post) c where c.user_id = p_guard))
-                  >= greatest(p_start - interval '2 hours', p_cover_at), false)
+                  >= greatest(private.arrival_from(p_start), p_cover_at), false)
 $function$;
 
 -- ===================== Al irse =====================
@@ -767,6 +777,15 @@ begin
   if exists (select 1 from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = cov.id) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
+  if sh.cancelled then
+    raise exception 'La administración canceló este turno: ya no hay que cubrirlo.' using errcode = '22023';
+  end if;
+  -- Llegar antes de tiempo no es llegar a este turno: contaría como el guarda de un puesto que hoy es de otro.
+  if now() < private.arrival_from(sh.starts_at) then
+    return jsonb_build_object('ok', false, 'arrive_from', private.arrival_from(sh.starts_at),
+      'message', 'Todavía no: este turno empieza a las ' || private.hora(sh.company_id, sh.starts_at) || '. Puede marcar su llegada desde las '
+                 || private.hora(sh.company_id, private.arrival_from(sh.starts_at)) || '.');
+  end if;
   select full_name into v_name from public.profiles where id = v_uid;
   v_radius := coalesce(v_site.radius_m, 100);
   v_dist := private.photo_distance(p_lat, p_lng, v_site.lat, v_site.lng);
@@ -817,6 +836,113 @@ begin
     'Llegó al sitio a las ' || v_hm || ' (a ' || round(v_dist) || ' m del punto). El puesto está cubierto.',
     v_site.id, p_shift, v_uid);
   return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.my_cover_pending()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'shift_id', sh.id, 'site_id', sh.site_id, 'site_name', st.name,
+           'for_name', case when sh.guard_id = e.covered_by then null else p.full_name end,
+           'marked_at', e.happened_at, 'from', e.cover_from, 'ends_at', sh.ends_at,
+           'arrive_from', private.arrival_from(sh.starts_at),
+           'deadline', private.cover_deadline(e.id, e.happened_at, e.cover_from, c.cover_arrival_minutes))
+         order by e.happened_at), '[]'::jsonb)
+    from public.shift_events e
+    join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now()
+    join public.sites st on st.id = sh.site_id
+    join public.companies c on c.id = sh.company_id
+    left join public.profiles p on p.id = sh.guard_id
+   where e.event = 'covered' and e.needs_arrival and e.covered_by = (select auth.uid())
+     and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id
+                      and e2.happened_at > e.happened_at)
+     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id)
+$function$;
+
+CREATE OR REPLACE FUNCTION private.guard_covering(p_guard uuid, p_site uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select jsonb_build_object('shift_id', sh.id, 'site_id', sh.site_id, 'site_name', st.name,
+                            'for_name', case when sh.guard_id = e.covered_by then null else p.full_name end,
+                            'since', e.cover_from, 'ends_at', sh.ends_at,
+                            'needs_arrival', e.needs_arrival, 'arrive_from', private.arrival_from(sh.starts_at),
+                            'arrived_at', (select a.happened_at from public.shift_events a
+                                            where a.event = 'cover_arrived' and a.ref_id = e.id limit 1),
+                            'deadline', private.cover_deadline(e.id, e.happened_at, e.cover_from, c.cover_arrival_minutes))
+    from public.shift_events e
+    join public.shifts sh on sh.id = e.shift_id and not coalesce(sh.cancelled, false)
+    join public.sites st on st.id = sh.site_id
+    join public.companies c on c.id = sh.company_id
+    left join public.profiles p on p.id = sh.guard_id
+   where e.event = 'covered' and e.covered_by = p_guard
+     and (p_site is null or sh.site_id = p_site)
+     and sh.ends_at > now() and (e.needs_arrival or now() >= e.cover_from)
+     and not exists (select 1 from public.shift_events e2
+                      where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id and e2.happened_at > e.happened_at)
+   order by e.cover_from desc
+   limit 1
+$function$;
+
+-- Decir hoy que cubre el turno de mañana no pone "en camino" lo que hoy está sonando en ese puesto.
+CREATE OR REPLACE FUNCTION private.cover_link(p_ev uuid, p_shift uuid, p_eta timestamp with time zone, p_note text, p_same boolean)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  ev public.shift_events%rowtype;
+  sh public.shifts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_actor text;
+  v_role text := private.alert_actor_role();
+  v_label text := private.alert_role_label(private.alert_actor_role());
+  v_hm text;
+  v_text text;
+  r record;
+begin
+  select * into ev from public.shift_events where id = p_ev;
+  select * into sh from public.shifts where id = p_shift;
+  if ev.id is null or sh.id is null then return; end if;
+  if p_eta is not null then
+    insert into public.shift_cover_eta (event_id, eta) values (p_ev, p_eta)
+    on conflict (event_id) do update set eta = excluded.eta, set_at = now();
+  end if;
+  select full_name into v_actor from public.profiles where id = v_uid;
+  v_hm := private.hora(sh.company_id, p_eta);
+  v_text := case when p_same then 'Cambió la hora estimada: ' || coalesce(ev.covered_by_name, 'quien cubre') || ' llega a las ' || coalesce(v_hm, '?') || '.'
+                 else coalesce(ev.covered_by_name, 'Alguien') || ' va en camino a cubrir el puesto'
+                      || case when v_hm is not null then ' · llega a las ' || v_hm else '' end || '.' end;
+  for r in
+    update public.alerts a
+       set severity = 'yellow', cover_state = 'en_camino', cover_event = p_ev, cover_shift = p_shift,
+           cover_by = ev.covered_by, cover_name = ev.covered_by_name, cover_eta = p_eta, cover_since = coalesce(ev.happened_at, now()),
+           response_kind = 'on_way', response_by = v_uid, response_name = v_actor, response_note = null, response_at = now()
+     where now() >= private.arrival_from(sh.starts_at) and a.site_id = sh.site_id and a.resolved_at is null and a.case_state <> 'closed'
+       and a.cover_state is distinct from 'cubierto'
+       and ((a.source in ('relief', 'late_start') and private.case_needs_guard(a)
+             and (a.post_id = private.shift_post(p_shift)
+                  or (a.post_id is null and (select count(*) from public.site_posts sp where sp.site_id = sh.site_id and sp.active) <= 1)))
+            or (a.source = 'late_start' and a.guard_id = sh.guard_id
+                and (a.post_id is null or a.post_id is not distinct from private.shift_post(p_shift))))
+    returning a.id, a.company_id, a.site_id, a.post_id, a.title
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, v_uid, v_actor, v_role, 'on_way',
+            v_text || case when p_note is not null and not p_same then ' Motivo: ' || p_note else '' end);
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), r.company_id, r.site_id, r.post_id, v_uid, v_actor, v_label, 'respuesta',
+            left(r.title || ' · ' || v_text, 2000), now());
+  end loop;
+exception when others then
+  -- Anotar en la alerta nunca debe deshacer el cubrir.
+  raise warning 'cover_link: %', sqlerrm;
 end $function$;
 
 -- "Me voy": quien cubre deja el puesto. alone = no queda nadie; a los 5 min suena "Puesto sin guarda".
@@ -1189,7 +1315,7 @@ AS $function$
     select e.* from public.shift_events e
      where e.event = 'arrival'
        and (e.shift_id = sh.id or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
-                                   and e.happened_at between sh.starts_at - interval '2 hours' and sh.ends_at))
+                                   and e.happened_at between private.arrival_from(sh.starts_at) and sh.ends_at))
      order by case e.via when 'app' then 1 when 'handover' then 2 else 3 end, e.happened_at
      limit 1) arr on true
   left join lateral (
@@ -1217,7 +1343,7 @@ AS $function$
     select e.* from public.shift_events e
      where e.event = 'delivered'
        and (e.shift_id = sh.id or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
-                                   and e.happened_at between sh.starts_at - interval '2 hours' and sh.ends_at + interval '4 hours'))
+                                   and e.happened_at between private.arrival_from(sh.starts_at) and sh.ends_at + interval '4 hours'))
        and (arr.happened_at is null or e.happened_at >= arr.happened_at)
      order by e.happened_at desc limit 1) dl on true
   where sh.id = p_shift
@@ -1435,7 +1561,7 @@ begin
            e.needs_arrival, sh.guard_id as shift_guard, sh.notes, st.name as site_name,
            ar.happened_at as arrived_at
       from public.shift_events e
-      join public.shifts sh on sh.id = e.shift_id and not coalesce(sh.cancelled, false) and sh.ends_at > now() - interval '12 hours'
+      join public.shifts sh on sh.id = e.shift_id and sh.ends_at > now() - interval '12 hours'
       join public.sites st on st.id = e.site_id
       left join lateral (select a.happened_at from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id limit 1) ar on true
      where e.event = 'covered' and e.site_id = p_site and e.cover_kind in ('supervisor', 'admin')
@@ -1444,9 +1570,10 @@ begin
        and private.cover_open(e.id)
        -- Ya está en el sitio: lo releva quien llega al puesto después que él, a la hora que sea.
        -- Va en camino: lo releva quien sirve de relevo para ese turno, mientras no haya terminado.
+       and (not coalesce(sh.cancelled, false) or ar.happened_at is not null)
        and (ar.happened_at is not null and (v_post is null or private.post_held_since(p_guard, v_post) >= ar.happened_at)
             or (ar.happened_at is not null or sh.ends_at > now())
-               and case when v_post is null then coalesce(e.cover_from, e.happened_at) - interval '2 hours' <= now()
+               and case when v_post is null then private.arrival_from(coalesce(e.cover_from, e.happened_at)) <= now()
                         else private.is_relief_for(p_guard, v_post, coalesce(e.cover_from, e.happened_at), e.happened_at) end
             -- Turno doble: el dueño del turno ya tenía el puesto y lo confirma DESPUÉS del aviso. Si ya lo había confirmado
             -- antes, repetirlo no libera a nadie: cubren a alguien que ya estaba.

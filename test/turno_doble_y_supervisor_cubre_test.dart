@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/guard/stay_on_post.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_active.dart';
+import 'package:saas_dag_app/screens/supervisor/shift_cover.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
@@ -76,6 +77,22 @@ void main() {
       expect(find.textContaining('no cuenta en ninguno'), findsOneWidget);
       expect(find.textContaining('Cuenta como el guarda'), findsNothing);
     });
+  });
+
+  testWidgets('"Llegué al sitio" con el turno de mañana: deshabilitado, y dice desde cuándo', (t) async {
+    final now = DateTime.now();
+    for (final early in [true, false]) {
+      final from = now.add(Duration(hours: early ? 18 : -1));
+      final item = {
+        'shift_id': 't9', 'site_id': 's1', 'site_name': 'Residencial Las Flores del Valle', 'for_name': 'Guarda de Prueba Con Nombre Largo',
+        'arrive_from': from.toUtc().toIso8601String(), 'deadline': from.add(const Duration(hours: 2, minutes: 45)).toUtc().toIso8601String(),
+      };
+      await checkLayout(t, () => CoverPendingCard(item: item, onArrive: () {}), label: 'Va a cubrir', afterPump: (t) async {
+        expect(find.textContaining('podrá marcar su llegada desde las'), early ? findsOneWidget : findsNothing);
+        expect(t.widget<FilledButton>(find.byType(FilledButton)).onPressed == null, early);
+      });
+    }
+    expect(coverTooEarly({'arrive_from': null}), isNull, reason: 'un servidor que no lo manda no bloquea: decide al tocar');
   });
 
   Future<void> settle(WidgetTester t) async {

@@ -50,7 +50,8 @@ import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
-import '../supervisor/shift_cover.dart' show coverArrive;
+import '../../util/clock.dart' show fmtWhen;
+import '../supervisor/shift_cover.dart' show coverArrive, coverTooEarly;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -1252,6 +1253,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ? null
         : '${cov['for_name'] == null ? 'Cubriendo el puesto sin guarda' : 'Cubriendo a ${cov['for_name']}'} desde las ${hhmm(covSince)}';
     final coverWaiting = cov != null && cov['needs_arrival'] == true && cov['arrived_at'] == null;
+    final coverEarly = coverWaiting ? coverTooEarly(cov) : null; // el turno que cubre todavía está lejos
     final shiftText = coverText != null
         ? coverText
         : duty != null
@@ -1308,8 +1310,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             border: const Color(0xFFE8780C),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
-                  '(se verifica con el GPS).',
+                  coverEarly != null
+                      ? 'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Todavía no empieza: podrá marcar su llegada desde las ${fmtWhen(coverEarly)}.'
+                      : 'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
+                          '(se verifica con el GPS).',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 12),
               GuardButton(
@@ -1317,7 +1321,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 label: 'Llegué al sitio',
                 color: gNavy,
                 height: 68,
-                onTap: _coverBusy
+                onTap: _coverBusy || coverEarly != null
                     ? null
                     : () async {
                         setState(() => _coverBusy = true);
