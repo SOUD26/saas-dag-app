@@ -167,6 +167,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Grupo, color y puesto según el servidor: la misma respuesta que ven administrador y monitoreo.
   static AlertCard _card(Map<String, dynamic> a) => AlertCard.parse(a['alert_card']);
+  /// Lo que ya tiene el administrador, para quien no lo es: gris y quieto (contrato v2 §9). Sigue abierto, pero ya no es
+  /// suyo; su color (rojo) es para quien la tiene que atender. Con el motor apagado, el color de siempre.
+  bool _notMine(Map<String, dynamic> a) => _part(a) == _Part.held && a['alert_motor_estado'] != null;
+
+  Color _color(Map<String, dynamic> a) => _notMine(a) ? AppColors.muted : sevColor(_level(a));
+
   static String _level(Map<String, dynamic> a) => _card(a).level((a['severity'] as String?) ?? 'yellow');
   static String _title(Map<String, dynamic> a) => _card(a).title((a['title'] as String?) ?? '');
 
@@ -244,8 +250,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Detalle y acciones en una hoja que sube desde abajo: la lista queda corta.
   Future<void> _open(Map<String, dynamic> a) async {
-    final red = _level(a) == 'red';
-    final color = sevColor(_level(a));
+    final red = _level(a) == 'red' && !_notMine(a);
+    final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
@@ -401,11 +407,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   }
 
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
-    final red = _level(a) == 'red';
+    final red = _level(a) == 'red' && !_notMine(a);
     final cover = a['cover_state'] as String?;
     final ret = _ret(a);
     final back = _card(a).serverGroup == AlertGroup.backAlone;
-    final color = done || back ? AppColors.muted : sevColor(_level(a));
+    final color = done || back ? AppColors.muted : _color(a);
     final id = a['id'] as String;
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
@@ -583,9 +589,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
-                      color: held.isEmpty && decide.isEmpty
-                          ? (back.isEmpty && going.isEmpty ? kOk : AppColors.muted)
-                          : AppColors.danger),
+                      color: decide.isNotEmpty
+                          ? _color(decide.first)
+                          : held.any((a) => !_notMine(a))
+                              ? AppColors.danger
+                              : held.isEmpty && back.isEmpty && going.isEmpty
+                                  ? kOk
+                                  : AppColors.muted),
                   const SizedBox(width: 8),
                   Expanded(
                       child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length),

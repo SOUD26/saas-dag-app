@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/alerts/alert_card.dart';
 import 'package:saas_dag_app/screens/admin/admin_data.dart';
 import 'package:saas_dag_app/screens/admin/alert_views.dart';
+import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
+import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/widgets/breathing.dart';
 
 import 'support/fake_supabase.dart';
@@ -169,6 +171,46 @@ void main() {
     await pump(t, SiteAlertsCard(testRows: [amarilla()]));
     expect(find.text('En manos del administrador (1)'), findsOneWidget);
     expect(find.textContaining('Para revisar cuando pueda'), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  // F5 de la segunda vuelta: lo que ya tiene el administrador no le late al supervisor ni a monitoreo.
+  for (final sev in ['red', 'orange', 'yellow']) {
+    testWidgets('Pasada al administrador ($sev): gris y quieta para supervisor y monitoreo, roja para el administrador', (t) async {
+      for (final source in ['relief', 'other']) {
+        final row = _row('a1', 'nueva', _porton, {'severity': sev, 'case_state': 'escalated', 'source': source});
+        for (final siteId in [null, 's1']) { // la lista de todos los sitios y la ficha de uno
+          await pump(t, SiteAlertsCard(key: UniqueKey(), siteId: siteId, testRows: [row]));
+          expect(find.text('En manos del administrador (1)'), findsOneWidget);
+          expect(find.byIcon(Icons.error_rounded), findsNothing);
+          expect(breathing(t), 0);
+          final rojos = t.widgetList<Icon>(find.byType(Icon)).where((i) => i.color == AppColors.danger);
+          expect(rojos, isEmpty);
+        }
+        await pump(t, SiteAlertsCard(key: UniqueKey(), siteId: 's1', testRows: [row], includeEscalated: true));
+        expect(find.byIcon(Icons.error_rounded), findsOneWidget);
+        expect(breathing(t), 1);
+      }
+      await FakeSupabase.closeScreen(t);
+    });
+  }
+
+  testWidgets('Pasada al administrador, motor apagado: el color de siempre', (t) async {
+    await pump(t, SiteAlertsCard(testRows: [_row('a1', 'x', const {'post': 'Portón'}, {'case_state': 'escalated', 'alert_motor_estado': null})]));
+    expect(find.byIcon(Icons.error_rounded), findsOneWidget);
+    expect(breathing(t), 1);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('Conversación abierta desde un aviso: el título dice el puesto', (t) async {
+    FakeSupabase.answers['alerts'] = [_row('a1', 'nueva', _porton)];
+    await t.pumpWidget(const MaterialApp(home: AlertChatPage(alertId: 'a1')));
+    for (var i = 0; i < 12; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Puesto sin guarda · Portón'), findsOneWidget);
+    FakeSupabase.answers.clear();
     await FakeSupabase.closeScreen(t);
   });
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
@@ -498,7 +499,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               .maybeSingle());
       final aF = runOnce(supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
           .eq('id', widget.alertId)
           .maybeSingle());
       final rowsF = runOnce(supabase
@@ -541,7 +542,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name)')
+              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
@@ -654,7 +655,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Widget build(BuildContext context) {
     final a = _alert;
     final site = widget.site ?? (a?['sites'] as Map?)?['name'] as String?;
-    final title = widget.title ?? (a?['title'] as String?) ?? 'Alerta';
+    final title = widget.title ?? (a == null ? 'Alerta' : AlertCard.parse(a['alert_card']).title((a['title'] as String?) ?? 'Alerta'));
     final resolved = a?['case_state'] == 'closed' || a?['resolved_at'] != null;
     final me = supabase.auth.currentUser?.id;
     Widget body;

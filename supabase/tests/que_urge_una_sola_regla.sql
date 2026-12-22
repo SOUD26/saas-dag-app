@@ -123,6 +123,13 @@ begin
   execute 'set local role authenticated';
   r := pg_temp.t(r, 'P7 el aviso de mensaje nuevo dice el puesto', (select title = 'Puesto sin guarda · Portón' from public.alert_unread() where alert_id = a2));
   execute 'reset role';
+  -- La tarjeta contesta las cerradas por un atajo (velocidad): no puede decir algo distinto que las dueñas.
+  r := pg_temp.t(r, 'V1 abiertas y cerradas: la tarjeta dice el mismo grupo y color que las dueñas, y una cerrada no trae puesto',
+    (select count(*) filter (where q.case_state = 'closed') > 0 and count(*) filter (where q.case_state <> 'closed') > 0
+            and bool_and(public.alert_card(q) ->> 'group' is not distinct from private.alert_group(q)
+                         and public.alert_card(q) ->> 'color' = private.alert_status_color(q)
+                         and (q.case_state <> 'closed' or public.alert_card(q) ->> 'post' is null))
+       from public.alerts q where q.company_id = co));
   update public.site_posts set name = 'Puesto' where id = p1;
   r := pg_temp.t(r, 'P8 un puesto cuyo nombre ya es parte del título también se dice', pg_temp.ve(sup, a1) ->> 'post' = 'Puesto');
 

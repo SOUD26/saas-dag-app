@@ -34,19 +34,26 @@ $$;
 revoke all on function private.alert_group(public.alerts) from public, anon;
 grant execute on function private.alert_group(public.alerts) to authenticated;
 
-create or replace function private.alert_status_color(a public.alerts)
+-- Color de cada grupo. Sin grupo: cerrada = gris, resuelta = verde.
+create or replace function private.alert_group_color(p_group text, p_closed boolean)
 returns text language sql immutable set search_path = ''
 as $$
-  select case private.alert_group(a)
+  select case p_group
     when 'actuar_ya' then 'rojo'
     when 'hoy' then 'naranja'
     when 'por_decidir' then 'naranja'
     when 'en_curso' then 'amarillo'
     when 'cuando_se_pueda' then 'amarillo'
     when 'volvio_sola' then 'gris'
-    else case when a.case_state = 'closed' then 'gris' else 'verde' end
+    else case when p_closed then 'gris' else 'verde' end
   end
 $$;
+revoke all on function private.alert_group_color(text, boolean) from public, anon;
+grant execute on function private.alert_group_color(text, boolean) to authenticated;
+
+create or replace function private.alert_status_color(a public.alerts)
+returns text language sql immutable set search_path = ''
+as $$ select private.alert_group_color(private.alert_group(a), a.case_state = 'closed') $$;
 grant execute on function private.alert_status_color(public.alerts) to authenticated;
 
 -- El número: administrador = por atender + pasadas a él + por decidir; supervisor y monitoreo = por atender (contrato v2 §9).
@@ -170,17 +177,29 @@ as $$
 $$;
 
 -- Lo que toda lista de alertas necesita para pintar su fila. Con el motor nuevo apagado no trae grupo ni color (regla de
--- siempre). El puesto se busca solo en las abiertas (la bandeja trae también cerradas: buscarlo en todas la hacía lenta) y
--- por la alerta que esta persona PUEDE ver (RLS): una fila inventada no entrega nada.
+-- siempre). El puesto se busca solo en las abiertas y por la alerta que esta persona PUEDE ver (RLS): una fila inventada no
+-- entrega nada.
+-- Velocidad: la bandeja trae casi todo cerrado. Una cerrada no tiene grupo ni puesto (private.alert_status la contesta
+-- primero que nada), así que se responde sin calcularlos; en las abiertas el grupo se calcula una sola vez.
 create or replace function public.alert_card(a public.alerts)
-returns jsonb language sql stable set search_path = ''
+returns jsonb language plpgsql stable set search_path = ''
 as $$
-  select jsonb_build_object(
-    'group', case when e.motor then private.alert_group(a) end,
-    'color', case when e.motor then private.alert_status_color(a) end,
-    'post', case when a.source in ('relief', 'late_start') and a.post_id is not null and private.alert_group(a) is not null
-                 then (select private.alert_post_name(x.id) from public.alerts x where x.id = a.id) end)
-  from (select private.new_alert_engine(a.company_id) as motor) e
-$$;
+declare
+  v_motor boolean := private.new_alert_engine(a.company_id);
+  v_closed boolean := a.case_state = 'closed';
+  v_group text;
+  v_post text;
+begin
+  if not v_closed then
+    v_group := private.alert_group(a);
+    if v_group is not null and a.post_id is not null and a.source in ('relief', 'late_start') then
+      select private.alert_post_name(x.id) into v_post from public.alerts x where x.id = a.id;
+    end if;
+  end if;
+  return jsonb_build_object(
+    'group', case when v_motor then v_group end,
+    'color', case when v_motor then private.alert_group_color(v_group, v_closed) end,
+    'post', v_post);
+end $$;
 revoke all on function public.alert_card(public.alerts) from public, anon;
 grant execute on function public.alert_card(public.alerts) to authenticated;
