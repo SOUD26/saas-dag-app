@@ -71,11 +71,7 @@ void main() {
     }
   }
 
-  Future<void> closeCard(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox());
-    await FakeSupabase.quiet();
-    await tester.pump(const Duration(minutes: 2));
-  }
+  Future<void> closeCard(WidgetTester tester) => FakeSupabase.closeScreen(tester);
 
   testWidgets('El veredicto se lee en la lista, sin abrir la alerta', (tester) async {
     await checkLayout(tester, () => SiteAlertsCard(testRows: [alert(back())], includeEscalated: true), label: 'Lista');

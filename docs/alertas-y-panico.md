@@ -100,6 +100,7 @@
 **Una alerta cerrada no tapa para siempre (2026-12-22; "Sin señales", fuera del puesto y sin ubicación).** Depende de si la causa SEGUÍA al cerrarla (`private.alert_cause_ended`), igual para justificada y falta:
 - **Seguía** (teléfono mudo, por ejemplo): el cierre vale `private.closed_alert_minutes()` = 30 min. Si al vencer sigue, nace UNA alerta nueva, ligada, que lo dice (`private.closed_alert_note`) y suena por la escalera normal. Uno o dos latidos sueltos no cuentan como volver. Tras una falta, si el teléfono reportó con regularidad (3 latidos) y se apaga otra vez, sale de una vez.
 - **Ya había terminado** (el teléfono ya había vuelto): el cierre es sobre algo pasado y no tapa nada. Un silencio nuevo avisa a su tiempo normal.
+- **Límite aceptado (revisión del PR 195):** si la justificaron con el teléfono todavía mudo, el teléfono vuelve y se apaga otra vez dentro de esos 30 min, el silencio nuevo puede esperar hasta que venzan. Con una falta no pasa si el teléfono reportó con regularidad (3 latidos).
 - **La cerró el sistema:** no es una decisión de nadie; si la condición sigue, nace otra.
 
 Prueba `alerta_cerrada_no_tapa.sql`.
