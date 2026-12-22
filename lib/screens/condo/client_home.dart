@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
-import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn;
 import '../../modules.dart';
@@ -23,7 +22,7 @@ class ClientHome extends StatefulWidget {
 
 class _ClientHomeState extends State<ClientHome> {
   List<Map<String, dynamic>>? _sites;
-  final LoadState _state = LoadState();
+  String? _error;
 
   @override
   void initState() {
@@ -37,7 +36,7 @@ class _ClientHomeState extends State<ClientHome> {
       if (!mounted) return;
       setState(() {
         _sites = r;
-        _state.ok();
+        _error = null;
       });
       // Con un solo sitio, directo a él.
       if (r.length == 1 && _first) {
@@ -45,8 +44,8 @@ class _ClientHomeState extends State<ClientHome> {
         await openResidents(context, siteId: r.first['id'] as String, siteName: '${r.first['name']}', showVisits: true, showPhotos: true);
         await _load();
       }
-    } catch (_) {
-      if (mounted) setState(_state.fail);
+    } catch (e) {
+      if (mounted) setState(() => _error = condoError(e));
     }
   }
 
@@ -54,7 +53,7 @@ class _ClientHomeState extends State<ClientHome> {
 
   @override
   Widget build(BuildContext context) {
-    final sites = _sites ?? const <Map<String, dynamic>>[];
+    final sites = _sites;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.profile.clientName ?? 'Administración'),
@@ -72,57 +71,54 @@ class _ClientHomeState extends State<ClientHome> {
             const SizedBox(height: 4),
             const Text('Casas, condóminos, permisos de obra y avisos.', style: TextStyle(color: AppColors.muted)),
             const SizedBox(height: 18),
-            LoadGate.card(
-              load: _state,
-              onRetry: _load,
-              builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (sites.isEmpty)
-                  const NoneText('Su empresa de seguridad aún no le asignó sitios. Pídales que lo asignen en la ficha del cliente.'),
-                for (final s in sites)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () async {
-                        await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}', showVisits: true, showPhotos: true);
-                        await _load();
-                      },
-                      child: Panel(
-                        child: Row(children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(color: AppColors.tile, borderRadius: BorderRadius.circular(13)),
-                            child: const Icon(Icons.apartment_rounded, color: AppColors.ink, size: 24),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('${s['name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                              Text(casasText((s['units'] as num?) ?? 0), style: const TextStyle(color: AppColors.muted)),
-                            ]),
-                          ),
-                          if ((s['pending_works'] as num? ?? 0) > 0) Pill('${s['pending_works']} obras por aprobar', kWarn),
-                          if (AppModules.on('rondas'))
-                            IconButton(
-                              tooltip: 'Rondas',
-                              onPressed: () => openClientPatrol(context, siteId: s['id'] as String, siteName: '${s['name']}'),
-                              icon: const Icon(Icons.directions_walk_rounded),
-                            ),
-                          if (AppModules.on('fotos'))
-                            IconButton(
-                              tooltip: 'Fotos del guarda',
-                              onPressed: () =>
-                                  openMyPhotoRequests(context, siteId: s['id'] as String, siteName: '${s['name']}'),
-                              icon: const Icon(Icons.add_a_photo_outlined),
-                            ),
-                          const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.danger)),
+            if (sites == null && _error == null) const Center(child: CircularProgressIndicator()),
+            if (sites != null && sites.isEmpty)
+              const Text('Su empresa de seguridad aún no le asignó sitios. Pídales que lo asignen en la ficha del cliente.',
+                  style: TextStyle(color: AppColors.muted)),
+            for (final s in sites ?? const <Map<String, dynamic>>[])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () async {
+                    await openResidents(context, siteId: s['id'] as String, siteName: '${s['name']}', showVisits: true, showPhotos: true);
+                    await _load();
+                  },
+                  child: Panel(
+                    child: Row(children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(color: AppColors.tile, borderRadius: BorderRadius.circular(13)),
+                        child: const Icon(Icons.apartment_rounded, color: AppColors.ink, size: 24),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${s['name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                          Text(casasText((s['units'] as num?) ?? 0), style: const TextStyle(color: AppColors.muted)),
                         ]),
                       ),
-                    ),
+                      if ((s['pending_works'] as num? ?? 0) > 0) Pill('${s['pending_works']} obras por aprobar', kWarn),
+                      if (AppModules.on('rondas'))
+                        IconButton(
+                          tooltip: 'Rondas',
+                          onPressed: () => openClientPatrol(context, siteId: s['id'] as String, siteName: '${s['name']}'),
+                          icon: const Icon(Icons.directions_walk_rounded),
+                        ),
+                      if (AppModules.on('fotos'))
+                        IconButton(
+                          tooltip: 'Fotos del guarda',
+                          onPressed: () =>
+                              openMyPhotoRequests(context, siteId: s['id'] as String, siteName: '${s['name']}'),
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                        ),
+                      const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+                    ]),
                   ),
-              ]),
-            ),
+                ),
+              ),
           ],
         ),
       ),

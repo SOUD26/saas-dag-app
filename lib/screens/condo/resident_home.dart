@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
-import '../../widgets/load_state.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/line_icons.dart';
 import '../admin/admin_ui.dart' show Pill, kWarn, toast;
@@ -28,7 +27,7 @@ class _ResidentHomeState extends State<ResidentHome> {
   Map<String, dynamic>? _act;
   List<Map<String, dynamic>> _notices = const [];
   int _tab = 0;
-  final LoadState _state = LoadState();
+  String? _error;
 
   @override
   void initState() {
@@ -55,10 +54,10 @@ class _ResidentHomeState extends State<ResidentHome> {
         _unitId = unit;
         _act = act;
         _notices = notices;
-        _state.ok();
+        _error = null;
       });
-    } catch (_) {
-      if (mounted) setState(_state.fail);
+    } catch (e) {
+      if (mounted) setState(() => _error = condoError(e));
     }
   }
 
@@ -69,7 +68,11 @@ class _ResidentHomeState extends State<ResidentHome> {
     final homes = _homes;
     final home = _home;
     Widget body;
-    if (home == null) {
+    if (_error != null) {
+      body = _page([Text(_error!, style: const TextStyle(color: AppColors.danger))]);
+    } else if (homes == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (home == null) {
       body = _page([
         const Text('Su cuenta no está ligada a ninguna casa activa.', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
@@ -91,10 +94,7 @@ class _ResidentHomeState extends State<ResidentHome> {
             PopupMenuButton<String>(
               icon: const Icon(Icons.home_work_rounded),
               onSelected: (v) {
-                setState(() {
-                  _unitId = v;
-                  _state.reset(); // lo cargado era de la otra casa
-                });
+                setState(() => _unitId = v);
                 _load();
               },
               itemBuilder: (_) => [
@@ -104,8 +104,8 @@ class _ResidentHomeState extends State<ResidentHome> {
           IconButton(tooltip: 'Cerrar sesión', onPressed: () => supabase.auth.signOut(), icon: const Icon(Icons.logout_rounded)),
         ],
       ),
-      body: LoadGate(load: _state, onRetry: _load, builder: (_) => RefreshIndicator(onRefresh: _load, child: body)),
-      floatingActionButton: home != null && _state.at != null && _tab == 0
+      body: RefreshIndicator(onRefresh: _load, child: body),
+      floatingActionButton: home != null && _tab == 0
           ? FloatingActionButton.extended(
               onPressed: () => _passForm(home),
               icon: const Icon(Icons.person_add_alt_1_rounded),
@@ -139,13 +139,13 @@ class _ResidentHomeState extends State<ResidentHome> {
     return _page([
       const Text('Dentro de su casa ahora', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
       const SizedBox(height: 6),
-      if (inside.isEmpty) const NoneText('Nadie registrado.'),
+      if (inside.isEmpty) const Text('Nadie registrado.', style: TextStyle(color: AppColors.muted)),
       for (final e in inside) _insideTile(e),
       const SizedBox(height: 18),
       const Text('Pases vigentes', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
       const Text('El guarda los ve en la garita. Igual revisa el documento al entrar.', style: TextStyle(color: AppColors.muted, fontSize: 13)),
       const SizedBox(height: 6),
-      if (passes.isEmpty) const NoneText('Ninguno. Toque "Anunciar visita".'),
+      if (passes.isEmpty) const Text('Ninguno. Toque "Anunciar visita".', style: TextStyle(color: AppColors.muted)),
       for (final p in passes)
         Card(
           child: ListTile(
@@ -249,7 +249,7 @@ class _ResidentHomeState extends State<ResidentHome> {
 
   Widget _noticesTab() {
     return _page([
-      if (_notices.isEmpty) const NoneText('La administración no ha enviado avisos.'),
+      if (_notices.isEmpty) const Text('La administración no ha enviado avisos.', style: TextStyle(color: AppColors.muted)),
       for (final n in _notices)
         Card(
           child: ListTile(

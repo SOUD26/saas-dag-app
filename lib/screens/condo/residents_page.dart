@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
-import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kWarn, toast;
 import '../sites/photo_request.dart' show openMyPhotoRequests;
@@ -85,12 +84,12 @@ class ResidentsPage extends StatelessWidget {
   }
 }
 
-Widget _centered(List<Widget> children, {required Future<void> Function() onRefresh, required LoadState load}) {
+Widget _centered(List<Widget> children, {Future<void> Function()? onRefresh}) {
   final list = LayoutBuilder(builder: (context, box) {
     final side = ((box.maxWidth - 760) / 2).clamp(12.0, double.infinity);
     return ListView(padding: EdgeInsets.fromLTRB(side, 12, side, 32), children: children);
   });
-  return LoadGate(load: load, onRetry: onRefresh, builder: (_) => RefreshIndicator(onRefresh: onRefresh, child: list));
+  return onRefresh == null ? list : RefreshIndicator(onRefresh: onRefresh, child: list);
 }
 
 // ───────────────────────── Casas ─────────────────────────
@@ -105,7 +104,7 @@ class _HousesTab extends StatefulWidget {
 
 class _HousesTabState extends State<_HousesTab> {
   Map<String, dynamic>? _d;
-  final LoadState _state = LoadState();
+  String? _error;
   final _q = TextEditingController();
 
   @override
@@ -126,11 +125,11 @@ class _HousesTabState extends State<_HousesTab> {
       if (mounted) {
         setState(() {
           _d = r;
-          _state.ok();
+          _error = null;
         });
       }
-    } catch (_) {
-      if (mounted) setState(_state.fail);
+    } catch (e) {
+      if (mounted) setState(() => _error = condoError(e));
     }
   }
 
@@ -423,7 +422,8 @@ class _HousesTabState extends State<_HousesTab> {
   @override
   Widget build(BuildContext context) {
     final d = _d;
-    if (d == null) return FirstLoad(load: _state, onRetry: _load);
+    if (_error != null) return _centered([Text(_error!, style: const TextStyle(color: AppColors.danger))], onRefresh: _load);
+    if (d == null) return const Center(child: CircularProgressIndicator());
     final site = asMap(d['site']);
     final q = _q.text.trim().toLowerCase();
     bool match(Map<String, dynamic> u) =>
@@ -433,7 +433,7 @@ class _HousesTabState extends State<_HousesTab> {
     final noArea = _units.where((u) => u['area_id'] == null && match(u)).toList();
     final total = _units.length;
     final withApp = _units.where((u) => asList(u['members']).any((m) => m['profile_id'] != null)).length;
-    return _centered(onRefresh: _load, load: _state, [
+    return _centered(onRefresh: _load, [
       if (site['client_id'] == null)
         const Panel(
           child: Text(
@@ -521,7 +521,6 @@ class _UnitSheet extends StatefulWidget {
 }
 
 class _UnitSheetState extends State<_UnitSheet> {
-  final LoadState _state = LoadState()..ok(); // la casa llega ya cargada desde la lista
   late Map<String, dynamic> _u = widget.unit;
   late String _occ = (_u['occupancy'] as String?) ?? 'unknown';
   late int _max = (_u['max_accounts'] as num?)?.toInt() ?? 6;
@@ -530,15 +529,8 @@ class _UnitSheetState extends State<_UnitSheet> {
     try {
       final all = await supabase.rpc('residents_overview', params: {'p_site': widget.siteId});
       final u = asList(asMap(all)['units']).firstWhere((x) => x['id'] == _u['id'], orElse: () => _u);
-      if (mounted) {
-        setState(() {
-          _u = u;
-          _state.ok();
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+      if (mounted) setState(() => _u = u);
+    } catch (_) {}
   }
 
   Future<void> _member({Map<String, dynamic>? m}) async {
@@ -653,7 +645,6 @@ class _UnitSheetState extends State<_UnitSheet> {
             Text('${_u['label']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
             if (widget.path.isNotEmpty) Text(widget.path, style: const TextStyle(color: AppColors.muted)),
             const SizedBox(height: 10),
-            if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _refresh),
             if (members.isEmpty)
               const Text('Nadie todavía. Agregue al titular y mándele la invitación.', style: TextStyle(color: kWarn)),
             for (final m in members)
@@ -731,8 +722,6 @@ class _WorksTab extends StatefulWidget {
 }
 
 class _WorksTabState extends State<_WorksTab> {
-  final LoadState _state = LoadState();
-  final LoadState _curfewState = LoadState();
   List<Map<String, dynamic>>? _rows;
   String? _curfew;
 
@@ -745,17 +734,20 @@ class _WorksTabState extends State<_WorksTab> {
   Future<void> _load() async {
     try {
       final r = asList(await supabase.rpc('site_works_permits', params: {'p_site': widget.siteId}));
-      final c = await loadPart(supabase.from('sites').select('workers_curfew').eq('id', widget.siteId).maybeSingle());
+      String? c;
+      try {
+        final s = await supabase.from('sites').select('workers_curfew').eq('id', widget.siteId).maybeSingle();
+        c = hhmmOf(s?['workers_curfew']);
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _rows = r;
-          if (c.ok) _curfew = hhmmOf(c.or(null)?['workers_curfew']);
-          c.mark(_curfewState);
-          _state.ok();
+          _curfew = c;
         });
       }
-    } catch (_) {
-      if (mounted) setState(_state.fail);
+    } catch (e) {
+      if (mounted) setState(() => _rows = const []);
+      if (mounted) toast(context, condoError(e));
     }
   }
 
@@ -785,10 +777,10 @@ class _WorksTabState extends State<_WorksTab> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
-    if (rows == null) return FirstLoad(load: _state, onRetry: _load);
-    return _centered(onRefresh: _load, load: _state, [
+    if (rows == null) return const Center(child: CircularProgressIndicator());
+    return _centered(onRefresh: _load, [
       Panel(
-        child: LoadGate.card(load: _curfewState, onRetry: _load, builder: (_) => EditLock(child: Row(children: [
+        child: Row(children: [
           const Expanded(
             child: Text('Hora de cierre para trabajadores\nDespués de esta hora, todo trabajador que siga dentro es alerta roja.',
                 style: TextStyle(fontSize: 13)),
@@ -804,11 +796,11 @@ class _WorksTabState extends State<_WorksTab> {
               }
             },
           ),
-        ]))),
+        ]),
       ),
       const SizedBox(height: 12),
       if (rows.isEmpty)
-        const NoneText('No hay permisos de obra. Los pide el titular de la casa desde su app.'),
+        const Text('No hay permisos de obra. Los pide el titular de la casa desde su app.', style: TextStyle(color: AppColors.muted)),
       for (final w in rows)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -857,7 +849,6 @@ class _NoticesTab extends StatefulWidget {
 }
 
 class _NoticesTabState extends State<_NoticesTab> {
-  final LoadState _state = LoadState();
   List<Map<String, dynamic>>? _rows;
 
   @override
@@ -869,14 +860,9 @@ class _NoticesTabState extends State<_NoticesTab> {
   Future<void> _load() async {
     try {
       final r = asList(await supabase.rpc('site_notices_admin', params: {'p_site': widget.siteId}));
-      if (mounted) {
-        setState(() {
-          _rows = r;
-          _state.ok();
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(_state.fail);
+      if (mounted) setState(() => _rows = r);
+    } catch (e) {
+      if (mounted) setState(() => _rows = const []);
     }
   }
 
@@ -989,14 +975,14 @@ class _NoticesTabState extends State<_NoticesTab> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
-    if (rows == null) return FirstLoad(load: _state, onRetry: _load);
-    return _centered(onRefresh: _load, load: _state, [
+    if (rows == null) return const Center(child: CircularProgressIndicator());
+    return _centered(onRefresh: _load, [
       Align(
         alignment: Alignment.centerLeft,
         child: FilledButton.icon(onPressed: _new, icon: const Icon(Icons.campaign_rounded), label: const Text('Nuevo aviso')),
       ),
       const SizedBox(height: 10),
-      if (rows.isEmpty) const NoneText('Aún no hay avisos.'),
+      if (rows.isEmpty) const Text('Aún no hay avisos.', style: TextStyle(color: AppColors.muted)),
       for (final n in rows)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),

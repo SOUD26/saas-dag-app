@@ -17,6 +17,9 @@ final Map<String, String> sources = {
       f.path.replaceAll('\\', '/'): f.readAsStringSync(),
 };
 
+/// Condominios va en su propio PR (módulos separados, CLAUDE.md). La cuenta exacta no deja que crezca mientras tanto.
+const condo = 'módulo Condominios, pendiente';
+
 /// Compara lo encontrado con las excepciones: archivo → (cuántas, por qué).
 void check(Map<String, List<String>> found, Map<String, (int, String)> allowed, String fix) {
   final bad = <String>[];
@@ -69,7 +72,9 @@ void main() {
         'lib/screens/supervisor/shift_cover.dart': (1, 'la ventana solo se abre si la lista cargó'),
         'lib/screens/super/company_page.dart': (1, 'explica qué pasa al suspender; no es un dato'),
         'lib/screens/sites/site_detail.dart': (2, 'preguntas antes de aprobar y desactivar; no son un dato'),
-        'lib/screens/condo/residents_page.dart': (1, 'pide agregar al titular: es un pendiente, no un "todo bien"'),
+        'lib/screens/condo/residents_page.dart': (3, condo),
+        'lib/screens/condo/resident_home.dart': (2, condo),
+        'lib/screens/condo/client_visits.dart': (1, condo),
       },
       'use NoneText (lib/widgets/load_state.dart): si el dato no es bueno pone "—"',
     );
@@ -121,14 +126,15 @@ void main() {
         'lib/screens/sites/patrol.dart': (1, 'miniatura: donde falta se escribe "Foto: —"'),
         'lib/screens/sites/photo_request.dart': (1, 'miniatura: el estado de cada pedido se muestra igual'),
         'lib/screens/sites/photo_reports.dart': (1, 'miniatura: el estado de cada reporte se muestra igual'),
-        'lib/screens/condo/client_patrol.dart': (1, 'miniatura: donde falta se escribe "Foto: —"'),
-        'lib/screens/condo/resident_home.dart': (1, 'marcar leído: el aviso sigue como "Nuevo"'),
-        'lib/screens/condo/invite_page.dart': (1, 'copia guardada en el teléfono'),
         'lib/screens/sites/alert_attend.dart': (1, 'GPS del teléfono: el servidor rechaza la llegada y lo dice'),
         'lib/screens/sites/site_detail.dart': (2, 'null = no cargó: deja la ficha en "No se pudo actualizar"'),
         'lib/screens/sites/site_form.dart': (2, 'provincia después de guardar, y el mapa que aún no se dibuja'),
         'lib/screens/monitor/monitor_home.dart': (1, 'cerrar el turno al salir: la pantalla ya no existe'),
         'lib/gps_status.dart': (1, 'ajustes del teléfono'),
+        'lib/screens/condo/residents_page.dart': (4, condo),
+        'lib/screens/condo/invite_page.dart': (2, condo),
+        'lib/screens/condo/client_patrol.dart': (1, condo),
+        'lib/screens/condo/resident_home.dart': (1, condo),
       },
       'anótelo en el LoadState de la pantalla (fail) o use loadPart',
     );
@@ -152,6 +158,13 @@ void main() {
         'lib/push/push_status.dart': (1, 'estado de los avisos de este teléfono: su propia franja dice "No se pudo revisar"'),
         'lib/push/push.dart': (1, 'avisos del teléfono'),
         'lib/screens/sites/site_survey_page.dart': (1, 'solo guarda; las respuestas llegan de la ficha ya cargada'),
+        'lib/screens/condo/client_home.dart': (1, condo),
+        'lib/screens/condo/client_novelties.dart': (1, condo),
+        'lib/screens/condo/client_patrol.dart': (1, condo),
+        'lib/screens/condo/client_visits.dart': (1, condo),
+        'lib/screens/condo/invite_page.dart': (1, condo),
+        'lib/screens/condo/resident_home.dart': (1, condo),
+        'lib/screens/condo/residents_page.dart': (1, condo),
       },
       'use LoadState y LoadGate (lib/widgets/load_state.dart)',
     );

@@ -8,7 +8,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../config.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
-import '../../widgets/load_state.dart';
 import 'condo_data.dart';
 
 /// Clave donde se guarda la invitación mientras la persona entra con Google.
@@ -24,7 +23,6 @@ class InvitePage extends StatefulWidget {
 }
 
 class _InvitePageState extends State<InvitePage> {
-  final LoadState _state = LoadState();
   Map<String, dynamic>? _info;
   final _email = TextEditingController();
   final _pass = TextEditingController();
@@ -50,13 +48,9 @@ class _InvitePageState extends State<InvitePage> {
   Future<void> _load() async {
     try {
       final r = asMap(await supabase.rpc('member_invite_info', params: {'p_token': widget.token}));
-      if (!mounted) return;
-      setState(() {
-        _info = r;
-        _state.ok();
-      });
+      if (mounted) setState(() => _info = r);
     } catch (_) {
-      if (mounted) setState(_state.fail);
+      if (mounted) setState(() => _info = {'status': 'offline'});
     }
   }
 
@@ -125,19 +119,14 @@ class _InvitePageState extends State<InvitePage> {
     final status = i?['status'];
     final List<Widget> body;
     if (i == null) {
-      body = [
-        FirstLoad(load: _state, onRetry: _load),
-        if (_state.failed) ...[
-          const SizedBox(height: 16),
-          FilledButton(onPressed: widget.onDone, child: const Text('Ir a la app')),
-        ],
-      ];
+      body = [const Center(child: CircularProgressIndicator())];
     } else if (status != 'ok') {
       body = [
         Text(
           switch (status) {
             'used' => 'Este enlace ya se usó.',
             'expired' => 'Este enlace venció.',
+            'offline' => 'No hay conexión.',
             _ => 'Este enlace ya no es válido.',
           },
           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
@@ -145,7 +134,9 @@ class _InvitePageState extends State<InvitePage> {
         const SizedBox(height: 8),
         Text(status == 'used'
             ? 'Si ya creó su cuenta, entre con su correo y contraseña.'
-            : 'Pida uno nuevo a la administración del condominio o al titular de su casa.'),
+            : status == 'offline'
+                ? 'Revise su internet y vuelva a abrir el enlace.'
+                : 'Pida uno nuevo a la administración del condominio o al titular de su casa.'),
         const SizedBox(height: 16),
         FilledButton(onPressed: widget.onDone, child: const Text('Ir a la app')),
       ];

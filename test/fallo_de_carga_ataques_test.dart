@@ -19,12 +19,6 @@ import 'package:saas_dag_app/screens/admin/relief_contacts.dart';
 import 'package:saas_dag_app/screens/admin/shift_face_photo.dart';
 import 'package:saas_dag_app/screens/admin/staff_form.dart';
 import 'package:saas_dag_app/screens/admin/time_format_card.dart';
-import 'package:saas_dag_app/screens/condo/client_home.dart';
-import 'package:saas_dag_app/screens/condo/client_novelties.dart';
-import 'package:saas_dag_app/screens/condo/client_patrol.dart';
-import 'package:saas_dag_app/screens/condo/client_visits.dart';
-import 'package:saas_dag_app/screens/condo/resident_home.dart';
-import 'package:saas_dag_app/screens/condo/residents_page.dart';
 import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/alert_history.dart';
 import 'package:saas_dag_app/screens/sites/alert_timings_card.dart';
@@ -258,22 +252,8 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  testWidgets('Condominio: si fallan obras y avisos no dice que no hay ninguno', (t) async {
-    FakeSupabase.answers['rpc/residents_overview'] = {'site': {}, 'areas': [], 'units': []};
-    FakeSupabase.failures.addAll({'rpc/site_works_permits': down, 'rpc/site_notices_admin': down});
-    await show(t, const ResidentsPage(siteId: 's1', siteName: 'Condominio'), size: wide);
-    for (final tab in ['Obras', 'Avisos']) {
-      await t.tap(find.text(tab));
-      await settle(t);
-      expect(find.textContaining('No hay permisos de obra'), findsNothing);
-      expect(find.textContaining('Aún no hay avisos'), findsNothing);
-      expect(find.textContaining(notUpdated), findsWidgets, reason: tab);
-    }
-    await FakeSupabase.closeScreen(t);
-  });
   // ── Todo caído: cada pantalla que lee del servidor, una por una ──
 
-  final client = person(AppRole.client);
   final outage = <String, (Widget Function(), bool)>{
     'Términos aceptados': (() => const TermsStatusPanel(companyId: 'c1'), false),
     'Catálogo de alertas': (() => const AlertCatalogCard(), false),
@@ -310,12 +290,6 @@ void main() {
     'Reportes con foto': (() => const PhotoReportsPage(siteId: 's1', contacts: []), true),
     'Fotos pedidas': (() => const MyPhotoRequestsPage(siteId: 's1', siteName: 'S'), true),
     'Editar sitio': (() => const SiteFormPage(asAdmin: true, siteId: 's1', companyId: 'c1'), true),
-    'Sitios del cliente': (() => ClientHome(profile: client), true),
-    'Novedades del cliente': (() => const Scaffold(body: ClientNoveltiesTab(siteId: 's1')), true),
-    'Rondas del cliente': (() => const Scaffold(body: ClientPatrolTab(siteId: 's1')), true),
-    'Visitas del cliente': (() => const Scaffold(body: ClientVisitsTab(siteId: 's1')), true),
-    'Condóminos': (() => const ResidentsPage(siteId: 's1', siteName: 'S'), true),
-    'Mi condominio': (() => ResidentHome(profile: person(AppRole.resident)), true),
   };
 
   /// Decir "no hay" sin haber podido preguntar. ("Todavía no hay datos" es la franja misma.)
