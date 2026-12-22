@@ -49,6 +49,7 @@ class _ShiftEntryScansState extends State<ShiftEntryScans> {
     final at = DateTime.parse('${x['at']}').toLocal();
     final got = DateTime.tryParse('${x['received_at']}')?.toLocal();
     final late = x['late'] as String?;
+    final badClock = x['clock_bad'] == true;
     // Se hizo sin internet: también se dice cuándo se supo.
     final delayed = got != null && (late != null || got.difference(at) >= const Duration(minutes: 5));
     final when = widget.siteId == null ? timeOf : fmtDayTime;
@@ -59,6 +60,7 @@ class _ShiftEntryScansState extends State<ShiftEntryScans> {
     };
     return '${x['name'] ?? 'Sin nombre'} llegó $how ${when(at)}${x['what'] == 'cover' ? ' a cubrir' : ''} · ${x['place']}'
         '${delayed ? ' · el aviso entró ${when(got)}' : ''}${late == null ? '' : ', cuando $late: no contó'}'
+        '${badClock ? ' · hora del aviso: el reloj del teléfono no era de fiar' : ''}'
         '${widget.siteId != null && x['no_shift'] == true ? ' · sin turno programado' : ''}';
   }
 

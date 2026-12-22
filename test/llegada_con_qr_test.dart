@@ -13,6 +13,7 @@ import 'package:saas_dag_app/screens/guard/guard_home.dart';
 import 'package:saas_dag_app/screens/guard/patrol_code.dart';
 import 'package:saas_dag_app/screens/sites/site_entry_qr_card.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart';
+import 'package:saas_dag_app/screens/supervisor/shift_cover.dart' show showClockReviewDialog;
 import 'package:saas_dag_app/widgets/qr_scan_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,6 +22,10 @@ import 'support/layout_check.dart';
 import 'support/load_fail.dart' show person, settle, show;
 
 /// Contrato de turnos v1.9, R18: en un sitio sin GPS la llegada se marca con el QR de la entrada.
+/// Lo que contesta Android por su contador "desde que encendió".
+void phoneUpClock(Map<String, int> v) => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('saasdag/alarm'), (c) async => c.method == 'upClock' ? v : null);
+
 void main() {
   const code = 'AE63C7BB7FB044C484D8';
   final hash = patrolHash(code);
@@ -145,11 +150,19 @@ void main() {
       expect((r.state, r.message), (EntryState.late, 'Su llegada quedó registrada, pero ya cubría Otro.'));
       expect(await saved(), isEmpty);
     });
-    test('manda la hora de envío, para corregir un reloj equivocado', () async {
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true};
-      await add();
-      final sent = DateTime.parse('${(FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_sent_at']}');
-      expect(DateTime.now().difference(sent).inSeconds.abs(), lessThan(30));
+    test('manda cuánto pasó desde el toque aunque hayan movido el reloj, y no lo inventa si el teléfono se reinició', () async {
+      for (final (boot, age) in [(7, 1800), (8, null)]) {
+        FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+        phoneUpClock({'up_ms': 1000000, 'boot': 7});
+        await add();
+        FakeSupabase.failures.clear();
+        FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true};
+        phoneUpClock({'up_ms': 2800000, 'boot': boot});
+        await EntryOutbox.flush();
+        final clock = (FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_clock'] as Map;
+        expect(clock['age_s'], age);
+        expect(DateTime.now().difference(DateTime.parse('${clock['sent']}')).inSeconds.abs(), lessThan(30));
+      }
     });
   });
 
@@ -287,13 +300,29 @@ void main() {
     testWidgets('con QR: las últimas llegadas, también la de quien no tenía turno, con su foto', (t) async {
       FakeSupabase.answers['rpc/site_entry_scans'] = [
         {'name': 'Guarda Tres', 'what': 'start', 'mode': 'no_qr', 'at': '2026-12-22T18:02:00Z', 'received_at': '2026-12-22T18:02:01Z', 'no_shift': true, 'place': 'sin ubicación', 'photo_path': 'c/s/e.jpg'},
+        {'name': 'Guarda Dos', 'what': 'start', 'mode': 'qr', 'at': '2026-12-22T18:02:00Z', 'received_at': '2026-12-22T18:02:00Z', 'clock_bad': true, 'place': 'sin ubicación'},
       ];
       await card(t, {'without_gps': true, 'outside_on': false, 'code': code, 'created_at': '2026-12-22T20:00:00Z', 'by': 'Josselyn'}, () {
+        expect(find.textContaining('hora del aviso: el reloj del teléfono no era de fiar'), findsOneWidget);
         expect(find.text('Últimas llegadas'), findsOneWidget);
         expect(find.textContaining(RegExp(r'Guarda Tres llegó sin leer el QR .*sin turno programado$')), findsOneWidget);
         expect(find.text('Ver la foto de la entrada'), findsOneWidget);
       });
     });
+  });
+
+  testWidgets('"Hora por revisar": si la del teléfono no se pudo comprobar, no ofrece dos horas iguales', (t) async {
+    final now = DateTime.now();
+    for (final (phone, two) in [(now, false), (now.subtract(const Duration(hours: 1)), true)]) {
+      await show(t, Builder(builder: (c) => TextButton(
+          onPressed: () => showClockReviewDialog(c, shiftId: 't1', guardName: 'Guarda Uno', phoneAt: phone, serverAt: now), child: const Text('abrir'))));
+      await t.tap(find.text('abrir'));
+      await settle(t);
+      expect(find.text('Aceptar la del teléfono'), two ? findsOneWidget : findsNothing);
+      expect(find.text('Dejar esa hora'), two ? findsNothing : findsOneWidget);
+      await t.tap(find.text('Cancelar'));
+      await settle(t);
+    }
   });
 
   /// La pantalla de verdad: del botón que toca la persona a lo que recibe el servidor.
@@ -335,12 +364,16 @@ void main() {
       await tapText(t, 'Iniciar turno');
       expect(find.byType(QrScanPage), findsOneWidget);
       expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      phoneUpClock({'up_ms': 5000, 'boot': 3});
       Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
       await settle(t);
       final sent = FakeSupabase.sent['rpc/record_verification']! as Map;
       expect((sent['p_entry'] as Map)['code'], code);
       expect(sent['p_photo_path'], isNull);
-      expect(sent['p_sent_at'], isNotNull);
+      final clock = sent['p_clock'] as Map;
+      expect(clock['age_s'], 0);
+      expect(DateTime.parse('${clock['good_at']}').difference(DateTime.now()).inSeconds.abs(), lessThan(60)); // la hora del servidor al abrir
+      expect(sent.keys.where((k) => '$k'.startsWith('_')), isEmpty);
       await FakeSupabase.closeScreen(t);
     });
     testWidgets('sin señal: el inicio escaneado queda en la cola del teléfono con la hora del escaneo', (t) async {

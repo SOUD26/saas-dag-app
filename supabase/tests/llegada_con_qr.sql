@@ -68,24 +68,24 @@ begin
   return v;
 end $f$;
 -- "Escanear QR de la entrada" (p_entry = lo que manda la app; null = APK anterior con su botón de siempre).
-create function pg_temp.escanea(quien uuid, p_shift uuid, p_entry jsonb, p_lat double precision default null, p_app boolean default true, p_falsa boolean default false, p_sent timestamptz default null)
+create function pg_temp.escanea(quien uuid, p_shift uuid, p_entry jsonb, p_lat double precision default null, p_app boolean default true, p_falsa boolean default false, p_clock jsonb default null)
 returns jsonb language plpgsql as $f$
 declare j jsonb; k text := case when p_app then pg_temp.llave(quien) end;
 begin
   perform pg_temp.como(quien);
-  j := public.shift_cover_arrive(p_shift, p_lat, case when p_lat is not null then -90.5 end, case when p_lat is not null then 10 end, p_falsa, k, p_entry, p_sent);
+  j := public.shift_cover_arrive(p_shift, p_lat, case when p_lat is not null then -90.5 end, case when p_lat is not null then 10 end, p_falsa, k, p_entry, p_clock);
   execute 'reset role';
   return j;
 end $f$;
 create function pg_temp.empieza(quien uuid, p_site uuid, p_entry jsonb, p_foto boolean default false, p_lat double precision default null, p_id uuid default gen_random_uuid(),
-                                p_at timestamptz default now(), p_sent timestamptz default null)
+                                p_at timestamptz default now(), p_clock jsonb default null)
 returns public.shift_verifications language plpgsql as $f$
 declare v public.shift_verifications; st public.sites;
 begin
   select * into st from public.sites where id = p_site;
   perform pg_temp.como(quien);
   perform public.record_verification(p_id, p_site, null, 'shift_start', 'password_fallback', null, null, p_lat, case when p_lat is not null then -90.5 end, null,
-    case when p_foto then st.company_id || '/' || st.id || '/' || p_id || '.jpg' end, p_at, null, 10, p_entry, p_sent);
+    case when p_foto then st.company_id || '/' || st.id || '/' || p_id || '.jpg' end, p_at, null, 10, p_entry, p_clock);
   execute 'reset role';
   select * into v from public.shift_verifications where client_id = p_id;
   return v;
@@ -111,7 +111,7 @@ create function pg_temp.avisos(quien uuid, p_site uuid, p_title text) returns in
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); ajeno uuid := gen_random_uuid();
-  uid uuid; x record; y record; j jsonb; r text := ''; c text; c2 text; t uuid; v public.shift_verifications; e uuid; al public.alerts; b boolean; k uuid; n int; sup2 uuid := gen_random_uuid();
+  uid uuid; x record; y record; j jsonb; r text := ''; c text; c2 text; t uuid; v public.shift_verifications; e uuid; al public.alerts; b boolean; b2 boolean; c3 text; ck jsonb; k uuid; n int; sup2 uuid := gen_random_uuid();
 begin
   insert into public.companies (id, name) values (co, 'Empresa QR'), (co2, 'Otra Empresa');
   foreach uid in array array[adm, sup, sup2, ajeno] loop
@@ -171,7 +171,7 @@ begin
   t := pg_temp.turno(x.s, x.b); perform pg_temp.cubre(sup, t);
   j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now()));
   r := pg_temp.t(r, 'V1 el QR anterior ya no vale', c <> c2 and j ->> 'bad_qr' = 'true' and not pg_temp.llego(t));
-  j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '15 minutes'));
+  j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '15 minutes'), null, true, false, '{"age_s":900}');
   r := pg_temp.t(r, 'V2 escaneado antes del cambio y enviado después, sí', j ->> 'ok' = 'true' and pg_temp.llego(t));
 
   -- No puedo leer el QR
@@ -264,10 +264,12 @@ begin
     t := pg_temp.turno(x.s, x.b); perform pg_temp.cubre(sup, t);
     update public.shift_events set happened_at = happened_at - interval '50 minutes' where shift_id = t and event = 'covered';
     c2 := pg_temp.llave(sup);  -- su teléfono la tiene desde que dijo que cubría
-    update public.shifts set cancelled = true, updated_at = now() - case when b then interval '10 minutes' else interval '45 minutes' end where id = t;
+    update public.shifts set cancelled = true, updated_at = now() - interval '9 hours' where id = t;  -- la hora del navegador no decide
+    update private.shift_cancellations set cancelled_at = now() - case when b then interval '10 minutes' else interval '45 minutes' end where shift_id = t;
+    update public.shifts set notes = 'otra cosa', updated_at = now() where id = t;
     k := private.shift_post(t);
     perform pg_temp.como(sup);
-    j := public.shift_cover_arrive(t, null, null, null, false, c2, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '40 minutes'), now());
+    j := public.shift_cover_arrive(t, null, null, null, false, c2, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '40 minutes'), jsonb_build_object('sent', now()));
     execute 'reset role';
     if b then
       r := pg_temp.t(r, 'L7 había llegado antes de que lo cancelaran: sigue contando (R17)', j ->> 'ok' = 'true' and j ->> 'late' is null and pg_temp.llego(t)
@@ -290,12 +292,35 @@ begin
   t := pg_temp.turno(x.s, x.b); perform pg_temp.cubre(sup, t);
   update public.shift_events set happened_at = happened_at - interval '50 minutes' where shift_id = t and event = 'covered';
   j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '35 minutes', 'last', jsonb_build_object('lat', 14.65, 'lng', -90.5, 'acc', 10, 'at', now() - interval '15 minutes')),
-    null, true, false, now() - interval '30 minutes');
+    null, true, false, jsonb_build_object('sent', now() - interval '30 minutes'));
   r := pg_temp.t(r, 'R1 un reloj atrasado se corrige: escaneó hace 5 min', (select happened_at = now() - interval '5 minutes' from public.shift_events where shift_id = t and event = 'cover_arrived'));
   r := pg_temp.t(r, 'R2 y no sale "La llegada no cuadra" por culpa del reloj', pg_temp.alertas(x.s, 'La llegada no cuadra') = 0);
-  r := pg_temp.t(r, 'R3 una sola regla: ni futuro, ni más de un día', private.entry_at(now() + interval '1 hour') = now() and private.entry_at(now() - interval '3 days') = now() - interval '24 hours'
-    and private.entry_at(now() - interval '3 hours') = now() - interval '3 hours' and private.entry_at(now() - interval '30 minutes', now() - interval '30 minutes') = now()
-    and private.entry_at(now() - interval '3 hours', now() - interval '20 seconds') = now() - interval '3 hours');
+  r := pg_temp.t(r, 'R3 una sola regla: ni más de un día ni del futuro; con el contador vale lo que pasó; un reloj equivocado al enviar se corrige',
+    (private.entry_at(now() - interval '3 days', jsonb_build_object('age_s', 259200))).at = now() - interval '24 hours'
+    and private.entry_at(now() + interval '1 hour') = (now(), false)
+    and private.entry_at(now() - interval '20 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
+    and private.entry_at(now() + interval '9 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
+    and private.entry_at(now() - interval '3 hours', '{"age_s":10805}') = (now() - interval '3 hours', true)
+    and private.entry_at(now() - interval '30 minutes', jsonb_build_object('sent', now() - interval '30 minutes')) = (now(), true));
+  r := pg_temp.t(r, 'R4 sin contador: vale si es después de la última vez que se vio bien su reloj; si no, la hora en que llegó y "por revisar"',
+    private.entry_at(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '6 hours')) = (now() - interval '5 hours', true)
+    and private.entry_at(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '4 hours')) = (now(), false)
+    and private.entry_at(now() - interval '100 minutes') = (now() - interval '100 minutes', true) and private.entry_at(now() - interval '3 hours') = (now(), false));
+
+  -- Cubrir: tocó hace 10 min con el reloj 3 h o 20 h atrasado, y Android lo corrigió antes de enviar
+  foreach n in array array[3, 20] loop
+    foreach b in array array[true, false] loop
+      x := pg_temp.sitio(co, sup, 60, true); perform pg_temp.sin_gps(x.s); c := pg_temp.qr(adm, x.s);
+      t := pg_temp.turno(x.s, x.b); perform pg_temp.cubre(sup, t);
+      update public.shift_events set happened_at = happened_at - interval '50 minutes' where shift_id = t and event = 'covered';
+      j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - make_interval(hours => n, mins => 10),
+             'last', jsonb_build_object('lat', 14.8, 'lng', -90.5, 'acc', 10, 'at', now() - make_interval(hours => n, mins => 11))),
+             null, true, false, jsonb_build_object('sent', now()) || case when b then '{"age_s":600}'::jsonb else '{}' end);
+      r := pg_temp.t(r, 'R5 cubrir con el reloj ' || n || ' h atrás, ya corregido' || case when b then ': la hora es la del toque' else ' y el teléfono reiniciado: la hora en que llegó, marcada' end,
+        (select happened_at = now() - case when b then interval '10 minutes' else interval '0' end from public.shift_events where shift_id = t and event = 'cover_arrived')
+        and (select clock_bad = not b from private.site_entry_scans where shift_id = t) and pg_temp.alertas(x.s, 'La llegada no cuadra') = 0);
+    end loop;
+  end loop;
 
   -- ═══ Iniciar turno ═══
   foreach b in array array[false, true] loop
@@ -352,6 +377,51 @@ begin
       where q ->> 'name' = 'Guarda C' and q ->> 'no_shift' = 'true' and q ->> 'photo_path' = v.photo_path));
     r := pg_temp.t(r, 'I16 esa lista es solo del administrador' || c2, pg_temp.rechaza(sup, format('select public.site_entry_scans(%L)', x.s), 'no autorizado')
       and pg_temp.rechaza(ajeno, format('select public.site_entry_scans(%L)', x.s), 'no autorizado'));
+
+    -- El reloj del teléfono iba n horas atrás al iniciar y Android lo corrigió antes de enviar. Turno que empezó hace 40 min.
+    foreach n in array array[3, 20] loop
+      foreach b2 in array array[true, false] loop   -- con el contador del teléfono, o reiniciado (sin él)
+        c3 := ' · reloj ' || n || ' h atrás' || case when b2 then '' else ', teléfono reiniciado' end || c2;
+        ck := jsonb_build_object('sent', now(), 'good_at', now() - interval '2 hours') || case when b2 then '{"age_s":60}'::jsonb else '{}' end;
+        -- a) sitio sin puestos
+        x := pg_temp.sitio(co, sup, 40, true);
+        update public.shifts set post_id = null where site_id = x.s; delete from public.post_handovers where site_id = x.s; delete from public.site_posts where site_id = x.s;
+        t := pg_temp.turno(x.s, x.b); perform private.start_tick();
+        v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
+        perform private.start_tick(); j := private.shift_state(t);
+        r := pg_temp.t(r, 'K1 sin puestos: cuenta para el turno de ahora y la roja termina' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
+          select 1 from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null and reviewed_at is null));
+        r := pg_temp.t(r, 'K2 y solo queda "Reloj por revisar" si la hora no se pudo comprobar' || c3, (j ->> 'clock_flag')::boolean = not b2 and ((j ->> 'state') = 'reloj_revisar') = not b2);
+        -- b) turno doble: "Sigo en el puesto"
+        x := pg_temp.sitio(co, sup, 40, true);
+        insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.garita, x.a, now() - interval '40 minutes', now() + interval '7 hours') returning id into t;
+        perform private.start_tick();
+        v := pg_temp.empieza(x.a, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
+        perform private.start_tick(); j := private.shift_state(t);
+        r := pg_temp.t(r, 'K3 turno doble: cuenta para el segundo turno, sin avisos abiertos' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
+          select 1 from public.alerts where site_id = x.s and guard_id = x.a and source = 'late_start' and resolved_at is null and reviewed_at is null));
+        -- c) inicia y recibe el puesto
+        x := pg_temp.sitio(co, sup, 40, true); t := pg_temp.turno(x.s, x.b); perform private.start_tick();
+        v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
+        perform pg_temp.como(x.b); perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => x.porton, p_kind => 'reception', p_items => '[]'::jsonb,
+          p_orders_seen => true, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - make_interval(hours => n)); execute 'reset role';
+        perform private.start_tick(); j := private.shift_state(t);
+        r := pg_temp.t(r, 'K4 con puesto y recepción: también' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
+          select 1 from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null and reviewed_at is null));
+      end loop;
+    end loop;
+    -- El inicio de verdad de ayer, que llega hoy, es de ayer: el aviso de hoy no se toca. Con el contador, y reiniciado con el reloj visto bien antes.
+    foreach b2 in array array[true, false] loop
+      x := pg_temp.sitio(co, sup, 40, true); t := pg_temp.turno(x.s, x.b);
+      insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.porton, x.b, now() - interval '20 hours', now() - interval '12 hours') returning id into k;
+      perform private.start_tick();
+      n := (select count(*) from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null);
+      v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - interval '20 hours',
+        jsonb_build_object('sent', now(), 'good_at', now() - interval '21 hours') || case when b2 then '{"age_s":72000}'::jsonb else '{}' end);
+      r := pg_temp.t(r, 'K5 el inicio de ayer que llega hoy queda en el turno de ayer' || case when b2 then '' else ' (reiniciado)' end || c2,
+        (private.shift_facts(k) ->> 'arrived_at')::timestamptz = now() - interval '20 hours' and private.shift_facts(t) ->> 'arrived_at' is null
+        and n > 0 and exists (select 1 from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null));
+    end loop;
   end loop;
 
   -- ═══ Donde nada cambia, y el hueco de los 10 minutos (sigue el inicio estricto) ═══

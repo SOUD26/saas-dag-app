@@ -9,6 +9,7 @@ import '../../auth/session_guard.dart';
 import '../../errors/error_reporter.dart';
 import '../../panic/panic_lane.dart' show PanicLane, panicRefusedForever;
 import '../../panic/panic_ticket.dart';
+import '../../phone_clock.dart';
 import '../../place.dart';
 import '../../supabase.dart';
 import 'duty_phone.dart';
@@ -144,6 +145,12 @@ class GuardStore {
     final v = _p.getString(_k('clock_good_at'));
     return v == null ? null : DateTime.tryParse(v);
   }
+
+  /// La misma última vez, pero con la hora del servidor. Una hora anterior a esta no puede ser de un toque de ahora.
+  DateTime? get serverSeenAt => switch ((clockGoodAt, clockOffsetS)) {
+        (final at?, final off?) => at.add(Duration(milliseconds: (off * 1000).round())),
+        _ => null,
+      };
 
   Future<void> setClockOffset(double offsetS, DateTime at) async {
     await _p.setDouble(_k('clock_offset'), offsetS);
@@ -674,11 +681,16 @@ class GuardStore {
     await setInside(site, l);
   }
 
+  /// Va con lo que pasó desde el toque: con eso el servidor sabe a qué hora fue aunque el reloj del teléfono estuviera mal.
+  Future<dynamic> _sendVerification(GuardOp op) async => supabase.rpc('record_verification', params: {
+        for (final e in op.params.entries) if (!e.key.startsWith('_')) e.key: e.value,
+        'p_clock': await PhoneClock.toSend((op.params['_clock'] as Map?)?.cast<String, dynamic>()),
+      });
+
   Future<dynamic> _send(GuardOp op) {
     switch (op.kind) {
       case 'verification':
-        // La hora de envío va aparte: con ella el servidor corrige un reloj equivocado.
-        return supabase.rpc('record_verification', params: {...op.params, 'p_sent_at': DateTime.now().toUtc().toIso8601String()});
+        return _sendVerification(op);
       case 'handover':
         return supabase.rpc('record_handover', params: op.params);
       case 'rotate':

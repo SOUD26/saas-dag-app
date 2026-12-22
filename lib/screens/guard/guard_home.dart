@@ -19,6 +19,7 @@ import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
 import '../../panic/panic_lane.dart';
 import '../../panic/panic_voy.dart';
+import '../../phone_clock.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../push/notice_router.dart';
@@ -825,6 +826,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
         'p_phone_key': await PhoneId.get(),
+        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
         if (entry != null) 'p_entry': entry,
       },
     ));

@@ -208,6 +208,8 @@ Future<bool> showCoverDialog(BuildContext context,
 /// no recibió puntualidad automática. Quien revisa elige qué hora vale. Devuelve true si se guardó.
 Future<bool> showClockReviewDialog(BuildContext context,
     {required String shiftId, required String guardName, DateTime? phoneAt, DateTime? serverAt}) async {
+  // La hora del teléfono no se pudo comprobar y ya quedó la del servidor (`private.entry_at`): no hay dos horas entre las que elegir.
+  final one = phoneAt != null && serverAt != null && phoneAt.difference(serverAt).inSeconds.abs() < 60;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) {
@@ -224,13 +226,17 @@ Future<bool> showClockReviewDialog(BuildContext context,
         title: const Text('Hora por revisar'),
         content: Text(
             'El teléfono de $guardName cambió de hora o traía una hora imposible, por eso no se calculó si llegó a tiempo. '
-            '¿Qué hora vale?'
-            '${phoneAt != null ? '\n\nHora del teléfono: ${_hm(phoneAt)}' : ''}'
+            '${one ? 'Quedó la hora en que llegó su aviso.' : '¿Qué hora vale?'}'
+            '${phoneAt != null && !one ? '\n\nHora del teléfono: ${_hm(phoneAt)}' : ''}'
             '${serverAt != null ? '\nHora en que llegó al servidor: ${_hm(serverAt)}' : ''}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          OutlinedButton(onPressed: () => pick('adjust'), child: const Text('Usar la del servidor')),
-          FilledButton(onPressed: () => pick('accept'), child: const Text('Aceptar la del teléfono')),
+          if (one)
+            FilledButton(onPressed: () => pick('adjust'), child: const Text('Dejar esa hora'))
+          else ...[
+            OutlinedButton(onPressed: () => pick('adjust'), child: const Text('Usar la del servidor')),
+            FilledButton(onPressed: () => pick('accept'), child: const Text('Aceptar la del teléfono')),
+          ],
         ],
       );
     },

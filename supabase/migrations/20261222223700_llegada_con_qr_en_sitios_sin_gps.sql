@@ -29,6 +29,7 @@ create table private.site_entry_scans (
   photo_path text,
   distance_m real,
   fix_at timestamptz,
+  clock_bad boolean not null default false,  -- el reloj del teléfono no era de fiar: happened_at es la hora en que entró el aviso
   late text,               -- el aviso entró cuando ya no contaba, y por qué ("ya cubría Ana"); null = contó
   created_at timestamptz not null default now()   -- cuándo entró el aviso
 );
@@ -57,29 +58,56 @@ returns boolean language sql stable security definer set search_path to '' as $$
     from (select private.fix_inside(p_dist, (select s.radius_m from public.sites s where s.id = p_site), p_accuracy, p_mocked) as i) f
 $$;
 
--- Cuánto se equivoca el reloj del teléfono: la hora que tenía al enviar contra la del servidor. Menos de un minuto es el viaje del aviso.
-create or replace function private.phone_skew(p_sent timestamptz)
-returns interval language sql stable set search_path to '' as $$
-  select case when p_sent is null or abs(extract(epoch from now() - p_sent)) < 60 then interval '0' else now() - p_sent end
-$$;
-
--- La hora de una llegada (cubrir o iniciar turno), regla única: la del teléfono con su reloj corregido, nunca del futuro ni de
--- hace más de un día. Lo que se hizo sin internet conserva su hora aunque llegue horas después.
-create or replace function private.entry_at(p_at timestamptz, p_sent timestamptz default null)
-returns timestamptz language sql stable set search_path to '' as $$
-  select case when p_at is null then now() else greatest(least(p_at + private.phone_skew(p_sent), now()), now() - interval '24 hours') end
+-- La hora de una llegada (cubrir o iniciar turno), regla única. Lo que se hizo sin internet conserva su hora aunque llegue horas después,
+-- hasta un día; nunca es del futuro. p_at = la hora que marcaba el teléfono al tocar. p_clock = lo que dice de su reloj al enviar:
+--   age_s   = cuánto pasó desde el toque, medido con el contador interno de Android, que no cambia si alguien (o el propio Android) mueve la hora;
+--   sent    = la hora que marca al enviar: si no es la del servidor, su reloj está mal y se corrige por esa diferencia;
+--   good_at = la última vez, antes del toque, que el servidor vio qué hora era con ese teléfono.
+-- Con age_s la hora es segura. Sin él (se reinició, o es un APK anterior) una hora anterior a good_at, o del futuro, es imposible: el reloj estaba
+-- mal y ya lo corrigieron. Entonces no se inventa: vale la hora en que llegó el aviso (sure = false) y la administración la revisa.
+-- p_floor = otro momento que el servidor conoce y que fue antes del toque (cuándo dijo que cubría). Sin ninguno de los dos, se creen 2 horas.
+create or replace function private.entry_at(p_at timestamptz, p_clock jsonb default null, p_floor timestamptz default null, out at timestamptz, out sure boolean)
+returns record language sql stable set search_path to '' as $$
+  select case when x.ok then greatest(least(x.t, now()), now() - interval '24 hours') else now() end, x.ok
+    from (select y.t, y.age >= 0 or p_at is null
+                   or y.t between coalesce(greatest((p_clock ->> 'good_at')::timestamptz, p_floor), now() - interval '2 hours') - interval '1 minute'
+                              and now() + interval '1 minute' as ok
+            from (select z.age,
+                         case when p_at is null then now()
+                              when z.age >= 0 then case when abs(extract(epoch from now() - p_at) - z.age) < 60 then p_at else now() - make_interval(secs => z.age) end
+                              when abs(extract(epoch from now() - (p_clock ->> 'sent')::timestamptz)) >= 60 then p_at + (now() - (p_clock ->> 'sent')::timestamptz)
+                              else p_at end as t
+                    from (select coalesce((p_clock ->> 'age_s')::double precision, -1) as age) z) y) x
 $$;
 
 -- La última ubicación que mandó el teléfono: a qué distancia del sitio y de cuándo. Esa hora puede venir del satélite (exacta) o del
--- mismo reloj equivocado: en la duda, la más antigua, para no acusar a nadie por un reloj.
-create or replace function private.entry_last(p_site uuid, p_entry jsonb, p_at timestamptz, p_sent timestamptz)
+-- mismo reloj equivocado (p_tap = lo que marcaba al tocar, p_at = lo que era): en la duda, la más antigua, para no acusar a nadie por un reloj.
+create or replace function private.entry_last(p_site uuid, p_entry jsonb, p_at timestamptz, p_tap timestamptz)
 returns table (dist real, fix_at timestamptz) language sql stable security definer set search_path to '' as $$
   select case when x.f is not null then x.d end, case when x.d is not null then x.f end
     from (select private.photo_distance((p_entry -> 'last' ->> 'lat')::double precision, (p_entry -> 'last' ->> 'lng')::double precision, s.lat, s.lng)::real as d,
                  case when p_entry -> 'last' ->> 'at' is not null
-                      then least((p_entry -> 'last' ->> 'at')::timestamptz, (p_entry -> 'last' ->> 'at')::timestamptz + private.phone_skew(p_sent), p_at) end as f
+                      then least((p_entry -> 'last' ->> 'at')::timestamptz, (p_entry -> 'last' ->> 'at')::timestamptz + (p_at - coalesce(p_tap, p_at)), p_at) end as f
             from public.sites s where s.id = p_site) x
 $$;
+
+-- Cuándo cancelaron un turno, con la hora del servidor: shifts.updated_at la pone el navegador de quien edita y se mueve con cualquier cambio.
+create table private.shift_cancellations (
+  shift_id uuid primary key references public.shifts(id) on delete cascade,
+  cancelled_at timestamptz not null default now()
+);
+alter table private.shift_cancellations enable row level security;
+revoke all on private.shift_cancellations from public, anon, authenticated;
+create or replace function private.shift_cancelled_note() returns trigger language plpgsql security definer set search_path to '' as $$
+begin
+  if new.cancelled then
+    insert into private.shift_cancellations (shift_id) values (new.id)
+      on conflict (shift_id) do update set cancelled_at = excluded.cancelled_at;
+  end if;
+  return null;
+end $$;
+create trigger trg_shift_cancelled_note after update of cancelled on public.shifts
+  for each row when (new.cancelled is distinct from old.cancelled) execute function private.shift_cancelled_note();
 
 -- Cómo marcó en la entrada: 'qr' (el de este sitio, vigente a esa hora), 'bad' (otro QR o uno ya cambiado), 'no_qr' (tocó
 -- "No puedo leer el QR") u 'old_app' (una app que todavía no sabe escanear).
@@ -111,7 +139,7 @@ $$;
 -- Guarda la llegada y, si hace falta, abre su naranja. p_entry->'last' = última ubicación del teléfono {lat, lng, acc, at}.
 -- p_late = el aviso entró cuando ya no contaba, y por qué.
 create or replace function private.entry_scan_add(p_id uuid, p_user uuid, p_site uuid, p_shift uuid, p_what text, p_mode text,
-                                                  p_at timestamptz, p_photo text, p_entry jsonb, p_sent timestamptz, p_late text default null)
+                                                  p_at timestamptz, p_photo text, p_entry jsonb, p_tap timestamptz, p_sure boolean, p_late text default null)
 returns void language plpgsql security definer set search_path to '' as $$
 declare
   s public.sites%rowtype;
@@ -126,9 +154,9 @@ declare
 begin
   select * into s from public.sites where id = p_site;
   select * into p from public.profiles where id = p_user;
-  select l.dist, l.fix_at into v_dist, v_fix from private.entry_last(p_site, p_entry, p_at, p_sent) l;
-  insert into private.site_entry_scans (id, company_id, site_id, user_id, shift_id, what, mode, happened_at, photo_path, distance_m, fix_at, late)
-  values (p_id, s.company_id, p_site, p_user, p_shift, p_what, p_mode, p_at, p_photo, v_dist, v_fix, p_late)
+  select l.dist, l.fix_at into v_dist, v_fix from private.entry_last(p_site, p_entry, p_at, p_tap) l;
+  insert into private.site_entry_scans (id, company_id, site_id, user_id, shift_id, what, mode, happened_at, photo_path, distance_m, fix_at, clock_bad, late)
+  values (p_id, s.company_id, p_site, p_user, p_shift, p_what, p_mode, p_at, p_photo, v_dist, v_fix, not p_sure, p_late)
   on conflict (id) do nothing;
   if not found then return; end if;
   v_did := coalesce(p.full_name, 'Alguien') || case p_what when 'cover' then ' llegó a cubrir' else ' inició turno' end || ' a las ' || private.hora(s.company_id, p_at);
@@ -235,7 +263,7 @@ $$;
 create or replace function private.entry_scans_json(p_shift uuid, p_site uuid)
 returns jsonb language sql stable security definer set search_path to '' as $$
   select coalesce(jsonb_agg(jsonb_build_object('name', k.full_name, 'what', k.what, 'mode', k.mode, 'at', k.happened_at, 'received_at', k.created_at,
-           'late', k.late, 'no_shift', k.shift_id is null, 'photo_path', k.photo_path,
+           'clock_bad', k.clock_bad, 'late', k.late, 'no_shift', k.shift_id is null, 'photo_path', k.photo_path,
            'place', private.entry_place_text(k.distance_m, k.fix_at, k.happened_at)) order by k.ord), '[]'::jsonb)
     from (select e.*, x.full_name, row_number() over (order by case when p_shift is not null then e.happened_at end, e.happened_at desc) as ord
             from private.site_entry_scans e left join public.profiles x on x.id = e.user_id
@@ -423,7 +451,7 @@ $$;
 
 drop function public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real);
 
-CREATE OR REPLACE FUNCTION public.record_verification(p_client_id uuid, p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real, p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text, p_photo_path text, p_happened_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_phone_key uuid DEFAULT NULL::uuid, p_accuracy_m real DEFAULT NULL::real, p_entry jsonb DEFAULT NULL::jsonb, p_sent_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+CREATE OR REPLACE FUNCTION public.record_verification(p_client_id uuid, p_site_id uuid, p_device_id uuid, p_kind text, p_method text, p_face_score real, p_matched_guard_id uuid, p_lat double precision, p_lng double precision, p_fallback_reason text, p_photo_path text, p_happened_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_phone_key uuid DEFAULT NULL::uuid, p_accuracy_m real DEFAULT NULL::real, p_entry jsonb DEFAULT NULL::jsonb, p_clock jsonb DEFAULT NULL::jsonb)
  RETURNS TABLE(r_id uuid, r_within boolean, r_flagged boolean, r_reason text)
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -441,7 +469,9 @@ declare
   v_qr_site boolean := false;
   v_proof text := 'gps';   -- qué prueba que está en el puesto: 'gps', 'qr' (la entrada, R18) o 'selfie' (sin ubicación, R5)
   v_entry text;            -- cómo entró con el QR de la entrada (null = aquí no aplica)
-  v_at timestamptz := private.entry_at(p_happened_at, p_sent_at);
+  v_at timestamptz;
+  v_sure boolean;          -- ¿esa hora es de fiar? Si no, es la de llegada del aviso y queda "Reloj por revisar"
+  v_arrival public.shift_events%rowtype;
 begin
   if p_client_id is not null then
     select * into v from public.shift_verifications where client_id = p_client_id;
@@ -453,6 +483,7 @@ begin
       return;
     end if;
   end if;
+  select t.at, t.sure into v_at, v_sure from private.entry_at(p_happened_at, p_clock) t;
   select p.company_id into v_co from public.profiles p where p.id = (select auth.uid());
   v_strict := p_kind = 'shift_start' and private.shift_rule(v_co, 'strict_start');
 
@@ -521,13 +552,19 @@ begin
            detail = 'Inició turno SIN ubicación (GPS apagado, sin señal o muy impreciso), con selfie en el puesto. '
                     || case when private.site_without_gps(p_site_id)
                             then (select 'Teléfono: ' || private.entry_place_text(coalesce(l.dist, v_dist::real), case when l.dist is null then v_at else l.fix_at end, v_at)
-                                    from private.entry_last(p_site_id, p_entry, v_at, p_sent_at) l) || '. Este sitio trabaja sin GPS: revise la foto.'
+                                    from private.entry_last(p_site_id, p_entry, v_at, p_happened_at) l) || '. Este sitio trabaja sin GPS: revise la foto.'
                             else 'Se confirma con su primera ubicación; si pasan 10 minutos sin ubicación pasa a roja.' end
      where source = 'verification' and source_id = rec.r_id;
   end if;
+  select * into v_arrival from public.shift_events e where e.event = 'arrival' and e.source_id = rec.r_id;
+  if v_arrival.id is not null and not v_sure then
+    perform private.shift_apply(v_arrival.shift_id, 'clock_flag', 'app', now(), v_arrival.guard_id,
+      'El teléfono marcaba ' || private.hora(v_co, p_happened_at) || ' y no se puede comprobar: se anotó la hora en que llegó el aviso.',
+      null, v_arrival.id, v_arrival.guard_id, p_site_id, null, null, null, v_arrival.id);
+  end if;
   if v_entry is not null then
     perform private.entry_scan_add(coalesce(p_client_id, rec.r_id), (select auth.uid()), p_site_id,
-      (select e.shift_id from public.shift_events e where e.event = 'arrival' and e.source_id = rec.r_id), 'start', v_entry, v_at, p_photo_path, p_entry, p_sent_at);
+      v_arrival.shift_id, 'start', v_entry, v_at, p_photo_path, p_entry, p_happened_at, v_sure);
   end if;
   return query select rec.r_id, rec.r_within, rec.r_flagged, rec.r_reason;
 end $function$
@@ -848,7 +885,7 @@ $function$
 
 drop function public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text);
 
-CREATE OR REPLACE FUNCTION public.shift_cover_arrive(p_shift uuid, p_lat double precision, p_lng double precision, p_accuracy_m real DEFAULT NULL::real, p_is_mocked boolean DEFAULT NULL::boolean, p_ticket text DEFAULT NULL::text, p_entry jsonb DEFAULT NULL::jsonb, p_sent_at timestamptz DEFAULT NULL::timestamptz)
+CREATE OR REPLACE FUNCTION public.shift_cover_arrive(p_shift uuid, p_lat double precision, p_lng double precision, p_accuracy_m real DEFAULT NULL::real, p_is_mocked boolean DEFAULT NULL::boolean, p_ticket text DEFAULT NULL::text, p_entry jsonb DEFAULT NULL::jsonb, p_clock jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -868,7 +905,9 @@ declare
   -- puede marcar sin ubicación (R17). El APK anterior no la manda (null): le vale solo con GPS adentro.
   v_no_gps boolean;
   v_entry text;            -- cómo entró con el QR de la entrada (null = aquí no aplica)
-  v_at timestamptz := private.entry_at((p_entry ->> 'at')::timestamptz, p_sent_at);
+  v_tap timestamptz := (p_entry ->> 'at')::timestamptz;
+  v_at timestamptz;
+  v_sure boolean;          -- ¿esa hora es de fiar? (private.entry_at)
   v_eid uuid := coalesce((p_entry ->> 'id')::uuid, gen_random_uuid());
   v_photo text;
   v_scanned boolean;       -- marcó en la entrada (con el QR o con "No puedo leer el QR"): ese hecho se guarda aunque ya no cuente
@@ -888,6 +927,8 @@ begin
   if exists (select 1 from private.site_entry_scans x where x.id = v_eid and x.user_id = v_uid) then
     return jsonb_build_object('ok', true, 'already', true, 'photo_path', (select x.photo_path from private.site_entry_scans x where x.id = v_eid));
   end if;
+  select t.at, t.sure into v_at, v_sure
+    from private.entry_at(v_tap, p_clock, (select max(e.happened_at) from public.shift_events e where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = v_uid)) t;
   v_scanned := p_entry is not null and not v_ask and not coalesce(p_is_mocked, false) and not coalesce((p_entry ->> 'mocked')::boolean, false)
                and private.entry_mode(v_site.id, p_entry, v_at) in ('qr', 'no_qr');
   v_photo := case when coalesce((p_entry ->> 'photo')::boolean, false) then v_site.company_id::text || '/' || v_site.id::text || '/' || v_eid::text || '.jpg' end;
@@ -904,7 +945,7 @@ begin
   elsif exists (select 1 from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = cov.id) then
     -- El GPS lo marcó antes de que entrara el escaneo: la hora en que escaneó también se guarda.
     if v_scanned then
-      perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, p_sent_at);
+      perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, v_tap, v_sure);
     end if;
     return jsonb_build_object('ok', true, 'already', true, 'photo_path', case when v_scanned then v_photo end);
   elsif sh.cancelled then
@@ -912,11 +953,11 @@ begin
       raise exception 'La administración canceló este turno: ya no hay que cubrirlo.' using errcode = '22023';
     end if;
     -- Ya había llegado cuando lo cancelaron: sigue contando (R17). Sin la llave del teléfono nadie sabría si se va: solo se anota.
-    if v_at > sh.updated_at or not v_app then v_late := 'el turno ya estaba cancelado'; end if;
+    if not v_app or not exists (select 1 from private.shift_cancellations c where c.shift_id = p_shift and v_at <= c.cancelled_at) then v_late := 'el turno ya estaba cancelado'; end if;
   end if;
   if v_late is not null then
     select full_name into v_name from public.profiles where id = v_uid;
-    perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, p_sent_at, v_late);
+    perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, v_tap, v_sure, v_late);
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
            coalesce(v_name, 'Quien cubría') || ' marcó su llegada en la entrada a las ' || private.hora(v_site.company_id, v_at)
@@ -974,7 +1015,7 @@ begin
     return jsonb_build_object('ok', true, 'already', true);
   end if;
   if v_entry is not null then
-    perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', v_entry, greatest(v_at, cov.happened_at), v_photo, p_entry, p_sent_at);
+    perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', v_entry, greatest(v_at, cov.happened_at), v_photo, p_entry, v_tap, v_sure);
   end if;
   return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now(),
     'photo_path', case when v_entry is not null then v_photo end);
@@ -982,16 +1023,16 @@ end $function$
 ;
 
 
-revoke all on function private.site_uses_entry_qr(uuid), private.site_fix_inside(uuid, real, real, boolean), private.phone_skew(timestamptz), private.entry_at(timestamptz, timestamptz),
+revoke all on function private.site_uses_entry_qr(uuid), private.site_fix_inside(uuid, real, real, boolean), private.entry_at(timestamptz, jsonb, timestamptz), private.shift_cancelled_note(),
   private.entry_last(uuid, jsonb, timestamptz, timestamptz), private.entry_scans_json(uuid, uuid), private.entry_alert(public.alerts),
   private.entry_mode(uuid, jsonb, timestamptz), private.entry_place_text(real, timestamptz, timestamptz),
-  private.entry_scan_add(uuid, uuid, uuid, uuid, text, text, timestamptz, text, jsonb, timestamptz, text),
+  private.entry_scan_add(uuid, uuid, uuid, uuid, text, text, timestamptz, text, jsonb, timestamptz, boolean, text),
   private.entry_alert_open(public.sites, public.profiles, uuid, text, text, text),
   private.register_verification_do(uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, text, uuid, timestamptz, boolean),
   private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text) from public, anon, authenticated;
 revoke all on function public.site_entry_qr(uuid), public.site_entry_qr_new(uuid), public.my_entry_qr(), public.shift_entry_scans(uuid), public.site_entry_scans(uuid),
-  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb, timestamptz),
-  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb, timestamptz) from public, anon;
+  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb, jsonb),
+  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb, jsonb) from public, anon;
 grant execute on function public.site_entry_qr(uuid), public.site_entry_qr_new(uuid), public.my_entry_qr(), public.shift_entry_scans(uuid), public.site_entry_scans(uuid),
-  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb, timestamptz),
-  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb, timestamptz) to authenticated;
+  public.shift_cover_arrive(uuid, double precision, double precision, real, boolean, text, jsonb, jsonb),
+  public.record_verification(uuid, uuid, uuid, text, text, real, uuid, double precision, double precision, text, text, timestamptz, uuid, real, jsonb, jsonb) to authenticated;

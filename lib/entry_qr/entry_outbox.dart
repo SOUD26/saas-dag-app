@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../errors/error_reporter.dart';
 import '../panic/panic_ticket.dart';
+import '../phone_clock.dart';
 import '../place.dart';
 import '../screens/guard/files.dart';
 import '../screens/guard/phone_gate.dart' show PhoneId;
@@ -14,7 +15,7 @@ import '../supabase.dart';
 
 /// "Llegué a cubrir" en el servidor (shift_cover_arrive), con la llave de este teléfono. Si la guardada ya no vale, pide otra y lo
 /// intenta una vez más. Sin red lanza el error de red.
-Future<Map<String, dynamic>> sendCoverArrival(String shiftId, Place place, Map<String, dynamic> entry) async {
+Future<Map<String, dynamic>> sendCoverArrival(String shiftId, Place place, Map<String, dynamic> entry, {Map<String, dynamic>? clock}) async {
   final uid = supabase.auth.currentUser?.id;
   if (uid == null) throw StateError('sin sesión');
   Future<Map<String, dynamic>> send() async => Map<String, dynamic>.from(await supabase.rpc('shift_cover_arrive', params: {
@@ -26,7 +27,7 @@ Future<Map<String, dynamic>> sendCoverArrival(String shiftId, Place place, Map<S
         // Vacía = todavía no tiene llave: el servidor contesta need_key y se pide una.
         'p_ticket': await PanicTicket.tokenFor(uid) ?? '',
         'p_entry': entry,
-        'p_sent_at': DateTime.now().toUtc().toIso8601String(), // con esto el servidor corrige un reloj equivocado
+        'p_clock': await PhoneClock.toSend(clock), // con esto el servidor sabe a qué hora fue aunque el reloj esté mal
       }).timeout(const Duration(seconds: 20)) as Map);
   final r = await send();
   if (r['need_key'] != true) return r;
@@ -91,6 +92,7 @@ class EntryOutbox {
         final item = <String, dynamic>{
           'id': id, 'shift_id': shiftId, 'entry': entry, 'photo': photo,
           'lat': place.lat, 'lng': place.lng, 'acc': place.accuracyM, 'mocked': place.mocked,
+          'clock': await PhoneClock.stamp(),
         };
         await _write(key, [...await _read(key), item]);
         return _send(key, item);
@@ -120,7 +122,8 @@ class EntryOutbox {
                 lng: (item['lng'] as num?)?.toDouble(),
                 accuracyM: (item['acc'] as num?)?.toDouble(),
                 mocked: item['mocked'] as bool?),
-            Map<String, dynamic>.from(item['entry'] as Map));
+            Map<String, dynamic>.from(item['entry'] as Map),
+            clock: (item['clock'] as Map?)?.cast<String, dynamic>());
         if (r['need_key'] == true) return (state: EntryState.waiting, message: '${r['message']}');
         if (r['ok'] != true) {
           await _drop(key, item);
