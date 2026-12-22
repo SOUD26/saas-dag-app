@@ -8,6 +8,8 @@ module.exports = async (aud) => {
   for (const g of [ga, gb]) await g.preparar(admin);
   const idSup = (await supervisor.ya()).id;
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id], [idSup]);
+  // El supervisor ve un solo sitio: así "Abrir el sitio" en su Inicio no tiene pierde.
+  for (const x of await admin.get('sites?name=in.("PRUEBA Sitio A","PRUEBA Sitio B")&select=id')) await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] });
   const garita = S.puesto('Garita principal'), porton = S.puesto('Portón');
   const rojas = async () => (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.title === 'Puesto sin guarda' && !a.review_pending);
   const cerrarApi = async (g) => {
@@ -54,7 +56,7 @@ module.exports = async (aud) => {
     await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm, sup], async () => {
       await ga.iniciar(S.id); await ga.puesto(garita);
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
-      const abiertas = await alertas(admin, S, '&case_state=neq.closed');
+      const abiertas = await alertas(admin, S, '&case_state=neq.closed&source=eq.relief');
       if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir: ${JSON.stringify(abiertas)}`);
       await pantalla(adm, /Alertas/); await ui.see(adm, /PRUEBA Pendientes/); await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta/);
       return abiertas.map((a) => `${a.title} (${a.severity}, ${a.cover_state})`).join('; ');

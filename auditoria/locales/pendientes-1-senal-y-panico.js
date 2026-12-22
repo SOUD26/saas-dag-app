@@ -149,14 +149,14 @@ module.exports = async (aud) => {
       const c = await ga.rpc('guard_context', {}); const n = await ga.rpc('guard_pending_report_count', {});
       const juntos = JSON.stringify(c);
       if (n < 2 || !juntos.includes(p1) || !juntos.includes(p2)) throw new Error(`el teléfono recibe ${n} pendientes`);
-      return `${n} pendientes en la base (el guarda de la copia puede traer viejos)`;
+      return `${n} pendientes`;
     });
     for (const id of [p1, p2]) await ga.rpc('submit_incident_report', { p_id: uuid(), p_site_id: S.id, p_panic_id: id, p_data: { what: 'Prueba de Claude', injured: false, shots: false }, p_happened_at: new Date().toISOString() }).catch((e) => aud.anota(`  - informe: ${e.message.slice(0, 150)}`));
 
     await paso('197-7 El relevo no llega: a los 30 min la roja dice quién sigue en el puesto', [], async () => {
       const a = await esperar('nace la roja de los 30 min', async () => (await alertas(admin, R)).find((x) => /^El relevo no llegó \(30 min\)/.test(x.title)), { max: Math.max(60, (empieza + 36 * 60e3 - Date.now()) / 1000), cada: 10 });
       if (a.severity !== 'red' || !a.title.includes(gb.nombre)) throw new Error(JSON.stringify(a));
-      return `"${a.title}" a los ${((new Date(a.created_at) - empieza) / 60e3).toFixed(1)} min`;
+      return `"${a.title}" a los ${((Date.now() - empieza) / 60e3).toFixed(1)} min`;
     });
     await pantalla(sup, /Alertas/); await aud.captura(sup, '197-7-supervisor');
   } finally {
