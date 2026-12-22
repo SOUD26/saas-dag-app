@@ -1,10 +1,10 @@
-// Corre UN guion de auditoria/guiones/ en el staging. Lo llama el flujo auditoria-staging (no correr a mano:
-// desde un contenedor de hilo no se llega a Supabase, y la clave solo existe en el CI).
+// Corre UN guion: los de auditoria/guiones/ en el staging (flujo auditoria-staging) y los de auditoria/locales/ en una base
+// nueva por corrida (flujo auditoria-local). No correr a mano: la clave solo existe en el CI.
 const path = require('path');
 const aud = require('./lib');
 const nombre = process.argv[2];
-if (!nombre || !/^auditoria\/guiones\/[a-z0-9-]+\.js$/.test(nombre)) {
-  console.error('Uso: node auditoria/correr.js auditoria/guiones/<nombre>.js'); process.exit(2);
+if (!nombre || !/^auditoria\/(guiones|locales)\/[a-z0-9-]+\.js$/.test(nombre)) {
+  console.error('Uso: node auditoria/correr.js auditoria/(guiones|locales)/<nombre>.js'); process.exit(2);
 }
 (async () => {
   await aud._lanzar();
