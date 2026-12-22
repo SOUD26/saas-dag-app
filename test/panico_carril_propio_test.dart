@@ -5,12 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
+import 'package:saas_dag_app/panic/fresh_contacts.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
+import 'package:saas_dag_app/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// PR 4 del plan de arreglos: el pánico del guarda sale por su carril y la pantalla no dice lo que no pasó.
@@ -26,7 +29,7 @@ void main() {
     });
 
     test('el mensaje saliendo no es mensaje enviado', () {
-      final p = PanicProgress(pressedAt: t0, smsSending: true);
+      final p = PanicProgress(pressedAt: t0, smsSending: 3);
       expect(p.title, 'ENVIANDO POR MENSAJE…');
       expect(p.title, isNot(contains('ENVIADO')));
     });
@@ -48,8 +51,39 @@ void main() {
       expect(r.detail, contains('enviado a 3, confirmado a 1'));
     });
 
+    group('los que faltan no se callan (nota M1 del PR 191)', () {
+      PanicProgress p({int ok = 1, int sent = 1, int noLine = 0, int dropped = 0, int sending = 0, int unknown = 0, bool retrying = false, String fail = ''}) =>
+          PanicProgress(
+              pressedAt: t0, smsOk: ok, smsSent: sent, smsMissing: noLine + dropped, smsNoLine: noLine,
+              smsSending: sending, smsUnknown: unknown, smsRetrying: retrying, smsFail: fail);
+
+      test('1 confirmado y 2 sin línea: dice cuántos faltan y por qué, llegue o no por internet', () {
+        final a = p(noLine: 2, retrying: true);
+        for (final x in [a, a.copyWith(receivedAt: t0)]) {
+          expect(x.detail, contains('enviado a 1, confirmado a 1, faltan 2 (no hay línea, se sigue intentando).'));
+        }
+      });
+
+      test('cuando ya no se intenta, no dice que se sigue intentando', () {
+        final d = p(noLine: 1).copyWith(receivedAt: t0).detail;
+        expect(d, contains('falta 1 (no hubo línea)'));
+        expect(d, isNot(contains('intentando')));
+      });
+
+      test('cada grupo con su nombre: saliendo no es faltar, y lo que no se sabe se dice', () {
+        expect(p(sending: 2).detail, contains('enviado a 1, confirmado a 1, 2 saliendo.'));
+        expect(p(sending: 2).detail, isNot(contains('falta')));
+        expect(p(dropped: 1, unknown: 1).detail, contains('falta 1, 1 sin saber si salió.'));
+      });
+
+      test('recibido por internet y el mensaje no le salió a nadie: también se dice', () {
+        final d = p(ok: 0, sent: 0, noLine: 3, retrying: true, fail: 'linea').copyWith(receivedAt: t0).detail;
+        expect(d, contains('Mensaje de texto: no ha salido, faltan 3'));
+      });
+    });
+
     test('recién entregados y sin respuesta: no cuenta como enviado (puede no haber línea)', () {
-      final p = PanicProgress(pressedAt: t0, smsSent: 3, smsSending: true);
+      final p = PanicProgress(pressedAt: t0, smsSending: 3);
       expect(p.title, 'ENVIANDO POR MENSAJE…');
       expect(p.detail, isNot(contains('enviado a')));
     });
@@ -129,7 +163,7 @@ void main() {
 
   test('la lista de números tiene su propio reloj: vieja a los 5 min, o si cambia el guarda o el sitio', () {
     bool old(DateTime? at, String? who, int min) =>
-        PanicLane.contactsOld(freshAt: at, freshFor: who, now: 'g/casa', at: t0.add(Duration(minutes: min)));
+        FreshContacts.old(freshAt: at, freshFor: who, now: 'g/casa', at: t0.add(Duration(minutes: min)));
     expect(old(null, null, 0), isTrue);
     expect(old(t0, 'g/casa', 4), isFalse);
     expect(old(t0, 'g/casa', 5), isTrue);
@@ -172,6 +206,26 @@ void main() {
     Future<void> show(Map<String, dynamic>? p) => tester.pumpWidget(MaterialApp(home: Scaffold(body: CasePanicSms(panic: p))));
     await show({'sms_total': 3, 'sms_confirmed': 1, 'sms_at': null});
     expect(find.textContaining('enviado a 3, confirmado a 1'), findsOneWidget);
+    expect(find.textContaining('falta'), findsNothing); // APK anterior: no dice los que faltan
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': '2020-03-05T14:05:00'});
+    expect(find.textContaining('enviado a 1, confirmado a 1, faltan 2. A quien falta no le había salido: llame'), findsOneWidget);
+    // La frase entera, como se lee: con fecha si es de otro día y "hoy" si es de hoy.
+    String line(String when) => 'Mensaje de texto del teléfono (cuenta: $when): enviado a 1, confirmado a 1, faltan 2. '
+        'A quien falta no le había salido: llame para asegurarse';
+    expect(find.text(line('05/03 ${timeOf(DateTime(2020, 3, 5, 14, 5))}')), findsOneWidget);
+    final now = DateTime.now();
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': now.toIso8601String()});
+    expect(find.text(line('hoy ${timeOf(now)}')), findsOneWidget);
+    // Revisión del PR 201 (F2): 2 saliendo. El 2026-12-22 llegaron los 3 y la red solo confirmó 1.
+    await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_sending': 2, 'sms_missing': 0, 'sms_told_at': '2026-12-22T14:05:00'});
+    final going = tester.widget<Text>(find.textContaining('enviado a 1, confirmado a 1, 2 saliendo'));
+    expect(going.data, isNot(matches('salido|falta|llame')));
+    expect(going.style!.color, AppColors.ink);
+    await show({'sms_total': 2, 'sms_confirmed': 2, 'sms_unknown': 1});
+    expect(find.textContaining('1 sin saber si salió. Puede que sí'), findsOneWidget);
+    await show({'sms_total': 0, 'sms_confirmed': 0, 'sms_missing': 3, 'sms_at': null});
+    expect(find.textContaining('no ha salido, faltan 3'), findsOneWidget);
+    expect(find.textContaining('Puede que sí'), findsNothing);
     await show({'sms_total': null, 'sms_confirmed': null});
     expect(find.byType(Text), findsNothing);
   });

@@ -87,7 +87,8 @@ class CaseRings extends StatelessWidget {
   }
 }
 
-/// El SMS de respaldo que mandó el teléfono de quien presionó el pánico: a cuántos se mandó y a cuántos lo confirmó la red.
+/// El SMS de respaldo que mandó el teléfono de quien presionó el pánico: a cuántos se mandó, a cuántos lo confirmó la red y
+/// a cuántos no les ha salido.
 /// Lo cuenta el teléfono (`panic_events.sms_*`); si no mandó SMS o no lo ha dicho, no se muestra nada.
 class CasePanicSms extends StatelessWidget {
   const CasePanicSms({super.key, required this.panic});
@@ -95,22 +96,27 @@ class CasePanicSms extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sent = (panic?['sms_total'] as num?)?.toInt() ?? 0;
-    if (sent == 0) return const SizedBox.shrink();
-    final ok = (panic?['sms_confirmed'] as num?)?.toInt() ?? 0;
-    final none = ok == 0; // que falte alguno es normal: la red no siempre avisa
-    final color = none ? AppColors.danger : AppColors.ink;
+    int n(String k) => (panic?['sms_$k'] as num?)?.toInt() ?? 0;
+    final (ok, sent, sending, missing, unknown) = (n('confirmed'), n('total'), n('sending'), n('missing'), n('unknown'));
+    final count = panicSmsCount(ok: ok, sent: sent, sending: sending, missing: missing, unknown: unknown);
+    if (count.isEmpty) return const SizedBox.shrink();
+    // Que falte confirmar, o que esté saliendo, es normal. Solo preocupa a quien no le salió o no se sabe.
+    final none = ok == 0;
+    final alarm = none || missing + unknown > 0;
+    final color = none ? AppColors.danger : (alarm ? AppColors.warn : AppColors.ink);
+    // Es lo que el teléfono sabía a esa hora: si se queda sin señal o le cierran la app, no hay cuenta nueva.
+    final at = panic?['sms_told_at'] as String?;
+    final advice = missing > 0
+        ? '. A quien falta no le había salido: llame para asegurarse'
+        : (unknown > 0 || none ? '. Puede que sí les haya llegado: llame para asegurarse' : '');
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(none ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
+        Icon(alarm ? Icons.sms_failed_outlined : Icons.sms_outlined, size: 16, color: color),
         const SizedBox(width: 6),
         Expanded(
-          child: Text(
-              'Mensaje de texto del teléfono: ${panicSmsCount(ok, sent)}'
-              '${none ? '. Puede que sí les haya llegado: llame para asegurarse' : ''}'
-              '${panic?['sms_at'] == null ? '' : ' · ${chatTime(panic!['sms_at'] as String?)}'}',
-              style: TextStyle(fontSize: 13, color: color, fontWeight: none ? FontWeight.w800 : FontWeight.w500)),
+          child: Text('Mensaje de texto del teléfono${at == null ? '' : ' (cuenta: ${chatTime(at)})'}: $count$advice',
+              style: TextStyle(fontSize: 13, color: color, fontWeight: alarm ? FontWeight.w800 : FontWeight.w500)),
         ),
       ]),
     );

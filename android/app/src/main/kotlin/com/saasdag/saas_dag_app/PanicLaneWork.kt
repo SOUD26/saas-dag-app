@@ -40,11 +40,11 @@ object PanicLaneWork {
         for (o in PanicLaneStore.all(c)) {
             val now = System.currentTimeMillis()
             val online = PanicLaneNet.online(c)
-            var step = PanicLaneRule.next(PanicLaneStore.rule(o), now, online)
+            var step = PanicLaneRule.next(PanicLaneStore.rule(o, now), now, online)
             if (step == PanicLaneRule.Step.SMS_NOT_RECEIVED || step == PanicLaneRule.Step.SMS_UNATTENDED) {
                 sms(c, o, o.optString(if (step == PanicLaneRule.Step.SMS_NOT_RECEIVED) "sms_not_received" else "sms_unattended"), now)
                 // En la misma vuelta sigue con internet: el SMS no le quita el turno.
-                step = PanicLaneStore.get(c, o.optString("id"))?.let { PanicLaneRule.next(PanicLaneStore.rule(it), now, online) } ?: step
+                step = PanicLaneStore.get(c, o.optString("id"))?.let { PanicLaneRule.next(PanicLaneStore.rule(it, now), now, online) } ?: step
             }
             when (step) {
                 PanicLaneRule.Step.SEND -> send(c, o)
@@ -119,17 +119,20 @@ object PanicLaneWork {
         }
     }
 
-    /** Le dice al caso a cuántos se les mandó el SMS y a cuántos se les confirmó (lo ven supervisor, monitoreo y administración). */
+    /** Le dice al caso a cuántos se les mandó el SMS, a cuántos se les confirmó y cuántos faltan (lo ven supervisor, monitoreo y administración). */
     private fun report(c: Context, o: JSONObject) = online("contar", o.optString("id")) {
         val id = o.optString("id")
-        val fresh = PanicLaneStore.update(c, id) { it.put("report_tried_at", System.currentTimeMillis()) } ?: return@online
-        val count = PanicLaneStore.smsCount(fresh)
-        val (ok, total) = count.split("/").map { it.toInt() }
+        val now = System.currentTimeMillis()
+        val fresh = PanicLaneStore.update(c, id) { it.put("report_tried_at", now) } ?: return@online
+        val t = PanicLaneStore.smsTally(fresh, now)
+        if (!t.telling) return@online
+        val count = PanicLaneStore.smsCount(t)
         val ticket = PanicLaneStore.ticketFor(c, o)
         val answer = if (ticket.isNullOrEmpty()) PanicLaneRule.Answer.KEY_BAD else {
             val at = fresh.optLong("sms_at")
-            val r = PanicLaneNet.rpc(c, "panic_lane_sms", JSONObject().put("p_ticket", ticket).put("p_id", id).put("p_confirmed", ok)
-                .put("p_total", total).put("p_at", if (at > 0L) PanicLaneNet.iso(at) else JSONObject.NULL)) ?: return@online
+            val r = PanicLaneNet.rpc(c, "panic_lane_sms", JSONObject().put("p_ticket", ticket).put("p_id", id).put("p_confirmed", t.confirmed)
+                .put("p_total", t.sent).put("p_sending", t.sending).put("p_missing", t.missing)
+                .put("p_unknown", t.unknown).put("p_rev", t.rev).put("p_at", if (at > 0L) PanicLaneNet.iso(at) else JSONObject.NULL)) ?: return@online
             PanicLaneRule.answer(r.code, text(r.body, "code"))
         }
         // Un "no" de la base no cambia por insistir: esa cuenta se da por dicha. Lo demás se reintenta en 10 s.
@@ -147,8 +150,11 @@ object PanicLaneWork {
             PanicLaneStore.update(c, id) { it.put("sms_impossible", true).put("sms_fail", problem) }
             return
         }
-        for (h in PanicLaneStore.smsToHand(c, id, now)) {
-            if (!PanicLaneNet.handSms(c, id, h.index, h.attempt, h.number, text)) {
+        for (i in PanicLaneStore.smsDue(c, id, now)) {
+            val h = PanicLaneStore.smsToHand(c, id, i, now) ?: continue
+            if (PanicLaneNet.handSms(c, id, h.index, h.attempt, h.number, text)) {
+                PanicLaneStore.smsHanded(c, id, h.index, h.attempt)
+            } else {
                 PanicLaneStore.smsAnswered(c, id, h.index, h.attempt, PanicLaneRule.SmsState.REJECTED)
             }
         }
