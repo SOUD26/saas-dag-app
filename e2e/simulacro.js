@@ -132,9 +132,9 @@ async function escribir(p, textoNota) {
     }
     for (const per of todos) {
       // Recién cargada, el navegador no deja sonar hasta que haya un toque: la franja lo dice en rojo.
-      const t = await ui.see(per, /Este navegador todavía NO suena|El sonido está en pausa|notificaciones están bloqueadas|Falta permitir las notificaciones/, { timeout: 30000 });
+      const t = await ui.see(per, /Este navegador todavía NO suena|Sin sonido: una alarma ahora no se oye|notificaciones están bloqueadas|Falta permitir las notificaciones/, { timeout: 30000 });
       if (/Este navegador todavía NO suena/.test(t)) await ui.tap(per, 'Activar sonido y avisos', { wait: 1500 });
-      else if (/El sonido está en pausa/.test(t)) await ui.tap(per, 'Activar sonido', { wait: 1500 });
+      else if (/Sin sonido: una alarma ahora no se oye/.test(t)) await ui.tap(per, 'Activar sonido', { wait: 1500 });
       // El navegador de la prueba no permite notificaciones: con sonido, la franja debe decir justo eso (nunca "todo bien").
       await ui.see(per, /Las notificaciones están bloqueadas en este navegador|Este navegador suena con pánicos/, { timeout: 20000 });
     }
@@ -333,7 +333,8 @@ async function escribir(p, textoNota) {
   await paso('10. Supervisor toca "Voy en camino" y luego "Llegué al sitio" (GPS): "La ayuda llegó" y se apaga', [sup, mon, adm], async () => {
     await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
     await ui.see(sup, /AYUDA EN CAMINO/);
-    await verRefrescando(mon, /Lo atiende: PRUEBA Supervisor/, { timeout: 40000 }).catch(async () => { await ui.see(mon, /Lo atiende: PRUEBA Supervisor|PÁNICO/); });
+    // Monitoreo lee quién va (franja roja fija de arriba).
+    await ui.see(mon, /PÁNICO · ATENDIDO \(PRUEBA Supervisor[^)]*va en camino\)/, { timeout: 45000 });
     await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
     await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);

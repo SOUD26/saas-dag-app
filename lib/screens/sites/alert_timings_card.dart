@@ -20,7 +20,7 @@ const _explain = {
 };
 
 /// Tiempos que se ofrecen (en segundos); solo los que caben en los límites del servidor.
-const _steps = [30, 60, 120, 180, 300, 360, 420, 600, 900, 1200, 1800, 2400, 3600, 5400, 7200];
+const _steps = [30, 60, 120, 180, 300, 360, 420, 600, 660, 900, 1200, 1800, 2400, 3600, 5400, 7200];
 
 String fmtSeconds(int s) {
   if (s < 60) return '$s segundos';

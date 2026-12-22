@@ -225,17 +225,17 @@ Future<String?> _askPin(BuildContext context, String name) {
                     set(() => pin += d);
                     if (pin.length == 4) Navigator.pop(ctx, pin);
                   },
-                  child: Text(d, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+                  child: Text(d, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
                 ),
               ),
             );
         return AlertDialog(
-          title: Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+          title: Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(pin.isEmpty ? 'Ponga su PIN' : '●' * pin.length,
-                  style: const TextStyle(fontSize: 32, letterSpacing: 10, fontWeight: FontWeight.w900)),
+                  style: const TextStyle(fontSize: 32, letterSpacing: 10, fontWeight: FontWeight.w700)),
               const SizedBox(height: 12),
               for (final row in const [
                 ['1', '2', '3'],
@@ -347,7 +347,7 @@ class _GateInsidePageState extends State<_GateInsidePage> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(_title(e), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                    child: Text(_title(e), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: 1)),
                   ),
                   if (!e.synced) const Icon(Icons.cloud_off_rounded, color: gAmber, size: 26),
                 ]),
@@ -425,7 +425,7 @@ class _CamerasPageState extends State<_CamerasPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+          Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
           const SizedBox(height: 10),
           option('', 'Elegir foto o cámara del dispositivo'),
           for (final c in cams) option(c.id, c.label),

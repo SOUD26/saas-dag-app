@@ -181,7 +181,7 @@ class _WebcamPageState extends State<_WebcamPage> {
                   style: FilledButton.styleFrom(backgroundColor: gGreen, minimumSize: const Size(0, 64)),
                   onPressed: _ready && !_busy ? _take : null,
                   icon: const Icon(Icons.photo_camera_rounded, size: 30),
-                  label: const Text('Tomar', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                  label: const Text('Tomar', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 ),
               ),
             ],

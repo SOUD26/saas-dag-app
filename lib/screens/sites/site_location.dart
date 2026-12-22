@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,52 +10,48 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import 'share_location.dart';
 
-/// Abre el punto en Google Maps (como ruta hacia allá si el teléfono lo permite).
-Future<void> openInGoogleMaps(BuildContext context, double lat, double lng) =>
-    _open(context, Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng'), 'Google Maps');
+/// Enlace `geo:` del punto: el teléfono pregunta con qué abrirlo (Maps, Waze o la que tenga la persona).
+Uri geoLink(double lat, double lng) => Uri.parse('geo:$lat,$lng?q=$lat,$lng');
 
-/// Abre el punto en Waze, listo para navegar.
-Future<void> openInWaze(BuildContext context, double lat, double lng) =>
-    _open(context, Uri.parse('https://waze.com/ul?ll=$lat,$lng&navigate=yes'), 'Waze');
+/// Respaldo donde no hay enlace `geo:` (computadora, iPhone): Google Maps en el navegador, con la ruta hacia allá.
+Uri webMapLink(double lat, double lng) => Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
 
-Future<void> _open(BuildContext context, Uri uri, String app) async {
-  var ok = false;
-  try {
-    ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  } catch (_) {}
-  if (!ok && context.mounted) toast(context, 'No se pudo abrir $app en este teléfono.');
+/// Abre el punto en la app de mapas que elija la persona. Única manera de abrir una ubicación en toda la app.
+Future<void> openLocation(BuildContext context, double lat, double lng) async {
+  for (final uri in [if (defaultTargetPlatform == TargetPlatform.android) geoLink(lat, lng), webMapLink(lat, lng)]) {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Este teléfono no tiene con qué abrir ese enlace: sigue con el próximo y, si ninguno abre, se avisa abajo.
+    }
+  }
+  if (context.mounted) toast(context, 'No se pudo abrir el mapa en este teléfono.');
 }
 
-/// Botones "Google Maps" y "Waze" para un punto. Si no hay coordenadas, no muestra nada.
-class MapButtons extends StatelessWidget {
-  const MapButtons({super.key, required this.lat, required this.lng, this.big = false, this.light = false});
+/// El único botón de ubicación: "Ubicación". Maps o Waze lo elige la persona al tocarlo.
+class LocationButton extends StatelessWidget {
+  const LocationButton({super.key, required this.lat, required this.lng, this.big = false, this.light = false});
   final double lat;
   final double lng;
-  final bool big; // pantallas de emergencia: botones grandes
+  final bool big; // pantallas de emergencia: botón grande
   final bool light; // sobre fondo rojo
   @override
   Widget build(BuildContext context) {
-    final h = big ? 60.0 : 46.0;
-    Widget b(String label, IconData icon, VoidCallback f) {
-      final style = light
-          ? FilledButton.styleFrom(
-              backgroundColor: Colors.white, foregroundColor: const Color(0xFFB3261E), minimumSize: Size(0, h))
-          : FilledButton.styleFrom(minimumSize: Size(0, h));
-      return Expanded(
-        child: FilledButton.icon(
-          style: style,
-          onPressed: f,
-          icon: Icon(icon, size: big ? 24 : 19),
-          label: Text(label, style: TextStyle(fontSize: big ? 17 : 14, fontWeight: FontWeight.w800)),
-        ),
-      );
+    final size = Size.fromHeight(big ? 60 : 52);
+    final icon = Icon(Icons.location_on_rounded, size: big ? 24 : 20);
+    final label = Text('Ubicación', style: TextStyle(fontSize: big ? 17 : 16, fontWeight: FontWeight.w700));
+    void open() => openLocation(context, lat, lng);
+    if (!big) {
+      return OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: size), onPressed: open, icon: icon, label: label);
     }
-
-    return Row(children: [
-      b('Google Maps', Icons.map_rounded, () => openInGoogleMaps(context, lat, lng)),
-      const SizedBox(width: 8),
-      b('Waze', Icons.navigation_rounded, () => openInWaze(context, lat, lng)),
-    ]);
+    return FilledButton.icon(
+      style: light
+          ? FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFFB3261E), minimumSize: size)
+          : FilledButton.styleFrom(minimumSize: size),
+      onPressed: open,
+      icon: icon,
+      label: label,
+    );
   }
 }
 
@@ -215,7 +212,7 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
                         initialCenter: point,
                         initialZoom: 16,
                         interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
-                        onTap: (_, __) => openInGoogleMaps(context, la, ln),
+                        onTap: (_, __) => openLocation(context, la, ln),
                       ),
                       children: [
                         if (widget.showTiles)
@@ -272,7 +269,7 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
                     label: Text(coords),
                   ),
                 ),
-                MapButtons(lat: la, lng: ln),
+                LocationButton(lat: la, lng: ln),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -289,17 +286,15 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
   }
 }
 
-/// Lee las coordenadas del sitio y muestra los botones de mapa (para alertas y emergencias).
-class SiteMapButtons extends StatefulWidget {
-  const SiteMapButtons({super.key, required this.siteId, this.big = false, this.light = false});
+/// Botón "Ubicación" con el punto del sitio (para alertas donde no hay ubicación del guarda).
+class SiteLocationButton extends StatefulWidget {
+  const SiteLocationButton({super.key, required this.siteId});
   final String siteId;
-  final bool big;
-  final bool light;
   @override
-  State<SiteMapButtons> createState() => _SiteMapButtonsState();
+  State<SiteLocationButton> createState() => _SiteLocationButtonState();
 }
 
-class _SiteMapButtonsState extends State<SiteMapButtons> {
+class _SiteLocationButtonState extends State<SiteLocationButton> {
   double? _lat, _lng;
 
   @override
@@ -316,16 +311,15 @@ class _SiteMapButtonsState extends State<SiteMapButtons> {
         _lat = (r['lat'] as num?)?.toDouble();
         _lng = (r['lng'] as num?)?.toDouble();
       });
-    } catch (_) {}
+    } catch (_) {
+      // Sin señal el botón no aparece; la pantalla sigue sirviendo.
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final la = _lat, ln = _lng;
     if (la == null || ln == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: MapButtons(lat: la, lng: ln, big: widget.big, light: widget.light),
-    );
+    return LocationButton(lat: la, lng: ln);
   }
 }

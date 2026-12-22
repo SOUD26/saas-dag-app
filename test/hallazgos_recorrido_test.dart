@@ -41,6 +41,8 @@ void main() {
     expect(emptyPendingText(held: 0, decide: 2), isNot(contains('Todo atendido')));
     expect(emptyPendingText(held: 1, decide: 0), contains('1 sigue abierta'));
     expect(emptyPendingText(held: 2, decide: 1), contains('3 siguen abiertas'));
+    // Un pánico en curso sigue abierto aunque alguien ya lo atienda (#332).
+    expect(emptyPendingText(held: 0, decide: 0, going: 1), contains('1 sigue abierta'));
   });
 
   testWidgets('Pánico en manos del administrador: la tarjeta NO dice "Todo atendido"', (tester) async {

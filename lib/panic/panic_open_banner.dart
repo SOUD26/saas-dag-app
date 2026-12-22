@@ -57,7 +57,7 @@ class PanicOpenBanner extends StatelessWidget {
                       key: const Key('panic-banner-state'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
                   Text('$name · $site${at == null ? '' : ' · ${timeOf(at)}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -70,7 +70,7 @@ class PanicOpenBanner extends StatelessWidget {
                 style: FilledButton.styleFrom(
                     backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size(72, 40)),
                 onPressed: () => onOpen(e),
-                child: const Text('Abrir', style: TextStyle(fontWeight: FontWeight.w900)),
+                child: const Text('Abrir', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
             ]),
           ),

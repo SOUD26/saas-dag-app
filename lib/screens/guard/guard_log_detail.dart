@@ -107,7 +107,7 @@ class _GuardLogDetailPageState extends State<GuardLogDetailPage> {
         Row(children: [
           CircleAvatar(radius: 26, backgroundColor: widget.color.withValues(alpha: 0.14), child: Icon(widget.icon, size: 28, color: widget.color)),
           const SizedBox(width: 14),
-          Expanded(child: Text(widget.label, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: gInk))),
+          Expanded(child: Text(widget.label, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: gInk))),
         ]),
         const SizedBox(height: 18),
         _row('Fecha y hora', dayHhmm(at)),

@@ -24,7 +24,7 @@ void main() {
 
   testWidgets('barra del turno con registros por enviar no dice "Al día" (#8)', (tester) async {
     GuardProgress.reset();
-    await checkLayout(tester, () => const ShiftProgressBar(reportId: null, unsent: 3), label: 'Barra del turno');
+    await checkLayout(tester, () => const ShiftProgressBar(unsent: 3), label: 'Barra del turno');
     expect(find.textContaining('Al día'), findsNothing);
     expect(find.textContaining('falta enviar 3 registros'), findsOneWidget);
   });

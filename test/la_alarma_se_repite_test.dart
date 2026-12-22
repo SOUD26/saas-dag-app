@@ -28,7 +28,7 @@ void main() {
 
   testWidgets('Web: con notificaciones pero sin toque, el sonido está en pausa', (tester) async {
     await banner(tester, const WebAlarmState(supported: true, notif: 'granted'), 'Web en pausa');
-    expect(find.text('El sonido está en pausa hasta que toque la página'), findsOneWidget);
+    expect(find.text('Sin sonido: una alarma ahora no se oye'), findsOneWidget);
   });
 
   testWidgets('Web: con sonido y sin permiso, pide permitir las notificaciones', (tester) async {

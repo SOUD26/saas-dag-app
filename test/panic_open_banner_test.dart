@@ -29,7 +29,7 @@ void main() {
 
   test('monitoreo atiende a distancia: ni la franja ni quien envió leen "va en camino"', () {
     final st = PanicHelpStatus.fromRow(panic('a', attended: 'Marta Central', role: 'monitoreo'));
-    expect(st.forStaff, 'ATENDIDO (Marta Central)');
+    expect(st.forStaff, 'ATENDIDO A DISTANCIA (Marta Central)');
     final (head, detail) = st.text(queued: false);
     expect('$head $detail'.toLowerCase(), isNot(contains('camino')));
     expect(detail, isNot(contains('va hacia usted')));

@@ -23,7 +23,7 @@ import 'panic_arrive_gps.dart';
 import 'panic_open_banner.dart';
 import '../screens/sites/alert_chat.dart' show AlertChatPage;
 import '../screens/sites/case_panel.dart' show closeCaseFlow;
-import '../screens/sites/site_location.dart' show MapButtons;
+import '../screens/sites/site_location.dart' show LocationButton;
 import '../supabase.dart';
 import '../widgets/line_icons.dart';
 import '../util/clock.dart';
@@ -136,7 +136,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       context: context,
       useRootNavigator: true,
       builder: (ctx) => AlertDialog(
-        title: Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: bad ? _red : Colors.green.shade800)),
+        title: Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: bad ? _red : Colors.green.shade800)),
         content: Text(sub, style: const TextStyle(fontSize: 19)),
         actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido'))],
       ),
@@ -202,7 +202,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
           context: context,
           useRootNavigator: true,
           builder: (ctx) => SimpleDialog(
-            title: const Text('¿En qué sitio?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+            title: const Text('¿En qué sitio?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             children: [
               for (final s in list)
                 SimpleDialogOption(
@@ -297,7 +297,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
                     boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
                   ),
                   alignment: Alignment.center,
-                  child: const Text('SOS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
+                  child: const Text('SOS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
                 ),
                 SizedBox(
                   width: widget.size,
@@ -427,11 +427,11 @@ class _CancelWindowDialogState extends State<_CancelWindowDialog> {
               builder: (_, p, child) => Text(p.title,
                   key: const ValueKey('panic-progress-title'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900)),
+                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(height: 10),
             Text('$_left',
-                textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 72, fontWeight: FontWeight.w900)),
+                textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 72, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             const Text('¿Fue un error? El pánico sale igual; se anotará que usted dice que fue un error.',
                 textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
@@ -439,7 +439,7 @@ class _CancelWindowDialogState extends State<_CancelWindowDialog> {
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size.fromHeight(64)),
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('FUE UN ERROR', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+              child: const Text('FUE UN ERROR', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
             ),
           ],
         ),
@@ -654,17 +654,17 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   /// "Ayuda en camino" vive en el servidor, no solo en la memoria de la app: si quien atendió sale de la app (o
-  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". Monitoreo no marca
-  /// llegada (atiende a distancia), así que a ellos no se les devuelve.
+  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". A monitoreo, que atiende a
+  /// distancia y no marca llegada, le vuelve reducida a la pastilla. Cerrado el caso se quita en todos los roles,
+  /// también "LA AYUDA LLEGÓ".
   Future<void> _loadMine(String since) async {
     final me = supabase.auth.currentUser?.id;
-    if (me == null || widget.profile.role == AppRole.monitoreo) return;
+    if (me == null) return;
     try {
       final rows = await supabase
           .from('panic_events')
           .select('*, sites(name, lat, lng)')
           .eq('attended_by', me)
-          .isFilter('help_arrived_at', null)
           .isFilter('closed_at', null)
           .gt('created_at', since)
           .order('created_at', ascending: false)
@@ -673,16 +673,22 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       final ids = <String>{};
       for (final e in List<Map<String, dynamic>>.from(rows as List)) {
         final id = e['id'] as String;
+        // La ayuda ya llegó: solo sigue en pantalla para quien acaba de marcarlo, hasta que lo oculte.
+        if (e['help_arrived_at'] != null && !(_arrived.contains(id) && _mine.containsKey(id))) continue;
         ids.add(id);
+        if (_remote && !_mine.containsKey(id)) _mineHidden.add(id);
         _mine[id] = e;
       }
-      // Cerrado o atendido por otro: ya no es "mío". Lo que ya llegó se deja hasta que la persona lo oculte.
-      setState(() => _mine.removeWhere((id, _) => !ids.contains(id) && !_arrived.contains(id)));
+      // Cerrado o atendido por otro: ya no es "mío".
+      setState(() => _mine.removeWhere((id, _) => !ids.contains(id)));
       _mineHidden.removeWhere((id) => !_mine.containsKey(id));
     } catch (_) {
       // Sin señal: se queda lo que había.
     }
   }
+
+  /// Monitoreo atiende a distancia: nunca va al sitio, no tiene hora de llegada ni la marca.
+  bool get _remote => widget.profile.role == AppRole.monitoreo;
 
   bool get _hasBanner =>
       const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
@@ -1014,7 +1020,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                         const Icon(Icons.support_agent_rounded, color: Colors.white, size: 84),
                         const Text('SIN MONITOREO',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w900)),
+                            style: TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 12),
                         const Text('Nadie está de turno en la central. Los sitios están sin vigilancia remota.',
                             textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 22)),
@@ -1026,7 +1032,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                             setState(() => _gapSnooze = DateTime.now().add(const Duration(minutes: 10)));
                             _syncAlarm();
                           },
-                          child: const Text('ENTERADO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                          child: const Text('ENTERADO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                         ),
                         const SizedBox(height: 8),
                         const Text('Vuelve a sonar en 10 min si sigue sin monitoreo.',
@@ -1065,14 +1071,14 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(22),
                       onTap: () => setState(() => _mineHidden.remove(mineHidden.first['id'])),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.directions_run_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 6),
+                          Icon(_remote ? Icons.support_agent_rounded : Icons.directions_run_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 6),
                           Flexible(
-                            child: Text('AYUDA EN CAMINO · MARCAR LLEGADA',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                            child: Text(_remote ? 'PÁNICO · LO ATIENDE USTED · VER' : 'AYUDA EN CAMINO · MARCAR LLEGADA',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
                           ),
                         ]),
                       ),
@@ -1107,7 +1113,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text('PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14)),
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
                           ),
                         ]),
                       ),
@@ -1132,7 +1138,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     final lng = ((hasGuardPos ? e['lng'] : site['lng']) as num?)?.toDouble();
     final at = DateTime.tryParse(e['happened_at'] as String? ?? '');
     final more = _open.length > 1 ? _open.length - 1 : 0;
-    Widget big(String t, double s, {FontWeight w = FontWeight.w900}) =>
+    Widget big(String t, double s, {FontWeight w = FontWeight.w700}) =>
         Text(t, textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: s, fontWeight: w));
     Widget btn(String label, VoidCallback onTap, {bool solid = true}) => Padding(
           padding: const EdgeInsets.only(top: 12),
@@ -1143,7 +1149,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
               minimumSize: const Size.fromHeight(66),
             ),
             onPressed: onTap,
-            child: Text(label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+            child: Text(label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           ),
         );
     return Center(
@@ -1156,11 +1162,15 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Icon(Icons.warning_rounded, color: Colors.white, size: 84),
-              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : 'AYUDA EN CAMINO') : 'PÁNICO', 40),
+              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : 'PÁNICO', 40),
               if (mine && !_arrived.contains(e['id']))
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: big('Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.', 15, w: FontWeight.w600),
+                  child: big(
+                      _remote
+                          ? 'A distancia: llame al guarda y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
+                          : 'Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.',
+                      15, w: FontWeight.w600),
                 ),
               const SizedBox(height: 14),
               big(name, 30),
@@ -1211,7 +1221,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   () => _attend(e),
                   solid: e['guard_cancel_at'] == null,
                 ),
-              if (mine && !_arrived.contains(e['id']) && widget.profile.role != AppRole.monitoreo)
+              if (mine && !_arrived.contains(e['id']) && !_remote)
                 btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
                   if (!_arriving) _arrive(e);
                 }),
@@ -1220,7 +1230,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                 const SizedBox(height: 14),
                 big(hasGuardPos ? 'Ubicación del guarda' : 'Ubicación del sitio', 16, w: FontWeight.w700),
                 const SizedBox(height: 6),
-                MapButtons(lat: lat, lng: lng, big: true, light: true),
+                LocationButton(lat: lat, lng: lng, big: true, light: true),
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
               if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada

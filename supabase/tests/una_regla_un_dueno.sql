@@ -68,7 +68,9 @@ declare
   -- R6
   pat_causa constant text := '\mcause_(hold|ended_at)\M';
   duenas_causa constant text[] := array['private.alert_cause_end', 'private.alert_cause_resume', 'private.alert_cause_thaw',
-    'private.alert_cause_over'];
+    'private.alert_cause_over',
+    -- Crea el caso de un corte a mano que se supo después de cerrar la alerta: nace con la causa ya terminada.
+    'private.hand_cut_after_close'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_alerts', 'private.panic_help_tick'];

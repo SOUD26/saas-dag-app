@@ -411,7 +411,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                 child: SelectableText(code,
                     style: const TextStyle(
                         fontSize: 40,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w700,
                         letterSpacing: 4)),
               ),
               const SizedBox(height: 12),
@@ -564,7 +564,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                     style: TextStyle(
                         color: Colors.white,
                         fontSize: 18,
-                        fontWeight: FontWeight.w900)),
+                        fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 const Text(
                     'Dejaste de contar como de turno. Vuelve para que el monitoreo siga cubierto.',
@@ -576,7 +576,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                       foregroundColor: AppColors.danger),
                   onPressed: _backToDuty,
                   child: const Text('Volver al turno',
-                      style: TextStyle(fontWeight: FontWeight.w900)),
+                      style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
@@ -588,42 +588,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         child: Material(
           color: const Color(0xFFB36B00),
           child: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.notifications_active_rounded,
-                        color: Colors.white, size: 84),
-                    const SizedBox(height: 12),
-                    const Text('¿Sigue ahí?',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 38,
-                            fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 8),
-                    Text(
-                        'Confirme en $_promptLeft s o dejará de contar como de turno.',
-                        textAlign: TextAlign.center,
-                        style:
-                            const TextStyle(color: Colors.white, fontSize: 20)),
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFFB36B00),
-                        minimumSize: const Size(260, 72),
-                      ),
-                      onPressed: _confirmPresence,
-                      child: const Text('SIGO AQUÍ',
-                          style: TextStyle(
-                              fontSize: 26, fontWeight: FontWeight.w900)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            child: PresencePrompt(secondsLeft: _promptLeft, onConfirm: _confirmPresence),
           ),
         ),
       );
@@ -722,4 +687,48 @@ class _MonitorHomeState extends State<MonitorHome> {
       ),
     );
   }
+}
+
+/// "¿Sigue ahí?" a pantalla completa. El botón va fijo abajo y nunca se sale: en una ventana baja lo que se encoge
+/// o se desplaza es el texto.
+class PresencePrompt extends StatelessWidget {
+  const PresencePrompt({super.key, required this.secondsLeft, required this.onConfirm});
+  final int secondsLeft;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final low = box.maxHeight < 420;
+        return Padding(
+          padding: EdgeInsets.all(low ? 12 : 24),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (!low) ...[
+                    const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 84),
+                    const SizedBox(height: 12),
+                  ],
+                  Text('¿Sigue ahí?',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: low ? 26 : 38, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  Text('Confirme en $secondsLeft s o dejará de contar como de turno.',
+                      textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: low ? 16 : 20)),
+                ]),
+              ),
+            ),
+            SizedBox(height: low ? 10 : 24),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFFB36B00),
+                minimumSize: Size(260, low ? 56 : 72),
+              ),
+              onPressed: onConfirm,
+              child: const Text('SIGO AQUÍ', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+        );
+      });
 }
