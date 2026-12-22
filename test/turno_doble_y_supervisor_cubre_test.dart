@@ -70,6 +70,14 @@ void main() {
     }
   });
 
+  testWidgets('Franja con un turno que no dice el puesto: no promete que cuenta', (t) async {
+    final item = {...cover(), 'post_id': null, 'post_name': null, 'post_missing': true};
+    await checkLayout(t, () => CoverActiveCard(item: item, onLeave: () {}), label: 'Sin puesto', afterPump: (t) async {
+      expect(find.textContaining('no cuenta en ninguno'), findsOneWidget);
+      expect(find.textContaining('Cuenta como el guarda'), findsNothing);
+    });
+  });
+
   Future<void> settle(WidgetTester t) async {
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));

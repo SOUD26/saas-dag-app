@@ -55,14 +55,17 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
   }
 
   Future<void> _leave(Map<String, dynamic> it) async {
-    final alone = it['alone'] != false;
+    final noPost = it['post_missing'] == true;
+    final alone = !noPost && it['alone'] != false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('¿Deja el puesto?'),
         content: Text(alone
             ? 'El relevo no ha llegado: el puesto queda sin nadie. Si en 5 minutos nadie lo recibe, suena "Puesto sin guarda".'
-            : 'Ya hay un guarda en el puesto. Usted queda libre.'),
+            : noPost
+                ? 'Este turno no dice qué puesto es. Usted queda libre; si va a seguir, cubra el puesto con "Cubrir turno".'
+                : 'Ya hay un guarda en el puesto. Usted queda libre.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Me quedo')),
           FilledButton(
@@ -123,8 +126,10 @@ class CoverActiveCard extends StatelessWidget {
             child: Text(
               out
                   ? 'Usted cubre $where, pero no aparece en el sitio desde las ${_hm(item['left_at'])}. Vuelva o toque "Me voy".'
-                  : 'Está cubriendo $where desde las ${_hm(item['since'])}. Cuenta como el guarda del puesto hasta que llegue el relevo.',
-              maxLines: 4,
+                  : item['post_missing'] == true
+                      ? 'Está cubriendo $where, pero el turno no dice qué puesto: no cuenta en ninguno. Toque "Me voy" y elija el puesto en "Cubrir turno".'
+                      : 'Está cubriendo $where desde las ${_hm(item['since'])}. Cuenta como el guarda del puesto hasta que llegue el relevo.',
+              maxLines: 5,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),

@@ -116,6 +116,10 @@ begin
          happened_at = happened_at - make_interval(mins => p_min) where site_id = p_site;
   update public.post_handovers set created_at = created_at - make_interval(mins => p_min) where site_id = p_site;
 end $f$;
+create function pg_temp.ticks() returns void language plpgsql as $f$
+begin
+  perform private.relief_tick(); perform private.start_tick(); perform private.shift_end_tick(); perform private.post_short_tick();
+end $f$;
 create function pg_temp.entrega(u uuid, p uuid) returns void language plpgsql as $f$
 begin
   perform pg_temp.como(u);
@@ -186,7 +190,8 @@ begin
   x := pg_temp.doble(co, sup, 40, true);
   perform pg_temp.late(x.a, x.s, 20);
   perform private.start_tick();
-  r := pg_temp.t(r, 'D4 no confirma y su teléfono calló hace 20 min: la roja sí sale', pg_temp.rojas(x.garita) = 1);
+  r := pg_temp.t(r, 'D4 no confirma y su teléfono calló hace 20 min: la roja sí sale, y no afirma que sigue ahí', pg_temp.rojas(x.garita) = 1
+    and exists (select 1 from public.alerts where site_id = x.s and severity = 'red' and title = 'El puesto sigue sin guarda (30 min)' and detail not like '%igue en el puesto desde%'));
   -- D5: el segundo turno es en OTRO puesto: no es turno doble
   x := pg_temp.doble(co, sup, 40, true, p_otro => true);
   perform pg_temp.late(x.a, x.s, 1);
@@ -210,6 +215,23 @@ begin
   update public.shifts set starts_at = starts_at - interval '3 hours', ends_at = ends_at - interval '3 hours' where id = x.t1;
   perform pg_temp.inicia(x.a, x.s, 14.6);
   r := pg_temp.t(r, 'D7 con 3 h entre un turno y otro no es turno doble', (select not double_shift from public.shift_log where shift_id = x.t2));
+
+  -- D11 (revisión, M2): un hueco de 90 min entre los dos turnos, con él en el puesto: no falta ningún relevo
+  insert into public.company_shift_rules (company_id, strict_end) values (co, true) on conflict (company_id) do update set strict_end = true;
+  x := pg_temp.doble(co, sup, 70, false);
+  update public.shifts set starts_at = now() + interval '20 minutes' where id = x.t2;
+  perform pg_temp.late(x.a, x.s, 0);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'D11a 70 min dentro del hueco y sigue ahí: ninguna alerta', not exists (select 1 from public.alerts where site_id = x.s));
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.garita, x.b, now() - interval '70 minutes', now() + interval '20 minutes');
+  perform private.relief_tick();
+  r := pg_temp.t(r, 'D11b pero si a esa hora le tocaba a B y no llegó, sí', exists (select 1 from public.alerts where site_id = x.s and title like 'El relevo no llegó%'));
+  x := pg_temp.doble(co, sup, 70, false);
+  update public.shifts set starts_at = now() + interval '20 minutes' where id = x.t2;
+  perform pg_temp.late(x.a, x.s, 20);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'D11c y si en el hueco su teléfono calla, "Puesto sin guarda"', pg_temp.vacias(x.garita) = 1);
+  update public.company_shift_rules set strict_end = false where company_id = co;
 
   -- D10: el primero está por terminar y el guarda vuelve a tocar algo (iniciar o recibir): eso es del turno que corre
   foreach v in array array['mismo puesto', 'sin puesto en el turno'] loop
@@ -307,7 +329,7 @@ begin
   j := pg_temp.llega(sup, uid);
   r := pg_temp.t(r, 'S3a la roja ya nacida se apaga al llegar el supervisor', pg_temp.rojas(x.garita) = 0);
   perform pg_temp.recibe(x.b, x.garita);
-  r := pg_temp.t(r, 'S3b B llega y recibe sin mandar ubicación ni haber iniciado: el supervisor todavía no queda libre', not pg_temp.libre(uid));
+  r := pg_temp.t(r, 'S3b B recibe sin mandar ubicación ni haber iniciado: el supervisor deja de contar y queda libre', pg_temp.libre(uid) and not exists (select 1 from private.post_cover(x.garita)));
   j := pg_temp.seva(sup, uid);
   perform pg_temp.pasan(x.s, 6);
   perform private.relief_tick();
@@ -428,16 +450,183 @@ begin
   j := pg_temp.llega(sup, uid);
   update public.shift_events set happened_at = happened_at - interval '1 minute' where shift_id = uid;
   perform pg_temp.como(adm);
-  begin
-    perform public.shift_cover(uid, x.c, null, 'Va C a relevarlo', now() + interval '10 minutes');
-    v := 'ok';
-  exception when others then v := sqlerrm;
-  end;
+  ca := public.site_cover_open(p_site => x.s, p_covered_by => x.c, p_until => now() + interval '4 hours', p_note => 'Va C a relevarlo', p_post => x.garita);
   reset role;
   r := pg_temp.t(r, 'S8a con C en camino el supervisor sigue contando', (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'S8b C recibe: el supervisor queda libre', not exists (select 1 from private.post_cover(x.garita)) and pg_temp.libre(uid));
+
+  -- S13 (revisión, F1): recibir ESE puesto termina la cobertura, con o sin ubicación y a la hora que sea. Quien cubría se va sin tocar
+  -- nada, el guarda entrega más tarde: el puesto está solo y tiene que sonar.
+  foreach v in array array['sin GPS', 'a 150 m', 'dentro del sitio'] loop
+    x := pg_temp.sitio(co, sup, 40, true);
+    update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
+    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    uid := pg_temp.turno(x.s, x.b);
+    perform pg_temp.cubre(sup, uid);
+    j := pg_temp.llega(sup, uid);
+    perform pg_temp.pasan(x.s, 5);
+    if v <> 'sin GPS' then perform pg_temp.inicia(x.c, x.s, case v when 'a 150 m' then 14.60135 else 14.6 end); end if;
+    perform pg_temp.recibe(x.c, x.porton);
+    r := pg_temp.t(r, 'S13a C recibe OTRO puesto ' || v || ': quien cubre la Garita sigue', not pg_temp.libre(uid));
+    perform pg_temp.recibe(x.c, x.garita);
+    r := pg_temp.t(r, 'S13b C recibe la Garita ' || v || ': la cobertura termina', pg_temp.libre(uid) and not exists (select 1 from private.post_cover(x.garita)));
+    perform pg_temp.pasan(x.s, 60);
+    perform pg_temp.entrega(x.c, x.garita);
+    perform pg_temp.pasan(x.s, 10);
+    perform pg_temp.ticks();
+    r := pg_temp.t(r, 'S13c una hora después C entrega y se va (' || v || '): suena, una sola vez', pg_temp.vacias(x.garita) = 1);
+  end loop;
+  -- el relevo normal: C recibe pasada la hora del turno que se cubría; horas después C se va y su teléfono calla
+  x := pg_temp.sitio(co, sup, 300, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.pasan(x.s, 60);
+  update public.shifts set ends_at = now() - interval '3 minutes' where id = uid;
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.garita, x.c, now() - interval '3 minutes', now() + interval '4 hours') returning id into ca;
+  j := pg_temp.latido(sup, 14.6);
+  perform pg_temp.inicia(x.c, x.s, 14.6);
+  perform pg_temp.recibe(x.c, x.garita);
+  j := pg_temp.latido(sup, 14.6);
+  r := pg_temp.t(r, 'S13d C recibe 3 min después de la hora: el supervisor queda libre y su teléfono se calla', pg_temp.libre(uid) and (j ->> 'off_turn')::boolean);
+  j := pg_temp.seva(sup, uid);
+  update public.shifts set starts_at = starts_at - interval '5 hours', ends_at = ends_at - interval '5 hours' where site_id = x.s;
+  update public.shifts set ends_at = now() - interval '20 minutes' where id = ca;
+  perform pg_temp.pasan(x.s, 240);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.garita, x.d, now() - interval '20 minutes', now() + interval '8 hours');
+  perform pg_temp.late(x.c, x.s, 18);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S13e C termina y calla: UNA roja, y no habla del supervisor que se fue hace 4 h', pg_temp.rojas(x.garita) = 1
+    and not exists (select 1 from public.alerts where site_id = x.s and detail like '%Sahir%'));
+  -- había un guarda en el puesto cuando el supervisor se fue: lo que pase después no es de él
+  x := pg_temp.sitio(co, sup, 20, false);
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.late(x.a, x.s, 0);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.seva(sup, uid);
+  perform pg_temp.pasan(x.s, 40);
+  update public.shifts set starts_at = starts_at - interval '40 minutes', ends_at = ends_at - interval '40 minutes' where site_id = x.s;
+  update public.guard_presence set last_beat_at = now() - interval '20 minutes' where guard_id = x.a;
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S13f A seguía ahí cuando el supervisor se fue y calló después: una roja, y no culpa al supervisor', pg_temp.rojas(x.garita) = 1
+    and not exists (select 1 from public.alerts where site_id = x.s and detail like '%Sahir%'));
+
+  -- S14 (revisión, F2): llega antes de que empiece el turno que cubre: cuenta desde que llega
+  x := pg_temp.sitio(co, sup, -60, true);
+  update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.entrega(x.a, x.garita);
+  perform pg_temp.pasan(x.s, 8);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S14a llegó una hora antes y A entrega: cuenta, no suena nada', (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)) and pg_temp.rojas(x.garita) = 0);
+  j := pg_temp.latido(sup, 14.7);
+  perform pg_temp.pasan(x.s, 10);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S14b sale del perímetro antes de que empiece el turno: suena', pg_temp.vacias(x.garita) = 1);
+  j := pg_temp.latido(sup, 14.6);
+  perform pg_temp.recibe(x.b, x.garita);
+  r := pg_temp.t(r, 'S14c vuelve, y B recibe antes de su hora: se apaga y el supervisor queda libre', pg_temp.rojas(x.garita) = 0 and pg_temp.libre(uid));
+  -- la roja ya había nacido y su llegada anticipada la apagó
+  x := pg_temp.sitio(co, sup, -60, true);
+  update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.entrega(x.a, x.garita);
+  perform pg_temp.pasan(x.s, 8);
+  perform pg_temp.ticks();
+  n := pg_temp.vacias(x.garita);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  r := pg_temp.t(r, 'S14d la roja que ya sonaba se apaga con su llegada anticipada', n = 1 and pg_temp.rojas(x.garita) = 0);
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.latido(sup, 14.7);
+  perform pg_temp.pasan(x.s, 10);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S14e y si después se va, vuelve a sonar', pg_temp.vacias(x.garita) = 1);
+  -- va en camino a cubrir un turno de la noche: que otro reciba horas antes no lo libera
+  x := pg_temp.sitio(co, sup, -240, true);
+  update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.cubre(sup, uid);
+  perform pg_temp.recibe(x.c, x.garita);
+  r := pg_temp.t(r, 'S14f anotado para dentro de 4 h: C recibe ahora y la cobertura de la noche sigue en pie', not pg_temp.libre(uid));
+
+  -- S15 (revisión, F4): el teléfono calla, suena, y vuelve la señal
+  x := pg_temp.sitio(co, sup, 60, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  j := pg_temp.latido(sup, 14.6);
+  update private.cover_presence set by_phone = true where user_id = sup;
+  perform pg_temp.pasan(x.s, 31);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S15a a los 31 min de silencio suena, pero la cobertura no termina todavía', pg_temp.vacias(x.garita) = 1 and not pg_temp.libre(uid));
+  perform pg_temp.pasan(x.s, 20);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S15b a los 51 min, la misma roja', pg_temp.vacias(x.garita) = 1 and not pg_temp.libre(uid) and (select count(*) from public.alerts where post_id = x.garita and title = 'Puesto sin guarda') = 1);
+  j := pg_temp.latido(sup, 14.6);
+  r := pg_temp.t(r, 'S15c vuelve la señal y nunca se fue: se apaga y sigue contando', (j ->> 'stored')::boolean and pg_temp.rojas(x.garita) = 0
+    and (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
+  update private.cover_presence set by_phone = true where user_id = sup;
+  perform pg_temp.pasan(x.s, 61);
+  perform pg_temp.ticks();
+  j := pg_temp.latido(sup, 14.6);
+  r := pg_temp.t(r, 'S15d calla otra vez una hora: 30 min para darlo por ido y 30 más para volver. Ahí sí termina', pg_temp.libre(uid) and (j ->> 'off_turn')::boolean and pg_temp.vacias(x.garita) = 1);
+  -- mientras a él se le da por ido, otro supervisor puede ir a cubrir ese puesto
+  x := pg_temp.sitio(co, sup, 60, false);
+  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup2, x.s, co);
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  j := pg_temp.latido(sup, 14.7);
+  perform pg_temp.pasan(x.s, 6);
+  perform pg_temp.ticks();
+  n := pg_temp.vacias(x.garita);
+  perform pg_temp.como(sup2);
+  ca := public.site_cover_open(p_site => x.s, p_covered_by => null, p_until => now() + interval '4 hours', p_note => 'Voy yo', p_post => x.garita);
+  reset role;
+  j := pg_temp.llega(sup2, ca);
+  perform pg_temp.ticks();
+  r := pg_temp.t(r, 'S15e otro supervisor llega mientras: se apaga y no renace', n = 1 and pg_temp.rojas(x.garita) = 0);
+
+  -- S16 (M3): puesto de dos guardas: si quien se va es el supervisor, falta uno, pero no se culpa a nadie
+  x := pg_temp.sitio(co, sup, 60, false);
+  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.garita;
+  update public.shifts set ends_at = now() + interval '5 hours' where site_id = x.s and guard_id = x.a;
+  perform pg_temp.late(x.a, x.s, 0);
+  uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.latido(sup, 14.7);
+  perform pg_temp.pasan(x.s, 7);
+  perform private.post_short_tick();
+  update private.post_short set since = now() - interval '11 minutes' where post_id = x.garita;
+  perform private.post_short_tick();
+  select * into al from public.alerts where post_id = x.garita and title = 'Falta un guarda en el puesto';
+  r := pg_temp.t(r, 'S16 falta uno de dos: naranja sin guarda a quien culpar, dice que el supervisor se fue', al.severity = 'orange' and al.guard_id is null
+    and al.detail like '%Sahir lo cubría y ya no está desde las%' and al.detail not like '%No entregó%');
+
+  -- S17 (M5): el turno no dice puesto y el sitio tiene varios: no cuenta en ninguno, y la franja lo dice
+  x := pg_temp.sitio(co, sup, 5, true);
+  update public.shifts set post_id = null where site_id = x.s and guard_id = x.b;
+  uid := pg_temp.turno(x.s, x.b);
+  perform pg_temp.cubre(sup, uid);
+  j := pg_temp.llega(sup, uid);
+  perform pg_temp.como(sup);
+  j := public.my_cover_active();
+  reset role;
+  r := pg_temp.t(r, 'S17 sin puesto en el turno: lo dice en vez de prometer que cuenta', exists (select 1 from jsonb_array_elements(j) e where e ->> 'shift_id' = uid::text and (e ->> 'post_missing')::boolean)
+    and not exists (select 1 from private.post_cover(x.garita)) and not exists (select 1 from private.post_cover(x.porton)));
+  j := pg_temp.seva(sup, uid);
 
   -- S9: el administrador también puede cubrir, y otro supervisor no puede irse por él
   x := pg_temp.sitio(co, sup, 5, false);
@@ -547,5 +736,25 @@ begin
   insert into public.monitor_shifts (company_id, user_id, via) values (co, mon, 'role');
   perform private.monitor_gap_tick();
   r := pg_temp.t(r, 'C5 vuelve monitoreo: se cierra sola con nota', (select reviewed_at is not null and review_note like 'Ya hay monitoreo%' from public.alerts where id = al.id));
+  update public.monitor_shifts set ended_at = now() where company_id = co;
+  perform private.monitor_gap_tick();
+  update public.monitor_gaps set started_at = now() - interval '6 minutes' where company_id = co and ended_at is null;
+  perform private.monitor_gap_tick();
+  update public.alerts set reviewed_at = now(), review_outcome = 'justified', case_state = 'closed' where company_id = co and title = 'Sin monitoreo';
+  n := (select count(*) from public.alerts where company_id = co and title = 'Sin monitoreo');
+  perform private.monitor_gap_tick();
+  r := pg_temp.t(r, 'C6 otro hueco de monitoreo avisa otra vez; si lo cierran sin que nadie entre, no se repite', n = 2 and (select count(*) from public.alerts where company_id = co and title = 'Sin monitoreo') = 2);
+  -- (revisión, F3) el administrador cierra "Sitio sin números" sin cargarlos
+  insert into public.sites (id, company_id, name, lat, lng) values (gen_random_uuid(), co, 'Sitio Cerrado Sin Cargar', 14.6, -90.5) returning id into uid;
+  perform private.emergency_gap_tick();
+  for i in 1..2 loop
+    update public.alerts set reviewed_at = now(), review_outcome = 'justified', case_state = 'closed' where site_id = uid;
+    perform private.emergency_gap_tick();
+  end loop;
+  r := pg_temp.t(r, 'C7a lo cierran dos veces sin cargar los números: sigue siendo un solo aviso', (select count(*) from public.alerts where site_id = uid) = 1);
+  insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone) values (co, uid, 'police', 'PNC', '110'), (co, uid, 'fire', 'Bomberos', '122');
+  update public.site_emergency_numbers set active = false where site_id = uid and kind = 'fire';
+  perform private.emergency_gap_tick();
+  r := pg_temp.t(r, 'C7b se completaron y volvieron a faltar: es otra falta, otro aviso', (select count(*) from public.alerts where site_id = uid) = 2);
   raise exception E'\nINFORME:%', r;
 end $$;
