@@ -7,6 +7,7 @@ import '../../widgets/load_state.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
+import 'shift_entry_scans.dart';
 import 'shift_face_photo.dart';
 import '../sites/close_duty.dart' show ShiftClosureSection;
 import '../supervisor/shift_cover.dart';
@@ -501,10 +502,11 @@ Future<void> showShiftSheet(
               row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
               row('Estado', x.status == 'cubierto_camino'
                   ? 'En camino: aún no llega al sitio'
-                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sitio sin GPS, lo marcó con el botón' : 'GPS dentro del sitio'})' : 'Cubierto')),
+                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sitio sin GPS, lo marcó en la app' : 'GPS dentro del sitio'})' : 'Cubierto')),
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
+            ShiftEntryScans(shiftId: x.id), // también si no contó: por ejemplo, llegó y ya cubría otro
             if (x.arrivedAt != null) ShiftFacePhoto(shiftId: x.id),
             const SizedBox(height: 16),
             if (x.arrivedAt != null && !x.cancelled)

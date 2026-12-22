@@ -28,6 +28,19 @@ class NativeAlarm {
     }
   }
 
+  /// El contador de Android desde que encendió (`up_ms`) y en qué encendido va (`boot`). Null fuera de Android o si no lo dio.
+  static Future<Map<String, int>?> upClock() async {
+    if (!available) return null;
+    try {
+      return await _ch.invokeMapMethod<String, int>('upClock');
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: Android no dio su contador ($e)');
+      return null;
+    } on MissingPluginException {
+      return null; // pruebas sin Android
+    }
+  }
+
   static Future<String> manufacturer() async {
     if (!available) return '';
     try {

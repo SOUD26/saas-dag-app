@@ -86,7 +86,8 @@ object BeatStore {
         p(c).edit().remove("lastTick").remove("lastTickUp").remove("lastTickBoot").remove("lastTickBattery").apply()
     }
 
-    private fun bootCount(c: Context): Int =
+    /** Cuántas veces se ha encendido el teléfono. -1 = Android no lo dio. */
+    fun bootCount(c: Context): Int =
         try { Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1) } catch (_: Exception) { -1 }
 
     /**

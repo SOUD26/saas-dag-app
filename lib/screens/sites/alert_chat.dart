@@ -14,7 +14,7 @@ import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
 import 'case_panel.dart';
-import '../supervisor/cover_arrive.dart' show coverArrive, coverButtonHere, coverWebHint;
+import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
 import '../supervisor/shift_cover.dart' show showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
@@ -281,9 +281,13 @@ Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool bus
       if (onArrive != null && st != 'cubierto') ...[
         const SizedBox(height: 10),
         if (coverButtonHere)
-          FilledButton(onPressed: busy ? null : onArrive, child: const Text('Llegué al sitio'))
+          CoverArriveAction(
+            shiftId: '${a?['cover_shift']}',
+            siteId: a?['site_id'] as String?,
+            builder: (label, _) => FilledButton(onPressed: busy ? null : onArrive, child: Text(label)),
+          )
         else
-          const Text(coverWebHint),
+          Text(coverHintFor(a?['site_id'] as String?)),
       ],
     ]),
   );
@@ -618,7 +622,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Future<void> _arrive(String shiftId) async {
     setState(() => _busy = true);
     try {
-      await coverArrive(context, shiftId);
+      await coverArrive(context, shiftId, siteId: _alert?['site_id'] as String?);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

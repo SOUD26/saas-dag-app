@@ -12,10 +12,13 @@ const patrolPrefix = 'DAG1:';
 String patrolPayload(String code) => '$patrolPrefix$code';
 
 /// Código dentro de lo leído por la cámara, o null si no es un QR de DAG.
-String? patrolCodeFrom(String? raw) {
+String? patrolCodeFrom(String? raw) => qrCodeFrom(patrolPrefix, raw);
+
+/// Código de un QR de DAG con ese prefijo (cada uso tiene el suyo: el de una ronda no sirve en la entrada).
+String? qrCodeFrom(String prefix, String? raw) {
   final s = raw?.trim() ?? '';
-  if (!s.toUpperCase().startsWith(patrolPrefix)) return null;
-  final code = s.substring(patrolPrefix.length).trim().toUpperCase();
+  if (!s.toUpperCase().startsWith(prefix)) return null;
+  final code = s.substring(prefix.length).trim().toUpperCase();
   return code.length >= 16 ? code : null;
 }
 

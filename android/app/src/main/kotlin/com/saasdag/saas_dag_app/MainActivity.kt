@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -76,6 +77,8 @@ class MainActivity : FlutterActivity() {
                 "deviceLabel" -> result.success(
                     if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
                     else "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
+                // El contador desde que encendió (no cambia si alguien mueve la hora) y en qué encendido va: ver PhoneClock.
+                "upClock" -> result.success(mapOf("up_ms" to SystemClock.elapsedRealtime(), "boot" to BeatStore.bootCount(this)))
                 // Identidad estable del teléfono (sobrevive a borrar datos y reinstalar; la app doble tiene otra).
                 "androidId" -> result.success(Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID))
                 "canFullScreen" -> result.success(PhoneReady.canFullScreen(this))

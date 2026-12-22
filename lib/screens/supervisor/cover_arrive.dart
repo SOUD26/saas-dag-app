@@ -1,17 +1,20 @@
 import 'dart:async';
 
-import '../../widgets/load_state.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
-import '../../panic/panic_ticket.dart';
+import '../../entry_qr/entry_outbox.dart';
+import '../../entry_qr/entry_qr.dart';
+import '../../entry_qr/entry_scan.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart';
 import '../../supabase.dart';
 import '../../util/clock.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
-import '../guard/phone_gate.dart' show PhoneId;
+import '../guard/readers.dart' show newId;
 
 /// Cambia cada vez que esta persona dice que cubre, llega o se va: las franjas se actualizan al momento.
 final coverChanged = ValueNotifier<int>(0);
@@ -26,6 +29,29 @@ const coverWebHint =
 
 /// Lo que acompaña al botón en la app.
 const coverAppHint = 'Su llegada se marca sola al entrar al sitio, con el GPS encendido; si no, toque el botón.';
+
+/// Lo que acompaña a la franja "Va a cubrir": según el sitio (con QR en la entrada o no) y según se mire desde la app o la web.
+String coverHintFor(String? siteId, {bool? button}) => EntryQr.hashFor(siteId) != null
+    ? '$entryScanHint${button ?? coverButtonHere ? '' : ' Se escanea desde la app del teléfono.'}'
+    : (button ?? coverButtonHere ? coverAppHint : coverWebHint);
+
+/// El botón de llegada con el nombre que toca. Si la llegada ya se escaneó y espera señal, lo dice en vez del botón.
+class CoverArriveAction extends StatelessWidget {
+  const CoverArriveAction({super.key, required this.shiftId, required this.siteId, required this.builder});
+  final String shiftId;
+  final String? siteId;
+  final Widget Function(String label, IconData icon) builder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([EntryQr.sites, EntryOutbox.waiting]),
+        builder: (_, __) => EntryOutbox.waiting.value.contains(shiftId)
+            ? const Text(coverWaitingHint, style: TextStyle(fontWeight: FontWeight.w700))
+            : EntryQr.hashFor(siteId) != null
+                ? builder(entryScanLabel, Icons.qr_code_scanner_rounded)
+                : builder('Llegué al sitio', Icons.where_to_vote_rounded),
+      );
+}
 
 /// Pide el permiso de ubicación (si falta). Devuelve si quedó concedido.
 Future<bool> askLocationForCover() async {
@@ -47,28 +73,30 @@ Future<Place> placeNow() async {
 }
 
 /// "Llegué al sitio". Manda la ubicación del momento y la llave de este teléfono. El servidor decide: adentro, llegó; lejos o
-/// sin ubicación, no, y dice qué hacer. Solo en un sitio marcado sin GPS se acepta sin ubicación, con la llave (contrato de
-/// turnos R17). Muestra el resultado y devuelve true si quedó marcada.
-Future<bool> coverArrive(BuildContext context, String shiftId) async {
+/// sin ubicación, no, y dice qué hacer. En un sitio marcado sin GPS se acepta sin ubicación, con la llave (contrato de turnos
+/// R17) y, si tiene QR en la entrada, escaneándolo (R18): el servidor contesta `need_qr`; sin internet se usa lo último que se
+/// supo del sitio y la llegada espera en el teléfono. Muestra el resultado y devuelve true si quedó marcada o guardada.
+Future<bool> coverArrive(BuildContext context, String shiftId, {required String? siteId}) async {
   final place = await askLocationForCover() ? await placeNow() : Place.none;
+  if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
   try {
-    final ticket = await _phoneTicket();
-    if (ticket == null) {
-      // Sin la llave el servidor no sabría que este teléfono calló: no se marca a medias.
-      if (context.mounted) {
-        await coverNotArrived(context, 'No se pudo comprobar este teléfono. Revise su conexión y toque otra vez.');
-      }
-      return false;
+    Map<String, dynamic> m;
+    try {
+      m = await sendCoverArrival(shiftId, place, const {'ask': true});
+    } catch (e) {
+      // Sin red o con el servidor caído, en un sitio con QR se escanea igual y la llegada espera en el teléfono.
+      if (EntryOutbox.isFinal(e) || EntryQr.hashFor(siteId) == null) rethrow;
+      m = const {'need_qr': true};
     }
-    var m = await _send(shiftId, place, ticket);
-    // La llave guardada venció o es de otra vez: se pide una nueva y se intenta de nuevo.
-    if (m['need_key'] == true) m = await _send(shiftId, place, await _phoneTicket(renew: true));
-    if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
+    if (m['need_qr'] == true && siteId != null) {
+      if (m['h'] != null) EntryQr.know(siteId, '${m['h']}');
+      return context.mounted ? await _arriveWithQr(context, shiftId, siteId, place) : false;
+    }
     final ok = m['ok'] == true;
     if (ok) coverChanged.value++;
     if (context.mounted) {
       if (ok) {
-        toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : 'Llegada marcada. El puesto queda cubierto.');
+        toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : _arrived);
       } else {
         await coverNotArrived(context, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
       }
@@ -86,34 +114,53 @@ Future<bool> coverArrive(BuildContext context, String shiftId) async {
   }
 }
 
+const _arrived = 'Llegada marcada. El puesto queda cubierto.';
+
+/// Lo que se dice mientras una llegada escaneada sin internet espera en el teléfono.
+const coverWaitingHint = 'Su llegada está guardada en este teléfono con su hora: se envía sola al volver la señal, con la app abierta.';
+
+Future<bool> _arriveWithQr(BuildContext context, String shiftId, String siteId, Place place) async {
+  final id = newId();
+  final proof = await askEntry(context, siteId: siteId, id: id);
+  if (proof == null) return false;
+  final r = await EntryOutbox.add(
+      id: id, shiftId: shiftId, place: place, photo: proof.photo, entry: proof.toJson(id, now: place, last: await lastKnownPlace()));
+  coverChanged.value++;
+  if (context.mounted) {
+    switch (r.state) {
+      case EntryState.sent:
+        toast(context, _arrived);
+      case EntryState.waiting:
+        toast(context, coverWaitingHint);
+      case EntryState.late || EntryState.refused:
+        await _tell(context, r);
+    }
+  }
+  return r.state == EntryState.sent || r.state == EntryState.waiting;
+}
+
+Future<void> _tell(BuildContext context, EntryResult r) => coverNotArrived(context, r.message ?? 'No se pudo marcar la llegada.',
+    title: r.state == EntryState.late ? 'Su llegada no cuenta como cobertura' : 'La llegada no quedó marcada');
+
+/// Manda las llegadas que esperaban señal y dice las que no quedaron como llegada.
+Future<void> flushCoverArrivals(BuildContext context) async {
+  final before = EntryOutbox.waiting.value;
+  final tell = await EntryOutbox.flush();
+  if (!setEquals(before, EntryOutbox.waiting.value)) coverChanged.value++;
+  for (final r in tell) {
+    if (context.mounted) await _tell(context, r);
+  }
+}
+
 /// La llegada no se aceptó: por qué y qué hacer. Se queda en pantalla hasta que la persona la lea.
-Future<void> coverNotArrived(BuildContext context, String message) => showDialog<void>(
+Future<void> coverNotArrived(BuildContext context, String message, {String title = 'La llegada no quedó marcada'}) => showDialog<void>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('La llegada no quedó marcada'),
+        title: Text(title),
         content: Text(message),
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
       ),
     );
-
-Future<Map<String, dynamic>> _send(String shiftId, Place place, String? ticket) async =>
-    Map<String, dynamic>.from(await supabase.rpc('shift_cover_arrive', params: {
-      'p_shift': shiftId,
-      'p_lat': place.lat,
-      'p_lng': place.lng,
-      'p_accuracy_m': place.accuracyM,
-      'p_is_mocked': place.mocked,
-      'p_ticket': ticket,
-    }) as Map);
-
-Future<String?> _phoneTicket({bool renew = false}) async {
-  final uid = supabase.auth.currentUser?.id;
-  if (uid == null || !coverButtonHere) return null;
-  final saved = renew ? null : await PanicTicket.tokenFor(uid);
-  if (saved != null) return saved;
-  await PanicTicket.refresh(uid, phoneKey: await PhoneId.get());
-  return PanicTicket.tokenFor(uid);
-}
 
 /// Una cobertura en camino (una fila de `my_cover_pending`). [onArrive] null = ocupado; en la web no hay botón.
 class CoverPendingCard extends StatelessWidget {
@@ -126,6 +173,7 @@ class CoverPendingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final it = item;
     final here = button ?? coverButtonHere;
+    final siteId = it['site_id'] as String?;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -140,20 +188,27 @@ class CoverPendingCard extends StatelessWidget {
           const Icon(Icons.directions_walk_rounded, color: Color(0xFFE8780C)),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
-              'Llegue antes de las ${fmtWhen(DateTime.parse('${it['deadline']}').toLocal())}. '
-              '${here ? coverAppHint : coverWebHint}',
-              maxLines: 6,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            child: ValueListenableBuilder(
+              valueListenable: EntryQr.sites,
+              builder: (_, __, ___) => Text(
+                'Va a cubrir ${it['site_name']}${it['for_name'] == null ? '' : ' (turno de ${it['for_name']})'}. '
+                'Llegue antes de las ${fmtWhen(DateTime.parse('${it['deadline']}').toLocal())}. '
+                '${coverHintFor(siteId, button: here)}',
+                maxLines: 6,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
             ),
           ),
         ]),
         // El tema pone a los botones ancho infinito: va debajo, nunca dentro de un Row.
         if (here) ...[
           const SizedBox(height: 10),
-          FilledButton(onPressed: onArrive, child: const Text('Llegué al sitio')),
+          CoverArriveAction(
+            shiftId: '${it['shift_id']}',
+            siteId: siteId,
+            builder: (label, _) => FilledButton(onPressed: onArrive, child: Text(label)),
+          ),
         ],
       ]),
     );
@@ -185,8 +240,9 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
   Future<void> _load() async {
     try {
       final r = await supabase.rpc('my_cover_pending');
+      if ((r as List).isNotEmpty) unawaited(EntryQr.load());
       Map<String, dynamic>? m;
-      for (final x in (r as List)) {
+      for (final x in r) {
         final it = Map<String, dynamic>.from(x as Map);
         if ('${it['shift_id']}' == widget.shiftId) m = it;
       }
@@ -204,7 +260,7 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
 
   Future<void> _arrive() async {
     setState(() => _busy = true);
-    final ok = await coverArrive(context, widget.shiftId);
+    final ok = await coverArrive(context, widget.shiftId, siteId: _mine?['site_id'] as String?);
     if (mounted) setState(() => _busy = false);
     if (!ok) return;
     await widget.onChanged?.call();
@@ -225,14 +281,18 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
         const SizedBox(height: 8),
         if (coverButtonHere)
-          FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-            onPressed: _busy ? null : _arrive,
-            icon: const Icon(Icons.where_to_vote_rounded),
-            label: const Text('Llegué al sitio'),
+          CoverArriveAction(
+            shiftId: widget.shiftId,
+            siteId: it['site_id'] as String?,
+            builder: (label, icon) => FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+              onPressed: _busy ? null : _arrive,
+              icon: Icon(icon),
+              label: Text(label),
+            ),
           )
         else
-          const Text(coverWebHint),
+          Text(coverHintFor(it['site_id'] as String?)),
       ]),
     );
   }

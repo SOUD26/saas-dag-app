@@ -16,6 +16,7 @@ import 'package:saas_dag_app/screens/admin/monitor_settings_card.dart';
 import 'package:saas_dag_app/screens/admin/phones_card.dart';
 import 'package:saas_dag_app/screens/admin/push_people_card.dart';
 import 'package:saas_dag_app/screens/admin/relief_contacts.dart';
+import 'package:saas_dag_app/screens/admin/shift_entry_scans.dart';
 import 'package:saas_dag_app/screens/admin/shift_face_photo.dart';
 import 'package:saas_dag_app/screens/admin/staff_form.dart';
 import 'package:saas_dag_app/screens/admin/time_format_card.dart';
@@ -30,6 +31,7 @@ import 'package:saas_dag_app/screens/sites/photo_reports.dart';
 import 'package:saas_dag_app/screens/sites/photo_request.dart';
 import 'package:saas_dag_app/screens/sites/site_form.dart';
 import 'package:saas_dag_app/screens/sites/site_location.dart';
+import 'package:saas_dag_app/screens/sites/site_entry_qr_card.dart';
 import 'package:saas_dag_app/screens/sites/site_phones_card.dart';
 import 'package:saas_dag_app/screens/sites/visit_history.dart';
 import 'package:saas_dag_app/screens/sites/visitor_companies.dart';
@@ -276,6 +278,9 @@ void main() {
     'Puestos que cubre': (() => const CoverActiveBanner(), false),
     'Llegué al sitio': (() => const CoverArriveButton(shiftId: 't1'), false),
     'Tiempos de alertas': (() => const SiteAlertTimingsCard(siteId: 's1'), false),
+    'QR de la entrada': (() => const SiteEntryQrCard(siteId: 's1', siteName: 'S'), false),
+    'Llegada en la entrada': (() => const ShiftEntryScans(shiftId: 't1'), false),
+    'Últimas llegadas del sitio': (() => const ShiftEntryScans.ofSite(siteId: 's1'), false),
     'Teléfonos del sitio': (() => const SitePhonesCard(siteId: 's1'), false),
     'Novedades': (() => const NoveltiesCard(siteId: 's1'), false),
     'Expedientes': (() => const AlertHistoryPage(siteId: 's1'), true),

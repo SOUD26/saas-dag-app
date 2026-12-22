@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:image_picker/image_picker.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../place.dart';
 import '../../push/native_alarm.dart';
 import '../../supabase.dart';
 import 'files.dart';
+import '../../widgets/qr_scan_page.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
@@ -212,7 +212,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
 
   Future<void> _scan() async {
     if (_busy || _round == null) return;
-    final raw = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PatrolScanPage()));
+    final raw = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const QrScanPage.patrol()));
     if (raw == null || !mounted) return;
     final scannedAt = DateTime.now().toUtc();
     final code = patrolCodeFrom(raw);
@@ -485,100 +485,6 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
               child: Text('Vaya a cada punto y toque "Foto".', style: TextStyle(fontSize: 15, color: gSoft)),
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// Cámara para leer el QR. Devuelve el texto leído.
-class PatrolScanPage extends StatefulWidget {
-  const PatrolScanPage({super.key});
-
-  @override
-  State<PatrolScanPage> createState() => _PatrolScanPageState();
-}
-
-class _PatrolScanPageState extends State<PatrolScanPage> {
-  final _ctrl = MobileScannerController(formats: const [BarcodeFormat.qrCode], detectionSpeed: DetectionSpeed.noDuplicates);
-  bool _done = false;
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _onDetect(BarcodeCapture cap) {
-    if (_done) return;
-    for (final b in cap.barcodes) {
-      final v = b.rawValue;
-      if (v != null && v.isNotEmpty) {
-        _done = true;
-        Navigator.of(context).pop(v);
-        return;
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return guardFrame(
-      context,
-      Scaffold(
-        // Título y flecha DENTRO de la imagen (no en una barra aparte): así siempre se ven sobre la cámara.
-        body: Stack(children: [
-          MobileScanner(
-            controller: _ctrl,
-            onDetect: _onDetect,
-            errorBuilder: (context, error) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  error.errorCode == MobileScannerErrorCode.permissionDenied
-                      ? 'Falta el permiso de la cámara. Actívelo en los ajustes del teléfono.'
-                      : 'No se pudo abrir la cámara. Avise a su supervisor.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: Material(
-              color: Colors.black.withValues(alpha: 0.65),
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
-                  child: Row(children: [
-                    IconButton(
-                      tooltip: 'Volver',
-                      iconSize: 28,
-                      color: Colors.white,
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    ),
-                    const Expanded(
-                      child: Text('Escanee el QR del punto',
-                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-                    ),
-                  ]),
-                ),
-              ),
-            ),
-          ),
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 28,
-            child: Text('Apunte la cámara al código del punto',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white, shadows: [Shadow(blurRadius: 6)])),
-          ),
-        ]),
       ),
     );
   }

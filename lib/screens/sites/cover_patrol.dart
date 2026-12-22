@@ -7,7 +7,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast, kOk;
-import '../guard/guard_patrol.dart' show PatrolScanPage;
+import '../../widgets/qr_scan_page.dart';
 import '../guard/patrol_code.dart';
 import '../guard/readers.dart' show newId;
 import 'site_data.dart' show kOrange;
@@ -76,7 +76,7 @@ class _CoverPatrolCardState extends State<CoverPatrolCard> {
 
   Future<void> _scan() async {
     if (_busy || _round == null) return;
-    final raw = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const PatrolScanPage()));
+    final raw = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const QrScanPage.patrol()));
     if (raw == null || !mounted) return;
     final code = patrolCodeFrom(raw);
     final h = code == null ? null : patrolHash(code);

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../../entry_qr/entry_qr.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
@@ -309,6 +312,7 @@ class GuardSession extends ChangeNotifier {
   /// Baja todo lo necesario para trabajar sin señal y envía lo pendiente.
   Future<void> refresh() async {
     try {
+      unawaited(EntryQr.load());
       final t0 = DateTime.now();
       final c = await supabase.rpc('guard_context');
       final t1 = DateTime.now();

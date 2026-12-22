@@ -21,6 +21,7 @@ import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
 import 'novelties.dart';
+import 'site_entry_qr_card.dart';
 import 'site_phones_card.dart';
 import 'alert_history.dart';
 import 'alert_timings_card.dart';
@@ -87,6 +88,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       _ov; // resumen del sitio (supervisor_overview): turno, alertas, fotos
   final ValueNotifier<int> _tick = ValueNotifier<int>(0);
   List<Map<String, dynamic>> _alertsOff = const []; // alertas de presencia apagadas en este sitio
+  /// "Guarda sin ubicación" apagada: la llegada se puede marcar con el QR de la entrada.
+  bool get _withoutGps => _alertsOff.any((a) => a['kind'] == 'gps');
   int _tab = 0; // pestaña de la ficha: 0 Hoy, 1 Personal y puestos, 2 Registros, 3 Configuración
 
   /// Las pantallas de detalle (Puestos, Editar…) se redibujan con los mismos datos de la ficha.
@@ -838,6 +841,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       if (s.approved && s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.approved && s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
       if (s.approved && s.id != null) NoveltiesCard(siteId: s.id!, canManage: true),
+      if (s.approved && s.id != null && widget.asAdmin) SiteEntryQrCard(key: ValueKey('qr-entrada-$_withoutGps'), siteId: s.id!, siteName: s.name),
       if (s.approved && s.id != null && widget.asAdmin) SitePhonesCard(siteId: s.id!),
       if (s.approved && s.id != null)
         SiteSupervisorsCard(
@@ -1279,6 +1283,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+        ),
+      if (s.approved && s.id != null && widget.asAdmin && _withoutGps)
+        _hubRow(
+          icon: Icons.qr_code_2_rounded,
+          title: 'QR de la entrada',
+          small: 'Para marcar la llegada donde no hay GPS',
+          onTap: () => _sub('QR de la entrada', (s) => [SiteEntryQrCard(siteId: s.id!, siteName: s.name)]),
         ),
       if (s.id != null && widget.asAdmin)
         _hubRow(
