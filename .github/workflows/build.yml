@@ -306,6 +306,9 @@ jobs:
       - name: Pruebas de Kotlin (latido y carril del pánico)
         if: ${{ github.event_name == 'pull_request' }}
         run: |
+          # Java 21 solo en este paso: el Android simulado (Robolectric) no lee las clases del Java por defecto del runner,
+          # que es más nuevo (PR 190). El de compilar no se toca (nota de la caché de Gradle, arriba).
+          export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}"
           cd android
           ./gradlew :app:testDebugUnitTest --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
 
