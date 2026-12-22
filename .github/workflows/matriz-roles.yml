@@ -60,7 +60,14 @@ jobs:
           echo "::add-mask::$SR"
           echo "STG_SERVICE_KEY=$SR" >> "$GITHUB_ENV"
           echo "STG_URL=https://$STG_REF.supabase.co" >> "$GITHUB_ENV"
+      # Ataca permisos: no necesita ningún reloj. Apagados, toda la CPU es para la prueba y ningún reloj cambia las
+      # cuentas de filas con que se detecta si una función escribió donde no debía.
+      - name: Apagar los relojes del staging
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
       - name: Atacar el staging
+        timeout-minutes: 25 # normal: 3 a 7 min. Sin tope propio se colgó 1 h 44 min con el staging ahogado (2026-12-22)
         env:
           VERIFICAR_FRENO: ${{ github.event_name == 'pull_request' && '0' || (github.event_name == 'schedule' && '1' || (inputs.verificar_freno && '1' || '0')) }}
         run: node ci/matriz-roles/matriz.mjs

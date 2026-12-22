@@ -91,6 +91,12 @@ jobs:
         with:
           version: 2.75.0
 
+      - name: Prender los relojes del staging (solo durante la prueba)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+
       - name: Dejar lista la empresa de prueba en el staging
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
@@ -136,6 +142,14 @@ jobs:
         run: |
           node -e "require('./e2e/setup').reset().then(console.log)"
           node maestro/preparar-sitio.js salir
+
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
 
       - name: Guardar capturas y registros
         if: always()

@@ -89,6 +89,12 @@ jobs:
         with:
           version: 2.75.0
 
+      - name: Prender los relojes del staging (solo durante la prueba)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+
       - name: Dejar lista la empresa de prueba en el staging
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
@@ -124,6 +130,14 @@ jobs:
         timeout-minutes: 15 # sin límite se colgó 2 h (2026-12-20) y retuvo la fila de todas las pruebas
         working-directory: e2e
         run: node fase-nueva.js
+
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
 
       - name: Capturas del simulacro
         if: always()

@@ -4,7 +4,7 @@ name: pruebas-sql
 on:
   pull_request:
     branches: [app-login, main]
-    paths: ['supabase/**', 'ci/sonda-staging*', '.github/workflows/pruebas-sql.yml']
+    paths: ['supabase/**', 'ci/sonda-staging*', 'ci/staging-relojes*', '.github/workflows/pruebas-sql.yml']
   workflow_dispatch:
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
         run: bash supabase/tests/replica/correr_todo.sh
 
   sonda-staging:
-    # La sonda que decide si el staging cuenta como caído: base sana responde; consulta lenta o sin conexión = caído.
+    # Guiones del CI para el staging. La sonda decide si cuenta como caído: base sana responde; lenta o sin conexión = caído.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -58,3 +58,7 @@ jobs:
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
         run: bash ci/sonda-staging-prueba.sh
+      - name: Relojes del staging (prender, apagar y reponer)
+        env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+        run: bash ci/staging-relojes-prueba.sh
