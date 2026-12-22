@@ -45,6 +45,15 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function private.post_held_since(uuid, uuid) from public, anon, authenticated;
 
+-- ¿Ese guarda es el relevo del turno que empieza a esa hora? Tomó el puesto desde 2 horas antes (la misma ventana de shift_for) y, si
+-- alguien iba a cubrir (p_cover_at), después de que avisó. Única regla de "llegó el relevo": la usan start_tick y cover_release.
+create or replace function private.is_relief_for(p_guard uuid, p_post uuid, p_start timestamptz, p_cover_at timestamptz default null)
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(private.post_held_since(p_guard, p_post) >= greatest(p_start - interval '2 hours', p_cover_at), false)
+$$;
+revoke all on function private.is_relief_for(uuid, uuid, timestamptz, timestamptz) from public, anon, authenticated;
+
 -- ¿Este caso dice que SU PUESTO está sin nadie? Además de "Puesto sin guarda", el de los 30 min.
 create or replace function private.case_post_empty(a public.alerts)
 returns boolean
@@ -233,7 +242,7 @@ begin
      where e.event = 'covered' and e.site_id = p_site and e.cover_kind in ('supervisor', 'admin')
        and e.covered_by is distinct from p_guard
        and (private.shift_post(e.shift_id) is null or private.shift_post(e.shift_id) = v_post)
-       and coalesce(private.post_held_since(p_guard, v_post) >= e.happened_at, true)
+       and (v_post is null or private.is_relief_for(p_guard, v_post, coalesce(e.cover_from, e.happened_at), e.happened_at))
        and coalesce(e.cover_from, e.happened_at) <= now()
        and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id
                         and e2.happened_at > e.happened_at)
@@ -377,7 +386,7 @@ begin
 end $function$;
 
 -- ───────────────────────── La roja de los 30 min dice lo que pasa en el puesto ─────────────────────────
--- Alguien recibió el puesto para este turno (la misma ventana de shift_for): no nace; la falta de quien no llegó sigue en su
+-- Alguien recibió el puesto para este turno (is_relief_for): no nace; la falta de quien no llegó sigue en su
 -- aviso ("no ha iniciado su turno"). El guarda anterior se quedó: nace igual y suena igual, pero dice quién sigue ahí.
 CREATE OR REPLACE FUNCTION private.start_tick()
  RETURNS jsonb
@@ -418,10 +427,10 @@ begin
         on conflict (source, source_id) do nothing;
         get diagnostics v_n = row_count;
         v_alerts := v_alerts + v_n;
-        select p.full_name, g.since into v_here
+        select p.full_name, g.since, private.is_relief_for(g.guard_id, private.shift_post(sh.id), sh.starts_at) as relief into v_here
           from private.post_guards(private.shift_post(sh.id)) g join public.profiles p on p.id = g.guard_id
-         where g.counts order by g.since desc limit 1;
-        if v_late >= 30 and coalesce(v_here.since < sh.starts_at - interval '2 hours', true) then
+         where g.counts order by 3 desc, g.since desc limit 1;
+        if v_late >= 30 and not coalesce(v_here.relief, false) then
           insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
           values (sh.company_id, sh.site_id, private.shift_post(sh.id), sh.guard_id, 'late_start', md5(sh.id::text || '|30')::uuid, 'red',
                   case when v_here.since is null then 'El puesto sigue sin guarda (30 min)'

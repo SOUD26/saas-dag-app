@@ -203,6 +203,54 @@ begin
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'K4g C sí lo releva: el supervisor queda libre', pg_temp.libre(uid));
 
+  -- A recibe otra vez ANTES de los 30 min: sigue siendo el de antes, la roja nace igual
+  x := pg_temp.sitio(co, sup, 20, false);
+  perform private.start_tick();
+  perform pg_temp.recibe(x.a, x.garita);
+  update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
+  perform private.start_tick();
+  r := pg_temp.t(r, 'K4h A recibe otra vez antes de los 30 min: la roja sale igual y dice que sigue él',
+    exists (select 1 from public.alerts q where q.site_id = x.s and q.guard_id = x.b and q.severity = 'red'
+             and q.title = 'El relevo no llegó (30 min): Guarda A sigue en el puesto' and private.relief_case_open(q)));
+
+  -- Cobertura avisada hace 6 h para un turno que empezó hace 10 min; A tomó el puesto en medio, hace 4 h
+  x := pg_temp.sitio(co, sup, 10, false);
+  select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
+  perform pg_temp.como(sup);
+  perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
+  reset role;
+  update public.shift_events set happened_at = now() - interval '6 hours', cover_from = now() - interval '10 minutes'
+   where shift_id = uid and event = 'covered';
+  update public.post_handovers set created_at = now() - interval '4 hours' where site_id = x.s;
+  perform pg_temp.inicia(x.a, x.s, 14.6);
+  r := pg_temp.t(r, 'K4i cobertura avisada antes: A inicia otra vez y no libera', not pg_temp.libre(uid));
+  perform pg_temp.recibe(x.a, x.garita);
+  r := pg_temp.t(r, 'K4j ni recibiendo otra vez', not pg_temp.libre(uid));
+  perform pg_temp.inicia(x.c, x.s, 14.6);
+  perform pg_temp.recibe(x.c, x.garita);
+  r := pg_temp.t(r, 'K4k y C sí lo releva', pg_temp.libre(uid));
+
+  -- Desde cuándo tiene el puesto: recibir otra vez no empieza de nuevo; haberlo dejado, sí
+  x := pg_temp.sitio(co, sup, 0, true);
+  perform pg_temp.recibe(x.a, x.garita);
+  r := pg_temp.t(r, 'K4l recibió hace 8 h y otra vez ahora: lo tiene desde hace 8 h',
+    private.post_held_since(x.a, x.garita) = now() - interval '8 hours');
+  insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
+  select h.company_id, h.site_id, h.post_id, h.id, h.actor_id, 'abandoned', now() - interval '1 hour'
+    from public.post_handovers h where h.site_id = x.s and h.created_at < now();
+  r := pg_temp.t(r, 'K4m el sistema lo había sacado: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+  x := pg_temp.sitio(co, sup, 0, true);
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+  values (co, x.s, x.garita, 'delivery', x.a, now() - interval '1 hour', now() - interval '1 hour');
+  r := pg_temp.t(r, 'K4n entregó: no lo tiene', private.post_held_since(x.a, x.garita) is null);
+  perform pg_temp.recibe(x.a, x.garita);
+  r := pg_temp.t(r, 'K4o entregó y volvió a recibir: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+  x := pg_temp.sitio(co, sup, 0, true);
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+  values (co, x.s, x.porton, 'reception', x.a, now() - interval '1 hour', now() - interval '1 hour');
+  perform pg_temp.recibe(x.a, x.garita);
+  r := pg_temp.t(r, 'K4p se había pasado al otro puesto: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+
   -- ===== K5: iniciar turno no es recibir el puesto =====
   x := pg_temp.sitio(co, sup, 40, false);
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
