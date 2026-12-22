@@ -53,11 +53,11 @@ class GuardBeat {
   /// Si quedó sin ubicación, vuelve a avisar a los 35 s para que el servidor confirme que no fue un parpadeo.
   Future<void> locationChanged({required bool ok}) async {
     _confirm?.cancel();
-    if (!enabled || !session.onDuty) return;
+    if (!enabled || !session.reports) return;
     await sendNow();
     if (!ok) {
       _confirm = Timer(confirmAfter, () async {
-        if (!session.onDuty) return;
+        if (!session.reports) return;
         final now = await readGpsState();
         if (!now.isOk) await sendNow();
       });
@@ -66,7 +66,7 @@ class GuardBeat {
 
   /// Manda un latido ya, sin esperar los 3 min.
   Future<void> sendNow() async {
-    if (_busy || !enabled || !session.onDuty) return;
+    if (_busy || !enabled || !session.reports) return;
     if (await _useService()) {
       await NativeAlarm.beatNow(); // también lo enciende si Android lo había cerrado
       if (await _serviceRunning()) return;
@@ -77,7 +77,7 @@ class GuardBeat {
   /// Se llama en cada vuelta del reloj de la pantalla (45 s).
   Future<void> tick() async {
     if (_busy || !enabled) return;
-    if (!session.onDuty) {
+    if (!session.reports) {
       _lastAt = null; // al volver a entrar de turno, el primer latido sale enseguida
       missing = const [];
       return;
@@ -90,7 +90,7 @@ class GuardBeat {
       // El servicio tiene la llave pero no está corriendo (Android no lo dejó arrancar, o se apagó solo porque el
       // servidor todavía no sabía de este turno: se inició sin señal y la cola aún no había salido). La sesión dice
       // que hay turno: se vuelve a encender y, mientras tanto, el latido lo manda la app.
-      await NativeAlarm.dutyStart('${session.site?['name'] ?? 'su sitio'}');
+      await NativeAlarm.dutyStart(session.reportsAt);
     }
     final due = _lastAt == null || DateTime.now().difference(_lastAt!) >= every;
     if (!due) {

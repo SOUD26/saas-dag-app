@@ -28,13 +28,12 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester t, {String? postId, required List<Map<String, Object>> posts, required List<Map<String, Object>> shifts}) async {
+  Future<void> open(WidgetTester t, {String? postId, required List<Map<String, Object?>> posts, required List<Map<String, Object>> shifts}) async {
     FakeSupabase.answers.addAll({
       'profiles': [
         {'role': 'supervisor'},
       ],
-      'site_posts': posts,
-      'rpc/site_cover_shifts': shifts,
+      'rpc/site_cover_options': {'posts': posts, 'shifts': shifts},
       'rpc/site_cover_candidates': [],
       'rpc/shift_cover_candidates': [],
       'rpc/cover_arrival_minutes': 45,
@@ -44,8 +43,10 @@ void main() {
     addTearDown(t.view.reset);
     addTearDown(FakeSupabase.answers.clear);
     await t.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (c) => TextButton(onPressed: () => showSiteCoverPicker(c, 's1', postId: postId), child: const Text('abrir')),
+      home: Scaffold(
+        body: Builder(
+          builder: (c) => TextButton(onPressed: () => showSiteCoverPicker(c, 's1', postId: postId), child: const Text('abrir')),
+        ),
       ),
     ));
     await t.tap(find.text('abrir'));
@@ -82,8 +83,15 @@ void main() {
     await open(t, posts: [garita], shifts: [shift('t1', 'Guarda A', 'p1', 'Garita')]);
     expect(find.textContaining('Turno de Guarda A'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
-    await open(t, posts: [], shifts: []);
+    await open(t, posts: [{'id': null, 'name': null}], shifts: []);
     expect(find.text('Cubrir el sitio sin guarda'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('sin ninguna alerta de puesto solo: no hay nada que cubrir, y lo dice (R17)', (t) async {
+    await open(t, posts: [], shifts: []);
+    expect(find.textContaining('no hay nada que cubrir'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
     await FakeSupabase.closeScreen(t);
   });
 }

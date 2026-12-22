@@ -17,7 +17,7 @@ module.exports = async (aud) => {
     return admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
   };
   try {
-    const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: GEO });
+    const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: { ...GEO, lat: GEO.lat + 0.1 } }); // lejos: al entrar al sitio, la llegada se marca sola
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: S.id, guard_id: ga.id, post_id: garita, notes: 'Prueba de Claude',
       starts_at: new Date(Date.now() - 5 * 60e3).toISOString(), ends_at: new Date(Date.now() + 6 * 3600e3).toISOString() });
     await ga.iniciar(S.id); await ga.puesto(garita); await ga.latido();
@@ -108,8 +108,12 @@ module.exports = async (aud) => {
         const t = await ui.text(sup); if (/Va a cubrir PRUEBA Pendientes/.test(t)) throw Object.assign(new Error('la franja "Va a cubrir" sigue'), { screen: t });
       });
     }
-    await paso('197-6 Ficha del sitio, "Cubrir turno": pregunta a cuál puesto va', [sup], async () => {
+    await paso('197-6 Ficha del sitio: con los dos puestos cubiertos no hay "Cubrir turno"; solos, pregunta a cuál va', [sup], async () => {
       await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
+      const antes = await ui.text(sup); if (/Cubrir turno/.test(antes)) throw Object.assign(new Error('ofrece cubrir sin ningún puesto solo'), { screen: antes });
+      await cerrarApi(ga); await cerrarApi(gb);
+      await esperar('dos rojas otra vez', async () => (await rojas()).filter((a) => a.severity === 'red').length === 2, { max: 60 });
+      await ui.recargar(sup); await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
       await ui.tap(sup, /^Cubrir turno/, { wait: 4000 });
       const t = await ui.see(sup, /¿Qué (puesto|turno) cubre\?/);
       if (!/Garita principal/.test(t) || !/Portón/.test(t)) throw Object.assign(new Error('no nombra los dos puestos'), { screen: t });

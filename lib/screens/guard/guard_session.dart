@@ -154,6 +154,19 @@ class GuardSession extends ChangeNotifier {
   Map<String, dynamic>? get dutyPost => postById(store.dutyPostId);
   bool get onDuty => dutyPost != null;
 
+  /// Va en camino a cubrir otro puesto y todavía no llega (null = no).
+  Map<String, dynamic>? get coverOnWay {
+    final c = ctx?['covering'];
+    return c is Map && c['needs_arrival'] == true && c['arrived_at'] == null ? Map<String, dynamic>.from(c) : null;
+  }
+
+  /// ¿Su teléfono debe reportar? De turno, o en camino a cubrir: así la llegada se marca sola al entrar al sitio.
+  bool get reports => onDuty || coverOnWay != null;
+
+  /// Lo que dice la notificación fija del teléfono mientras reporta.
+  String get reportsAt =>
+      onDuty || coverOnWay == null ? '${site?['name'] ?? 'su sitio'}' : '${coverOnWay!['site_name'] ?? 'su sitio'} (en camino)';
+
   /// Su puesto habitual en el sitio (o el primero).
   Map<String, dynamic>? get myPost {
     final p = postById(site?['my_post_id'] as String?);

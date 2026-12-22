@@ -113,7 +113,7 @@ Prueba `alerta_cerrada_no_tapa.sql`.
 
 **Reincidente:** una verificación ya justificada o marcada falsa alarma no cuenta como falta (`AVerif.countsAsFault`).
 
-**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno. 2026-12-22: del supervisor o administrador que cubre un puesto, solo mientras cubre, si está dentro del sitio, la distancia y la hora (sin coordenadas); y la foto de la cara del guarda al confirmar un turno doble (`incident_photos`, todavía sin borrado automático).
+**Datos personales nuevos** (para `registro-datos-legal`): respuesta del guarda, batería y motivo de apagado del teléfono de la empresa durante el turno. 2026-12-22: del supervisor o administrador que cubre un puesto, desde que dice que va a cubrir: en camino su ubicación se usa para saber si ya entró al sitio y no se guarda; en el sitio se guarda si está dentro, la distancia y la hora (sin coordenadas); y la foto de la cara del guarda al confirmar un turno doble (`incident_photos`, todavía sin borrado automático).
 
 ## Pánico con carril propio en el teléfono (2026-12-21, PR 4 del plan de arreglos; migración `20261221224300_panico_carril_propio`)
 Causa que arregla: el pánico del guarda viajaba por la cola de todos los registros (reintento cada 45 s, detrás de un registro trabado), dependía de la pantalla abierta y de la sesión, y la pantalla decía "PÁNICO ENVIADO" al tocar el botón. El supervisor no tenía botón de pánico.

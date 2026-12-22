@@ -8,10 +8,11 @@ import '../../theme.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'cover_beat.dart';
-import 'shift_cover.dart' show coverChanged;
+import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverChanged;
 
-/// Franja fija de quien cubre y ya llegó: cuenta como el guarda del puesto hasta que llegue el relevo o toque "Me voy"
-/// (contrato de turnos R17). Mientras se ve, su teléfono reporta que sigue ahí ([CoverBeat]).
+/// Franjas fijas del supervisor o administrador que cubre (contrato de turnos R17): "Va a cubrir…" mientras va en camino y
+/// "Está cubriendo…" desde que llega, cuando cuenta como el guarda del puesto hasta que llegue el relevo o toque "Me voy".
+/// Todo ese tiempo su teléfono reporta ([CoverBeat]): primero marca la llegada solo y después dice que sigue ahí.
 class CoverActiveBanner extends StatefulWidget {
   const CoverActiveBanner({super.key});
 
@@ -22,6 +23,7 @@ class CoverActiveBanner extends StatefulWidget {
 class _CoverActiveBannerState extends State<CoverActiveBanner> {
   final _beat = CoverBeat();
   List<Map<String, dynamic>> _items = const [];
+  List<Map<String, dynamic>> _onWay = const [];
   Timer? _t;
   bool _busy = false;
 
@@ -43,15 +45,39 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
   }
 
   Future<void> _load() async {
-    try {
-      final r = await supabase.rpc('my_cover_active');
-      final l = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
-      if (!mounted) return;
-      setState(() => _items = l);
-    } catch (_) {
-      // Sin señal: se queda lo que había y el teléfono sigue reportando.
+    await _read();
+    if (!mounted) return;
+    final way = _items.isEmpty && _onWay.isNotEmpty;
+    final arrived = await _beat.tick(
+        _items.isNotEmpty ? '${_items.first['site_name']}' : (way ? '${_onWay.first['site_name']} (en camino)' : null),
+        onWay: _onWay.isNotEmpty);
+    if (arrived && mounted) {
+      await _read();
+      if (mounted) toast(context, 'Llegó al sitio: su llegada quedó marcada sola.');
     }
-    if (mounted) await _beat.tick(_items.isEmpty ? null : '${_items.first['site_name']}');
+  }
+
+  Future<void> _read() async {
+    try {
+      final r = await Future.wait([supabase.rpc('my_cover_active'), supabase.rpc('my_cover_pending')]);
+      final l = [
+        for (final x in r) [for (final y in (x as List)) Map<String, dynamic>.from(y as Map)]
+      ];
+      if (!mounted) return;
+      setState(() {
+        _items = l[0];
+        _onWay = l[1];
+      });
+    } catch (e) {
+      // Sin señal: se queda lo que había y el teléfono sigue reportando.
+      debugPrint('Cubrir: no se pudo actualizar ($e)');
+    }
+  }
+
+  Future<void> _arrive(Map<String, dynamic> it) async {
+    setState(() => _busy = true);
+    await coverArrive(context, '${it['shift_id']}'); // si llegó, coverChanged vuelve a cargar esta franja
+    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _leave(Map<String, dynamic> it) async {
@@ -92,6 +118,7 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
 
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final it in _onWay) CoverPendingCard(item: it, onArrive: _busy ? null : () => _arrive(it)),
         for (final it in _items) CoverActiveCard(item: it, onLeave: _busy ? null : () => _leave(it)),
       ]);
 }

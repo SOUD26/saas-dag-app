@@ -35,7 +35,6 @@ import 'alert_views.dart';
 import 'admin_sheets.dart';
 import 'admin_shifts.dart';
 import '../supervisor/cover_active.dart' show CoverActiveBanner;
-import '../supervisor/shift_cover.dart' show CoverPendingBanner;
 import '../../panic/panic.dart' show PanicHost;
 import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
@@ -258,7 +257,7 @@ class _AdminHomeState extends State<AdminHome> {
                 ),
           body: Column(
             children: [
-              if (!widget.preview) ...const [CoverPendingBanner(), CoverActiveBanner()],
+              if (!widget.preview) const CoverActiveBanner(),
               if (widget.preview)
                 // Aviso de seguridad, en una sola línea delgada (Isaac, 2026-12-12: ocupaba mucho).
                 Container(

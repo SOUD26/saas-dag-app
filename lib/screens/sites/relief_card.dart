@@ -65,7 +65,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
         title: Text(mode == 'stay' ? '¿Que siga el mismo guarda?' : '¿Vas a cubrir el puesto?'),
         content: Text(mode == 'stay'
             ? 'El guarda sigue en el puesto hasta que llegue el relevo. El tiempo queda registrado a su nombre.'
-            : 'Quedas en camino. Al llegar toca "Llegué al sitio": desde ahí cuentas como el guarda del puesto, hasta que llegue el relevo o toques "Me voy".'),
+            : 'Quedas en camino. Tu llegada se marca sola al entrar al sitio: desde ahí cuentas como el guarda del puesto, hasta que llegue el relevo o toques "Me voy".'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
           FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirmar')),
@@ -117,7 +117,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final acked = cov?['acked_name'] as String?;
     final String status;
     if (supervisorCovers) {
-      status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando marca "Llegué al sitio".';
+      status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando llega al sitio.';
     } else if (decided) {
       status = '${r['guard_name'] ?? 'El guarda'} sigue en el puesto (decidido).';
     } else {
@@ -151,11 +151,13 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
                     onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'stay'),
                     child: const Text('Que siga el mismo guarda'),
                   ),
-                FilledButton(
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                  onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor'),
-                  child: const Text('Voy a cubrir yo'),
-                ),
+                // Solo con una alerta de que al puesto le falta gente (contrato de turnos R17). Antes, se decide si sigue el mismo.
+                if (r['can_cover'] != false)
+                  FilledButton(
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor'),
+                    child: const Text('Voy a cubrir yo'),
+                  ),
               ]),
             ),
         ],

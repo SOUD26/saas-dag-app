@@ -215,6 +215,7 @@ begin
 
   -- Cobertura avisada hace 6 h para un turno que empezó hace 10 min; A tomó el puesto en medio, hace 4 h
   x := pg_temp.sitio(co, sup, 10, false);
+  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail) values (co, x.s, x.garita, 'relief', 'red', 'Puesto sin guarda', 'Prueba');
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
@@ -281,6 +282,7 @@ begin
 
   -- nada lo ubica en el sitio, pero recibió el puesto: ese es el hecho (R17). La ubicación tiene su propio aviso
   x := pg_temp.sitio(co, sup, 40, true);
+  perform private.start_tick();
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
@@ -292,6 +294,7 @@ begin
 
   -- la recepción trae ubicación, lejos: igual lo recibió
   x := pg_temp.sitio(co, sup, 40, true);
+  perform private.start_tick();
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');

@@ -50,8 +50,7 @@ import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
-import '../../util/clock.dart' show fmtWhen;
-import '../supervisor/shift_cover.dart' show coverArrive, coverTooEarly;
+import '../supervisor/cover_arrive.dart' show coverArrive, coverButtonHere, coverWebHint;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -364,12 +363,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void _syncDutyService() {
     final s = _s;
     if (s == null || !NativeAlarm.available) return;
-    final on = s.onDuty;
+    final on = s.reports; // de turno, o en camino a cubrir
     if (on == _dutyOn) return;
     _dutyOn = on;
     if (on) {
       _freshContacts(force: true); // empezó el turno: quién es su supervisor y sus compañeros pudo cambiar
-      NativeAlarm.dutyStart('${s.site?['name'] ?? 'su sitio'}');
+      NativeAlarm.dutyStart(s.reportsAt);
     } else {
       NativeAlarm.dutyStop();
     }
@@ -420,7 +419,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     unawaited(_claimPhone());
     _syncDutyService();
     // Fuera de turno no debe quedar ninguna notificación fija de "Turno activo" de una sesión anterior.
-    if (!s.onDuty) unawaited(NativeAlarm.dutyStop());
+    if (!s.reports) unawaited(NativeAlarm.dutyStop());
     unawaited(_refreshGps());
     // El interruptor de ubicación del teléfono avisa al momento (no hay que esperar la vuelta de 45 s).
     try {
@@ -518,7 +517,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final s = _s;
     if (s == null) return;
     final last = s.lastRefresh;
-    if (last == null || DateTime.now().difference(last).inMinutes >= 10) {
+    if (last == null || s.coverOnWay != null || DateTime.now().difference(last).inMinutes >= 10) {
       await s.refresh();
     } else {
       await s.sync();
@@ -1253,7 +1252,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ? null
         : '${cov['for_name'] == null ? 'Cubriendo el puesto sin guarda' : 'Cubriendo a ${cov['for_name']}'} desde las ${hhmm(covSince)}';
     final coverWaiting = cov != null && cov['needs_arrival'] == true && cov['arrived_at'] == null;
-    final coverEarly = coverWaiting ? coverTooEarly(cov) : null; // el turno que cubre todavía está lejos
     final shiftText = coverText != null
         ? coverText
         : duty != null
@@ -1310,26 +1308,26 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             border: const Color(0xFFE8780C),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                  coverEarly != null
-                      ? 'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Todavía no empieza: podrá marcar su llegada desde las ${fmtWhen(coverEarly)}.'
-                      : 'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. Cuando esté en el sitio, toque el botón para marcar su llegada '
-                          '(se verifica con el GPS).',
+                  'Va a cubrir ${cov['site_name'] ?? 'el sitio'}. '
+                  '${coverButtonHere ? 'Su llegada se marca sola al entrar al sitio; si no, toque el botón.' : coverWebHint}',
                   style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              GuardButton(
-                icon: Icons.place_rounded,
-                label: 'Llegué al sitio',
-                color: gNavy,
-                height: 68,
-                onTap: _coverBusy || coverEarly != null
-                    ? null
-                    : () async {
-                        setState(() => _coverBusy = true);
-                        final ok = await coverArrive(context, '${cov['shift_id']}');
-                        if (mounted) setState(() => _coverBusy = false);
-                        if (ok) await s.refresh();
-                      },
-              ),
+              if (coverButtonHere) ...[
+                const SizedBox(height: 12),
+                GuardButton(
+                  icon: Icons.place_rounded,
+                  label: 'Llegué al sitio',
+                  color: gNavy,
+                  height: 68,
+                  onTap: _coverBusy
+                      ? null
+                      : () async {
+                          setState(() => _coverBusy = true);
+                          final ok = await coverArrive(context, '${cov['shift_id']}');
+                          if (mounted) setState(() => _coverBusy = false);
+                          if (ok) await s.refresh();
+                        },
+                ),
+              ],
             ]),
           ),
         // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).

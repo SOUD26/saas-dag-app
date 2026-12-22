@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/guard/stay_on_post.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_active.dart';
+import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart';
 import 'package:saas_dag_app/screens/supervisor/shift_cover.dart';
 
 import 'support/fake_supabase.dart';
@@ -79,20 +80,19 @@ void main() {
     });
   });
 
-  testWidgets('"Llegué al sitio" con el turno de mañana: deshabilitado, y dice desde cuándo', (t) async {
-    final now = DateTime.now();
-    for (final early in [true, false]) {
-      final from = now.add(Duration(hours: early ? 18 : -1));
-      final item = {
+  Map<String, dynamic> onWay() => {
         'shift_id': 't9', 'site_id': 's1', 'site_name': 'Residencial Las Flores del Valle', 'for_name': 'Guarda de Prueba Con Nombre Largo',
-        'arrive_from': from.toUtc().toIso8601String(), 'deadline': from.add(const Duration(hours: 2, minutes: 45)).toUtc().toIso8601String(),
+        'deadline': DateTime.now().add(const Duration(minutes: 45)).toUtc().toIso8601String(),
       };
-      await checkLayout(t, () => CoverPendingCard(item: item, onArrive: () {}), label: 'Va a cubrir', afterPump: (t) async {
-        expect(find.textContaining('podrá marcar su llegada desde las'), early ? findsOneWidget : findsNothing);
-        expect(t.widget<FilledButton>(find.byType(FilledButton)).onPressed == null, early);
+
+  testWidgets('En camino: en la app hay botón "Llegué al sitio"; en la web no, y dice por qué', (t) async {
+    for (final app in [true, false]) {
+      await checkLayout(t, () => CoverPendingCard(item: onWay(), onArrive: () {}, button: app), label: 'Va a cubrir', afterPump: (t) async {
+        expect(find.text('Llegué al sitio'), app ? findsOneWidget : findsNothing);
+        expect(find.textContaining('se marca sola al entrar al sitio'), findsOneWidget);
+        expect(find.textContaining('desde la app del teléfono'), app ? findsNothing : findsOneWidget);
       });
     }
-    expect(coverTooEarly({'arrive_from': null}), isNull, reason: 'un servidor que no lo manda no bloquea: decide al tocar');
   });
 
   Future<void> settle(WidgetTester t) async {
@@ -104,6 +104,7 @@ void main() {
 
   Future<void> open(WidgetTester t, bool alone) async {
     FakeSupabase.answers['rpc/my_cover_active'] = [cover(alone: alone)];
+    FakeSupabase.answers['rpc/my_cover_pending'] = [];
     addTearDown(FakeSupabase.answers.clear);
     addTearDown(FakeSupabase.failures.clear);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: CoverActiveBanner())));
@@ -119,6 +120,36 @@ void main() {
     await t.tap(find.text('Me voy').last);
     await settle(t);
     expect(find.textContaining('Está cubriendo'), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('Dice que cubre y luego llega: "Va a cubrir" cambia a "Está cubriendo" sin tocar nada', (t) async {
+    FakeSupabase.answers['rpc/my_cover_active'] = [];
+    FakeSupabase.answers['rpc/my_cover_pending'] = [onWay()];
+    addTearDown(FakeSupabase.answers.clear);
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: CoverActiveBanner())));
+    await settle(t);
+    expect(find.textContaining('Va a cubrir'), findsOneWidget);
+    FakeSupabase.answers['rpc/my_cover_active'] = [cover()];
+    FakeSupabase.answers['rpc/my_cover_pending'] = [];
+    coverChanged.value++;
+    await settle(t);
+    expect(find.textContaining('Va a cubrir'), findsNothing);
+    expect(find.textContaining('Está cubriendo'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('Ficha del sitio: "Cubrir turno" solo aparece si hay un puesto sin guarda', (t) async {
+    addTearDown(FakeSupabase.answers.clear);
+    for (final alone in [false, true]) {
+      FakeSupabase.answers['rpc/site_cover_options'] = {
+        'shifts': [],
+        'posts': alone ? [{'id': 'p1', 'name': 'Garita'}] : [],
+      };
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: SiteCoverButton(siteId: 's1', tick: alone, onCovered: () async {}))));
+      await settle(t);
+      expect(find.text('Cubrir turno'), alone ? findsOneWidget : findsNothing);
+    }
     await FakeSupabase.closeScreen(t);
   });
 

@@ -112,7 +112,10 @@ async function escribir(p, textoNota) {
   console.log('Preparando…');
   await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 5 }); // la empresa de prueba espera 5 min (no 45)
   await ui.launch();
-  const sup = await ui.person('supervisor', { geo: SITE_GEO });
+  // El supervisor empieza lejos: la llegada se marca sola en cuanto su ubicación entra al sitio (contrato de turnos, R17).
+  const LEJOS = { ...SITE_GEO, lat: SITE_GEO.lat + 0.1 };
+  const sup = await ui.person('supervisor', { geo: LEJOS });
+  const ubicar = (p, g) => p.page.context().setGeolocation({ latitude: g.lat, longitude: g.lng, accuracy: 10 });
   const adm = await ui.person('admin');
   const mon = await ui.person('monitoreo');
   const todos = [adm, sup, mon];
@@ -196,7 +199,8 @@ async function escribir(p, textoNota) {
     await ui.tap(sup, 'Guardar', { wait: 4000 });
     await ui.see(sup, /En camino/);
     await ui.see(sup, /va en camino a cubrir el puesto · llega a las/);
-    await ui.see(sup, /Llegué al sitio/);
+    // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
+    await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
     const a = await alertaAbierta();
     if (a.severity !== 'yellow' || a.cover_state !== 'en_camino') throw new Error(`En la base la alerta quedó ${a.severity}/${a.cover_state}, debía ser yellow/en_camino`);
     // Contrato v2: tomada ("Voy a cubrir") = en curso, ya no suma al número rojo del supervisor.
@@ -244,15 +248,15 @@ async function escribir(p, textoNota) {
     const tarjeta = new RegExp(`#${N} · El puesto sigue sin guarda`);
     await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
-    await ui.see(adm, /Pasado al administrador|Pasada a ti|no marcó "Llegué al sitio"/);
+    await ui.see(adm, /Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
     await cerrarHoja(adm);
     await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
   });
 
-  await paso('5. Supervisor llega y toca "Llegué al sitio" (GPS dentro del sitio): el administrador lo ve', [adm, sup, mon], async () => {
-    await ui.tap(sup, 'Llegué al sitio', { wait: 5000 });
-    await ui.see(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 30000 });
+  await paso('5. El supervisor entra al sitio y su llegada se marca sola (GPS): el administrador lo ve', [adm, sup, mon], async () => {
+    await ubicar(sup, SITE_GEO);
+    await ui.see(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
     await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
@@ -545,6 +549,7 @@ async function escribir(p, textoNota) {
       // Con dos puestos solos, cada fila dice cuál es (sin eso el supervisor no sabe qué abrir).
       await verRefrescando(sup, (t) => /Puesto sin guarda · E2E Garita/.test(t) && /Puesto sin guarda · E2E Patio/.test(t));
       await ui.tapText(sup, /Puesto sin guarda/, { wait: 4000 });
+      await ubicar(sup, LEJOS); // va en camino: todavía no está en el sitio
       await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
       // La ventana dice a qué puesto va: tiene que ser el de la alerta que tocó, y el otro no se toca.
       const elegido = (await ui.see(sup, /Cubrir E2E (Garita|Patio)/)).match(/Cubrir (E2E (?:Garita|Patio))/)[1];
@@ -571,8 +576,9 @@ async function escribir(p, textoNota) {
       });
       await ui.recargar(sup);
       await irAInicio(sup);
-      await ui.tap(sup, 'Llegué al sitio', { wait: 5000 });
-      await ui.see(sup, new RegExp(`Está cubriendo ${nombre}`), { timeout: 30000 });
+      await ui.see(sup, /Va a cubrir PRUEBA Dos puestos/, { timeout: 30000 });
+      await ubicar(sup, SITE_GEO); // entra al sitio: nadie toca nada
+      await ui.see(sup, new RegExp(`Está cubriendo ${nombre}`), { timeout: 90000 });
       await ui.screenshot(sup, '14b-supervisor-cuenta-como-guarda');
       if ((await abiertas()).some((a) => a.post_id === otra.post_id && a.severity === 'red')) throw new Error(`El supervisor está en ${nombre} y su alerta sigue en rojo`);
       await ui.tap(sup, 'Me voy', { wait: 1500 });

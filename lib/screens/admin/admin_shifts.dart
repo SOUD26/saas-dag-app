@@ -487,8 +487,8 @@ Future<void> showShiftSheet(
             if (x.status == 'cubierto' || x.status == 'cubierto_camino') ...[
               row('Cubierto por', x.coveredBy ?? 'Sin nombre'),
               row('Estado', x.status == 'cubierto_camino'
-                  ? 'En camino: aún no marca "Llegué al sitio"'
-                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (GPS dentro del sitio)' : 'Cubierto')),
+                  ? 'En camino: aún no llega al sitio'
+                  : (x.coverArrivedAt != null ? 'En el sitio desde ${fmtTime(x.coverArrivedAt!)} (${x.coverNoGps ? 'sin GPS, lo marcó con el botón' : 'GPS dentro del sitio'})' : 'Cubierto')),
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
@@ -518,24 +518,6 @@ Future<void> showShiftSheet(
                 },
                 icon: const Icon(Icons.watch_later_outlined),
                 label: const Text('Revisar la hora de llegada'),
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (!x.cancelled &&
-                x.endsAt.isAfter(DateTime.now().toUtc()) &&
-                const {'programado', 'por_iniciar', 'sin_llegada', 'ausente', 'a_tiempo', 'tarde', 'reloj_revisar', 'cubierto_camino'}.contains(x.status)) ...[
-              OutlinedButton.icon(
-                style: smallOutline(),
-                onPressed: () async {
-                  final done = await showCoverDialog(sheetCtx,
-                      shiftId: x.id, guardName: d.guardName(x.guardId), startsAt: x.startsAt.toLocal());
-                  if (done) {
-                    await reload();
-                    if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-                  }
-                },
-                icon: const Icon(Icons.swap_horiz_rounded),
-                label: const Text('Cubrir turno'),
               ),
               const SizedBox(height: 10),
             ],
