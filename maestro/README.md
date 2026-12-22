@@ -5,6 +5,9 @@ y el guarda `e2eguarda`. Corre contra el STAGING (nunca la real); la clave sale 
 
 Flujos: 1 login · 2 iniciar turno (solo dice "En turno" cuando el servidor lo confirmó) · 4 pedir foto
 (la pide el administrador, el guarda contesta) · 5 novedad (sin alarma, con hora).
+ · 7 lo que el guarda le hace al
+teléfono con la app quitada de recientes: GPS apagado, ahorro de batería, modo avión dos veces seguidas, "¿Qué pasó?" y turno
+cerrado por la administración (`telefono/`, `telefono.js`; una corrida solo de esto: Run workflow → solo = `telefono`).
 
 El flujo 3 (pánico sin señal: queda en cola y sale al volver) existe en `panico/` pero viene APAGADO: en el emulador
 de GitHub apretar SOS tumba el emulador entero. Se puede intentar a mano (Actions → maestro-guarda → Run workflow →

@@ -1,0 +1,7 @@
+# Flujo 7, parte A: el guarda entra e inicia el turno. No debe salir "Su turno se recuperó del servidor" (nadie perdió nada).
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: ../guarda/_entrar.yaml
+- runFlow: ../guarda/_iniciar-turno.yaml
+- assertNotVisible: "(?s).*se recuperó del servidor.*"
+- takeScreenshot: maestro-out/07a-en-turno
