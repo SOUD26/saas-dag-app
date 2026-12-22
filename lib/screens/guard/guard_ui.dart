@@ -759,3 +759,21 @@ class GuardChip extends StatelessWidget {
     );
   }
 }
+
+/// "La administración cerró su turno": el guarda no entregó y lo cerraron desde la web.
+class DutyClosedBanner extends StatelessWidget {
+  const DutyClosedBanner({super.key, required this.closed});
+  final Map<String, dynamic> closed; // {post, at}
+
+  @override
+  Widget build(BuildContext context) {
+    final at = DateTime.tryParse('${closed['at']}');
+    return GuardAlertBanner(
+      level: GuardAlertLevel.orange,
+      icon: Icons.person_off_rounded,
+      title: 'La administración cerró su turno',
+      sub: 'Ya no tiene el puesto ${closed['post'] ?? ''}${at == null ? '' : ' desde las ${hhmm(at.toLocal())}'}. '
+          'Si es un error, llame a su supervisor.',
+    );
+  }
+}

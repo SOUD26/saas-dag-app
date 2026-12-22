@@ -17,7 +17,7 @@
 - Tras fusionar hay que publicar `admin-users` en la real (el CI publica funciones al fusionar; verificar con llamada sin boleto = 401).
 
 ## Desactivar una cuenta (2026-12-18)
-- Disparador `trg_account_deactivated` en `profiles` (vale para cualquier camino: app, súper admin, SQL): cierra todas sus sesiones (`auth.sessions`), borra sus llaves de pánico, avisa al teléfono (`session_revoked`) y, si es guarda, `private.close_duty_on_deactivation` lo saca del puesto (`post_holder_ends.reason='deactivated'`, con `note` "Cuenta desactivada por X a las HH:MM"), anota en la bitácora del sitio, marca el turno `delivered` vía `manual` con el motivo y abre la roja `Puesto sin guarda` (llave `md5(recepción||'|left')`, la misma del fin de turno estricto) si nadie más tiene el puesto. Llegar el relevo la cierra (`shift_end_close`).
+- Disparador `trg_account_deactivated` en `profiles` (vale para cualquier camino: app, súper admin, SQL): cierra todas sus sesiones (`auth.sessions`), borra sus llaves de pánico, avisa al teléfono (`session_revoked`) y, si es guarda, `private.close_duty_on_deactivation` lo saca del puesto con la regla común `private.duty_end` (`post_holder_ends.reason='deactivated'`, con `note` "Cuenta desactivada por X a las HH:MM"), anota en la bitácora del sitio, marca el turno `delivered` vía `manual` con el motivo y abre la roja `Puesto sin guarda` (llave `md5(recepción||'|left')`, la misma del fin de turno estricto) si nadie más tiene el puesto. Llegar el relevo la cierra (`shift_end_close`).
 - El administrador ve "Este guarda está en turno en …" antes de confirmar (`guard_duty_for_admin`).
 - El pánico de una cuenta desactivada se rechaza siempre (Isaac, 2026-12-18).
 - Prueba: `supabase/tests/cuenta_desactivada.sql`.

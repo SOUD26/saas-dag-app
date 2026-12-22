@@ -4,7 +4,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
-import 'shift_rules.dart' show loadShiftRules;
+import 'shift_rules.dart' show loadDutyClosed, loadShiftRules;
 import 'readers.dart' show newId;
 
 /// El teléfono guarda "estoy en el puesto" al recibirlo y antes no lo volvía a preguntar: el guarda seguía
@@ -14,6 +14,19 @@ bool dutyExpired(Object? serverDuty, {required DateTime? localSince, required bo
   if (handoverPending || localSince == null || serverDuty is! Map || serverDuty['stale'] != true) return false;
   final since = DateTime.tryParse('${serverDuty['since']}');
   return since != null && localSince.difference(since) < const Duration(hours: 1);
+}
+
+/// El servidor ya no conoce este turno porque la administración lo cerró desde la web (contrato de turnos, R15).
+/// Con un relevo por enviar no se decide nada: el teléfono sabe algo que el servidor todavía no. Y el cierre tiene que
+/// ser posterior a este turno: el de un turno anterior no puede soltar un puesto que se volvió a recibir.
+bool closedByAdmin(Map<String, dynamic>? context,
+    {required String? localPost, required DateTime? localSince, required bool handoverPending}) {
+  final c = context?['duty_closed'];
+  if (handoverPending || localPost == null || context?['duty'] != null || c is! Map || c['post_id'] != localPost) {
+    return false;
+  }
+  final at = DateTime.tryParse('${c['at']}');
+  return at != null && (localSince == null || at.isAfter(localSince));
 }
 
 /// Estado del turno tal como lo puede afirmar el teléfono. Una sola regla para toda la pantalla del guarda.
@@ -241,6 +254,8 @@ class GuardSession extends ChangeNotifier {
       await _checkClock(fresh['server_time'], t0, t1);
       fresh['country'] = await loadMyCountry() ?? ctx?['country']; // sin señal o sin reglas: se queda la última
       fresh['shift_rules'] = await loadShiftRules() ?? ctx?['shift_rules'];
+      // Con turno en el servidor no hay nada que preguntar; sin él, puede ser que la administración lo cerró.
+      if (fresh['duty'] == null) fresh['duty_closed'] = await loadDutyClosed() ?? ctx?['duty_closed'];
       await store.setContext(fresh);
       await store.markContextFresh(DateTime.now());
       online = true;
@@ -311,6 +326,13 @@ class GuardSession extends ChangeNotifier {
     return Map<String, dynamic>.from(l);
   }
 
+  /// La administración cerró su turno desde la web y aún no ha recibido otro puesto: cuál y a qué hora.
+  Map<String, dynamic>? get dutyClosed {
+    final c = ctx?['duty_closed'];
+    if (c is! Map || c['post_id'] == null || store.dutyPostId != null || c['site_id'] != siteId) return null;
+    return Map<String, dynamic>.from(c);
+  }
+
   /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
   bool staleReception = false;
 
@@ -336,6 +358,13 @@ class GuardSession extends ChangeNotifier {
       // El teléfono cree estar de turno, no queda nada por enviar y el servidor recién consultado no sabe de
       // ese turno: el inicio se perdió. Se suelta el turno local y se le dice (nunca se queda "en turno" falso).
       final since = store.dutySince;
+      // La administración cerró este turno desde la web: se suelta el puesto y se le dice (no es "no quedó registrado").
+      if (closedByAdmin(store.context,
+          localPost: store.dutyPostId, localSince: since, handoverPending: handoverPending)) {
+        store.setDuty(null);
+        startLost = false;
+        return;
+      }
       if (!handoverPending && store.context?['duty'] == null && since != null &&
           DateTime.now().difference(since) > const Duration(minutes: 2) &&
           !store.outbox.any((o) => o.kind == 'verification')) {

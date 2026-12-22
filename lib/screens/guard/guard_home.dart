@@ -1322,6 +1322,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 '${DateTime.tryParse('${s.dutyLost!['at']}') != null ? ' a las ${hhmm(DateTime.parse('${s.dutyLost!['at']}').toLocal())}' : ''}'
                 '. Reciba otro puesto o llame a su supervisor.',
           ),
+        // La administración cerró su turno desde la web: se le dice, con la hora y qué hacer si es un error.
+        if (duty == null && s.dutyClosed != null) DutyClosedBanner(closed: s.dutyClosed!),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
         if (duty == null) ...[
           GuardMainButton(label: s.dutyLost != null ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),

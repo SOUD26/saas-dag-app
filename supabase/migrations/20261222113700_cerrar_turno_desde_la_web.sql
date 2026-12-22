@@ -1,0 +1,272 @@
+-- R15 del contrato de turnos: el administrador cierra desde la web el turno de un guarda que se fue sin entregar.
+--
+-- Causa: un puesto solo se soltaba si el guarda entregaba, si llegaba el relevo, si se vencía (14 h o más y teléfono mudo)
+-- o desactivando la cuenta. El administrador que SABÍA que el guarda se fue no tenía cómo decirlo.
+-- Corrección estructural (una regla, un lugar):
+--   1. private.duty_end es la única función que saca a UN guarda de su puesto sin entrega por decisión de una persona:
+--      historial del puesto, bitácora, fin del turno, tramo de relevo y alerta. La usan la baja de la cuenta (antes tenía
+--      su propia copia) y el cierre del administrador. No se finge una entrega: el guarda no entregó.
+--   2. "¿Queda otro guarda?" se le pregunta a private.post_guards (dueña). La baja usaba post_occupants, que cuenta a
+--      un guarda que se fue hace días y tapaba la roja "Puesto sin guarda".
+--   3. private.relief_check no conocía a los sacados del puesto: decía "sigue en el puesto" de alguien que ya no lo tiene.
+-- La falta NO se registra sola: queda un caso abierto y la decide el administrador.
+-- Orden de publicación: esta migración funciona con la web y el APK anteriores; la web y el APK nuevos toleran no tenerla.
+
+alter table public.post_holder_ends drop constraint if exists post_holder_ends_reason_check;
+alter table public.post_holder_ends add constraint post_holder_ends_reason_check
+  check (reason in ('displaced', 'deactivated', 'abandoned', 'admin_closed'));
+
+-- ───────────────────────── La dueña: sacar a un guarda del puesto sin entrega ─────────────────────────
+-- p_note = texto completo con el motivo (administrador, supervisor, monitoreo). p_log = texto de la bitácora del sitio, que
+-- también leen los demás guardas: el que llama decide si lleva el motivo.
+-- Devuelve null si esa recepción ya no tenía el puesto (idempotente); si no, {'empty': ¿quedó sin nadie?}.
+create or replace function private.duty_end(p_reception uuid, p_reason text, p_actor uuid, p_at timestamptz, p_note text, p_log text)
+returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  h public.post_handovers%rowtype;
+  v_post text;
+  v_name text;
+  v_shift uuid;
+  v_empty boolean;
+  v_title text;
+  v_key uuid;
+  v_detail text;
+  v_case uuid;
+begin
+  select * into h from public.post_handovers where id = p_reception and kind = 'reception';
+  if not found then return null; end if;
+  -- El mismo candado que toma submit_handover: una entrega o un relevo al mismo tiempo pasa antes o después, no a la vez.
+  select name into v_post from public.site_posts where id = h.post_id for update;
+  -- ¿Sigue siendo su último movimiento en el sitio? Si ya entregó, cambió de puesto o volvió a recibir, no hay nada que cerrar.
+  if exists (select 1 from public.post_handovers x
+              where x.site_id = h.site_id and x.actor_id = h.actor_id and x.kind in ('reception', 'delivery')
+                and (x.created_at, x.id) > (h.created_at, h.id)) then
+    return null;
+  end if;
+  insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, by_guard_id, ended_at, note)
+  values (h.company_id, h.site_id, h.post_id, h.id, h.actor_id, p_reason, p_actor, p_at, p_note)
+  on conflict (reception_id) do nothing;
+  if not found then return null; end if;
+
+  select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = h.actor_id;
+  insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+  values (gen_random_uuid(), h.company_id, h.site_id, h.post_id, null, 'Sistema', null, 'relevo',
+          v_name || ' dejó ' || v_post || ': ' || p_log || '.', p_at);
+
+  -- El turno que se cierra es el último que empezó mientras tenía el puesto (aunque ya haya pasado su hora de fin);
+  -- si no hay ninguno, el que toca por la hora. No es una entrega del guarda: va como 'manual', con quién y por qué.
+  select sh.id into v_shift from public.shifts sh
+   where sh.guard_id = h.actor_id and sh.site_id = h.site_id and not coalesce(sh.cancelled, false)
+     and sh.starts_at <= p_at and sh.ends_at > h.created_at
+   order by sh.starts_at desc limit 1;
+  v_shift := coalesce(v_shift, private.shift_for(h.actor_id, h.site_id, p_at, interval '4 hours'));
+  perform private.shift_apply(v_shift, 'delivered', 'manual', p_at, p_actor, p_note, null,
+                              md5(h.id::text || '|' || p_reason)::uuid, h.actor_id, h.site_id);
+
+  -- Si se había quedado porque no llegó el relevo, ese tramo termina aquí (igual que al entregar).
+  update public.shift_coverages set ended_at = greatest(p_at, started_at)
+   where post_id = h.post_id and ended_at is null and covering_id = h.actor_id and kind = 'stayed';
+
+  -- Siempre queda UN caso donde el administrador decide si fue falta:
+  --   puesto sin nadie     → roja "Puesto sin guarda" YA, con la llave del fin de turno ('|left'): no se duplica y el relevo la cierra;
+  --   queda otro guarda    → amarilla "No entregó el puesto" (solo si lo cerró el administrador), con su llave de siempre.
+  v_empty := not exists (select 1 from private.post_guards(h.post_id) g where g.counts);
+  if not v_empty and p_reason <> 'admin_closed' then return jsonb_build_object('empty', false); end if;
+  v_title := case when v_empty then 'Puesto sin guarda' else 'No entregó el puesto' end;
+  v_key := md5(h.id::text || case when v_empty then '|left' else '|noentrego' end)::uuid;
+  if exists (select 1 from public.alerts a where a.source = 'relief' and a.source_id = v_key)
+     or exists (select 1 from public.alert_merged m where m.source = 'relief' and m.source_id = v_key) then
+    -- El aviso ya había salido por el reloj: el cierre se anota en ese mismo caso.
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', left(v_name || ': ' || p_note, 600)
+      from public.alerts a
+     where a.case_state <> 'closed'
+       and ((a.source = 'relief' and a.source_id = v_key)
+            or a.id in (select m.case_alert from public.alert_merged m where m.source = 'relief' and m.source_id = v_key));
+  else
+    v_detail := v_post || ': ' || p_note
+                || case when v_empty then '. Nadie tiene el puesto. Confirme quién cubre.'
+                        else '. Queda otro guarda en el puesto. Decida si fue falta o justificada.' end;
+    insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
+    values (h.company_id, h.site_id, h.post_id, h.actor_id, 'relief', v_key, case when v_empty then 'red' else 'yellow' end, v_title, v_detail)
+    on conflict (source, source_id) do nothing;
+    -- Un caso por hecho (alert_one_case) pudo juntarla con uno que ya era rojo ("El relevo no llegó… sigue en el puesto"):
+    -- ese caso ya no dice la verdad. Toma el título y el texto de ahora, y vuelve a sonar: el puesto quedó solo.
+    if v_empty then
+      update public.alerts a set title = v_title, detail = v_detail
+        from public.alert_merged m
+       where m.source = 'relief' and m.source_id = v_key and a.id = m.case_alert and a.source = 'relief'
+         and a.case_state <> 'closed' and a.title <> v_title
+      returning a.id into v_case;
+      if v_case is not null then perform private.alert_ring(v_case, '🔴 ' || v_title, v_detail); end if;
+    end if;
+  end if;
+  return jsonb_build_object('empty', v_empty);
+end $$;
+revoke all on function private.duty_end(uuid, text, uuid, timestamptz, text, text) from public, anon, authenticated;
+
+-- ───────────────────────── La baja de la cuenta usa la dueña ─────────────────────────
+create or replace function private.close_duty_on_deactivation(p_guard uuid, p_actor uuid, p_at timestamptz)
+returns integer
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  g public.profiles%rowtype;
+  v_reason text;
+  o record;
+  n integer := 0;
+begin
+  select * into g from public.profiles where id = p_guard;
+  if not found or g.role <> 'guard' or g.active then return 0; end if;
+  v_reason := 'Cuenta desactivada por ' || coalesce((select full_name from public.profiles where id = p_actor), 'el sistema')
+              || ' a las ' || private.hora(g.company_id, p_at);
+  for o in
+    select l.id
+      from (select distinct on (h.site_id) h.id, h.site_id, h.kind
+              from public.post_handovers h
+             where h.actor_id = p_guard and h.created_at > now() - interval '15 days' and h.kind in ('reception', 'delivery')
+             order by h.site_id, h.created_at desc, h.id desc) l
+     where l.kind = 'reception'
+     order by l.site_id
+  loop
+    if private.duty_end(o.id, 'deactivated', p_actor, p_at, v_reason, v_reason) is not null then n := n + 1; end if;
+  end loop;
+  return n;
+end $$;
+revoke all on function private.close_duty_on_deactivation(uuid, uuid, timestamptz) from public, anon, authenticated;
+
+-- ───────────────────────── El relevo ya no "ve" a quien fue sacado del puesto ─────────────────────────
+-- Idéntica a la vigente salvo esa condición.
+CREATE OR REPLACE FUNCTION private.relief_check(p_post uuid)
+ RETURNS TABLE(guard_id uuid, received_at timestamp with time zone, shift_id uuid, ends_at timestamp with time zone, next_guard_id uuid, next_shift_id uuid)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_site uuid;
+  l record;
+  s record;
+  n record;
+begin
+  select sp.site_id into v_site from public.site_posts sp where sp.id = p_post and sp.active;
+  if v_site is null then return; end if;
+  select h.id, h.kind, h.actor_id, h.created_at into l
+    from public.post_handovers h
+   where h.post_id = p_post and h.kind in ('reception', 'delivery') and h.created_at > now() - interval '15 days'
+   order by h.created_at desc, h.id desc limit 1;
+  if not found or l.kind <> 'reception' then return; end if;
+  -- Recibió pero ya no tiene el puesto (lo cerró el administrador, cuenta desactivada, abandono): no "sigue en el puesto".
+  if exists (select 1 from public.post_holder_ends e where e.reception_id = l.id) then return; end if;
+  -- Si tiene otro turno programado ahora mismo, no hay relevo pendiente.
+  if exists (select 1 from public.shifts x
+             where x.guard_id = l.actor_id and x.site_id = v_site and not x.cancelled
+               and (x.post_id is null or x.post_id = p_post)
+               and x.starts_at <= now() and x.ends_at > now()) then
+    return;
+  end if;
+  select x.id, x.ends_at into s from public.shifts x
+   where x.guard_id = l.actor_id and x.site_id = v_site and not x.cancelled
+     and (x.post_id is null or x.post_id = p_post)
+     and x.ends_at <= now() and x.ends_at > now() - interval '3 days'
+     and x.ends_at > l.created_at
+   order by x.ends_at desc limit 1;
+  if not found then return; end if;
+  select x.id, x.guard_id into n from public.shifts x
+   where x.site_id = v_site and not x.cancelled and x.guard_id is distinct from l.actor_id
+     and (x.post_id is null or x.post_id = p_post)
+     and x.starts_at between s.ends_at - interval '3 hours' and s.ends_at + interval '3 hours'
+   order by abs(extract(epoch from x.starts_at - s.ends_at)) limit 1;
+  return query select l.actor_id, l.created_at, s.id, s.ends_at, n.guard_id, n.id;
+end $function$;
+revoke all on function private.relief_check(uuid) from public, anon, authenticated;
+
+-- ───────────────────────── Lo que el administrador ve antes de confirmar ─────────────────────────
+-- Null = ese guarda no tiene ningún puesto en ese sitio ahora.
+create or replace function public.duty_close_preview(p_site uuid, p_guard uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v_company uuid;
+begin
+  select company_id into v_company from public.sites where id = p_site;
+  if v_company is null or not private.is_admin_of(v_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return (
+    select jsonb_build_object(
+             'reception_id', g.reception_id, 'post', sp.name, 'since', g.since,
+             'last_beat_at', gp.last_beat_at, 'inside', gp.inside_site,
+             'alone', not exists (select 1 from private.post_guards(sp.id) o where o.counts and o.guard_id <> g.guard_id))
+      from public.site_posts sp
+      cross join lateral private.post_guards(sp.id) g
+      left join public.guard_presence gp on gp.guard_id = g.guard_id and gp.site_id = p_site and gp.last_beat_at >= g.since
+     where sp.site_id = p_site and sp.active and g.guard_id = p_guard
+     order by g.since desc limit 1);
+end $$;
+revoke all on function public.duty_close_preview(uuid, uuid) from public, anon;
+grant execute on function public.duty_close_preview(uuid, uuid) to authenticated;
+
+-- ───────────────────────── Cerrar ─────────────────────────
+-- Se cierra ESA recepción (no "el guarda"): si mientras el administrador escribía el guarda entregó o volvió a recibir, no
+-- se toca nada y se le dice. Repetir el toque no repite nada.
+create or replace function public.duty_close_by_admin(p_reception uuid, p_reason text)
+returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  h public.post_handovers%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_why text := left(private.norm_text(p_reason), 300);
+  v_at timestamptz := clock_timestamp();
+  v_by text;
+  v_last text;
+  v_note text;
+  v_res jsonb;
+begin
+  select * into h from public.post_handovers where id = p_reception and kind = 'reception';
+  if not found or not private.is_admin_of(h.company_id) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if v_why is null or length(v_why) < 5 then
+    raise exception 'Escriba el motivo del cierre.' using errcode = '22023';
+  end if;
+  select coalesce(full_name, 'Administración') into v_by from public.profiles where id = v_uid;
+  -- Lo último que dijo su teléfono: el cierre dice a qué hora cerró el administrador, no a qué hora se fue el guarda.
+  select ' Último reporte de su teléfono: ' || private.hora(h.company_id, gp.last_beat_at)
+         || case when gp.inside_site is false then ', fuera del sitio' when gp.inside_site then ', dentro del sitio' else '' end
+    into v_last
+    from public.guard_presence gp
+   where gp.guard_id = h.actor_id and gp.site_id = h.site_id and gp.last_beat_at >= h.created_at;
+  v_note := 'Cerrado por admin: ' || v_why || ' (' || v_by || ', ' || private.hora(h.company_id, v_at) || ').'
+            || coalesce(v_last, ' Su teléfono no reportó en este turno');
+  v_res := private.duty_end(h.id, 'admin_closed', v_uid, v_at, v_note,
+                            'la administración cerró su turno a las ' || private.hora(h.company_id, v_at) || ' sin entrega del puesto');
+  if v_res is null then return jsonb_build_object('closed', false); end if;
+
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  select h.company_id, v_uid, 'duty_closed_by_admin', h.actor_id, left(s.name || ' · ' || sp.name || ' · ' || v_why, 600)
+    from public.sites s join public.site_posts sp on sp.id = h.post_id where s.id = h.site_id;
+  -- Al guarda se le dice qué pasó y qué hacer; el motivo no va en una pantalla bloqueada.
+  perform private.push_enqueue(h.actor_id, h.company_id, 'duty_closed', 'La administración cerró su turno',
+    'Su turno se cerró a las ' || private.hora(h.company_id, v_at) || '. Si es un error, llame a su supervisor.',
+    'duty_closed:' || h.id::text, jsonb_build_object('site_id', h.site_id), interval '12 hours');
+  return v_res || jsonb_build_object('closed', true);
+end $$;
+revoke all on function public.duty_close_by_admin(uuid, text) from public, anon;
+grant execute on function public.duty_close_by_admin(uuid, text) to authenticated;
+
+-- ───────────────────────── Lo que lee el teléfono del guarda ─────────────────────────
+-- Va aparte de guard_context: el APK anterior leería este cierre como "otro guarda recibió su puesto".
+create or replace function public.guard_duty_closed()
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('post_id', e.post_id, 'post', sp.name, 'site_id', e.site_id, 'at', e.ended_at)
+    from public.post_holder_ends e
+    join public.site_posts sp on sp.id = e.post_id
+   where e.guard_id = (select auth.uid()) and private.user_role() = 'guard'
+     and e.reason = 'admin_closed' and e.ended_at > now() - interval '14 hours'
+     and not exists (select 1 from public.post_handovers h
+                      where h.actor_id = e.guard_id and h.kind in ('reception', 'delivery') and h.created_at > e.ended_at)
+   order by e.ended_at desc limit 1
+$$;
+revoke all on function public.guard_duty_closed() from public, anon;
+grant execute on function public.guard_duty_closed() to authenticated;

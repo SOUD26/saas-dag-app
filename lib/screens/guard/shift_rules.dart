@@ -14,3 +14,13 @@ Future<Map<String, dynamic>?> loadShiftRules() async {
     return null;
   }
 }
+
+/// ¿La administración cerró su turno desde la web? {post_id, post, site_id, at}; vacío = no. null si no se pudo consultar.
+Future<Map<String, dynamic>?> loadDutyClosed() async {
+  try {
+    final r = await supabase.rpc('guard_duty_closed').timeout(const Duration(seconds: 6));
+    return r is Map ? Map<String, dynamic>.from(r) : const {};
+  } catch (_) {
+    return null;
+  }
+}
