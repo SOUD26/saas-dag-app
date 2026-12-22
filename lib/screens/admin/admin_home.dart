@@ -21,7 +21,6 @@ import 'alert_catalog_card.dart';
 import 'escalation_card.dart';
 import 'phones_card.dart';
 import 'push_people_card.dart';
-import 'stale_strip.dart';
 import 'time_format_card.dart';
 import 'profile_gaps_card.dart';
 import 'supervisors_status_card.dart';
@@ -36,6 +35,7 @@ import 'admin_sheets.dart';
 import 'admin_shifts.dart';
 import '../supervisor/shift_cover.dart' show CoverPendingBanner;
 import '../../panic/panic.dart' show PanicHost;
+import '../../widgets/load_state.dart';
 import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
 import 'admin_views.dart';
@@ -61,9 +61,7 @@ class _AdminHomeState extends State<AdminHome> {
   String _flagFilter = 'pending';
   String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
   AdminData? _data;
-  Object? _error;
-  DateTime? _loadedAt; // última carga buena: la dice la franja "no se pudo actualizar"
-  bool _retrying = false;
+  final LoadState _state = LoadState();
   String? _companyId; // solo súper administrador: empresa elegida
 
   // Los avisos de alertas no recargan el panel más de una vez cada 8 s ni dos cargas a la vez (ver CoalescedLoader).
@@ -119,19 +117,11 @@ class _AdminHomeState extends State<AdminHome> {
       setState(() {
         _data = d;
         _companyId = d.isSuper ? d.companyId : null;
-        _error = null;
-        _loadedAt = DateTime.now();
+        _state.ok();
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e);
+    } catch (_) {
+      if (mounted) setState(_state.fail);
     }
-  }
-
-  Future<void> _retry() async {
-    setState(() => _retrying = true);
-    await _load();
-    if (mounted) setState(() => _retrying = false);
   }
 
   void _go(int tab, {String? filter}) => setState(() {
@@ -208,7 +198,12 @@ class _AdminHomeState extends State<AdminHome> {
                             ),
                       ],
                       onChanged: (v) {
-                        setState(() => _companyId = v);
+                        // Sin esto, si falla, los datos de la otra empresa quedarían bajo este nombre.
+                        setState(() {
+                          _companyId = v;
+                          _data = null;
+                          _state.reset();
+                        });
                         _load();
                       },
                     ),
@@ -270,7 +265,10 @@ class _AdminHomeState extends State<AdminHome> {
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
                 ),
-              if (_error != null && d != null) StaleStrip(since: _loadedAt, onRetry: _retry, busy: _retrying),
+              if (d != null && _state.failed)
+                StaleStrip(since: _state.at, onRetry: _load)
+              else if (d != null && d.notLoaded.isNotEmpty)
+                StaleStrip(since: null, what: [for (final p in d.notLoaded) p.label].join(', '), onRetry: _load),
               Expanded(
                 child: Row(
                   children: [
@@ -289,7 +287,7 @@ class _AdminHomeState extends State<AdminHome> {
                       ),
                       const VerticalDivider(width: 1),
                     ],
-                    Expanded(child: _body(d)),
+                    Expanded(child: LoadScope(good: _state.good, child: _body(d))),
                   ],
                 ),
               ),
@@ -301,27 +299,7 @@ class _AdminHomeState extends State<AdminHome> {
   }
 
   Widget _body(AdminData? d) {
-    if (_error != null && d == null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.cloud_off_rounded, size: 40, color: AppColors.muted),
-            const SizedBox(height: 10),
-            const Text('No pudimos cargar los datos.'),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              style: smallOutline(),
-              onPressed: _load,
-              child: const Text('Reintentar'),
-            ),
-          ],
-        ),
-      );
-    }
-    if (d == null) {
-      return const Center(child: CircularProgressIndicator(color: AppColors.navy));
-    }
+    if (d == null) return FirstLoad(load: _state, onRetry: _load);
     switch (_tab) {
       case 1:
         return AlertsView(
@@ -382,7 +360,8 @@ class _Dashboard extends StatelessWidget {
     // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
     final live = d.sites.where((x) => x.active && x.status == 'approved').toList();
     final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
-    final noSup = live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
+    final supKnown = !d.notLoaded.contains(AdminPart.supervisors);
+    final noSup = !supKnown ? 0 : live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
 
     final reds = pending.where((a) => a.counts && a.shownSeverity == 'red').length;
     final kpis = [
@@ -409,10 +388,11 @@ class _Dashboard extends StatelessWidget {
           color: AppColors.danger,
           onTap: () => go(2, filter: 'noguards'),
         ),
-      if (noSup > 0)
+      if (noSup > 0 || !supKnown)
         Kpi(
           label: 'Sitios sin supervisor',
           value: '$noSup',
+          known: supKnown,
           icon: Icons.supervisor_account_rounded,
           color: kOrange,
           onTap: () => go(2, filter: 'nosup'),
@@ -420,6 +400,7 @@ class _Dashboard extends StatelessWidget {
       Kpi(
         label: 'Guardas reincidentes',
         value: '${repeat.length}',
+        known: repeat.isNotEmpty || !d.notLoaded.contains(AdminPart.repeats),
         icon: Icons.repeat_rounded,
         color: repeat.isEmpty ? kOk : AppColors.danger,
         onTap: () => go(1, filter: 'repeat'),
@@ -443,6 +424,7 @@ class _Dashboard extends StatelessWidget {
             ? 'Documentos vencidos o faltantes (+$docSoon por vencer)'
             : 'Documentos vencidos o faltantes',
         value: '$docUrgent',
+        known: !d.notLoaded.contains(AdminPart.docs),
         icon: Icons.assignment_late_rounded,
         color: docUrgent > 0 ? AppColors.danger : (docSoon > 0 ? kWarn : kOk),
         onTap: () {
@@ -553,7 +535,7 @@ class _FlagsCard extends StatelessWidget {
         ),
         if (pending.isEmpty)
           const Panel(
-            child: EmptyState(Icons.verified_rounded, 'Nada pendiente. Todo revisado.'),
+            child: AllGood('Nada pendiente. Todo revisado.'),
           )
         else
           for (final a in pending.take(5)) AlertTile(d: d, a: a, reload: reload),

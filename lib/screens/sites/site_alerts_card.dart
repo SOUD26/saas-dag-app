@@ -8,6 +8,7 @@ import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/breathing.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_attend.dart';
 import 'alert_chat.dart';
@@ -94,7 +95,7 @@ class SiteAlertsCard extends StatefulWidget {
 
 class SiteAlertsCardState extends State<SiteAlertsCard> {
   List<Map<String, dynamic>> _rows = [];
-  bool _loaded = false;
+  final LoadState _load = LoadState();
   bool _showDone = false;
   bool _showMaybe = false;
   bool _showAll =
@@ -106,7 +107,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     super.initState();
     if (widget.testRows != null) {
       _rows = widget.testRows!;
-      _loaded = true;
+      _load.ok();
       return;
     }
     AlertLive.instance.start();
@@ -227,10 +228,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       if (!mounted) return;
       setState(() {
         _rows = list;
-        _loaded = true;
+        _load.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_load.fail);
     }
   }
 
@@ -584,10 +585,15 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       AppColors.danger),
               ]),
             const SizedBox(height: 4),
-            if (!_loaded)
+            if (_load.failed) ...[
+              StaleStrip.card(since: _load.at, onRetry: reload),
+              const SizedBox(height: 8),
+            ],
+            if (_load.waiting)
               const LinearProgressIndicator()
-            else if (pending.isEmpty)
-              Padding(
+            else if (pending.isEmpty) ...[
+              // Sin una carga buena no se dice "nada por atender": no se sabe.
+              if (_load.good) Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
@@ -609,8 +615,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length, ringing: ringing.length),
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
-              )
-            else ...[
+              ),
+            ] else ...[
               for (final a in _visible(pending)) _tile(a, done: false),
               if (pending.length > _visible(pending).length || _showAll)
                 _moreButton(pending),

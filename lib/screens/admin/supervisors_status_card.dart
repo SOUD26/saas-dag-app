@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'admin_ui.dart' show Panel, Pill, kOk;
@@ -25,7 +26,7 @@ class SupervisorsStatusCard extends StatefulWidget {
 class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
   List<Map<String, dynamic>>? _rows;
   int _limit = 30;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   Timer? _poll;
 
   @override
@@ -38,7 +39,11 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
   @override
   void didUpdateWidget(covariant SupervisorsStatusCard old) {
     super.didUpdateWidget(old);
-    if (old.companyId != widget.companyId) _load();
+    if (old.companyId != widget.companyId) {
+      _rows = null;
+      _state.reset();
+      _load();
+    }
   }
 
   @override
@@ -54,10 +59,10 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
       setState(() {
         _limit = ((r['limit_minutes'] as num?) ?? 30).toInt();
         _rows = [for (final x in (r['supervisors'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -70,10 +75,10 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
   Widget build(BuildContext context) {
     final rows = _rows;
     if (rows == null) {
-      return _failed
-          ? const Padding(
-              padding: EdgeInsets.only(top: 16),
-              child: Text('No se pudo cargar a los supervisores.', style: TextStyle(color: AppColors.muted)))
+      return _state.failed
+          ? Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: StaleStrip.card(since: null, what: 'supervisores', onRetry: _load))
           : const SizedBox.shrink();
     }
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -94,6 +99,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
               'Se marca "sin actividad" si no usan la app por más de $_limit min mientras hay guardas de turno en sus sitios.',
               style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 8),
+          if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
           for (final r in rows) _row(r),
         ]),
       ),
@@ -120,7 +126,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
             const SizedBox(width: 6),
             Pill('$un sin responder', kOrange),
           ],
-          if (!idle && un == 0) Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
+          if (!idle && un == 0 && _state.good && LoadScope.of(context)) Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
         ]),
         Text(
             'Última actividad: ${_ago(min)}'

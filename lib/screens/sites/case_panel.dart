@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
 import 'case_rings.dart';
@@ -431,7 +432,7 @@ class _CasePanelState extends State<CasePanel> {
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
-  bool _loaded = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -540,11 +541,11 @@ class _CasePanelState extends State<CasePanel> {
         _guardName = guardName;
         _photoUrl = photoUrl;
         _events = [for (final e in ev) Map<String, dynamic>.from(e)];
-        _loaded = true;
+        _state.ok();
       });
       widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open', AlertCard.parse(a?['alert_card']));
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -718,7 +719,14 @@ class _CasePanelState extends State<CasePanel> {
   @override
   Widget build(BuildContext context) {
     final a = _a;
-    if (!_loaded || a == null) return const SizedBox.shrink();
+    if (a == null) {
+      // Sin expediente no se esconde el fallo: parecería que la alerta no tiene caso.
+      return _state.failed
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: StaleStrip.card(since: _state.at, what: 'expediente', onRetry: _load))
+          : const SizedBox.shrink();
+    }
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
     final suggested = a['suggested_fault'] as String?;
@@ -757,6 +765,7 @@ class _CasePanelState extends State<CasePanel> {
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_state.failed) ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 8)],
         _report(a),
         Row(children: [
           Icon(st.$3, color: st.$2),

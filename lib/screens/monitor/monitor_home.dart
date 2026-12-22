@@ -22,6 +22,7 @@ import '../supervisor/site_board.dart';
 import 'wake.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
+import '../../widgets/load_state.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
 /// alertas de todos los sitios de la empresa y relevo por código.
@@ -44,7 +45,6 @@ class MonitorHome extends StatefulWidget {
 
 class _MonitorHomeState extends State<MonitorHome> {
   Map<String, dynamic>? _status;
-  String? _loadError;
   bool _onDuty = false;
   DateTime? _since;
   bool _busy = false;
@@ -61,6 +61,8 @@ class _MonitorHomeState extends State<MonitorHome> {
   Timer? _watch;
   Timer? _refresh;
   List<Map<String, dynamic>>? _sites;
+  final LoadState _state = LoadState(); // estado de monitoreo y mi turno
+  final LoadState _sitesState = LoadState();
 
   // Estado y tablero de sitios se recargan por UNA sola vía agrupada: nunca dos cargas a la vez y,
   // entre una y otra, al menos 8 s (ver CoalescedLoader). Las alertas se actualizan solas (AlertLive).
@@ -136,7 +138,7 @@ class _MonitorHomeState extends State<MonitorHome> {
       if (!mounted) return;
       setState(() {
         _status = Map<String, dynamic>.from(s as Map);
-        _loadError = null;
+        _state.ok();
         _onDuty = open != null;
         _since = DateTime.tryParse((open?['started_at'] as String?) ?? '')
             ?.toLocal();
@@ -148,28 +150,30 @@ class _MonitorHomeState extends State<MonitorHome> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loadError = widget.covering
-          ? 'Tu relevo terminó o no hay conexión.'
-          : 'No se pudo cargar. Revisa tu conexión.');
+      setState(_state.fail);
     }
   }
 
   /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
   Future<void> _loadSites() async {
     try {
-      // La lista de sitios y sus avisos sin respuesta se piden a la vez.
-      final attention = loadAttention();
-      final r = await supabase.rpc('supervisor_overview');
-      final list = [
-        for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
-      ]..removeWhere((x) => x['status'] != 'approved');
-      applyAttention(list, await attention);
-      list.sort(SiteLevels
-          .compare); // mismo orden que el supervisor: lo más grave arriba
+      final b = await loadSiteBoard();
+      final list = b.sites
+        ..removeWhere((x) => x['status'] != 'approved')
+        ..sort(SiteLevels
+            .compare); // mismo orden que el supervisor: lo más grave arriba
       if (!mounted) return;
-      setState(() => _sites = list);
+      setState(() {
+        _sites = list;
+        b.complete ? _sitesState.ok() : _sitesState.fail();
+      });
     } catch (_) {
-      // Sin la lista, el tablero de alertas sigue funcionando.
+      // Sin la lista, el tablero de alertas sigue funcionando; el fallo se dice en la sección de sitios.
+      if (!mounted) return;
+      setState(() {
+        _sitesState.fail();
+        markUnsure(_sites ?? const []);
+      });
     }
   }
 
@@ -596,22 +600,15 @@ class _MonitorHomeState extends State<MonitorHome> {
   @override
   Widget build(BuildContext context) {
     final body = _status == null
-        ? Center(
-            child: _loadError == null
-                ? const CircularProgressIndicator(color: AppColors.navy)
-                : Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_loadError!, textAlign: TextAlign.center),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                            onPressed: _load, child: const Text('Reintentar')),
-                      ],
-                    ),
-                  ),
-          )
+        ? Column(children: [
+            if (widget.covering && _state.failed)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Text('Tu relevo terminó o no hay conexión.',
+                    textAlign: TextAlign.center),
+              ),
+            Expanded(child: FirstLoad(load: _state, onRetry: _load)),
+          ])
         : LayoutBuilder(
             builder: (context, c) {
               final side =
@@ -624,6 +621,10 @@ class _MonitorHomeState extends State<MonitorHome> {
                           fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
                   if (_lost) _lostBanner(),
+                  if (_state.failed) ...[
+                    StaleStrip.card(since: _state.at, what: 'quién está de turno en monitoreo', onRetry: _load),
+                    const SizedBox(height: 12),
+                  ],
                   _dutyCard(),
                   const SizedBox(height: 16),
                   const UnreadAlertsBanner(),
@@ -632,6 +633,10 @@ class _MonitorHomeState extends State<MonitorHome> {
                   SiteAlertsCard(title: 'Alertas de todos los sitios'),
                   const SupervisorsStatusCard(),
                   const SizedBox(height: 16),
+                  if (_sitesState.failed) ...[
+                    StaleStrip.card(since: _sitesState.at, what: 'sitios', onRetry: _loadSites),
+                    const SizedBox(height: 12),
+                  ],
                   if (_sites != null) ...[
                     Text('Sitios (${_sites!.length})',
                         style: const TextStyle(

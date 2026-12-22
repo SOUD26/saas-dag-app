@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:saas_dag_app/alerts/web_alarm_state.dart';
 import 'package:saas_dag_app/push/push_status.dart';
-import 'package:saas_dag_app/screens/admin/stale_strip.dart';
+import 'package:saas_dag_app/widgets/load_state.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
 import 'package:saas_dag_app/util/timed_http.dart';
 

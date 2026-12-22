@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../sites/case_panel.dart' show changeCaseFlow, roleLabel;
 import 'admin_ui.dart';
@@ -44,9 +45,9 @@ Future<List<Justification>> loadJustifications({int days = 30}) async {
 /// Pestaña "Justificaciones": todo en gris y tranquilo (no son alertas). Arriba un resumen; abajo la lista,
 /// con Confirmar o Rectificar en cada una.
 class JustificationsView extends StatefulWidget {
-  const JustificationsView({super.key, required this.items, required this.failed, required this.onChanged});
+  const JustificationsView({super.key, required this.items, required this.load, required this.onChanged});
   final List<Justification>? items;
-  final bool failed;
+  final LoadState load;
   final Future<void> Function() onChanged;
 
   @override
@@ -83,11 +84,7 @@ class _JustificationsViewState extends State<JustificationsView> {
     if (all == null) {
       return Padding(
         padding: const EdgeInsets.all(28),
-        child: Center(
-          child: widget.failed
-              ? const Text('No pudimos cargar las justificaciones.', style: TextStyle(color: AppColors.muted))
-              : const CircularProgressIndicator(color: AppColors.navy),
-        ),
+        child: FirstLoad(load: widget.load, onRetry: widget.onChanged),
       );
     }
     final now = DateTime.now();
@@ -118,6 +115,10 @@ class _JustificationsViewState extends State<JustificationsView> {
 
     final list = all.where(matches).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (widget.load.failed) ...[
+        StaleStrip.card(since: widget.load.at, onRetry: widget.onChanged),
+        const SizedBox(height: 10),
+      ],
       Panel(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

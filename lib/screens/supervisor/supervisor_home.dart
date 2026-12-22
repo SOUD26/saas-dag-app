@@ -16,6 +16,7 @@ import '../../theme.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show EmptyState, Panel, Pill, toast;
 import '../../panic/panic.dart' show PanicHost;
 import '../../panic/sos_nav_item.dart';
@@ -42,7 +43,7 @@ class SupervisorHome extends StatefulWidget {
 
 class _SupervisorHomeState extends State<SupervisorHome> {
   List<Map<String, dynamic>>? _sites;
-  String? _error;
+  final LoadState _state = LoadState();
   int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
   final _alerts = GlobalKey<SiteAlertsCardState>();
   Map<String, String> _photos = const {}; // id del guarda → foto firmada
@@ -110,23 +111,19 @@ class _SupervisorHomeState extends State<SupervisorHome> {
 
   Future<void> _load() async {
     try {
-      // La lista de sitios y sus avisos sin respuesta se piden a la vez.
-      final attention = loadAttention();
-      final r = await supabase.rpc('supervisor_overview');
-      final list = [
-        for (final x in (r as List)) Map<String, dynamic>.from(x as Map)
-      ];
-      applyAttention(list, await attention);
+      final b = await loadSiteBoard();
       if (!mounted) return;
       setState(() {
-        _sites = list;
-        _error = null;
+        _sites = b.sites;
+        b.complete ? _state.ok() : _state.fail();
       });
-      _loadPhotos(list);
+      _loadPhotos(b.sites);
     } catch (_) {
       if (!mounted) return;
-      setState(() =>
-          _error = 'No se pudieron cargar tus sitios. Revisa tu conexión.');
+      setState(() {
+        _state.fail();
+        markUnsure(_sites ?? const []);
+      });
     }
   }
 
@@ -344,13 +341,11 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         });
 
     final Widget body;
-    if (sites == null) {
+    // Sin sitios solo se queda sin contenido Inicio: Alertas y Más (Cerrar sesión) siguen a mano. El fallo lo dice la
+    // franja de arriba, en las tres pestañas.
+    if (sites == null && _tab == 0) {
       body = Center(
-        child: _error == null
-            ? const CircularProgressIndicator(color: AppColors.navy)
-            : Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(_error!, textAlign: TextAlign.center)),
+        child: _state.waiting ? const CircularProgressIndicator(color: AppColors.navy) : null,
       );
     } else if (_tab == 0) {
       body = page([
@@ -442,6 +437,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           bottom: false,
           child: Column(children: [
             const CoverPendingBanner(),
+            if (_state.failed) StaleStrip(since: _state.at, onRetry: _load),
             Expanded(child: body),
           ]),
         ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../sites/alert_chat.dart' show openAlertChat;
 import 'admin_ui.dart' show Panel, Pill, SectionHead, kOk;
@@ -23,7 +24,7 @@ class SupervisorFilePage extends StatefulWidget {
 
 class _SupervisorFilePageState extends State<SupervisorFilePage> {
   Map<String, dynamic>? _f;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   int _days = 30;
 
   @override
@@ -32,17 +33,20 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// [days]: el período nuevo solo se marca elegido cuando llegan sus datos.
+  Future<void> _load({int? days}) async {
+    final d = days ?? _days;
     try {
-      final r = await supabase.rpc('supervisor_file', params: {'p_supervisor': widget.supervisorId, 'p_days': _days});
+      final r = await supabase.rpc('supervisor_file', params: {'p_supervisor': widget.supervisorId, 'p_days': d});
       if (mounted) {
         setState(() {
           _f = Map<String, dynamic>.from(r as Map);
-          _failed = false;
+          _days = d;
+          _state.ok();
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -70,18 +74,16 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.name ?? 'Supervisor')),
       body: f == null
-          ? Center(
-              child: _failed
-                  ? const Padding(
-                      padding: EdgeInsets.all(24), child: Text('No se pudo cargar. Revisa tu conexión.'))
-                  : const CircularProgressIndicator())
+          ? FirstLoad(load: _state, onRetry: _load)
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(padding: const EdgeInsets.all(16), children: [
                 Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 680),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _body(f)),
+                    child: LoadScope(
+                        good: _state.good,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _body(f))),
                   ),
                 ),
               ]),
@@ -105,13 +107,14 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
     final esc = [for (final x in (f['escalated_list'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
     final phone = (f['phone'] as String?)?.trim() ?? '';
     return [
+      if (_state.failed) ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 12)],
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('${f['name']}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
             if (idle)
               const Pill('Sin actividad', AppColors.danger)
-            else
+            else if (_state.good)
               Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
           ]),
           const SizedBox(height: 4),
@@ -138,8 +141,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
           segments: const [ButtonSegment(value: 7, label: Text('7 d')), ButtonSegment(value: 30, label: Text('30 d')), ButtonSegment(value: 90, label: Text('90 d'))],
           selected: {_days},
           onSelectionChanged: (v) {
-            setState(() => _days = v.first);
-            _load();
+            _load(days: v.first);
           },
         ),
       ]),
@@ -148,13 +150,13 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
         _kpi('Avisos', '$total', sub: 'últimos $_days días'),
         _kpi('Los atendió él', '$mine', sub: others > 0 ? 'otros atendieron $others' : null),
         _kpi('Tiempo promedio', _min(f['avg_response_min'] as num?), sub: 'máximo ${_min(f['max_response_min'] as num?)}'),
-        _kpi('Sin atender ahora', '$unanswered', color: unanswered > 0 ? AppColors.danger : null),
+        _kpi('Sin atender ahora', countText(unanswered, good: _state.good), color: unanswered > 0 ? AppColors.danger : null),
         _kpi('Subieron por no responder', '$escalated', color: escalated > 0 ? AppColors.danger : null),
         _kpi('Casos que cerró', '${f['closed_by_him'] ?? 0}'),
       ]),
       const SectionHead('Sin atender ahora'),
       if (pending.isEmpty)
-        const Panel(child: Text('Nada pendiente de este supervisor.', style: TextStyle(color: AppColors.muted)))
+        const Panel(child: AllGood('Nada pendiente de este supervisor.'))
       else
         for (final p in pending) _alertRow(p, '${p['minutes']} min esperando${p['escalated'] == true ? ' · ya subió al administrador' : ''}'),
       const SectionHead('Subieron por no responder'),

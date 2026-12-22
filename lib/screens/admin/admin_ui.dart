@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/breathing.dart';
 import 'admin_data.dart';
 
@@ -90,16 +91,23 @@ class Kpi extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.onTap,
+    this.known = true,
   });
 
   final String label;
   final String value;
   final IconData icon;
   final Color color;
+
+  /// Falso: lo que cuenta esta tarjeta no se pudo cargar.
+  final bool known;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    // Un cero viejo o que no cargó no se escribe como cero: diría que no hay nada pendiente.
+    final value = !known || (this.value == '0' && !LoadScope.of(context)) ? kNoData : this.value;
+    final color = value == kNoData ? AppColors.muted : this.color;
     return Panel(
       breathing: color == AppColors.danger, // un contador en rojo es una alerta roja
       onTap: onTap,

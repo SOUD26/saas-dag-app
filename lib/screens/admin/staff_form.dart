@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
 import '../../widgets/formatters.dart';
 import '../../widgets/phone.dart';
@@ -948,7 +949,7 @@ class DocAlertsPage extends StatefulWidget {
 
 class _DocAlertsPageState extends State<DocAlertsPage> {
   List<DocAlert>? _alerts;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -962,10 +963,10 @@ class _DocAlertsPageState extends State<DocAlertsPage> {
       if (!mounted) return;
       setState(() {
         _alerts = a;
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -993,20 +994,16 @@ class _DocAlertsPageState extends State<DocAlertsPage> {
         title: const Text('Documentos'),
       ),
       body: a == null
-          ? Center(
-              child: _failed
-                  ? OutlinedButton(style: smallOutline(), onPressed: _load, child: const Text('Reintentar'))
-                  : const CircularProgressIndicator(color: AppColors.navy),
-            )
+          ? FirstLoad(load: _state, onRetry: _load)
           : AdminPage(
               onRefresh: _load,
               children: [
+                if (_state.failed) ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 10)],
                 if (a.isEmpty)
-                  const Panel(
-                    child: EmptyState(
-                      Icons.verified_rounded,
-                      'Todo al día: no hay documentos vencidos, por vencer ni faltantes.',
-                    ),
+                  LoadScope(
+                    good: _state.good,
+                    child: const Panel(
+                        child: AllGood('Todo al día: no hay documentos vencidos, por vencer ni faltantes.')),
                   ),
                 ..._group('Vencidos', a.where((x) => x.status == DocStatus.expired).toList()),
                 ..._group('Faltan', a.where((x) => x.status == DocStatus.missing).toList()),

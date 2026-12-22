@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import 'alert_chat.dart' show AlertChatPage;
 import 'photo_request.dart' show openPhotoRequest;
@@ -121,6 +123,7 @@ class PhotoOverviewCard extends StatefulWidget {
 
 class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
   List<PhotoStatus> _rows = [];
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -137,15 +140,19 @@ class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
   Future<void> _load() async {
     try {
       final rows = await loadPhotoOverview(widget.companyId);
-      if (mounted) setState(() => _rows = rows.where((r) => r.enabled).toList());
+      if (!mounted) return;
+      setState(() {
+        _rows = rows.where((r) => r.enabled).toList();
+        _state.ok();
+      });
     } catch (_) {
-      // Si falla, el panel sigue sin esta tarjeta.
+      if (mounted) setState(_state.fail);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_rows.isEmpty) return const SizedBox.shrink();
+    if (_rows.isEmpty && !(_state.failed && AppModules.on('fotos'))) return const SizedBox.shrink();
     const rank = {'red': 0, 'orange': 1, 'ok': 2, 'off': 3};
     final rows = [..._rows]..sort((a, b) => (rank[a.level] ?? 9).compareTo(rank[b.level] ?? 9));
     return Padding(
@@ -154,6 +161,10 @@ class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SectionHead('Reportes con foto'),
+          if (_state.failed) ...[
+            StaleStrip.card(since: _state.at, onRetry: _load),
+            const SizedBox(height: 8),
+          ],
           for (final r in rows)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -202,7 +213,7 @@ class PhotoReportsSiteCard extends StatefulWidget {
 
 class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
   PhotoStatus? _st;
-  bool _loaded = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -219,10 +230,10 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
       }
       if (mounted) setState(() {
         _st = st;
-        _loaded = true;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -238,7 +249,9 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
           ));
           await _load();
         },
-        child: Row(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_state.failed) ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 8)],
+        Row(
           children: [
             Icon(Icons.photo_camera_rounded, color: st == null ? AppColors.muted : levelColor(st.level)),
             const SizedBox(width: 12),
@@ -248,7 +261,9 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
                 children: [
                   const Text('Reportes con foto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                   Text(
-                    !_loaded ? 'Cargando…' : (st == null ? 'Apagado · toca para configurar' : st.line),
+                    _state.waiting
+                        ? 'Cargando…'
+                        : (!_state.good ? 'No se pudo actualizar' : (st == null ? 'Apagado · toca para configurar' : st.line)),
                     style: TextStyle(
                         color: st == null || st.level == 'ok' || st.level == 'off' ? AppColors.muted : levelColor(st.level)),
                   ),
@@ -258,6 +273,7 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
             const Icon(Icons.chevron_right_rounded),
           ],
         ),
+        ]),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart';
 import '../admin/app_errors_card.dart';
 import '../admin/staff_file.dart';
@@ -23,7 +24,8 @@ class SuperHome extends StatefulWidget {
 class _SuperHomeState extends State<SuperHome> {
   List<CompanyRow>? _companies;
   List<DocAlert> _alerts = const [];
-  bool _failed = false;
+  final LoadState _state = LoadState(); // empresas
+  final LoadState _alertsState = LoadState(); // licencias y documentos
 
   @override
   void initState() {
@@ -34,20 +36,25 @@ class _SuperHomeState extends State<SuperHome> {
   Future<void> _load() async {
     try {
       final companies = await loadCompanies();
-      var alerts = const <DocAlert>[];
+      List<DocAlert>? alerts;
       try {
         alerts = await loadPlatformAlerts();
       } catch (_) {
-        // Sin alertas no se cae la pantalla.
+        // Sin alertas no se cae la pantalla, pero se dice.
       }
       if (!mounted) return;
       setState(() {
         _companies = companies;
-        _alerts = alerts;
-        _failed = false;
+        _alerts = alerts ?? _alerts;
+        alerts == null ? _alertsState.fail() : _alertsState.ok();
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (!mounted) return;
+      setState(() {
+        _state.fail();
+        _alertsState.fail();
+      });
     }
   }
 
@@ -79,18 +86,7 @@ class _SuperHomeState extends State<SuperHome> {
         ],
       ),
       body: list == null
-          ? Center(
-              child: _failed
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('No pudimos cargar las empresas.'),
-                        const SizedBox(height: 12),
-                        OutlinedButton(style: smallOutline(), onPressed: _load, child: const Text('Reintentar')),
-                      ],
-                    )
-                  : const CircularProgressIndicator(color: AppColors.navy),
-            )
+          ? FirstLoad(load: _state, onRetry: _load)
           : AdminPage(onRefresh: _load, children: _content(list)),
     );
   }
@@ -100,6 +96,11 @@ class _SuperHomeState extends State<SuperHome> {
     final guards = list.fold<int>(0, (a, c) => a + c.guards);
     final urgent = _alerts.where((a) => a.urgent).length;
     return [
+      if (_alertsState.failed) ...[
+        StaleStrip.card(
+            since: _alertsState.at, what: _state.failed ? null : 'licencias y documentos', onRetry: _load),
+        const SizedBox(height: 12),
+      ],
       Text(
         'Hola, ${widget.profile.firstName}',
         style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
@@ -117,7 +118,8 @@ class _SuperHomeState extends State<SuperHome> {
           children: [
             _stat('$active de ${list.length}', 'Empresas activas', AppColors.navy),
             _stat('$guards', 'Guardas activos', AppColors.navy),
-            _stat('$urgent', 'Licencias o documentos con problema', urgent > 0 ? AppColors.danger : kOk),
+            _stat(countText(urgent, good: _alertsState.good), 'Licencias o documentos con problema',
+                urgent > 0 ? AppColors.danger : (_alertsState.good ? kOk : AppColors.muted)),
           ],
         ),
       ),

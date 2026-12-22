@@ -366,6 +366,16 @@ class ARepeatReview {
   final String? by;
 }
 
+/// Partes del panel que pueden faltar sin tumbarlo.
+enum AdminPart {
+  docs('documentos'),
+  supervisors('supervisores de cada sitio'),
+  repeats('guardas reincidentes');
+
+  const AdminPart(this.label);
+  final String label;
+}
+
 class AdminData {
   AdminData({
     required this.companyId,
@@ -378,6 +388,7 @@ class AdminData {
     this.isSuper = false,
     this.shifts = const [],
     this.shiftsFailed = false,
+    this.notLoaded = const {},
     this.staff = const [],
     this.perms = const [],
     this.userPerms = const {},
@@ -455,6 +466,9 @@ class AdminData {
 
   /// La lista de turnos no cargó (el resto del panel sí).
   final bool shiftsFailed;
+
+  /// Partes del panel que no cargaron (el resto sí). Lo que sale de ellas no se escribe como "0" ni como "sin asignar".
+  final Set<AdminPart> notLoaded;
 
   List<AShift> shiftsOf(String guardId) =>
       shifts.where((x) => x.guardId == guardId).toList();
@@ -602,7 +616,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       .order('created_at', ascending: false)
       .limit(1000));
   // Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la
-  // empresa tiene el interruptor encendido (si no se pudo preguntar, la regla de siempre).
+  // empresa tiene el interruptor encendido (si no se pudo preguntar, falla la carga: no se adivina).
   final alertF = AlertEngine.load(company: selectedCompanyId).then<List<Map<String, dynamic>>>((engine) => supabase
       .from('alerts')
       .select(
@@ -624,7 +638,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       // Opcional: si la lista de turnos falla (p. ej. se pasa de tiempo), el panel y las
       // alertas cargan igual; la pestaña Turnos avisa que no cargó.
       .then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
-  // Opcionales: si fallan, el panel sigue.
+  // Opcionales: si fallan, el panel sigue y dice cuál falta (AdminData.notLoaded).
   final supF = runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)).then<List<Map<String, dynamic>>?>((v) => v, onError: (_) => null);
   final repeatF = runOnce(supabase
           .from('guard_repeat_reviews')
@@ -649,9 +663,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     }
     return (isSuper: isSuper, cid: cid, companies: companies);
   }();
-  final docF = whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)).then<List<DocAlert>>(
+  final docF = whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)).then<List<DocAlert>?>(
       (v) => v,
-      onError: (_) => const <DocAlert>[]);
+      onError: (_) => null);
 
   // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
   await Future.wait<Object?>(
@@ -690,7 +704,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
   }
 
-  // Sitios de cada supervisor. Si falló, el panel sigue (se ve "sin sitios").
+  // Sitios de cada supervisor. Si falló, el panel sigue y lo dice (notLoaded).
   final supAssign = <String, Set<String>>{};
   for (final r in supRows ?? const <Map<String, dynamic>>[]) {
     if (!siteIds.contains(r['site_id'])) continue;
@@ -725,7 +739,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
       for (final e in avatarPaths.entries)
         if (signed[e.value] != null) e.key: signed[e.value]!,
     },
-    docAlerts: docAlerts,
+    docAlerts: docAlerts ?? const [],
     staff: [
       for (final r in staffRows)
         AStaff(
@@ -828,6 +842,11 @@ Future<AdminData> loadAdminData({String? selectedCompanyId}) async {
     ],
     assign: assign,
     shiftsFailed: shiftRowsAll == null,
+    notLoaded: {
+      if (docAlerts == null) AdminPart.docs,
+      if (supRows == null) AdminPart.supervisors,
+      if (rr == null) AdminPart.repeats,
+    },
     shifts: [
       for (final r in shiftRows) AShift.fromRow(r),
     ],

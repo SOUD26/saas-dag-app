@@ -130,7 +130,7 @@ class _PersonnelViewState extends State<PersonnelView> {
                             x.role == 'guard'
                                 ? '${(d.assign[x.id] ?? const <String>{}).length} sitios · ${d.flagCount(x.id)} alertas en 7 días'
                                 : x.role == 'supervisor'
-                                    ? '${(d.supAssign[x.id] ?? const <String>{}).isEmpty ? 'Sin sitios asignados' : '${d.supAssign[x.id]!.length} sitios'} · ${x.login ?? ''}'
+                                    ? '${d.notLoaded.contains(AdminPart.supervisors) ? 'Sitios: no se pudo actualizar' : (d.supAssign[x.id] ?? const <String>{}).isEmpty ? 'Sin sitios asignados' : '${d.supAssign[x.id]!.length} sitios'} · ${x.login ?? ''}'
                                     : (x.login ?? roleLabels[x.role] ?? x.role),
                             style: const TextStyle(color: AppColors.muted, fontSize: 13),
                           ),
@@ -192,9 +192,16 @@ class _AccessBodyState extends State<_AccessBody> {
   late Set<String> _supSites = {...(widget.d.supAssign[widget.s.id] ?? const <String>{})};
   late Set<String> _guardSites = {...(widget.d.assign[widget.s.id] ?? const <String>{})};
 
+  bool get _supSitesKnown => !widget.d.notLoaded.contains(AdminPart.supervisors);
+
   /// El admin elige los sitios que ve este supervisor (alertas, pánico, relevos, bitácora).
   Future<void> _pickSites() async {
     final d = widget.d;
+    // Sin saber qué sitios tiene hoy, guardar le quitaría los que ya tenía.
+    if (!_supSitesKnown) {
+      toast(context, 'No se pudo actualizar qué sitios supervisa. Actualice el panel antes de cambiarlos.');
+      return;
+    }
     final options = d.sites
         .where((x) => (x.active && x.status == 'approved') || _supSites.contains(x.id))
         .toList()
@@ -473,7 +480,12 @@ class _AccessBodyState extends State<_AccessBody> {
               ),
             ],
           ),
-          if (_supSites.isEmpty)
+          if (!_supSitesKnown)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('No se pudo actualizar qué sitios supervisa.', style: TextStyle(color: AppColors.muted)),
+            )
+          else if (_supSites.isEmpty)
             const Padding(
               padding: EdgeInsets.only(bottom: 8),
               child: Text(

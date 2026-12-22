@@ -15,8 +15,8 @@ import 'site_data.dart' show siteDbError;
 //   número de caso y avisa de inmediato. La novedad original no se borra.
 // Todo lo decide el servidor (novelty_counts, site_novelties, novelty_set_visible, novelty_to_incident).
 
-/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio. Sin señal o ante cualquier falla, vacío.
-Future<Map<String, int>> loadNoveltyCounts() async {
+/// Cuántas novedades nuevas (sin abrir) tiene esta persona, por sitio. null = no se pudo contar.
+Future<Map<String, int>?> loadNoveltyCounts() async {
   try {
     final rows = await supabase.rpc('novelty_counts');
     return {
@@ -24,7 +24,7 @@ Future<Map<String, int>> loadNoveltyCounts() async {
         (r as Map)['site_id'] as String: ((r['unseen'] as num?) ?? 0).toInt(),
     };
   } catch (_) {
-    return const {};
+    return null;
   }
 }
 

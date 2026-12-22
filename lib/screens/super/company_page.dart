@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../legal/terms_status_panel.dart';
 import '../../models/profile.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../admin/admin_access.dart';
 import '../admin/admin_data.dart';
@@ -35,7 +36,7 @@ class _CompanyPageState extends State<CompanyPage> {
   CompanyInfo? _info;
   AdminData? _d;
   List<CompanyModule> _modules = const [];
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -54,10 +55,10 @@ class _CompanyPageState extends State<CompanyPage> {
         _info = info;
         _d = d;
         _modules = modules;
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -175,11 +176,7 @@ class _CompanyPageState extends State<CompanyPage> {
         ],
       ),
       body: (info == null || d == null)
-          ? Center(
-              child: _failed
-                  ? OutlinedButton(style: smallOutline(), onPressed: _load, child: const Text('Reintentar'))
-                  : const CircularProgressIndicator(color: AppColors.navy),
-            )
+          ? FirstLoad(load: _state, onRetry: _load)
           : AdminPage(onRefresh: _load, children: _content(info, d)),
     );
   }
@@ -199,6 +196,7 @@ class _CompanyPageState extends State<CompanyPage> {
     final companyAlerts = d.docAlerts.where((a) => a.ownerKind == 'company').toList();
 
     return [
+      if (_state.failed) ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 12)],
       Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -362,6 +360,8 @@ class _CompanyPageState extends State<CompanyPage> {
             Text(licText, style: TextStyle(fontWeight: FontWeight.w700, color: licColor)),
             if (info.licenseNumber != null)
               Text('Número: ${info.licenseNumber}', style: const TextStyle(color: AppColors.muted)),
+            if (d.notLoaded.contains(AdminPart.docs))
+              StaleStrip.card(since: null, what: AdminPart.docs.label, onRetry: _load),
             for (final x in companyAlerts.where((a) => a.typeKey != 'digessp_license'))
               Padding(
                 padding: const EdgeInsets.only(top: 4),

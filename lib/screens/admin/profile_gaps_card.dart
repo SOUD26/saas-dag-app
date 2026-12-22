@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart' show Panel, Pill, toast;
@@ -22,7 +23,7 @@ class ProfileGapsCard extends StatefulWidget {
 
 class _ProfileGapsCardState extends State<ProfileGapsCard> {
   List<Map<String, dynamic>>? _rows;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -42,10 +43,10 @@ class _ProfileGapsCardState extends State<ProfileGapsCard> {
       if (!mounted) return;
       setState(() {
         _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)];
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -88,11 +89,11 @@ class _ProfileGapsCardState extends State<ProfileGapsCard> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
-    if (rows == null) {
-      return _failed
-          ? const Padding(
-              padding: EdgeInsets.only(top: 16),
-              child: Text('No se pudo cargar los perfiles por completar.', style: TextStyle(color: AppColors.muted)))
+    if (rows == null || (rows.isEmpty && _state.failed)) {
+      return _state.failed
+          ? Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: StaleStrip.card(since: _state.at, what: 'perfiles por completar', onRetry: _load))
           : const SizedBox.shrink();
     }
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -115,6 +116,7 @@ class _ProfileGapsCardState extends State<ProfileGapsCard> {
           const Text('Toque a la persona para completar lo que falta. Mientras tanto puede trabajar normal.',
               style: TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 8),
+          if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
           for (final r in rows) _row(r),
         ]),
       ),

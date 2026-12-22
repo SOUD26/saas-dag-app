@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/time_text.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../gate/gate_link_page.dart';
@@ -42,7 +43,7 @@ class GateSiteCard extends StatefulWidget {
 class _GateSiteCardState extends State<GateSiteCard> {
   List<Map<String, dynamic>> _keepers = [];
   List<Map<String, dynamic>> _devices = [];
-  bool _loaded = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -58,10 +59,10 @@ class _GateSiteCardState extends State<GateSiteCard> {
       setState(() {
         _keepers = [for (final r in (k as List)) Map<String, dynamic>.from(r as Map)];
         _devices = [for (final r in (d as List)) Map<String, dynamic>.from(r as Map)];
-        _loaded = true;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -296,10 +297,11 @@ class _GateSiteCardState extends State<GateSiteCard> {
               ),
             ]),
             const SizedBox(height: 10),
-            if (!_loaded)
+            if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+            if (_state.waiting)
               const LinearProgressIndicator()
             else ...[
-              if (active.isEmpty) const Text('Ninguna garita vinculada.', style: TextStyle(color: AppColors.muted)),
+              if (active.isEmpty && _state.good) const Text('Ninguna garita vinculada.', style: TextStyle(color: AppColors.muted)),
               for (final d in active)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -319,7 +321,7 @@ class _GateSiteCardState extends State<GateSiteCard> {
                 if (widget.asAdmin)
                   TextButton.icon(onPressed: _keeperForm, icon: const Icon(Icons.person_add_alt_rounded), label: const Text('Agregar')),
               ]),
-              if (_keepers.isEmpty) const Text('Sin porteros. Agregue al menos uno.', style: TextStyle(color: AppColors.muted)),
+              if (_keepers.isEmpty && _state.good) const Text('Sin porteros. Agregue al menos uno.', style: TextStyle(color: AppColors.muted)),
               for (final k in _keepers)
                 ListTile(
                   contentPadding: EdgeInsets.zero,

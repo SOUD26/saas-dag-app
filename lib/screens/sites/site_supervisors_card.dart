@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
 
 // Supervisores del sitio (tabla supervisor_sites). Los asigna solo el administrador
@@ -22,6 +23,7 @@ class SiteSupervisorsCard extends StatefulWidget {
 
 class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
   List<Map<String, dynamic>>? _rows;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -33,9 +35,13 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
   Future<void> _load() async {
     try {
       final r = await supabase.rpc('site_supervisors', params: {'p_site': widget.siteId});
-      if (mounted) setState(() => _rows = [for (final x in r as List) Map<String, dynamic>.from(x as Map)]);
+      if (!mounted) return;
+      setState(() {
+        _rows = [for (final x in r as List) Map<String, dynamic>.from(x as Map)];
+        _state.ok();
+      });
     } catch (_) {
-      if (mounted) setState(() => _rows = const []);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -115,20 +121,22 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
                   child: Text('Supervisores', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
               if (widget.asAdmin)
                 TextButton.icon(
-                  onPressed: _busy ? null : _edit,
+                  // Sin saber quién supervisa hoy no se edita: guardar quitaría a los que ya están.
+                  onPressed: _busy || !_state.good ? null : _edit,
                   icon: const Icon(Icons.manage_accounts_rounded),
                   label: const Text('Asignar'),
                 ),
             ]),
-            if (rows == null)
+            if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+            if (_state.waiting)
               const LinearProgressIndicator()
-            else if (rows.isEmpty)
+            else if (_state.good && rows!.isEmpty)
               const Text(
                 'Sin supervisor: las alertas y el pánico de este sitio llegan directo a la administración.',
                 style: TextStyle(color: kWarn, fontWeight: FontWeight.w600),
               )
             else
-              for (final r in rows)
+              for (final r in rows ?? const <Map<String, dynamic>>[])
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

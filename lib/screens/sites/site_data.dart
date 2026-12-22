@@ -399,13 +399,13 @@ Future<SiteFull> loadSiteFull(String id) async {
       .eq('site_id', id)
       .eq('active', true)
       .order('created_at').limit(kMaxRows));
-  // Si el rol no ve las asignaciones, el formulario sigue sin ellas.
+  // El rol que no ve las asignaciones recibe una lista vacía. Un fallo no puede pasar por "sin guardas": el formulario
+  // guardaría el sitio sin nadie asignado.
   final assignF = runOnce(supabase
           .from('guard_sites')
           .select('guard_id, post_id')
           .eq('site_id', id)
-          .eq('active', true).limit(kMaxRows))
-      .then<List<Map<String, dynamic>>>((v) => v, onError: (_) => const <Map<String, dynamic>>[]);
+          .eq('active', true).limit(kMaxRows));
   // La provincia va aparte: si la base aún no tiene la columna, la ficha se carga igual.
   final regionF = runOnce(supabase.from('sites').select('region').eq('id', id).maybeSingle())
       .then<String?>((r) => r?['region'] as String?, onError: (_) => null);
