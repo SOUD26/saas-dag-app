@@ -107,14 +107,15 @@ begin
   execute 'reset role';
   return j;
 end $f$;
--- El tiempo pasa: lo que hizo quien cubre (llegar, irse, salir) ocurrió p_min antes.
+-- El tiempo pasa: lo que hizo quien cubre (llegar, irse, salir) ocurrió p_min antes de now(), que en esta prueba no avanza
+-- (least: algunas horas se guardan con el reloj real, y en una máquina lenta quedarían en el futuro).
 create function pg_temp.pasan(p_site uuid, p_min int) returns void language plpgsql as $f$
 begin
-  update public.shift_events set happened_at = happened_at - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
+  update public.shift_events set happened_at = least(happened_at, now()) - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
   update private.cover_presence set outside_since = outside_since - make_interval(mins => p_min), last_fix_at = last_fix_at - make_interval(mins => p_min),
          happened_at = happened_at - make_interval(mins => p_min) where site_id = p_site;
-  update public.post_handovers set created_at = created_at - make_interval(mins => p_min) where site_id = p_site;
+  update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site;
 end $f$;
 create function pg_temp.ticks() returns void language plpgsql as $f$
 begin

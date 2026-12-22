@@ -50,11 +50,15 @@ $$;
 create or replace function private.my_covers(p_user uuid)
 returns table (event_id uuid, shift_id uuid, site_id uuid, post_id uuid, arrived_at timestamptz, ends_at timestamptz, notes text)
 language sql stable security definer set search_path to '' as $$
-  select e.id, sh.id, sh.site_id, private.shift_post(sh.id), a.happened_at, sh.ends_at, sh.notes
-    from public.shift_events e
-    join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
-    left join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
-   where e.event = 'covered' and e.covered_by = p_user and e.cover_kind in ('supervisor', 'admin') and private.cover_open(e.id)
+  -- materialized: primero las filas de esta persona, después las funciones. Si no, el planificador puede llamarlas por toda la tabla.
+  with k as materialized (
+    select e.id as event_id, sh.id as shift_id, sh.site_id, a.happened_at as arrived_at, sh.ends_at, sh.notes
+      from public.shift_events e
+      join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
+      left join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
+     where e.event = 'covered' and e.covered_by = p_user and e.cover_kind in ('supervisor', 'admin'))
+  select k.event_id, k.shift_id, k.site_id, private.shift_post(k.shift_id), k.arrived_at, k.ends_at, k.notes
+    from k where private.cover_open(k.event_id)
 $$;
 
 -- DUEÑO de "quién cubre este puesto y sigue ahí". Cuenta desde que marca "Llegué al sitio", aunque el turno que cubre no haya
@@ -68,23 +72,28 @@ $$;
 create or replace function private.post_cover(p_post uuid)
 returns table (event_id uuid, shift_id uuid, user_id uuid, since timestamptz, ends_at timestamptz, left_at timestamptz, gone_at timestamptz)
 language sql stable security definer set search_path to '' as $$
-  select e.id, sh.id, e.covered_by, a.happened_at, sh.ends_at, g.left_at, g.gone_at
-    from public.site_posts sp
-    join public.shifts sh on sh.site_id = sp.site_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
-    join public.shift_events e on e.shift_id = sh.id and e.event = 'covered' and e.cover_kind in ('supervisor', 'admin')
-    join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
-    join public.profiles p on p.id = e.covered_by
-    left join private.cover_presence f on f.user_id = e.covered_by and f.site_id = sh.site_id and f.last_fix_at >= a.happened_at
-    cross join lateral private.presence_rule('silent', sh.site_id) l
+  -- materialized: primero las coberturas de este sitio, después las funciones (se llama en cada vuelta del reloj, por cada puesto).
+  with k as materialized (
+    select e.id as event_id, sh.id as shift_id, sh.site_id, e.covered_by as user_id, a.happened_at as since, sh.ends_at
+      from public.site_posts sp
+      join public.shifts sh on sh.site_id = sp.site_id and not sh.cancelled and sh.ends_at > now() - interval '12 hours'
+      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered' and e.cover_kind in ('supervisor', 'admin')
+      join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
+     where sp.id = p_post)
+  select k.event_id, k.shift_id, k.user_id, k.since, k.ends_at, g.left_at, g.gone_at
+    from k
+    join public.profiles p on p.id = k.user_id
+    left join private.cover_presence f on f.user_id = k.user_id and f.site_id = k.site_id and f.last_fix_at >= k.since
+    cross join lateral private.presence_rule('silent', k.site_id) l
     left join lateral (
       select v.left_at, v.gone_at from (values
-        (1, not p.active, coalesce(f.last_fix_at, a.happened_at), coalesce(f.last_fix_at, a.happened_at)),
+        (1, not p.active, coalesce(f.last_fix_at, k.since), coalesce(f.last_fix_at, k.since)),
         (2, f.outside_since is not null, f.outside_since, f.outside_since),
         (3, f.by_phone and f.last_fix_at <= now() - make_interval(secs => l.red_s), f.last_fix_at, f.last_fix_at + make_interval(secs => l.red_s)),
-        (4, sh.ends_at <= now() and coalesce(f.last_fix_at, a.happened_at) <= now() - interval '5 minutes',
-            greatest(sh.ends_at + interval '5 minutes', f.last_fix_at), greatest(sh.ends_at, f.last_fix_at) + interval '5 minutes')
+        (4, k.ends_at <= now() and coalesce(f.last_fix_at, k.since) <= now() - interval '5 minutes',
+            greatest(k.ends_at + interval '5 minutes', f.last_fix_at), greatest(k.ends_at, f.last_fix_at) + interval '5 minutes')
       ) v(ord, applies, left_at, gone_at) where v.applies order by v.ord limit 1) g on true
-   where sp.id = p_post and private.shift_post(sh.id) = sp.id and private.cover_open(e.id)
+   where private.shift_post(k.shift_id) = p_post and private.cover_open(k.event_id)
 $$;
 
 -- ¿A qué turno pertenece lo que el guarda hizo a esta hora? El que empieza más cerca. Pero si está en un turno y el siguiente es
@@ -223,15 +232,17 @@ begin
      from (select distinct x.user_id from private.post_cover(p_post) x where x.gone_at <= now() - interval '30 minutes') c;
   if exists (select 1 from private.post_guards(p_post) g where g.counts) then return false; end if;
 
+  -- materialized: primero las salidas recientes de este sitio, después shift_post.
+  with s as materialized (
+    select e.id, e.covered_by, x.happened_at, sh.ends_at, sh.id as shift_id
+      from public.site_posts sp join public.shift_events x on x.site_id = sp.site_id and x.event = 'cover_ended'
+      join public.shift_events e on e.id = x.ref_id join public.shifts sh on sh.id = e.shift_id
+     where sp.id = p_post and x.actor_id = e.covered_by and x.happened_at > now() - interval '12 hours')
   select q.* into k from (
     select c.event_id, c.user_id, c.left_at, c.ends_at from private.post_cover(p_post) c where c.left_at is not null
     union all
     -- actor = quien cubría: se fue. Si la cerró un guarda al llegar, hubo relevo y no es una salida.
-    select e.id, e.covered_by, x.happened_at, sh.ends_at
-      from public.shift_events x join public.shift_events e on e.id = x.ref_id join public.shifts sh on sh.id = e.shift_id
-      join public.site_posts sp on sp.id = p_post and sp.site_id = sh.site_id
-     where x.event = 'cover_ended' and x.actor_id = e.covered_by and x.happened_at > now() - interval '12 hours'
-       and private.shift_post(sh.id) = p_post) q
+    select s.id, s.covered_by, s.happened_at, s.ends_at from s where private.shift_post(s.shift_id) = p_post) q
    order by q.left_at desc limit 1;
   if not found then return false; end if;
   -- Después de irse el puesto se movió (alguien recibió o entregó, o cerraron un turno): manda eso.
@@ -926,12 +937,15 @@ end $function$;
 create or replace function private.shift_stay(p_shift uuid)
 returns table (post_id uuid, since timestamptz, gone_since timestamptz)
 language sql stable security definer set search_path to '' as $$
-  select sp.id, g.since, g.gone_since
-    from public.shifts sh
-    join public.site_posts sp on sp.site_id = sh.site_id and sp.active and (sh.post_id is null or sp.id = sh.post_id)
-    cross join lateral private.post_guards(sp.id) g
-   where sh.id = p_shift and not sh.cancelled and g.reception_id is not null and g.guard_id = sh.guard_id and g.since < sh.starts_at
-     and private.shift_facts(sh.id) ->> 'server_at' is null
+  -- materialized: solo los puestos de este turno. Si no, el planificador puede preguntar por todos los puestos de todas las empresas.
+  with k as materialized (
+    select sh.id, sh.guard_id, sh.starts_at, sp.id as post_id
+      from public.shifts sh join public.site_posts sp on sp.site_id = sh.site_id and sp.active and (sh.post_id is null or sp.id = sh.post_id)
+     where sh.id = p_shift and not sh.cancelled)
+  select k.post_id, g.since, g.gone_since
+    from k cross join lateral private.post_guards(k.post_id) g
+   where g.reception_id is not null and g.guard_id = k.guard_id and g.since < k.starts_at
+     and private.shift_facts(k.id) ->> 'server_at' is null
    order by g.since desc limit 1
 $$;
 
