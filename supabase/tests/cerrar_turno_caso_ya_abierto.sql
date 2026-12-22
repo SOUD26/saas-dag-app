@@ -78,10 +78,10 @@ begin
   r := pg_temp.t(r, 'N3 la web recibe lo que pasó: solo y con roja abierta', (j ->> 'empty')::boolean and j ->> 'alert' = 'red');
   r := pg_temp.t(r, 'N4 lo que decía antes queda en su historial',
     exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.body like 'Antes decía: %Guarda B%'));
-  r := pg_temp.t(r, 'N5 un solo caso rojo del puesto; la falta de A se decide en el suyo (amarillo), no a nombre de B',
+  r := pg_temp.t(r, 'N5 un solo caso rojo del puesto; la falta de A queda por decidir en el suyo, no a nombre de B',
     (select count(*) from public.alerts q where q.site_id = x.s and q.severity = 'red' and q.case_state <> 'closed') = 1
     and (select count(*) from public.alerts q where q.site_id = x.s and q.guard_id = x.a and q.title = 'No entregó el puesto'
-           and q.severity = 'yellow' and q.case_state <> 'closed') = 1);
+           and private.alert_status(q) = 'por_decidir') = 1);
   perform pg_temp.recibe(x.c, x.p);
   select * into al2 from public.alerts where id = al.id;
   r := pg_temp.t(r, 'N6 lo recibe un tercero: el caso deja de estar activo', al2.resolved_at is not null);
@@ -137,7 +137,8 @@ begin
     j ->> 'alert' = 'red' and al.severity = 'red' and al.title = 'Puesto sin guarda' and private.relief_case_open(al)
     and pg_temp.sonidos(al.id) = 1 and (select q.case_state from public.alerts q where q.id = uid) = 'closed');
   perform pg_temp.recibe(x.c, x.p);
-  r := pg_temp.t(r, 'P2 y esa también se cierra al llegar el relevo', (select q.case_state from public.alerts q where q.id = al.id) = 'closed');
+  r := pg_temp.t(r, 'P2 y esa también deja de sonar al llegar el relevo; queda por decidir la falta',
+    (select private.alert_status(q) from public.alerts q where q.id = al.id) = 'por_decidir');
 
   -- ===== Q: igual, pero queda otro guarda: el caso ya decidido no vuelve =====
   x := pg_temp.sitio(co, sup, 60);

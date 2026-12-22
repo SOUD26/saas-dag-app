@@ -145,7 +145,8 @@ begin
 
   -- ===== El relevo llega; el guarda cerrado vuelve =====
   perform pg_temp.acta(b, garita, 'reception');
-  r := pg_temp.t(r, 'L1 llega el relevo: la roja se cierra sola, como siempre', (select x.reviewed_at is not null from public.alerts x where x.id = al.id));
+  r := pg_temp.t(r, 'L1 llega el relevo: la roja (ya en manos del administrador: nadie la oía) deja de sonar y su falta queda por decidir',
+    (select private.alert_status(x) = 'en_sitio' and x.cover_state = 'cubierto' and x.review_pending and x.severity = 'yellow' from public.alerts x where x.id = al.id));
   perform pg_temp.acta(b, garita, 'delivery');
   perform pg_temp.acta(a, garita, 'reception');
   perform pg_temp.como(a);
@@ -215,8 +216,9 @@ begin
     and exists (select 1 from public.alerts x where x.post_id = porton and x.title = 'Puesto sin guarda' and x.severity = 'red' and x.case_state <> 'closed'
                 and x.detail not like '%sigue en el puesto%'));
   perform pg_temp.acta(b, porton, 'reception');
-  r := pg_temp.t(r, 'E6 y al llegar el relevo ese caso se cierra solo',
-    not exists (select 1 from public.alerts x where x.post_id = porton and x.title = 'Puesto sin guarda' and x.reviewed_at is null));
+  r := pg_temp.t(r, 'E6 y al llegar el relevo nada sigue sonando; queda la falta por decidir',
+    not exists (select 1 from public.alerts x where x.post_id = porton and x.title = 'Puesto sin guarda' and x.severity = 'red' and x.case_state <> 'closed')
+    and exists (select 1 from public.alerts x where x.post_id = porton and x.review_pending and x.cover_state = 'cubierto' and x.guard_id = d));
 
   raise exception E'\nINFORME:%', r;
 end $$;
