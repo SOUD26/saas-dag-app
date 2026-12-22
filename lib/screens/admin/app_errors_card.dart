@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_ui.dart' show Panel;
 import '../../util/clock.dart';
 
@@ -16,7 +17,7 @@ class AppErrorsCard extends StatefulWidget {
 
 class _AppErrorsCardState extends State<AppErrorsCard> {
   List<Map<String, dynamic>>? _rows;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _open = false;
 
   @override
@@ -31,10 +32,10 @@ class _AppErrorsCardState extends State<AppErrorsCard> {
       if (!mounted) return;
       setState(() {
         _rows = [for (final x in (r as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -66,12 +67,17 @@ class _AppErrorsCardState extends State<AppErrorsCard> {
               child: Text(cronDown ? 'Está fallando una tarea automática' : 'Fallos de la app',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: cronDown ? AppColors.danger : null)),
             ),
-            Text(_failed ? 'no se pudo leer' : rows == null ? '…' : (rows.isEmpty ? 'ninguno' : '$total en 30 días'),
+            Text(rows == null ? (_state.failed ? kNoData : '…') : (rows.isEmpty ? (_state.good ? 'ninguno' : kNoData) : '$total en 30 días'),
                 style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
             Icon(_open ? Icons.expand_less : Icons.expand_more),
           ]),
-          if (_open && rows != null && rows.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 10), child: Text('Sin fallos registrados. Se borran solos a los 30 días.')),
+          if (_state.failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: StaleStrip.card(since: _state.at, onRetry: _load),
+            ),
+          if (_open && _state.good && rows!.isEmpty)
+            const Padding(padding: EdgeInsets.only(top: 10), child: NoneText('Sin fallos registrados. Se borran solos a los 30 días.')),
           if (_open && rows != null)
             for (final r in rows)
               Padding(

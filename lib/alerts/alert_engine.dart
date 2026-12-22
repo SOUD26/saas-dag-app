@@ -4,7 +4,8 @@ import '../supabase.dart';
 ///
 /// Encendido: las pantallas cuentan con el estado único del servidor (`alert_motor_estado`, `alert_counts`):
 /// mismo número para supervisor, monitoreo, administrador y Sitios, sin ventanas de tiempo.
-/// Apagado (o si no se pudo preguntar): la regla de siempre. Lo cambia solo el súper admin.
+/// Apagado: la regla de siempre. Si no se pudo preguntar, la carga falla: no se adivina con qué regla contar.
+/// Lo cambia solo el súper admin.
 class AlertEngine {
   AlertEngine._();
   static bool? _on;
@@ -20,7 +21,8 @@ class AlertEngine {
   static String? get _key => _me == null ? null : '$_me/${_company ?? ''}';
   static String? _askedKey;
 
-  /// Pregunta una vez por sesión; un fallo de red deja la regla de siempre y se vuelve a preguntar después.
+  /// Pregunta una vez por sesión. Un fallo se le pasa a quien preguntó (con la regla vieja, una alerta abierta de más de
+  /// 7 días desaparecía y la tarjeta decía "Todo atendido") y se vuelve a preguntar la próxima vez.
   /// [company]: solo la usa el súper admin (la empresa que está mirando); para los demás manda su propia empresa.
   static Future<bool> load({String? company}) {
     if (company != null) _company = company;
@@ -34,7 +36,7 @@ class AlertEngine {
         return _on!;
       } catch (_) {
         _askedKey = null; // se vuelve a preguntar la próxima vez
-        return false;
+        rethrow;
       } finally {
         _loading = null;
       }

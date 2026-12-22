@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../sites/site_data.dart' show kYellow;
 import 'admin_ui.dart' show kOk;
 import '../../util/clock.dart';
@@ -51,6 +52,7 @@ class CoverNowBlock extends StatefulWidget {
 }
 
 class _CoverNowBlockState extends State<CoverNowBlock> {
+  final LoadState _state = LoadState();
   String _phone = '';
   DateTime? _arrived;
   Timer? _t;
@@ -79,9 +81,10 @@ class _CoverNowBlockState extends State<CoverNowBlock> {
       if (mounted) setState(() {
         if (ph.isNotEmpty) _phone = ph;
         _arrived = ar;
+        _state.ok();
       });
     } catch (_) {
-      // Sin teléfono: el bloque se ve igual.
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -134,6 +137,10 @@ class _CoverNowBlockState extends State<CoverNowBlock> {
             ]),
           ),
         ]),
+        if (_state.failed) ...[
+          const SizedBox(height: 8),
+          StaleStrip.card(since: _state.at, what: 'su teléfono', onRetry: _loadPhone),
+        ],
         if (_phone.isNotEmpty && widget.state != 'cubierto') ...[
           const SizedBox(height: 8),
           OutlinedButton.icon(

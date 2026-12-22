@@ -195,6 +195,32 @@ void main() {
       expect(told, contains('panicLaneMarkAttended'));
     });
 
+    // Menor m2 de la revisión del PR 201. Que el teléfono siga diciendo "queda algo por esperar" pasados los 90 s lo fijan
+    // PanicLaneRuleTest y PanicLaneSmsTest (unSinLíneaQueLlegaDespuésDe90s…); aquí, lo que la app hace con eso.
+    test('un "sin línea" que llega tarde: la app sigue ahí, corrige la cuenta del caso y lo frena', () async {
+      row = {'attended_at': null, 'closed_at': null};
+      final said = <String>[];
+      PanicLane.reportSms = (id, p) async => said.add('${p.smsOk}/${p.smsSent}/${p.smsMissing}');
+      // Pasaron los 90 s: 1 confirmado y 2 sin respuesta, que ya cuentan como enviados. La red todavía puede contestar.
+      Map<String, Object> st = {'sms_ok': 1, 'sms_sent': 3, 'sms_telling': true, 'sms_rev': 20, 'sms_pending': true};
+      phone(() => st);
+      var ended = false;
+      final done = PanicLane.followSms('m2', DateTime.now(), received: () => true).whenComplete(() => ended = true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(said, ['1/3/0']);
+      expect(ended, isFalse, reason: 'con la cuenta ya dicha no se va: falta la respuesta de la red');
+      // La red contesta tarde que uno no tenía línea: el teléfono se lo va a repetir.
+      st = {'sms_ok': 1, 'sms_sent': 2, 'sms_missing': 1, 'sms_no_line': 1, 'sms_telling': true, 'sms_rev': 22, 'sms_pending': true, 'sms_retrying': true};
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(said, ['1/3/0', '1/2/1'], reason: 'el caso no se queda con un enviado de más');
+      expect(told, isNot(contains('panicLaneMarkAttended')));
+      row = {'attended_at': '2026-12-22T03:00:00Z', 'closed_at': null};
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(told, contains('panicLaneMarkAttended'), reason: 'ya lo atienden: el teléfono deja de repetirlo');
+      st = {...st, 'sms_pending': false, 'sms_retrying': false};
+      await done.timeout(const Duration(seconds: 2));
+    });
+
     test('F1: una cuenta colgada tampoco atrasa el freno', () async {
       final hung = Completer<void>();
       row = {'attended_at': null, 'closed_at': null};

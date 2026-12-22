@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../place.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import '../guard/patrol_code.dart';
 import 'patrol_print.dart';
@@ -92,7 +93,7 @@ class PatrolSiteCard extends StatefulWidget {
 
 class _PatrolSiteCardState extends State<PatrolSiteCard> {
   Map<String, dynamic>? _st;
-  bool _loaded = false;
+  final _state = LoadState();
 
   @override
   void initState() {
@@ -105,10 +106,10 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
       final r = await supabase.rpc('patrol_status', params: {'p_site': widget.siteId});
       if (mounted) setState(() {
         _st = Map<String, dynamic>.from(r as Map);
-        _loaded = true;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -120,10 +121,8 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
     final last = st?['last_status'] as String?;
     var line = 'Cargando…';
     var color = AppColors.muted;
-    if (_loaded) {
-      if (st == null) {
-        line = 'No se pudo cargar';
-      } else if (!enabled) {
+    if (st != null) {
+      if (!enabled) {
         line = points == 0 ? 'Apagadas · toque para crear los puntos' : 'Apagadas · ${_pointsText(points)}';
       } else if (st['by_zone'] == true) {
         final zones = [for (final z in (st['zones'] as List? ?? const [])) Map<String, dynamic>.from(z as Map)]
@@ -145,7 +144,7 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
           color = kOrange;
         } else if (last == 'done') {
           line += ' · última: hecha ${_when(st['last_due_at'] as String?)}';
-          color = kOk;
+          color = _state.good ? kOk : AppColors.muted;
         } else if (last == 'pending') {
           line += ' · en curso (${st['last_scanned']} de ${st['last_total']})';
         }
@@ -165,7 +164,8 @@ class _PatrolSiteCardState extends State<PatrolSiteCard> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Rondas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              Text(line, style: TextStyle(color: color)),
+              if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+              if (st != null || _state.waiting) Text(line, style: TextStyle(color: color)),
             ]),
           ),
           const Icon(Icons.chevron_right_rounded),
@@ -192,9 +192,8 @@ class PatrolPage extends StatefulWidget {
 }
 
 class _PatrolPageState extends State<PatrolPage> {
-  bool _loading = true;
+  final _state = LoadState();
   bool _busy = false;
-  String? _error;
   List<PatrolPoint> _points = [];
   bool _enabled = false;
   bool _byZone = false;
@@ -259,8 +258,7 @@ class _PatrolPageState extends State<PatrolPage> {
     ];
     _rounds = [for (final r in rounds) Map<String, dynamic>.from(r as Map)];
     _scanned = scanned;
-    _loading = false;
-    _error = null;
+    _state.ok();
   }
 
   String? _zoneName(String? postId) {
@@ -317,10 +315,7 @@ class _PatrolPageState extends State<PatrolPage> {
             scanned: {for (final e in per.entries) e.key: e.value.length},
           ));
     } catch (e) {
-      if (mounted) setState(() {
-        _error = 'No se pudo cargar. Jale hacia abajo para reintentar.';
-        _loading = false;
-      });
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -890,8 +885,7 @@ class _PatrolPageState extends State<PatrolPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const SectionHead('Zonas'),
           if (used.isEmpty)
-            const Text('Ninguna zona tiene puntos todavía. Edite cada punto y elija su zona.',
-                style: TextStyle(color: AppColors.muted)),
+            const NoneText('Ninguna zona tiene puntos todavía. Edite cada punto y elija su zona.'),
           for (final z in used)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -1010,7 +1004,7 @@ class _PatrolPageState extends State<PatrolPage> {
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const SectionHead('Últimas rondas'),
-        if (_rounds.isEmpty) const Text('Todavía no hay rondas.', style: TextStyle(color: AppColors.muted)),
+        if (_rounds.isEmpty) const NoneText('Todavía no hay rondas.'),
         for (final r in _rounds) _roundRow(r),
       ]),
     );
@@ -1093,6 +1087,8 @@ class _PatrolPageState extends State<PatrolPage> {
                           ].join(' · '),
                           style: TextStyle(color: x['round_id'] == null ? AppColors.danger : AppColors.muted),
                         ),
+                        if (x['photo_path'] != null && x['photo_deleted_at'] == null && urls[x['id']] == null)
+                          const Text('Foto: $kNoData', style: TextStyle(color: AppColors.muted)),
                         if (urls[x['id']] != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 6),
@@ -1114,9 +1110,10 @@ class _PatrolPageState extends State<PatrolPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Rondas')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+      body: LoadGate(
+          load: _state,
+          onRetry: _load,
+          builder: (_) => RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -1125,17 +1122,20 @@ class _PatrolPageState extends State<PatrolPage> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 760),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_error!)),
-                        _pointsCard(),
-                        _settingsCard(),
-                        if (_byZone) _zonesCard(),
+                        EditLock(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            _pointsCard(),
+                            _settingsCard(),
+                            if (_byZone) _zonesCard(),
+                          ]),
+                        ),
                         _historyCard(),
                       ]),
                     ),
                   ),
                 ],
               ),
-            ),
+            )),
     );
   }
 }

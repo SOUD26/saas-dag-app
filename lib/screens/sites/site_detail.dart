@@ -1,10 +1,13 @@
 import '../../widgets/phone.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../util/run_once.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
@@ -13,7 +16,7 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
 import '../supervisor/shift_cover.dart' show SiteCoverButton;
-import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels;
+import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
@@ -74,11 +77,12 @@ class SiteDetailPage extends StatefulWidget {
 class _SiteDetailPageState extends State<SiteDetailPage> {
   SiteFull? _s;
   List<ImplType> _types = [];
-  String? _error;
+  final LoadState _state = LoadState();
   bool _busy = false;
-  List<Map<String, dynamic>> _inside = [];
-  List<Map<String, dynamic>> _entries = [];
-  List<Map<String, dynamic>> _log = [];
+  // null = todavía no cargó o no se pudo: no es lo mismo que "no hay".
+  List<Map<String, dynamic>>? _inside;
+  List<Map<String, dynamic>>? _entries;
+  List<Map<String, dynamic>>? _log;
   Map<String, dynamic>?
       _ov; // resumen del sitio (supervisor_overview): turno, alertas, fotos
   final ValueNotifier<int> _tick = ValueNotifier<int>(0);
@@ -107,14 +111,14 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Future<void> _load() async {
     try {
       final s = await loadSiteFull(widget.siteId);
-      // Lo demás depende de la ficha (aprobado, control de visitas) y sale todo a la vez. Cada dato opcional que
-      // falle queda vacío y la ficha se muestra igual.
+      // Lo demás depende de la ficha (aprobado, control de visitas) y sale todo a la vez. Si un dato
+      // opcional falla, la ficha se muestra igual con lo último que tenía y lo dice arriba.
       List<Map<String, dynamic>> rows(dynamic r) =>
           [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
       const none = <Map<String, dynamic>>[];
-      Future<List<Map<String, dynamic>>> optional(bool wanted, Future<dynamic> Function() ask) => !wanted
+      Future<List<Map<String, dynamic>>?> optional(bool wanted, Future<dynamic> Function() ask) => !wanted
           ? Future.value(none)
-          : runOnce(ask()).then<List<Map<String, dynamic>>>(rows, onError: (_) => none);
+          : runOnce(ask()).then<List<Map<String, dynamic>>?>(rows, onError: (_) => null);
       final typesF = loadImplTypes(companyId: s.companyId);
       final insideF = optional(
           s.approved && s.visitorControl, () => supabase.rpc('site_inside', params: {'p_site_id': widget.siteId}));
@@ -137,7 +141,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               .eq('site_id', widget.siteId)
               .order('happened_at', ascending: false)
               .limit(20));
-      final ovF = optional(s.approved, () => supabase.rpc('supervisor_overview'));
+      // El mismo estado que la tarjeta de la lista: resumen y avisos sin respuesta.
+      final ovF = !s.approved
+          ? Future.value((sites: none, complete: true))
+          : loadSiteBoard().then<({List<Map<String, dynamic>> sites, bool complete})?>((b) => b, onError: (_) => null);
       final offF = optional(
           s.approved && s.id != null, () => supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId}));
       await Future.wait<Object?>([typesF, insideF, entriesF, logF, ovF, offF]);
@@ -146,25 +153,33 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       final entries = await entriesF;
       final log = await logF;
       final off = await offF;
+      final board = await ovF;
       Map<String, dynamic>? ov;
-      for (final m in await ovF) {
+      for (final m in board?.sites ?? none) {
         if (m['id'] == widget.siteId) ov = m;
       }
+      final complete = (board?.complete ?? false) && inside != null && entries != null && log != null && off != null;
       if (!mounted) return;
       setState(() {
-        _alertsOff = off;
-        _ov = ov;
+        _alertsOff = off ?? _alertsOff;
+        if (board != null) {
+          _ov = ov;
+        } else {
+          markUnsure([if (_ov != null) _ov!]);
+        }
         _s = s;
         _types = types;
-        _inside = inside;
-        _entries = entries;
-        _log = log;
-        _error = null;
+        _inside = inside ?? _inside;
+        _entries = entries ?? _entries;
+        _log = log ?? _log;
+        complete ? _state.ok() : _state.fail();
       });
     } catch (_) {
       if (!mounted) return;
-      setState(
-          () => _error = 'No se pudo cargar el sitio. Revisa tu conexión.');
+      setState(() {
+        _state.fail();
+        markUnsure([if (_ov != null) _ov!]);
+      });
     }
   }
 
@@ -230,7 +245,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       try {
         clients = await loadClientOptions(s.companyId);
       } catch (_) {
-        // Sin la lista, igual se puede crear el cliente propuesto.
+        // Sin la lista parecería que la empresa no tiene clientes y se crearía uno repetido.
+        if (mounted) toast(context, 'No se pudo cargar la lista de clientes. Revisa tu conexión e intenta de nuevo.');
+        return;
       }
       if (!mounted) return;
       final hasProposal = s.proposedClientName.trim().isNotEmpty;
@@ -374,14 +391,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               colors: [AppColors.bg, AppColors.bgBottom]),
         ),
         child: s == null
-            ? Center(
-                child: _error == null
-                    ? const CircularProgressIndicator(color: AppColors.navy)
-                    : Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(_error!, textAlign: TextAlign.center)),
-              )
-            : LayoutBuilder(
+            ? FirstLoad(load: _state, onRetry: _load)
+            : LoadScope(good: _state.good, child: LayoutBuilder(
                 builder: (context, c) {
                   final side =
                       ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
@@ -390,15 +401,23 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.fromLTRB(side, 16, side, 32),
-                      children: _body(s),
+                      children: [..._stale(), ..._body(s)],
                     ),
                   );
                 },
-              ),
+              )),
       ),
       bottomNavigationBar: s == null ? null : _actions(s),
     );
   }
+
+  /// Franja de "No se pudo actualizar", arriba de la ficha y de cada pantalla de detalle.
+  List<Widget> _stale() => [
+        if (_state.failed) ...[
+          StaleStrip.card(since: _state.at, onRetry: _load),
+          const SizedBox(height: 12),
+        ],
+      ];
 
   Widget? _actions(SiteFull s) {
     if (s.approved)
@@ -465,16 +484,22 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 
   List<String>? _units; // unidades del sitio (se cargan al abrir la tarjeta)
+  final LoadState _unitsState = LoadState();
   bool _unitsAsked = false;
+
+  Future<void> _loadUnits(String siteId) async {
+    final r = await loadPart(loadSiteUnits(siteId));
+    if (!mounted) return;
+    setState(() {
+      if (r.ok) _units = r.or(const []);
+      r.mark(_unitsState);
+    });
+  }
 
   Widget _modeCard(SiteFull s) {
     if (!_unitsAsked && s.siteMode == 'residential' && s.id != null) {
       _unitsAsked = true;
-      loadSiteUnits(s.id!).then((u) {
-        if (mounted) setState(() => _units = u);
-      }).catchError((Object _) {
-        _unitsAsked = false;
-      });
+      unawaited(_loadUnits(s.id!));
     }
     Future<void> setMode(String m) async {
       final old = s.siteMode;
@@ -512,13 +537,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       ),
       if (res) ...[
         const SizedBox(height: 10),
+        if (_unitsState.failed)
+          StaleStrip.card(since: _unitsState.at, what: 'casas', onRetry: () => _loadUnits(s.id!)),
         Row(children: [
           Expanded(
               child: Text(
-                  n == null ? 'Cargando casas…' : (n == 1 ? '1 casa / apartamento' : '$n casas / apartamentos'))),
+                  n == null ? (_unitsState.failed ? 'Casas: $kNoData' : 'Cargando casas…') : (n == 1 ? '1 casa / apartamento' : '$n casas / apartamentos'))),
           FilledButton.tonal(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: n == null ? null : () => _editUnits(s),
+            onPressed: _unitsState.good ? () => _editUnits(s) : null,
             child: const Text('Editar lista'),
           ),
         ]),
@@ -645,7 +672,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       final n = await saveSiteUnits(s.id!, labels);
       final fresh = await loadSiteUnits(s.id!);
       if (!mounted) return;
-      setState(() => _units = fresh);
+      setState(() {
+        _units = fresh;
+        _unitsState.ok();
+      });
       toast(context, (n == 1 ? 'Guardada 1 casa / apartamento' : 'Guardadas $n casas / apartamentos'));
     } catch (_) {
       if (mounted)
@@ -926,7 +956,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         Text('Implementos (${p.implements.length})',
             style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         if (p.implements.isEmpty)
-          const Text('Sin implementos registrados.')
+          const NoneText('Sin implementos registrados.')
         else
           for (final i in p.implements) _implLine(i),
       ],
@@ -940,8 +970,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   Widget _contactsCard(SiteFull s) =>
       _card('Administradores y contactos del cliente', [
         if (s.contacts.isEmpty)
-          const Text('Sin contactos registrados.',
-              style: TextStyle(color: AppColors.muted)),
+          const NoneText('Sin contactos registrados.'),
         for (final c in s.contacts)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1017,17 +1046,17 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ),
             child: ValueListenableBuilder<int>(
               valueListenable: _tick,
-              builder: (context, _, __) => LayoutBuilder(
+              builder: (context, _, __) => LoadScope(good: _state.good, child: LayoutBuilder(
                 builder: (context, c) {
                   final side =
                       ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
                   final s = _s;
                   return ListView(
                     padding: EdgeInsets.fromLTRB(side, 16, side, 32),
-                    children: s == null ? const [] : build(s),
+                    children: s == null ? const [] : [..._stale(), ...build(s)],
                   );
                 },
-              ),
+              )),
             ),
           ),
         ),
@@ -1119,7 +1148,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
 
   List<Widget> _hub(SiteFull s) {
     final o = _ov;
-    final level = o == null ? SiteLevel.ok : SiteLevels.of(o);
+    final level = o == null ? SiteLevel.unknown : SiteLevels.of(o);
     final lc = SiteLevels.colors(level);
     final noDuty = o != null && _duty.isEmpty && s.posts.isNotEmpty;
     final short = s.posts.fold<int>(
@@ -1194,15 +1223,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _hubRow(
           icon: Icons.login_rounded,
           title: 'Visitas',
-          small: '${_inside.length} dentro',
+          small: _insideText,
           onTap: () => _sub('Visitas', (s) => [_entriesCard(s)]),
         ),
       _hubRow(
         icon: Icons.menu_book_outlined,
         title: 'Bitácora',
-        small: _log.isEmpty
+        small: (_log ?? const []).isEmpty
             ? null
-            : 'última ${_hm(_log.first['happened_at'] as String)}',
+            : 'última ${_hm(_log!.first['happened_at'] as String)}',
         onTap: () => _sub('Bitácora', (s) => [_logCard()]),
       ),
       if (s.id != null && s.approved)
@@ -1247,7 +1276,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _hubRow(
           icon: Icons.timer_outlined,
           title: 'Tiempos de alertas',
-          small: _alertsOff.isEmpty ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
+          small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
         ),
@@ -1325,7 +1354,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-                o == null ? 'Cargando estado…' : SiteLevels.label(o, level),
+                o == null
+                    ? (_state.waiting ? 'Cargando estado…' : 'No se pudo actualizar el estado del sitio')
+                    : SiteLevels.label(o, level),
                 style: const TextStyle(
                     fontWeight: FontWeight.w600, fontSize: 14.5)),
           ),
@@ -1400,8 +1431,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         const Padding(
           padding: EdgeInsets.only(bottom: 14),
           child: Panel(
-              child: Text('Nadie de turno en este momento.',
-                  style: TextStyle(color: AppColors.muted))),
+              child: NoneText('Nadie de turno en este momento.')),
         ),
       if (s.id != null) ReliefSiteCard(siteId: s.id!),
       if (s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
@@ -1540,6 +1570,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         : '${two(d.day)}/${two(d.month)} ${timeOf(d)}';
   }
 
+  String get _insideText =>
+      '${_inside == null ? kNoData : countText(_inside!.length, good: _state.good)} dentro';
+
   Widget _entriesCard(SiteFull s) {
     String title(Map<String, dynamic> e) {
       final plate = e['plate'] as String?;
@@ -1558,9 +1591,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     return _card(
       'Ingresos y salidas',
       [
-        Text('Dentro ahora: ${_inside.length}',
+        Text('Dentro ahora: ${_inside == null ? kNoData : countText(_inside!.length, good: _state.good)}',
             style: const TextStyle(fontWeight: FontWeight.w800)),
-        for (final e in _inside.take(10))
+        for (final e in (_inside ?? const <Map<String, dynamic>>[]).take(10))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Text(
@@ -1569,10 +1602,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         const SizedBox(height: 10),
         const Text('Últimos registros',
             style: TextStyle(color: AppColors.muted, fontSize: 13)),
-        if (_entries.isEmpty)
-          const Text('Aún no hay ingresos.',
-              style: TextStyle(color: AppColors.muted)),
-        for (final e in _entries)
+        if ((_entries ?? const []).isEmpty)
+          const NoneText('Aún no hay ingresos.'),
+        for (final e in _entries ?? const <Map<String, dynamic>>[])
           InkWell(
             onTap: () => openVisitHistory(
               context,
@@ -1635,8 +1667,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             ),
           ),
       ],
-      trailing: Pill('${_inside.length} dentro',
-          _inside.isEmpty ? AppColors.muted : AppColors.navy),
+      trailing: Pill(_insideText,
+          (_inside ?? const []).isEmpty ? AppColors.muted : AppColors.navy),
     );
   }
 
@@ -1674,10 +1706,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     };
     final d = widget.d;
     return _card('Bitácora de novedades', [
-      if (_log.isEmpty)
-        const Text('Sin anotaciones recientes.',
-            style: TextStyle(color: AppColors.muted)),
-      for (final l in _log)
+      if ((_log ?? const []).isEmpty)
+        const NoneText('Sin anotaciones recientes.'),
+      for (final l in _log ?? const <Map<String, dynamic>>[])
         Builder(builder: (_) {
           final cat = l['category'] as String? ?? '';
           final hot = cat == 'incidente' || cat == 'panico';

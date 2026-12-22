@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import 'site_data.dart' show siteDbError;
 import '../../util/clock.dart';
@@ -53,7 +54,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
   List<Map<String, dynamic>> _history = const [];
   final Map<String, (int, int)> _draft = {};
   String? _busy;
-  bool _failed = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -66,6 +67,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
       setState(() {
         _rows = widget.testRows;
         _history = widget.testHistory ?? const [];
+        _state.ok();
       });
       return;
     }
@@ -77,10 +79,10 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
         _rows = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
         _history = [for (final x in (h as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
         _draft.clear();
-        _failed = false;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -160,18 +162,10 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) {
-      return Panel(
-        child: Row(children: [
-          const Expanded(child: Text('No se pudieron cargar los tiempos.')),
-          TextButton(style: _compact, onPressed: _load, child: const Text('Reintentar')),
-        ]),
-      );
-    }
-    final rows = _rows;
-    if (rows == null) {
-      return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-    }
+    return LoadGate.card(load: _state, onRetry: _load, builder: (_) => _timings(_rows!));
+  }
+
+  Widget _timings(List<Map<String, dynamic>> rows) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Padding(
         padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
@@ -181,7 +175,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
           style: TextStyle(color: AppColors.muted),
         ),
       ),
-      for (final r in rows) _kindCard(r),
+      for (final r in rows) EditLock(child: _kindCard(r)),
       if (_history.isNotEmpty) ...[
         const Padding(
           padding: EdgeInsets.fromLTRB(4, 6, 4, 8),

@@ -16,3 +16,19 @@
 
 ## Llaves de las tarjetas en listas (2026-12-19)
 - **Dos hijos vecinos de una lista (`ListView`, `AdminPage`) nunca llevan la misma `key`.** En el Panel del administrador seis tarjetas usaban `ValueKey(d.companyId)`; al recargar y aparecer o quitarse una tarjeta de arriba, Flutter las confundía y una quedaba sin dibujar ("Null check operator used on a null value" + "RenderBox was not laid out", 170 de los fallos de diciembre). Usar `cardKey('nombre', companyId)` de `admin_ui.dart`. `AdminPage` lo comprueba con un `assert` y `test/panel_card_keys_test.dart` lo cubre.
+
+## Si no se pudo cargar, se dice; nunca es "todo bien" (2026-12-22, causa C8 de la auditoría)
+- **Regla:** cuando una carga falla, la pantalla muestra **"No se pudo actualizar"**, la hora del último dato bueno y el botón **Reintentar**. Lo que ya se veía se conserva (una alerta conocida no desaparece), pero ninguna tarjeta queda en verde ni dice "todo en orden", "nada pendiente" o "0". Un cero sin confirmar se escribe "—".
+- **Dueño único:** `lib/widgets/load_state.dart`. Ninguna pantalla escribe su propia franja, su propia frase ni su propio "no hay".
+  - `LoadState`: si el dato es bueno y de qué hora. Cada pantalla o tarjeta que lee del servidor tiene el suyo.
+  - `LoadGate` (página) y `LoadGate.card` (tarjeta, ventana, lista): **la forma normal de usarlo**. Cargando, "No se pudo actualizar", o los datos con la franja encima si no se pudieron renovar.
+  - `StaleStrip`, `FirstLoad`: la franja sola y la primera carga, para pantallas que ya tienen su armazón.
+  - `LoadScope` + `AllGood`, `EmptyState`, `NoneText`, `countText`: "todo bien", "no hay" y el cero solo se escriben si el dato es bueno. Una ventana o página nueva se abre fuera del `LoadScope`: `showAppSheet` se lo lleva solo; con `showDialog`, `showModalBottomSheet` o una página hay que ponerlo.
+  - `EditLock`: lo que se edita y se guarda entero (ajustes, puntos) queda apagado mientras el dato no sea bueno.
+  - `loadPart`: una parte que puede fallar sola; `or(último)` conserva lo que ya se sabía.
+- **Un fallo parcial no borra lo ya visto:** el documento vencido, la consecuencia firmada o la alerta conocida siguen a la vista, y la franja dice qué parte falló y de qué hora es (`AdminData.staleNotes`).
+- **Prohibido:** convertir un fallo en lista vacía (`catch` u `onError` que devuelve `[]`). Si una parte puede faltar, se dice cuál (`AdminPart`, `loadSiteBoard().complete`).
+- **Sitios:** el nivel `SiteLevel.unknown` ("Sin actualizar", gris) reemplaza al verde cuando no se pudo confirmar. Rojo, naranja y amarillo conocidos se mantienen. Las tarjetas y la ficha usan el mismo cargador, `loadSiteBoard()`.
+- **Editar:** lo que no cargó no se edita: el formulario no aparece y no hay botón Guardar. Guardar una lista vacía por fallo borraría guardas, supervisores o números que sí existen. **Lo que se guarda como lista entera** (sitios de un supervisor, de un cliente o de un guarda) **se lee del servidor al abrir la ventana**, nunca de los datos del Panel: con una lista vieja se quitaría lo que otra persona acaba de asignar.
+- **Pruebas:** `test/fallo_de_carga_test.dart`, `test/fallo_de_carga_guardar_encima_test.dart` y `test/fallo_de_carga_ataques_test.dart` (una pantalla nueva que lee del servidor se agrega a `screens` o a `outage`). `test/fallo_de_carga_guardiana_test.dart` lee el código de toda la app y falla si una pantalla escribe su propio aviso, su propio "no hay", se traga un fallo (también devolviendo `null` o `false`), abre una ventana sin `LoadScope`, guarda una lista entera sin leerla o lee sin `LoadState`; las excepciones van ahí, por archivo y con su motivo.
+- La app del guarda y la garita no entran aquí: trabajan sin señal con su cola (`docs/estabilidad.md`). Tampoco el pánico, la entrada a la app ni los términos. **Condominios (`lib/screens/condo/`) está pendiente**, en su propio PR: la guardiana lleva la cuenta.

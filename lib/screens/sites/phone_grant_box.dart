@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 
 /// Dentro del expediente de la alerta "Registro no aceptado: ... teléfono no registrado": el administrador (o el
@@ -24,6 +25,7 @@ class PhoneGrantBox extends StatefulWidget {
 
 class _PhoneGrantBoxState extends State<PhoneGrantBox> {
   Map<String, dynamic>? _info;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -36,9 +38,13 @@ class _PhoneGrantBoxState extends State<PhoneGrantBox> {
   Future<void> _load() async {
     try {
       final r = await supabase.rpc('phone_grant_info', params: {'p_alert': widget.alertId});
-      if (mounted && r is Map) setState(() => _info = Map<String, dynamic>.from(r));
+      if (!mounted) return;
+      setState(() {
+        _info = Map<String, dynamic>.from(r as Map);
+        _state.ok();
+      });
     } catch (_) {
-      // sin permiso o sin red: no se muestra nada; el resto del expediente sigue igual
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -108,6 +114,12 @@ class _PhoneGrantBoxState extends State<PhoneGrantBox> {
   @override
   Widget build(BuildContext context) {
     final i = _info;
+    if (_state.failed) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: StaleStrip.card(since: _state.at, what: 'permiso del teléfono', onRetry: _load),
+      );
+    }
     if (i == null || i['applies'] != true) return const SizedBox.shrink();
     final name = (i['guard_name'] as String?) ?? 'El guarda';
     final canForever = i['has_pending_phone'] == true;

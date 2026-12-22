@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../panic/emergency_calls.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 
 // Números de emergencia del sitio: PNC más cercana, bomberos, hospital, encargado del cliente.
@@ -39,7 +40,7 @@ final _phoneChars = FilteringTextInputFormatter.allow(RegExp(r'[0-9+\- ]'));
 
 class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
   List<EmergencyNumber> _nums = [];
-  bool _loaded = false;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -58,10 +59,10 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
       if (!mounted) return;
       setState(() {
         _nums = [for (final r in rows) EmergencyNumber.fromMap(r)];
-        _loaded = true;
+        _state.ok();
       });
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -225,15 +226,17 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
           children: [
             Row(children: [
               const Expanded(child: Text('Números de emergencia', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-              TextButton.icon(onPressed: _edit, icon: const Icon(Icons.edit_rounded), label: const Text('Editar')),
+              // Sin los números de hoy no se edita: guardar borraría los que ya tiene el sitio.
+              TextButton.icon(onPressed: _state.good ? _edit : null, icon: const Icon(Icons.edit_rounded), label: const Text('Editar')),
             ]),
             const Text('Salen al guarda después del pánico y en la alarma del supervisor.',
                 style: TextStyle(color: AppColors.muted, fontSize: 13)),
             const SizedBox(height: 8),
-            if (!_loaded)
+            if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
+            if (_state.waiting)
               const LinearProgressIndicator()
             else ...[
-              if (_missing.isNotEmpty)
+              if (_missing.isNotEmpty && _state.good)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text('Falta: ${_missing.join(' y ')} (obligatorio; mientras falte hay alerta roja).',

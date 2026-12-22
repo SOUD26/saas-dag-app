@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show kOk;
 import 'alert_chat.dart';
 import 'case_panel.dart' show faultLabel, faultTypes, roleLabel, consequenceLabel, consequenceStateLabel, consequenceStateColor;
@@ -34,7 +35,7 @@ class AlertHistoryPage extends StatefulWidget {
 
 class _AlertHistoryPageState extends State<AlertHistoryPage> {
   List<Map<String, dynamic>>? _rows;
-  bool _failed = false;
+  final LoadState _loadState = LoadState();
 
   late DateTimeRange _range;
   String? _site;
@@ -56,6 +57,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   }
 
   Future<void> _load() async {
+    final range = _range;
     try {
       final res = await supabase.rpc('case_files', params: {
         'p_from': _range.start.toUtc().toIso8601String(),
@@ -63,14 +65,13 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
         'p_limit': 1500,
       });
       final list = [for (final r in (res as List)) Map<String, dynamic>.from(r as Map)];
-      if (mounted) {
-        setState(() {
-          _rows = list;
-          _failed = false;
-        });
-      }
+      if (!mounted || range != _range) return; // ya se eligieron otras fechas
+      setState(() {
+        _rows = list;
+        _loadState.ok();
+      });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && range == _range) setState(_loadState.fail);
     }
   }
 
@@ -87,6 +88,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       setState(() {
         _range = r;
         _rows = null;
+        _loadState.reset();
       });
       _load();
     }
@@ -103,6 +105,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     setState(() {
       _range = DateTimeRange(start: start, end: now);
       _rows = null;
+      _loadState.reset();
     });
     _load();
   }
@@ -161,23 +164,20 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows ?? const <Map<String, dynamic>>[];
     final list = _filtered;
     final people = _opts('first_response_name',
         where: (r) => r['first_response_role'] == 'supervisor' || r['first_response_role'] == 'monitor' || r['first_response_role'] == 'admin',
         alt: const []);
-    for (final r in rows ?? const <Map<String, dynamic>>[]) {
+    for (final r in rows) {
       final n = r['closed_name'];
       if (n is String && n.isNotEmpty && r['closed_role'] != 'system' && !people.contains(n)) people.add(n);
     }
     people.sort();
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: _failed
-          ? const Center(child: Text('No se pudo cargar. Revisa tu conexión.'))
-          : rows == null
-              ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
+      // Las fechas quedan siempre a mano: si un período grande no carga, se puede elegir uno más corto.
+      body: RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
@@ -217,15 +217,17 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                         ),
                       ]),
                       const SizedBox(height: 10),
+                      LoadGate.card(load: _loadState, onRetry: _load, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('${list.length} caso${list.length == 1 ? '' : 's'}${rows.length != list.length ? ' de ${rows.length}' : ''}',
                           style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 6),
                       if (list.isEmpty)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 30),
-                          child: Center(child: Text('No hay casos con estos filtros.')),
+                          child: Center(child: NoneText('No hay casos con estos filtros.')),
                         ),
                       for (final r in list) _tile(r),
+                      ])),
                     ],
                   ),
                 ),

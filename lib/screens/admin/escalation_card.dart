@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import 'admin_ui.dart' show Panel, toast;
 
 /// A los cuántos minutos una alerta que nadie atendió pasa sola al administrador y a monitoreo.
@@ -19,6 +20,7 @@ class _EscalationCardState extends State<EscalationCard> {
   int? _minutes;
   int? _idle;
   int? _cover;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -40,9 +42,12 @@ class _EscalationCardState extends State<EscalationCard> {
           _minutes = (c['alert_escalation_minutes'] as num?)?.toInt() ?? 15;
           _idle = (c['supervisor_idle_minutes'] as num?)?.toInt() ?? 30;
           _cover = (c['cover_arrival_minutes'] as num?)?.toInt() ?? 45;
+          _state.ok();
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(_state.fail);
+    }
   }
 
   Future<void> _editIdle() => _edit(
@@ -111,7 +116,18 @@ class _EscalationCardState extends State<EscalationCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.companyId == null || _minutes == null) return const SizedBox.shrink();
+    if (widget.companyId == null || _state.waiting) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (_state.failed)
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: StaleStrip.card(since: _state.at, what: 'tiempos de escalado', onRetry: _load),
+        ),
+      if (_state.at != null) LoadScope(good: _state.good, child: EditLock(child: _cards())),
+    ]);
+  }
+
+  Widget _cards() {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.only(top: 16),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/app_sheet.dart';
 import 'admin_data.dart';
@@ -12,9 +13,7 @@ import 'staff_form.dart';
 
 typedef Reload = Future<void> Function();
 
-Future<void> _sheet(BuildContext context, Widget child) {
-  return showAppSheet<void>(context, builder: (_) => child);
-}
+Future<void> _sheet(BuildContext context, Widget child) => showAppSheet<void>(context, builder: (_) => child);
 
 Widget _row(String k, String v) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -99,14 +98,14 @@ Future<void> showSiteSheet(
           _row('Ubicación', '${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)}'),
         _row(
           'Guardas',
-          guards.isEmpty ? 'Ninguno asignado' : guards.map((g) => g.name).join(', '),
+          guards.isEmpty ? (LoadScope.of(context) ? 'Ninguno asignado' : kNoData) : guards.map((g) => g.name).join(', '),
         ),
         const SizedBox(height: 14),
         Text('Alertas (7 días): ${flags.length}',
             style: const TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         if (flags.isEmpty)
-          const Text('Sin alertas.', style: TextStyle(color: AppColors.muted))
+          const NoneText('Sin alertas.')
         else
           for (final v in flags.take(6))
             ListTile(
@@ -151,7 +150,7 @@ Future<void> showGuardSheet(
         ),
         const SizedBox(height: 12),
         _row('Teléfono', PhoneRules.current.show(d.staffById(g.id)?.phone).ifEmpty('Sin teléfono')),
-        _row('Sitios', sites.isEmpty ? 'Sin sitios asignados' : sites.join(', ')),
+        _row('Sitios', sites.isEmpty ? (LoadScope.of(context) ? 'Sin sitios asignados' : kNoData) : sites.join(', ')),
         _row('Verificaciones', '${mine.length} en 7 días'),
         _row('Alertas', '${d.flagCount(g.id)} en 7 días'),
         if (d.alertsOf(g.id).isNotEmpty) ...[
@@ -202,7 +201,7 @@ Future<void> showGuardSheet(
         const Text('Últimos movimientos', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         if (mine.isEmpty)
-          const Text('Sin movimientos.', style: TextStyle(color: AppColors.muted))
+          const NoneText('Sin movimientos.')
         else
           for (final v in mine.take(8))
             ListTile(

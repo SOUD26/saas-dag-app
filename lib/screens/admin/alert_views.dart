@@ -9,6 +9,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/app_sheet.dart';
+import '../../widgets/load_state.dart';
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
@@ -308,7 +309,7 @@ class _AlertsViewState extends State<AlertsView> {
   // Pestaña elegida a mano: 0 Por atender, 1 Pasadas a ti, 2 Justificaciones. Sin elegir, la manda el filtro.
   int? _forced;
   List<Justification>? _just;
-  bool _justFailed = false;
+  final LoadState _justState = LoadState();
 
   @override
   void initState() {
@@ -329,11 +330,11 @@ class _AlertsViewState extends State<AlertsView> {
       if (mounted) {
         setState(() {
           _just = l;
-          _justFailed = false;
+          _justState.ok();
         });
       }
     } catch (_) {
-      if (mounted && _just == null) setState(() => _justFailed = true);
+      if (mounted) setState(_justState.fail);
     }
   }
 
@@ -349,6 +350,7 @@ class _AlertsViewState extends State<AlertsView> {
       counts[alertType(a)] = (counts[alertType(a)] ?? 0) + 1;
     }
     final names = counts.keys.toList()..sort((x, y) => counts[y]!.compareTo(counts[x]!));
+    final good = LoadScope.of(context);
     final r = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.white,
@@ -363,10 +365,11 @@ class _AlertsViewState extends State<AlertsView> {
               padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
               child: Text('Tipo de alerta', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
             ),
-            if (names.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No hay alertas por atender.')),
+            if (names.isEmpty)
+              LoadScope(good: good, child: const Padding(padding: EdgeInsets.all(16), child: NoneText('No hay alertas por atender.'))),
             ListTile(
               title: const Text('Todos los tipos'),
-              trailing: Text('${base.length}', style: const TextStyle(fontWeight: FontWeight.w800)),
+              trailing: Text(countText(base.length, good: good), style: const TextStyle(fontWeight: FontWeight.w800)),
               selected: _type == null,
               onTap: () => Navigator.pop(context, ''),
             ),
@@ -388,6 +391,7 @@ class _AlertsViewState extends State<AlertsView> {
   Widget build(BuildContext context) {
     final d = widget.d;
     final filter = widget.filter;
+    final good = LoadScope.of(context);
     final repeat = d.repeatGuards;
     final pending = d.pendingAlerts;
     int count(String s) => pending.where((a) => a.shownSeverity == s && !a.backAlone).length;
@@ -405,11 +409,11 @@ class _AlertsViewState extends State<AlertsView> {
     }
 
     final tabs = Row(children: [
-      Expanded(child: _TabBtn(value: '${d.alertBadge}', label: 'Por atender', selected: tab == 0, alert: urgent > 0, onTap: () => goTab(0))),
+      Expanded(child: _TabBtn(value: countText(d.alertBadge, good: good), label: 'Por atender', selected: tab == 0, alert: urgent > 0, onTap: () => goTab(0))),
       const SizedBox(width: 6),
-      Expanded(child: _TabBtn(value: '${escalated.length}', label: 'Pasadas a ti', selected: tab == 1, alert: escalated.any((a) => a.urgent), onTap: () => goTab(1))),
+      Expanded(child: _TabBtn(value: countText(escalated.length, good: good), label: 'Pasadas a ti', selected: tab == 1, alert: escalated.any((a) => a.urgent), onTap: () => goTab(1))),
       const SizedBox(width: 6),
-      Expanded(child: _TabBtn(value: _just == null ? '·' : '$justPending', label: 'Justificaciones', selected: tab == 2, alert: false, onTap: () => goTab(2))),
+      Expanded(child: _TabBtn(value: _just == null ? (_justState.failed ? kNoData : '·') : countText(justPending, good: _justState.good), label: 'Justificaciones', selected: tab == 2, alert: false, onTap: () => goTab(2))),
       const SizedBox(width: 6),
       Expanded(
         child: _TabBtn(
@@ -431,7 +435,7 @@ class _AlertsViewState extends State<AlertsView> {
         children: [
           tabs,
           const SizedBox(height: 12),
-          JustificationsView(items: _just, failed: _justFailed, onChanged: () async {
+          JustificationsView(items: _just, load: _justState, onChanged: () async {
             await widget.reload();
             await _loadJust();
           }),
@@ -488,10 +492,10 @@ class _AlertsViewState extends State<AlertsView> {
     final list = base.where(matches).toList();
     final chips = <String, String>{
       'pending': 'Todas',
-      'red': 'Rojas (${count('red')})',
-      'orange': 'Naranjas (${count('orange')})',
-      'yellow': 'Amarillas (${count('yellow')})',
-      'review': 'Por revisar (${review.length})',
+      'red': 'Rojas (${countText(count('red'), good: good)})',
+      'orange': 'Naranjas (${countText(count('orange'), good: good)})',
+      'yellow': 'Amarillas (${countText(count('yellow'), good: good)})',
+      'review': 'Por revisar (${countText(review.length, good: good)})',
       'repeat': 'Reincidentes',
       'audit': 'Cerradas por supervisor o monitoreo (${audit.length})',
     };
@@ -563,14 +567,14 @@ class _AlertsViewState extends State<AlertsView> {
         ],
         const SizedBox(height: 10),
         if (filter == 'repeat') _RepeatGuardsCard(d: d, reload: widget.reload),
-        if (list.isEmpty)
-          EmptyState(
-            base.isEmpty && (filter == 'pending' || filter == 'escalated') ? Icons.verified_rounded : Icons.flag_outlined,
-            base.isEmpty && filter == 'pending'
-                ? 'Nada por atender. Todo cerrado.'
-                : base.isEmpty && filter == 'escalated'
-                    ? 'Nada te han pasado. Todo en orden.'
-                    : 'No hay alertas con este filtro.',
+        if (base.isEmpty && (filter == 'pending' || !good))
+          const AllGood('Nada por atender. Todo cerrado.')
+        else if (base.isEmpty && filter == 'escalated')
+          const AllGood('Nada te han pasado. Todo en orden.')
+        else if (list.isEmpty)
+          const EmptyState(
+            Icons.flag_outlined,
+            'No hay alertas con este filtro.',
           )
         else if (grouped)
           for (final g in groups)

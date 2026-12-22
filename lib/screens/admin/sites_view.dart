@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../sites/implement_catalog.dart';
 import '../sites/site_data.dart' show kOrange, sevColor, siteStatusColor, siteStatusLabel;
 import '../sites/site_detail.dart';
@@ -12,7 +13,7 @@ import '../sites/sites_board.dart';
 import '../sites/visit_history.dart';
 import '../sites/visitor_companies.dart';
 import '../sites/visitor_photos.dart';
-import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, applyAttention, loadAttention;
+import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
 import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
@@ -36,7 +37,8 @@ class SitesView extends StatefulWidget {
 
 class _SitesViewState extends State<SitesView> {
   Map<String, Map<String, dynamic>> _ov = {}; // resumen por sitio (supervisor_overview)
-  Map<String, int>? _photos; // fotos pedidas sin respuesta por sitio (null = módulo apagado)
+  Map<String, int>? _photos; // fotos pedidas sin respuesta por sitio (null = módulo apagado o sin dato)
+  final LoadState _state = LoadState(); // resumen de los sitios y fotos pendientes
   Map<String, (String?, int?)> _extra = {}; // provincia y "Mi orden" por sitio
   String _q = '';
   SitesSort _sort = SitesSort.mine;
@@ -61,19 +63,17 @@ class _SitesViewState extends State<SitesView> {
   }
 
   /// Lo que la lista necesita además del panel: estado de cada sitio, fotos pendientes,
-  /// provincia y orden. Cada parte es opcional: si falla, la lista se ve igual con menos datos.
+  /// provincia y orden. Si una parte falla, se queda lo último que se vio y la lista lo dice; nunca se pinta como en orden.
   Future<void> _loadExtras() async {
-    final ov = <String, Map<String, dynamic>>{};
+    Map<String, Map<String, dynamic>>? ov;
+    var complete = true;
     try {
-      // El estado de los sitios y sus avisos sin respuesta se piden a la vez.
-      final attention = loadAttention();
-      final r = await supabase.rpc('supervisor_overview');
-      final l = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
-      applyAttention(l, await attention);
-      for (final m in l) {
-        ov['${m['id']}'] = m;
-      }
-    } catch (_) {}
+      final b = await loadSiteBoard();
+      complete = b.complete;
+      ov = {for (final m in b.sites) '${m['id']}': m};
+    } catch (_) {
+      complete = false;
+    }
     Map<String, int>? photos;
     if (AppModules.on('fotos')) {
       try {
@@ -88,22 +88,27 @@ class _SitesViewState extends State<SitesView> {
           final id = '${x['site_id']}';
           photos[id] = (photos[id] ?? 0) + 1;
         }
-      } catch (_) {}
+      } catch (_) {
+        complete = false;
+      }
     }
-    final extra = <String, (String?, int?)>{};
+    Map<String, (String?, int?)>? extra;
     try {
       final rows = await supabase.from('sites').select('id, region, list_order').limit(kMaxRows);
-      for (final x in rows) {
-        extra['${x['id']}'] = (x['region'] as String?, (x['list_order'] as num?)?.toInt());
-      }
+      extra = {for (final x in rows) '${x['id']}': (x['region'] as String?, (x['list_order'] as num?)?.toInt())};
     } catch (_) {
-      // La base aún no tiene las columnas: sin provincia ni orden propio.
+      // Provincia y orden no dicen nada del estado del sitio: se quedan los que había.
     }
     if (!mounted) return;
     setState(() {
-      _ov = ov;
-      _photos = photos;
-      _extra = extra;
+      if (ov == null) {
+        markUnsure(_ov.values);
+      } else {
+        _ov = ov;
+      }
+      if (photos != null || !AppModules.on('fotos')) _photos = photos;
+      _extra = extra ?? _extra;
+      complete ? _state.ok() : _state.fail();
     });
     _fillMissingRegions();
   }
@@ -133,7 +138,7 @@ class _SitesViewState extends State<SitesView> {
       case 'noguards':
         return s.approved && s.active && d.guardsAt(s.id).isEmpty;
       case 'nosup':
-        return s.approved && s.active && !d.supAssign.values.any((v) => v.contains(s.id));
+        return s.approved && s.active && d.partAt(AdminPart.supervisors) != null && !d.supAssign.values.any((v) => v.contains(s.id));
       case 'noverif':
         return d.sitesWithoutCheckToday.any((x) => x.id == s.id);
       default:
@@ -158,14 +163,18 @@ class _SitesViewState extends State<SitesView> {
         _ => SiteLevel.ok,
       };
 
-  SiteCardInfo _info(ASite s) {
+  /// [good]: el panel y esta lista están al día. Sin eso un sitio nunca sale "En orden".
+  SiteCardInfo _info(ASite s, {required bool good}) {
     final ov = _ov[s.id];
     final alerts = d.pendingAlertsAt(s.id);
-    var level = ov == null ? SiteLevel.ok : SiteLevels.of(ov);
+    var level = ov == null ? SiteLevel.unknown : SiteLevels.of(ov);
+    if (level == SiteLevel.ok && !good) level = SiteLevel.unknown;
     final byAlerts = _alertLevel(s.id);
     if (byAlerts.index > level.index) level = byAlerts;
     var reason = ov == null ? '' : SiteLevels.label(ov, level);
-    if (reason.isEmpty || (level != SiteLevel.ok && reason == 'Todo en orden')) {
+    if (level == SiteLevel.unknown) {
+      reason = _state.waiting ? 'Cargando estado…' : 'No se pudo actualizar';
+    } else if (reason.isEmpty || (level != SiteLevel.ok && reason == 'Todo en orden')) {
       reason = alerts > 0 ? '$alerts alerta${alerts == 1 ? '' : 's'} por atender' : '';
     }
     final ex = _extra[s.id];
@@ -177,10 +186,12 @@ class _SitesViewState extends State<SitesView> {
       client: s.clientId == null ? '' : d.clientName(s.clientId),
       region: ex?.$1 ?? '',
       supervisor: _supervisors(s.id),
+      supervisorKnown: d.fresh(AdminPart.supervisors),
+      confirmed: good,
       onDuty: ov == null ? null : (ov['on_duty'] as List? ?? const []).length,
       posts: ov == null ? null : ((ov['posts'] as num?) ?? 0).toInt(),
       alerts: alerts,
-      photos: _photos == null ? null : (_photos![s.id] ?? 0),
+      photos: AppModules.on('fotos') ? (_photos?[s.id] ?? 0) : null,
       problems: [
         if (d.guardsAt(s.id).isEmpty) 'Sin guardas asignados',
         if (d.sitesWithoutCheckToday.any((x) => x.id == s.id)) 'Ningún guarda verificó hoy',
@@ -210,7 +221,7 @@ class _SitesViewState extends State<SitesView> {
     if (cid == null || j < 0 || j >= shown.length || _saving) return;
     final all = sortMine([
       for (final s in d.sites)
-        if (s.approved && s.active) _info(s),
+        if (s.approved && s.active) _info(s, good: true),
     ]).map((s) => s.id).toList();
     final a = all.indexOf(shown[i].id), b = all.indexOf(shown[j].id);
     if (a < 0 || b < 0) return;
@@ -274,11 +285,12 @@ class _SitesViewState extends State<SitesView> {
 
   @override
   Widget build(BuildContext context) {
+    final good = _state.good && LoadScope.of(context);
     final toApprove = d.sites.where((s) => s.status == 'pending').toList();
     final approved = d.sites.where((s) => s.approved && _matches(s)).toList();
     final activeCards = [
       for (final s in approved)
-        if (s.active) _info(s)
+        if (s.active) _info(s, good: good)
     ];
     final inactive = approved.where((s) => !s.active).toList();
     final others = d.sites.where((s) => s.status == 'returned' || s.status == 'draft').toList();
@@ -289,6 +301,11 @@ class _SitesViewState extends State<SitesView> {
     return AdminPage(
       onRefresh: widget.reload,
       children: [
+        // Si falló el panel entero ya lo dice la franja de arriba.
+        if (_state.failed && LoadScope.of(context)) ...[
+          StaleStrip.card(since: _state.at, what: 'estado de los sitios', onRetry: _loadExtras),
+          const SizedBox(height: 10),
+        ],
         // Sin título ni resumen (Isaac, 2026-12-12): lo importante son las tarjetas.
         _searchRow(activeCards),
         const SizedBox(height: 10),

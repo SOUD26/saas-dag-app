@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import 'share_location.dart';
 
@@ -92,6 +93,7 @@ class SiteLocationCard extends StatefulWidget {
 
 class _SiteLocationCardState extends State<SiteLocationCard> {
   bool _open = true;
+  final LoadState _state = LoadState();
   Map<String, Map<String, dynamic>> _presence = {}; // guardId -> latido (inside_site, distance_m)
 
   @override
@@ -100,6 +102,7 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
     final t = widget.testPresence;
     if (t != null) {
       _presence = {for (final x in t) '${x['guard_id']}': x};
+      _state.ok();
     } else {
       _loadPresence();
     }
@@ -117,14 +120,17 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
     try {
       final r = await supabase.rpc('site_guard_presence', params: {'p_site': id});
       if (!mounted) return;
-      setState(
-          () => _presence = {for (final x in (r as List)) '${(x as Map)['guard_id']}': Map<String, dynamic>.from(x)});
+      setState(() {
+        _presence = {for (final x in (r as List)) '${(x as Map)['guard_id']}': Map<String, dynamic>.from(x)};
+        _state.ok();
+      });
     } catch (_) {
-      // Sin este dato la tarjeta muestra el mapa sin decir quién está dentro.
+      if (mounted) setState(_state.fail);
     }
   }
 
-  /// Qué guardas de turno están dentro del perímetro según su último latido.
+  /// Qué guardas de turno están dentro del perímetro según su último latido. Solo se dice si se pudo preguntar ahora:
+  /// "está dentro" y "sin latido" con un dato viejo serían los dos falsos.
   (int, List<String>) get _inside {
     var inside = 0;
     final lines = <String>[];
@@ -168,7 +174,7 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
     final coords = '${la.toStringAsFixed(5)}, ${ln.toStringAsFixed(5)}';
     final duty = widget.onDuty.length;
     final (inside, lines) = _inside;
-    final summary = duty == 0 ? null : (_presence.isEmpty ? '$duty de turno' : '$inside de $duty dentro');
+    final summary = duty == 0 ? null : (!_state.good || _presence.isEmpty ? '$duty de turno' : '$inside de $duty dentro');
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -246,7 +252,9 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
                 if (widget.radius != null)
                   Text('Círculo: perímetro de ${widget.radius} m del sitio.',
                       style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-                if (duty > 0 && _presence.isNotEmpty)
+                if (duty > 0 && _state.failed)
+                  StaleStrip.card(since: _state.at, what: 'quién está dentro del sitio', onRetry: _loadPresence),
+                if (duty > 0 && _state.good && _presence.isNotEmpty)
                   Text(
                     inside == duty
                         ? (duty == 1 ? 'El guarda de turno está dentro.' : 'Los $duty guardas de turno están dentro.')
@@ -256,7 +264,8 @@ class _SiteLocationCardState extends State<SiteLocationCard> {
                         fontSize: 13.5,
                         color: inside == duty ? AppColors.ink : AppColors.warn),
                   ),
-                for (final l in lines)
+                if (_state.good)
+                  for (final l in lines)
                   Text(l, style: const TextStyle(fontSize: 13, color: AppColors.warn, fontWeight: FontWeight.w600)),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -296,6 +305,7 @@ class SiteLocationButton extends StatefulWidget {
 
 class _SiteLocationButtonState extends State<SiteLocationButton> {
   double? _lat, _lng;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -306,19 +316,21 @@ class _SiteLocationButtonState extends State<SiteLocationButton> {
   Future<void> _load() async {
     try {
       final r = await supabase.from('sites').select('lat, lng').eq('id', widget.siteId).maybeSingle();
-      if (!mounted || r == null) return;
+      if (!mounted) return;
       setState(() {
-        _lat = (r['lat'] as num?)?.toDouble();
-        _lng = (r['lng'] as num?)?.toDouble();
+        _lat = (r?['lat'] as num?)?.toDouble();
+        _lng = (r?['lng'] as num?)?.toDouble();
+        _state.ok();
       });
     } catch (_) {
-      // Sin señal el botón no aparece; la pantalla sigue sirviendo.
+      if (mounted) setState(_state.fail);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final la = _lat, ln = _lng;
+    if (_state.failed) return StaleStrip.card(since: _state.at, what: 'ubicación del sitio', onRetry: _load);
     if (la == null || ln == null) return const SizedBox.shrink();
     return LocationButton(lat: la, lng: ln);
   }

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../supabase.dart';
 import '../theme.dart';
+import 'load_state.dart';
 
 /// Código de empresa que el guarda escribe para entrar a la app (columna `companies.code`, 6 caracteres, no cambia).
 /// Lo ven el administrador y el supervisor en su inicio (Isaac, 2026-12-18): antes solo estaba en la ficha del súper admin.
@@ -20,6 +21,7 @@ class CompanyCodeLine extends StatefulWidget {
 
 class _CompanyCodeLineState extends State<CompanyCodeLine> {
   String? _code;
+  final LoadState _state = LoadState();
 
   @override
   void initState() {
@@ -31,15 +33,25 @@ class _CompanyCodeLineState extends State<CompanyCodeLine> {
   Future<void> _load() async {
     try {
       final r = await supabase.from('companies').select('code').eq('id', widget.companyId!).maybeSingle();
-      if (mounted) setState(() => _code = r?['code'] as String?);
+      if (!mounted) return;
+      setState(() {
+        _code = r?['code'] as String?;
+        _state.ok();
+      });
     } catch (_) {
-      // Sin señal: no se muestra la línea (no hay un código que mostrar mal).
+      if (mounted) setState(_state.fail);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final code = _code;
+    if (_state.failed) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: StaleStrip.card(since: _state.at, what: 'código de empresa', onRetry: _load),
+      );
+    }
     if (code == null || code.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),

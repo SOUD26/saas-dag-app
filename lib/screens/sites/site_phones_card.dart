@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import 'site_data.dart' show siteDbError;
 
@@ -34,7 +35,7 @@ class SitePhonesCard extends StatefulWidget {
 
 class _SitePhonesCardState extends State<SitePhonesCard> {
   Map<String, dynamic>? _d;
-  bool _failed = false;
+  final LoadState _state = LoadState();
   bool _busy = false;
 
   @override
@@ -45,7 +46,10 @@ class _SitePhonesCardState extends State<SitePhonesCard> {
 
   Future<void> _load() async {
     if (widget.testData != null) {
-      setState(() => _d = widget.testData);
+      setState(() {
+        _d = widget.testData;
+        _state.ok();
+      });
       return;
     }
     try {
@@ -53,11 +57,11 @@ class _SitePhonesCardState extends State<SitePhonesCard> {
       if (mounted) {
         setState(() {
           _d = Map<String, dynamic>.from(r as Map);
-          _failed = false;
+          _state.ok();
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -92,14 +96,7 @@ class _SitePhonesCardState extends State<SitePhonesCard> {
         const SizedBox(height: 4),
         const Text('Solo cambia quién puede INICIAR TURNO en este sitio. El pánico y el ingreso a la app nunca se bloquean.',
             style: TextStyle(fontSize: 13, color: AppColors.muted)),
-        if (_failed)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('No se pudo cargar. Revisa tu conexión.', style: TextStyle(color: AppColors.muted)),
-          )
-        else if (d == null)
-          const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator())
-        else ...[
+        LoadGate.card(load: _state, onRetry: _load, builder: (_) => EditLock(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const SizedBox(height: 8),
           RadioGroup<String>(
             groupValue: policy,
@@ -126,7 +123,7 @@ class _SitePhonesCardState extends State<SitePhonesCard> {
                   ? 'En este sitio hoy: solo teléfonos registrados.'
                   : 'En este sitio hoy: se permiten teléfonos personales.',
               style: const TextStyle(fontWeight: FontWeight.w700)),
-        ],
+        ]))),
       ]),
     );
   }

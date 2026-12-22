@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../theme.dart';
+import '../../widgets/load_state.dart';
 import '../../widgets/time_field.dart';
 import '../admin/admin_data.dart' show AGuard;
 import '../admin/admin_ui.dart' show FormCard, Pill, toast;
@@ -68,13 +69,12 @@ String _everyLabel(int m) {
 }
 
 class _SiteFormPageState extends State<SiteFormPage> {
-  bool _loading = true;
+  final LoadState _state = LoadState();
   bool _busy = false;
   bool _locating = false;
   bool _regionBusy = false; // buscando la provincia en OpenStreetMap
   int _regionAsk = 0; // la última búsqueda gana si se movió el punto varias veces
   String? _error;
-  String? _loadError;
   late SiteFull _s;
   List<ImplType> _types = [];
   List<(String, String)> _clients = [];
@@ -128,14 +128,10 @@ class _SiteFormPageState extends State<SiteFormPage> {
         _clients = clients;
         _s = s;
         _newClient = s.clientId == null && s.proposedClientName.isNotEmpty;
-        _loading = false;
+        _state.ok();
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _loadError = 'No se pudo cargar el sitio. Revisa tu conexión.';
-        _loading = false;
-      });
+      if (mounted) setState(_state.fail);
     }
   }
 
@@ -308,30 +304,25 @@ class _SiteFormPageState extends State<SiteFormPage> {
   Widget build(BuildContext context) {
     final title = _isNew
         ? (widget.asAdmin ? 'Nuevo sitio' : 'Proponer sitio')
-        : (_loading || _loadError != null ? 'Sitio' : 'Editar: ${_s.name}');
+        : (!_state.good ? 'Sitio' : 'Editar: ${_s.name}');
     return Scaffold(
       appBar: AppBar(
         title: Text(title),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.navy))
-          : (_loadError != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_loadError!, textAlign: TextAlign.center),
-                  ),
-                )
-              : LayoutBuilder(
-                  builder: (context, c) {
-                    final side = ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
-                    return ListView(
-                      padding: EdgeInsets.fromLTRB(side, 16, side, 32),
-                      children: _sections(),
-                    );
-                  },
-                )),
-      bottomNavigationBar: _loading || _loadError != null ? null : _bottomBar(),
+      body: LoadGate(
+        load: _state,
+        onRetry: _load,
+        builder: (_) => LayoutBuilder(
+          builder: (context, c) {
+            final side = ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
+            return ListView(
+              padding: EdgeInsets.fromLTRB(side, 16, side, 32),
+              children: _sections(),
+            );
+          },
+        ),
+      ),
+      bottomNavigationBar: _state.good ? _bottomBar() : null,
     );
   }
 
@@ -787,7 +778,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
           ),
           const SizedBox(height: 6),
           if (guards.isEmpty)
-            const Text('Aún no hay guardas activos en la empresa.', style: TextStyle(color: AppColors.muted))
+            const NoneText('Aún no hay guardas activos en la empresa.')
           else
             Wrap(
               spacing: 6,
