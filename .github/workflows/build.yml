@@ -301,6 +301,14 @@ jobs:
       - name: Compilar APK
         run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
 
+      # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado). No usa staging.
+      # Va después de compilar: usa el gradlew que deja `flutter build`. El registro nombra cada prueba que pasó.
+      - name: Pruebas de Kotlin (latido y carril del pánico)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          cd android
+          ./gradlew :app:testDebugUnitTest --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
+
       # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
       # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
       - name: Armar sitio (web + enlaces al APK)

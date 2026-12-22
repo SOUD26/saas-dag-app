@@ -6,16 +6,14 @@ name: maestro-guarda
 # Corre contra el STAGING (nunca la real: escribe turnos y pánicos). La contraseña viene del secreto
 # STAGING_TEST_PASSWORD; aquí no se escribe ninguna clave.
 #
-# Para limitar minutos si el repo pasa a privado (2.000 min/mes): borrar el bloque `pull_request`
-# (queda solo de noche) o dejar `paths` como está (solo cuando cambia el guarda o estas pruebas).
+# En un PR corre solo si cambian estas pruebas (maestro/): antes frenaba los PR del guarda en la fila de staging (Isaac, 2026-12-22).
+# El Kotlin se compila y se prueba en cada PR dentro de `build`. El resto, de noche.
+# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 on:
   pull_request:
     branches: [app-login]
     paths:
-      - 'lib/screens/guard/**'
-      - 'lib/panic/**'
       - 'maestro/**'
-      - '.github/workflows/maestro-guarda.yml'
   schedule:
     - cron: '0 8 * * *' # 02:00 hora de Guatemala
   workflow_dispatch:
@@ -75,13 +73,6 @@ jobs:
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro \
             --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
           ls -la build/app/outputs/flutter-apk/
-
-      # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado).
-      # Va después de compilar: usa el gradlew que deja `flutter build`.
-      - name: Pruebas de Kotlin (latido y carril del pánico)
-        run: |
-          cd android
-          ./gradlew :app:testDebugUnitTest --console=plain
 
       # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
       - name: Esperar turno en la fila de pruebas de punta a punta

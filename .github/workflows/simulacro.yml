@@ -1,29 +1,24 @@
 name: simulacro
 
-# Prueba automática ("simulacro"): levanta la web de este PR, entra con las cuentas de la empresa de
+# Prueba automática ("simulacro"): levanta la web de la rama, entra con las cuentas de la empresa de
 # PRUEBA en el STAGING (nunca en la base real: escribe turnos, pánicos y casos) y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
-# Solo corre en pull requests que tocan la app (lib/, web/, e2e/): no al fusionar, para ahorrar minutos.
+# NO corre en los PR (Isaac, 2026-12-22): los frenaba en la fila y staging no tiene la migración del PR. En cada PR el mismo
+# recorrido lo hace `simulacro-local`, con base propia y la migración puesta. Aquí se mira de noche, con datos parecidos a los reales.
+# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 # Las capturas de cada paso quedan como archivo descargable (1 día).
 on:
-  pull_request:
-    branches: [app-login]
-    paths:
-      - 'lib/**'
-      - 'web/**'
-      - 'pubspec.yaml'
-      - 'e2e/**'
-      - '.github/workflows/simulacro.yml'
+  schedule:
+    - cron: '0 7 * * *' # 01:00 hora de Guatemala
   workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: write
 
-# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre PRs distintos no se cancela nada:
-# cada corrida espera su turno en la fila común (ci/fila-e2e.sh) porque comparten empresa y guarda de prueba.
+# Cada corrida espera su turno en la fila común (ci/fila-e2e.sh) porque comparten empresa y guarda de prueba.
 concurrency:
   group: simulacro-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   # Compilar la web no toca la base: corre YA, en paralelo, aunque la fila de pruebas esté ocupada.
@@ -38,7 +33,7 @@ jobs:
           flutter-version: 3.50.1
           cache: true
       # La web del simulacro habla con el STAGING, no con la real.
-      - name: Compilar la web de este PR (apuntando al staging)
+      - name: Compilar la web (apuntando al staging)
         env:
           STG_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
         run: |
