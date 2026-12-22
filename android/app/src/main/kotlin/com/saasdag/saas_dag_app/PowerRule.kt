@@ -8,7 +8,8 @@ package com.saasdag.saas_dag_app
  *   sin_bateria     Android avisó el apagado con la batería en [LOW] % o menos.
  *   apagado_brusco  el teléfono se reinició y Android nunca avisó: batería agotada de golpe, trabado o forzado.
  *   sin_internet    el teléfono siguió encendido y los envíos fallaron.
- *   modo_avion      igual, y en algún intento el modo avión estaba puesto.
+ *   modo_avion      igual, y alguien puso el modo avión: es lo que explica al menos la mitad del corte.
+ *   datos_apagados  igual, pero lo que se apagó a mano fueron los datos móviles y el Wi-Fi, los dos.
  *   app_cerrada     la app se cerró con el teléfono encendido. No se sabe quién la cerró: no exonera a nadie.
  * Manda el PRIMER motivo del corte y desde cuándo hasta cuándo vale: con eso el servidor ve si explica todo el corte
  * (private.return_check). Un reinicio al final no borra el modo avión que hubo antes.
@@ -34,18 +35,35 @@ object PowerRule {
         else -> null
     }
 
-    /** Encendido pero sin poder enviar desde [failSince]. Menos de [minMs] no es un corte: es un envío que falló. */
-    fun offline(failSince: Long, fails: Int, airplane: Boolean, battery: Int, now: Long, minMs: Long): Report? =
-        if (failSince <= 0L || now - failSince < minMs) null
-        else Report(if (airplane) "modo_avion" else "sin_internet", failSince, battery, fails)
+    /** Internet cortado A MANO: [reason] modo_avion o datos_apagados, desde [from]; [ms] = cuánto lleva puesto en total; [to] = cuándo lo quitó (0 = sigue puesto). */
+    data class Cut(val reason: String, val from: Long, val ms: Long, val to: Long = 0L)
+
+    /** Qué interruptor tiene cortado el internet. Solo los datos apagados no basta: en un teléfono que trabaja con Wi-Fi es lo normal. */
+    fun handCut(airplane: Boolean, mobileData: Boolean, wifi: Boolean): String? = when {
+        airplane -> "modo_avion"
+        !mobileData && !wifi -> "datos_apagados"
+        else -> null
+    }
+
+    /**
+     * Encendido pero sin poder enviar desde [failSince]. Menos de [minMs] no es un corte: es un envío que falló.
+     * El corte a mano manda si explica al menos la mitad: quien ya estaba sin cobertura y pone y quita el modo avión para
+     * recuperar la señal (algo común) sigue siendo "sin internet".
+     */
+    fun offline(failSince: Long, fails: Int, cut: Cut?, battery: Int, now: Long, minMs: Long): Report? = when {
+        failSince <= 0L || now - failSince < minMs -> null
+        cut != null && cut.ms * 2 >= now - failSince -> Report(cut.reason, cut.from, battery, fails, cut.to)
+        else -> Report("sin_internet", failSince, battery, fails)
+    }
 
     /**
      * Se reinició, pero antes ya no podía enviar: el corte empezó ahí y ese es el motivo, no el apagado del final.
-     * El modo avión cuenta siempre; sin internet, solo si duró [minMs] (un envío suelto que falló no es un corte).
+     * Un corte a mano que seguía puesto al apagar cuenta siempre; sin internet, solo si duró [minMs] (un envío suelto que
+     * falló no es un corte).
      */
-    fun beforeBoot(failSince: Long, fails: Int, airplane: Boolean, battery: Int, offAt: Long, lastTick: Long, minMs: Long): Report? {
+    fun beforeBoot(failSince: Long, fails: Int, cut: Cut?, battery: Int, offAt: Long, lastTick: Long, minMs: Long): Report? {
         val end = maxOf(offAt, lastTick)
-        return offline(failSince, fails, airplane, battery, end, if (airplane) 0L else minMs)?.copy(to = end)
+        return offline(failSince, fails, cut, battery, end, if (cut != null && cut.to == 0L) 0L else minMs)?.copy(to = end)
     }
 
     /** La app se cerró con el teléfono encendido desde [from] (lo decide BeatStore.markGap). */

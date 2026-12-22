@@ -53,6 +53,9 @@ class DutyService : Service() {
     }
     private var shutdownOn = false
 
+    /** Lo que cambia en el teléfono avisa al momento, aunque la app esté cerrada: no espera a la vuelta de 3 min. */
+    private val watch = PhoneWatch(this) { beatNow() }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -140,9 +143,11 @@ class DutyService : Service() {
         val t = HandlerThread("saasdag-latido").also { it.start() }
         thread = t
         handler = Handler(t.looper).also { it.post(tick) }
+        watch.start()
     }
 
     private fun stopLoop() {
+        watch.stop()
         handler?.removeCallbacksAndMessages(null)
         handler = null
         thread?.quitSafely()

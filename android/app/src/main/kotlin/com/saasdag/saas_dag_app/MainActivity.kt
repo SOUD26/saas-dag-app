@@ -250,7 +250,7 @@ class MainActivity : FlutterActivity() {
                 "batteryLevel" -> {
                     val bm = getSystemService(android.os.BatteryManager::class.java)
                     val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-                    val charging = bm?.isCharging ?: false
+                    val charging = PhoneReady.pluggedIn(this) ?: false
                     result.success(mapOf("pct" to pct, "charging" to charging))
                 }
                 "requestBattery" -> {

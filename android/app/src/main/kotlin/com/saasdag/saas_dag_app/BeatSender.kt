@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
-import android.provider.Settings
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -64,15 +63,12 @@ object BeatSender {
             body.put("p_power", BeatStore.power(c))
             val r = post(c, body)
             if (r != Result.OFFLINE) pending = null
-            if (r == Result.OFFLINE) BeatStore.sendFailed(c, airplaneOn(c))
+            if (r == Result.OFFLINE) BeatStore.sendFailed(c, PhoneReady.handCut(c))
             return r
         } finally {
             busy.set(false)
         }
     }
-
-    private fun airplaneOn(c: Context): Boolean =
-        try { Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 } catch (_: Exception) { false }
 
     fun iso(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
@@ -92,7 +88,7 @@ object BeatSender {
         o.put("p_accuracy_m", if (loc != null && loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
         o.put("p_is_mocked", if (loc != null) isMock(loc) else JSONObject.NULL)
         o.put("p_battery", if (pct in 0..100) pct else JSONObject.NULL)
-        o.put("p_charging", bm?.isCharging ?: JSONObject.NULL)
+        o.put("p_charging", PhoneReady.pluggedIn(c) ?: JSONObject.NULL)
         o.put("p_perms", perms)
         o.put("p_phone_key", BeatStore.phone(c) ?: JSONObject.NULL)
         o.put("p_app_build", BeatStore.build(c) ?: JSONObject.NULL)

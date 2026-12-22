@@ -24,15 +24,17 @@ begin
   u_admin := pg_temp.mk('company_admin', co, 'Admin 1m');
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio 1m', 14.6, -90.5);
   perform pg_temp.as_user(u_admin);
-  perform public.set_site_alert_timing(s, 'outside', 60, 420);
-  r := pg_temp.t(r, 'F1 fuera del puesto acepta naranja a 1 minuto', (select orange_s = 60 and red_s = 420 from public.site_alert_timings(s) where kind = 'outside'));
-  begin perform public.set_site_alert_timing(s, 'outside', 30, 420); r := pg_temp.t(r, 'F2 menos de 1 minuto se rechaza', false);
-  exception when sqlstate '22023' then r := pg_temp.t(r, 'F2 menos de 1 minuto se rechaza', true); end;
-  begin perform public.set_site_alert_timing(s, 'outside', 60, 300); r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', false);
+  -- 2026-12-22 (Isaac): el teléfono reporta cada 3 min; con menos de 2 latidos la alerta salta por un solo latido tarde.
+  perform public.set_site_alert_timing(s, 'outside', 360, 660);
+  r := pg_temp.t(r, 'F1 fuera del puesto acepta naranja a 6 minutos (2 latidos)', (select orange_s = 360 and red_s = 660 from public.site_alert_timings(s) where kind = 'outside'));
+  begin perform public.set_site_alert_timing(s, 'outside', 60, 660); r := pg_temp.t(r, 'F2 menos de 2 latidos se rechaza', false);
+  exception when sqlstate '22023' then r := pg_temp.t(r, 'F2 menos de 2 latidos se rechaza', true); end;
+  begin perform public.set_site_alert_timing(s, 'outside', 600, 660); r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', true); end;
-  -- 2026-12-15: sin señales ahora baja hasta 1 minuto (antes 10); menos de 1 minuto se sigue rechazando.
-  begin perform public.set_site_alert_timing(s, 'silent', 30, 420); r := pg_temp.t(r, 'F4 sin señales no baja de 1 min', false);
-  exception when sqlstate '22023' then r := pg_temp.t(r, 'F4 sin señales no baja de 1 min', true); end;
+  begin perform public.set_site_alert_timing(s, 'silent', 300, 660); r := pg_temp.t(r, 'F4 sin señales tampoco baja de 2 latidos', false);
+  exception when sqlstate '22023' then r := pg_temp.t(r, 'F4 sin señales tampoco baja de 2 latidos', true); end;
+  perform public.set_site_alert_timing(s, 'gps', 30, 600);
+  r := pg_temp.t(r, 'F4b sin ubicación NO cambia: sigue aceptando 30 s', (select orange_s = 30 from public.site_alert_timings(s) where kind = 'gps'));
   begin perform public.set_site_alert_timing(s, 'gps', 20, 600); r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', true); end;
   reset role;
