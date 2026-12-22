@@ -96,6 +96,8 @@
 
 **El teléfono avisa al momento (2026-12-22, `PhoneWatch.kt`, dentro de `DutyService`, sin depender de que la app esté abierta):** con internet, manda un latido inmediato si cambian el GPS, el permiso de ubicación, el ahorro de batería, la batería baja o la conexión. Si lo que se corta es el internet, anota causa y hora (`BeatStore`) y lo manda al volver la señal. GPS apagado: alerta en menos de 1 min 30 s (latido inmediato + 30 s de la regla + reloj de un minuto), en vez de hasta 4 min y medio.
 
+**Una alerta cerrada no tapa para siempre (2026-12-22; "Sin señales", fuera del puesto y sin ubicación).** Lo que cierra una persona, justificado o como falta, vale `private.closed_alert_minutes()` = 30 min. Si al vencer la condición sigue, nace UNA alerta nueva, ligada, que lo dice (`private.closed_alert_note`) y suena por la escalera normal. Uno o dos latidos sueltos no cuentan como volver. Tras una falta, si el teléfono reportó con regularidad (3 latidos) y se apaga otra vez, es otra alerta y sale de una vez. Lo que cerró el sistema no es una decisión: si la condición sigue, nace otra. Prueba `alerta_cerrada_no_tapa.sql`.
+
 **Mínimos (Isaac, 2026-12-22):** "Fuera del puesto" y "Sin señales" no bajan de 2 latidos (6 min). "Sin ubicación" sigue en 30 s.
 
 **Mientras falta la respuesta** los tres roles ven lo mismo: grupo gris "Volvió sola · falta la respuesta del guarda". No suma, y nunca aparece "Todo atendido". Prueba `tarjeta_de_alerta_test.dart`.
