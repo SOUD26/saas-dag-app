@@ -578,6 +578,131 @@ begin
   return new;
 end $function$;
 
+-- ───────────────────────── Un caso cubierto ya terminó: nada lo revive ─────────────────────────
+-- Un caso que ya había subido al administrador queda "Cubierto" al llegar el relevo, abierto solo para decidir la falta. Ni el
+-- plazo de quien lo tomó ni un "Voy a cubrir" de otro puesto lo devuelven a rojo. Si el puesto se queda solo otra vez, nace otro
+-- caso (alert_one_case). Las dos son idénticas a las vigentes salvo esa condición.
+CREATE OR REPLACE FUNCTION private.attend_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  u uuid;
+  v_n int := 0;
+  v_site text;
+  v_body text;
+  v_hm text;
+  v_title text;
+begin
+  for r in
+    select a.id, a.company_id, a.site_id, a.guard_id, a.title, a.attend_state, a.attend_name, a.attend_eta,
+           a.attend_since, a.attend_arrived_at, a.case_state
+      from public.alerts a
+     where a.attend_state in ('en_camino', 'tomada', 'en_sitio') and a.attend_eta <= now()
+       and a.resolved_at is null and a.case_state <> 'closed'
+       and a.cover_state is distinct from 'cubierto' -- el puesto ya tiene quien lo cubra: solo falta decidir
+       and not private.alert_cause_over(a) -- la causa terminó: el plazo de quien la tomó no la sube
+       and a.created_at > now() - interval '48 hours'
+     order by a.attend_eta
+     limit 100
+     for update of a skip locked
+  loop
+    v_hm := private.hora(r.company_id, r.attend_eta);
+    v_body := case r.attend_state
+      when 'en_camino' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien iba') || ' dijo que llegaba a las ' || v_hm
+                            || ' y no marcó "Llegué al sitio". Pasó al administrador y a monitoreo.'
+      when 'en_sitio' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien llegó') || ' llegó al sitio y la alerta sigue sin resolverse a las '
+                           || v_hm || '. Pasó al administrador y a monitoreo.'
+      else 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien la tomó') || ' la tomó y nadie la resolvió antes de las '
+           || v_hm || '. Pasó al administrador y a monitoreo.' end;
+    update public.alerts
+       set severity = 'red', attend_state = 'tarde', attend_orig_sev = null,
+           case_state = 'escalated', escalated_at = now(), escalated_name = 'Sistema', escalated_auto = true
+     where id = r.id;
+    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+    values (r.company_id, r.id, r.site_id, r.guard_id, 'auto_escalated', 'Sistema', 'system', v_body);
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'escalated', v_body);
+    if r.site_id is not null then
+      insert into public.site_log (id, company_id, site_id, author_name, author_label, category, body, happened_at)
+      values (gen_random_uuid(), r.company_id, r.site_id, 'Sistema', 'Sistema', 'respuesta',
+              left(r.title || ' · ' || v_body, 2000), now());
+    end if;
+    begin
+      select s.name into v_site from public.sites s where s.id = r.site_id;
+      v_title := '🔴 Vuelve a rojo: ' || left(r.title, 70);
+      for u in select p.id from public.profiles p
+                where p.company_id = r.company_id and p.active and p.role::text in ('company_admin', 'monitoreo') loop
+        perform private.push_enqueue(u, r.company_id, 'alert', v_title,
+          coalesce(v_site || ' · ', '') || v_body,
+          'attend_late:' || r.id::text || ':' || u::text || ':' || extract(epoch from r.attend_since)::bigint::text,
+          jsonb_build_object('site_id', r.site_id, 'alert_id', r.id), interval '12 hours');
+      end loop;
+    exception when others then
+      raise warning 'attend_tick push: %', sqlerrm;
+    end;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $function$;
+revoke all on function private.attend_tick() from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.cover_link(p_ev uuid, p_shift uuid, p_eta timestamp with time zone, p_note text, p_same boolean)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  ev public.shift_events%rowtype;
+  sh public.shifts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_actor text;
+  v_role text := private.alert_actor_role();
+  v_label text := private.alert_role_label(private.alert_actor_role());
+  v_hm text;
+  v_text text;
+  r record;
+begin
+  select * into ev from public.shift_events where id = p_ev;
+  select * into sh from public.shifts where id = p_shift;
+  if ev.id is null or sh.id is null then return; end if;
+  if p_eta is not null then
+    insert into public.shift_cover_eta (event_id, eta) values (p_ev, p_eta)
+    on conflict (event_id) do update set eta = excluded.eta, set_at = now();
+  end if;
+  select full_name into v_actor from public.profiles where id = v_uid;
+  v_hm := private.hora(sh.company_id, p_eta);
+  v_text := case when p_same then 'Cambió la hora estimada: ' || coalesce(ev.covered_by_name, 'quien cubre') || ' llega a las ' || coalesce(v_hm, '?') || '.'
+                 else coalesce(ev.covered_by_name, 'Alguien') || ' va en camino a cubrir el puesto'
+                      || case when v_hm is not null then ' · llega a las ' || v_hm else '' end || '.' end;
+  for r in
+    update public.alerts a
+       set severity = 'yellow', cover_state = 'en_camino', cover_event = p_ev, cover_shift = p_shift,
+           cover_by = ev.covered_by, cover_name = ev.covered_by_name, cover_eta = p_eta, cover_since = coalesce(ev.happened_at, now()),
+           response_kind = 'on_way', response_by = v_uid, response_name = v_actor, response_note = null, response_at = now()
+     where a.site_id = sh.site_id and a.resolved_at is null and a.case_state <> 'closed'
+       and a.cover_state is distinct from 'cubierto'
+       and ((a.source = 'relief' and a.title = 'Puesto sin guarda')
+            or (a.source = 'late_start' and a.guard_id is not distinct from sh.guard_id))
+    returning a.id, a.company_id, a.site_id, a.post_id, a.title
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, v_uid, v_actor, v_role, 'on_way',
+            v_text || case when p_note is not null and not p_same then ' Motivo: ' || p_note else '' end);
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), r.company_id, r.site_id, r.post_id, v_uid, v_actor, v_label, 'respuesta',
+            left(r.title || ' · ' || v_text, 2000), now());
+  end loop;
+exception when others then
+  -- Anotar en la alerta nunca debe deshacer el cubrir.
+  raise warning 'cover_link: %', sqlerrm;
+end $function$;
+revoke all on function private.cover_link(uuid, uuid, timestamptz, text, boolean) from public, anon, authenticated;
+
 -- ───────────────────────── Una falta por decidir no cambia de dueño ─────────────────────────
 -- Al llegar quien cubre, el caso pasa a nombre del guarda ausente (cover_arrived_alerts, cover_release). Si ese caso llevaba la
 -- falta de quien se fue, esa se queda en su propio caso.
