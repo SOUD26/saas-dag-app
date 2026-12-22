@@ -19,6 +19,7 @@ class DutyClosePreview {
     required this.alone,
     this.lastBeatAt,
     this.inside,
+    this.ofShift = false,
   });
   final String receptionId;
   final String post;
@@ -29,6 +30,9 @@ class DutyClosePreview {
   final DateTime? lastBeatAt;
   final bool? inside;
 
+  /// Recibió este puesto para el turno por el que se preguntó. Lo decide el servidor (`private.shift_for`).
+  final bool ofShift;
+
   factory DutyClosePreview.fromJson(Map<String, dynamic> j) => DutyClosePreview(
         receptionId: j['reception_id'] as String,
         post: j['post'] as String? ?? 'el puesto',
@@ -36,6 +40,7 @@ class DutyClosePreview {
         alone: j['alone'] == true,
         lastBeatAt: DateTime.tryParse('${j['last_beat_at']}'),
         inside: j['inside'] as bool?,
+        ofShift: j['of_shift'] == true,
       );
 
   /// Su teléfono reportó hace poco dentro del sitio: quizá sigue trabajando.
@@ -43,9 +48,10 @@ class DutyClosePreview {
       inside == true && lastBeatAt != null && now.difference(lastBeatAt!) < const Duration(minutes: 10);
 }
 
-/// null = ese guarda ya no tiene un puesto en ese sitio.
-Future<DutyClosePreview?> loadDutyClosePreview(String siteId, String guardId) async {
-  final r = await supabase.rpc('duty_close_preview', params: {'p_site': siteId, 'p_guard': guardId});
+/// null = ese guarda ya no tiene un puesto en ese sitio. Con [shiftId] dice además si ese puesto es de ese turno.
+Future<DutyClosePreview?> loadDutyClosePreview(String siteId, String guardId, {String? shiftId}) async {
+  final r = await supabase.rpc('duty_close_preview',
+      params: {'p_site': siteId, 'p_guard': guardId, if (shiftId != null) 'p_shift': shiftId});
   return r is Map ? DutyClosePreview.fromJson(Map<String, dynamic>.from(r)) : null;
 }
 
@@ -210,20 +216,12 @@ class ShiftClosureSection extends StatefulWidget {
     required this.siteId,
     required this.guardId,
     required this.guardName,
-    required this.startsAt,
-    required this.endsAt,
     required this.onClosed,
-    this.doubleShift = false,
   });
-
-  /// Turno doble: tiene el puesto desde el turno anterior.
-  final bool doubleShift;
   final String shiftId;
   final String siteId;
   final String guardId;
   final String guardName;
-  final DateTime startsAt;
-  final DateTime endsAt;
   final Future<void> Function() onClosed;
 
   @override
@@ -253,14 +251,11 @@ class _ShiftClosureSectionState extends State<ShiftClosureSection> {
           .limit(1)
           .maybeSingle();
       // Solo el turno en que recibió el puesto que tiene ahora (no uno viejo del mismo guarda).
-      final p = await loadDutyClosePreview(widget.siteId, widget.guardId);
-      final holds = p != null &&
-          p.since.isBefore(widget.endsAt) &&
-          (widget.doubleShift || p.since.isAfter(widget.startsAt.subtract(const Duration(hours: 2))));
+      final p = await loadDutyClosePreview(widget.siteId, widget.guardId, shiftId: widget.shiftId);
       if (mounted) {
         setState(() {
           _closure = closure;
-          _holds = holds;
+          _holds = p?.ofShift ?? false;
           _state.ok();
         });
       }
