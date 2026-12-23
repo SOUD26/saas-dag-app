@@ -307,7 +307,7 @@ class PanicTrackService : Service() {
             )
         }
 
-        private fun buildNotification(context: Context, gaveUp: Boolean = false, loud: Boolean = false): Notification {
+        private fun buildNotification(context: Context, gaveUp: Boolean = false, loud: Boolean = false, refused: Boolean = false): Notification {
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
@@ -321,8 +321,8 @@ class PanicTrackService : Service() {
             }
             val received = PanicTrackStore.received(context)
             val alive = MainActivity.appAlive()
-            val title = if (gaveUp) PanicTrackRule.GAVE_UP_TITLE else PanicTrackRule.title(received, alive)
-            val text = if (gaveUp) PanicTrackRule.GAVE_UP_TEXT else PanicTrackRule.text(received, alive)
+            val title = if (refused) PanicTrackRule.REFUSED_TITLE else if (gaveUp) PanicTrackRule.GAVE_UP_TITLE else PanicTrackRule.title(received, alive)
+            val text = if (refused) PanicTrackRule.REFUSED_TEXT else if (gaveUp) PanicTrackRule.GAVE_UP_TEXT else PanicTrackRule.text(received, alive)
             return b.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -354,8 +354,14 @@ class PanicTrackService : Service() {
         /** El pánico [id] ya no se sigue (el servidor lo rechazó para siempre). Otro que se esté siguiendo no se toca. */
         fun stop(context: Context, id: String?) {
             if (PanicTrackStore.id(context) != id) return
+            val received = PanicTrackStore.received(context)
             PanicTrackStore.clear(context)
             cancelAlarm(context)
+            shownState = -1
+            // El servidor lo rechazó para siempre y nunca lo recibió: no hay SOS. Se dice con sonido (la pantalla
+            // puede estar cerrada) y la app ya no tiene por qué seguir viva por él.
+            if (!received) show(context, NOTICE_ID, buildNotification(context, refused = true, loud = true))
+            MainActivity.releaseEngineIfIdle(context)
             try {
                 context.startService(Intent(context, PanicTrackService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {

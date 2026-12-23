@@ -64,6 +64,8 @@ object PanicTrackRule {
     fun mustWarn(received: Boolean, appAlive: Boolean, lastWarnAt: Long, now: Long): Boolean =
         !received && !appAlive && (lastWarnAt <= 0L || now - lastWarnAt >= WARN_EVERY_MS)
 
+    const val REFUSED_TITLE = "Su SOS NO se envió: el sistema lo rechazó"
+    const val REFUSED_TEXT = "Nadie recibió su SOS. Llame por teléfono y abra la app para ver el motivo."
     const val GAVE_UP_TITLE = "Su SOS no se confirmó"
     const val GAVE_UP_TEXT = "No se pudo confirmar que su SOS llegó ni compartir su ubicación. Abra la app y llame por teléfono."
 

@@ -25,6 +25,11 @@ module.exports = async (aud) => {
   };
   const nuevo = (max = 60) => esperar('el pánico llega al servidor', async () => { const p = await ultimo(); return p && !yaHubo.includes(p.id) && (yaHubo.push(p.id), p); }, { max, cada: 3 });
   const sos = async () => { t.mantener('SOS'); await dormir(1500); };
+  // t.ver espera hasta 200 s SIN soltar el hilo (maestro corre de forma síncrona): mientras tanto Node no se entera de
+  // que el servidor cerró sus conexiones en reposo, y la primera llamada después salía por una conexión muerta
+  // ("fetch failed" en 201-A1 y 201-B, también en ramas sin el SOS en ruta). Soltar el hilo un momento deja que las
+  // cierre antes de volver a llamar.
+  const respira = () => dormir(1500);
   const mal = (m, s) => Object.assign(new Error(m), { screen: s });
   const reabrir = async () => {
     t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
@@ -59,7 +64,7 @@ module.exports = async (aud) => {
   await paso('201-A1 Supervisor, modo avión con Wi-Fi, SOS sin que nadie atienda: a los 2 min dice "faltan N (no hay línea…)"', [adm], async () => {
     await t.red.avion(true); aud.anota(`  - red: ${t.red.estado()}`); antes = t.smsAlModem();
     await sos(); t.foto('201-A1-recien'); pa = await nuevo();
-    t.ver('no hay línea, se sigue intentando', 200); t.foto('201-A1-faltan');
+    t.ver('no hay línea, se sigue intentando', 200); t.foto('201-A1-faltan'); await respira();
     const x = t.texto().match(/Mensaje de texto:[^\n]*/)[0];
     await esperar('la cuenta llega al caso', async () => /[1-9]/.test(cuenta(await ultimo())), { max: 60 });
     await pantalla(adm, /Alertas/);
@@ -80,7 +85,7 @@ module.exports = async (aud) => {
   if (pa) await cerrar(pa.id);
   await paso('201-B Igual, pero atienden desde otro lado antes de recuperar la línea: no sale ningún SMS', [], async () => {
     await reabrir(); await t.red.avion(true); antes = t.smsAlModem(); await sos(); const p = await nuevo();
-    t.ver('no hay línea, se sigue intentando', 200);
+    t.ver('no hay línea, se sigue intentando', 200); await respira();
     await admin.rpc('attend_panic', { p_id: p.id }); await dormir(60e3); t.foto('201-B-atendido');
     const intentos = t.smsAlModem(); await t.red.normal(); await dormir(60e3); t.foto('201-B-con-linea');
     const salieron = t.smsAlModem() - intentos; await cerrar(p.id);

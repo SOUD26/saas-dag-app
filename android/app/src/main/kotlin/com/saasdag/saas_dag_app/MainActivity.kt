@@ -48,13 +48,26 @@ class MainActivity : FlutterActivity() {
     // Lo mismo con un SOS en ruta que el servidor todavía no confirmó: la cola que lo envía vive en el motor.
     override fun shouldDestroyEngineWithHost(): Boolean = !DutyService.wanted && !PanicTrackStore.pending(this)
 
+    /**
+     * UNA regla para conservar la app viva por un SOS: mientras haya uno que el servidor no confirmó, el motor (donde
+     * vive la cola que lo envía) queda guardado, así sobrevive a cerrar la pantalla, se reutiliza al reabrir y
+     * [appAlive] dice la verdad. La llaman apretar SOS, reabrir la app y cerrar la pantalla.
+     */
+    private fun keepEngineWhileSosPending() {
+        if (!PanicTrackStore.pending(this)) return
+        val engine = flutterEngine ?: return
+        if (!FlutterEngineCache.getInstance().contains(ENGINE_ID)) FlutterEngineCache.getInstance().put(ENGINE_ID, engine)
+    }
+
     override fun onDestroy() {
+        keepEngineWhileSosPending()
         if (current === this) current = null
         super.onDestroy()
     }
 
     /** Se acabó el turno: si la pantalla ya no existe, el motor que quedaba vivo se libera. */
     private fun releaseEngineIfHeadless(engine: FlutterEngine) {
+        if (PanicTrackStore.pending(this)) return // un SOS sin confirmar todavía lo necesita: lo suelta releaseEngineIfIdle
         FlutterEngineCache.getInstance().remove(ENGINE_ID)
         if (current == null) {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -238,11 +251,14 @@ class MainActivity : FlutterActivity() {
                     val ok = PanicTrackService.start(
                         this, call.argument<String>("id"), call.argument<String>("key"),
                         call.argument<String>("url"), call.argument<String>("api_key"))
-                    // Mientras el servidor no confirme ese SOS, el motor (y su cola) sobrevive a cerrar la pantalla.
-                    if (PanicTrackStore.pending(this)) FlutterEngineCache.getInstance().put(ENGINE_ID, flutterEngine)
+                    keepEngineWhileSosPending()
                     result.success(ok)
                 }
-                "panicTrackResume" -> result.success(PanicTrackService.resume(this))
+                "panicTrackResume" -> {
+                    val ok = PanicTrackService.resume(this)
+                    keepEngineWhileSosPending()
+                    result.success(ok)
+                }
                 "panicTrackStop" -> { PanicTrackService.stop(this, call.argument<String>("id")); result.success(true) }
                 "startDuty" -> {
                     val site = call.argument<String>("site") ?: "su sitio"
