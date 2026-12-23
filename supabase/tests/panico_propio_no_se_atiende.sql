@@ -11,7 +11,7 @@ end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
-  s uuid := gen_random_uuid(); e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid();
+  s uuid := gen_random_uuid(); e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid(); e3 uuid := gen_random_uuid();
   r text := ''; uid uuid; ok boolean; res jsonb; ev public.panic_events%rowtype; al public.alerts%rowtype; n0 int; n1 int; v_err text; v_code text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa SOS propio');
@@ -142,6 +142,40 @@ begin
   reset role;
   select * into ev from public.panic_events where id = e1;
   r := r || E'\nP18 el administrador sí lo cierra, y el pánico queda cerrado: ' || case when ev.closed_at is not null then 'ok' else 'FALLA' end;
+
+  -- Ni lo reabre ni le cambia el resultado (hoy el administrador no tiene botón SOS; si lo tuviera, la regla ya vale).
+  perform pg_temp.as_user(adm);
+  perform public.trigger_panic(e3, s, null, 14.6, -90.5, now());
+  reset role;
+  select * into al from public.alerts where source = 'panic' and source_id = e3;
+  perform pg_temp.as_user(sup2);
+  perform public.case_close(al.id, 'justified', null, 'atendido por el supervisor');
+  reset role;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(adm);
+    perform public.case_reopen(al.id, 'quiero reabrir mi propio caso');
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nP19 quien envió el pánico no reabre su caso ya cerrado: ' ||
+       case when v_code = '42501' and v_err like '%lo envió usted%' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  v_err := null; v_code := null;
+  begin
+    -- Escritura directa con su identidad: la regla vive en el aviso, no en cada función (case_change pide un guarda
+    -- para registrar una falta y este pánico no lo tiene).
+    perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+    update public.alerts set case_outcome = 'fault' where id = al.id;
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  perform set_config('request.jwt.claims', '{}', true);
+  select * into al from public.alerts where id = al.id;
+  r := r || E'\nP20 ni le cambia el resultado: ' ||
+       case when v_code = '42501' and v_err like '%lo envió usted%' and al.case_state = 'closed' and al.case_outcome = 'justified' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
 
   -- El mismo supervisor sigue atendiendo los pánicos de los demás (aquí, el del otro supervisor).
   perform pg_temp.as_user(sup2);
