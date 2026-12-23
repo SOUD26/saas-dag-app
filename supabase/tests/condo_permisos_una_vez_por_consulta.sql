@@ -1,5 +1,5 @@
 -- Prueba (Condominios): los permisos de lectura que se preguntan una vez por consulta
--- (migración 20261223051900_condo_permisos_una_vez_por_consulta) dejan ver EXACTAMENTE lo mismo que la regla
+-- (migración 20261223061900_condo_permisos_una_vez_por_consulta) dejan ver EXACTAMENTE lo mismo que la regla
 -- anterior, que preguntaba fila por fila.
 --
 --   1  Cada una de las 7 políticas contra su texto anterior, persona por persona y fila por fila, sobre las tablas

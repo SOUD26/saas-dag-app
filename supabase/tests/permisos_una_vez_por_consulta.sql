@@ -31,7 +31,7 @@ declare
   filas bigint := 0; comparadas bigint := 0; vistas bigint := 0; politicas int := 0; real text;
   excepciones text[] := array[
     -- Condominios: el aviso dirigido mira la fila (a qué casas va, private.notice_targets_unit) y solo corre para las
-    -- casas de quien pregunta. Las otras 6 de Condominios salieron de esta lista con la migración 20261223051900.
+    -- casas de quien pregunta. Las otras 6 de Condominios salieron de esta lista con la migración 20261223061900.
     'site_notices.site_notices_read',
     -- Fichas de personal: la regla lee la ficha de OTRA persona (private.can_view_hr); no crece con el historial
     'documents.documents_select', 'staff_records.staff_select', 'face_templates.face_select'];
