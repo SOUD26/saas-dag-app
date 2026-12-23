@@ -64,6 +64,7 @@ begin
   perform private.presence_check(g.guard_id) from public.guard_presence g where g.site_id = p_site;
   perform private.shift_rules_tick();
   perform private.relief_tick();
+  perform private.cover_arrival_tick();  -- el reloj de quien va en camino (R17): es su dueña la que devuelve a rojo
 end $f$;
 create function pg_temp.recepcion(p_post uuid) returns uuid language sql as $f$
   select h.id from public.post_handovers h where h.post_id = p_post and h.kind = 'reception' order by h.created_at desc limit 1 $f$;

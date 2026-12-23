@@ -103,7 +103,7 @@ Tabla `company_shift_rules` (`strict_start`, `strict_end`); solo el súper admin
 ## Un puesto vacío siempre tiene alerta (R19, Isaac 2026-12-23)
 - **Causa:** "Puesto sin guarda" salía una vez por cada recepción o entrega, desde tres relojes con su propia copia. Si alguien la cerraba con el puesto vacío, o el sistema liberaba el puesto, nadie volvía a mirar.
 - **`private.post_empty(puesto)`** es la única que dice si un puesto que pide guarda está vacío, desde cuándo, por qué y con qué texto. Quién cuenta como presente lo sigue diciendo `post_guards`, que ahora también ve al que sale a mitad de turno (columna `outside`).
-- **`private.post_empty_check(puesto)`** es la única que abre o repite la roja por reloj (`relief_tick` y `shift_end_tick` la llaman). `duty_end` la abre al instante cuando cierra la administración. Lo vigila R9 de `una_regla_un_dueno.sql`.
+- **`private.post_empty_check(puesto)`** es la única que abre o repite la roja por reloj (`relief_tick` y `shift_end_tick` la llaman). `duty_end` la abre al instante cuando cierra la administración. Lo vigila R11 de `una_regla_un_dueno.sql`.
 - **Cerrada por una persona con el puesto vacío:** vuelve al plazo del sitio (`closed_alert_minutes(sitio)`, 30 min de fábrica, de 6 a 60), ligada a la anterior y diciendo quién la cerró. El mismo plazo vale para las tres de presencia.
 - **Sale a mitad de turno:** naranja a los 6 min y roja a los 10 (de 6 a 27 y de 9 a 30). La naranja pasa al caso del puesto. Si el supervisor justificó la naranja, la roja espera ese mismo plazo.
 - **Entregar un puesto que ya estaba solo no apaga la roja.** La apaga que alguien reciba, que llegue quien cubre o que vuelva el guarda. Si ya había subido al administrador, queda "por decidir" sin sonar.

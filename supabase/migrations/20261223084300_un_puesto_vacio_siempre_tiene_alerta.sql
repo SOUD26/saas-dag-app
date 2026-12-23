@@ -9,7 +9,7 @@
 -- Un caso dice que el puesto está solo si lo dice AHORA (private.case_post_empty mira su título, no su historial): si el guarda vuelve
 -- y se va otra vez, el mismo caso vuelve a rojo. Quien cubre cuenta desde que llega, también el guarda que mandaron (private.post_cover).
 -- No reaparece: puesto_vacio_siempre_tiene_alerta.sql recorre cada forma de quedar vacío; puesto_vacio_combinaciones.sql las mezcla
--- (salir, volver, apagar el teléfono, vencer el turno, cubrir, cerrar a mano) y exige siempre lo mismo; una_regla_un_dueno.sql (R9) falla si otra función vuelve a abrir la roja por su cuenta.
+-- (salir, volver, apagar el teléfono, vencer el turno, cubrir, cerrar a mano) y exige siempre lo mismo; una_regla_un_dueno.sql (R11) falla si otra función vuelve a abrir la roja por su cuenta.
 
 -- ═══ 1. Tiempos: los límites viven en una sola función; el administrador los cambia por sitio ═══
 drop function private.presence_limits(text);
@@ -493,10 +493,11 @@ language sql stable security definer set search_path to '' as $$
 $$;
 revoke all on function private.outside_justified(uuid, uuid, timestamptz) from public, anon, authenticated;
 
--- ¿Quien dijo que iba a cubrir por esta alerta todavía va en camino?
+-- ¿Todavía va alguien en camino a cubrir el puesto de esta alerta? Quién va lo dice solo private.post_on_way (R17): la persona
+-- anotada en la alerta es un dato para mostrar.
 create function private.cover_coming(a public.alerts) returns boolean
 language sql stable security definer set search_path to '' as $$
-  select exists (select 1 from private.cover_on_way(a.cover_by) w where w.event_id = a.cover_event)
+  select exists (select 1 from private.post_on_way(a.site_id, a.post_id))
 $$;
 revoke all on function private.cover_coming(public.alerts) from public, anon, authenticated;
 
@@ -573,13 +574,8 @@ begin
     return false;
   end if;
   if c.id is not null then
-    -- Quien iba en camino ya no va (se canceló o terminó esa cobertura). Si solo tarda, lo sigue private.cover_arrival_tick.
-    if c.cover_state = 'en_camino' and not private.cover_coming(c) then
-      update public.alerts set severity = 'red', cover_state = 'tarde' where id = c.id;
-      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-      values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline',
-              'Vuelve a rojo: ' || coalesce(c.cover_name, 'quien iba a cubrir') || ' ya no va en camino y el puesto sigue sin guarda.');
-    end if;
+    -- Si quien iba en camino ya no va, o no llegó a su hora, el caso vuelve a rojo, suena y sube: eso lo decide su dueña
+    -- (private.cover_alert_sync, R17), en el reloj de las llegadas. Aquí no se toca.
     perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
        from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
     return false;
