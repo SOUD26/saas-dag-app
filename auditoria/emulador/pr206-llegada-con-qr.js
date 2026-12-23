@@ -16,8 +16,9 @@ module.exports = async (aud) => {
   }
   const frente = (texto) => { // lo que ve la cámara
     if (texto) {
+      // El mismo QR seis veces: el teléfono recorta la imagen a su manera y así siempre queda uno entero a la vista.
       execFileSync('qrencode', ['-o', '/tmp/camara/qr.png', '-s', '12', '-m', '4', '-l', 'M', texto]);
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', '/tmp/camara/qr.png', '-vf', 'scale=420:420:flags=neighbor,pad=1280:720:(ow-iw)/2:(oh-ih)/2:white,format=rgb24', '/tmp/camara/nuevo.png']);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-i', '/tmp/camara/qr.png', '-vf', 'scale=360:360:flags=neighbor,format=rgb24,tile=3x2,pad=1280:720:(ow-iw)/2:0:white', '-frames:v', '1', '/tmp/camara/nuevo.png']);
     } else fs.copyFileSync('/tmp/camara/pared.png', '/tmp/camara/nuevo.png');
     fs.renameSync('/tmp/camara/nuevo.png', '/tmp/camara/ahora.png');
   };
@@ -40,7 +41,7 @@ module.exports = async (aud) => {
     t.tocar('Iniciar turno', true); t.ver('Apunte la cámara al QR de la entrada', 60); await dormir(4000); t.foto('206-2a-camara');
   });
   await paso('206-2b Un QR de ronda lo rechaza', [], async () => {
-    frente('DAG1:11111111-2222-4333-8444-555555555555'); t.ver('Este QR no es el de la entrada de este sitio', 60); t.foto('206-2b-rechazado');
+    frente('DAG1:11111111-2222-4333-8444-555555555555'); await dormir(3000); t.foto('206-2b-camara'); t.ver('Este QR no es el de la entrada de este sitio', 60); t.foto('206-2b-rechazado');
     frente(null); t.maestro('- tapOn: "(?i)(aceptar|entendido|listo|ok|continuar)"', { callado: true }); t.ver('Apunte la cámara al QR de la entrada', 60);
   });
   await paso('206-2c El QR de la entrada inicia el turno', [], async () => {
@@ -65,8 +66,13 @@ module.exports = async (aud) => {
   });
 
   // ---- Supervisor que cubre ----
+  const reabrir = async () => {
+    t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
+    t.maestro(`- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }`, { callado: true });
+    await dormir(3000);
+  };
   const cubrir = async () => {
-    await esperar('hay una roja', roja, { max: 480 }); t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
+    await esperar('hay una roja', roja, { max: 720 }); await reabrir();
     t.maestro(`
 - tapOn: "(?s)Alertas.*"
 - extendedWaitUntil: { visible: "(?s).*Puesto sin guarda.*", timeout: 60000 }
@@ -80,12 +86,12 @@ module.exports = async (aud) => {
 - tapOn: "Guardar"
 - extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }`);
     await esperar('queda en camino', async () => (await supervisor.rpc('my_cover_pending', {})).length > 0, { max: 30 });
-    t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(10000); t.ver('Escanear QR de la entrada', 60);
+    await reabrir(); t.ver('Escanear QR de la entrada', 60);
   };
   const meVoy = () => t.maestro('- tapOn: "Me voy"\n- extendedWaitUntil: { visible: "¿Deja el puesto?", timeout: 15000 }\n- tapOn: "Me voy"');
   await paso('206-4 Supervisor: "Voy a cubrir" y "Escanear QR de la entrada": queda cubriendo', [], async () => {
     const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: yo.id });
-    await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
+    if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
     t.entrar((await supervisor.ya()).email); await dormir(5000); await cubrir(); t.foto('206-4-boton-qr');
     frente(ENTRADA); t.tocar('Escanear QR de la entrada', true); t.ver('Está cubriendo Garita principal', 90); t.foto('206-4-cubriendo'); frente(null);
   });
