@@ -73,3 +73,80 @@ begin
     'reception', jsonb_build_object('id', r.r_id, 'result', r.r_result, 'severity', r.r_severity, 'detail', r.r_detail),
     'delivered', v_delivered);
 end $function$;
+
+-- Un registro que el servidor no logra guardar durante 10 minutos se avisa, y el teléfono lo sigue intentando. Ese aviso no es un rechazo:
+-- si el registro por fin entra, se cierra solo con la hora; si al final no se acepta, el mismo aviso pasa a ser el rechazo de siempre.
+-- Se distinguen por la llave del aviso (source_id): un rechazo lleva el id del registro; uno que se sigue intentando, private.op_retry_key(id).
+create function private.op_retry_key(p_id uuid) returns uuid language sql immutable set search_path to '' as $$ select md5(p_id::text || '|retry')::uuid $$;
+revoke all on function private.op_retry_key(uuid) from public, anon, authenticated;
+
+drop function public.report_rejected_op(uuid, uuid, text, text, text, timestamptz);
+create function public.report_rejected_op(p_id uuid, p_site_id uuid, p_kind text, p_label text, p_error text,
+                                          p_happened_at timestamptz default null, p_retrying boolean default false) returns uuid
+language plpgsql security definer set search_path to '' as $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_retry boolean := coalesce(p_retrying, false);
+  v_site public.sites%rowtype;
+  v_alert uuid;
+  v_title text;
+  v_detail text;
+begin
+  if p_id is null then
+    raise exception 'falta el identificador' using errcode = '22023';
+  end if;
+  if private.user_role() is distinct from 'guard' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select a.id into v_alert from public.alerts a
+   where a.source = 'other' and (a.source_id = p_id or v_retry and a.source_id = private.op_retry_key(p_id));
+  if v_alert is not null then
+    return v_alert;
+  end if;
+  select s.* into v_site from public.sites s
+    join public.guard_sites gs on gs.site_id = s.id
+   where s.active and gs.guard_id = v_uid and gs.active and (p_site_id is null or s.id = p_site_id)
+   order by (s.id = p_site_id) desc nulls last
+   limit 1;
+  if not found then
+    raise exception 'guarda no asignado a este sitio' using errcode = '42501';
+  end if;
+  v_title := left(case when v_retry then 'Todavía no se guarda: ' when coalesce(p_error, '') like '%teléfono no registrado%' then 'Teléfono no registrado: '
+                       else 'No se guardó: ' end
+                  || coalesce(nullif(btrim(p_label), ''), coalesce(p_kind, 'registro'))
+                  || ' de ' || coalesce((select p.full_name from public.profiles p where p.id = v_uid), 'un guarda'), 120);
+  v_detail := left(case when v_retry then 'El sistema falla al guardarlo desde hace más de 10 minutos. El teléfono lo sigue intentando; si entra, este aviso se cierra solo'
+                        else 'El teléfono del guarda lo envió pero no quedó guardado. Motivo: ' || coalesce(nullif(btrim(p_error), ''), 'sin motivo') end
+                   || coalesce('. Hora del teléfono: ' || private.hora(v_site.company_id, p_happened_at), '')
+                   || '. Llame al guarda para confirmar qué pasó.', 500);
+  if not v_retry then
+    -- Se había avisado que se seguía intentando y nadie lo ha cerrado: el mismo aviso pasa a ser el rechazo.
+    update public.alerts a set source_id = p_id, title = v_title, detail = v_detail
+     where a.source = 'other' and a.source_id = private.op_retry_key(p_id) and a.guard_id = v_uid and private.relief_case_open(a)
+    returning a.id into v_alert;
+    if v_alert is not null then
+      return v_alert;
+    end if;
+  end if;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (v_site.company_id, v_site.id, v_uid, 'other', case when v_retry then private.op_retry_key(p_id) else p_id end, 'orange', v_title, v_detail)
+  on conflict (source, source_id) do nothing
+  returning id into v_alert;
+  return v_alert;
+end $function$;
+revoke all on function public.report_rejected_op(uuid, uuid, text, text, text, timestamptz, boolean) from public, anon;
+grant execute on function public.report_rejected_op(uuid, uuid, text, text, text, timestamptz, boolean) to authenticated;
+
+-- El registro entró: se cierra SOLO el aviso de "todavía no se guarda" de ese guarda, esté donde esté en la escalera (no hay falta que
+-- decidir). Un rechazo definitivo o un teléfono no registrado lleva otra llave: por aquí no se puede cerrar.
+create function public.report_op_saved(p_id uuid, p_saved_at timestamptz default null) returns boolean
+language plpgsql security definer set search_path to '' as $function$
+begin
+  update public.alerts a
+     set reviewed_at = now(), review_outcome = 'justified',
+         review_note = 'Se guardó a las ' || private.hora(a.company_id, private.device_time(p_saved_at)) || '. No se perdió.'
+   where a.source = 'other' and a.source_id = private.op_retry_key(p_id) and a.guard_id = (select auth.uid()) and private.relief_case_open(a);
+  return found;
+end $function$;
+revoke all on function public.report_op_saved(uuid, timestamptz) from public, anon;
+grant execute on function public.report_op_saved(uuid, timestamptz) to authenticated;

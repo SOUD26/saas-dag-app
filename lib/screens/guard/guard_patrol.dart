@@ -257,6 +257,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
         at: DateTime.now(),
         params: {
           'p_id': id,
+          '_post': widget.session.roundPost(_round),
           'p_code': code,
           'p_lat': pos.lat,
           'p_lng': pos.lng,
@@ -338,6 +339,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
           'local_path': kept,
           'path': '$prefix/$id.jpg',
           'p_id': id,
+          '_post': widget.session.roundPost(_round),
           'p_point': point['id'],
           'p_lat': pos.lat,
           'p_lng': pos.lng,

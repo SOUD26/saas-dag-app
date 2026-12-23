@@ -31,7 +31,7 @@ class GuardOp {
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
-  final String kind; // verification | verif_photo | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit | patrol_scan | patrol_photo
+  final String kind; // verification | verif_photo | handover | entry | exit | log | photo | log_photo | panic | report | report_cannot | gate_entry | gate_exit | patrol_scan | patrol_photo | op_saved
   final Map<String, dynamic> params; // parámetros de la función del servidor
   final String label; // para mostrar: "Ingreso P-123ABC"
   final DateTime at;
@@ -305,7 +305,7 @@ class GuardStore {
   // ───── Cola de envío ─────
   /// Retenidos que se le muestran al guarda (la evidencia y el "fue un error" son anexos internos).
   List<GuardOp> get held => outbox.where((o) => o.error != null && !_internalKinds.contains(o.kind)).toList();
-  static const _internalKinds = {'evidence', 'panic_cancel'};
+  static const _internalKinds = {'evidence', 'panic_cancel', 'op_saved'};
 
   /// Por enviar que no salen por una falla del servidor con ellos, no por falta de señal.
   List<GuardOp> get failing =>
@@ -345,12 +345,12 @@ class GuardStore {
   /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
   ///
   /// También avisa de lo que sigue en la cola porque el servidor falla con ello desde hace [kFailingTooLong]: no es la señal,
-  /// y esperando no se arregla solo.
+  /// y esperando no se arregla solo. Ese aviso es aparte (`p_retrying`): se cierra solo si el registro entra ([_savedNotice]), y pasa a ser
+  /// un rechazo si al final no se acepta.
   Future<void> reportRejected() async {
-    final now = DateTime.now();
     final list = [
       ...rejected.where((o) => !o.reported),
-      ...failing.where((o) => !o.reported && now.difference(o.failingSince!).abs() >= kFailingTooLong),
+      ...failing.where((o) => !o.reported && _failedTooLong(o)),
     ];
     if (list.isEmpty) return;
     final done = <String>{};
@@ -364,6 +364,7 @@ class GuardStore {
           'p_label': o.label,
           'p_error': o.error ?? 'el servidor no lo ha podido guardar; el teléfono lo sigue intentando',
           'p_happened_at': o.at.toUtc().toIso8601String(),
+          'p_retrying': o.error == null,
         });
         done.add(o.id);
       } on PostgrestException catch (e) {
@@ -378,7 +379,21 @@ class GuardStore {
     await _put('rejected', [
       for (final o in rejected) (o..reported = o.reported || done.contains(o.id)).toJson(),
     ]);
-    await _saveOutbox([for (final o in outbox) o..reported = o.reported || done.contains(o.id)]);
+    final q = [for (final o in outbox) o..reported = o.reported || done.contains(o.id)];
+    // Entró justo mientras se avisaba: el aviso ya sobra.
+    final there = {for (final o in [...q, ...rejected]) o.id};
+    await _saveOutbox([...q, for (final o in list) if (done.contains(o.id) && !there.contains(o.id)) _savedNotice(o)]);
+  }
+
+  bool _failedTooLong(GuardOp o) =>
+      o.failingSince != null && (o.reported || DateTime.now().difference(o.failingSince!).abs() >= kFailingTooLong);
+
+  /// [op] entró después de avisar que no se podía guardar: el servidor cierra ese aviso con la hora. Va por la cola: si se corta la
+  /// señal justo ahí, no se pierde.
+  GuardOp _savedNotice(GuardOp op) {
+    final at = DateTime.now();
+    return GuardOp(id: newId(), kind: 'op_saved', label: 'Se guardó: ${op.label}', at: at,
+        params: {'p_id': op.id, 'p_saved_at': at.toUtc().toIso8601String()});
   }
 
   // ── Latido del teléfono (cada 3 min en turno). No va en la cola de registros: no se muestra como "pendiente"
@@ -413,8 +428,6 @@ class GuardStore {
   }
 
   Future<void> enqueue(GuardOp op) async {
-    // La ronda cuenta para la zona del puesto que el guarda tiene al marcarla (ver [_waitsForPost]).
-    if (_patrolKinds.contains(op.kind)) op.params['_post'] = dutyPostId;
     final l = outbox..add(op);
     await _saveOutbox(l);
     // Cada registro del guarda lleva su evidencia de ubicación (precisión y GPS falso), por la misma cola.
@@ -523,7 +536,9 @@ class GuardStore {
           if (op.kind == 'handover' || op.kind == 'rotate') await _dropOldMoves(op);
           if (op.kind == 'panic') unawaited(PanicLane.markSent(op.id)); // su notificación deja de decir que falta
           if (op.kind == 'rotate') await _followMove(op, accepted: true);
-          await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
+          // Se vuelve a leer: pudo entrar algo mientras se enviaba.
+          final left = outbox.where((o) => o.id != op.id).toList();
+          await _saveOutbox([...left, if (_failedTooLong(op)) _savedNotice(op)]);
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
@@ -600,8 +615,9 @@ class GuardStore {
     if (op.kind == 'rotate') await _followMove(op, accepted: false);
     final q = outbox..removeWhere((o) => o.id == op.id);
     await _saveOutbox(q);
-    if (op.kind == 'evidence' || op.kind == 'panic_cancel') return; // un extra rechazado no se le muestra al guarda
+    if (_internalKinds.contains(op.kind)) return; // un extra rechazado no se le muestra al guarda
     op.error = why;
+    if (op.failingSince != null) op.reported = false; // se avisó que se seguía intentando: ahora se avisa que no se aceptó
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
     final local = op.params['local_path'];
     if ((op.kind == 'photo' || op.kind == 'report' || op.kind == 'log_photo' || op.kind == 'verif_photo' ||
@@ -691,8 +707,10 @@ class GuardStore {
 
   static const _patrolKinds = {'patrol_scan', 'patrol_photo'};
 
-  /// La ronda se cuenta para el puesto que el servidor le tiene al guarda: si el cambio o el relevo hacia ese puesto todavía no
-  /// entró, espera. Si saliera antes quedaría como de otra zona. Novedades, fotos, ingresos y pánico no dependen del puesto.
+  /// Una ronda por zona se cuenta para el puesto que el servidor le tiene al guarda: si el cambio o el relevo hacia ese puesto todavía
+  /// no entró, espera. Si saliera antes quedaría como de otra zona. `_post` lo pone la pantalla de rondas (GuardSession.roundPost) y va
+  /// vacío donde la ronda no es de un puesto: ahí el servidor la cuenta tenga el puesto que tenga, y no espera a nada (R8 de rondas).
+  /// Novedades, fotos, ingresos y pánico no dependen del puesto.
   static bool _waitsForPost(GuardOp op, List<GuardOp> q, Set<String> waiting) {
     final post = op.params['_post'];
     return post != null && _patrolKinds.contains(op.kind) && q.any((o) => waiting.contains(o.id) &&
@@ -854,6 +872,8 @@ class GuardStore {
         return supabase.rpc('patrol_scan', params: _rpcParams(op));
       case 'patrol_photo':
         return _sendPatrolPhoto(op);
+      case 'op_saved':
+        return supabase.rpc('report_op_saved', params: op.params);
       case 'clock_jump':
         return supabase.rpc('report_clock_jump', params: op.params);
     }

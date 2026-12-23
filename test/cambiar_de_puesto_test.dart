@@ -210,14 +210,17 @@ void main() {
     expect(s.store.recoveredAt, isNull);
   });
 
-  GuardOp scan(String id) => GuardOp(id: id, kind: 'patrol_scan', label: 'Ronda', at: DateTime.now(), params: {'p_id': id, 'p_code': 'X'});
+  /// Como lo arma la pantalla de rondas. [zone]: de qué puesto es la ronda que le bajó el servidor (null: sitio sin rondas por zona).
+  GuardOp scan(String id, {String? zone, String kind = 'patrol_scan'}) => GuardOp(
+      id: id, kind: kind, label: 'Ronda', at: DateTime.now(),
+      params: {'p_id': id, 'p_code': 'X', '_post': s.roundPost({'id': 'r', 'post_name': zone})});
 
   test('la ronda del puesto nuevo espera al cambio; la del puesto que ya tenía y la novedad salen', () async {
     await open();
     FakeSupabase.allDown = {'code': '503', 'message': 'sin servicio'};
-    await s.enqueue(scan('antes'));
+    await s.enqueue(scan('antes', zone: 'Garita'));
     await s.rotate(move('m', 'p1', 'p2'));
-    await s.enqueue(scan('despues'));
+    await s.enqueue(scan('despues', zone: 'Portón'));
     await s.enqueue(log('n'));
     FakeSupabase.allDown = null;
     FakeSupabase.failures['rpc/rotate_post'] = bug;
@@ -233,6 +236,50 @@ void main() {
     expect((FakeSupabase.sent['rpc/patrol_scan'] as Map)['p_id'], 'despues');
   });
 
+  test('sitio SIN rondas por zona: la ronda no espera, ni a un cambio que no entra ni a una recepción retenida', () async {
+    for (final why in [bug, {'code': '42501', 'message': 'teléfono no registrado'}]) {
+      await open();
+      FakeSupabase.failures['rpc/rotate_post'] = why;
+      serverHas('p1');
+      await s.enqueue(move('m', 'p1', 'p2'));
+      await s.store.setDuty('p2');
+      await s.enqueue(scan('cambio'));
+      await s.sync();
+      expect((FakeSupabase.sent['rpc/patrol_scan'] as Map)['p_id'], 'cambio', reason: '$why');
+
+      await open();
+      FakeSupabase.failures['rpc/record_handover'] = why;
+      serverHas(null);
+      await s.enqueue(handover('r', 'reception', 'p2'));
+      await s.store.setDuty('p2');
+      await s.enqueue(scan('recepcion'));
+      await s.enqueue(scan('zona', zone: 'Portón'));
+      await s.sync();
+      expect((FakeSupabase.sent['rpc/patrol_scan'] as Map)['p_id'], 'recepcion', reason: '$why');
+      expect(s.store.outbox.where((o) => o.kind == 'patrol_scan').map((o) => o.id), ['zona'], reason: 'la de su zona sí espera a que entre');
+    }
+  });
+
+  test('por zona, con el cambio sin entrar: la ronda del puesto que el servidor le tiene sale ya', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas('p1');
+    await s.rotate(move('m', 'p1', 'p2'));
+    await s.enqueue(scan('garita', zone: 'Garita'));
+    await s.sync();
+    expect((FakeSupabase.sent['rpc/patrol_scan'] as Map)['p_id'], 'garita');
+  });
+
+  /// Pasan 11 minutos (también si la app se cerró: queda guardado en el teléfono).
+  Future<void> later() async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'guard1:${s.store.uid}:outbox';
+    await prefs.setString(key, jsonEncode([
+      for (final o in jsonDecode(prefs.getString(key)!) as List)
+        {...o as Map, if (o['failing_since'] != null) 'failing_since': DateTime.now().subtract(const Duration(minutes: 11)).toIso8601String()},
+    ]));
+  }
+
   test('si el servidor falla siempre con un registro, a los 10 minutos se avisa al supervisor, una vez, y se sigue intentando', () async {
     await open();
     FakeSupabase.failures['rpc/add_log_entry'] = bug;
@@ -240,22 +287,48 @@ void main() {
     await s.sync();
     expect(s.store.failing.map((o) => o.id), ['n']);
     expect(FakeSupabase.sent.containsKey('rpc/report_rejected_op'), isFalse, reason: 'recién empieza a fallar');
-    // Pasan 11 minutos (también si la app se cerró: queda guardado en el teléfono).
-    final prefs = await SharedPreferences.getInstance();
-    final key = 'guard1:${s.store.uid}:outbox';
-    await prefs.setString(key, jsonEncode([
-      for (final o in jsonDecode(prefs.getString(key)!) as List)
-        {...o as Map, if (o['failing_since'] != null) 'failing_since': DateTime.now().subtract(const Duration(minutes: 11)).toIso8601String()},
-    ]));
+    await later();
     await s.sync();
-    expect((FakeSupabase.sent['rpc/report_rejected_op'] as Map)['p_id'], 'n');
+    final told = FakeSupabase.sent['rpc/report_rejected_op'] as Map;
+    expect([told['p_id'], told['p_retrying']], ['n', true]);
     expect(s.store.outbox.where((o) => o.id == 'n').single.reported, isTrue);
     FakeSupabase.sent.clear();
     await s.sync();
     expect(FakeSupabase.sent.containsKey('rpc/report_rejected_op'), isFalse);
+    // Entra, pero la señal se corta antes de avisarlo: el "se guardó" queda en la cola y sale después.
+    FakeSupabase.failures.clear();
+    FakeSupabase.failures['rpc/report_op_saved'] = {'code': '503', 'message': 'sin servicio'};
+    await s.sync();
+    expect(s.store.outbox.map((o) => o.kind), ['op_saved']);
+    expect(s.store.failing, isEmpty, reason: 'es interno: al guarda no se le muestra');
+    FakeSupabase.failures.clear();
+    FakeSupabase.sent.clear();
+    await s.sync();
+    expect((FakeSupabase.sent['rpc/report_op_saved'] as Map)['p_id'], 'n');
+    expect(s.store.outbox, isEmpty);
+  });
+
+  test('si entra antes de los 10 minutos no se avisa nada; si al final no se acepta, se avisa como rechazo y nunca como guardado', () async {
+    await open();
+    FakeSupabase.failures['rpc/add_log_entry'] = bug;
+    await s.enqueue(log('n'));
+    await s.sync();
     FakeSupabase.failures.clear();
     await s.sync();
-    expect(s.store.outbox.where((o) => o.id == 'n'), isEmpty);
+    expect(FakeSupabase.sent.containsKey('rpc/report_op_saved'), isFalse);
+
+    FakeSupabase.failures['rpc/add_log_entry'] = bug;
+    await s.enqueue(log('x'));
+    await s.sync();
+    await later();
+    await s.sync();
+    expect((FakeSupabase.sent['rpc/report_rejected_op'] as Map)['p_retrying'], isTrue);
+    FakeSupabase.failures['rpc/add_log_entry'] = {'code': '22023', 'message': 'dato inválido'};
+    await s.sync();
+    final told = FakeSupabase.sent['rpc/report_rejected_op'] as Map;
+    expect([told['p_id'], told['p_retrying'], told['p_error']], ['x', false, 'dato inválido']);
+    expect(FakeSupabase.sent.containsKey('rpc/report_op_saved'), isFalse);
+    expect(s.store.rejected.single.reported, isTrue);
   });
 
   test('el orden entre cambios es el de la cola: el reloj del teléfono atrasado no revive un cambio viejo', () async {

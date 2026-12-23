@@ -155,6 +155,13 @@ class GuardSession extends ChangeNotifier {
 
   /// Puesto en el que está de turno (si recibió y no ha entregado).
   Map<String, dynamic>? get dutyPost => postById(store.dutyPostId);
+
+  /// De qué puesto es la ronda que se está haciendo, si es por zona y es la del puesto que el teléfono le tiene al guarda. Vacío si el
+  /// sitio no tiene rondas por zona, o si es de otro puesto (el que el servidor le tiene mientras el cambio no entra).
+  String? roundPost(Map<String, dynamic>? round) {
+    final name = round?['post_name'];
+    return name is String && name == dutyPost?['name'] ? store.dutyPostId : null;
+  }
   bool get onDuty => dutyPost != null;
 
   /// Va en camino a cubrir otro puesto y todavía no llega (null = no).
