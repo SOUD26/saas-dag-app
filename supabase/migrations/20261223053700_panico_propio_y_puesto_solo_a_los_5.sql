@@ -221,6 +221,39 @@ begin
   return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
 end $function$;
 
+-- ───────────────────────── 1b. Quien envió el pánico no cierra su caso (Isaac, 2026-12-22) ─────────────────────────
+-- Un pánico lo da por terminado OTRA persona: quien pidió auxilio puede estar obligado a decir "ya pasó". Comprobado antes
+-- de este cambio: el supervisor que apretó SOS podía cerrar su propio caso con "Cerrar el caso con resultado".
+-- "¿Este aviso es el pánico que envió quien pregunta?": una sola función. La usa el disparador que cierra el pánico (abajo,
+-- el único lugar por donde un pánico se cierra, venga de case_close o de cualquier otro camino) y la pantalla del caso
+-- (public.alert_own_panic), que así esconde el botón con la misma regla con que la base lo rechaza.
+create or replace function private.panic_own_alert(a public.alerts) returns boolean
+language sql stable security definer set search_path to '' as $$
+  select a.source = 'panic' and exists (
+    select 1 from public.panic_events e where e.id = a.source_id and private.panic_is_own(e.sender_id, (select auth.uid())))
+$$;
+revoke all on function private.panic_own_alert(public.alerts) from public, anon, authenticated;
+
+create or replace function public.alert_own_panic(a public.alerts) returns boolean
+language sql stable security definer set search_path to '' as $$
+  select private.panic_own_alert(a)
+$$;
+revoke all on function public.alert_own_panic(public.alerts) from public, anon;
+grant execute on function public.alert_own_panic(public.alerts) to authenticated;
+
+-- El disparador ya existía (cierra el pánico cuando su aviso se cierra, se resuelve o se revisa). Ahora, antes de cerrarlo,
+-- rechaza a quien lo envió. Un pánico ya cerrado no se vuelve a preguntar, y los relojes y el sistema (sin usuario) pasan.
+create or replace function private.panic_close_with_alert() returns trigger
+language plpgsql security definer set search_path to '' as $function$
+begin
+  if private.panic_own_alert(new)
+     and exists (select 1 from public.panic_events e where e.id = new.source_id and e.closed_at is null) then
+    raise exception 'Este pánico lo envió usted: el caso lo cierra otra persona.' using errcode = '42501';
+  end if;
+  update public.panic_events set closed_at = now() where id = new.source_id and closed_at is null;
+  return new;
+end $function$;
+
 -- ───────────────────────── 2. Relojes que vigilan un plazo en minutos: revisar cada minuto ─────────────────────────
 -- Solo cambia cada cuánto corren private.relief_tick (antes '4-59/5 * * * *') y private.start_tick (antes '*/5 * * * *').
 -- Un reloj de cada 5 min hace que un plazo de N minutos se cumpla entre N y N+5. Medido en la base real el 23 dic, 576

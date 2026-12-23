@@ -430,6 +430,11 @@ async function escribir(p, textoNota) {
     await ui.see(mon, /PÁNICO[\s\S]*PRUEBA Supervisor[\s\S]*ATENDIENDO/, { timeout: 30000 });
     const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p3}&select=id`);
     if (!pa) throw new Error('El pánico del supervisor no tiene caso');
+    // Quien lo envió tampoco cierra su caso (Isaac, 2026-12-22): lo da por terminado otra persona.
+    const noCierra = await api.rpc('supervisor', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: intento de cerrar el caso propio' }).then(() => null, (e) => e);
+    if (!noCierra || !/lo envió usted/.test(String(noCierra.message))) {
+      throw new Error('El servidor dejó que el supervisor cerrara el caso de su propio pánico' + (noCierra ? ': ' + noCierra.message : ''));
+    }
     await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS del supervisor, caso cerrado por el administrador' });
     const cerrado = await esperarAPI('el pánico del supervisor se cierra', async () => {
       const x = await api.rest('admin', `panic_events?id=eq.${p3}&select=closed_at`);

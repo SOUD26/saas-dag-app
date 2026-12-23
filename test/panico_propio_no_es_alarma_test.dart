@@ -64,4 +64,13 @@ void main() {
     expect(src, contains('author:profiles!site_log_author_id_fkey(full_name)'));
     expect(RegExp(r"author_label, profiles\(full_name\)").hasMatch(src), isFalse);
   });
+
+  // Quien envió el pánico no cierra su caso (Isaac, 2026-12-22). La regla la dice la base; la pantalla solo la lee.
+  test('el expediente no ofrece cerrar el caso a quien envió el pánico, y dice por qué', () {
+    final src = File('lib/screens/sites/case_panel.dart').readAsStringSync();
+    expect(src, contains('alert_admin_only, alert_own_panic,'));
+    expect(src, contains("final ownPanic = a['alert_own_panic'] == true;"));
+    expect(RegExp(r'final canClose = [^;]*&& !ownPanic;').hasMatch(src), isTrue);
+    expect(src, contains('Este pánico lo envió usted: el caso lo cierra otra persona.'));
+  });
 }

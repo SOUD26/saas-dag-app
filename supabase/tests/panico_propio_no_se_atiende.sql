@@ -12,7 +12,7 @@ do $$
 declare
   co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid();
-  r text := ''; uid uuid; ok boolean; res jsonb; ev public.panic_events%rowtype; n0 int; n1 int; v_err text; v_code text;
+  r text := ''; uid uuid; ok boolean; res jsonb; ev public.panic_events%rowtype; al public.alerts%rowtype; n0 int; n1 int; v_err text; v_code text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa SOS propio');
   foreach uid in array array[sup, sup2, adm] loop
@@ -102,6 +102,46 @@ begin
   res := public.panic_arrive(e1, 14.6, -90.5);
   reset role;
   r := r || E'\nP12 quien va a ayudar sí la marca: ' || case when (res ->> 'ok')::boolean then 'ok' else 'FALLA ' || res::text end;
+
+  -- Quien lo envió tampoco cierra su caso (Isaac, 2026-12-22): lo da por terminado otra persona.
+  select * into al from public.alerts where source = 'panic' and source_id = e1;
+  perform pg_temp.as_user(sup);
+  ok := (select public.alert_own_panic(a) from public.alerts a where a.id = al.id);
+  reset role;
+  perform pg_temp.as_user(sup2);
+  ok := ok and not (select public.alert_own_panic(a) from public.alerts a where a.id = al.id);
+  reset role;
+  r := r || E'\nP14 la pantalla sabe que el caso es de quien lo envió, y solo de él: ' || case when ok then 'ok' else 'FALLA' end;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(sup);
+    perform public.case_close(al.id, 'justified', null, 'ya pasó, falsa alarma');
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  select * into ev from public.panic_events where id = e1;
+  select * into al from public.alerts where id = al.id;
+  r := r || E'\nP15 quien envió el pánico no cierra su propio caso: ' ||
+       case when v_code = '42501' and v_err like '%lo envió usted%' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  r := r || E'\nP16 y el pánico y su caso siguen abiertos: ' ||
+       case when ev.closed_at is null and al.case_state <> 'closed' and al.resolved_at is null then 'ok' else 'FALLA' end;
+  -- Por cualquier otro camino que resuelva el aviso, tampoco (la regla vive donde el pánico se cierra).
+  v_code := null;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+    update public.alerts set resolved_at = now(), resolved_by = sup where id = al.id;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+  end;
+  perform set_config('request.jwt.claims', '{}', true);
+  r := r || E'\nP17 ni resolviendo el aviso por otro camino: ' || case when v_code = '42501' then 'ok' else 'FALLA' end;
+  perform pg_temp.as_user(adm);
+  perform public.case_close(al.id, 'justified', null, 'atendido, sin novedad');
+  reset role;
+  select * into ev from public.panic_events where id = e1;
+  r := r || E'\nP18 el administrador sí lo cierra, y el pánico queda cerrado: ' || case when ev.closed_at is not null then 'ok' else 'FALLA' end;
 
   -- El mismo supervisor sigue atendiendo los pánicos de los demás (aquí, el del otro supervisor).
   perform pg_temp.as_user(sup2);
