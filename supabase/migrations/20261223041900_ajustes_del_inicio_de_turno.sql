@@ -206,15 +206,34 @@ end $function$
 
 -- ───────── 2. La llave del teléfono de quien dijo que cubría ─────────
 
--- ¿Dijo que cubría (ese turno, o alguno) y su llegada todavía puede entrar? Aunque ya hayan mandado a otro o cancelado el turno: si escaneó
--- sin internet, su aviso llega después. Hasta un día después del turno, lo mismo que private.entry_at guarda una hora.
+-- ¿Dijo que cubría (ese turno, o alguno) y su llegada todavía puede contar? Aunque ya hayan mandado a otro: si escaneó sin internet, su aviso
+-- llega después. Si cancelaron el turno, no: esa llegada ya no cuenta (Isaac, 22 dic) y no hace falta otra llave para anotarla. Hasta un día después del turno, lo mismo que private.entry_at guarda una hora.
 create or replace function private.cover_arrival_due(p_user uuid, p_shift uuid default null)
 returns boolean language sql stable security definer set search_path to '' as $$
-  select exists (select 1 from public.shift_events e join public.shifts sh on sh.id = e.shift_id and sh.ends_at > now() - interval '24 hours'
+  select exists (select 1 from public.shift_events e join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now() - interval '24 hours'
                   where e.event = 'covered' and e.needs_arrival and e.covered_by = p_user and (p_shift is null or e.shift_id = p_shift)
                     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id))
 $$;
 revoke all on function private.cover_arrival_due(uuid, uuid) from public, anon, authenticated;
+
+-- Igual que antes, salvo la última línea: en un turno cancelado nadie "llegó primero", aunque haya escaneado antes de la cancelación.
+CREATE OR REPLACE FUNCTION private.cover_was_first(p_user uuid, p_shift uuid, p_at timestamp with time zone)
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select m.id
+    from (select e.id, e.happened_at from public.shift_events e
+           where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = p_user order by e.happened_at desc limit 1) m
+    join public.shifts sh on sh.id = p_shift
+   where p_at < (select min(n.happened_at) from public.shift_events n where n.event = 'covered' and n.shift_id = p_shift and n.happened_at > m.happened_at)
+     and not exists (select 1 from public.shift_events n join public.shift_events x on x.ref_id = n.id and x.event in ('cover_arrived', 'cover_ended')
+                      where n.event = 'covered' and n.shift_id = p_shift and n.happened_at >= m.happened_at)
+     and not exists (select 1 from public.post_handovers h where h.post_id = private.shift_post(p_shift) and h.kind = 'reception' and h.created_at >= p_at)
+     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.actor_id = p_user and a.shift_id <> p_shift and a.happened_at > p_at)
+     and not sh.cancelled
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.panic_ticket_issue(p_phone_key uuid DEFAULT NULL::uuid)
@@ -324,14 +343,14 @@ begin
       perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, v_tap, v_sure);
     end if;
     return jsonb_build_object('ok', true, 'already', true, 'photo_path', case when v_scanned then v_photo end);
-  elsif v_scanned and p_ticket is not null and not v_app then
-    v_late := 'el turno había terminado hace más de un día';
   elsif sh.cancelled then
     if not v_scanned then
       raise exception 'La administración canceló este turno: ya no hay que cubrirlo.' using errcode = '22023';
     end if;
-    -- Ya había llegado cuando lo cancelaron: sigue contando (R17). Sin la llave del teléfono nadie sabría si se va: solo se anota.
-    if not v_app or not exists (select 1 from private.shift_cancellations c where c.shift_id = p_shift and v_at <= c.cancelled_at) then v_late := 'el turno ya estaba cancelado'; end if;
+    -- No cuenta aunque haya escaneado antes de la cancelación (Isaac, 22 dic): queda anotada con su hora.
+    v_late := 'el turno ya estaba cancelado';
+  elsif v_scanned and p_ticket is not null and not v_app then
+    v_late := 'el turno había terminado hace más de un día';
   end if;
   if v_late is not null then
     select full_name into v_name from public.profiles where id = v_uid;

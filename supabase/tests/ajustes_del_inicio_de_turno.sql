@@ -124,6 +124,15 @@ begin
 exception when insufficient_privilege then
   return null;
 end $f$;
+-- ¿Ve esa persona, en el detalle del turno, la llegada que no contó?
+create function pg_temp.ve(quien uuid, p_shift uuid) returns boolean language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  j := public.shift_entry_scans(p_shift);
+  execute 'reset role';
+  return j::text like '%el turno ya estaba cancelado%';
+end $f$;
 -- Quién cubre ahora ese puesto.
 create function pg_temp.cubren(p_shift uuid) returns uuid[] language sql as $f$
   select coalesce(array_agg(c.user_id), '{}') from private.post_cover(private.shift_post(p_shift)) c $f$;
@@ -192,7 +201,7 @@ begin
 
   -- ═══ 2. R18: escaneó sin internet, su llave venció y mientras tanto pasó otra cosa ═══
   update public.company_shift_rules set strict_start = false where company_id = co;
-  foreach caso in array array['mandaron a otro', 'cancelaron el turno', 'cancelaron antes de que llegara', 'el otro ya llegó', 'un guarda recibió el puesto'] loop
+  foreach caso in array array['mandaron a otro', 'el otro ya llegó', 'un guarda recibió el puesto'] loop
     foreach c in array array['vencida', 'vacía'] loop
       update public.shift_events set happened_at = happened_at - interval '1 day' where event = 'cover_arrived';
       x := pg_temp.sitio(co, sup, 60, true);
@@ -207,15 +216,10 @@ begin
         insert into private.panic_tickets (token_hash, guard_id, company_id, issued_at)
         values (encode(extensions.digest('vieja' || t::text, 'sha256'), 'hex'), sup, co, now() - interval '31 days');
       end if;
-      if caso like 'cancelaron%' then
-        update public.shifts set cancelled = true where id = t;
-        update private.shift_cancellations set cancelled_at = now() - case when caso = 'cancelaron el turno' then interval '20 minutes' else interval '45 minutes' end where shift_id = t;
-      else
-        perform pg_temp.cubre(sup2, t);
-        update public.shift_events set happened_at = happened_at - interval '10 minutes' where shift_id = t and event = 'covered' and covered_by = sup2;
-        if caso = 'el otro ya llegó' then j := pg_temp.manda(sup2, t, pg_temp.llave(sup2), gen_random_uuid(), k); end if;
-        if caso = 'un guarda recibió el puesto' then h := pg_temp.acta(x.a, x.porton, 'reception', now()); end if;
-      end if;
+      perform pg_temp.cubre(sup2, t);
+      update public.shift_events set happened_at = happened_at - interval '10 minutes' where shift_id = t and event = 'covered' and covered_by = sup2;
+      if caso = 'el otro ya llegó' then j := pg_temp.manda(sup2, t, pg_temp.llave(sup2), gen_random_uuid(), k); end if;
+      if caso = 'un guarda recibió el puesto' then h := pg_temp.acta(x.a, x.porton, 'reception', now()); end if;
       e := gen_random_uuid();
       j := pg_temp.manda(sup, t, case when c = 'vencida' then 'vieja' || t::text else '' end, e, k);
       r := pg_temp.t(r, 'V1 ' || caso || ', llave ' || c || ': pide otra y todavía no decide nada', j ->> 'need_key' = 'true'
@@ -223,7 +227,7 @@ begin
       kk := pg_temp.pide_llave(sup);
       r := pg_temp.t(r, 'V2 ' || caso || ', llave ' || c || ': se la da', kk is not null);
       j := pg_temp.manda(sup, t, coalesce(kk, ''), e, k);
-      if caso in ('mandaron a otro', 'cancelaron el turno') then
+      if caso = 'mandaron a otro' then
         r := pg_temp.t(r, 'V3 ' || caso || ', llave ' || c || ': ya había llegado, sigue cubriendo y su silencio cuenta', j ->> 'ok' = 'true' and j -> 'late' is null
           and pg_temp.cubren(t) = array[sup] and (select by_phone from private.cover_presence where user_id = sup and site_id = x.s));
       else
@@ -232,6 +236,39 @@ begin
       end if;
       j2 := pg_temp.manda(sup, t, coalesce(kk, ''), e, k);
       r := pg_temp.t(r, 'V4 ' || caso || ', llave ' || c || ': repetir el envío no cambia nada', j2 ->> 'already' = 'true' and (select count(*) from private.site_entry_scans where id = e) = 1);
+    end loop;
+  end loop;
+  -- Turno cancelado (Isaac, 22 dic): la llegada escaneada sin internet no cuenta, ni antes ni después de la cancelación, con llave o sin ella.
+  -- Queda anotada con su hora y a la persona se le dice. No se le da otra llave por ese turno.
+  foreach caso in array array['escaneó antes de la cancelación', 'escaneó después', 'mandaron a otro y luego cancelaron'] loop
+    foreach c in array array['buena', 'vencida', 'vacía'] loop
+      update public.shift_events set happened_at = happened_at - interval '1 day' where event = 'cover_arrived';
+      x := pg_temp.sitio(co, sup, 60, true);
+      perform pg_temp.sin_gps(x.s);
+      insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup2, x.s, co);
+      k := pg_temp.qr(adm, x.s);
+      t := pg_temp.turno(x.s, x.b);
+      perform pg_temp.cubre(sup, t);
+      update public.shift_events set happened_at = happened_at - interval '50 minutes' where shift_id = t and event = 'covered';
+      kk := case c when 'buena' then pg_temp.llave(sup) when 'vencida' then 'vieja' || t::text else '' end;
+      if c <> 'buena' then delete from private.panic_tickets where guard_id = sup; end if;
+      if caso = 'mandaron a otro y luego cancelaron' then
+        perform pg_temp.cubre(sup2, t);
+        update public.shift_events set happened_at = happened_at - interval '10 minutes' where shift_id = t and event = 'covered' and covered_by = sup2;
+      end if;
+      update public.shifts set cancelled = true where id = t;
+      update private.shift_cancellations set cancelled_at = now() - case when caso = 'escaneó después' then interval '45 minutes' else interval '5 minutes' end where shift_id = t;
+      e := gen_random_uuid();
+      j := pg_temp.manda(sup, t, kk, e, k);
+      r := pg_temp.t(r, 'X1 cancelado, ' || caso || ', llave ' || c || ': no cuenta y se le dice por qué', j ->> 'late' = 'true' and j -> 'need_key' is null
+        and j ->> 'message' like '%el turno ya estaba cancelado%' and pg_temp.cubren(t) = '{}'
+        and not exists (select 1 from public.shift_events where shift_id = t and event = 'cover_arrived'));
+      r := pg_temp.t(r, 'X2 cancelado, ' || caso || ', llave ' || c || ': queda con su hora y la administración la ve en el turno',
+        exists (select 1 from private.site_entry_scans where id = e and late = 'el turno ya estaba cancelado' and happened_at = now() - interval '40 minutes')
+        and pg_temp.ve(adm, t) and pg_temp.ve(sup2, t));
+      if c <> 'buena' then
+        r := pg_temp.t(r, 'X3 cancelado, ' || caso || ', llave ' || c || ': por ese turno no se le da otra llave', not private.cover_arrival_due(sup, t));
+      end if;
     end loop;
   end loop;
   -- A quién se le da: a quien dijo que cubría y no ha marcado su llegada. A nadie más.
