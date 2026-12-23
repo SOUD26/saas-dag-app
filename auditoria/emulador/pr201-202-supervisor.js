@@ -16,7 +16,8 @@ module.exports = async (aud) => {
     await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] }); await admin.rpc('set_site_guards', { p_site: x.id, p_items: [] });
   }
   const yaHubo = [];
-  const ultimo = async () => (await admin.get(`panic_events?site_id=eq.${S.id}&order=created_at.desc&limit=1&select=*`))[0];
+  // El SOS del supervisor va por la persona, no por un sitio (SOS en ruta, PR 212): se busca por quien lo envió.
+  const ultimo = async () => (await admin.get(`panic_events?sender_id=eq.${idSup}&order=created_at.desc&limit=1&select=*`))[0];
   const cuenta = (p) => JSON.stringify(Object.fromEntries(Object.entries(p || {}).filter(([k]) => /^sms_/.test(k))));
   const cerrar = async (id) => {
     const [a] = await admin.get(`alerts?source=eq.panic&source_id=eq.${id}&select=id,case_state`);
