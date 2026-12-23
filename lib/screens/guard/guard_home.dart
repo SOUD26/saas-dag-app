@@ -53,6 +53,7 @@ import 'que_paso.dart';
 import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
+import '../supervisor/cover_cant_arrive.dart' show CantArriveButton;
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor, flushCoverArrivals;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
@@ -1374,6 +1375,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   ),
                 ),
               ],
+              // No puede llegar: lo avisa aquí y la alerta del puesto vuelve a rojo al instante (sin señal, sale al volver).
+              CantArriveButton(shiftId: '${cov['shift_id']}', siteName: cov['site_name'] as String?, onDone: s.refresh),
             ]),
           ),
         // Ubicación del teléfono: cada caso pide una acción distinta (GPS apagado / permiso por dar / permiso bloqueado).

@@ -174,8 +174,12 @@ begin
   r := pg_temp.t(r, 'N2d cubrir el turno que corre se guarda y su alerta queda en camino', al.cover_state = 'en_camino' and al.cover_shift = t2);
   -- quien ya va en camino vuelve a guardar (cambia su hora): no se le rechaza
   r := pg_temp.t(r, 'N2e quien ya va en camino puede guardar otra vez', pg_temp.no_guarda(sup, t2) is null);
-  r := pg_temp.t(r, 'N2f y ese turno se sigue ofreciendo (para mandar a otro)',
-    pg_temp.opciones(sup, x.s) -> 'shifts' -> 0 ->> 'state' = 'cubierto_camino' and pg_temp.ofrecidos_que_no_guardan(adm, x.s) is null);
+  -- Con alguien en camino el turno sigue en la lista, diciendo quién va: otro no lo cubre encima sin confirmar el
+  -- reemplazo (supabase/tests/quien_va_en_camino.sql).
+  r := pg_temp.t(r, 'N2f y ese turno sigue en la lista, diciendo quién va; otra persona no lo cubre encima sin confirmar',
+    pg_temp.opciones(sup, x.s) -> 'shifts' -> 0 ->> 'state' = 'cubierto_camino'
+    and pg_temp.opciones(adm, x.s) -> 'shifts' -> 0 -> 'on_way' ->> 'name' = 'Sahir'
+    and pg_temp.no_guarda(adm, t2) like 'Sahir ya va en camino%');
   -- llega quien cubre: el turno queda cubierto y ya no se ofrece ni se guarda otra vez (la lista de estados de la dueña)
   perform pg_temp.como(sup);
   perform public.shift_cover_arrive(t2, (select lat from public.sites where id = x.s), (select lng from public.sites where id = x.s));

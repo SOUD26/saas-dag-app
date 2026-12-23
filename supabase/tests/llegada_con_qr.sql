@@ -41,7 +41,8 @@ begin
   update public.shifts set cancelled = true where id in (select w.shift_id from private.cover_on_way(quien) w) and id <> p_shift;
   perform pg_temp.falta(sh.site_id, private.shift_post(sh.id), sh.guard_id) from public.shifts sh where sh.id = p_shift;
   perform pg_temp.como(quien);
-  perform public.shift_cover(p_shift, null, null, 'Voy yo', case when (select starts_at from public.shifts where id = p_shift) <= now() then now() + interval '10 minutes' end);
+  -- Si ya iba otra persona, quien cubre aquí lo hace confirmando el reemplazo ("Cambiar a quien va", 23 dic).
+  perform public.shift_cover(p_shift, null, null, 'Voy yo', case when (select starts_at from public.shifts where id = p_shift) <= now() then now() + interval '10 minutes' end, true);
   execute 'reset role';
 end $f$;
 create function pg_temp.rechaza(quien uuid, q text, p_dice text) returns boolean language plpgsql as $f$
