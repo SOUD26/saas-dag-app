@@ -118,7 +118,7 @@ declare
   -- R10
   toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep',
                                           'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do',
-                                          'public.shift_cover_arrive'];
+                                          'public.shift_cover_arrive', 'private.register_verification_do'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -300,6 +300,15 @@ begin
       where n.nspname = 'public' and p.proname = 'shift_cover_arrive')
     and (select p.prosrc ~ 'if private\.cover_arrive_do\(' and p.prosrc !~ 'perform private\.cover_arrive_do\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_auto_arrive'));
+  -- PR corto tras el 213: iniciar turno termina coberturas (cover_release), así que toma el candado ANTES de escribir nada.
+  r := pg_temp.t(r, 'R10 iniciar turno toma el candado del sitio antes de guardar la llegada',
+    (select position('private.cover_lock(p_site_id)' in p.prosrc) between 1 and position('insert into public.shift_verifications' in p.prosrc)
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'register_verification_do'));
+  v := pg_temp.sobran('\mcover_excess\s*\(', array['private.cover_release']);
+  r := pg_temp.t(r, 'R10 quién ya no cabe de los que van lo dice una sola función, y solo la usa el relevo que recibe' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R10 el aviso al supervisor cuando manda monitoreo o administración sale de alert_recipients (cada supervisor, sus sitios)',
+    (select p.prosrc ~ 'cover_sent:' and p.prosrc ~ 'from private\.alert_recipients\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'shift_cover_do'));
   r := pg_temp.t(r, 'R10 el reloj aísla cada sitio y anota el fallo (un sitio no calla a los demás), en sus dos mitades',
     (select (select count(*) from regexp_matches(p.prosrc, 'exception when others then\s*perform private\.server_error\(', 'g')) >= 3
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_arrival_tick')

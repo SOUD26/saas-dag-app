@@ -1006,6 +1006,126 @@ begin
     and exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.pedro and o.title like '%Ya no vaya%')
     and not exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.juan and o.title like '%Ya no vaya%'));
 
+  -- C33 (Isaac, 23 dic 19:09Z): mandaron a un GUARDA y el relevo recibe el puesto antes de que llegue. Se le avisa "Ya no
+  -- vaya", queda libre y quien lo mandó lo ve en el caso. Antes seguía con "Va a cubrir" y nadie le decía nada.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C33', 20, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  create temp table c33 on commit drop as select o.id from public.push_outbox o;
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(c, x.garita), '');
+  r := pg_temp.t(r, 'C33a el relevo recibe antes de que llegue Pedro: Pedro deja de ir y su ida queda terminada (' || v || ')',
+    v = '' and ev is not null and not private.cover_open(ev)
+    and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and not exists (select 1 from private.my_covers(x.pedro)));
+  r := pg_temp.t(r, 'C33b a Pedro le llega "Ya no vaya" con el motivo, y solo a él',
+    (select count(*) from public.push_outbox o where o.id not in (select id from c33) and o.title like '✋ Ya no vaya a %'
+        and o.user_id = x.pedro and o.body like 'El puesto ya tiene guarda: Relevo C33 recibió Garita a las %. Usted queda libre.') = 1
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c33) and o.title like '✋ Ya no vaya%' and o.user_id <> x.pedro));
+  r := pg_temp.t(r, 'C33c quien lo mandó lo lee en el caso, y no queda ninguna alerta ABIERTA diciendo que Pedro va',
+    exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
+             where a.cover_event = ev and m.kind = 'timeline'
+               and m.body like 'Pedro ya no va a cubrir Garita: Relevo C33 recibió el puesto a las %antes de que llegara%')
+    and not exists (select 1 from public.alerts a where a.cover_event = ev and a.cover_state in ('en_camino', 'tarde')
+                       and a.resolved_at is null and a.case_state <> 'closed'));
+  select count(*) into n from public.push_outbox;
+  v := pg_temp.llega(x.pedro, (select e.shift_id from public.shift_events e where e.id = ev));
+  r := pg_temp.t(r, 'C33d si Pedro igual marca "Llegué", no cuenta y se le dice (' || coalesce(v, 'se guardó') || ')',
+    v like '%no está cubriendo%' and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = ev));
+  perform pg_temp.relojes();
+  r := pg_temp.t(r, 'C33e el reloj no lo vuelve a subir ni suena "no ha llegado" por él',
+    not exists (select 1 from public.alerts a where a.site_id = x.s and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null));
+
+  -- C33f: con un SUPERVISOR en camino sigue valiendo la regla de siempre (queda libre) y no recibe dos avisos.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C33f', 20, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  create temp table c33f on commit drop as select o.id from public.push_outbox o;
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(c, x.garita), '');
+  r := pg_temp.t(r, 'C33f supervisor en camino y el relevo recibe: queda libre como antes, sin "Ya no vaya" doble (' || v || ')',
+    v = '' and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and (select count(*) from public.push_outbox o where o.id not in (select id from c33f) and o.user_id = sup and o.title like '✅%') = 1
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c33f) and o.title like '✋ Ya no vaya%'));
+
+  -- C33g: puesto de DOS al que le faltan dos, con dos guardas en camino. Recibe UN relevo: todavía cabe uno, sale solo el
+  -- último que mandaron (Juan) y Pedro sigue yendo. Recibe el segundo: sale Pedro.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  insert into public.guard_sites (guard_id, site_id, company_id) select sh.guard_id, x.s, co from public.shifts sh where sh.id in (t1, t2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  create temp table c33g on commit drop as select o.id from public.push_outbox o;
+  det := (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o);
+  v := v || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita), '');
+  r := pg_temp.t(r, 'C33g puesto de dos, iban dos (' || coalesce(det, 'nadie') || ') y recibe un relevo: sale solo el último que mandaron, Juan; sigue '
+                    || coalesce((select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o), 'nadie') || ' (' || v || ')',
+    v = '' and det = 'Juan,Pedro' and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro'
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from c33g) and o.user_id = x.juan and o.title like '✋ Ya no vaya%')
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c33g) and o.user_id = x.pedro and o.title like '✋ Ya no vaya%'));
+  v := pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t2), x.garita);
+  r := pg_temp.t(r, 'C33h recibe el segundo relevo: ya no cabe nadie, sale Pedro con su aviso (' || coalesce(v, 'ok') || ')',
+    v is null and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from c33g) and o.user_id = x.pedro and o.title like '✋ Ya no vaya%'));
+
+  -- C33i: puesto de dos al que le faltan dos y va UNO. Recibe un relevo: todavía cabe, Pedro sigue yendo y nadie le avisa nada.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  create temp table c33i on commit drop as select o.id from public.push_outbox o;
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(c, x.garita), '');
+  r := pg_temp.t(r, 'C33i puesto de dos, faltan dos y va uno: recibe un relevo y Pedro sigue yendo, sin aviso (' || v || ')',
+    v = '' and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro'
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c33i) and o.title like '✋ Ya no vaya%'));
+
+  -- C34 (Isaac, 23 dic 19:09Z): cuando manda monitoreo o la administración, a los supervisores DEL SITIO les llega una
+  -- notificación normal con quién mandó, a quién, a qué puesto y a qué hora llega. Si manda un supervisor, no.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  create temp table c34 on commit drop as select o.id from public.push_outbox o;
+  v := pg_temp.manda(mon, x.s, x.garita, x.pedro);
+  r := pg_temp.t(r, 'C34a manda monitoreo: a los dos supervisores del sitio les llega quién mandó, a quién, el puesto y la hora (' || coalesce(v, 'ok') || ')',
+    v is null and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c34) and o.user_id in (sup, sup2)
+        and o.kind = 'alert' and o.dedupe_key like 'cover_sent:%' and o.title like '🚗 Pedro va a cubrir %'
+        and o.body like 'Mónica Monitoreo (Monitoreo) mandó a Pedro a cubrir Garita. Llega a las %') = 2);
+  r := pg_temp.t(r, 'C34b no le llega al supervisor de otro sitio, ni a monitoreo de otra empresa, ni dos veces a nadie',
+    not exists (select 1 from public.push_outbox o where o.id not in (select id from c34) and o.dedupe_key like 'cover_sent:%' and o.user_id not in (sup, sup2))
+    and (select count(*) from public.push_outbox o where o.id not in (select id from c34) and o.dedupe_key like 'cover_sent:%') = 2);
+  r := pg_temp.t(r, 'C34c es un aviso, no una alarma: no abre ni hace sonar ninguna alerta',
+    not exists (select 1 from public.push_outbox o where o.id not in (select id from c34) and o.dedupe_key like 'cover_sent:%' and o.kind <> 'alert'));
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  create temp table c34d on commit drop as select o.id from public.push_outbox o;
+  v := pg_temp.manda(adm, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C34d manda la administración: también les llega (' || coalesce(v, 'ok') || ')',
+    v is null and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c34d) and o.user_id in (sup, sup2)
+        and o.dedupe_key like 'cover_sent:%' and o.body like 'Admin Camino (Administración) mandó a Juan a cubrir Garita. Llega a las %') = 2);
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  create temp table c34e on commit drop as select o.id from public.push_outbox o;
+  v := pg_temp.manda(adm, x.s, x.garita, null);
+  r := pg_temp.t(r, 'C34e va la administración en persona: les llega que va ella (' || coalesce(v, 'ok') || ')',
+    v is null and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c34e) and o.user_id in (sup, sup2)
+        and o.dedupe_key like 'cover_sent:%' and o.body like 'Admin Camino (Administración) va a cubrir Garita. Llega a las %') = 2);
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  create temp table c34f on commit drop as select o.id from public.push_outbox o;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  r := pg_temp.t(r, 'C34f manda un supervisor del sitio: no hay aviso nuevo a los demás supervisores (lo ven en la fila) (' || coalesce(v, 'ok') || ')',
+    v is null and not exists (select 1 from public.push_outbox o where o.id not in (select id from c34f) and o.dedupe_key like 'cover_sent:%'));
+
   -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
   r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',
     not has_function_privilege('authenticated', 'private.shift_cover_do(uuid,uuid,timestamptz,text,boolean,timestamptz,boolean)', 'execute')
