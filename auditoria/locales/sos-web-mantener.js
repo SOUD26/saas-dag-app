@@ -10,7 +10,7 @@ module.exports = async (aud) => {
   const cerrar = async (id) => { for (const e of await abiertos(id)) if (!e.closed_at) { const [a] = await admin.get(`alerts?source=eq.panic&source_id=eq.${e.id}&select=id,case_state`); if (a && a.case_state !== 'closed') await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' }).catch((x) => aud.anota(`  - cierre: ${String(x.message).slice(0, 120)}`)); } };
   // Dónde está el botón y qué hay encima de él para el navegador.
   const boton = (p) => p.page.evaluate(() => {
-    const els = [...document.querySelectorAll('flt-semantics')].filter((e) => /^SOS/.test((e.getAttribute('aria-label') || e.textContent || '').trim()));
+    const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /^Pánico: mantenga/.test((e.getAttribute('aria-label') || '').trim()) || /^SOS(\s*mantener 2 s)?$/.test((e.textContent || '').trim()));
     const cajas = els.map((e) => ({ e, b: e.getBoundingClientRect() })).filter((x) => x.b.width > 0).sort((a, b) => a.b.width * a.b.height - b.b.width * b.b.height);
     if (!cajas.length) return null;
     const { e, b } = cajas[0]; const x = b.x + b.width / 2, y = b.y + b.height / 2; const arriba = document.elementFromPoint(x, y);

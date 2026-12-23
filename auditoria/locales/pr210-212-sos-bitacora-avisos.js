@@ -28,7 +28,7 @@ module.exports = async (aud) => {
   // Mantener el botón SOS con el ratón, como el dedo: 2 s. Devuelve false si el botón no se halló o no reaccionó.
   const mantenerSOS = async (p) => {
     const caja = await p.page.evaluate(() => {
-      const els = [...document.querySelectorAll('flt-semantics')].filter((e) => /^SOS/.test((e.getAttribute('aria-label') || e.textContent || '').trim()));
+      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /^Pánico: mantenga/.test((e.getAttribute('aria-label') || '').trim()) || /^SOS(\s*mantener 2 s)?$/.test((e.textContent || '').trim()));
       if (!els.length) return null;
       const r = els.map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).sort((a, b) => a.width * a.height - b.width * b.height)[0];
       return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
