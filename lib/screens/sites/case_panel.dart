@@ -460,7 +460,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, cover_state, changed_at, changed_name, '
-              'change_reason, reopen_count, alert_admin_only, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card')
+              'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card')
           .eq('id', widget.alertId)
           .maybeSingle());
       final evF = runOnce(supabase
@@ -759,7 +759,9 @@ class _CasePanelState extends State<CasePanel> {
     // Qué queda solo para el administrador lo dice la base (private.case_admin_only), la misma regla con que rechaza el cierre.
     final adminOnly = a['alert_admin_only'] == true;
     final byHand = _return?.byHand == true;
-    final canClose = canAct && acts && state != 'closed' && (isAdmin || !adminOnly);
+    // Quien envió el pánico no cierra su caso: lo dice la base (private.panic_own_alert), la misma regla con que lo rechaza.
+    final ownPanic = a['alert_own_panic'] == true;
+    final canClose = canAct && acts && state != 'closed' && (isAdmin || !adminOnly) && !ownPanic;
     final canEscalate = acts && state == 'open' && (_role == 'supervisor' || _role == 'monitor');
 
     return Container(
@@ -801,6 +803,10 @@ class _CasePanelState extends State<CasePanel> {
           const SizedBox(height: 4),
           const Text('El teléfono se cortó a mano durante el turno: solo el administrador la cierra. Puede pasársela ya.',
               style: TextStyle(fontSize: 14)),
+        ],
+        if (state != 'closed' && ownPanic && canAct) ...[
+          const SizedBox(height: 4),
+          const Text('Este pánico lo envió usted: el caso lo cierra otra persona.', style: TextStyle(fontSize: 14)),
         ],
         if (state == 'closed') ...[
           const SizedBox(height: 4),
