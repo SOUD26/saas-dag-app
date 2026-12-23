@@ -185,6 +185,44 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 - **Requisito:** hecho = pánico abierto en la base → pantalla = todas, franja arriba → rol = administrador, supervisor, monitoreo → prueba = `panic_open_banner_test.dart`, simulacro paso 7 (el administrador la ve antes de que le suene) y en Seguridad Guatemala: Josselyn la ve en cualquier pestaña con un pánico del Redmi.
 - **Datos viejos:** la migración cierra (`closed_at`) los pánicos cuyo caso se cerró antes del 2026-12-05, cuando el cierre del caso todavía no cerraba el pánico. Un pánico cuyo caso sigue abierto mantiene la franja hasta que el administrador lo cierre: un pánico sin cerrar no debe poder olvidarse.
 
+## Pánico en dos tiempos: queda guardado aunque la base esté saturada (2026-12-23, PR 6 del plan de arreglos, falla H-06; migración `20261223231900_panico_en_dos_tiempos`)
+Causa que arregla: `private.panic_create` hacía todo en una sola operación y cualquier espera la deshacía completa (el 19 dic un pánico dio error por tiempo agotado y no dejó fila). Medido el 23 dic: (1) el 96 % del tiempo de un pánico era calcular a qué compañeros del sitio les suena (el estado del turno de cada guarda), dentro del disparador que corre al guardar; (2) el número de caso usa un candado único para todas las empresas (`private.next_case_no`), que un reloj lento retiene hasta terminar, y el pánico esperaba detrás; (3) el camino del guarda (la llave del teléfono, sin sesión) tiene 3 s de plazo y con sesión 8 s. En la base real un pánico tarda 0,3 s en promedio y el más largo llegó a 6,4 s.
+
+### Reglas (T1 a T7)
+- **T1. Primer tiempo, lo que no puede faltar.** Guardar el pánico, sonar a la cadena (supervisores del sitio, monitoreo y, si toca, administración), crear la alerta y anotar las dos bitácoras. Es poco trabajo y no espera a nadie. Si esto termina, el teléfono recibe "recibido", igual que antes: "recibido" sigue queriendo decir guardado y con la cadena avisada.
+- **T2. Segundo tiempo, lo pesado o lo que depende de otros.** Sonar a los compañeros del sitio y, si la numeración estaba ocupada, ponerle el número de caso a la alerta. Va en la misma llamada: en condiciones normales nadie suena más tarde que antes.
+- **T3. El segundo tiempo nunca deshace el primero.** Ni un error, ni que se acabe el plazo de la llamada, ni que la llamada se corte, ni que el teléfono cuelgue.
+- **T4. Lo que quedó a medias se termina solo.** Lo empuja cada reintento del teléfono (cada 10 s) y el reloj propio `panic-finish` (cada 20 s). Cada paso es seguro de repetir: una sola alerta, un solo número, y nadie suena dos veces (los compañeros suenan con el mismo número de vez que la cadena).
+- **T5. El pánico no espera por su número de caso.** Si otro tiene el candado de la numeración, la alerta del pánico nace sin número y lo recibe en el segundo tiempo. Las demás alertas esperan como siempre.
+- **T6. Un pánico a medias no se queda callado.** Pasado un minuto aparece en la lista de fallos del servidor (`panico_a_medias`, con el paso que falta). Si alguien ya lo atiende o ya se cerró cuando llega el segundo tiempo, a los compañeros ya no se les enciende la sirena.
+- **T7. Con la llave del teléfono, el mismo plazo que con sesión:** 8 s (`panic_lane` y `trigger_panic_ticket` lo declaran; la API de Supabase aplica el plazo que la función declara).
+
+### Requisitos (hecho, pantalla, rol, prueba)
+No hay botón ni pantalla nuevos: el cambio es que no se pierda ninguno.
+| # | Hecho que lo dispara | Qué se ve y dónde | Rol | Prueba |
+|---|---|---|---|---|
+| D1 | SOS en condiciones normales | Lo mismo que antes y en la misma llamada: "PÁNICO RECIBIDO", pantalla roja a supervisor, monitoreo y compañeros, alerta con número | Guarda, supervisor, monitoreo, administración | `panico_en_dos_tiempos.sql` N1-N8, S1; simulacro pasos de pánico |
+| D2 | SOS con la numeración ocupada por otra tarea | El pánico contesta sin esperar; suena a todos; la alerta aparece sin número y lo recibe segundos después | Los que atienden | `dos_conexiones/panico_con_la_base_ocupada.sh` O1-O7, L1-L2 |
+| D3 | El plazo de la llamada se acaba en el segundo tiempo | El teléfono recibe "recibido"; supervisor y monitoreo suenan; los compañeros suenan cuando el reloj termina | Guarda, compañeros | misma prueba, P1-P6 |
+| D4 | La llamada se corta o el teléfono cuelga en el segundo tiempo | Igual que D3 | Guarda | misma prueba, C1-C3, K1-K2 |
+| D5 | Un pánico lleva más de un minuto a medias | Fila en "Fallos de la app" (servidor) con el paso que falta | Súper admin | misma prueba, V1 |
+| D6 | Alguien atiende un pánico a medias | Atender funciona y queda en la alerta; a los compañeros ya no les suena | Supervisor, monitoreo | `panico_en_dos_tiempos.sql` M10-M11 |
+
+### Quién abre, quién cierra, a quién le llega
+| Evento | Lo abre | Lo cierra | A quién le llega y cómo se sabe | Si falla |
+|---|---|---|---|---|
+| Lo que le falta a un pánico (`private.panic_todo`) | `private.panic_create`, al guardar el pánico | `private.panic_finish`, al terminar todos los pasos (borra la fila) | Compañeros: `push_outbox` y "A quién se avisó" del caso, en la misma vez que la cadena. Número: en la alerta | Se reintenta en cada reintento del teléfono y cada 20 s; al minuto queda en la lista de fallos. Si el primer tiempo mismo no alcanza a terminar, no queda nada guardado y vale lo de siempre: el teléfono reintenta cada 10 s y manda el SMS |
+
+### Una regla, un dueño
+- **Terminar un pánico a medias:** `private.panic_finish(evento, espera)`. La llaman `private.panic_finish_now` (dentro de la llamada del teléfono; atrapa también el plazo agotado, `query_canceled`, que `when others` no atrapa) y `private.panic_finish_tick` (reloj `panic-finish`). Solo `private.panic_create` anota en `private.panic_todo` y solo `panic_finish` lo termina (prueba D3).
+- **Numerar un caso:** sigue siendo `private.next_case_no`, con el mismo candado y contador; lo nuevo es `p_wait = false` (no espera y devuelve vacío). Solo la usa así la alerta de un pánico (`private.alert_assign_case_no`) y `panic_finish` desde la llamada del teléfono.
+- **A quién le suena:** sigue siendo `private.panic_audience`; lo nuevo es el tercer dato: `todos` (como antes), `cadena` (sin compañeros) o `companeros` (los que no están ya en la cadena). `private.panic_ring` con `first` suena a la cadena y con `peers` a los compañeros, con el mismo número de vez. `repeat`, `reopen` y lo demás suenan a todos, como antes.
+- **Prohibido** volver a poner trabajo caro o que espere a otros en el primer tiempo (dentro de `panic_create` antes de `panic_finish_now`, o en los disparadores al insertar en `panic_events` y `alerts`).
+
+**Límites que quedan (dichos tal cual):** si la base está tan saturada que ni el primer tiempo termina en el plazo, el pánico no queda guardado en ese intento; siguen valiendo el reintento del teléfono y el SMS. En una simulación local con la base ocupada a propósito (60 tareas pesadas a la vez, plazo en la misma proporción que en la real) se guardaron 7 de 40 pánicos con el código anterior y 36 de 40 con este; los 24 que quedaron a medias los terminó el reloj.
+
+**Publicación:** solo migración. Ninguna función cambia de firma: las apps instaladas siguen funcionando y no hace falta APK ni web nuevos. No depende de ningún interruptor por empresa.
+
 ## Avisos de configuración: "Sin monitoreo" y "Sitio sin números de emergencia" (Isaac, 2026-12-22)
 - Naranjas, **un solo aviso al administrador**, sin repetir y sin subir de nivel: `private.alert_once(alerta)` es la única que lo decide (la usan `alert_notify` y `case_escalate_tick`). La pantalla completa roja "SIN MONITOREO" de la web se quitó.
 - Se cierran al arreglar la causa: los números, al guardarlos; monitoreo, cuando alguien vuelve a estar de turno. Una por falta: si el administrador cierra el aviso sin arreglar la causa, no nace otro (`private.site_emergency_gap` y `monitor_gaps` recuerdan que esa falta ya se avisó). Si se arregla y vuelve a faltar, sí.
