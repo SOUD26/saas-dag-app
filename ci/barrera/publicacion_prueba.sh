@@ -22,6 +22,93 @@ for f in build.yml staging.yml; do
 done
 grep -q 'github.event.before' "$F/build.yml" && no "build.yml compara con el envío anterior (github.event.before): un envío fallido deja funciones sin publicar" || ok "build.yml no depende del envío anterior para publicar funciones"
 
+# F5 (segunda revisión): al publicar todas las funciones en cada envío, una librería sin versión exacta cambiaría sola
+# (también la del pánico). Toda librería de supabase/functions va con versión exacta.
+L="${LIBRERIAS:-ci/barrera/librerias_fijas.py}"
+python3 "$L" supabase/functions >/tmp/librerias.out 2>&1 && ok "las funciones de servidor importan todas sus librerías con versión exacta" || { no "hay librerías sin versión exacta en supabase/functions"; sed 's/^/       /' /tmp/librerias.out; }
+J=$(mktemp -d)
+libreria() { # libreria <nombre del caso> <salida esperada> <línea de código>
+  mkdir -p "$J/f/una"; printf '%s\n' "$3" > "$J/f/una/index.ts"
+  python3 "$L" "$J/f" >/tmp/librerias.out 2>&1; local dio=$?
+  [ "$dio" = "$2" ] && ok "librerías: $1" || { no "librerías: $1 (salió $dio y se esperaba $2)"; sed 's/^/       /' /tmp/librerias.out; }
+}
+libreria "versión exacta por npm: pasa"                  0 'import { createClient } from "npm:@supabase/supabase-js@2.121.0";'
+libreria "solo la versión mayor (@2): frena"             1 'import { createClient } from "npm:@supabase/supabase-js@2";'
+libreria "rango (@^2.121.0): frena"                      1 'import { createClient } from "npm:@supabase/supabase-js@^2.121.0";'
+libreria "sin versión: frena"                            1 'import { z } from "npm:zod";'
+libreria "jsr, aunque sea exacta: frena"                 1 'import { createClient } from "jsr:@supabase/supabase-js@2.121.0";'
+libreria "por dirección web: frena"                      1 'import { serve } from "https://deno.land/std/http/server.ts";'
+libreria "import suelto sin versión: frena"              1 'import "npm:dotenv/config";'
+libreria "import() con una variable: frena"              1 'const m = await import(nombre);'
+libreria "import() sin versión exacta: frena"            1 'const m = await import("npm:zod@3");'
+libreria "export ... from sin versión: frena"            1 'export * from "npm:zod@3";'
+libreria "archivo propio y módulo de Node: pasa"         0 'import { a } from "./comun.ts"; import { b } from "../_compartido/b.ts"; import c from "node:crypto";'
+libreria "subruta de una versión exacta: pasa"           0 'import x from "npm:date-fns@4.1.0/locale";'
+printf '{ "imports": { "zod": "npm:zod@3" } }\n' > "$J/f/una/deno.json"
+libreria "mapa de librerías (deno.json) sin versión exacta: frena" 1 'import { a } from "./comun.ts";'
+rm -rf "$J"
+
+# F5: el staging llama a cada función recién publicada ANTES de migrar; si una no arranca, la real no se toca.
+A="${ARRANQUE:-ci/arranque-funciones.sh}"
+J=$(mktemp -d); mkdir -p "$J/bin"
+cat > "$J/bin/curl" <<'FALSO'
+#!/usr/bin/env bash
+# curl de juguete: responde lo que diga $J/respuestas para la función pedida (por defecto 405).
+salida=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) salida="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
+n="${url##*/}"; echo "$n" >> "$FALSO_DIR/pedidas"
+linea=$(grep "^$n " "$FALSO_DIR/respuestas" 2>/dev/null | head -1)
+codigo="${linea#* }"; codigo="${codigo%% *}"; [ -n "$linea" ] || codigo=405
+case "$codigo" in 503) echo '{"code":"BOOT_ERROR","message":"Function failed to start"}' > "$salida" ;; *) echo '{}' > "$salida" ;; esac
+printf '%s' "$codigo"
+FALSO
+chmod +x "$J/bin/curl"
+arranque() { # arranque <nombre del caso> <salida esperada> <respuestas>
+  printf '%s' "$3" > "$J/respuestas"; : > "$J/pedidas"
+  PATH="$J/bin:$PATH" FALSO_DIR="$J" PAUSA=0 bash "$A" ref-de-prueba llave-de-prueba >/tmp/arranque.out 2>&1; local dio=$?
+  [ "$dio" = "$2" ] && ok "arranque: $1" || { no "arranque: $1 (salió $dio y se esperaba $2)"; sed 's/^/       /' /tmp/arranque.out; }
+}
+arranque "todas contestan 405 (arrancaron): pasa" 0 ""
+[ "$(sort -u "$J/pedidas" 2>/dev/null)" = "$esperadas" ] && ok "arranque: llama a todas las funciones de supabase/functions" || no "arranque: no llamó a todas las funciones"
+arranque "send-push no arranca (503): frena" 1 "send-push 503
+"
+grep -q "send-push" /tmp/arranque.out && ok "arranque: dice cuál no arrancó" || no "arranque: no dice cuál no arrancó"
+arranque "panic-escalate contesta otra cosa (500): frena" 1 "panic-escalate 500
+"
+arranque "una contesta 401 (la llave no sirve: no se sabe si arrancó): frena" 1 "admin-users 401
+"
+arranque "sin red todo el rato (000): frena" 1 "gate-link 000
+"
+rm -rf "$J"
+grep -q 'llave-de-prueba' /tmp/arranque.out && no "arranque: imprime la llave" || ok "arranque: no imprime la llave"
+python3 - "$F/staging.yml" <<'PY' || mal=1
+import sys, yaml
+pasos = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["aplicar"]["steps"]
+def donde(texto):
+    return next((i for i, s in enumerate(pasos) if texto in str(s.get("run", ""))), -1)
+pub, arr, mig = donde("ci/publicar-funciones.sh"), donde("ci/arranque-funciones.sh"), donde("supabase db push --yes")
+bien = 0 <= pub < arr < mig and not pasos[arr].get("continue-on-error") and not pasos[arr].get("if")
+print("ok   el staging comprueba que las funciones arrancan después de publicarlas y antes de migrar" if bien
+      else "MAL  staging.yml no comprueba el arranque de las funciones entre publicarlas y migrar (o el paso se puede saltar)")
+sys.exit(0 if bien else 1)
+PY
+
+# F6 (segunda revisión): como una publicación ya no se cancela, un trabajo colgado retendría la fila hasta 6 horas.
+python3 - "$F/build.yml" "$F/staging.yml" <<'PY' || mal=1
+import sys, yaml
+mal = 0
+for ruta in sys.argv[1:]:
+    for nombre, t in yaml.safe_load(open(ruta, encoding="utf-8"))["jobs"].items():
+        if "uses" in t:
+            continue  # llama a otro flujo: el tope lo ponen los trabajos de ese flujo
+        tope = t.get("timeout-minutes")
+        bien = isinstance(tope, int) and 0 < tope <= 60
+        print(f"ok   {ruta.split('/')[-1]}: {nombre} tiene tope de {tope} min" if bien
+              else f"MAL  {ruta.split('/')[-1]}: {nombre} no tiene tope de tiempo (timeout-minutes de 60 o menos): colgado retendría la fila de publicación hasta 6 h")
+        mal |= (not bien)
+sys.exit(mal)
+PY
+
 python3 - "$F/build.yml" <<'PY' || mal=1
 import sys, yaml
 w = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))

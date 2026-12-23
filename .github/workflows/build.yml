@@ -102,6 +102,7 @@ jobs:
     # `build` tiene que haber pasado: sin eso, un staging "saltado" porque la compilación falló contaría como inalcanzable.
     if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.build.result == 'success' && (needs.staging.result == 'success' || (needs.staging.result == 'skipped' && needs.staging-sonda.outputs.alcanzable == 'false'))) || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # normal: menos de 1 min. Sin tope, colgado retendría la fila de publicación hasta 6 h (2.ª revisión del PR 214, F6)
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -191,6 +192,7 @@ jobs:
   build:
     if: ${{ !inputs.solo_probar_migraciones }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40 # normal: 8 a 15 min. Sin tope, colgado retendría la fila de publicación hasta 6 h
     # bash con pipefail: si "flutter build ... | tee" falla, el paso falla ahí mismo (no más adelante).
     defaults:
       run:
@@ -466,6 +468,7 @@ jobs:
     needs: staging
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40 # normal: 8 a 15 min
     defaults:
       run:
         shell: bash

@@ -72,6 +72,11 @@ jobs:
           curl -fsSL --retry 3 https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash | bash -s -- 1.7.7 "$RUNNER_TEMP"
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
 
+      # El CI publica todas las funciones en cada envío: sin versión exacta, la del pánico cambiaría de librería sola.
+      - name: Librerías de las funciones de servidor con versión exacta
+        if: ${{ !cancelled() }}
+        run: python3 ci/barrera/librerias_fijas.py supabase/functions
+
       - uses: denoland/setup-deno@v2
         if: ${{ !cancelled() }}
         with:

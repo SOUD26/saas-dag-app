@@ -2,7 +2,7 @@
 // activos de la empresa (nunca al súper admin ni a quien lo disparó). Repite cada 3 min, máximo 5 rondas.
 // La despierta pg_cron (private.panic_escalate_tick). Secretos: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM.
 // Sin ellos no hace nada (y no gasta rondas).
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

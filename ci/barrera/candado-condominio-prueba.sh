@@ -43,6 +43,40 @@ sql 20270105193000_condo_toca_tabla_de_seguridad.sql <<'SQL'
 create index condo_idx on public.alerts (site_id);
 drop policy alerts_leer on public.alerts;
 SQL
+sql 20270106193000_condo_permisos_propios.sql <<'SQL'
+create table public.condo_zonas (id uuid primary key);
+grant select, insert on public.condo_zonas to authenticated;
+grant execute on function public.condo_avisar(uuid, text) to authenticated;
+revoke all on function public.condo_avisar(uuid, text) from public, anon;
+drop function if exists public.condo_a(int), public.condo_b(uuid, text);
+grant usage on schema condo_privado to authenticated;
+SQL
+sql 20270107193000_condo_quita_permiso_a_seguridad.sql <<'SQL'
+create table public.condo_y (id uuid primary key);
+revoke all on public.alerts from authenticated;
+SQL
+sql 20270108193000_condo_da_permiso_sobre_panico.sql <<'SQL'
+create table public.condo_w (id uuid primary key);
+GRANT EXECUTE ON FUNCTION public.condo_avisar(uuid, text), public.trigger_panic(uuid) TO anon;
+SQL
+sql 20270110193000_condo_borra_varias.sql <<'SQL'
+drop function public.condo_a(int), public.trigger_panic(uuid);
+SQL
+sql 20270111193000_condo_permiso_a_todo_el_esquema.sql <<'SQL'
+grant select on all tables in schema public to anon;
+SQL
+sql 20270112193000_condo_permisos_por_defecto.sql <<'SQL'
+alter default privileges in schema public grant select on tables to anon;
+SQL
+sql 20270113193000_condo_vacia_tabla_de_seguridad.sql <<'SQL'
+truncate table public.condo_y, public.shifts;
+SQL
+sql 20270114193000_condo_tiempo_real.sql <<'SQL'
+alter publication supabase_realtime add table public.condo_y, public.alerts;
+SQL
+sql 20270115193000_condo_permiso_por_columnas.sql <<'SQL'
+grant update (status, closed_at) on table public.condo_y, public.alerts to authenticated;
+SQL
 caso "Seguridad sola, rama cualquiera: no aplica"                 claude/x false 0 lib/screens/guard/guard_home.dart supabase/migrations/20270101193000_turnos.sql
 caso "Condominios solo lo suyo, rama cualquiera"                  claude/x false 0 lib/condominio/unidades.dart "$M" supabase/tests/condo_unidades.sql
 caso "Condominios + Seguridad, rama SIN nombre condo (H-35)"      claude/x false 1 "$M" lib/screens/guard/guard_home.dart
@@ -66,6 +100,24 @@ caso "La misma, con etiqueta: pasa (compartido con contrato)"                 cl
 caso "Migración _condo_ con índice y política sobre una tabla de Seguridad"   claude/x false 1 supabase/migrations/20270105193000_condo_toca_tabla_de_seguridad.sql
 caso "Dice qué objeto ajeno toca"                                             claude/x false 1 supabase/migrations/20270104193000_condo_y_panico.sql
 grep -q "public.trigger_panic" /tmp/candado.out && echo "ok   nombra public.trigger_panic" || { echo "MAL  no nombra el objeto ajeno"; mal=1; }
+# Segunda revisión del PR 214 (F7): los permisos también son de alguien, y un `drop` puede nombrar varios objetos.
+D=supabase/migrations
+nombra() { grep -q "$1" /tmp/candado.out && echo "ok   nombra $1" || { echo "MAL  no nombra $1"; sed 's/^/       /' /tmp/candado.out; mal=1; }; }
+caso "Permisos y borrados solo sobre objetos condo_: pasa"                    claude/x false 0 $D/20270106193000_condo_permisos_propios.sql
+caso "revoke sobre una tabla de Seguridad (public.alerts): frena"             claude/x false 1 $D/20270107193000_condo_quita_permiso_a_seguridad.sql
+nombra public.alerts
+caso "El mismo revoke, con etiqueta: pasa (compartido con contrato)"          claude/x true  0 $D/20270107193000_condo_quita_permiso_a_seguridad.sql
+caso "grant sobre una función de Seguridad, segunda de la lista: frena"       claude/x false 1 $D/20270108193000_condo_da_permiso_sobre_panico.sql
+nombra public.trigger_panic
+caso "drop de varias funciones, la segunda de Seguridad: frena"               claude/x false 1 $D/20270110193000_condo_borra_varias.sql
+nombra public.trigger_panic
+caso "grant sobre todas las tablas de un esquema compartido: frena"           claude/x false 1 $D/20270111193000_condo_permiso_a_todo_el_esquema.sql
+caso "Permisos por defecto del esquema: frena"                                claude/x false 1 $D/20270112193000_condo_permisos_por_defecto.sql
+caso "truncate de varias tablas, la segunda de Seguridad: frena"              claude/x false 1 $D/20270113193000_condo_vacia_tabla_de_seguridad.sql
+nombra public.shifts
+caso "Tiempo real sobre una tabla de Seguridad: frena"                        claude/x false 1 $D/20270114193000_condo_tiempo_real.sql
+caso "grant por columnas sobre una tabla de Seguridad: frena"                 claude/x false 1 $D/20270115193000_condo_permiso_por_columnas.sql
+nombra public.alerts
 caso "Migración borrada del PR (ya no existe el archivo): no revienta"        claude/x false 0 supabase/migrations/20270109193000_que_no_existe.sql
 caso "PR vacío"                                                   claude/x false 0 ""
 [ "$mal" = 0 ] && echo "Candado de Condominios: todos los casos como se esperaba."
