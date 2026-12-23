@@ -117,7 +117,8 @@ declare
   preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json', 'public.site_cover_options'];
   -- R10
   toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep',
-                                          'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do'];
+                                          'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do',
+                                          'public.shift_cover_arrive'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -291,6 +292,21 @@ begin
   r := pg_temp.t(r, 'R10 todo lo que cambia quién va toma el candado' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('hashtextextended\s*\(\s*''cover:', array['private.cover_lock']);
   r := pg_temp.t(r, 'R10 y nadie lo toma por su cuenta, en otro orden' || coalesce(' (' || v || ')', ''), v is null);
+  -- 6.ª vuelta: la llegada decide con el candado en la mano; cada sitio del reloj va aislado; el reloj no espera por un puesto.
+  r := pg_temp.t(r, 'R10 la llegada vuelve a mirar que la cobertura siga en pie después de tomar el candado, y "Llegué" lo toma antes de leer quién cubre',
+    (select p.prosrc ~ 'cover_lock\([^;]*\);\s*if not private\.cover_open\(p_event\) then\s*return false;' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'cover_arrive_do')
+    and (select position('private.cover_lock(' in p.prosrc) between 1 and position('into cov from' in p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'shift_cover_arrive')
+    and (select p.prosrc ~ 'if private\.cover_arrive_do\(' and p.prosrc !~ 'perform private\.cover_arrive_do\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'cover_auto_arrive'));
+  r := pg_temp.t(r, 'R10 el reloj aísla cada sitio y anota el fallo (un sitio no calla a los demás), en sus dos mitades',
+    (select (select count(*) from regexp_matches(p.prosrc, 'exception when others then\s*perform private\.server_error\(', 'g')) >= 3
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_arrival_tick')
+    and (select (select count(*) from regexp_matches(p.prosrc, 'exception when others then\s*perform private\.server_error\(', 'g')) >= 2
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_tick'));
+  r := pg_temp.t(r, 'R10 el reloj no espera por la fila de un puesto',
+    (select p.prosrc ~ 'for key share nowait' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_lock'));
   v := pg_temp.sobran('\mcover_arrived_apply\s*\(', array['private.cover_arrived_alerts', 'private.cover_alert_sync']);
   r := pg_temp.t(r, 'R10 la llegada de quien cubre tiene una sola dueña, y la usan el disparador y el reloj' || coalesce(' (' || v || ')', ''), v is null);
   create function private.zz_copia_camino(p_site uuid) returns void language plpgsql as $f$

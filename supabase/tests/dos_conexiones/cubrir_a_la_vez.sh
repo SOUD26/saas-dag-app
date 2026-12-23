@@ -6,7 +6,12 @@
 # réplica local de pruebas, nunca en staging ni en la base real.
 #   D1. Mandar a otro y "No puedo llegar" casi a la vez (caso 4 del revisor): el envío no nace anulado.
 #   D2. Tarjeta de relevo y cambio por el puesto a la vez (caso 5): nadie recibe "deadlock".
-#   D4. Llegar a la vez que "No puedo llegar" o que lo cambian por otra persona: nadie recibe "deadlock".
+#   D4. Llegar a la vez que "No puedo llegar": nadie recibe "deadlock".
+#   D7. Llegar justo cuando lo cambian por otra persona, por los TRES caminos (turno, puesto y tarjeta de relevo; punto 1
+#       de la 6.ª vuelta): queda como si hubiera pasado en orden. O llegó antes y cuenta en el puesto, o lo cambiaron
+#       antes y lee el rechazo en palabras; nunca queda él contado en el puesto con la otra persona en camino, ni el
+#       caso cerrado solo.
+#   D8. El reloj no espera por la fila de un puesto que otro tiene tomada (menor de la 6.ª vuelta).
 #   D5. Un guarda RECIBE el puesto justo cuando corre el reloj (caso 1 de la 5.ª vuelta): el reloj no pisa el "Cubierto"
 #       con una roja.
 #   D6. El reloj de llegadas y el de la regla a la vez, con 15 coberturas vencidas (caso 3 de la 5.ª vuelta): ninguno
@@ -82,7 +87,8 @@ reglas() {
        and a.case_state <> 'closed'
        and exists (select 1 from private.post_guards('$GARITA') g where g.counts and (g.ends_at is null or g.ends_at > now()))
     union all
-    select 'van ' || count(*) || ' y el cupo es $1' from private.post_on_way('$S', '$GARITA') having count(*) > $1) z"
+    select 'van ' || count(*) || ' y el cupo es $1' from private.post_on_way('$S', '$GARITA') having count(*) > $1
+) z"
 }
 # Un rechazo dicho en palabras a quien tocó (sin permiso 42501, dato que no vale 22023, "ya va alguien" CV001, regla del
 # negocio P0001) es una respuesta correcta. Cualquier otro error (interbloqueo 40P01, una restricción de la base que
@@ -124,17 +130,13 @@ done
 t "D2 cambio por el puesto y tarjeta de relevo a la vez: nadie se queda esperando al otro (sin \"deadlock\")$det" $ok
 
 # ── D4: la misma persona marca "Llegué" y "No puedo llegar" casi a la vez (su llegada automática por GPS se cruza con su
-# toque), y mientras llega la cambian por otra: ninguna petición se queda esperando a la otra.
+# toque): ninguna petición se queda esperando a la otra.
 ok=1; det=""
-for i in 1 2 3 4 5 6; do
+for i in 1 2 3; do
   sitio 1 0
   a="$(como "$SUP" 0 "select public.site_cover_open(p_site => '$S', p_covered_by => '$PEDRO', p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA')")"
   T="$(q -c "select o.shift_id from private.post_on_way('$S', '$GARITA') o")"
-  if [ $((i % 2)) = 0 ]; then
-    como "$PEDRO" 0.1 "select public.cover_cant_arrive('$T', 'averia')" > "$TMP/a" &
-  else
-    como "$SUP2" 0.1 "select public.site_cover_open(p_site => '$S', p_covered_by => '$JUAN', p_until => now() + interval '4 hours', p_note => 'Va Juan', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => true)" > "$TMP/a" &
-  fi
+  como "$PEDRO" 0.1 "select public.cover_cant_arrive('$T', 'averia')" > "$TMP/a" &
   como "$PEDRO" 0.1 "select public.shift_cover_arrive('$T', 14.6, -90.5)" > "$TMP/b"
   wait; relojes
   m="$(reglas 1)"
@@ -142,7 +144,69 @@ for i in 1 2 3 4 5 6; do
     ok=0; det=" (vuelta $i: uno=$(cut -c1-120 "$TMP/a"); llega=$(cut -c1-120 "$TMP/b"); $m)"
   fi
 done
-t "D4 llegar a la vez que \"No puedo llegar\" o que lo cambian: ninguna petición se queda esperando a la otra$det" $ok
+t "D4 llegar a la vez que \"No puedo llegar\": ninguna petición se queda esperando a la otra$det" $ok
+
+# ── D7: Sahir va a cubrir y marca "Llegué" justo cuando Segundo lo cambia por otra persona. Por los tres caminos:
+# 1 = por el TURNO (shift_cover), 2 = por el PUESTO (site_cover_open), 3 = TARJETA de relevo (relief_decide: va Segundo).
+# Solo valen los dos finales que tendría en orden:
+#   A) llegó primero: su cobertura sigue en pie, cuenta en el puesto, la alerta dice "Cubierto" con él y nadie le dice
+#      "Ya no vaya" (después, por el puesto o la tarjeta sí se puede mandar a alguien a relevarlo; por el turno se rechaza);
+#   B) lo cambiaron primero: lee "Usted no está cubriendo este turno.", no cuenta en el puesto y va la otra persona.
+# Lo que pasaba: su llegada se marcaba igual, quedaba contado en el puesto con "Ya no vaya" en su teléfono y el caso cerrado.
+for camino in 1 2 3; do
+  ok=1; det=""; cruces=0
+  for i in 1 2 3 4 5 6; do
+    case $camino in
+      1) sitio 1 1
+         a="$(como "$SUP" 0 "select public.shift_cover('$TURNO', null, null, 'Voy yo', now() + interval '10 minutes')")"
+         CAMBIO="select public.shift_cover('$TURNO', '$JUAN', null, 'Va Juan', now() + interval '10 minutes', true)"; OTRO="Juan";;
+      2) sitio 1 0
+         a="$(como "$SUP" 0 "select public.site_cover_open(p_site => '$S', p_covered_by => null, p_until => now() + interval '4 hours', p_note => 'Voy yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA')")"
+         CAMBIO="select public.site_cover_open(p_site => '$S', p_covered_by => '$JUAN', p_until => now() + interval '4 hours', p_note => 'Va Juan', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => true)"; OTRO="Juan";;
+      3) sitio 1 0
+         a="$(como "$SUP" 0 "select public.relief_decide('$GARITA', 'supervisor', 'voy yo')")"
+         CAMBIO="select public.relief_decide('$GARITA', 'supervisor', 'voy yo', true)"; OTRO="Segundo";;
+    esac
+    read -r T EV <<<"$(q -c "select o.shift_id || ' ' || o.event_id from private.post_on_way('$S', '$GARITA') o where o.user_id = '$SUP'")"
+    como "$SUP2" 0.1 "$CAMBIO" > "$TMP/a" &
+    como "$SUP" "0.1$((RANDOM % 5))" "select public.shift_cover_arrive('$T', 14.6, -90.5)" > "$TMP/b"
+    wait; relojes
+    m="$(reglas 1)"; v="$(van)"; llega="$(cat "$TMP/b")"; cambia="$(cat "$TMP/a")"
+    read -r enpuesto sigue yanovaya marcada estado <<<"$(q -F' ' -c "select
+      (select count(*) from private.post_guards('$GARITA') g where g.counts and g.guard_id = '$SUP'),
+      private.cover_open('$EV'),
+      (select count(*) from public.push_outbox o where o.user_id = '$SUP' and o.title like '%Ya no vaya%' and o.data ->> 'site_id' = '$S'),
+      (select count(*) from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = '$EV'),
+      (select coalesce(a.cover_state, '-') || '/' || a.case_state || '/' || coalesce(a.cover_name, '-') from public.alerts a where a.id = '$ALERTA')")"
+    mal=""
+    if [ "$llega" = "ok" ]; then
+      [ "$enpuesto $sigue $yanovaya $marcada" = "1 t 0 1" ] && [ "${estado%%/*}" = "cubierto" ] && [ "${estado##*/}" = "Sahir" ] \
+        || mal="llegó, pero: en el puesto=$enpuesto, su cobertura sigue=$sigue, le dijeron Ya no vaya=$yanovaya, alerta=$estado"
+      if [ "$camino" = 1 ]; then echo "$cambia" | grep -q "22023:" || mal="$mal; por el turno el cambio debía rechazarse: $(echo "$cambia" | cut -c1-100)"; fi
+    else
+      cruces=$((cruces + 1))
+      echo "$llega" | grep -q "42501: Usted no está cubriendo este turno" || mal="rechazo sin palabras: $(echo "$llega" | cut -c1-120)"
+      [ "$enpuesto $sigue $marcada" = "0 f 0" ] && [ "$v" = "$OTRO" ] && [ "$cambia" = "ok" ] && [ "$estado" = "en_camino/open/$OTRO" ] \
+        || mal="$mal lo cambiaron, pero: en el puesto=$enpuesto, su cobertura sigue=$sigue, llegada marcada=$marcada, van=$v, alerta=$estado, cambio=$(echo "$cambia" | cut -c1-80)"
+    fi
+    if [ -n "$mal" ] || [ -n "$m" ] || [ "${estado#*/closed/}" != "$estado" ] || [ "$a" != "ok" ] || grep -qi "deadlock" "$TMP/a" "$TMP/b" || [ -n "$(malo "$cambia")" ]; then
+      [ $ok = 1 ] && det=" (vuelta $i: $mal; $m; inicio=$a)"
+      ok=0
+    fi
+  done
+  t "D7 camino $camino (1 turno, 2 puesto, 3 tarjeta): llegar justo cuando lo cambian queda como en orden, 6 veces$det" $ok
+done
+
+# ── D8: otro tiene tomada la fila de un puesto (una recepción lenta) y corre el reloj: no se queda esperando.
+sitio 1 0
+a="$(como "$SUP" 0 "select public.site_cover_open(p_site => '$S', p_covered_by => '$PEDRO', p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA')")"
+q -c "begin; select 1 from public.site_posts where id = '$GARITA' for update; select pg_sleep(3); commit;" >/dev/null &
+sleep 0.5
+ini=$(date +%s%N); q -c "select private.cover_lock('$S', false)" > "$TMP/a"; q -c "select private.cover_arrival_tick()" > "$TMP/b"; ms=$(( ($(date +%s%N) - ini) / 1000000 ))
+wait
+libre="$(q -c "select private.cover_lock('$S', false)")"
+ok=1; [ "$(cat "$TMP/a")" = "f" ] && [ "$ms" -lt 2000 ] && [ "$libre" = "t" ] && ! grep -q ERROR "$TMP/b" || ok=0
+t "D8 el reloj no espera por la fila de un puesto tomada por otro (tardó $ms ms; candado=$(cat "$TMP/a"); después=$libre)" $ok
 
 # ── D5: Sahir va a cubrir y el relevo RECIBE el puesto justo cuando corre el reloj. La recepción tarda en guardarse
 # (1 s) y el reloj arranca en medio. El puesto tiene guarda: la alerta no puede quedar roja "ya no va nadie".
