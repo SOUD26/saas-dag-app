@@ -211,3 +211,45 @@ Causa que arregla: el pánico del guarda viajaba por la cola de todos los regist
 | `cuando_se_pueda` | nace amarilla | se cierra | amarillo | Cuando puedas | Para revisar cuando pueda |
 
 Pruebas: `supabase/tests/que_urge_una_sola_regla.sql`, `test/que_urge_una_sola_regla_test.dart`, simulacro paso 14 y `auditoria/locales/pendientes-2-cierre-y-cobertura.js` (194-8 y 197-1).
+
+## SOS en ruta: el pánico del supervisor y del administrador va por la persona (2026-12-23; migración `20261223064300_sos_en_ruta`)
+Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?" aunque estuviera en la calle; el pánico quedaba a nombre de ese sitio, la llegada se medía contra el radio del sitio y la cadena salía de ese sitio. El administrador no tenía botón. El pánico del guarda **no cambia**: sigue por su sitio.
+
+### Reglas (S1 a S8)
+- **S1. Por la persona.** El SOS del supervisor y del administrador no pide sitio y no queda a nombre de ninguno (`panic_events.site_id` vacío = "en ruta"). El aviso dice "SOS del supervisor <nombre>" o "SOS del administrador <nombre>". Si una app anterior manda un sitio, se ignora: va por la persona.
+- **S2. Dónde está.** El pánico sale al apretar, sin esperar al GPS, con la última lectura del teléfono, su hora y su precisión. Mientras siga abierto, el teléfono de quien lo envió manda su posición cada 20 s (con la app abierta). Todos ven la **última**, con su hora y su precisión; sin ninguna, dice "Sin ubicación".
+- **S3. A quién le suena, al instante.** Del supervisor: monitoreo, administradores y los demás supervisores de la empresa. Del administrador: supervisores, monitoreo y los demás administradores. No hay espera de 2 min: nadie más queda por avisar. Los SMS de respaldo van a la misma lista.
+- **S4. Quién ayuda.** Cualquier supervisor o administrador de la empresa puede tocar "VOY EN CAMINO" y "LLEGUÉ"; monitoreo atiende a distancia. Nunca quien lo envió (regla del PR 210, sin cambios).
+- **S5. "Llegué" se mide contra la persona.** Contra la última posición de quien pidió auxilio; si se movió, cuenta la más reciente. Vale a 100 m o menos; si esa posición es imprecisa, el margen crece hasta su precisión, con tope de 500 m. Si la persona nunca tuvo ubicación, la llegada se acepta con el GPS de quien llega y el caso dice que no se pudo comparar.
+- **S6. Quién cierra.** El del supervisor, la administración (como siempre). El del administrador, **otro** administrador. Si es el único administrador activo de la empresa, lo cierra él mismo y queda escrito "cerrado por quien lo envió (único administrador)".
+- **S7. Quién lo ve.** Los mismos de S3, en sus listas, su número y la franja roja. El súper admin no (como todo pánico).
+- **S8. El botón del administrador.** El administrador tiene el mismo SOS que el supervisor (mantener 2 s), en la web y en el APK.
+
+### Requisitos (botón, pantalla, rol, prueba)
+| # | Hecho que lo dispara | Qué se ve y dónde | Rol | Prueba |
+|---|---|---|---|---|
+| E1 | SOS 2 s del supervisor | No pregunta el sitio. Pantalla viva "ENVIANDO… / RECIBIDO" de siempre | Supervisor (APK y web) | `sos_en_ruta_test.dart`; Redmi paso 1 |
+| E2 | SOS 2 s del administrador | Botón SOS en su barra; lo mismo que E1 | Administrador (web y APK) | `sos_en_ruta_test.dart`; simulacro; SG paso 2 |
+| E3 | Llega el pánico | Pantalla roja "SOS DEL SUPERVISOR / ADMINISTRADOR", nombre, "En ruta", y "Ubicación de <nombre> · 14:02 · precisión 12 m" con el botón del mapa | Supervisores, monitoreo, administradores | `sos_en_ruta.sql` A1-A6, `sos_en_ruta_test.dart`; SG paso 3 |
+| E4 | La persona se mueve | La hora y la posición del botón cambian solas | Los de E3 | `sos_en_ruta.sql` P1-P5; Redmi paso 4 |
+| E5 | "LLEGUÉ" junto a la persona | "LA AYUDA LLEGÓ"; lejos: "Está a N m de <nombre>" | Supervisor, administrador | `sos_en_ruta.sql` L1-L6; Redmi paso 5 |
+| E6 | Cerrar el caso | El de un administrador lo cierra otro; el único administrador sí puede y queda escrito | Administrador | `sos_en_ruta.sql` C1-C4 |
+
+### Quién abre, quién cierra, a quién le llega
+| Evento | Lo abre | Lo cierra | A quién le llega y cómo se sabe | Sin teléfono / sin señal / sin permiso |
+|---|---|---|---|---|
+| SOS en ruta | Supervisor o administrador (`trigger_panic`, cola `PanicOutbox`) | S6 | S3, al instante; acuse en "A quién se avisó" del caso | Sin internet: SMS a la lista de S3 (APK). Web: no hay SMS y lo dice. Si nadie de la lista tiene dónde oír, queda dicho en el caso y se repite cada 5 min |
+| Posición de la persona | Su teléfono, cada 20 s con la app abierta (`panic_position`) | El cierre del pánico | La leen los de S3 en la pantalla roja y en el caso | Con la app cerrada o sin GPS no se actualiza: por eso se muestra la hora de la última |
+| "Llegué" | Supervisor o administrador (`panic_arrive`) | Cierre del caso | Quien pidió auxilio ve "LA AYUDA LLEGÓ" | Sin GPS de quien llega: no se acepta y dice por qué (como hoy) |
+
+### Una regla, un dueño
+- **¿Este pánico es en ruta?** `panic_events.site_id is null`. Lo decide `private.panic_create` al nacer: el de supervisor y administrador siempre.
+- **A quién le suena / a quién va el SMS:** las de siempre, `private.panic_audience` y `private.panic_sms_chain`; las dos leen la lista de la empresa en `private.panic_route_people`.
+- **Última posición de la persona:** `public.panic_position` es la única que escribe `panic_events.pos_*`.
+- **Contra qué se mide la llegada y con qué margen:** `private.panic_target(evento)`; la usa `panic_arrive`.
+- **¿Un supervisor ve o atiende una alerta?** `private.supervisor_sees_alert(a)` (su sitio, o un SOS en ruta de su empresa). La usan `case_can_act`, `alert_respond`, `alert_guard_name`, `case_files` y los permisos de lectura.
+- **¿Puede cerrar su propio pánico?** `private.panic_own_alert` (PR 210) sigue siendo la única pregunta; la excepción del único administrador vive en `private.panic_sole_admin`.
+
+**Datos personales nuevos** (para `registro-datos-legal`): ubicación, hora y precisión del supervisor o administrador mientras su SOS está abierto (solo la última; se deja de recibir al cerrarse).
+
+**Publicación:** primero la migración, después web y APK. Una app anterior sigue funcionando: manda el sitio y se ignora; no manda posición después de apretar.
