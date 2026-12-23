@@ -132,7 +132,7 @@ do $$
 declare
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); sup3 uuid := gen_random_uuid();
   uid uuid; x record; j jsonb; j2 jsonb; r text := ''; c text; k text; kk text; t uuid; v public.shift_verifications; h public.post_handovers; h2 public.post_handovers;
-  caso text; n int; m int; e uuid; b boolean;
+  caso text; n int; m int; e uuid; b boolean; v_min int; k_a uuid; k_b uuid;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Ajustes');
   foreach uid in array array[adm, sup, sup2, sup3] loop
@@ -326,6 +326,24 @@ begin
   h := pg_temp.acta(x.b, x.garita, 'reception', now() - interval '290 minutes', '{"age_s":17400}');
   r := pg_temp.t(r, 'W11 el aviso a quien perdió el puesto dice esa hora', exists (select 1 from public.site_log where site_id = x.s and body like '%(puesto lleno)%'
     and position(' a las ' || private.hora(co, now() - interval '290 minutes') || ' ' in body) > 0 and happened_at = now() - interval '290 minutes'));
+  -- El puesto manda: el teléfono con el que recibió es el del turno, con señal o con un acta que entró tarde. Otro teléfono suyo no se lo queda.
+  foreach v_min in array array[0, 45] loop
+    x := pg_temp.sitio(co, sup, 60, true);
+    k_a := gen_random_uuid();
+    k_b := gen_random_uuid();
+    perform pg_temp.como(x.b);
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => x.porton, p_kind => 'reception', p_items => '[]'::jsonb,
+      p_happened_at => now() - make_interval(mins => v_min), p_phone_key => k_a);
+    execute 'reset role';
+    r := pg_temp.t(r, 'W14 recibir (hace ' || v_min || ' min) deja su teléfono como el del turno',
+      exists (select 1 from private.guard_duty_phone where guard_id = x.b and phone_key = k_a));
+    perform pg_temp.como(x.b);
+    perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 10, 80, false, '{}'::jsonb, false, k_b);
+    execute 'reset role';
+    r := pg_temp.t(r, 'W15 otro teléfono suyo (acta de hace ' || v_min || ' min) no se queda con el turno y sale la amarilla',
+      exists (select 1 from private.guard_duty_phone where guard_id = x.b and phone_key = k_a)
+      and (select count(*) from public.alerts where guard_id = x.b and title = 'Guarda en otro teléfono' and severity = 'yellow') = 1);
+  end loop;
   -- El candado de teléfonos no se salta atrasando el reloj para parecer un registro sin señal.
   x := pg_temp.sitio(co, sup, 60, true);
   update public.companies set phones_required = true where id = co;

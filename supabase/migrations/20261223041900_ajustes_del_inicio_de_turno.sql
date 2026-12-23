@@ -229,8 +229,7 @@ declare
   v_token text := encode(extensions.gen_random_bytes(32), 'hex');
 begin
   -- Al supervisor o administrador solo mientras cubre un puesto o tiene una llegada por avisar: con ella su teléfono reporta que llegó y que
-  -- sigue ahí. No le sirve
-  -- para el pánico (private.panic_by_ticket exige guarda).
+  -- sigue ahí. No le sirve para el pánico (private.panic_by_ticket exige guarda).
   if private.user_role() is distinct from 'guard'
      and not (coalesce(private.user_role()::text in ('supervisor', 'company_admin'), false)
               and (exists (select 1 from private.my_covers(v_uid) k where k.arrived_at is not null) or private.cover_arrival_due(v_uid))) then
@@ -739,6 +738,10 @@ begin
   if p_kind = 'reception' then perform private.duty_phone_guard(p_phone_key); end if;
   select * into rec from private.submit_handover_do(p_post_id, p_kind, p_items, p_note, p_device_id, p_shift_id, p_orders_seen, p_lat, p_lng,
                                                     p_client_id, v_at, private.is_offline(v_at));
+  -- El teléfono con el que recibe queda como el del turno: otro teléfono suyo no se lo puede quedar en silencio.
+  if p_kind = 'reception' and private.user_role() = 'guard' then
+    perform private.duty_phone_check((select auth.uid()), p_phone_key, null);
+  end if;
   -- Igual que al iniciar turno: una hora que no se puede comprobar queda "Hora por revisar" si de ella sale la llegada.
   if not v_sure then
     select * into v_arrival from public.shift_events e where e.event = 'arrival' and e.source_id = rec.r_id;
