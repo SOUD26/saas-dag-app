@@ -500,7 +500,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                               : back
                                   ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
                               : cover == 'en_camino'
-                                  ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}'
+                                  ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}${alertCoverSender(a) == null ? '' : ' · lo mandó ${alertCoverSender(a)}'}'
                               : cover == 'cubierto'
                                   ? '$sub · Cubierto: ${a['cover_name'] ?? ''} · lo decide el administrador'
                               : cover == 'tarde'

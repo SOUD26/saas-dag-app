@@ -23,6 +23,11 @@
 --   R7 "¿Desde cuándo vale una llegada a un turno?" (2 h antes): dueña private.arrival_from. Nadie más pone en una misma
 --      condición el inicio de un turno y 2 horas, se escriba como se escriba (pg_temp.copia_ventana). Excepción: la pausa entre los dos
 --      turnos de un turno doble (R16), otra regla. No ve: las 2 h guardadas antes en una variable, ni lo que calcule la app en lib/.
+--   R9 "¿Quién va en camino a este puesto?" y "¿quién puede mandar a cubrir / cambiar a quien va?" (23 dic): dueñas
+--      private.post_on_way, private.cover_sender y private.cover_can_replace. Quien guarda (shift_cover_do) pregunta a la
+--      primera antes de anotar a nadie; las listas (site_cover_options, site_cover_shifts, relief_status) dicen quién va con
+--      private.post_on_way_json; y todo lo que deja cubrir o listar a quién mandar pregunta a cover_sender. Nadie más escribe
+--      el código del rechazo (CV001) ni decide por su cuenta que monitoreo puede mandar.
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
 --      private.shift_cover_refusal. Nadie más escribe la lista de estados que admiten cubrir, ni los textos del rechazo, ni le
 --      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los seis que antes tenían su copia
@@ -101,6 +106,11 @@ declare
   duenas_cubrir constant text[] := array['private.shift_cover_refusal'];
   preguntan_cubrir constant text[] := array['private.shift_cover_do', 'public.site_cover_shifts', 'private.site_punctuality',
     'public.alert_contacts', 'private.shift_apply', 'public.relief_decide'];
+  -- R9
+  preguntan_camino constant text[] := array['private.shift_cover_do', 'private.post_on_way_json'];
+  dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
+  preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
+    'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_alerts', 'private.panic_help_tick'];
@@ -230,6 +240,25 @@ begin
     r := pg_temp.t(r, 'S8 no confunde con la ventana: ' || v, coalesce(pg_temp.copian_ventana(duenas_ventana), '') not like '%zz_copia_ventana%');
   end loop;
   r := pg_temp.t(r, 'S4 una función que llama a la dueña no es copia', pg_temp.usan(pat_cola, duenas_cola) not like '%zz_copia_titular%');
+
+  -- R9
+  v := pg_temp.sobran('\mpost_on_way\s*\(', preguntan_camino);
+  r := pg_temp.t(r, 'R9 quien guarda una cobertura pregunta quién va en camino a la dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran('\mpost_on_way_json\s*\(', dicen_camino);
+  r := pg_temp.t(r, 'R9 las listas de qué cubrir y la tarjeta de relevo dicen quién va en camino' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran('\mcover_sender\s*\(', preguntan_quien_manda);
+  r := pg_temp.t(r, 'R9 todo lo que deja mandar a cubrir pregunta quién puede mandar a la dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('CV001', array['private.shift_cover_do']);
+  r := pg_temp.t(r, 'R9 solo quien guarda rechaza "ya va alguien en camino"' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('monitor_company\s*\(\)[^;]{0,200}cover|cover[^;]{0,200}monitor_company\s*\(\)', array['private.cover_sender']);
+  r := pg_temp.t(r, 'R9 nadie más decide que monitoreo puede mandar a cubrir' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_copia_camino(p_site uuid) returns void language plpgsql as $f$
+  begin
+    if exists (select 1 from public.shift_events e where e.site_id = p_site and e.needs_arrival) then
+      raise exception 'ya va alguien' using errcode = 'CV001';
+    end if;
+  end $f$;
+  r := pg_temp.t(r, 'S11 detecta a quien rechaza "ya va alguien en camino" por su cuenta', pg_temp.usan('CV001', array['private.shift_cover_do']) like '%zz_copia_camino%');
 
   raise exception E'\nINFORME:%', r;
 end $$;

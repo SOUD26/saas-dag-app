@@ -296,6 +296,7 @@ begin
   perform pg_temp.como(sup);
   perform public.shift_cover(t1, x.pedro, null, 'Lo mando yo', now() + interval '10 minutes');
   reset role;
+  perform pg_temp.pasan(x.s, 1);  -- lo mandaron hace un minuto (en la prueba todo ocurre en el mismo instante)
   perform pg_temp.como(sup2);
   begin
     perform public.shift_cover(t1, x.juan, null, 'Lo mando yo', now() + interval '10 minutes');
@@ -311,7 +312,8 @@ begin
   r := pg_temp.t(r, 'C6b confirmado: va Juan, el turno queda cubierto por él y a Pedro se le avisa',
     (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan and private.shift_state(t1) ->> 'state' = 'cubierto_camino'
     and private.shift_facts(t1) ->> 'covered_by' = x.juan::text
-    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb and pg_temp.avisos(x.pedro, 'cover_off:%') >= 1);
+    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb and pg_temp.avisos(x.pedro, 'cover_off:%') >= 1
+    and exists (select 1 from public.audit_log l where l.action = 'shift_cover_stood_down' and l.target_user = x.pedro and l.actor = sup2));
   j := pg_temp.opciones(sup, x.s);
   r := pg_temp.t(r, 'C6c la lista de turnos también dice quién va', j -> 'shifts' -> 0 -> 'on_way' ->> 'name' = 'Juan');
 

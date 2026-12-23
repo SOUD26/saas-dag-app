@@ -185,8 +185,14 @@ void main() {
   }
 
   // El pánico nunca se bloquea (R4): un aviso corto, por largo que sea, no tapa el SOS ni se queda con su toque.
-  for (final pad in const [0.0, 48.0]) {
-    testWidgets('con un aviso largo en pantalla, mantener el SOS del supervisor responde (barra de gestos $pad)', (t) async {
+  // Desde el PR 212 el administrador también tiene SOS: vale lo mismo para él.
+  for (final (rol, quien, pad) in const [
+    (AppRole.supervisor, 'supervisor', 0.0),
+    (AppRole.supervisor, 'supervisor', 48.0),
+    (AppRole.companyAdmin, 'administrador', 0.0),
+    (AppRole.companyAdmin, 'administrador', 48.0),
+  ]) {
+    testWidgets('con un aviso largo en pantalla, mantener el SOS del $quien responde (barra de gestos $pad)', (t) async {
       const largo = 'No se pudo guardar: sigue contando como que usted está en el puesto. Revise su conexión e intente de nuevo.';
       t.view.physicalSize = const Size(360, 800);
       t.view.devicePixelRatio = 1;
@@ -202,7 +208,7 @@ void main() {
           bottomNavigationBar: AppNavBar(
             selected: 0,
             onSelect: (_) {},
-            leading: const SosNavItem(role: AppRole.supervisor),
+            leading: SosNavItem(role: rol),
             items: const [
               AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio'),
               AppNavItem(id: 1, icon: LineIcons.bell, label: 'Alertas'),

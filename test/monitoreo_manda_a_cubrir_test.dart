@@ -89,4 +89,32 @@ void main() {
       await FakeSupabase.closeScreen(t);
     });
   }
+
+  // "Queda quién lo mandó y el supervisor del sitio lo ve en la fila" (Isaac, 23 dic).
+  testWidgets('el supervisor ve en la fila quién va y que lo mandó otra persona', (t) async {
+    t.view.physicalSize = const Size(360, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    Map<String, dynamic> fila(String id, String mando) => {
+          'id': id, 'site_id': 's1', 'post_id': 'p1', 'guard_id': null, 'source': 'relief', 'severity': 'yellow',
+          'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
+          'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
+          'case_state': 'open', 'response_kind': 'on_way', 'response_name': mando, 'resolved_at': null,
+          'cover_state': 'en_camino', 'cover_name': 'Juan',
+        };
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: SiteAlertsCard(testRole: 'supervisor', testRows: [fila('a1', 'Ana Monitoreo'), fila('a2', 'Juan')]),
+        ),
+      ),
+    ));
+    await settle(t);
+    await t.tap(find.textContaining('Atendidas en 48 h'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('En camino: Juan · lo mandó Ana Monitoreo'), findsOneWidget);
+    expect(find.textContaining('lo mandó Juan'), findsNothing, reason: 'si va él mismo no se repite su nombre');
+    expect(narrowTexts(t), isEmpty);
+  });
 }

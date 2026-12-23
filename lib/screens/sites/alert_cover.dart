@@ -39,10 +39,18 @@ bool alertOffersReplace(Map<String, dynamic>? a, String role) =>
 /// Cómo se llama cubrir para quien mira.
 String alertCoverLabel(String role) => role == 'monitor' ? 'Mandar a alguien' : AlertCoverButton.label;
 
+/// Quién mandó a quien va en camino, si no se mandó solo (`response_name` = quien lo decidió; lo pone el servidor al
+/// guardar la cobertura). Así el supervisor del sitio ve que fue monitoreo u otra persona.
+String? alertCoverSender(Map<String, dynamic> a) {
+  final by = (a['response_name'] as String?)?.trim() ?? '';
+  if (a['cover_state'] != 'en_camino' || a['response_kind'] != 'on_way' || by.isEmpty || by == a['cover_name']) return null;
+  return by;
+}
+
 /// Qué decirle a quien abre una alerta de puesto que no tiene guarda, según cómo va su cobertura (`alerts.cover_state`).
 /// Quien cubre cuenta como el guarda desde que llega (contrato de turnos, R17): con alguien ahí no se dice "sin guarda".
 String alertPostHint(Map<String, dynamic> a) => switch (a['cover_state']) {
-      'en_camino' => '${a['cover_name'] ?? 'Alguien'} ya va en camino a cubrir el puesto. Si no llega a la hora que dijo o avisa '
+      'en_camino' => '${a['cover_name'] ?? 'Alguien'} ya va en camino a cubrir el puesto${alertCoverSender(a) == null ? '' : ' (lo mandó ${alertCoverSender(a)})'}. Si no llega a la hora que dijo o avisa '
           'que no puede llegar, la alerta vuelve a rojo.',
       'cubierto' => 'El puesto ya tiene quien lo cubre. La alerta sigue abierta hasta que un guarda lo reciba o se cierre el caso.',
       'tarde' => 'Quien iba a cubrir no llegó o avisó que no puede llegar: el puesto sigue sin guarda. Se puede mandar a otra persona.',

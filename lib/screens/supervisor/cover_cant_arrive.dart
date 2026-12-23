@@ -187,13 +187,8 @@ Future<bool> askCantArrive(BuildContext context, {required String shiftId, Strin
     ),
   );
   if (ok != true || !context.mounted) return false;
-  final CantArriveResult r;
-  try {
-    r = await CantArriveOutbox.add(shiftId: shiftId, reason: reason, note: note.trim().isEmpty ? null : note.trim());
-  } catch (e) {
-    if (context.mounted) await _tell(context, 'No se pudo guardar el aviso', 'Vuelva a intentarlo o avise por teléfono.');
-    return false;
-  }
+  // Sin señal no falla: queda guardado (waiting). Si ni siquiera se pudo guardar en el teléfono, el error sigue su camino.
+  final r = await CantArriveOutbox.add(shiftId: shiftId, reason: reason, note: note.trim().isEmpty ? null : note.trim());
   if (!context.mounted) return r.state != CantArriveState.refused;
   switch (r.state) {
     case CantArriveState.sent:

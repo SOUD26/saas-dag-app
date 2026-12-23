@@ -180,7 +180,6 @@ declare
   v_prev uuid;
   v_no text;
   v_sender text;
-  v_at timestamptz := now();
   o record;
   r record;
 begin
@@ -263,20 +262,28 @@ begin
       raise exception '% ya va en camino a cubrir este puesto.', coalesce(o.name, 'Alguien')
         using errcode = 'CV001', hint = 'replace';
     end if;
-    -- Reemplazo confirmado (o quien iba ya no llegó a su hora): deja de ir y se le avisa. La cobertura nueva queda
-    -- anotada después de esa salida.
+    -- Reemplazo confirmado (o quien iba ya no llegó a su hora): deja de ir y se le avisa.
     v_text := coalesce(o.name, 'Quien iba') || ' ya no va a cubrir ' || v_site.name || ': ' || coalesce(v_actor, 'la administración')
               || ' mandó a ' || v_who_name || '. Motivo: ' || v_note;
-    if private.cover_stand_down(o.event_id, v_text, 'manual', now(), v_uid, v_actor, v_role) then
-      perform private.push_enqueue(o.user_id, v_site.company_id, 'alert',
-        '✋ Ya no vaya a ' || v_site.name,
-        'Va ' || v_who_name || ' en su lugar. Lo cambió ' || coalesce(v_actor, 'la administración') || '.',
-        'cover_off:' || o.event_id::text, jsonb_build_object('site_id', v_site.id, 'shift_id', o.shift_id), interval '12 hours');
+    if o.shift_id = p_shift then
+      -- Mismo turno: la cobertura nueva, anotada abajo, ya deja sin efecto a la anterior (así lo lee todo lo demás, y así
+      -- sigue valiendo que quien llegó sin señal ANTES del cambio conserve el puesto: private.cover_was_first). Solo se anota.
+      insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+      values (gen_random_uuid(), v_site.company_id, v_site.id, private.shift_post(p_shift), v_uid, v_actor,
+              private.alert_role_label(v_role), 'relevo', left(v_text, 2000), now());
+      insert into public.audit_log (company_id, actor, action, target_user, detail)
+      values (v_site.company_id, v_uid, 'shift_cover_stood_down', o.user_id, v_site.name || ' · ' || v_text);
+    else
+      -- Iba con su propio turno de cobertura: ese turno termina aquí.
+      perform private.cover_stand_down(o.event_id, v_text, 'manual', now(), v_uid, v_actor, v_role);
     end if;
-    v_at := clock_timestamp();
+    perform private.push_enqueue(o.user_id, v_site.company_id, 'alert',
+      '✋ Ya no vaya a ' || v_site.name,
+      'Va ' || v_who_name || ' en su lugar. Lo cambió ' || coalesce(v_actor, 'la administración') || '.',
+      'cover_off:' || o.event_id::text, jsonb_build_object('site_id', v_site.id, 'shift_id', o.shift_id), interval '12 hours');
   end if;
 
-  v_ev := private.shift_apply(p_shift, 'covered', 'manual', v_at, v_uid, v_note, null, null, null, null, v_actor, v_role,
+  v_ev := private.shift_apply(p_shift, 'covered', 'manual', now(), v_uid, v_note, null, null, null, null, v_actor, v_role,
                               null, null, v_who, v_who_name, v_from, v_kind);
   select cover_arrival_minutes into v_mins from public.companies where id = v_site.company_id;
   perform private.cover_link(v_ev, p_shift, p_eta, v_note, false);
@@ -773,7 +780,8 @@ begin
   if exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id) then
     raise exception 'Usted ya marcó su llegada. Para dejar el puesto use "Me voy".' using errcode = '22023';
   end if;
-  if exists (select 1 from public.shift_events x where x.event = 'cover_ended' and x.ref_id = e.id) then
+  -- Ya no iba (lo dijo antes, o lo cambiaron por otra persona): no hay nada que avisar.
+  if not private.cover_open(e.id) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
   v_why := case p_reason when 'averia' then 'Accidente o avería' when 'emergencia' then 'Emergencia' when 'otro' then v_note end;
