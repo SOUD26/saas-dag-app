@@ -228,7 +228,7 @@ declare
   a public.alerts%rowtype;
   c record;
 begin
-  select e.covered_by_name as who, private.shift_post(e.shift_id) as post into c
+  select e.covered_by_name as who, e.covered_by as by_id, private.shift_post(e.shift_id) as post into c
     from public.shift_events e where e.id = p_event;
   if c.post is null then return; end if;
   for a in
@@ -239,7 +239,7 @@ begin
   loop
     perform private.post_case_filled(a, private.case_admin_closed(a.id, a.source, a.source_id, a.guard_id) is not null,
       'Lo cubre ' || coalesce(c.who, 'el supervisor') || ', que está en el sitio.',
-      'Resuelta: lo cubre ' || coalesce(c.who, 'el supervisor') || ', que está en el sitio.', c.who);
+      'Resuelta: lo cubre ' || coalesce(c.who, 'el supervisor') || ', que está en el sitio.', c.who, c.by_id);
   end loop;
 end $function$
 
@@ -546,7 +546,7 @@ begin
     values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', v_name || ' volvió al sitio. El relevo sigue sin llegar.');
   else
     perform private.post_case_filled(a, private.case_admin_closed(a.id, a.source, a.source_id, a.guard_id) is not null,
-      v_name || ' volvió al sitio: el puesto ya tiene guarda.', 'Resuelta: ' || v_name || ' volvió al sitio.', v_name);
+      v_name || ' volvió al sitio: el puesto ya tiene guarda.', 'Resuelta: ' || v_name || ' volvió al sitio.', v_name, g.guard_id);
   end if;
 end $$;
 revoke all on function private.post_guard_back(uuid, public.alerts) from public, anon, authenticated;
@@ -1260,21 +1260,39 @@ begin
 end $function$
 ;
 
-CREATE OR REPLACE FUNCTION private.post_case_filled(a alerts, p_fault boolean, p_what text, p_note text, p_who text)
+-- ¿El caso lleva la falta de un guarda que debía llegar y no llegó? (p_by: quien acaba de recibir o cubrir). Se mira su origen y todo lo que
+-- se le juntó: "El guarda no ha iniciado su turno" termina dentro de "Puesto sin guarda". Que otro reciba, aunque sea a tiempo, no la borra (R15).
+create function private.case_missing_guard(a public.alerts, p_by uuid) returns boolean
+language sql stable security definer set search_path to '' as $$
+  select exists (
+    select 1 from public.shifts sh
+     where sh.site_id = a.site_id and not sh.cancelled and sh.guard_id is distinct from p_by
+       and sh.starts_at between a.created_at - interval '24 hours' and now()
+       and exists (select 1 from (select a.source, a.source_id
+                                  union all select g.source, g.source_id from public.alert_merged g where g.case_alert = a.id) k
+                    where k.source = 'late_start' and k.source_id in (md5(sh.id::text || '|late')::uuid, md5(sh.id::text || '|30')::uuid))
+       and (select f ->> 'server_at' is null and f ->> 'closed_at' is null from private.shift_facts(sh.id) f))
+$$;
+revoke all on function private.case_missing_guard(public.alerts, uuid) from public, anon, authenticated;
+
+drop function private.post_case_filled(public.alerts, boolean, text, text, text);
+
+CREATE OR REPLACE FUNCTION private.post_case_filled(a alerts, p_fault boolean, p_what text, p_note text, p_who text, p_by uuid)
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 begin
-  -- Ya la tenía el administrador: deja de sonar, pero la decide él (R19). Si no, se cierra sola.
-  if a.source = 'late_start' or a.review_pending or p_fault or a.case_state = 'escalated' then
+  -- Ya la tenía el administrador, o falta alguien que no llegó: deja de sonar, pero lo decide él (R15, R19). Si no, se cierra sola.
+  if a.source = 'late_start' or a.review_pending or p_fault or a.case_state = 'escalated' or private.case_missing_guard(a, p_by) then
     perform private.fault_to_decide(a.id, p_what || ' Falta decidir si fue falta.', p_who);
   else
     update public.alerts set reviewed_at = now(), review_outcome = 'justified', review_note = p_note where id = a.id;
   end if;
 end $function$
 ;
+revoke all on function private.post_case_filled(public.alerts, boolean, text, text, text, uuid) from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION private.shift_end_close()
  RETURNS trigger
@@ -1319,7 +1337,8 @@ begin
                             where l.post_id = new.post_id and l.kind in ('reception', 'delivery') and l.id <> new.id and l.created_at <= new.created_at
                             order by l.created_at desc, l.id desc limit 1) d
              where d.kind = 'delivery' and a.created_at >= d.created_at
-               and coalesce(new.happened_at, new.created_at) <= coalesce(d.happened_at, d.created_at) + interval '5 minutes') then
+               and coalesce(new.happened_at, new.created_at) <= coalesce(d.happened_at, d.created_at) + interval '5 minutes')
+          and not private.case_missing_guard(a, new.actor_id) then
       -- Recibió a tiempo, pero su aviso entró tarde (estaba sin señal): el relevo fue a tiempo y no hay falta que decidir,
       -- aunque el caso ya lo tuviera el administrador. La hora ya viene comprobada (private.entry_at); si no se pudo comprobar, es la de llegada.
       update public.alerts
@@ -1328,7 +1347,7 @@ begin
                            || ', pero su teléfono no tenía señal y el aviso entró tarde. El relevo fue a tiempo: no hay falta que decidir.'
        where id = a.id;
     elsif new.kind = 'reception' then
-      perform private.post_case_filled(a, v_admin, 'Llegó el relevo (' || v_who || '): el puesto ya tiene guarda.', 'Resuelta: llegó el relevo.', v_who);
+      perform private.post_case_filled(a, v_admin, 'Llegó el relevo (' || v_who || '): el puesto ya tiene guarda.', 'Resuelta: llegó el relevo.', v_who, new.actor_id);
     elsif private.case_post_empty(a) and exists (select 1 from private.post_empty(new.post_id)) then
       -- Entregó un puesto que ya estaba solo: sigue solo. La roja no se apaga ni nace otra (R19, un solo caso).
       insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)

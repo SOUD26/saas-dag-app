@@ -128,7 +128,7 @@ end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid; adm uuid; x record; r text := ''; a1 public.alerts%rowtype; a2 public.alerts%rowtype; v text; u uuid;
-  c uuid; n int;
+  c uuid; n int; c2 record;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Puesto Vacío');
   sup := pg_temp.mk('supervisor', co, 'Supervisor V'); adm := pg_temp.mk('company_admin', co, 'Admin V');
@@ -673,6 +673,46 @@ begin
   perform pg_temp.como(x.b); perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb); reset role;
   a2 := pg_temp.roja(x.p);
   r := pg_temp.t(r, 'N6 se había ido antes de entregar: sigue por decidir', private.relief_case_open(a2) and a2.review_pending);
+
+  -- ══ O. El relevo programado (B) nunca llega y recibe otro guarda: la falta de B queda por decidir, haya o no señal (R15) ══
+  -- quien: el que recibe. atraso: su aviso entra tantos minutos después. sube: el caso ya lo tenía el administrador. origen: el caso nació por el turno.
+  for c2 in select * from (values
+      ('O1 recibe otro a tiempo, con el aviso atrasado', 'otro', 47, true, 'puesto', true),
+      ('O2 recibe otro con señal, sin haber subido', 'otro', 0, false, 'puesto', true),
+      ('O3 recibe el programado a tiempo, con el aviso atrasado', 'programado', 47, true, 'puesto', false),
+      ('O4 recibe otro a tiempo con el aviso atrasado, y el caso nació porque B no inició', 'otro', 47, true, 'turno', true),
+      ('O5 lo cubre el supervisor, sin haber subido', 'supervisor', 0, false, 'puesto', true)) v(que, quien, atraso, sube, origen, por_decidir) loop
+    x := pg_temp.sitio(co, sup);
+    u := pg_temp.mk('guard', co, 'Guarda C'); insert into public.guard_sites (guard_id, site_id, company_id) values (u, x.s, co);
+    insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+    values (co, x.s, x.p, x.a, now() - interval '8 hours 50 minutes', now() - interval '50 minutes');
+    insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+    values (co, x.s, x.p, x.b, now() - interval '50 minutes', now() + interval '7 hours')
+    returning id into c;
+    perform pg_temp.mueve(x.p, 'reception', x.a, 8 * 60 + 50); perform pg_temp.mueve(x.p, 'delivery', x.a, 50);
+    if c2.origen = 'turno' then
+      perform private.start_tick(); perform pg_temp.vuelta(x.s);
+    else
+      perform pg_temp.vuelta(x.s); perform private.start_tick();
+    end if;
+    select a.* into a1 from public.alerts a where a.post_id = x.p and private.relief_case_open(a) order by a.created_at, a.id limit 1;
+    update public.alerts set case_state = case when c2.sube then 'escalated' else 'open' end, escalated_at = case when c2.sube then now() end where id = a1.id;
+    if c2.quien = 'supervisor' then
+      insert into public.shift_events (id, company_id, site_id, shift_id, event, via, happened_at, actor_id, covered_by, covered_by_name, cover_kind, needs_arrival)
+      values (gen_random_uuid(), co, x.s, c, 'covered', 'app', now(), sup, sup, 'Supervisor V', 'supervisor', true) returning id into u;
+      insert into public.shift_events (company_id, site_id, shift_id, event, via, happened_at, actor_id, ref_id) values (co, x.s, c, 'cover_arrived', 'app', now(), sup, u);
+      perform private.cover_fills_post(u);
+    else
+      perform pg_temp.como(case when c2.quien = 'otro' then u else x.b end);
+      perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb, p_happened_at => now() - make_interval(mins => c2.atraso),
+                                     p_clock => jsonb_build_object('age_s', c2.atraso * 60));
+      reset role;
+    end if;
+    select * into a2 from public.alerts a where a.id = a1.id;
+    r := pg_temp.t(r, c2.que || case when c2.por_decidir then ': queda por decidir' else ': se cierra sola' end,
+      a1.source = case c2.origen when 'turno' then 'late_start' else 'relief' end and a2.review_pending = c2.por_decidir
+      and (c2.por_decidir or not private.relief_case_open(a2) and a2.review_note like '%fue a tiempo%') and not private.alarm_repeats(a2));
+  end loop;
 
   raise exception E'\nINFORME:%', r;
 end $$;
