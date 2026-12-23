@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../entry_qr/entry_outbox.dart' show EntryOutbox;
 import '../../errors/error_reporter.dart';
+import '../../phone_clock.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 
@@ -87,6 +88,7 @@ class CantArriveOutbox {
           'reason': reason,
           'note': note,
           'at': DateTime.now().toUtc().toIso8601String(),
+          'clock': await PhoneClock.stamp(),
         };
         await _write(key, [for (final x in await _read(key)) if (x['shift_id'] != shiftId) x, item]);
         return _send(key, item);
@@ -113,6 +115,8 @@ class CantArriveOutbox {
         'p_reason': item['reason'],
         'p_note': item['note'],
         'p_happened_at': item['at'],
+        // Con esto el servidor sabe a qué hora fue aunque el reloj del teléfono esté mal (misma regla que una llegada).
+        'p_clock': await PhoneClock.toSend((item['clock'] as Map?)?.cast<String, dynamic>()),
       }).timeout(const Duration(seconds: 20));
       await _drop(key, item);
       return (state: CantArriveState.sent, message: null);

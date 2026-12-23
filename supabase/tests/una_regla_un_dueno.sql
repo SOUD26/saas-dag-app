@@ -23,9 +23,10 @@
 --   R7 "¿Desde cuándo vale una llegada a un turno?" (2 h antes): dueña private.arrival_from. Nadie más pone en una misma
 --      condición el inicio de un turno y 2 horas, se escriba como se escriba (pg_temp.copia_ventana). Excepción: la pausa entre los dos
 --      turnos de un turno doble (R16), otra regla. No ve: las 2 h guardadas antes en una variable, ni lo que calcule la app en lib/.
---   R9 "¿Quién va en camino a este puesto?" y "¿quién puede mandar a cubrir / cambiar a quien va?" (23 dic): dueñas
---      private.post_on_way, private.cover_sender y private.cover_can_replace. Quien guarda (shift_cover_do) pregunta a la
---      primera antes de anotar a nadie; las listas (site_cover_options, site_cover_shifts, relief_status) dicen quién va con
+--   R9 "¿Quiénes van en camino a este puesto?", "si mando a alguien, ¿a quién le quito el lugar?" (nadie mientras quede
+--      cupo, R6) y "¿quién puede mandar a cubrir / cambiar a quien va?" (23 dic): dueñas private.post_on_way,
+--      private.cover_to_replace, private.cover_sender y private.cover_can_replace. Quien guarda (shift_cover_do y, por el
+--      puesto, site_cover_open) pregunta a la segunda antes de anotar a nadie; las listas (site_cover_options, site_cover_shifts, relief_status) dicen quién va con
 --      private.post_on_way_json; y todo lo que deja cubrir o listar a quién mandar pregunta a cover_sender. Nadie más escribe
 --      el código del rechazo (CV001) ni decide por su cuenta que monitoreo puede mandar.
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
@@ -107,7 +108,8 @@ declare
   preguntan_cubrir constant text[] := array['private.shift_cover_do', 'public.site_cover_shifts', 'private.site_punctuality',
     'public.alert_contacts', 'private.shift_apply', 'public.relief_decide'];
   -- R9
-  preguntan_camino constant text[] := array['private.shift_cover_do', 'private.post_on_way_json'];
+  preguntan_camino constant text[] := array['private.shift_cover_do', 'private.cover_to_replace'];
+  preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -244,6 +246,10 @@ begin
   -- R9
   v := pg_temp.sobran('\mpost_on_way\s*\(', preguntan_camino);
   r := pg_temp.t(r, 'R9 quien guarda una cobertura pregunta quién va en camino a la dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran('\mcover_to_replace\s*\(', preguntan_cupo);
+  r := pg_temp.t(r, 'R9 a quién se le quita el lugar (y si queda cupo) lo dice la dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('guards_on_duty[^;]{0,250}on_way|on_way[^;]{0,250}guards_on_duty', array['private.cover_to_replace']);
+  r := pg_temp.t(r, 'R9 nadie más compara el cupo del puesto con los que van en camino' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran('\mpost_on_way_json\s*\(', dicen_camino);
   r := pg_temp.t(r, 'R9 las listas de qué cubrir y la tarjeta de relevo dicen quién va en camino' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran('\mcover_sender\s*\(', preguntan_quien_manda);
