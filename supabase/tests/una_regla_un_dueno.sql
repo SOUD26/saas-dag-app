@@ -122,6 +122,11 @@ begin
   r := pg_temp.t(r, 'R4 solo private.panic_create crea pánicos' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran(pat_panico, duenas_panico);
   r := pg_temp.t(r, 'R4 la dueña sigue creando el pánico' || coalesce(' (' || v || ')', ''), v is null);
+  -- "¿Puede cerrar su propio pánico?" es UNA pregunta (PR 210); la excepción del único administrador va dentro.
+  r := pg_temp.t(r, 'R4c la excepción del único administrador vive dentro de private.panic_own_alert',
+    (select p.prosrc ~ '\mpanic_sole_admin\M' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'panic_own_alert')
+    and pg_temp.usan('\mpanic_sole_admin\M', array['private.panic_own_alert', 'private.panic_own_case_guard', 'private.panic_sole_admin']) is null);
   -- R5: arma la lista de SMS (con su 'wave') y no llama a la dueña.
   select string_agg(n.nspname || '.' || p.proname, ', ' order by 1) into v
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace

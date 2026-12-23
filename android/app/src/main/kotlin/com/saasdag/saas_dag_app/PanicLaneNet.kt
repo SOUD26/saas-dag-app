@@ -76,11 +76,12 @@ object PanicLaneNet {
 
     /**
      * Entrega UN SMS a Android y vuelve ya: no espera a nadie. La respuesta de la red llega a PanicSmsReceiver cuando
-     * llegue (segundos o minutos después, y aunque la app se haya cerrado). false = Android no lo aceptó.
+     * llegue (segundos o minutos después, y aunque la app se haya cerrado). null = Android lo recibió. Si no lo recibió,
+     * devuelve cómo queda ese número: si se repite o no lo decide PanicLaneRule.smsNotHanded, no este archivo.
      * Antes se esperaban todas las respuestas hasta 20 s: lo que contestaba más tarde se perdía ("a 1 persona" cuando
      * llegaron 3) y mientras tanto el pánico no salía por internet.
      */
-    fun handSms(c: Context, id: String, index: Int, attempt: Int, number: String, text: String): Boolean = try {
+    fun handSms(c: Context, id: String, index: Int, attempt: Int, number: String, text: String): PanicLaneRule.SmsState? = try {
         val app = c.applicationContext
         val sm = (if (Build.VERSION.SDK_INT >= 31) app.getSystemService(SmsManager::class.java)
             else @Suppress("DEPRECATION") SmsManager.getDefault())!!
@@ -97,6 +98,6 @@ object PanicLaneNet {
             for (k in parts.indices) answers.add(if (k == parts.size - 1) answer else null)
             sm.sendMultipartTextMessage(number, null, parts, answers, null)
         }
-        true
-    } catch (_: Exception) { false } // número inválido o teléfono sin línea: solo ESE número no salió
+        null
+    } catch (e: Exception) { PanicLaneRule.smsNotHanded(e) } // solo ESE número no salió
 }

@@ -140,7 +140,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           () => supabase
               .from('site_log')
               .select(
-                  'id, category, body, happened_at, offline, author_id, author_name, author_label, profiles(full_name)')
+                  'id, category, body, happened_at, offline, author_id, author_name, author_label, '
+                  // Tres personas ligan una anotación (quien la escribió, quien la mostró al cliente, quien la volvió
+                  // incidente): hay que decir cuál. Sin decirlo el servidor no entrega nada.
+                  'author:profiles!site_log_author_id_fkey(full_name)')
               .eq('site_id', widget.siteId)
               .order('happened_at', ascending: false)
               .limit(20));
@@ -1688,7 +1691,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final role = l['author_label'] as String?;
     final saved = l['author_name'] as String?;
     if (role != null) return ' · $role${saved != null ? ' · $saved' : ''}';
-    final name = (l['profiles'] as Map?)?['full_name'] as String?;
+    final name = (l['author'] as Map?)?['full_name'] as String?;
     if (name != null && name.isNotEmpty) return ' · $name';
     final id = l['author_id'] as String?;
     if (id == null || d == null) return '';

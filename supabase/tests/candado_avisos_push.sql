@@ -3,7 +3,7 @@
 -- Se deshace sola: termina en error con el INFORME. Esperado: todo "ok".
 do $$
 declare
-  co uuid := gen_random_uuid(); u_guard uuid := gen_random_uuid(); u_adm uuid := gen_random_uuid(); s uuid := gen_random_uuid();
+  co uuid := gen_random_uuid(); u_guard uuid := gen_random_uuid(); u_adm uuid := gen_random_uuid(); u_adm2 uuid := gen_random_uuid(); s uuid := gen_random_uuid();
   fila uuid;
   e uuid := gen_random_uuid(); e2 uuid := gen_random_uuid(); pid uuid := gen_random_uuid(); t text; t2 text;
   r text := ''; ok boolean; n int; h jsonb;
@@ -21,6 +21,10 @@ begin
   insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
   values (u_adm, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u_adm || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   insert into public.profiles (id, company_id, role, full_name, email) values (u_adm, co, 'company_admin', 'Admin Candado', u_adm || '@prueba.invalid');
+  -- Segundo administrador: es quien atiende en el punto 6 (quien envió el pánico no puede atenderlo), y el primero recibe "atendido".
+  insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+  values (u_adm2, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u_adm2 || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, role, full_name, email) values (u_adm2, co, 'company_admin', 'Admin Candado Dos', u_adm2 || '@prueba.invalid');
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio Candado', 14.6, -90.5);
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
 
@@ -71,7 +75,8 @@ begin
 
   -- 6 los demás emisores de la base también mandan boleto: atendido, aviso de trabajo y reintento de la cola
   delete from pg_temp.llamadas;
-  update public.panic_events set attended_by = u_guard, attended_name = 'Alguien', attended_at = now() where id = e;
+  -- Lo atiende el otro administrador: quien lo envió no puede figurar como quien lo atiende (la tabla lo rechaza desde el 2026-12-23).
+  update public.panic_events set attended_by = u_adm2, attended_name = 'Alguien', attended_at = now() where id = e;
   select count(*) into n from pg_temp.llamadas l join public.push_outbox o on o.id::text = l.body ->> 'id'
    where l.url like '%/send-push' and o.kind = 'panic_attended' and o.subject_id = e and l.headers ? 'x-push-ticket';
   r := r || ' | 6a "atendido" manda boleto: ' || case when n = 1 then 'ok' else 'FALLA ' || n end;
