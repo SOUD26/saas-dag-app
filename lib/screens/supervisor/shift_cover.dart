@@ -23,8 +23,19 @@ String _hm(DateTime d) {
 /// Con [shiftId] se cubre ese turno. Sin [shiftId] pero con [siteId] el sitio no tiene turno que cubrir:
 /// se crea un turno de cobertura (hasta la hora que se elija) para el puesto [postId]. Con [postName] se dice qué puesto
 /// se cubre. Devuelve true si se guardó.
+/// [replace] = "Cambiar a quien va": ya hay alguien en camino a ese puesto y quien lo abre confirmó que lo reemplaza.
+/// Si mientras la ventana está abierta otra persona mandó a alguien, el servidor lo dice al guardar (código CV001) y aquí
+/// se pregunta lo mismo, con el nombre: nadie reemplaza a otro sin enterarse.
+/// [fixedUntil] = mandar a alguien a ese puesto cae en el turno de un guarda que otra persona ya iba a cubrir (lo dice el
+/// servidor, `covers_until`): la cobertura dura lo que ese turno, así que se muestra esa hora y no se ofrece elegir otra.
 Future<bool> showCoverDialog(BuildContext context,
-    {String? shiftId, String? siteId, String? postId, String? postName, required String guardName}) async {
+    {String? shiftId,
+    String? siteId,
+    String? postId,
+    String? postName,
+    required String guardName,
+    bool replace = false,
+    DateTime? fixedUntil}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
   List<Map<String, dynamic>> guards = const [];
@@ -45,12 +56,17 @@ Future<bool> showCoverDialog(BuildContext context,
   }
   if (!context.mounted) return false;
   final yo = myRole == 'company_admin' ? 'Yo (administrador)' : 'Yo (supervisor)';
-  final isSuper = myRole == 'super_admin';
-  // El súper administrador no cubre en persona: tiene que elegir a un guarda.
+  // El súper administrador y monitoreo no cubren en persona: tienen que elegir a un guarda.
+  final isSuper = myRole == 'super_admin' || myRole == 'monitoreo';
   String? who = isSuper && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
   var from = DateTime.now();
   var until = DateTime.now().add(const Duration(hours: 8));
-  final note = TextEditingController();
+  // El motivo vive en una variable y no en un controlador: la ventana sigue dibujándose unos instantes mientras se cierra,
+  // y un controlador ya liberado en ese momento rompe la pantalla.
+  var note = '';
+  // Por qué no se guardó. Se muestra dentro de la ventana, fija encima de los botones: un aviso de la pantalla de fondo
+  // queda tapado por esta misma ventana y la persona no sabía qué había pasado (22 dic, fallas-pantalla-pr199-206, punto 7).
+  String? error;
   // Hora estimada de llegada: minutos desde ahora.
   final etaOptions = [for (final m in const [10, 15, 20, 30, 45]) if (m <= arrivalMinutes) m];
   if (etaOptions.isEmpty) etaOptions.add(arrivalMinutes);
@@ -74,8 +90,12 @@ Future<bool> showCoverDialog(BuildContext context,
               child: Text(s, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w700)),
             );
         return AlertDialog(
-          title: Text(postName != null ? 'Cubrir $postName' : (open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno')),
-          content: SingleChildScrollView(
+          title: Text(replace
+              ? 'Cambiar a quien va'
+              : postName != null ? 'Cubrir $postName' : (open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno')),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+           Flexible(
+            child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(open ? '${postName == null ? 'El sitio' : 'El puesto'} no tiene turno que cubrir. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
                   style: const TextStyle(color: AppColors.muted)),
@@ -96,10 +116,14 @@ Future<bool> showCoverDialog(BuildContext context,
                 Expanded(
                     child: Text(
                         open
-                            ? 'Cubre desde ahora hasta las ${_hm(until)}'
+                            ? fixedUntil != null
+                                ? 'Cubre desde ahora hasta las ${_hm(fixedUntil)}, cuando termina el turno que se estaba cubriendo'
+                                : 'Cubre desde ahora hasta las ${_hm(until)}'
                             : 'Cubre desde las ${_hm(from)}',
                         style: const TextStyle(fontWeight: FontWeight.w700))),
-                if (open)
+                if (open && fixedUntil != null)
+                  const SizedBox.shrink()
+                else if (open)
                   TextButton(
                     onPressed: () async {
                       final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(until));
@@ -140,7 +164,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
               const SizedBox(height: 8),
               TextField(
-                controller: note,
+                onChanged: (v) => note = v,
                 maxLines: 2,
                 maxLength: 300,
                 textCapitalization: TextCapitalization.sentences,
@@ -154,38 +178,56 @@ Future<bool> showCoverDialog(BuildContext context,
                   'Si no llega a la hora estimada, la alerta vuelve a rojo y se avisa al administrador.',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),
-          ),
+          )),
+            if (error != null) CoverSaveError(error!),
+          ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
-                if (note.text.trim().length < 3) {
-                  toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
+                if (note.trim().length < 3) {
+                  setS(() => error = 'Escriba el motivo (mínimo 3 letras).');
                   return;
                 }
+                if (isSuper && who == null) {
+                  setS(() => error = 'Elija a un guarda: usted no cubre en persona.');
+                  return;
+                }
+                setS(() => error = null);
                 final eta = DateTime.now().add(Duration(minutes: etaMin)).toUtc().toIso8601String();
+                Future<void> save(bool rep) => open
+                    ? supabase.rpc('site_cover_open', params: {
+                        'p_site': siteId,
+                        'p_covered_by': who,
+                        'p_until': until.toUtc().toIso8601String(),
+                        'p_note': note.trim(),
+                        'p_eta': eta,
+                        'p_post': postId,
+                        'p_replace': rep,
+                      })
+                    : supabase.rpc('shift_cover', params: {
+                        'p_shift': shiftId,
+                        'p_covered_by': who,
+                        'p_from': from.toUtc().toIso8601String(),
+                        'p_note': note.trim(),
+                        'p_eta': eta,
+                        'p_replace': rep,
+                      });
                 try {
-                  if (open) {
-                    await supabase.rpc('site_cover_open', params: {
-                      'p_site': siteId,
-                      'p_covered_by': who,
-                      'p_until': until.toUtc().toIso8601String(),
-                      'p_note': note.text.trim(),
-                      'p_eta': eta,
-                      'p_post': postId,
-                    });
-                  } else {
-                    await supabase.rpc('shift_cover', params: {
-                      'p_shift': shiftId,
-                      'p_covered_by': who,
-                      'p_from': from.toUtc().toIso8601String(),
-                      'p_note': note.text.trim(),
-                      'p_eta': eta,
-                    });
+                  try {
+                    await save(replace);
+                  } on PostgrestException catch (e) {
+                    // Alguien más ya va en camino a ese puesto. Si quien guarda puede cambiarlo, se le pregunta con el nombre.
+                    if (!coverSomeoneOnWay(e) || e.hint != 'replace' || !ctx.mounted) rethrow;
+                    if (!await confirmReplaceOnWay(ctx, e.message)) {
+                      if (ctx.mounted) setS(() => error = e.message);
+                      return;
+                    }
+                    await save(true);
                   }
                   if (ctx.mounted) Navigator.pop(ctx, true);
                 } catch (e) {
-                  if (ctx.mounted) toast(ctx, _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
+                  if (ctx.mounted) setS(() => error = _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
                 }
               },
               child: const Text('Guardar'),
@@ -195,13 +237,86 @@ Future<bool> showCoverDialog(BuildContext context,
       },
     ),
   );
-  note.dispose();
   if (ok == true && who == null) {
     // Va quien lo abrió: su teléfono necesita la ubicación para marcar la llegada solo.
     await askLocationForCover();
     coverChanged.value++;
   }
   return ok == true;
+}
+
+/// ¿El servidor rechazó "cubrir" porque ya va alguien en camino a ese puesto? (`private.shift_cover_do`, código CV001;
+/// `hint` = 'replace' si quien pregunta puede cambiarlo, 'no' si no.)
+bool coverSomeoneOnWay(Object e) => e is PostgrestException && e.code == 'CV001';
+
+/// "Pedro ya va en camino. ¿Quiere reemplazarlo?" [who] = la frase que dice quién va. Devuelve true solo si confirma.
+Future<bool> confirmReplaceOnWay(BuildContext context, String who) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Cambiar a quien va'),
+        content: Text('$who ¿Quiere reemplazarlo?\n\nA esa persona se le avisa que ya no vaya.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('No, que siga')),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('Sí, reemplazarlo'),
+          ),
+        ],
+      ),
+    ) ==
+    true;
+
+/// Quién va en camino a un turno o puesto de `site_cover_options` (`on_way`), o null.
+Map<String, dynamic>? coverOnWay(Map<String, dynamic>? entry) =>
+    entry?['on_way'] is Map ? Map<String, dynamic>.from(entry!['on_way'] as Map) : null;
+
+/// Con alguien en camino a [entry]: pregunta si lo reemplaza (o dice por qué no puede). Devuelve null si no se sigue;
+/// si se sigue, si es un reemplazo confirmado.
+Future<bool?> _askIfOnWay(BuildContext context, Map<String, dynamic>? entry) async {
+  final o = coverOnWay(entry);
+  if (o == null) return false;
+  final name = (o['name'] as String?) ?? 'Alguien';
+  if (o['can_replace'] != true) {
+    await showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('$name ya va en camino'),
+        content: Text('${o['sent_name'] == null ? '' : 'Lo mandó ${o['sent_name']}. '}'
+            'Solo el supervisor del sitio o la administración pueden cambiarlo.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
+      ),
+    );
+    return null;
+  }
+  return await confirmReplaceOnWay(context, '$name ya va en camino.') ? true : null;
+}
+
+/// El motivo por el que "cubrir" no se guardó, dentro de la ventana y a la vista.
+class CoverSaveError extends StatelessWidget {
+  const CoverSaveError(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        container: true,
+        child: Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: AppColors.red.withValues(alpha: 0.08),
+            border: Border.all(color: AppColors.red),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.error_outline_rounded, color: AppColors.red, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: const TextStyle(color: AppColors.ink, fontWeight: FontWeight.w600))),
+          ]),
+        ),
+      );
 }
 
 /// "Hora por revisar": el teléfono del guarda cambió de hora (o traía una hora imposible), así que la llegada
@@ -266,8 +381,17 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
     return false;
   }
   final several = posts.length > 1; // hay que decir a cuál va
-  Future<bool> openCover(Map<String, dynamic>? post) => showCoverDialog(context,
-      siteId: siteId, postId: post?['id'] as String? ?? postId, postName: post?['name'] as String?, guardName: 'el sitio');
+  Future<bool> openCover(Map<String, dynamic>? post) async {
+    final rep = await _askIfOnWay(context, post);
+    if (rep == null || !context.mounted) return false;
+    return showCoverDialog(context,
+        siteId: siteId,
+        postId: post?['id'] as String? ?? postId,
+        postName: post?['name'] as String?,
+        guardName: 'el sitio',
+        replace: rep,
+        fixedUntil: DateTime.tryParse(post?['covers_until'] as String? ?? '')?.toLocal());
+  }
 
   Map<String, dynamic>? pick;
   if (!several && shifts.isEmpty) {
@@ -290,14 +414,16 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
               subtitle: Text(
                   '${several ? '${s['post'] ?? 'Sin puesto asignado'} · ' : ''}'
                   '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'
-                  '${s['state'] == 'cubierto_camino' ? ' · ya hay alguien en camino' : ''}'),
+                  '${coverOnWay(s) == null ? '' : ' · ${coverOnWay(s)!['name'] ?? 'alguien'} ya va en camino'}'),
               onTap: () => Navigator.pop(ctx, s),
             ),
           for (final p in posts)
             ListTile(
               leading: const Icon(Icons.add_circle_outline_rounded),
               title: Text(p['name'] == null ? 'El sitio está sin guarda' : '${p['name']} está sin guarda'),
-              subtitle: const Text('Crea un turno de cobertura y elige quién cubre'),
+              subtitle: Text(coverOnWay(p) == null
+                  ? 'Crea un turno de cobertura y elige quién cubre'
+                  : '${coverOnWay(p)!['name'] ?? 'Alguien'} ya va en camino'),
               onTap: () => Navigator.pop(ctx, {'open': true, 'cover_post': p}),
             ),
         ]),
@@ -306,10 +432,13 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
   }
   if (pick == null || !context.mounted) return false;
   if (pick['open'] == true) return openCover(pick['cover_post'] as Map<String, dynamic>?);
+  final rep = await _askIfOnWay(context, pick);
+  if (rep == null || !context.mounted) return false;
   return showCoverDialog(context,
       shiftId: '${pick['shift_id']}',
       postName: posts.isEmpty ? null : pick['post'] as String?,
-      guardName: (pick['guard'] as String?) ?? 'el guarda');
+      guardName: (pick['guard'] as String?) ?? 'el guarda',
+      replace: rep);
 }
 
 /// Qué se puede cubrir ahora en el sitio: turnos y puestos con una alerta de que les falta gente.
@@ -318,6 +447,9 @@ Future<({List<Map<String, dynamic>> shifts, List<Map<String, dynamic>> posts})> 
   List<Map<String, dynamic>> list(String k) => [for (final x in (r[k] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
   return (shifts: list('shifts'), posts: list('posts'));
 }
+
+/// Nombre de la acción secundaria que sale en vez de "cubrir" cuando ya va alguien en camino a ese puesto.
+const coverReplaceLabel = 'Cambiar a quien va';
 
 /// "Cubrir turno" en la ficha del sitio. Solo aparece si hay una alerta de puesto sin guarda; se vuelve a preguntar cada vez
 /// que la ficha se recarga ([tick] cambia).
@@ -333,6 +465,8 @@ class SiteCoverButton extends StatefulWidget {
 
 class _SiteCoverButtonState extends State<SiteCoverButton> {
   bool _show = false;
+  // Todo lo que se puede cubrir ya tiene a alguien en camino: no se ofrece cubrir, solo cambiar a quien va.
+  bool _onWay = false;
   final LoadState _state = LoadState();
 
   @override
@@ -352,7 +486,10 @@ class _SiteCoverButtonState extends State<SiteCoverButton> {
       final o = await _coverOptions(widget.siteId);
       if (!mounted) return;
       setState(() {
-        _show = o.shifts.isNotEmpty || o.posts.isNotEmpty;
+        final all = [...o.shifts, ...o.posts];
+        _onWay = all.isNotEmpty && all.every((x) => coverOnWay(x) != null);
+        // Con alguien en camino el botón sale solo para quien puede cambiarlo.
+        _show = all.isNotEmpty && (!_onWay || all.any((x) => coverOnWay(x)?['can_replace'] == true));
         _state.ok();
       });
     } catch (_) {
@@ -371,7 +508,7 @@ class _SiteCoverButtonState extends State<SiteCoverButton> {
           onPressed: () async {
             if (await showSiteCoverPicker(context, widget.siteId)) await widget.onCovered();
           },
-          icon: const Icon(Icons.swap_horiz_rounded, size: 19),
-          label: const Text('Cubrir turno'),
+          icon: Icon(_onWay ? Icons.published_with_changes_rounded : Icons.swap_horiz_rounded, size: 19),
+          label: Text(_onWay ? coverReplaceLabel : 'Cubrir turno'),
         );
 }
