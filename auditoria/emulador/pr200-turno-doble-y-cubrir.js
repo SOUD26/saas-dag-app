@@ -34,9 +34,9 @@ module.exports = async (aud) => {
 - extendedWaitUntil: { visible: "(?s).*En cuántos minutos llega al sitio.*", timeout: 30000 }
 - tapOn: "(?i).*(motivo|nota).*"
 - inputText: "Prueba de Claude voy"
-- hideKeyboard
-- tapOn: "Guardar"
-- extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }`);
+- hideKeyboard`);
+    t.foto('cubrir-antes-de-guardar'); t.maestro('- tapOn: { text: "Guardar", retryTapIfNoChange: false }'); t.foto('cubrir-despues-de-guardar');
+    t.maestro('- extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }');
     await esperar('queda en camino', async () => (await supervisor.rpc('my_cover_pending', {})).length > 0, { max: 30 });
     await reabrir();
     t.ver('Va a cubrir PRUEBA Pendientes', 60);
