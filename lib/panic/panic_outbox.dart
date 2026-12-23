@@ -13,17 +13,20 @@ import '../supabase.dart';
 import 'fresh_contacts.dart';
 import 'panic_lane.dart' show PanicLane, PanicProgress, panicRefusedForever;
 import 'panic_sms.dart';
+import 'panic_track.dart';
 
-/// Cola del pánico para supervisor y administrador (el guarda usa el carril propio del teléfono, `PanicLane`): el
-/// pánico queda guardado en el teléfono ANTES del primer intento y se reintenta cada 10 s; a los 12 s de presionado
-/// sin haber llegado (o a los 2 min sin que nadie lo atienda) sale un SMS de respaldo desde la línea del teléfono a
-/// toda la cadena (`panic_sms_contacts`: los demás supervisores del sitio, monitoreo y administración).
+/// Cola del SOS en ruta del supervisor y del administrador (el guarda usa el carril propio del teléfono, `PanicLane`).
+/// Va por la PERSONA, no por un sitio: no se elige sitio. El pánico queda guardado en el teléfono ANTES del primer
+/// intento y se reintenta cada 10 s; a los 12 s de presionado sin haber llegado (o a los 2 min sin que nadie lo
+/// atienda) sale un SMS de respaldo desde la línea del teléfono a toda la cadena (`panic_sms_contacts`: los demás
+/// supervisores de la empresa, monitoreo y administración). Su posición se sigue mandando con [PanicTrack].
 /// Límite conocido: la cola vive en la app. Si se cierra, el pánico no se reintenta hasta volver a abrirla (la pantalla lo
 /// dice). Un SMS que ya había empezado lo sigue el teléfono, sin saber si ya atienden hasta que la app se abra. Lo que pasa de verdad se cuenta en el [PanicProgress] de [send], el mismo que usa la pantalla del guarda.
-/// Los sitios y el nombre de quien envía se guardan con señal: sin señal el botón sigue sirviendo.
+/// El nombre de quien envía y los números de la cadena se guardan con señal: sin señal el botón sigue sirviendo.
 class PanicOutbox {
   static const _key = 'panic_out_v1';
   static const _ctxKey = 'panic_out_ctx_v1';
+  static const _contactsKey = 'panic_sms:ruta';
 
   /// A los cuántos segundos de presionado sale el SMS si el pánico no ha llegado (igual que el carril del guarda).
   @visibleForTesting
@@ -42,6 +45,9 @@ class PanicOutbox {
       required List<String> numbers,
       required String text,
       required String textReceived}) smsStart = PanicLane.startSms;
+  /// Quien sigue mandando la posición mientras el pánico esté abierto.
+  @visibleForTesting
+  static Future<void> Function(String id, String key) track = PanicTrack.start;
   static Timer? _timer;
   static bool _busy = false;
   // Pánicos con un SMS ya en marcha o ya mandado: send, la cola y resume pueden pedirlo a la vez.
@@ -63,8 +69,6 @@ class PanicOutbox {
   /// Envía el pánico y va contando en [progress] lo que de verdad pasa. Solo sale de la cola si el servidor lo
   /// recibió o lo rechazó para siempre.
   static Future<void> send({
-    required String siteId,
-    required String siteName,
     required String senderName,
     required String? senderPhone,
     required Place pos,
@@ -74,8 +78,6 @@ class PanicOutbox {
     _live[id] = progress;
     final item = <String, dynamic>{
       'id': id,
-      'site_id': siteId,
-      'site_name': siteName,
       'name': senderName,
       'phone': senderPhone,
       'at': progress.value.pressedAt.toUtc().toIso8601String(),
@@ -85,8 +87,9 @@ class PanicOutbox {
       'mocked': pos.mocked,
       'pos_at': pos.at?.toUtc().toIso8601String(),
       'cancel': false,
+      'key': PanicTrack.newKey(),
     };
-    unawaited(_refreshContacts(siteId)); // por si después no hay señal
+    unawaited(_refreshContacts()); // por si después no hay señal
     // Primero queda guardado (si la app se cierra a medio intento no se pierde) y arranca el reloj del SMS;
     // después se intenta. Antes el SMS empezaba a contar cuando ya había fallado el primer intento (23 s).
     try {
@@ -96,38 +99,33 @@ class PanicOutbox {
     }
     _ensureTimer();
     unawaited(_backup(item, queued: true));
+    // El seguimiento arranca ya: su notificación dice "Enviando SOS" hasta que el servidor conteste por este pánico
+    // (PanicTrackRule.title), y la posición empieza a salir en cuanto llegue. Se confirma otra vez en [_try].
+    unawaited(track(id, item['key'] as String));
     await _try(item);
   }
 
-  /// Sitios donde puede mandar el pánico y su nombre y teléfono. Con señal se leen del servidor (3 s como máximo)
-  /// y se guardan; sin señal se usa lo guardado: el botón no depende de tener internet en ese momento.
-  static Future<({List<Map<String, dynamic>> sites, String name, String? phone, bool fresh})> context() async {
+  /// Nombre y teléfono de quien envía. Con señal se leen del servidor (3 s como máximo) y se guardan; sin señal se
+  /// usa lo guardado: el botón no depende de tener internet en ese momento.
+  static Future<({String name, String? phone, bool fresh})> context() async {
     final p = await _prefs();
     final me = supabase.auth.currentUser?.id ?? '';
     try {
-      final rows = await supabase
-          .from('sites')
-          .select('id, name')
-          .eq('active', true)
-          .order('name')
-          .limit(kMaxRows)
-          .timeout(const Duration(seconds: 3));
       final pr = await supabase.from('profiles').select('full_name, phone').eq('id', me).maybeSingle().timeout(const Duration(seconds: 3));
-      final ctx = {'uid': me, 'sites': rows, 'name': pr?['full_name'], 'phone': pr?['phone']};
+      final ctx = {'uid': me, 'name': pr?['full_name'], 'phone': pr?['phone']};
       await p.setString(_ctxKey, jsonEncode(ctx));
       return _ctx(ctx, fresh: true);
     } catch (e, st) {
-      ErrorReporter.reportUnlessOffline(e, st, area: 'panico-sitios');
+      ErrorReporter.reportUnlessOffline(e, st, area: 'panico-quien');
       try {
         final m = Map<String, dynamic>.from(jsonDecode(p.getString(_ctxKey) ?? '{}') as Map);
         if (m['uid'] == me) return _ctx(m, fresh: false);
       } catch (_) {}
-      return (sites: const <Map<String, dynamic>>[], name: 'Alguien', phone: null, fresh: false);
+      return (name: 'Alguien', phone: null, fresh: false);
     }
   }
 
-  static ({List<Map<String, dynamic>> sites, String name, String? phone, bool fresh}) _ctx(Map<String, dynamic> m, {required bool fresh}) => (
-        sites: [for (final r in (m['sites'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)],
+  static ({String name, String? phone, bool fresh}) _ctx(Map<String, dynamic> m, {required bool fresh}) => (
         name: (m['name'] as String?) ?? 'Alguien',
         phone: m['phone'] as String?,
         fresh: fresh,
@@ -209,13 +207,15 @@ class PanicOutbox {
   }
 
   static Future<void> _trigger(Map<String, dynamic> e) async {
-    await supabase.rpc('trigger_panic', params: {
+    // Un pánico que quedó en la cola de una versión anterior traía sitio: sale igual, en ruta.
+    await supabase.rpc('panic_route', params: {
       'p_id': e['id'],
-      'p_site_id': e['site_id'],
-      'p_post_id': null,
       'p_lat': e['lat'],
       'p_lng': e['lng'],
+      'p_accuracy_m': e['acc'],
+      'p_pos_at': e['pos_at'],
       'p_happened_at': e['at'],
+      'p_track_key': e['key'],
     }).timeout(const Duration(seconds: 8));
   }
 
@@ -229,6 +229,7 @@ class PanicOutbox {
       if (!panicRefusedForever(ex.code)) return 'retry';
       _refused.add(id);
       unawaited(PanicLane.markRefused(id, ex.message)); // si el SMS ya iba saliendo, deja de repetirse
+      unawaited(PanicTrack.stop(id)); // no hay pánico: tampoco se manda su posición
       await _leave(id);
       _tell(id, (p) => p.copyWith(refused: true, serverMessage: ex.message));
       return 'refused';
@@ -237,6 +238,10 @@ class PanicOutbox {
     }
     _received.add(id);
     _tell(id, (p) => p.copyWith(receivedAt: DateTime.now()));
+    // Recién ahora el servidor lo tiene: si salió tarde (sin señal, app cerrada y vuelta a abrir) el seguimiento
+    // pudo haberse rendido o no haber arrancado; aquí queda encendido seguro.
+    final key = e['key'];
+    if (key is String) unawaited(track(id, key));
     if (await _leave(id)) await _sendCancel(id);
     unawaited(_evidence(e));
     return 'sent';
@@ -259,7 +264,7 @@ class PanicOutbox {
         'p_id': newId(),
         'p_kind': 'panic',
         'p_ref_id': e['id'],
-        'p_site_id': e['site_id'],
+        'p_site_id': null,
         'p_lat': e['lat'],
         'p_lng': e['lng'],
         'p_accuracy_m': e['acc'],
@@ -281,10 +286,10 @@ class PanicOutbox {
 
   // ───── SMS de respaldo ─────
   /// false = no se pudo: queda la lista guardada antes.
-  static Future<bool> _refreshContacts(String siteId) async {
+  static Future<bool> _refreshContacts() async {
     try {
-      final r = await readContacts(siteId);
-      return await (await _prefs()).setString('panic_sms:$siteId', jsonEncode(r));
+      final r = await readContacts();
+      return await (await _prefs()).setString(_contactsKey, jsonEncode(r));
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico-contactos');
       return false;
@@ -292,27 +297,18 @@ class PanicOutbox {
   }
 
   @visibleForTesting
-  static Future<Object?> Function(String siteId) readContacts = _readContacts;
-  static Future<Object?> _readContacts(String siteId) =>
-      supabase.rpc('panic_sms_contacts', params: {'p_site': siteId}).timeout(const Duration(seconds: 4));
+  static Future<Object?> Function() readContacts = _readContacts;
+  static Future<Object?> _readContacts() => supabase.rpc('panic_sms_contacts').timeout(const Duration(seconds: 4));
 
-  /// Los sitios de quien envía, y si los acaba de decir el servidor (false = son los guardados).
+  /// ¿El servidor acaba de decir quién envía? (false = se usó lo guardado).
   @visibleForTesting
-  static Future<(List<Map<String, dynamic>> sites, bool fresh)> Function() readSites = _readSites;
-  static Future<(List<Map<String, dynamic>>, bool)> _readSites() async {
-    final c = await context();
-    return (c.sites, c.fresh);
-  }
+  static Future<bool> Function() readWho = () async => (await context()).fresh;
 
-  /// Con señal: guarda los sitios, el nombre de quien envía y los contactos de cada sitio para cuando no la haya.
+  /// Con señal: guarda el nombre de quien envía y los números de la cadena para cuando no la haya.
   /// false = algo no se pudo renovar.
   static Future<bool> warm() async {
-    final (sites, fresh) = await readSites();
-    var all = fresh;
-    for (final s in sites) {
-      if (!await _refreshContacts(s['id'] as String)) all = false;
-    }
-    return all;
+    final who = await readWho();
+    return await _refreshContacts() && who;
   }
 
   /// Quien presiona SOS no puede tener la lista de cuando abrió la app: se renueva con la misma regla que la del guarda
@@ -362,7 +358,7 @@ class PanicOutbox {
     List<String> numbers = [];
     try {
       numbers = <String>{
-        for (final c in (jsonDecode(p.getString('panic_sms:${e['site_id']}') ?? '[]') as List))
+        for (final c in (jsonDecode(p.getString(_contactsKey) ?? '[]') as List))
           if (c is Map && (c['phone'] as String?)?.isNotEmpty == true) c['phone'] as String,
       }.toList();
     } catch (_) {}
@@ -376,7 +372,6 @@ class PanicOutbox {
     final pos = lat != null && lng != null ? Place(lat: lat, lng: lng, at: DateTime.tryParse('${e['pos_at']}')) : await rememberedPlace();
     String text(bool queued) => panicSmsText(
           name: (e['name'] as String?) ?? 'Alguien',
-          site: (e['site_name'] as String?) ?? 'un sitio',
           start: start,
           queued: queued,
           pos: pos,

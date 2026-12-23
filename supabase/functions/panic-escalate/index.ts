@@ -51,8 +51,16 @@ Deno.serve(async (req: Request) => {
     if (!claimed) continue;
     const round = ev.call_rounds + 1;
 
-    const { data: site } = await db.from("sites").select("name").eq("id", ev.site_id).maybeSingle();
-    const { data: sups } = await db.from("supervisor_sites").select("supervisor_id").eq("site_id", ev.site_id);
+    // SOS en ruta (supervisor o administrador): no hay sitio. Se llama a los supervisores de la empresa, no a los de un
+    // sitio, igual que el aviso y el SMS (private.panic_audience y private.panic_sms_chain).
+    const route = ev.site_id == null;
+    const { data: site } = route
+      ? { data: null }
+      : await db.from("sites").select("name").eq("id", ev.site_id).maybeSingle();
+    const { data: sups } = route
+      ? await db.from("profiles").select("supervisor_id:id")
+        .eq("role", "supervisor").eq("company_id", ev.company_id).eq("active", true)
+      : await db.from("supervisor_sites").select("supervisor_id").eq("site_id", ev.site_id);
     const { data: admins } = await db.from("profiles").select("id")
       .eq("role", "company_admin").eq("company_id", ev.company_id).eq("active", true);
     const ids = new Set<string>([
@@ -64,7 +72,7 @@ Deno.serve(async (req: Request) => {
     const { data: people } = await db.from("profiles").select("id, phone").in("id", [...ids]).eq("active", true);
 
     const msg = `Emergencia. Botón de pánico activado por ${esc(ev.sender_name ?? "un agente")}, ` +
-      `en ${esc(site?.name ?? "un sitio")}. Abra la aplicación SaaS DAG y toque Atendiendo.`;
+      `${route ? "en ruta, fuera de un sitio" : `en ${esc(site?.name ?? "un sitio")}`}. Abra la aplicación SaaS DAG y toque Atendiendo.`;
     const twiml = `<Response><Say language="es-MX" voice="Polly.Mia" loop="3">${msg}</Say></Response>`;
 
     for (const p of people ?? []) {

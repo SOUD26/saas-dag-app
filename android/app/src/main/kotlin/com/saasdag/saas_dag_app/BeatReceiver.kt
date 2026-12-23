@@ -7,8 +7,8 @@ import android.os.PowerManager
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Revive lo que el teléfono cerró: el servicio de turno (si hay turno guardado) y el carril del pánico (si quedó un
- * pánico sin salir, haya turno o no). Lo despiertan la alarma de guardia del turno, la alarma propia del pánico, el
+ * Revive lo que el teléfono cerró: el servicio de turno (si hay turno guardado), el carril del pánico (si quedó un
+ * pánico sin salir, haya turno o no) y el seguimiento del SOS en ruta (si quedó uno guardado). Lo despiertan la alarma de guardia del turno, la alarma propia del pánico, el
  * encendido del teléfono y la actualización de la app.
  * Si Android no deja encender un servicio en ese momento, el trabajo se hace desde aquí mismo y la alarma queda
  * puesta para volver a intentarlo: ni el latido ni el pánico dependen de que el servicio arranque.
@@ -26,18 +26,23 @@ class BeatReceiver : BroadcastReceiver() {
         // anotado por qué se apagó. Si este aviso de encendido no llega (Xiaomi sin "Inicio automático"),
         // BeatStore.markGap lo nota igual por el reloj.
         if (duty && action == Intent.ACTION_BOOT_COMPLETED) BeatStore.bootReport(c)
-        if (!panic && !duty) return
+        // SOS en ruta (supervisor y administrador): hay un seguimiento guardado y el servicio pudo haber muerto.
+        val track = PanicTrackStore.id(c) != null &&
+            action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, ACTION_SOS_TRACK)
+        if (!panic && !duty && !track) return
         // Los dos trabajos pueden coincidir: el receptor se suelta cuando termina el último.
         val result = goAsync()
-        val left = AtomicInteger((if (panic) 1 else 0) + (if (duty) 1 else 0))
+        val left = AtomicInteger((if (panic) 1 else 0) + (if (duty) 1 else 0) + (if (track) 1 else 0))
         val done = { if (left.decrementAndGet() == 0) result.finish() }
         if (panic) PanicLaneService.kick(c, done)
         if (duty) revive(c, done)
+        if (track) PanicTrackService.revive(c, done)
     }
 
     companion object {
         const val ACTION_WATCHDOG = "com.saasdag.saas_dag_app.BEAT_WATCHDOG"
         const val ACTION_PANIC = "com.saasdag.saas_dag_app.PANIC_WATCHDOG"
+        const val ACTION_SOS_TRACK = "com.saasdag.saas_dag_app.SOS_TRACK_WATCHDOG"
 
         /** Enciende el servicio (o le pide un latido ya, si está corriendo); si Android no deja, manda un latido directo. */
         fun revive(c: Context, done: () -> Unit = {}) {
