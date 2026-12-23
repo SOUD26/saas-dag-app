@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Prueba con DOS CONEXIONES A LA VEZ de "quién va en camino a un puesto" (contrato de turnos R17, PR 213, 5.ª vuelta).
+# Las pruebas .sql corren en una sola conexión y no pueden ver lo que pasa cuando dos personas tocan casi a la vez.
+# Uso: cubrir_a_la_vez.sh <url de la base de pruebas>   (la llama supabase/tests/replica/correr_todo.sh al final).
+# Escribe datos de verdad (dos conexiones solo se ven entre sí lo ya guardado): por eso corre de última y SOLO en la
+# réplica local de pruebas, nunca en staging ni en la base real.
+#   D1. Mandar a otro y "No puedo llegar" casi a la vez (caso 4 del revisor): el envío no nace anulado.
+#   D2. Tarjeta de relevo y cambio por el puesto a la vez (caso 5): nadie recibe "deadlock".
+#   D4. Llegar a la vez que "No puedo llegar" o que lo cambian por otra persona: nadie recibe "deadlock".
+#   D3. Parejas de acciones al azar a la vez, en puestos de 1 y 2: después de cada pareja se cumplen las reglas
+#       (ninguna alerta "en camino" sin nadie yendo, ninguna roja sin subir, nunca más gente que el cupo) y ninguna
+#       acción revienta con un error que no sea un rechazo dicho en palabras.
+set -u
+DB="${1:?falta la url de la base}"
+AQUI="$(cd "$(dirname "$0")" && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+RANDOM=213
+# Las mismas funciones de apoyo que la prueba de una conexión (todo lo que está antes de su bloque principal).
+awk '/^do \$\$/{exit} {print}' "$AQUI/../quien_va_en_camino.sql" > "$TMP/apoyo.sql"
+q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
+# Varias órdenes en una misma conexión, con las funciones de apoyo cargadas. Devuelve la última línea que sale.
+qs() { psql "$DB" -qAt -v ON_ERROR_STOP=1 -f "$TMP/apoyo.sql" -f - 2>&1 | grep -v "^$" | tail -1; }
+r=""; t() { if [ "$2" = "1" ]; then r="$r"$'\n'"$1: ok"; else r="$r"$'\n'"$1: FALLA"; fi; }
+
+# Empresa y personas (guardado de verdad).
+CO="$(q -c "select gen_random_uuid()")"
+read -r ADM SUP SUP2 MON <<<"$(qs <<SQL
+  insert into public.companies (id, name) values ('$CO', 'Empresa A La Vez');
+  insert into public.company_modules (company_id, module, enabled) values ('$CO', 'monitoreo', true) on conflict do nothing;
+  create temp table p as select gen_random_uuid() adm, gen_random_uuid() sup, gen_random_uuid() sup2, gen_random_uuid() mon;
+  select pg_temp.persona(adm, '$CO', 'company_admin', 'Admin Vez'), pg_temp.persona(sup, '$CO', 'supervisor', 'Sahir'),
+         pg_temp.persona(sup2, '$CO', 'supervisor', 'Segundo'), pg_temp.persona(mon, '$CO', 'monitoreo', 'Moni') from p;
+  select adm || ' ' || sup || ' ' || sup2 || ' ' || mon from p;
+SQL
+)"
+[ -n "${MON:-}" ] || { echo "ERROR preparando: $ADM"; exit 1; }
+
+# Un sitio con la Garita sin guarda (cupo \$1) y, si \$2 = 1, un relevo que no llegó. Deja S, GARITA, PEDRO, JUAN, ALERTA y TURNO.
+sitio() {
+  read -r S GARITA PEDRO JUAN ALERTA TURNO <<<"$(qs <<SQL
+    update public.shifts set cancelled = true where company_id = '$CO' and notes like 'Cobertura:%' and not cancelled;
+    create temp table x as select * from pg_temp.vacio('$CO', '$SUP', '$SUP2');
+    update public.site_posts set guards_on_duty = $1, guards_required = $1 where id = (select garita from x);
+    select s || ' ' || garita || ' ' || pedro || ' ' || juan || ' ' || alerta || ' ' ||
+           coalesce(case when $2 = 1 then pg_temp.relevo('$CO', s, garita, 'Relevo', 20, 400)::text end, '-') from x;
+SQL
+)"
+}
+# Una acción como esa persona, en su propia conexión. \$1 = quién, \$2 = espera antes (s), \$3 = sql. Sale "ok" o el error.
+como() {
+  psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
+begin;
+select set_config('request.jwt.claims', json_build_object('sub', '$1', 'role', 'authenticated')::text, false) \gset z_
+set role authenticated;
+select pg_sleep($2) \gset z_
+$3 \gset z_
+commit;
+select 'ok';
+SQL
+}
+relojes() { q -c "select private.cover_alert_tick(), private.cover_arrival_tick()" >/dev/null; }
+van() { q -c "select coalesce(string_agg(o.name, ',' order by o.name), '') from private.post_on_way('$S', '$GARITA') o"; }
+# Las reglas que deben cumplirse siempre en este sitio. Vacío = todo bien.
+reglas() {
+  q -c "
+   select string_agg(m, '; ') from (
+    select 'alerta en camino sin nadie yendo' as m from public.alerts a
+     where a.site_id = '$S' and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
+       and not private.alert_cause_over(a) and not exists (select 1 from private.post_on_way(a.site_id, a.post_id) o where not o.late)
+    union all
+    select 'roja sin subir al administrador' from public.alerts a
+     where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
+       and a.case_state = 'open' and not private.alert_cause_over(a)
+    union all
+    select 'van ' || count(*) || ' y el cupo es $1' from private.post_on_way('$S', '$GARITA') having count(*) > $1) z"
+}
+malo() { echo "$1" | grep -E "ERROR" | grep -vE "ya va en camino|no hay nada que cubrir|Usted no va en camino|ya marcó su llegada|Esa persona ya tiene un turno|ya terminó|no autorizado|Monitoreo no cubre|no hay relevo pendiente|Todavía no hay alerta|ninguna alerta|Este turno ya no se puede cubrir|ya no existe|fue cancelado|Ese es el guarda del turno" ; }
+
+# ── D1: mandar a otro y "No puedo llegar" casi a la vez. La petición que manda EMPIEZA antes y guarda después.
+ok=1; det=""
+for i in 1 2 3; do
+  sitio 1 1
+  a="$(como "$SUP" 0 "select public.shift_cover('$TURNO', '$PEDRO', null, 'Lo mando yo', now() + interval '10 minutes')")"
+  como "$SUP" 0.5 "select public.shift_cover('$TURNO', '$JUAN', null, 'Va Juan', now() + interval '10 minutes', true)" > "$TMP/a" &
+  sleep 0.2
+  como "$PEDRO" 0 "select public.cover_cant_arrive('$TURNO', 'averia')" > "$TMP/b"
+  wait; relojes
+  v="$(van)"; m="$(reglas 1)"
+  if [ "$v" != "Juan" ] || [ -n "$m" ] || [ "$(cat "$TMP/a")" != "ok" ] || [ "$(cat "$TMP/b")" != "ok" ]; then
+    ok=0; det=" (van=$v; $m; manda=$(cat "$TMP/a" | cut -c1-120); nopuedo=$(cat "$TMP/b" | cut -c1-120))"
+  fi
+done
+t "D1 mandar a otro y \"No puedo llegar\" casi a la vez: el envío cuenta y la alerta queda con quien va$det" $ok
+
+# ── D2: uno cambia a quien va por el puesto mientras otro toca "Voy a cubrir yo" en la tarjeta de relevo.
+ok=1; det=""
+for i in 1 2 3; do
+  sitio 1 0
+  a="$(como "$SUP" 0 "select public.relief_decide('$GARITA', 'supervisor', 'voy yo')")"
+  como "$SUP2" 0 "select pg_advisory_xact_lock(hashtextextended('cover:$S', 0)); select pg_sleep(0.5) \gset w_
+select public.site_cover_open(p_site => '$S', p_covered_by => '$JUAN', p_until => now() + interval '4 hours', p_note => 'Va Juan', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => true)" > "$TMP/a" &
+  sleep 0.2
+  como "$ADM" 0 "select public.relief_decide('$GARITA', 'supervisor', 'voy yo', true)" > "$TMP/b"
+  wait; relojes
+  m="$(reglas 1)"
+  if grep -qi "deadlock" "$TMP/a" "$TMP/b" || [ -n "$(malo "$(cat "$TMP/a" "$TMP/b")")" ] || [ -n "$m" ] || [ -z "$(van)" ] || [ "$a" != "ok" ]; then
+    ok=0; det=" (inicio=$a; puesto=$(cut -c1-120 "$TMP/a"); tarjeta=$(cut -c1-120 "$TMP/b"); van=$(van); $m)"
+  fi
+done
+t "D2 cambio por el puesto y tarjeta de relevo a la vez: nadie se queda esperando al otro (sin \"deadlock\")$det" $ok
+
+# ── D4: la misma persona marca "Llegué" y "No puedo llegar" casi a la vez (su llegada automática por GPS se cruza con su
+# toque), y mientras llega la cambian por otra: ninguna petición se queda esperando a la otra.
+ok=1; det=""
+for i in 1 2 3 4 5 6; do
+  sitio 1 0
+  a="$(como "$SUP" 0 "select public.site_cover_open(p_site => '$S', p_covered_by => '$PEDRO', p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA')")"
+  T="$(q -c "select o.shift_id from private.post_on_way('$S', '$GARITA') o")"
+  if [ $((i % 2)) = 0 ]; then
+    como "$PEDRO" 0.1 "select public.cover_cant_arrive('$T', 'averia')" > "$TMP/a" &
+  else
+    como "$SUP2" 0.1 "select public.site_cover_open(p_site => '$S', p_covered_by => '$JUAN', p_until => now() + interval '4 hours', p_note => 'Va Juan', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => true)" > "$TMP/a" &
+  fi
+  como "$PEDRO" 0.1 "select public.shift_cover_arrive('$T', 14.6, -90.5)" > "$TMP/b"
+  wait; relojes
+  m="$(reglas 1)"
+  if grep -qi "deadlock" "$TMP/a" "$TMP/b" || [ -n "$(malo "$(cat "$TMP/a" "$TMP/b")")" ] || [ -n "$m" ] || [ "$a" != "ok" ]; then
+    ok=0; det=" (vuelta $i: uno=$(cut -c1-120 "$TMP/a"); llega=$(cut -c1-120 "$TMP/b"); $m)"
+  fi
+done
+t "D4 llegar a la vez que \"No puedo llegar\" o que lo cambian: ninguna petición se queda esperando a la otra$det" $ok
+
+# ── D3: parejas de acciones al azar, a la vez.
+accion() { # deja en ACC_QUIEN y ACC_SQL una acción al azar
+  local g rep; g="$([ $((RANDOM % 2)) = 0 ] && echo "'$PEDRO'" || echo "'$JUAN'")"; rep="$([ $((RANDOM % 2)) = 0 ] && echo true || echo false)"
+  local quien; case $((RANDOM % 3)) in 0) quien="$SUP";; 1) quien="$SUP2";; *) quien="$ADM";; esac
+  case $((RANDOM % 6)) in
+    0|1) ACC_QUIEN="$quien"; ACC_SQL="select public.site_cover_open(p_site => '$S', p_covered_by => $g, p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => $rep)";;
+    2) if [ "$TURNO" != "-" ]; then ACC_QUIEN="$quien"; ACC_SQL="select public.shift_cover('$TURNO', $g, null, 'Lo mando yo', now() + interval '10 minutes', $rep)"
+       else ACC_QUIEN="$quien"; ACC_SQL="select public.relief_decide('$GARITA', 'supervisor', 'voy yo', $rep)"; fi;;
+    3) ACC_QUIEN="$quien"; ACC_SQL="select public.relief_decide('$GARITA', 'supervisor', 'voy yo', $rep)";;
+    *) # "No puedo llegar" o "Llegué" de alguien que va
+       local fila; fila="$(q -c "select o.user_id || ' ' || o.shift_id from private.post_on_way('$S', '$GARITA') o order by random() limit 1")"
+       if [ -z "$fila" ]; then ACC_QUIEN="$quien"; ACC_SQL="select public.site_cover_open(p_site => '$S', p_covered_by => $g, p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => $rep)"
+       elif [ $((RANDOM % 3)) = 0 ]; then ACC_QUIEN="${fila% *}"; ACC_SQL="select public.shift_cover_arrive('${fila#* }', 14.6, -90.5)"
+       else ACC_QUIEN="${fila% *}"; ACC_SQL="select public.cover_cant_arrive('${fila#* }', 'averia')"; fi;;
+  esac
+}
+for cupo in 1 2; do
+  ok=1; det=""; n=0
+  for ronda in 1 2 3 4 5; do
+    sitio $cupo $((ronda % 2))
+    for par in 1 2 3 4; do
+      accion; q1="$ACC_QUIEN"; s1="$ACC_SQL"; accion; q2="$ACC_QUIEN"; s2="$ACC_SQL"
+      como "$q1" 0.1 "$s1" > "$TMP/a" &
+      como "$q2" 0.1 "$s2" > "$TMP/b"
+      wait; relojes; n=$((n + 1))
+      m="$(reglas $cupo)"; e="$(malo "$(cat "$TMP/a" "$TMP/b")")"
+      if [ -n "$m" ] || [ -n "$e" ]; then
+        [ $ok = 1 ] && det=" (ronda $ronda pareja $par: $m $(echo "$e" | cut -c1-200) · 1: $(echo "$s1" | cut -c15-60) · 2: $(echo "$s2" | cut -c15-60))"
+        ok=0
+      fi
+    done
+  done
+  t "D3 puesto de $cupo: $n parejas de acciones al azar a la vez, las reglas se cumplen después de cada una$det" $ok
+done
+
+echo "INFORME:$r"

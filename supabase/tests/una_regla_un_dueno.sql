@@ -29,6 +29,11 @@
 --      puesto, site_cover_open) pregunta a la segunda antes de anotar a nadie; las listas (site_cover_options, site_cover_shifts, relief_status) dicen quién va con
 --      private.post_on_way_json; y todo lo que deja cubrir o listar a quién mandar pregunta a cover_sender. Nadie más escribe
 --      el código del rechazo (CV001) ni decide por su cuenta que monitoreo puede mandar.
+--   R10 "¿Qué dice la alerta del puesto sobre quién va en camino?" (23 dic, 5.ª vuelta del PR 213): dueña
+--      private.cover_alert_sync, que lee de private.post_on_way. La persona anotada en la alerta es solo lo que se muestra.
+--      La llaman "No puedo llegar" y el reloj private.cover_alert_tick (tarea 'cover-alert'). Solo ella y el reloj de
+--      llegadas devuelven a rojo una alerta que estaba "en camino". Todo lo que cambia quién va toma el mismo candado,
+--      en el mismo orden (private.cover_lock). La llegada tiene una sola dueña (private.cover_arrived_apply).
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
 --      private.shift_cover_refusal. Nadie más escribe la lista de estados que admiten cubrir, ni los textos del rechazo, ni le
 --      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los seis que antes tenían su copia
@@ -108,14 +113,16 @@ declare
   preguntan_cubrir constant text[] := array['private.shift_cover_do', 'public.site_cover_shifts', 'private.site_punctuality',
     'public.alert_contacts', 'private.shift_apply', 'public.relief_decide'];
   -- R9
-  preguntan_camino constant text[] := array['private.shift_cover_do', 'private.cover_to_replace'];
-  preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json'];
+  preguntan_camino constant text[] := array['private.shift_cover_do', 'private.cover_to_replace', 'public.relief_decide', 'private.cover_alert_sync'];
+  preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json', 'public.site_cover_options'];
+  -- R10
+  toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
-    'private.cover_arrived_alerts', 'private.panic_help_tick'];
+    'private.cover_arrived_apply', 'private.panic_help_tick'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -172,7 +179,7 @@ begin
         and p.prosrc ~ '\malert_cause_over\M'));
 
   -- Todo reloj que sube una alerta le pregunta a la dueña. Las excepciones no son relojes de la causa: las toca una persona
-  -- (case_escalate, case_reopen, cover_release, cover_arrived_alerts) o son del pánico, que nunca se congela (panic_help_tick).
+  -- (case_escalate, case_reopen, cover_release, cover_arrived_apply) o son del pánico, que nunca se congela (panic_help_tick).
   v := (select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
          where n.nspname in ('public', 'private') and p.prosrc ~* pat_sube and p.prosrc !~ '\malert_cause_over\M'
            and (n.nspname || '.' || p.proname) <> all (suben_sin_causa));
@@ -258,6 +265,22 @@ begin
   r := pg_temp.t(r, 'R9 solo quien guarda rechaza "ya va alguien en camino"' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('monitor_company\s*\(\)[^;]{0,200}cover|cover[^;]{0,200}monitor_company\s*\(\)', array['private.cover_sender']);
   r := pg_temp.t(r, 'R9 nadie más decide que monitoreo puede mandar a cubrir' || coalesce(' (' || v || ')', ''), v is null);
+  -- R10
+  v := pg_temp.sobran('\mcover_alert_sync\s*\(', array['public.cover_cant_arrive', 'private.cover_alert_tick']);
+  r := pg_temp.t(r, 'R10 "No puedo llegar" y el reloj ponen la alerta al día con su dueña' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('set[^;]{0,250}cover_state\s*=[^;]{0,80}''tarde''', array['private.cover_alert_sync', 'private.cover_arrival_tick']);
+  r := pg_temp.t(r, 'R10 solo la dueña y el reloj de llegadas devuelven a rojo una alerta que estaba "en camino"' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R10 la dueña lee quién va de private.post_on_way, no de la persona anotada en la alerta',
+    (select p.prosrc ~ '\mpost_on_way\s*\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
+  r := pg_temp.t(r, 'R10 el reloj de la regla está programado cada minuto',
+    exists (select 1 from cron.job j where j.jobname = 'cover-alert' and j.command like '%private.cover_alert_tick()%'));
+  v := pg_temp.sobran('\mcover_lock\s*\(', toman_candado);
+  r := pg_temp.t(r, 'R10 todo lo que cambia quién va toma el candado' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('hashtextextended\s*\(\s*''cover:', array['private.cover_lock']);
+  r := pg_temp.t(r, 'R10 y nadie lo toma por su cuenta, en otro orden' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran('\mcover_arrived_apply\s*\(', array['private.cover_arrived_alerts', 'private.cover_alert_sync']);
+  r := pg_temp.t(r, 'R10 la llegada de quien cubre tiene una sola dueña, y la usan el disparador y el reloj' || coalesce(' (' || v || ')', ''), v is null);
   create function private.zz_copia_camino(p_site uuid) returns void language plpgsql as $f$
   begin
     if exists (select 1 from public.shift_events e where e.site_id = p_site and e.needs_arrival) then

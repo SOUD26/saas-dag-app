@@ -154,6 +154,23 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('si quien iba cubría el turno de un guarda, la ventana dice hasta qué hora cubre y no deja elegir otra', (t) async {
+    servidor(onWay: pedro);
+    final fin = DateTime.now().add(const Duration(hours: 3));
+    ((FakeSupabase.answers['rpc/site_cover_options'] as Map)['posts'] as List).first['covers_until'] = fin.toUtc().toIso8601String();
+    await pantalla(t, SiteAlertsCard(testRows: [enCamino()]));
+    await t.tap(find.textContaining('Puesto sin guarda').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cambiar a quien va'));
+    await settle(t);
+    await t.tap(find.text('Sí, reemplazarlo'));
+    await settle(t);
+    expect(find.textContaining('cuando termina el turno que se estaba cubriendo'), findsOneWidget);
+    expect(find.text('Cambiar hora'), findsNothing, reason: 'la hora la pone el turno que se cubre: no se ofrece otra');
+    expect(narrowTexts(t), isEmpty);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('quien no puede cambiarlo no llega a la ventana de cubrir: se le dice quién va y quién lo mandó', (t) async {
     servidor(onWay: {...pedro, 'can_replace': false});
     await pantalla(t, SiteAlertsCard(testRows: [enCamino()]));
