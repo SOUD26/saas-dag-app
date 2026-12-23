@@ -22,16 +22,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      # Al subir, solo los guiones que cambió el último commit (cada uno tarda hasta una hora); si no cambió ninguno, o a mano, todos.
+      # Al subir, solo los guiones que cambió el último commit (cada uno tarda más de una hora); si no cambió ninguno, no corre nada. A mano, todos.
       - id: l
         run: |
-          G=""
-          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js' || true); fi
-          [ -n "$G" ] || G=$(ls auditoria/emulador/*.js)
-          echo "guiones=$(echo "$G" | xargs -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js'); else G=$(ls auditoria/emulador/*.js); fi
+          echo "guiones=$(echo "$G" | xargs -r -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
 
   guion:
     needs: lista
+    if: needs.lista.outputs.guiones != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -162,7 +161,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -memory 3072 -cores 3 -gpu ${{ contains(matrix.guion, 'guarda') && 'swangle_indirect' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back ${{ env.CAMARA || 'emulated' }} -camera-front emulated
+          emulator-options: -no-window -memory 3072 -cores 3 -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back ${{ env.CAMARA || 'emulated' }} -camera-front emulated
           script: bash ci/correr-emulador.sh "auditoria/emulador/${{ matrix.guion }}.js"
 
       - name: Si el emulador se cayó, por qué
