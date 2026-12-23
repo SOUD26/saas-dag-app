@@ -10,19 +10,22 @@ end $f$;
 
 do $$
 declare
-  co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
+  co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid(); e3 uuid := gen_random_uuid();
   r text := ''; uid uuid; ok boolean; res jsonb; ev public.panic_events%rowtype; al public.alerts%rowtype; n0 int; n1 int; v_err text; v_code text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa SOS propio');
-  foreach uid in array array[sup, sup2, adm] loop
+  foreach uid in array array[sup, sup2, adm, adm2] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, email, username) values
     (sup, co, 'supervisor', 'Sup que pide auxilio', sup || '@prueba.invalid', null),
     (sup2, co, 'supervisor', 'Sup que ayuda', sup2 || '@prueba.invalid', null),
-    (adm, co, 'company_admin', 'Admin SOS', adm || '@prueba.invalid', null);
+    (adm, co, 'company_admin', 'Admin SOS', adm || '@prueba.invalid', null),
+    -- Segundo administrador: con otro administrador activo, el caso propio lo cierra ese otro (el único administrador
+    -- sí cierra el suyo; eso lo vigila sos_en_ruta.sql, casos C).
+    (adm2, co, 'company_admin', 'Admin Dos', adm2 || '@prueba.invalid', null);
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio SOS', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup2, s, co);
 
@@ -143,7 +146,7 @@ begin
   select * into ev from public.panic_events where id = e1;
   r := r || E'\nP18 el administrador sí lo cierra, y el pánico queda cerrado: ' || case when ev.closed_at is not null then 'ok' else 'FALLA' end;
 
-  -- Ni lo reabre ni le cambia el resultado (hoy el administrador no tiene botón SOS; si lo tuviera, la regla ya vale).
+  -- Ni lo reabre ni le cambia el resultado (el administrador tiene SOS en ruta; aquí hay otro administrador activo).
   perform pg_temp.as_user(adm);
   perform public.trigger_panic(e3, s, null, 14.6, -90.5, now());
   reset role;
