@@ -25,13 +25,25 @@ begin
 
   -- Las de cada 5 minutos ya no comparten minuto de arranque.
   select count(distinct schedule) into n_cada5_distintos from cron.job
-   where jobname in ('start-tick','overstay-tick','patrol-tick','photo-tick','relief-tick');
-  if n_cada5_distintos <> 5 then raise exception 'FALLA: las tareas de cada 5 min no tienen 5 horarios distintos (%)', n_cada5_distintos; end if;
-  r := r || E'las 5 tareas de cada 5 minutos tienen minutos distintos: ok\n';
+   where jobname in ('start-tick','overstay-tick','patrol-tick','photo-tick');
+  if n_cada5_distintos <> 4 then raise exception 'FALLA: las tareas de cada 5 min no tienen 4 horarios distintos (%)', n_cada5_distintos; end if;
+  r := r || E'las 4 tareas de cada 5 minutos tienen minutos distintos: ok\n';
 
   -- Frecuencia intacta: 5 minutos = 5 minutos, 1 minuto = cada 58-59 s o cada minuto.
-  if (select count(*) from cron.job where jobname in ('overstay-tick','patrol-tick','photo-tick','relief-tick') and schedule not like '%/5 * * * *') <> 0 then
+  if (select count(*) from cron.job where jobname in ('overstay-tick','patrol-tick','photo-tick') and schedule not like '%/5 * * * *') <> 0 then
     raise exception 'FALLA: una tarea de cada 5 min cambió de frecuencia'; end if;
   r := r || E'frecuencia sin cambios: ok\n';
+
+  -- El reloj del puesto solo (relief-tick) revisa "Puesto sin guarda" a los 5 min de una entrega sin relevo o de un "Me voy"
+  -- (contrato de turnos R15 y R17). Si corre cada 5 min, la roja sale entre los 5 y los 10; tiene que correr en menos de
+  -- un minuto y sin caer en el mismo segundo que otro reloj (falla 3 de fallas-pantalla-pr199-206).
+  if not coalesce((select j.schedule ~ '^[1-5]?[0-9] seconds$' from cron.job j where j.jobname = 'relief-tick'), false) then
+    raise exception 'FALLA: relief-tick no corre cada minuto o menos (%): "Puesto sin guarda" tardaría hasta 10 min',
+      (select schedule from cron.job where jobname = 'relief-tick'); end if;
+  r := r || E'el reloj del puesto solo corre en menos de un minuto: ok\n';
+  if exists (select 1 from cron.job j where j.schedule like '% seconds' group by j.schedule having count(*) > 1
+                and bool_or(j.jobname = 'relief-tick')) then
+    raise exception 'FALLA: relief-tick comparte intervalo con otro reloj'; end if;
+  r := r || E'y no comparte intervalo con otro reloj: ok\n';
   raise notice E'INFORME\n%', r;
 end $$;

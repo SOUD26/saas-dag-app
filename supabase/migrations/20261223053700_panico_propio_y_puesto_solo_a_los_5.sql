@@ -1,0 +1,226 @@
+-- Tres fallas vistas en pantalla el 22 dic (PR 199 a 206). Diagnóstico: fallas-pantalla-pr199-206.
+--
+-- 1) Quien pide auxilio no es su propia ayuda (toca vida).
+--    Causa: attend_panic y panic_arrive solo miraban el rol. El supervisor que aprieta SOS en un sitio suyo es, para esas
+--    funciones, "un supervisor del sitio": podía tocar VOY EN CAMINO sobre su propio pánico, quedaba atendido por él mismo y
+--    la alarma dejaba de repetirse a los demás hasta vencer la hora de llegada.
+--    Corrección: la regla vive en la tabla. Ninguna fila de panic_events puede tener como quien atiende o como quien llegó
+--    a la misma persona que lo envió. Las dos funciones preguntan lo mismo antes, para decirlo con palabras.
+--
+-- 2) "Me voy" y "Puesto sin guarda" sonaban entre 5 y 10 min.
+--    Causa: la regla dice 5 min y está bien; quien la revisa, relief-tick, corría una vez cada 5 min.
+--    Corrección: relief-tick corre cada 54 s (los relojes de 55 a 59 s ya están tomados). No cambia lo que hace.
+
+-- ───────────────────────── 1. Pánico propio ─────────────────────────
+-- DUEÑA de "¿esta persona es quien envió el pánico?". La usan la tabla (abajo) y las dos funciones que ponen a alguien
+-- como ayuda. A quién le SUENA ya lo decide private.panic_audience, que tampoco cuenta a quien lo envió.
+create or replace function private.panic_is_own(p_sender uuid, p_user uuid) returns boolean
+language sql immutable set search_path to '' as $$
+  select p_sender is not null and p_user is not null and p_sender = p_user
+$$;
+revoke all on function private.panic_is_own(uuid, uuid) from public, anon, authenticated;
+
+-- Datos de antes: un pánico que su propio autor "atendió" vuelve a quedar sin atender (si sigue abierto, vuelve a sonar
+-- a quien toca) y queda anotado. En la base real no hay ninguno (revisado el 23 dic, solo lectura).
+with fixed as (
+  update public.panic_events e
+     set attended_by = null, attended_name = null, attended_at = null, help_eta = null,
+         help_arrived_at = case when private.panic_is_own(e.sender_id, e.help_arrived_by) then null else e.help_arrived_at end,
+         help_arrived_by = case when private.panic_is_own(e.sender_id, e.help_arrived_by) then null else e.help_arrived_by end,
+         help_arrived_name = case when private.panic_is_own(e.sender_id, e.help_arrived_by) then null else e.help_arrived_name end
+   where private.panic_is_own(e.sender_id, e.attended_by)
+  returning e.id, e.company_id, e.sender_id, e.closed_at),
+logged as (
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  select f.company_id, null, 'panic_self_attend_undone', f.sender_id, f.id::text from fixed f),
+reopened as (
+  -- Si sigue abierto, su alerta vuelve a "nadie lo atiende" (roja): la repetición del pánico lo hace sonar otra vez.
+  update public.alerts a
+     set severity = 'red', attend_state = 'tarde', attend_by = null, attend_name = null, attend_eta = null
+    from fixed f
+   where f.closed_at is null and a.source = 'panic' and a.source_id = f.id and a.resolved_at is null and a.case_state <> 'closed'
+  returning a.company_id, a.id, a.site_id)
+insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+select r.company_id, r.id, r.site_id, 'Sistema', 'system', 'timeline',
+       'El pánico vuelve a sonar: lo había marcado como atendido la misma persona que lo envió.'
+  from reopened r;
+
+with fixed as (
+  update public.panic_events e
+     set help_arrived_at = null, help_arrived_by = null, help_arrived_name = null
+   where private.panic_is_own(e.sender_id, e.help_arrived_by)
+  returning e.id, e.company_id, e.sender_id)
+insert into public.audit_log (company_id, actor, action, target_user, detail)
+select f.company_id, null, 'panic_self_arrive_undone', f.sender_id, f.id::text from fixed f;
+
+alter table public.panic_events drop constraint if exists panic_events_help_is_someone_else;
+alter table public.panic_events add constraint panic_events_help_is_someone_else
+  check (not private.panic_is_own(sender_id, attended_by) and not private.panic_is_own(sender_id, help_arrived_by));
+
+-- Las dos funciones que ponen a alguien como ayuda: igual que antes, más la pregunta por el pánico propio.
+CREATE OR REPLACE FUNCTION public.attend_panic(p_id uuid, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role public.app_role := private.user_role();
+  e public.panic_events%rowtype;
+  v_name text;
+  v_eta timestamptz;
+  v_hm text;
+  v_goes boolean;
+begin
+  select * into e from public.panic_events where id = p_id for update;
+  if not found or not coalesce(
+       (v_role = 'company_admin' and private.user_company() = e.company_id)
+       or (v_role = 'supervisor' and exists (select 1 from public.supervisor_sites ss
+                                             where ss.site_id = e.site_id and ss.supervisor_id = v_uid))
+       or private.monitor_company() = e.company_id, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Quien pidió auxilio no es su propia ayuda (private.panic_is_own; la tabla tampoco lo deja pasar).
+  if private.panic_is_own(e.sender_id, v_uid) then
+    raise exception 'Este pánico lo envió usted: no puede atenderlo. La ayuda ya está avisada; póngase a salvo.' using errcode = '42501';
+  end if;
+  -- Ya cerrado: no se atiende, no se avisa a nadie (ni al guarda) y no se toca el caso.
+  if e.closed_at is not null then
+    return false;
+  end if;
+  if e.attended_at is not null then
+    return e.attended_by = v_uid;
+  end if;
+  if p_eta is not null and (p_eta < now() - interval '1 minute' or p_eta > now() + interval '30 minutes') then
+    raise exception 'La hora estimada de llegada debe ser dentro de los próximos 30 minutos.' using errcode = '22023';
+  end if;
+  v_eta := coalesce(p_eta, now() + interval '10 minutes');
+  -- Va al sitio quien toca "VOY EN CAMINO" (supervisor y administración); monitoreo toca "ATENDIENDO". Es el mismo
+  -- criterio de la pantalla (PanicHelpStatus.onTheWay).
+  v_goes := v_role in ('supervisor', 'company_admin');
+  v_hm := private.hora(e.company_id, v_eta);
+  select full_name into v_name from public.profiles where id = v_uid;
+  update public.panic_events
+     set attended_by = v_uid, attended_name = v_name, attended_at = now(), help_eta = v_eta,
+         help_arrived_at = null, help_arrived_by = null, help_arrived_name = null
+   where id = p_id;
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (e.company_id, v_uid, 'panic_attended', e.sender_id, p_id::text);
+  -- La alerta del pánico pasa a "en camino" (o "a distancia", sin hora de llegada, si la atiende monitoreo) y SIGUE
+  -- ROJA (abierta hasta que alguien la cierre).
+  update public.alerts a
+     set severity = 'red', attend_state = case when v_goes then 'en_camino' else 'a_distancia' end, attend_by = v_uid, attend_name = v_name,
+         attend_eta = case when v_goes then v_eta end, attend_since = now(), attend_arrived_at = null
+   where a.source = 'panic' and a.source_id = p_id and a.resolved_at is null and a.case_state <> 'closed';
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, v_uid, v_name, 'system', 'timeline',
+         case when v_goes then 'Ayuda en camino: ' || coalesce(v_name, 'alguien') || ' llega a las ' || v_hm || '. Si nadie marca "Llegué al sitio" a esa hora'
+              else 'Monitoreo lo atiende a distancia: ' || coalesce(v_name, 'alguien') || '. Si nadie marca "Llegué al sitio" antes de las ' || v_hm end
+         || ', el pánico vuelve a sonar.'
+    from public.alerts a where a.source = 'panic' and a.source_id = p_id;
+  begin
+    perform private.push_enqueue(e.sender_id, e.company_id, 'alert_response',
+      case when v_goes then '🚨 Ayuda en camino' else '🚨 Ya lo atienden' end,
+      coalesce(v_name, 'Alguien')
+        || case when v_goes then ' va hacia usted · llega a las ' || v_hm || '. Mantenga la calma y su ubicación.'
+                else ' atiende su pánico a distancia, desde monitoreo. Póngase a salvo y llame si puede.' end,
+      'panic_help:' || p_id::text || ':' || extract(epoch from now())::bigint::text,
+      jsonb_build_object('site_id', e.site_id), interval '2 hours');
+  exception when others then
+    raise warning 'attend_panic push: %', sqlerrm;
+  end;
+  return true;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.panic_arrive(p_id uuid, p_lat double precision, p_lng double precision)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  e public.panic_events%rowtype;
+  s public.sites%rowtype;
+  v_name text;
+  v_dist real;
+  v_radius int;
+  v_hm text;
+  v_rows int;
+begin
+  select * into e from public.panic_events where id = p_id for update;
+  v_hm := private.hora(e.company_id, now());
+  -- Marca llegada quien va físicamente (supervisor del sitio o administrador); monitoreo atiende a distancia.
+  if not found or not coalesce(
+       (private.user_role() = 'company_admin' and private.user_company() = e.company_id)
+       or (private.user_role() = 'supervisor' and exists (select 1 from public.supervisor_sites ss
+                                                          where ss.site_id = e.site_id and ss.supervisor_id = v_uid)), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Quien pidió auxilio no es su propia ayuda (private.panic_is_own; la tabla tampoco lo deja pasar).
+  if private.panic_is_own(e.sender_id, v_uid) then
+    raise exception 'Este pánico lo envió usted: la llegada la marca quien va a ayudarle.' using errcode = '42501';
+  end if;
+  if e.closed_at is not null then
+    return jsonb_build_object('ok', false, 'closed', true, 'message', 'Este pánico ya se cerró.');
+  end if;
+  if e.attended_at is null and e.help_arrived_at is null then
+    raise exception 'Primero toque "Atendiendo" para decir que va en camino.' using errcode = '22023';
+  end if;
+  if e.help_arrived_at is not null then
+    return jsonb_build_object('ok', true, 'already', true);
+  end if;
+  select * into s from public.sites where id = e.site_id;
+  select full_name into v_name from public.profiles where id = v_uid;
+  v_radius := coalesce(s.radius_m, 100);
+  v_dist := private.photo_distance(p_lat, p_lng, s.lat, s.lng);
+  if v_dist is null or v_dist > v_radius then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    select a.company_id, a.id, a.site_id, v_uid, v_name, 'system', 'timeline',
+           case when v_dist is null then coalesce(v_name, 'Quien atiende') || ' intentó marcar llegada sin GPS: no se aceptó.'
+                else coalesce(v_name, 'Quien atiende') || ' intentó marcar llegada a ' || round(v_dist) || ' m del sitio (radio ' || v_radius || ' m): no se aceptó.' end
+      from public.alerts a where a.source = 'panic' and a.source_id = p_id;
+    return jsonb_build_object('ok', false,
+      'message', case when v_dist is null
+        then 'No se pudo leer su ubicación. Active el GPS e intente de nuevo.'
+        else 'Está a ' || round(v_dist) || ' m del sitio. Debe estar a menos de ' || v_radius || ' m para marcar llegada.' end);
+  end if;
+  update public.panic_events
+     set help_arrived_at = now(), help_arrived_by = v_uid, help_arrived_name = v_name
+   where id = p_id;
+  -- La ayuda ya está con el guarda: deja de ser "actuar ya" y queda "revisar hoy" hasta cerrar con el resultado.
+  update public.alerts a
+     set severity = 'orange', attend_state = 'en_sitio', attend_arrived_at = now(), attend_eta = null
+   where a.source = 'panic' and a.source_id = p_id and a.resolved_at is null and a.case_state <> 'closed';
+  get diagnostics v_rows = row_count;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  select a.company_id, a.id, a.site_id, v_uid, v_name, 'system', 'timeline',
+         'La ayuda llegó: ' || coalesce(v_name, 'quien atendía') || ' marcó llegada a las ' || v_hm
+         || ' (GPS a ' || round(v_dist) || ' m del punto). El caso queda abierto hasta que se cierre con su resultado.'
+    from public.alerts a where a.source = 'panic' and a.source_id = p_id;
+  insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+  values (gen_random_uuid(), e.company_id, e.site_id, e.post_id, v_uid, v_name, null, 'panico',
+          'La ayuda llegó al sitio: ' || coalesce(v_name, '?') || ' a las ' || v_hm, now());
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (e.company_id, v_uid, 'panic_help_arrived', e.sender_id, p_id::text);
+  begin
+    perform private.push_enqueue(e.sender_id, e.company_id, 'alert_response',
+      '✅ La ayuda llegó', coalesce(v_name, 'Alguien') || ' ya está en el sitio.',
+      'panic_arrive:' || p_id::text, jsonb_build_object('site_id', e.site_id), interval '2 hours');
+  exception when others then
+    raise warning 'panic_arrive push: %', sqlerrm;
+  end;
+  return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
+end $function$;
+
+-- ───────────────────────── 2. Puesto solo: revisar cada minuto ─────────────────────────
+-- Solo cambia cada cuánto corre private.relief_tick (antes '4-59/5 * * * *'). Medido en la base real el 23 dic: 576 corridas
+-- en 2 días, 0,09 s de promedio y 1,73 s la más larga. 54 s: no coincide con los relojes de 55, 56, 57, 58 y 59 s.
+do $mig$
+begin
+  if exists (select 1 from cron.job where jobname = 'relief-tick') then
+    perform cron.unschedule('relief-tick');
+  end if;
+  perform cron.schedule('relief-tick', '54 seconds', 'select private.relief_tick()');
+end $mig$;
