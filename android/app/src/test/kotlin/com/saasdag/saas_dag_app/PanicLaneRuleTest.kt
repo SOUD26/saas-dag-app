@@ -344,4 +344,20 @@ class PanicLaneRuleTest {
     fun pasadasDoceHorasSeSuelta() {
         assertEquals(Step.DONE, PanicLaneRule.next(P(t0), t0 + 13 * 3600 * s, true))
     }
+
+    @Test
+    fun unFalloAlEntregarElSmsSoloEsRechazoSiElMensajeEstáMal() {
+        // Android 14 sin línea lanza un error de permiso suyo: no salió y puede salir después.
+        assertEquals(SmsState.NO_LINE, PanicLaneRule.smsNotHanded(SecurityException("getSubscriptionUserHandle")))
+        assertEquals(SmsState.NO_LINE, PanicLaneRule.smsNotHanded(NullPointerException()))
+        assertEquals(SmsState.NO_LINE, PanicLaneRule.smsNotHanded(RuntimeException("teléfono ocupado")))
+        assertEquals(SmsState.REJECTED, PanicLaneRule.smsNotHanded(IllegalArgumentException("Invalid destinationAddress")))
+        assertEquals(SmsState.REJECTED, PanicLaneRule.smsNotHanded(UnsupportedOperationException()))
+        // Lo que queda "sin línea" se repite a los 10 s; lo rechazado, nunca.
+        val falló = PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(Sms(), t0), 1, SmsState.NO_LINE)
+        assertFalse(PanicLaneRule.smsDue(falló, 3, t0 + 9 * s))
+        assertTrue(PanicLaneRule.smsDue(falló, 3, t0 + 10 * s))
+        val rechazado = PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(Sms(), t0), 1, SmsState.REJECTED)
+        assertFalse(PanicLaneRule.smsDue(rechazado, 3, t0 + 600 * s))
+    }
 }

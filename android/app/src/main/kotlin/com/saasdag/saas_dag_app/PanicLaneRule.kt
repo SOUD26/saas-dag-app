@@ -66,13 +66,29 @@ object PanicLaneRule {
         WAIT,
         /** La red confirmó que salió. */
         OK,
-        /** No salió, seguro: el teléfono no tenía señal de llamadas. Es lo único que se repite. */
+        /**
+         * No salió, seguro, y puede salir después: el teléfono no tenía señal de llamadas, o Android no lo recibió por
+         * una causa que no es del mensaje ([smsNotHanded]). Es lo único que se repite.
+         */
         NO_LINE,
         /** La red dio otro error: puede haber salido o no (pasó de verdad: error a los 66 s y el SMS sí llegó). */
         FAIL,
-        /** Android no lo aceptó (número inválido, teléfono sin mensajes): no salió y repetirlo no cambia nada. */
+        /** Android no lo aceptó por el mensaje mismo (número o texto inválido) o porque el aparato no manda mensajes: no salió y repetirlo no cambia nada. */
         REJECTED,
     }
+
+    /**
+     * Android no recibió el SMS (falló al entregárselo, antes de la red). ¿Vale la pena repetirlo?
+     *
+     * Solo es un rechazo de verdad lo que no cambia por insistir: el número o el texto están mal (IllegalArgumentException)
+     * o el aparato no manda mensajes (UnsupportedOperationException). Cualquier otro fallo se trata como "sin línea" y se
+     * repite mientras dure el plazo del SMS: el mensaje no salió (no hay riesgo de mandarlo dos veces) y la causa puede
+     * pasar. Caso real (2026-12-23, Android 14 en modo avión con Wi-Fi): sin línea, Android no contesta "sin línea" por la
+     * red, lanza un SecurityException suyo (getSubscriptionUserHandle … MANAGE_SUBSCRIPTION_USER_ASSOCIATION). Antes todo
+     * fallo al entregar contaba como rechazo y esos SMS no salían nunca, ni al volver la línea.
+     */
+    fun smsNotHanded(e: Throwable): SmsState =
+        if (e is IllegalArgumentException || e is UnsupportedOperationException) SmsState.REJECTED else SmsState.NO_LINE
 
     /** [attempt] = cuántas veces se entregó a Android. */
     data class Sms(val state: SmsState = SmsState.NEW, val triedAt: Long = 0L, val attempt: Int = 0) {

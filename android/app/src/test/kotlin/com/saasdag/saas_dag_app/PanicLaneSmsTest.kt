@@ -48,12 +48,17 @@ class PanicLaneSmsTest {
     class Linea {
         @Implementation fun divideMessage(text: String): ArrayList<String> = arrayListOf(text)
         @Implementation fun sendTextMessage(to: String, sc: String?, text: String, sent: PendingIntent, delivered: PendingIntent?) {
+            noRecibe?.let { tried.add(to); throw it() }
             out.add(Sent(to, text, sent))
             if (dieAfterFirst) { dieAfterFirst = false; throw Muerte() }
         }
         companion object {
             val out = CopyOnWriteArrayList<Sent>()
+            /** Números que la app le dio a Android y Android NO recibió (lanzó el error de [noRecibe]). */
+            val tried = CopyOnWriteArrayList<String>()
             @Volatile var dieAfterFirst = false
+            /** Android no recibe ningún SMS y lanza este error en vez de contestar por la red. null = recibe. */
+            @Volatile var noRecibe: (() -> Exception)? = null
         }
         /** El proceso muere: no es un error que el carril pueda atrapar y seguir. */
         class Muerte : Error()
@@ -67,7 +72,9 @@ class PanicLaneSmsTest {
     @Before
     fun preparar() {
         Linea.out.clear()
+        Linea.tried.clear()
         Linea.dieAfterFirst = false
+        Linea.noRecibe = null
         server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         thread(isDaemon = true) {
             while (true) {
@@ -272,6 +279,46 @@ class PanicLaneSmsTest {
         until("nada saliendo") { !PanicLaneWork.busy() }
         assertEquals("nunca más de los que salieron, y sin repetir la misma cuenta", listOf(listOf(1, 1, 2)),
             reports().filter { it.getInt("p_sending") == 0 }.map { listOf(it.getInt("p_confirmed"), it.getInt("p_total"), it.getInt("p_missing")) })
+    }
+
+    private fun estados(): List<String> =
+        PanicLaneStore.get(app, id)!!.getJSONArray("sms").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("st") } }
+
+    @Test
+    fun sinLíneaAndroid14LanzaUnErrorDePermisoYElSmsSeRepiteHastaQueSale() {
+        // Caso real (2026-12-23, Android 14, modo avión con Wi-Fi): sin línea Android no contesta "sin línea" por la red;
+        // lanza un error de permiso suyo al recibir el SMS. Antes eso contaba como "rechazado" y no se repetía nunca.
+        Linea.noRecibe = { SecurityException("getSubscriptionUserHandle: Neither user 10190 nor current process has android.permission.MANAGE_SUBSCRIPTION_USER_ASSOCIATION") }
+        press(13_000)
+        pass().join(2_000)
+        assertEquals("se intentó con los tres", listOf("1", "2", "3"), Linea.tried.toList())
+        assertEquals("quedan por repetir, no rechazados", listOf("NO_LINE", "NO_LINE", "NO_LINE"), estados())
+        assertTrue("el carril sigue vivo para repetirlos", PanicLaneStore.hasWork(app))
+        assertEquals("y lo dice: faltan los tres", 3, status()["sms_missing"])
+        later(15)
+        pass().join(2_000)
+        assertEquals("se repite mientras no haya línea", 6, Linea.tried.size)
+        // Vuelve la línea: salen los tres, una sola vez cada uno.
+        Linea.noRecibe = null
+        later(15)
+        pass().join(2_000)
+        assertEquals(listOf("1", "2", "3"), Linea.out.map { it.number })
+        Linea.out.forEach { answer(it, Activity.RESULT_OK) }
+        assertEquals(3, confirmed())
+        later(15)
+        pass().join(2_000)
+        assertEquals("confirmados no se repiten", 3, Linea.out.size)
+    }
+
+    @Test
+    fun unNúmeroMalEscritoSíEsRechazoYNoSeRepite() {
+        Linea.noRecibe = { IllegalArgumentException("Invalid destinationAddress") }
+        press(13_000)
+        pass().join(2_000)
+        assertEquals(listOf("REJECTED", "REJECTED", "REJECTED"), estados())
+        later(15)
+        pass().join(2_000)
+        assertEquals("no se insiste con un número inválido", 3, Linea.tried.size)
     }
 
     private fun status() = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
