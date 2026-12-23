@@ -41,12 +41,28 @@ object PanicTrackRule {
      */
     fun received(previous: Boolean, last: Answer): Boolean = previous || last == Answer.OPEN || last == Answer.CLOSED
 
-    fun title(received: Boolean): String =
-        if (received) "SOS recibido: compartiendo su ubicación" else "Enviando SOS: no cierre la app"
+    /**
+     * Lo que dice la notificación fija. El SOS de estos dos roles lo manda la app (su cola): si la app ya no está
+     * viva (Android la cerró o el teléfono se reinició) y el servidor no lo ha recibido, NADIE lo está enviando y
+     * se dice así, con sonido ([mustWarn]); "Enviando" solo es verdad con la app viva.
+     */
+    fun title(received: Boolean, appAlive: Boolean): String = when {
+        received -> "SOS recibido: compartiendo su ubicación"
+        appAlive -> "Enviando SOS: no cierre la app"
+        else -> "Su SOS NO ha salido. Toque aquí para enviarlo"
+    }
 
-    fun text(received: Boolean): String =
-        if (received) "Su ubicación se comparte con quienes van a ayudarle, hasta que lleguen o se cierre el caso."
-        else "Todavía no hay confirmación de que su SOS llegó. Mantenga la app abierta y, si puede, llame."
+    fun text(received: Boolean, appAlive: Boolean): String = when {
+        received -> "Su ubicación se comparte con quienes van a ayudarle, hasta que lleguen o se cierre el caso."
+        appAlive -> "Todavía no hay confirmación de que su SOS llegó. Mantenga la app abierta y, si puede, llame."
+        else -> "La app se cerró antes de que su SOS llegara. Toque aquí para abrirla y enviarlo, y llame si puede."
+    }
+
+    const val WARN_EVERY_MS = 5 * 60_000L
+
+    /** ¿Toca avisar con sonido que el SOS no ha salido? Al notarlo y, mientras siga así, cada 5 min. */
+    fun mustWarn(received: Boolean, appAlive: Boolean, lastWarnAt: Long, now: Long): Boolean =
+        !received && !appAlive && (lastWarnAt <= 0L || now - lastWarnAt >= WARN_EVERY_MS)
 
     const val GAVE_UP_TITLE = "Su SOS no se confirmó"
     const val GAVE_UP_TEXT = "No se pudo confirmar que su SOS llegó ni compartir su ubicación. Abra la app y llame por teléfono."

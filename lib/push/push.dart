@@ -24,7 +24,7 @@ bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.androi
 /// dejan darlo, p. ej. en apps duales): se puede continuar y el administrador queda avisado.
 /// Con lo obligatorio completo, registra el teléfono para recibir las alertas con la app cerrada.
 class PushGate extends StatefulWidget {
-  const PushGate({super.key, required this.child, this.needsLocation = false, this.needsAlways = false, this.sos = false});
+  const PushGate({super.key, required this.child, this.needsLocation = false, this.needsAlways = false, this.sos = false, this.locationOptional = false});
 
   final Widget child;
 
@@ -40,6 +40,10 @@ class PushGate extends StatefulWidget {
   /// botón de pánico, y además ubicación "todo el tiempo" para que, tras un SOS, su posición siga saliendo aunque
   /// Android cierre la app. Esta última no bloquea la entrada. Los textos dicen para qué es en su caso.
   final bool sos;
+
+  /// Administrador: la ubicación se le pide pero puede entrar sin darla (si no entra, tampoco oye el pánico de sus
+  /// guardas). Dentro ve un aviso fijo de que su SOS saldría sin ubicación.
+  final bool locationOptional;
 
   @override
   State<PushGate> createState() => _PushGateState();
@@ -80,7 +84,9 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   bool get _smsOk => !widget.needsLocation || _sms == true || _dndSkipped;
   // Ubicación "todo el tiempo": solo el guarda; no bloquea la entrada.
   bool get _bgOk => !(widget.needsAlways || widget.sos) || _bgLocation == true || _dndSkipped;
-  bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && _bgOk && (_miuiDone || _miuiSkipped);
+  bool get _gpsOk => !widget.needsLocation || _gpsCleared || _gpsPermitted;
+  bool get _allOk =>
+      _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && _bgOk && (_gpsOk || _dndSkipped) && (_miuiDone || _miuiSkipped);
   static bool _miuiSkipped = false;
 
   /// Vuelve a mostrar la preparación del teléfono (lo pide "Iniciar turno" si falta lo de Xiaomi).
@@ -102,7 +108,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _battery == true &&
       _fullScreen == true &&
       _overlay == true &&
-      (!widget.needsLocation || _gpsCleared || _gpsPermitted) &&
+      (widget.locationOptional || _gpsOk) &&
       (!_needsAutostart || _autostartOk);
 
   // Xiaomi: "Otros permisos" se puede dejar para después al entrar (nunca bloquea pánico ni el inicio
@@ -172,7 +178,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
       _miuiOk = miuiOk;
       _gps = gps;
     });
-    if (_allOk && widget.needsLocation) _gpsCleared = true;
+    if (_allOk && widget.needsLocation && _gpsPermitted) _gpsCleared = true;
     // Se registra en CADA regreso a la app, no solo la primera vez: la ficha de avisos puede haberse apagado en el
     // servidor con la app abierta (sesión cerrada desde otro lado, limpieza de fichas) y el registro es idempotente.
     if (_requiredOk) unawaited(_register());
@@ -288,7 +294,19 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
         body: Center(child: CircularProgressIndicator(color: AppColors.navy)),
       );
     }
-    if (_allOk) return widget.child;
+    if (_allOk) {
+      // Entró sin dar la ubicación (solo el administrador puede): lo ve siempre, y un toque lleva a darla.
+      if (widget.locationOptional && !_gpsOk) {
+        return NoLocationNotice(
+          onTap: () async {
+            await fixGps(_gps);
+            await _check();
+          },
+          child: widget.child,
+        );
+      }
+      return widget.child;
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -333,7 +351,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               action: 'Ir a No molestar y activar SaaS-DAG',
               onTap: () => _ask(Permission.accessNotificationPolicy),
             ),
-            if (_requiredOk && (_dnd != true || !_smsOk || !_bgOk || !_miuiDone)) ...[
+            if (_requiredOk && (_dnd != true || !_smsOk || !_bgOk || !_gpsOk || !_miuiDone)) ...[
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
@@ -346,6 +364,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 child: Text(
                   'Puede entrar sin lo que falta. Sin "No molestar" la alarma podría no sonar y sin SMS no hay '
                   'respaldo si se cae el internet. Su administrador recibirá un aviso.'
+                  '${!_gpsOk ? ' Sin ubicación, su SOS saldría sin decir dónde está.' : ''}'
                   '${widget.needsAlways && _bgLocation != true ? ' Sin ubicación "todo el tiempo" este teléfono no se puede registrar para el sitio.' : ''}'
                   '${!_miuiDone ? ' En este teléfono no podrá iniciar turno hasta completar "Otros permisos" y la prueba de la alarma.' : ''}',
                   textAlign: TextAlign.center,
@@ -561,4 +580,44 @@ Future<bool> ensureAlarmReady(BuildContext context) async {
   );
   if (go == true) _PushGateState.reopen.value++;
   return false;
+}
+
+/// Aviso fijo arriba de la app para quien entró sin permiso de ubicación (el administrador): su SOS saldría sin
+/// decir dónde está. Un toque lleva a dar el permiso.
+class NoLocationNotice extends StatelessWidget {
+  const NoLocationNotice({super.key, required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
+
+  static const text = 'Sin permiso de ubicación: su SOS saldría sin decir dónde está. Toque aquí para darlo.';
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Material(
+          color: AppColors.orange,
+          child: InkWell(
+            onTap: onTap,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_off_rounded, color: Colors.white, size: 22),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(text, style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, height: 1.25)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: child)),
+      ],
+    );
+  }
 }

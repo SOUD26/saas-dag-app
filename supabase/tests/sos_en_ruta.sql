@@ -232,9 +232,21 @@ begin
   r := r || E'\nP9 pasadas 12 horas el servidor ya no recibe la posición, aunque el caso siga abierto: '
        || pg_temp.ok(pg_temp.j(t, 'open') = 'false' and (to_jsonb(ev) ->> 'pos_lat')::float8 = 14.8, t);
   update public.panic_events set created_at = now() where id = e6;
-  t := pg_temp.como(adm1, format('select public.attend_panic(%L)', e6));
-  t := pg_temp.como(adm1, format('select public.panic_arrive(%L, 14.8030, -90.8000)', e6));   -- ~330 m
+  -- "Llegué al sitio" desde el aviso sin haber tocado "Voy en camino": queda como quien atiende SOLO si la llegada vale.
+  select * into al from public.alerts where source = 'panic' and source_id = e6;
+  t := pg_temp.como(sup1, format('select public.alert_arrive(%L, 15.2000, -90.8000)', al.id));   -- ~44 km
+  select * into ev from public.panic_events where id = e6;
+  r := r || E'\nL10 un "Llegué" rechazado por lejos no deja a nadie como quien atiende (la sirena sigue): '
+       || pg_temp.ok(pg_temp.j(t, 'ok') = 'false' and ev.attended_by is null and ev.attended_at is null, t);
+  t := pg_temp.como(sup1, format('select public.alert_arrive(%L, null, null)', al.id));
+  select * into ev from public.panic_events where id = e6;
+  r := r || E'\nL10b ni uno rechazado por no traer GPS: '
+       || pg_temp.ok(pg_temp.j(t, 'ok') = 'false' and ev.attended_by is null and ev.attended_at is null, t);
+  t := pg_temp.como(adm1, format('select public.alert_arrive(%L, 14.8030, -90.8000)', al.id));   -- ~330 m
+  select * into ev from public.panic_events where id = e6;
   r := r || E'\nL9 una precisión absurda del GPS no rompe "Llegué": el margen se queda en 500 m: ' || pg_temp.ok(pg_temp.j(t, 'ok') = 'true', t);
+  r := r || E'\nL10c y la llegada aceptada sí lo deja como quien atiende y quien llegó: '
+       || pg_temp.ok(ev.attended_by = adm1 and ev.help_arrived_by = adm1, coalesce(ev.attended_by::text, 'nadie'));
 
   -- Único administrador activo de la empresa.
   update public.profiles set active = false where id = adm2;

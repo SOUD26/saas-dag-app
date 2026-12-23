@@ -1,6 +1,7 @@
 package com.saasdag.saas_dag_app
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -19,6 +20,24 @@ class MainActivity : FlutterActivity() {
         @Volatile var current: MainActivity? = null
         /** Motor al que ya se le registraron los plugins (no se repiten al volver a abrir la pantalla). */
         private var registered: FlutterEngine? = null
+
+        /** ¿La app (su motor, donde vive la cola del SOS) sigue viva, con pantalla o sin ella? */
+        fun appAlive(): Boolean = current != null || FlutterEngineCache.getInstance().contains(ENGINE_ID)
+
+        /**
+         * El motor se guardó para que un SOS sin confirmar siguiera saliendo con la pantalla cerrada. Si ya no hay
+         * pantalla, ni turno, ni SOS por salir, se libera. Se puede llamar desde cualquier hilo.
+         */
+        fun releaseEngineIfIdle(context: Context) {
+            val c = context.applicationContext
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (current != null || DutyService.wanted || PanicTrackStore.pending(c)) return@post
+                val engine = FlutterEngineCache.getInstance().get(ENGINE_ID) ?: return@post
+                FlutterEngineCache.getInstance().remove(ENGINE_ID)
+                try { engine.destroy() } catch (_: Exception) {}
+                if (registered === engine) registered = null
+            }
+        }
     }
 
     // Con turno activo, deslizar la app de recientes cierra la pantalla pero NO el motor de Flutter: así el reloj
@@ -26,7 +45,8 @@ class MainActivity : FlutterActivity() {
     override fun getCachedEngineId(): String? =
         if (FlutterEngineCache.getInstance().contains(ENGINE_ID)) ENGINE_ID else null
 
-    override fun shouldDestroyEngineWithHost(): Boolean = !DutyService.wanted
+    // Lo mismo con un SOS en ruta que el servidor todavía no confirmó: la cola que lo envía vive en el motor.
+    override fun shouldDestroyEngineWithHost(): Boolean = !DutyService.wanted && !PanicTrackStore.pending(this)
 
     override fun onDestroy() {
         if (current === this) current = null
@@ -38,7 +58,7 @@ class MainActivity : FlutterActivity() {
         FlutterEngineCache.getInstance().remove(ENGINE_ID)
         if (current == null) {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (current == null && !DutyService.wanted) {
+                if (current == null && !DutyService.wanted && !PanicTrackStore.pending(this)) {
                     try { engine.destroy() } catch (_: Exception) {}
                     if (registered === engine) registered = null
                 }
@@ -214,9 +234,14 @@ class MainActivity : FlutterActivity() {
                     result.success(work)
                 }
                 // ---------- SOS en ruta: la posición sigue saliendo con la app cerrada (PanicTrackService) ----------
-                "panicTrackStart" -> result.success(PanicTrackService.start(
-                    this, call.argument<String>("id"), call.argument<String>("key"),
-                    call.argument<String>("url"), call.argument<String>("api_key")))
+                "panicTrackStart" -> {
+                    val ok = PanicTrackService.start(
+                        this, call.argument<String>("id"), call.argument<String>("key"),
+                        call.argument<String>("url"), call.argument<String>("api_key"))
+                    // Mientras el servidor no confirme ese SOS, el motor (y su cola) sobrevive a cerrar la pantalla.
+                    if (PanicTrackStore.pending(this)) FlutterEngineCache.getInstance().put(ENGINE_ID, flutterEngine)
+                    result.success(ok)
+                }
                 "panicTrackResume" -> result.success(PanicTrackService.resume(this))
                 "panicTrackStop" -> { PanicTrackService.stop(this, call.argument<String>("id")); result.success(true) }
                 "startDuty" -> {

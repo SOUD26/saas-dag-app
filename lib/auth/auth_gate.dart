@@ -210,7 +210,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         TermsGate(role: profile.role, deferWhile: deferWhile, showPanic: showPanic, child: child);
     if (profile.role == AppRole.superAdmin) return SuperHome(profile: profile);
     // Supervisor y administrador tienen el mismo SOS en ruta: pasan por la MISMA puerta (ubicación, SMS, "todo el tiempo").
-    if (profile.role == AppRole.companyAdmin) return sosGate(PanicHost(profile: profile, child: terms(AdminHome(profile: profile))));
+    if (profile.role == AppRole.companyAdmin) return sosGate(PanicHost(profile: profile, child: terms(AdminHome(profile: profile))), locationOptional: true);
     if (profile.role == AppRole.supervisor) return sosGate(PanicHost(profile: profile, child: terms(SupervisorHome(profile: profile))));
     if (profile.role == AppRole.monitoreo) {
       if (!AppModules.on('monitoreo')) return _noModule('Central de monitoreo');
@@ -299,4 +299,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
 /// La puerta de permisos de quien tiene SOS en ruta (supervisor y administrador): una sola, para que a ninguno de
 /// los dos le falte lo que el otro sí da (ubicación, SMS de respaldo y ubicación "todo el tiempo").
-PushGate sosGate(Widget child) => PushGate(needsLocation: true, sos: true, child: child);
+/// [locationOptional]: el administrador entra aunque niegue la ubicación (si no entra, no oye el pánico de sus guardas).
+PushGate sosGate(Widget child, {bool locationOptional = false}) =>
+    PushGate(needsLocation: true, sos: true, locationOptional: locationOptional, child: child);

@@ -138,6 +138,8 @@ class PanicTrackService : Service() {
         private const val ALARM_MS = 60_000L
         private const val REARM_MS = 15_000L
         @Volatile private var armedAt = 0L
+        @Volatile private var shownState = -1
+        private const val CHANNEL_LOUD = "sos_sin_salir"
 
         /**
          * Una vuelta: lee la posición, la manda y aplica la regla. true = hay que seguir. Si ya no (la ayuda llegó,
@@ -155,16 +157,38 @@ class PanicTrackService : Service() {
             PanicTrackStore.setRefusedSince(c, refused)
             val wasReceived = PanicTrackStore.received(c)
             val received = PanicTrackRule.received(wasReceived, last)
-            if (received != wasReceived) {
-                PanicTrackStore.setReceived(c, true)
-                show(c, NOTIF_ID, buildNotification(c)) // de "Enviando SOS" a "SOS recibido"
+            if (received != wasReceived) PanicTrackStore.setReceived(c, true)
+            val alive = MainActivity.appAlive()
+            if (PanicTrackRule.goOn(PanicTrackStore.startedAt(c), now, refused, last)) {
+                // La notificación fija dice lo que pasa AHORA: "Enviando" (app viva), "recibido" o "NO ha salido".
+                val state = (if (received) 2 else 0) + (if (alive) 1 else 0)
+                if (state != shownState) {
+                    shownState = state
+                    show(c, NOTIF_ID, buildNotification(c))
+                }
+                // Nadie lo está enviando: se avisa con sonido, y se repite mientras siga así.
+                if (PanicTrackRule.mustWarn(received, alive, PanicTrackStore.warnedAt(c), now)) {
+                    PanicTrackStore.setWarnedAt(c, now)
+                    show(c, NOTICE_ID, buildNotification(c, loud = true))
+                } else if (received || alive) {
+                    PanicTrackStore.setWarnedAt(c, 0L)
+                    cancel(c, NOTICE_ID)
+                }
+                // Confirmado: la app ya no hace falta en segundo plano por este SOS.
+                if (received) MainActivity.releaseEngineIfIdle(c)
+                return true
             }
-            if (PanicTrackRule.goOn(PanicTrackStore.startedAt(c), now, refused, last)) return true
             PanicTrackStore.clear(c)
             cancelAlarm(c)
-            // Se apaga sin que el servidor haya recibido nunca ese SOS: se dice, no se calla.
-            if (!received) show(c, NOTICE_ID, buildNotification(c, gaveUp = true))
+            shownState = -1
+            // Se apaga sin que el servidor haya recibido nunca ese SOS: se dice con sonido, no se calla.
+            if (!received) show(c, NOTICE_ID, buildNotification(c, gaveUp = true, loud = true)) else cancel(c, NOTICE_ID)
+            MainActivity.releaseEngineIfIdle(c)
             return false
+        }
+
+        private fun cancel(c: Context, id: Int) {
+            try { c.getSystemService(NotificationManager::class.java)?.cancel(id) } catch (_: Exception) {}
         }
 
         private fun show(c: Context, id: Int, n: Notification) {
@@ -264,6 +288,16 @@ class PanicTrackService : Service() {
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel(CHANNEL_LOUD) == null) {
+                // Con sonido: solo para decir que el SOS no ha salido o no se confirmó.
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_LOUD, "SOS sin confirmar", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Avisa con sonido si su SOS no ha salido o no se pudo confirmar"
+                        enableVibration(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                )
+            }
             if (nm.getNotificationChannel(CHANNEL) != null) return
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "SOS: ubicación compartida", NotificationManager.IMPORTANCE_LOW).apply {
@@ -273,27 +307,29 @@ class PanicTrackService : Service() {
             )
         }
 
-        private fun buildNotification(context: Context, gaveUp: Boolean = false): Notification {
+        private fun buildNotification(context: Context, gaveUp: Boolean = false, loud: Boolean = false): Notification {
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             val pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL)
+                Notification.Builder(context, if (loud) CHANNEL_LOUD else CHANNEL)
             } else {
                 @Suppress("DEPRECATION")
-                Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
+                Notification.Builder(context).setPriority(if (loud) Notification.PRIORITY_HIGH else Notification.PRIORITY_LOW)
+                    .also { if (loud) it.setDefaults(Notification.DEFAULT_ALL) }
             }
             val received = PanicTrackStore.received(context)
-            val title = if (gaveUp) PanicTrackRule.GAVE_UP_TITLE else PanicTrackRule.title(received)
-            val text = if (gaveUp) PanicTrackRule.GAVE_UP_TEXT else PanicTrackRule.text(received)
+            val alive = MainActivity.appAlive()
+            val title = if (gaveUp) PanicTrackRule.GAVE_UP_TITLE else PanicTrackRule.title(received, alive)
+            val text = if (gaveUp) PanicTrackRule.GAVE_UP_TEXT else PanicTrackRule.text(received, alive)
             return b.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
-                .setOngoing(!gaveUp)
-                .setAutoCancel(gaveUp)
-                .setOnlyAlertOnce(true)
+                .setOngoing(!gaveUp && !loud)
+                .setAutoCancel(gaveUp || loud)
+                .setOnlyAlertOnce(!loud)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(pi)
@@ -361,4 +397,9 @@ object PanicTrackStore {
     /** ¿El servidor ya contestó por este pánico? (mientras no, la notificación dice "Enviando", no "recibido") */
     fun received(c: Context): Boolean = p(c).getBoolean("received", false)
     fun setReceived(c: Context, v: Boolean) = p(c).edit().putBoolean("received", v).apply()
+    /** Hay un SOS que el servidor todavía no confirmó: la app debe seguir viva para enviarlo. */
+    fun pending(c: Context): Boolean = id(c) != null && !received(c)
+    /** Cuándo se avisó por última vez, con sonido, que el SOS no ha salido (0 = no se ha avisado). */
+    fun warnedAt(c: Context): Long = p(c).getLong("warned", 0L)
+    fun setWarnedAt(c: Context, v: Long) = p(c).edit().putLong("warned", v).apply()
 }

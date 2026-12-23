@@ -14,6 +14,7 @@ import 'package:saas_dag_app/panic/panic_sms.dart';
 import 'package:saas_dag_app/panic/panic_track.dart';
 import 'package:saas_dag_app/panic/sos_nav_item.dart';
 import 'package:saas_dag_app/place.dart';
+import 'package:saas_dag_app/push/push.dart' show NoLocationNotice;
 import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/widgets/app_nav.dart';
 import 'package:saas_dag_app/widgets/line_icons.dart';
@@ -200,6 +201,19 @@ void main() {
       expect(jsonDecode((await SharedPreferences.getInstance()).getString('panic_out_v1') ?? '[]'), isEmpty);
     });
 
+    testWidgets('quien entró sin ubicación ve un aviso fijo que dice qué pierde, y cabe en 360 px', (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var taps = 0;
+      await tester.pumpWidget(MaterialApp(home: NoLocationNotice(onTap: () => taps++, child: const Scaffold(body: Text('panel')))));
+      expect(find.text(NoLocationNotice.text), findsOneWidget);
+      expect(find.text('panel'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(NoLocationNotice.text));
+      expect(taps, 1);
+    });
+
     test('cada pánico lleva una llave distinta', () => expect(PanicTrack.newKey(), isNot(PanicTrack.newKey())));
 
     test('si el servidor no lo recibe, el seguimiento no se confirma una segunda vez', () async {
@@ -219,8 +233,13 @@ void main() {
 
     test('el administrador pasa por la misma puerta de permisos que el supervisor: ubicación, SMS y "todo el tiempo"', () {
       final gate = sosGate(const SizedBox());
+      final src0 = File('lib/auth/auth_gate.dart').readAsStringSync();
       expect(gate.needsLocation, isTrue, reason: 'sin esto su SOS sale sin ubicación y sin SMS de respaldo');
       expect(gate.sos, isTrue);
+      expect(gate.locationOptional, isFalse, reason: 'al supervisor la ubicación le sigue siendo obligatoria');
+      expect(sosGate(const SizedBox(), locationOptional: true).needsLocation, isTrue, reason: 'al administrador también se le pide');
+      expect(RegExp(r'AdminHome\(profile: profile\)\)\), locationOptional: true\)').hasMatch(src0), isTrue,
+          reason: 'el administrador entra aunque la niegue: si no entra, no oye el pánico de sus guardas');
       final src = File('lib/auth/auth_gate.dart').readAsStringSync();
       expect(RegExp(r'AppRole\.companyAdmin\) return sosGate\(').hasMatch(src), isTrue);
       expect(RegExp(r'AppRole\.supervisor\) return sosGate\(').hasMatch(src), isTrue);

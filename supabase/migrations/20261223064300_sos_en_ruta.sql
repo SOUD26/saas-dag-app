@@ -870,7 +870,9 @@ begin
   return true;
 end $$;
 
-create or replace function public.panic_arrive(p_id uuid, p_lat double precision, p_lng double precision)
+-- La llegada tiene UNA dueña. [p_attend] = quien llega no había tocado "Voy en camino" (llega por "Llegué al sitio"
+-- del aviso): queda como quien atiende SOLO si la llegada se acepta; una llegada rechazada no calla la sirena.
+create or replace function private.panic_arrive_do(p_id uuid, p_lat double precision, p_lng double precision, p_attend boolean)
 returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -898,7 +900,7 @@ begin
   if e.closed_at is not null then
     return jsonb_build_object('ok', false, 'closed', true, 'message', 'Este pánico ya se cerró.');
   end if;
-  if e.attended_at is null and e.help_arrived_at is null then
+  if e.attended_at is null and e.help_arrived_at is null and not p_attend then
     raise exception 'Primero toque "Atendiendo" para decir que va en camino.' using errcode = '22023';
   end if;
   if e.help_arrived_at is not null then
@@ -923,6 +925,9 @@ begin
       'message', case when v_dist is null
         then 'No se pudo leer su ubicación. Active el GPS e intente de nuevo.'
         else 'Está a ' || round(v_dist) || ' m ' || v_where || '. Debe estar a menos de ' || t.radius_m || ' m para marcar llegada.' end);
+  end if;
+  if e.attended_at is null then
+    perform public.attend_panic(p_id); -- llegada aceptada sin "Voy en camino" previo: ahora sí queda como quien atiende
   end if;
   update public.panic_events
      set help_arrived_at = now(), help_arrived_by = v_uid, help_arrived_name = v_name
@@ -956,6 +961,12 @@ begin
   end;
   return jsonb_build_object('ok', true, 'distance_m', case when v_blind then null else round(v_dist) end, 'at', now());
 end $$;
+revoke all on function private.panic_arrive_do(uuid, double precision, double precision, boolean) from public, anon, authenticated;
+
+create or replace function public.panic_arrive(p_id uuid, p_lat double precision, p_lng double precision)
+returns jsonb
+language sql security definer set search_path = ''
+as $$ select private.panic_arrive_do(p_id, p_lat, p_lng, false) $$;
 
 -- ───────────────────────── 9. "Llegué al sitio" desde el aviso, en un SOS en ruta ─────────────────────────
 -- alert_arrive solo sabía medir contra un sitio y en un SOS en ruta contestaba "no autorizado". Ahora, si el aviso
@@ -979,14 +990,11 @@ declare
 begin
   select * into a from public.alerts where id = p_alert_id for update;
   v_hm := private.hora(a.company_id, now());
-  -- SOS en ruta: la llegada tiene UNA dueña (panic_arrive): mide contra la persona, anota la llegada en el pánico
-  -- (el teléfono deja de mandar la posición y el caso no se reabre) y decide quién puede. Quien llega por aquí sin
-  -- haber tocado "Voy en camino" en la alarma queda primero como quien atiende.
+  -- SOS en ruta: la llegada tiene UNA dueña (private.panic_arrive_do): mide contra la persona, anota la llegada en
+  -- el pánico (el teléfono deja de mandar la posición y el caso no se reabre) y decide quién puede. Quien llega por
+  -- aquí sin haber tocado "Voy en camino" queda como quien atiende solo si la llegada se acepta.
   if found and private.alert_en_ruta(a) then
-    if (select e.attended_at is null and e.closed_at is null from public.panic_events e where e.id = a.source_id) then
-      perform public.attend_panic(a.source_id);
-    end if;
-    return public.panic_arrive(a.source_id, p_lat, p_lng);
+    return private.panic_arrive_do(a.source_id, p_lat, p_lng, true);
   end if;
   if not found or a.site_id is null or not coalesce(
        private.is_admin_of(a.company_id)

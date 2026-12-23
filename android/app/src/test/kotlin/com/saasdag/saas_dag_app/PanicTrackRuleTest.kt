@@ -60,13 +60,28 @@ class PanicTrackRuleTest {
         // Sin señal o con la llave todavía rechazada (el SOS no ha llegado), el teléfono dice "Enviando".
         assertFalse(PanicTrackRule.received(false, Answer.OFFLINE))
         assertFalse(PanicTrackRule.received(false, Answer.REFUSED))
-        assertTrue(PanicTrackRule.title(false).startsWith("Enviando SOS"))
-        assertFalse(PanicTrackRule.title(false).contains("enviado", ignoreCase = true))
-        assertFalse(PanicTrackRule.title(false).contains("recibido", ignoreCase = true))
+        assertTrue(PanicTrackRule.title(false, true).startsWith("Enviando SOS"))
+        assertFalse(PanicTrackRule.title(false, true).contains("enviado", ignoreCase = true))
+        assertFalse(PanicTrackRule.title(false, true).contains("recibido", ignoreCase = true))
         // Una respuesta buena prueba que el servidor lo tiene; perder la señal después no lo desdice.
         assertTrue(PanicTrackRule.received(false, Answer.OPEN))
         assertTrue(PanicTrackRule.received(false, Answer.CLOSED))
         assertTrue(PanicTrackRule.received(true, Answer.OFFLINE))
-        assertTrue(PanicTrackRule.title(true).startsWith("SOS recibido"))
+        assertTrue(PanicTrackRule.title(true, false).startsWith("SOS recibido"))
+    }
+
+    @Test
+    fun conLaAppCerradaYSinConfirmarNoDiceEnviandoYAvisaConSonido() {
+        // La cola que manda el SOS vive en la app: si la app murió, "Enviando" sería mentira.
+        val title = PanicTrackRule.title(false, false)
+        assertFalse(title.contains("Enviando"))
+        assertTrue(title.contains("NO ha salido"))
+        assertTrue(PanicTrackRule.mustWarn(false, false, 0L, t0))
+        // No se repite en cada vuelta de 20 s, pero sí a los 5 min si sigue igual.
+        assertFalse(PanicTrackRule.mustWarn(false, false, t0, t0 + 1 * min))
+        assertTrue(PanicTrackRule.mustWarn(false, false, t0, t0 + 5 * min))
+        // Con la app viva o ya recibido no hay nada que avisar.
+        assertFalse(PanicTrackRule.mustWarn(false, true, 0L, t0))
+        assertFalse(PanicTrackRule.mustWarn(true, false, 0L, t0))
     }
 }
