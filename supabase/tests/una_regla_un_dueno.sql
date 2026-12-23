@@ -127,7 +127,7 @@ begin
   r := pg_temp.t(r, 'R4b solo private.panic_position_set mueve la posición del SOS en ruta' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran('set\s+pos_lat\M', array['private.panic_position_set']);
   r := pg_temp.t(r, 'R4b la dueña de la posición sigue escribiéndola' || coalesce(' (' || v || ')', ''), v is null);
-  -- "¿Puede cerrar su propio pánico?" sigue siendo UNA pregunta (PR 210); la excepción del único administrador va dentro.
+  -- "¿Puede cerrar su propio pánico?" es UNA pregunta (PR 210); la excepción del único administrador va dentro.
   r := pg_temp.t(r, 'R4c la excepción del único administrador vive dentro de private.panic_own_alert',
     (select p.prosrc ~ '\mpanic_sole_admin\M' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'panic_own_alert')

@@ -99,17 +99,6 @@ language sql stable security definer set search_path to '' as $$
 $$;
 revoke all on function private.panic_target(public.panic_events) from public, anon, authenticated;
 
--- ¿Es el único administrador activo de su empresa? (el dueño: no tiene quién le cierre su caso)
-create or replace function private.panic_sole_admin(p_user uuid) returns boolean
-language sql stable security definer set search_path to '' as $$
-  select exists (select 1 from public.profiles me
-                  where me.id = p_user and me.role = 'company_admin' and me.active
-                    and not exists (select 1 from public.profiles o
-                                     where o.company_id = me.company_id and o.role = 'company_admin'
-                                       and o.active and o.id <> me.id))
-$$;
-revoke all on function private.panic_sole_admin(uuid) from public, anon, authenticated;
-
 -- ───────────────────────── 3. Permisos de lectura ─────────────────────────
 -- Igual que antes, más: el supervisor ve el SOS en ruta de su empresa (y solo eso entre los avisos sin sitio).
 drop policy if exists panic_events_select on public.panic_events;
@@ -953,45 +942,5 @@ begin
   return jsonb_build_object('ok', true, 'distance_m', case when v_blind then null else round(v_dist) end, 'at', now());
 end $$;
 
--- ───────────────────────── 9. Quién cierra el pánico de un administrador ─────────────────────────
--- Regla del PR 210: quien envió el pánico no cierra su caso. Excepción (Isaac, 2026-12-23): el único administrador
--- activo de la empresa sí, porque no hay otro que lo haga; queda escrito. Sigue sin poder "atenderlo" ni marcar
--- llegada: eso lo impide la tabla (panic_events_help_is_someone_else) y no cambia.
-create or replace function private.panic_own_alert(a public.alerts) returns boolean
-language sql stable security definer set search_path to '' as $$
-  select a.source = 'panic'
-     and exists (select 1 from public.panic_events e
-                  where e.id = a.source_id and private.panic_is_own(e.sender_id, (select auth.uid())))
-     and not private.panic_sole_admin((select auth.uid()))
-$$;
-
-create or replace function private.panic_own_case_guard() returns trigger
-language plpgsql security definer set search_path to '' as $function$
-declare
-  v_uid uuid := (select auth.uid());
-  v_closing boolean := (new.case_state = 'closed' and old.case_state <> 'closed')
-                       or (new.resolved_at is not null and old.resolved_at is null)
-                       or (new.reviewed_at is not null and old.reviewed_at is null);
-begin
-  if private.panic_own_alert(new) then
-    if v_closing then
-      raise exception 'Este pánico lo envió usted: el caso lo cierra otra persona.' using errcode = '42501';
-    end if;
-    if (old.case_state = 'closed' and new.case_state <> 'closed')
-       or new.case_outcome is distinct from old.case_outcome then
-      raise exception 'Este pánico lo envió usted: el caso lo decide otra persona.' using errcode = '42501';
-    end if;
-    return new;
-  end if;
-  -- Lo cierra quien lo envió porque es el único administrador: se deja escrito, una vez.
-  if v_closing and old.case_state <> 'closed' and old.resolved_at is null and v_uid is not null
-     and exists (select 1 from public.panic_events e where e.id = new.source_id and private.panic_is_own(e.sender_id, v_uid)) then
-    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-    values (new.company_id, new.id, new.site_id, 'Sistema', 'system', 'timeline',
-            'Caso cerrado por quien lo envió (único administrador de la empresa).');
-    insert into public.audit_log (company_id, actor, action, target_user, detail)
-    values (new.company_id, v_uid, 'panic_closed_by_sender', v_uid, new.source_id::text);
-  end if;
-  return new;
-end $function$;
-revoke all on function private.panic_own_case_guard() from public, anon, authenticated;
+-- Quién cierra el pánico de un administrador (el único administrador cierra el suyo y queda escrito) NO se define aquí:
+-- es la regla del PR 210 (private.panic_own_alert, con private.panic_sole_admin dentro, y private.panic_own_case_guard).

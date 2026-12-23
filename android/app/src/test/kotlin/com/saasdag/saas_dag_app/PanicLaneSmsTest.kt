@@ -321,6 +321,23 @@ class PanicLaneSmsTest {
         assertEquals("no se insiste con un número inválido", 3, Linea.tried.size)
     }
 
+    @Test
+    fun unErrorAmbiguoAlEntregarNoSeRepite() {
+        // Android 14 puede fallar DESPUÉS de pasar el SMS a la radio (p. ej. al revisar si es número de emergencia): no se
+        // sabe si salió. Repetirlo podría mandar dos al mismo número; la regla es uno por número.
+        Linea.noRecibe = { IllegalStateException("isEmergencyNumber") }
+        press(13_000)
+        pass().join(2_000)
+        assertEquals(listOf("1", "2", "3"), Linea.tried.toList())
+        assertEquals("ni falta ni rechazado: no se sabe", listOf("HANDING", "HANDING", "HANDING"), estados())
+        assertEquals("no se cuentan como 'faltan'", 0, status()["sms_missing"])
+        later(15)
+        pass().join(2_000)
+        later(100)
+        pass().join(2_000)
+        assertEquals("no se repite ninguno", 3, Linea.tried.size)
+    }
+
     private fun status() = PanicLaneStore.smsStatus(PanicLaneStore.get(app, id)!!, System.currentTimeMillis())
 
     @Test

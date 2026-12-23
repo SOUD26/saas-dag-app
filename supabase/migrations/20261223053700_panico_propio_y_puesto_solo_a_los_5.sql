@@ -226,10 +226,25 @@ end $function$;
 -- de este cambio: el supervisor que apretó SOS podía cerrar su propio caso con "Cerrar el caso con resultado".
 -- "¿Este aviso es el pánico que envió quien pregunta?": una sola función. La usan el disparador que cuida el caso (abajo)
 -- y la pantalla del caso (public.alert_own_panic), que así esconde el botón con la misma regla con que la base lo rechaza.
+-- Excepción (Isaac, 2026-12-23): un pánico nunca queda sin quien lo cierre. Si quien lo envió es el ÚNICO administrador
+-- activo de su empresa, nadie más en la empresa puede cerrar un caso que subió a administración: ese caso lo decide él
+-- mismo, y queda anotado en el caso y en la bitácora (abajo). Con dos administradores, lo decide el otro.
+create or replace function private.panic_sole_admin(p_user uuid) returns boolean
+language sql stable security definer set search_path to '' as $$
+  select exists (select 1 from public.profiles me
+                  where me.id = p_user and me.role = 'company_admin' and me.active
+                    and not exists (select 1 from public.profiles o
+                                     where o.company_id = me.company_id and o.role = 'company_admin'
+                                       and o.active and o.id <> me.id))
+$$;
+revoke all on function private.panic_sole_admin(uuid) from public, anon, authenticated;
+
 create or replace function private.panic_own_alert(a public.alerts) returns boolean
 language sql stable security definer set search_path to '' as $$
-  select a.source = 'panic' and exists (
-    select 1 from public.panic_events e where e.id = a.source_id and private.panic_is_own(e.sender_id, (select auth.uid())))
+  select a.source = 'panic'
+     and exists (select 1 from public.panic_events e
+                  where e.id = a.source_id and private.panic_is_own(e.sender_id, (select auth.uid())))
+     and not private.panic_sole_admin((select auth.uid()))
 $$;
 revoke all on function private.panic_own_alert(public.alerts) from public, anon, authenticated;
 
@@ -241,21 +256,49 @@ revoke all on function public.alert_own_panic(public.alerts) from public, anon;
 grant execute on function public.alert_own_panic(public.alerts) to authenticated;
 
 -- Quien la hace cumplir: un disparador en el aviso, antes de guardar. Vale por cualquier camino (case_close, case_reopen,
--- case_change o una escritura directa), sin repetir la pregunta en cada función. Quien envió el pánico no cierra su caso,
--- no lo resuelve, no lo reabre y no le cambia el resultado. Sí puede pasarlo al administrador y escribir en él.
+-- case_change, alert_arrive, alert_respond o una escritura directa), sin repetir la pregunta en cada función. Quien envió
+-- el pánico no cierra su caso, no lo resuelve, no lo reabre, no le cambia el resultado, y tampoco figura como quien lo
+-- atiende: ni "Voy en camino", ni "Entendido", ni "Llegué al sitio" (antes alert_arrive y alert_respond lo dejaban en
+-- amarillo "en el sitio" a su nombre sin que nadie hubiera ido). Sí puede pasarlo al administrador y escribir en él.
 -- Los relojes y el sistema (sin usuario) pasan: private.panic_own_alert pregunta por quien está haciendo el cambio.
 create or replace function private.panic_own_case_guard() returns trigger
 language plpgsql security definer set search_path to '' as $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_closing boolean := (new.case_state = 'closed' and old.case_state <> 'closed')
+                       or (new.resolved_at is not null and old.resolved_at is null)
+                       or (new.reviewed_at is not null and old.reviewed_at is null);
 begin
-  if not private.panic_own_alert(new) then return new; end if;
-  if (new.case_state = 'closed' and old.case_state <> 'closed')
-     or (new.resolved_at is not null and old.resolved_at is null)
-     or (new.reviewed_at is not null and old.reviewed_at is null) then
-    raise exception 'Este pánico lo envió usted: el caso lo cierra otra persona.' using errcode = '42501';
+  if v_uid is null
+     or not exists (select 1 from public.panic_events e where e.id = new.source_id and private.panic_is_own(e.sender_id, v_uid)) then
+    return new; -- otra persona, un reloj o el sistema
   end if;
-  if (old.case_state = 'closed' and new.case_state <> 'closed')
-     or new.case_outcome is distinct from old.case_outcome then
-    raise exception 'Este pánico lo envió usted: el caso lo decide otra persona.' using errcode = '42501';
+  -- Atender o llegar no tiene excepción: nadie es la ayuda de su propio pánico. Cualquier cambio suyo en "quién lo
+  -- atiende" y toda respuesta que no sea un mensaje escrito se rechaza.
+  if new.attend_state is distinct from old.attend_state
+     or new.attend_by is distinct from old.attend_by
+     or new.attend_arrived_at is distinct from old.attend_arrived_at
+     or (new.response_kind is distinct from old.response_kind and new.response_kind is distinct from 'text') then
+    raise exception 'Este pánico lo envió usted: lo atiende otra persona. La ayuda ya está avisada; póngase a salvo.'
+      using errcode = '42501';
+  end if;
+  if private.panic_own_alert(new) then
+    if v_closing then
+      raise exception 'Este pánico lo envió usted: el caso lo cierra otra persona.' using errcode = '42501';
+    end if;
+    if (old.case_state = 'closed' and new.case_state <> 'closed')
+       or new.case_outcome is distinct from old.case_outcome then
+      raise exception 'Este pánico lo envió usted: el caso lo decide otra persona.' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  -- Lo cierra quien lo envió porque es el único administrador: se deja escrito, una vez.
+  if v_closing and old.case_state <> 'closed' and old.resolved_at is null then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (new.company_id, new.id, new.site_id, 'Sistema', 'system', 'timeline',
+            'Caso cerrado por quien lo envió (único administrador de la empresa).');
+    insert into public.audit_log (company_id, actor, action, target_user, detail)
+    values (new.company_id, v_uid, 'panic_closed_by_sender', v_uid, new.source_id::text);
   end if;
   return new;
 end $function$;
@@ -263,9 +306,172 @@ revoke all on function private.panic_own_case_guard() from public, anon, authent
 
 drop trigger if exists trg_panic_own_case on public.alerts;
 create trigger trg_panic_own_case
-  before update of case_state, case_outcome, resolved_at, reviewed_at on public.alerts
+  before update of case_state, case_outcome, resolved_at, reviewed_at,
+                   attend_state, attend_by, attend_arrived_at, response_kind on public.alerts
   for each row when (new.source = 'panic')
   execute function private.panic_own_case_guard();
+
+-- ───────────────────────── 1c. El vigilante no llama "parado" a un reloj recién creado ─────────────────────────
+-- private.cron_problems da por parado a un reloj de cada minuto (o de segundos) que no corrió en los últimos 2 min. Un
+-- reloj que se acaba de crear o de reprogramar todavía no ha tenido esos 2 min: salía "parado" con aviso de caída al
+-- teléfono y "recuperado" un minuto después (pasó con alarm-repeat el 21 dic, y pasaría con los cuatro relojes de abajo).
+-- Causa: el vigilante no sabía desde cuándo existe un reloj. Ahora cada marca anota el número del último reloj que
+-- existía (cron.job.jobid solo sube), y solo se juzga a los que ya existían en la marca de hace 2 min.
+-- Para cambiar cada cuánto corre un reloj: quitarlo y crearlo de nuevo (número nuevo), como hace la sección 2.
+alter table private.cron_watch_marks add column if not exists max_jobid bigint;
+update private.cron_watch_marks set max_jobid = (select coalesce(max(j.jobid), 0) from cron.job j) where max_jobid is null;
+
+CREATE OR REPLACE FUNCTION private.cron_problems()
+ RETURNS TABLE(command text, jobname text, problem text, detail text, recent_runs integer, ring boolean)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  with lim as (
+    select (select m.max_runid from private.cron_watch_marks m
+             where m.at <= now() - interval '15 minutes' order by m.at desc limit 1) as r15,
+           (select m.max_runid from private.cron_watch_marks m
+             where m.at <= now() - interval '2 minutes' order by m.at desc limit 1) as r2,
+           -- El último reloj que ya existía en esa marca de hace 2 min. Uno creado después todavía no ha tenido 2 min
+           -- para correr: no puede estar "parado". Una marca vieja sin este dato no excusa a nadie.
+           (select m.max_jobid from private.cron_watch_marks m
+             where m.at <= now() - interval '2 minutes' order by m.at desc limit 1) as j2,
+           (select min(m.max_runid) from private.cron_watch_marks m) as r0
+  ),
+  runs as materialized (
+    select d.runid, d.jobid, d.command, d.status, d.return_message
+      from cron.job_run_details d, lim
+     where d.runid > coalesce(lim.r15, lim.r0)
+  ),
+  -- Por comando (igual que "parado"): reprogramar un reloj a media racha de fallos no parte la cuenta en dos.
+  per_cmd as (
+    select r.command,
+           count(*)::int as window_runs,
+           (count(*) filter (where r.status = 'failed'))::int as window_failed,
+           (count(*) filter (where r.status = 'failed' and r.runid > coalesce(lim.r2, lim.r0)))::int as recent_runs,
+           (array_agg(r.return_message order by r.runid desc) filter (where r.status = 'failed'))[1] as detail,
+           -- ¿Sigue roto? Solo si su última corrida TERMINADA falló. Un reloj que ya volvió a correr bien no entra
+           -- (ni vuelve a entrar) en falla por fallos que todavía están en la ventana.
+           (array_agg(r.status order by r.runid desc) filter (where r.status in ('succeeded', 'failed')))[1] = 'failed' as last_failed
+      from runs r
+      cross join lim
+     group by r.command
+  ),
+  failed as (
+    select p.command,
+           coalesce((select min(j.jobname) from cron.job j where j.command = p.command), p.command) as jobname,
+           p.detail, p.recent_runs, p.window_failed, p.window_runs, p.last_failed,
+           sum(p.recent_runs) over () as recent_all
+      from per_cmd p
+     where p.window_failed > 0
+  )
+  select f.command, f.jobname, 'failed', f.detail, f.recent_runs,
+         f.last_failed and f.recent_runs > 0 and (f.window_failed >= 2 or f.window_runs <= 1 or f.recent_all >= 2)
+    from failed f
+  union all
+  select j.command, j.jobname, 'stalled', null, 1, true
+    from cron.job j, lim
+   where lim.r2 is not null
+     and j.active
+     and j.jobid <= coalesce(lim.j2, j.jobid)
+     and j.jobname is not null
+     and (j.schedule ~ '^[0-9]+ seconds$' or j.schedule = '* * * * *')
+     and not exists (select 1 from runs r where r.runid > lim.r2 and r.command = j.command)
+$function$;
+
+CREATE OR REPLACE FUNCTION private.cron_watch()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  f record;
+  v_fp text;
+  v_n int := 0;
+  v_max bigint;
+  v_last text;
+  v_failing jsonb;
+  v_sent text;
+  v_err text;
+begin
+  select coalesce(max(d.runid), 0) into v_max from cron.job_run_details d;
+  -- Referencias de "otra vida" (base restaurada o copiada: los números de corrida volvieron atrás) no sirven.
+  delete from private.cron_watch_marks where max_runid > v_max;
+  delete from private.cron_failing where checked_runid > v_max;
+
+  for r in select * from private.cron_problems() loop
+    if r.ring then
+      insert into private.cron_failing (command, jobname, problem, checked_runid)
+      values (r.command, r.jobname, r.problem, v_max)
+      on conflict (command) do update set jobname = excluded.jobname, problem = excluded.problem;
+    end if;
+    v_fp := md5(case r.problem when 'failed' then 'cron:' else 'cron-parado:' end || r.jobname);
+    -- Una anotación por hora y por tarea: una tarea que falla cada 30 s no llena la base.
+    continue when exists (select 1 from public.app_errors where fp = v_fp and created_at > now() - interval '1 hour');
+    insert into public.app_errors (platform, area, build, fp, message)
+    values ('servidor', 'cron', 'servidor', v_fp,
+            left(case r.problem
+                   when 'failed' then 'Falló la tarea automática "' || r.jobname || '": ' || coalesce(r.detail, 'sin detalle')
+                   else 'La tarea automática "' || r.jobname || '" lleva más de 2 minutos sin arrancar'
+                 end, 400));
+    v_n := v_n + 1;
+  end loop;
+
+  -- Quién sale de falla: el reloj que ya no está activo (apagado o quitado), o aquel cuya última corrida terminada
+  -- desde la pasada anterior salió bien. Sin corridas nuevas, o si volvió a fallar, se queda.
+  delete from private.cron_failing c
+   where not exists (select 1 from cron.job j where j.command = c.command and j.active);
+  for f in select c.command, c.checked_runid from private.cron_failing c loop
+    select d.status into v_last
+      from cron.job_run_details d
+     where d.runid > f.checked_runid and d.runid <= v_max
+       and d.command = f.command and d.status in ('succeeded', 'failed')
+     order by d.runid desc limit 1;
+    if v_last = 'succeeded' then
+      delete from private.cron_failing where command = f.command;
+    else
+      -- Lo que aún no terminó (starting, running) se vuelve a mirar en la próxima pasada.
+      update private.cron_failing c
+         set checked_runid = coalesce((select min(d.runid) - 1 from cron.job_run_details d
+                                        where d.runid > f.checked_runid and d.runid <= v_max
+                                          and d.command = f.command and d.status not in ('succeeded', 'failed')), v_max)
+       where c.command = f.command;
+    end if;
+  end loop;
+
+  insert into private.cron_watch_marks (at, max_runid, max_jobid)
+  values (now(), v_max, (select coalesce(max(j.jobid), 0) from cron.job j)) on conflict (at) do nothing;
+  delete from private.cron_watch_marks where at < now() - interval '1 hour';
+
+  select coalesce(jsonb_agg(jsonb_build_object('tarea', c.jobname, 'problema', c.problem) order by c.since, c.jobname), '[]'::jsonb)
+    into v_failing from private.cron_failing c;
+
+  -- La señal va en su propio bloque: si no se puede mandar, lo anterior (anotaciones, relojes en falla y marca) no
+  -- se pierde y el motivo queda anotado. El servicio externo avisará de todos modos, porque la señal no le llega.
+  begin
+    v_sent := private.cron_watch_signal(v_failing);
+  exception when others then
+    v_sent := 'error';
+    v_err := sqlerrm;
+  end;
+  if v_sent in ('error', 'sin_direccion') then
+    v_fp := md5('cron-vigilante:' || v_sent);
+    -- 'sin_direccion' se recuerda una vez al día; un error de envío, una vez por hora.
+    if not exists (select 1 from public.app_errors where fp = v_fp
+                    and created_at > now() - case v_sent when 'error' then interval '1 hour' else interval '1 day' end) then
+      insert into public.app_errors (platform, area, build, fp, message)
+      values ('servidor', 'cron', 'servidor', v_fp,
+              left(case v_sent
+                     when 'error' then 'No se pudo mandar la señal al vigilante externo de los relojes: ' || v_err
+                     else 'El vigilante externo de los relojes no tiene dirección: si los relojes se caen, nadie será avisado'
+                   end, 400));
+      v_n := v_n + 1;
+    end if;
+  end if;
+  return v_n;
+end $function$;
 
 -- ───────────────────────── 2. Relojes que vigilan un plazo en minutos: revisar cada minuto ─────────────────────────
 -- Solo cambia cada cuánto corren cuatro relojes; ninguno cambia lo que hace. Un reloj de cada 5 min hace que un plazo de
