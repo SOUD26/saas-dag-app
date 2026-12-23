@@ -28,3 +28,14 @@
 - **Probar que avisa:** workflow `vigilante-prueba`: se lanza cambiando la fecha de `ci/vigilante-prueba-lanzar.txt` en un PR hacia `app-login`, o a mano con "Run workflow"; prende los relojes del staging 3 minutos y los apaga. Debe llegar el aviso de caída a los pocos minutos; después se pone esa revisión en pausa.
 - El reloj `alert-ladder-shadow` se apagó (nadie leía su tabla). `private.alert_ladder_tick()` y `alert_ladder_shadow` siguen existiendo hasta el PR de limpieza de código muerto (H-52).
 - **Ninguna consulta espera para siempre (2026-12-21):** `lib/util/timed_http.dart` (`TimedClient`, puesto en `Supabase.initialize`) corta a los 25 s toda consulta a `/rest/v1/` (tablas y funciones) con un error normal de red. Antes una consulta colgada dejaba al panel con datos viejos sin decirlo y bloqueaba las recargas (`CoalescedLoader` esperaba una carga que no terminaba). No toca la entrada de sesión, las fotos ni las funciones de servidor. El panel del administrador muestra la franja roja "No se pudo actualizar. Lo que ve es de las HH:MM" (`widgets/load_state.dart`) cuando una recarga falla y ya había datos.
+
+## Permisos de lectura: una vez por consulta (2026-12-23)
+- **Causa medida:** una política que llama `private.is_admin_of(company_id)`, `private.sees_site(site_id)` o `private.user_role()` directo se evalúa por cada fila (cerca de 1 ms por fila; la bitácora de cambios con 3.400 filas tardaba 3,9 s, y pedir "las últimas 100" costaba lo mismo). Crece con el historial.
+- **Regla para toda política de lectura nueva** (`for select` o `for all`): preguntar quién es la persona dentro de `(select ...)` y comparar la fila con esa respuesta. Las formas, sin inventar otras:
+  - admin de la empresa o súper admin: `(select private.user_role()) = 'super_admin' or company_id = (select private.my_admin_company())`
+  - ve el sitio: `site_id = any((select private.my_sites())::uuid[])` (con `(select private.user_role()) = 'supervisor' and ...` si es solo para ese rol)
+  - supervisor de ese guarda: `id = any((select private.my_supervised_guards())::uuid[])`
+  - monitoreo: `company_id = (select private.monitor_company())`
+- **Las reglas no cambian de dueño:** `is_admin_of`, `sees_site` y `supervises_guard` siguen siendo las dueñas (las usan las funciones y las reglas de escritura). `my_sites` y `my_supervised_guards` son la misma regla dicha de una vez y se comparan con su dueña en la prueba.
+- **Lo vigila** `supabase/tests/permisos_una_vez_por_consulta.sql`: falla si una política de lectura de `public` vuelve a llamar una función de permiso por fila. Excepciones escritas en la prueba (solo se achican): las 7 de Condominios y las 3 de fichas de personal (`documents`, `staff_records`, `face_templates`).
+- **No cubierto todavía:** funciones que preguntan el permiso fila por fila por dentro (`novelty_counts` con `novelty_can_see`, `shift_log_counts` con `sees_site`). Van en PR aparte, medidas después de este.
