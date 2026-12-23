@@ -10,6 +10,8 @@
 -- 2) "Me voy" y "Puesto sin guarda" sonaban entre 5 y 10 min.
 --    Causa: la regla dice 5 min y está bien; quien la revisa, relief-tick, corría una vez cada 5 min.
 --    Corrección: relief-tick corre cada 54 s (los relojes de 55 a 59 s ya están tomados). No cambia lo que hace.
+--    Misma causa en start-tick ("El guarda no ha iniciado su turno" al vencer la tolerancia, y la roja de los 30 min):
+--    corría cada 5 min y el aviso salía hasta 5 min tarde. Pasa a cada 53 s. Tampoco cambia lo que hace.
 
 -- ───────────────────────── 1. Pánico propio ─────────────────────────
 -- "¿Esta persona es quien envió el pánico?" La DUEÑA de la regla es la restricción de la tabla (abajo): nadie figura como
@@ -219,13 +221,22 @@ begin
   return jsonb_build_object('ok', true, 'distance_m', round(v_dist), 'at', now());
 end $function$;
 
--- ───────────────────────── 2. Puesto solo: revisar cada minuto ─────────────────────────
--- Solo cambia cada cuánto corre private.relief_tick (antes '4-59/5 * * * *'). Medido en la base real el 23 dic: 576 corridas
--- en 2 días, 0,09 s de promedio y 1,73 s la más larga. 54 s: no coincide con los relojes de 55, 56, 57, 58 y 59 s.
+-- ───────────────────────── 2. Relojes que vigilan un plazo en minutos: revisar cada minuto ─────────────────────────
+-- Solo cambia cada cuánto corren private.relief_tick (antes '4-59/5 * * * *') y private.start_tick (antes '*/5 * * * *').
+-- Un reloj de cada 5 min hace que un plazo de N minutos se cumpla entre N y N+5. Medido en la base real el 23 dic, 576
+-- corridas de cada uno en 2 días: relief-tick 0,09 s de promedio y 1,73 s la más larga; start-tick 0,03 s y 0,49 s.
+-- 54 s y 53 s: no coinciden entre sí ni con los relojes de 30, 55, 56, 57, 58 y 59 s. Las dos funciones ya eran seguras
+-- de repetir (sus avisos se insertan con "on conflict do nothing").
 do $mig$
+declare
+  r record;
 begin
-  if exists (select 1 from cron.job where jobname = 'relief-tick') then
-    perform cron.unschedule('relief-tick');
-  end if;
-  perform cron.schedule('relief-tick', '54 seconds', 'select private.relief_tick()');
+  for r in select * from (values ('relief-tick', '54 seconds', 'select private.relief_tick()'),
+                                 ('start-tick',  '53 seconds', 'select private.start_tick()')) v(name, every, cmd)
+  loop
+    if exists (select 1 from cron.job where jobname = r.name) then
+      perform cron.unschedule(r.name);
+    end if;
+    perform cron.schedule(r.name, r.every, r.cmd);
+  end loop;
 end $mig$;
