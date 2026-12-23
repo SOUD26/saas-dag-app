@@ -712,7 +712,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           title: Text(g.title),
           content: const Text('Lo mejor es activar la ubicación (GPS). Si está en un lugar sin señal de GPS, puede iniciar con una '
               'selfie en el puesto: su supervisor recibe un aviso y el turno se confirma cuando el teléfono mande su ubicación '
-              'dentro del puesto (donde la ubicación es obligatoria, a los 10 minutos sin ella el aviso pasa a rojo).'),
+              'dentro del puesto (donde la ubicación es obligatoria, si tarda demasiado el aviso pasa a rojo).'),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop('no'), child: const Text('Ahora no')),
             TextButton(onPressed: () => Navigator.of(ctx).pop('selfie'), child: const Text('Iniciar con selfie')),
@@ -1092,6 +1092,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         'p_lat': null,
         'p_lng': null,
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
       },
     ));
     await s.store.setDuty(to['id'] as String, keepSince: true);
