@@ -35,12 +35,34 @@ module.exports = async (aud) => {
   await t.instalar('build/app/outputs/flutter-apk/app-release.apk');
   t.gps.en(GEO);
   // ---- 201 C-F y 204: guarda ----
-  let pc;
-  await paso('201-C Guarda en turno, sin datos ni Wi-Fi y con línea, SOS: "ENVIANDO POR MENSAJE…" y luego "enviado a N"', [], async () => {
+  await paso('Preparación: el guarda inicia turno y recibe el puesto', [], async () => {
     const ahora = Date.now();
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: S.id, guard_id: yoGuarda.id, notes: 'Prueba de Claude', starts_at: new Date(ahora - 6e5).toISOString(), ends_at: new Date(ahora + 7 * 3600e3).toISOString() });
     t.entrar(yoGuarda.email); t.iniciarTurno(); await dormir(20000);
-    await t.red.sinInternet(); antes = t.smsAlModem(); await sos(); t.foto('201-C1-recien');
+  });
+  let pd;
+  await paso('201-D1 Guarda en modo avión, SOS: "SIN SEÑAL: NO HA SALIDO"', [], async () => {
+    await t.red.avion(false); await sos(); t.ver('SIN SEÑAL: NO HA SALIDO', 60); t.foto('201-D1-sin-senal');
+  });
+  await paso('201-D2 Enciende solo el Wi-Fi: "PÁNICO RECIBIDO" y "no ha salido, faltan N (no hay línea, se sigue intentando)"', [], async () => {
+    await t.red.wifi(true); pd = await nuevo(120); t.ver('PÁNICO RECIBIDO', 60); await dormir(5000); t.foto('201-D2-recibido'); t.ver('no ha salido, faltan? [1-9][0-9]* \\(no hay línea, se sigue intentando\\)', 60);
+    return (t.texto().match(/Mensaje de texto:[^\n]*/) || [])[0];
+  });
+  await paso('201-E El supervisor abre ese caso: "no ha salido, faltan N", con la hora de la cuenta', [], async () => {
+    const sup = await aud.entrar('supervisor'); await ui.tap(sup, /^(VER CASO Y MÁS OPCIONES)/, { wait: 6000, timeout: 30000 });
+    const u = await ui.see(sup, /no ha salido, faltan? \d+[^\n]*/, { timeout: 60000 }); await aud.captura(sup, '201-E-caso-supervisor'); await sup.ctx.close();
+    return u.match(/[^\n]*no ha salido, faltan? \d+[^\n]*/)[0];
+  });
+  await paso('201-F Se quita el modo avión: en menos de 1 min salen los SMS y el caso pasa a "enviado a N"', [adm], async () => {
+    const t0 = Date.now(); await t.red.normal(); t.ver('enviado a [1-9]', 60); t.foto('201-F-enviado'); const s = Math.round((Date.now() - t0) / 1000);
+    await pantalla(adm, /Alertas/); await ui.tapText(adm, /P[ÁA]NICO|Pánico/, { wait: 5000 }); const u = await ui.see(adm, /enviado a [1-9][^\n]*/, { timeout: 60000 });
+    return `${u.match(/enviado a [1-9][^\n]*/)[0]}, a los ${s} s`;
+  });
+  if (pd) await cerrar(pd.id);
+  // Al final: si el emulador se cae al mandar SMS de verdad, lo demás ya quedó visto.
+  let pc;
+  await paso('201-C Guarda en turno, sin datos ni Wi-Fi y con línea, SOS: "ENVIANDO POR MENSAJE…" y luego "enviado a N"', [], async () => {
+    await reabrir(); await t.red.sinInternet(); const antes = t.smsAlModem(); await sos(); t.foto('201-C1-recien');
     t.ver('enviado a [1-9]', 100); t.foto('201-C2-enviado');
     const x = t.texto().match(/enviado a [^\n.]*/)[0], n = Number(x.match(/enviado a (\d+)/)[1]);
     await dormir(5000); const m = t.smsAlModem() - antes;
@@ -55,25 +77,6 @@ module.exports = async (aud) => {
   });
   await paso('201-C3 Vuelve internet: el pánico entra al sistema', [], async () => { await t.red.normal(); pc = await nuevo(120); t.foto('201-C3-recibido'); return cuenta(await ultimo()); });
   if (pc) await cerrar(pc.id);
-  let pd;
-  await paso('201-D1 Guarda en modo avión, SOS: "SIN SEÑAL: NO HA SALIDO"', [], async () => {
-    await reabrir(); await t.red.avion(false); antes = t.smsAlModem(); await sos(); t.ver('SIN SEÑAL: NO HA SALIDO', 60); t.foto('201-D1-sin-senal');
-  });
-  await paso('201-D2 Enciende solo el Wi-Fi: "PÁNICO RECIBIDO" y "no ha salido, faltan N (no hay línea, se sigue intentando)"', [], async () => {
-    await t.red.wifi(true); pd = await nuevo(120); t.ver('PÁNICO RECIBIDO', 60); t.ver('no ha salido, faltan? [1-9][0-9]* \\(no hay línea, se sigue intentando\\)', 60); t.foto('201-D2-recibido');
-    return (t.texto().match(/Mensaje de texto:[^\n]*/) || [])[0];
-  });
-  await paso('201-E El supervisor abre ese caso: "no ha salido, faltan N", con la hora de la cuenta', [], async () => {
-    const sup = await aud.entrar('supervisor'); await ui.tap(sup, /^(VER CASO Y MÁS OPCIONES)/, { wait: 6000, timeout: 30000 });
-    const u = await ui.see(sup, /no ha salido, faltan? \d+[^\n]*/, { timeout: 60000 }); await aud.captura(sup, '201-E-caso-supervisor'); await sup.ctx.close();
-    return u.match(/[^\n]*no ha salido, faltan? \d+[^\n]*/)[0];
-  });
-  await paso('201-F Se quita el modo avión: en menos de 1 min salen los SMS y el caso pasa a "enviado a N"', [adm], async () => {
-    const t0 = Date.now(); await t.red.normal(); t.ver('enviado a [1-9]', 60); t.foto('201-F-enviado'); const s = Math.round((Date.now() - t0) / 1000);
-    await pantalla(adm, /Alertas/); await ui.tapText(adm, /P[ÁA]NICO|Pánico/, { wait: 5000 }); const u = await ui.see(adm, /enviado a [1-9][^\n]*/, { timeout: 60000 });
-    if (pd) await cerrar(pd.id);
-    return `${u.match(/enviado a [1-9][^\n]*/)[0]}, a los ${s} s`;
-  });
   const malos = resultados.filter((r) => !r.bien).length;
   aud.anota(`\n**${resultados.length - malos} bien, ${malos} mal.**`);
   if (malos) process.exitCode = 1;
