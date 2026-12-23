@@ -942,5 +942,103 @@ begin
   return jsonb_build_object('ok', true, 'distance_m', case when v_blind then null else round(v_dist) end, 'at', now());
 end $$;
 
+-- ───────────────────────── 9. "Llegué al sitio" desde el aviso, en un SOS en ruta ─────────────────────────
+-- alert_arrive solo sabía medir contra un sitio: en un SOS en ruta contestaba "no autorizado" a quien ya había dicho
+-- "Voy en camino" desde el aviso, y el reloj lo devolvía a rojo. Ahora mide contra la persona, con la regla única
+-- (private.panic_target); quién puede, con private.supervisor_sees_alert. Lo demás queda igual que estaba.
+create or replace function public.alert_arrive(p_alert_id uuid, p_lat double precision, p_lng double precision)
+returns jsonb
+language plpgsql security definer set search_path to ''
+as $function$
+declare
+  a public.alerts%rowtype;
+  s public.sites%rowtype;
+  t record;         -- SOS en ruta: contra qué se mide (private.panic_target)
+  v_route boolean;
+  v_blind boolean := false; -- en ruta y la persona nunca tuvo ubicación
+  v_where text := 'del sitio';
+  v_lat double precision;
+  v_lng double precision;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text := private.alert_actor_role();
+  v_who text := private.alert_role_label(private.alert_actor_role());
+  v_dist real;
+  v_radius int;
+  v_esc int;
+  v_deadline timestamptz;
+  v_hm text;
+begin
+  select * into a from public.alerts where id = p_alert_id for update;
+  v_hm := private.hora(a.company_id, now());
+  v_route := found and private.alert_en_ruta(a);
+  if not found or (a.site_id is null and not v_route) or not coalesce(
+       private.is_admin_of(a.company_id) or private.supervisor_sees_alert(a), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if a.resolved_at is not null or a.case_state = 'closed' then
+    return jsonb_build_object('ok', false, 'message', 'Esta alerta ya está resuelta.');
+  end if;
+  if a.cover_event is not null then
+    return jsonb_build_object('ok', false, 'message', 'Esta alerta se atiende con "Voy a cubrir": marque llegada desde ahí.');
+  end if;
+  if a.attend_state = 'en_sitio' and a.attend_by = v_uid then
+    return jsonb_build_object('ok', true, 'already', true);
+  end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  if v_route then
+    -- SOS en ruta: no hay sitio; se mide contra la última posición de la persona, con la misma regla que panic_arrive.
+    select tg.*, e.sender_name into t
+      from public.panic_events e, private.panic_target(e) tg where e.id = a.source_id;
+    v_lat := t.lat; v_lng := t.lng; v_radius := coalesce(t.radius_m, 100);
+    v_blind := t.lat is null;
+    v_where := 'de ' || coalesce(t.sender_name, 'quien pidió auxilio');
+  else
+    select * into s from public.sites where id = a.site_id;
+    v_lat := s.lat; v_lng := s.lng; v_radius := coalesce(s.radius_m, 100);
+  end if;
+  -- Sin contra qué medir se exige igual el GPS de quien llega.
+  v_dist := case when v_blind then case when p_lat is null or p_lng is null then null else 0 end
+                 else private.photo_distance(p_lat, p_lng, v_lat, v_lng) end;
+  if v_dist is null or v_dist > v_radius then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, 'timeline',
+            case when v_dist is null then 'Intentó marcar "Llegué al sitio" sin GPS: no se aceptó.'
+                 else 'Intentó marcar "Llegué al sitio" a ' || round(v_dist) || ' m ' || v_where || ' (radio ' || v_radius || ' m): no se aceptó.' end);
+    return jsonb_build_object('ok', false,
+      'message', case when v_dist is null
+        then 'No se pudo leer su ubicación. Active el GPS, salga a un lugar abierto e intente de nuevo.'
+        else 'Está a ' || round(v_dist) || ' m ' || v_where || '. Debe estar a menos de ' || v_radius || ' m para marcar llegada.' end);
+  end if;
+  select alert_escalation_minutes into v_esc from public.companies where id = a.company_id;
+  v_deadline := now() + make_interval(mins => greatest(15, v_esc));
+  update public.alerts
+     set attend_orig_sev = coalesce(attend_orig_sev, a.severity), severity = 'yellow', attend_state = 'en_sitio',
+         attend_by = v_uid, attend_name = v_name, attend_since = now(), attend_arrived_at = now(), attend_eta = v_deadline,
+         response_kind = coalesce(response_kind, 'on_way'), response_by = coalesce(response_by, v_uid),
+         response_name = coalesce(response_name, v_name), response_at = coalesce(response_at, now())
+   where id = a.id;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, 'timeline',
+          coalesce(v_name, 'Alguien') || case when v_route then ' llegó a las ' else ' llegó al sitio a las ' end || v_hm
+          || case when v_blind then ' (' || v_where || ' no hay ubicación: no se pudo comparar). '
+                  when v_route then ' (GPS a ' || round(v_dist) || ' m ' || v_where || '). '
+                  else ' (GPS a ' || round(v_dist) || ' m del punto). ' end
+          || 'Debe resolver la alerta antes de las ' || private.hora(a.company_id, v_deadline) || '.');
+  if a.site_id is not null then -- la bitácora es del sitio; un SOS en ruta no tiene
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), a.company_id, a.site_id, a.post_id, v_uid, v_name, v_who, 'respuesta',
+            left(a.title || ' · Llegó al sitio a las ' || v_hm, 2000), now());
+  end if;
+  -- Al guarda solo si la alerta es suya (la reportó él o escribió en ella); un mensaje escrito le llega siempre.
+  if a.guard_id is not null and a.guard_id <> v_uid and private.guard_in_alert(a) then
+    perform private.push_enqueue(a.guard_id, a.company_id, 'alert_response',
+      v_who || ': ya llegó al sitio', coalesce(v_name || ' · ', '') || a.title,
+      'alert_arrive:' || a.id::text || ':' || extract(epoch from now())::bigint::text,
+      jsonb_build_object('site_id', a.site_id, 'alert_id', a.id), interval '6 hours');
+  end if;
+  return jsonb_build_object('ok', true, 'distance_m', case when v_blind then null else round(v_dist) end, 'at', now());
+end $function$;
+
 -- Quién cierra el pánico de un administrador (el único administrador cierra el suyo y queda escrito) NO se define aquí:
 -- es la regla del PR 210 (private.panic_own_alert, con private.panic_sole_admin dentro, y private.panic_own_case_guard).

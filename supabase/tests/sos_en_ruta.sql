@@ -176,6 +176,20 @@ begin
   t := pg_temp.como(mon, format('select public.panic_arrive(%L, 14.7500, -90.6500)', e3));
   r := r || E'\nL7 monitoreo no marca llegada: atiende a distancia: ' || pg_temp.ok(t like 'ERR 42501%', t);
 
+  -- "Llegué al sitio" desde el aviso (alert_arrive) mide contra la misma persona, con el mismo margen.
+  select * into al from public.alerts where source = 'panic' and source_id = e3;
+  t := pg_temp.como(supx, format('select public.alert_arrive(%L, 14.7500, -90.6500)', al.id));
+  r := r || E'\nL8 desde el aviso, un supervisor de otra empresa no marca llegada: ' || pg_temp.ok(t like 'ERR 42501%', t);
+  t := pg_temp.como(sup1, format('select public.alert_arrive(%L, 14.7500, -90.6500)', al.id));
+  r := r || E'\nL8a ni quien lo envió: ' || pg_temp.ok(t like 'ERR 42501%lo envió usted%', t);
+  t := pg_temp.como(sup2, format('select public.alert_arrive(%L, 14.7572, -90.6500)', al.id));
+  r := r || E'\nL8b lejos de la persona no se acepta, y dice de quién: '
+       || pg_temp.ok(pg_temp.j(t, 'ok') = 'false' and pg_temp.j(t, 'message') like '%de Sahir Supervisor%', t);
+  t := pg_temp.como(sup2, format('select public.alert_arrive(%L, 14.7501, -90.6500)', al.id));
+  select * into al from public.alerts where id = al.id;
+  r := r || E'\nL8c junto a la persona sí, sin sitio de por medio: '
+       || pg_temp.ok(pg_temp.j(t, 'ok') = 'true' and al.attend_state = 'en_sitio' and al.attend_by = sup2, t);
+
   -- La persona nunca tuvo ubicación.
   t := pg_temp.como(sup1, format('select public.panic_route(%L, null, null, null, null, %L, null)', e4, t0));
   select * into ev from public.panic_events where id = e4;
