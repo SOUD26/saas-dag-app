@@ -21,9 +21,21 @@
 -- site_notices, unit_members, visit_passes, works_permits) y las fichas de personal (documents, staff_records,
 -- face_templates: su regla lee la ficha de OTRA persona y no crece con el historial).
 
--- Cambiar una política toma el candado de su tabla por un instante. Si una consulta larga lo tiene ocupado, esta
--- migración no se queda esperando con otras tablas tomadas: falla entera a los 8 s, no cambia nada y se vuelve a correr.
-set local lock_timeout = '8s';
+-- Cambiar una política toma el candado exclusivo de su tabla y lo guarda hasta que termina la migración. Por eso:
+--   · El orden importa. clients, guard_sites, supervisor_sites, sites, profiles y companies son las tablas que lee
+--     CADA pregunta de permiso (user_role, sees_site, my_admin_company...), también las del pánico y sus relojes.
+--     Van AL FINAL y en ese orden: su candado dura milisegundos y nadie queda esperando una de ellas mientras la
+--     migración espera otra tabla (no hay bloqueo cruzado). El índice va primero. Una política nueva de otra tabla
+--     se agrega ANTES del bloque final.
+--   · Si una consulta larga tiene ocupada una tabla, la migración no espera con otras tomadas: a los 3 s falla
+--     entera, no cambia nada y se relanza el job "Aplicar migraciones".
+set local lock_timeout = '3s';
+
+-- Índice que falta (medido en la base real): public.alert_unread, que cada pantalla del personal pregunta cada pocos
+-- segundos (53.000 llamadas, 100 ms de media), busca los mensajes de guardas de las últimas 24 h y hoy recorre el
+-- índice entero de mensajes (alert_id, created_at): 900 páginas para no encontrar ninguno. Crece con cada mensaje.
+create index if not exists alert_messages_guard_recent_idx
+  on public.alert_messages (created_at) where author_role = 'guard';
 
 -- Los sitios que ve quien pregunta: la misma regla que private.sees_site, para todos los sitios de una vez.
 create or replace function private.my_sites() returns uuid[]
@@ -68,6 +80,10 @@ $$;
 revoke all on function private.my_supervised_guards() from public, anon;
 grant execute on function private.my_supervised_guards() to authenticated;
 
+-- Nota: devices_select, site_contacts_select, site_implements_select, site_posts_select y sites_select comparan
+-- con my_sites() también para el súper admin (para él, todos los sitios). No llevan el atajo "es súper admin": con
+-- el atajo vería además las filas sin sitio o de un sitio que ya no existe, que hoy no ve (la prueba lo frena).
+-- Las tablas que NO lee ninguna pregunta de permiso.
 alter policy access_entries_select on public.access_entries using (
       (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company())
@@ -85,18 +101,6 @@ alter policy case_consequence_events_select on public.case_consequence_events us
    or (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company())
    or (((select private.user_role()) = 'supervisor') and (site_id is not null) and site_id = any((select private.my_sites())::uuid[])));
-alter policy clients_select on public.clients using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company())
-   or (((select private.user_role()) = 'client') and (id = (select private.user_client()))));
-alter policy clients_write on public.clients using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company()));
-alter policy companies_select on public.companies using (
-      (select private.user_role()) = 'super_admin'
-   or id = (select private.user_company()));
-alter policy companies_write on public.companies using (
-      (select private.user_role()) = 'super_admin');
 alter policy company_alert_engine_select on public.company_alert_engine using (
       (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company()));
@@ -127,14 +131,6 @@ alter policy gatekeepers_select on public.gatekeepers using (
    or company_id = (select private.my_admin_company())
    or (((select private.user_role()) = 'supervisor') and site_id = any((select private.my_sites())::uuid[])));
 alter policy guard_repeat_reviews_select on public.guard_repeat_reviews using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company()));
-alter policy guard_sites_select on public.guard_sites using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company())
-   or guard_id = (select auth.uid())
-   or (((select private.user_role()) = 'supervisor') and site_id = any((select private.my_sites())::uuid[])));
-alter policy guard_sites_write on public.guard_sites using (
       (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company()));
 alter policy guard_temp_assignments_select on public.guard_temp_assignments using (
@@ -205,11 +201,6 @@ alter policy post_handovers_select on public.post_handovers using (
    or company_id = (select private.my_admin_company())
    or (((select private.user_role()) = 'supervisor') and site_id = any((select private.my_sites())::uuid[]))
    or ((actor_id = (select auth.uid())) and ((select private.user_role()) is not null)));
-alter policy profiles_select on public.profiles using (
-      id = (select auth.uid())
-   or (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company())
-   or id = any((select private.my_supervised_guards())::uuid[]));
 alter policy shift_coverages_select on public.shift_coverages using (
       (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company())
@@ -231,18 +222,6 @@ alter policy site_log_select on public.site_log using (
    or (((select private.user_role()) = 'guard') and site_id = any((select private.my_sites())::uuid[]) and (happened_at > (now() - '3 days'::interval)) and private.guard_sees_log(category)));
 alter policy site_posts_select on public.site_posts using (
       (((select private.user_role()) in ('super_admin', 'company_admin', 'supervisor', 'guard')) and site_id = any((select private.my_sites())::uuid[])));
-alter policy sites_select on public.sites using (
-      id = any((select private.my_sites())::uuid[]));
-alter policy sites_write on public.sites using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company()));
-alter policy supervisor_sites_select on public.supervisor_sites using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company())
-   or supervisor_id = (select auth.uid()));
-alter policy supervisor_sites_write on public.supervisor_sites using (
-      (select private.user_role()) = 'super_admin'
-   or company_id = (select private.my_admin_company()));
 alter policy terms_acceptances_select on public.terms_acceptances using (
       (select private.user_role()) = 'super_admin'
    or company_id = (select private.my_admin_company()));
@@ -254,8 +233,41 @@ alter policy visitor_companies_select on public.visitor_companies using (
       (select private.user_role()) = 'super_admin'
    or ((company_id = (select private.user_company())) and ((select private.user_role()) in ('company_admin', 'supervisor', 'guard'))));
 
--- Índice que falta (medido en la base real): public.alert_unread, que cada pantalla del personal pregunta cada pocos
--- segundos (53.000 llamadas, 100 ms de media), busca los mensajes de guardas de las últimas 24 h y hoy recorre el
--- índice entero de mensajes (alert_id, created_at): 900 páginas para no encontrar ninguno. Crece con cada mensaje.
-create index if not exists alert_messages_guard_recent_idx
-  on public.alert_messages (created_at) where author_role = 'guard';
+-- AL FINAL y en este orden: las seis tablas que lee cada pregunta de permiso (ver arriba).
+alter policy clients_select on public.clients using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company())
+   or (((select private.user_role()) = 'client') and (id = (select private.user_client()))));
+alter policy clients_write on public.clients using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company()));
+alter policy guard_sites_select on public.guard_sites using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company())
+   or guard_id = (select auth.uid())
+   or (((select private.user_role()) = 'supervisor') and site_id = any((select private.my_sites())::uuid[])));
+alter policy guard_sites_write on public.guard_sites using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company()));
+alter policy supervisor_sites_select on public.supervisor_sites using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company())
+   or supervisor_id = (select auth.uid()));
+alter policy supervisor_sites_write on public.supervisor_sites using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company()));
+alter policy sites_select on public.sites using (
+      id = any((select private.my_sites())::uuid[]));
+alter policy sites_write on public.sites using (
+      (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company()));
+alter policy profiles_select on public.profiles using (
+      id = (select auth.uid())
+   or (select private.user_role()) = 'super_admin'
+   or company_id = (select private.my_admin_company())
+   or id = any((select private.my_supervised_guards())::uuid[]));
+alter policy companies_select on public.companies using (
+      (select private.user_role()) = 'super_admin'
+   or id = (select private.user_company()));
+alter policy companies_write on public.companies using (
+      (select private.user_role()) = 'super_admin');
