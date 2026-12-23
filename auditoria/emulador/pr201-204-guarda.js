@@ -1,5 +1,5 @@
 // modo: simular
-// En el emulador: PR 202 pasos 1-5 (supervisor en modo avión), PR 201 A-F y PR 204 (cuenta de los SMS del pánico).
+// En el emulador, como guarda: PR 201 C-F y PR 204 (cuenta de los SMS del pánico y su notificación).
 // El módem del emulador acepta los SMS pero no los entrega a nadie: que LLEGUEN a otro teléfono solo se ve con uno real.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
@@ -25,57 +25,15 @@ module.exports = async (aud) => {
   const nuevo = (max = 60) => esperar('el pánico llega al servidor', async () => { const p = await ultimo(); return p && !yaHubo.includes(p.id) && (yaHubo.push(p.id), p); }, { max, cada: 3 });
   const sos = async () => { t.mantener('SOS'); await dormir(1500); };
   const mal = (m, s) => Object.assign(new Error(m), { screen: s });
+  const reabrir = async () => {
+    t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
+    t.maestro(`- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }`, { callado: true });
+    await dormir(3000);
+  };
   const adm = await aud.entrar('company_admin');
 
   await t.instalar('build/app/outputs/flutter-apk/app-release.apk');
   t.gps.en(GEO);
-  await paso('202-1 El supervisor entra en el APK y ve su sitio', [], async () => { t.entrar((await supervisor.ya()).email); t.ver('PRUEBA Pendientes', 60); t.foto('202-1-supervisor'); });
-  await paso('202-2/3 Modo avión y deslizar: "No se pudo actualizar", con la hora y Reintentar, y ningún sitio "En orden"', [], async () => {
-    await t.red.avion(false); aud.anota(`  - red: ${t.red.estado()}`);
-    t.sh('input swipe 540 800 540 1700 400'); t.ver('No se pudo actualizar', 90);
-    const x = t.texto(); t.foto('202-3-modo-avion');
-    if (/\bEn orden\b/.test(x)) throw mal('un sitio dice "En orden"', x);
-    if (!/Reintentar/.test(x) || !/Lo que ve es de las/.test(x)) throw mal('falta la hora o Reintentar', x);
-    return (x.match(/No se pudo actualizar[^\n]*/) || [])[0];
-  });
-  await paso('202-4 Alertas en modo avión: no dice "Todo atendido"', [], async () => {
-    t.maestro('- tapOn: "(?s)Alertas.*"'); await dormir(5000); const x = t.texto(); t.foto('202-4-alertas');
-    if (/Todo atendido/.test(x)) throw mal('dice "Todo atendido"', x);
-  });
-  await paso('202-5 Vuelve la red, Reintentar: la franja se va', [], async () => {
-    await t.red.normal(); t.maestro('- runFlow: { when: { visible: "Reintentar" }, commands: [ { tapOn: "Reintentar" } ] }');
-    t.maestro('- extendedWaitUntil: { notVisible: "(?s).*No se pudo actualizar.*", timeout: 60000 }'); t.foto('202-5-volvio');
-  });
-
-  // ---- 201 A y B: supervisor ----
-  t.maestro('- tapOn: "(?s)Inicio.*"', { callado: true });
-  let pa, antes;
-  await paso('201-A1 Supervisor, modo avión con Wi-Fi, SOS sin que nadie atienda: a los 2 min dice "faltan N (no hay línea…)"', [adm], async () => {
-    await t.red.avion(true); aud.anota(`  - red: ${t.red.estado()}`); antes = t.smsAlModem();
-    await sos(); t.foto('201-A1-recien'); pa = await nuevo();
-    t.ver('no hay línea, se sigue intentando', 200); t.foto('201-A1-faltan');
-    const x = t.texto().match(/Mensaje de texto:[^\n]*/)[0];
-    await esperar('la cuenta llega al caso', async () => /[1-9]/.test(cuenta(await ultimo())), { max: 60 });
-    await pantalla(adm, /Alertas/);
-    return `${x} · base ${cuenta(await ultimo())}`;
-  });
-  await paso('201-A2 Se quita el modo avión: salen los SMS y la pantalla y el caso pasan a "enviado a N"', [adm], async () => {
-    await t.red.normal(); t.ver('enviado a [1-9]', 90); t.foto('201-A2-enviado');
-    await ui.tapText(adm, /P[ÁA]NICO|Pánico/, { wait: 5000 }); const u = await ui.see(adm, /enviado a [1-9][^\n]*/, { timeout: 60000 });
-    return `${u.match(/enviado a [1-9][^\n]*/)[0]} · al módem: ${t.smsAlModem() - antes}`;
-  });
-  if (pa) await cerrar(pa.id);
-  const reabrir = async () => { t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000); };
-  await paso('201-B Igual, pero atienden desde otro lado antes de recuperar la línea: no sale ningún SMS', [], async () => {
-    await reabrir(); await t.red.avion(true); antes = t.smsAlModem(); await sos(); const p = await nuevo();
-    t.ver('no hay línea, se sigue intentando', 200);
-    await admin.rpc('attend_panic', { p_id: p.id }); await dormir(60e3); t.foto('201-B-atendido');
-    const intentos = t.smsAlModem(); await t.red.normal(); await dormir(60e3); t.foto('201-B-con-linea');
-    const salieron = t.smsAlModem() - intentos; await cerrar(p.id);
-    if (salieron > 0) throw new Error(`salieron ${salieron} SMS después de que ya lo atendían`);
-    return `0 SMS al módem al volver la línea; pantalla: ${(t.texto().match(/Mensaje de texto:[^\n]*/) || ['sin cuenta'])[0]}`;
-  });
-
   // ---- 201 C-F y 204: guarda ----
   let pc;
   await paso('201-C Guarda en turno, sin datos ni Wi-Fi y con línea, SOS: "ENVIANDO POR MENSAJE…" y luego "enviado a N"', [], async () => {

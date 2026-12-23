@@ -13,10 +13,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: auditoria-emulador-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   lista:
     runs-on: ubuntu-latest
@@ -24,8 +20,15 @@ jobs:
       guiones: ${{ steps.l.outputs.guiones }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # Al subir, solo los guiones que cambió el último commit (cada uno tarda hasta una hora); si no cambió ninguno, o a mano, todos.
       - id: l
-        run: echo "guiones=$(ls auditoria/emulador/*.js | xargs -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+        run: |
+          G=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js' || true); fi
+          [ -n "$G" ] || G=$(ls auditoria/emulador/*.js)
+          echo "guiones=$(echo "$G" | xargs -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
 
   guion:
     needs: lista
@@ -134,7 +137,10 @@ jobs:
         if: contains(matrix.guion, 'qr')
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qrencode ffmpeg v4l-utils "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)" v4l2loopback-dkms
+          sudo apt-get install -y -qq qrencode ffmpeg v4l-utils "linux-headers-$(uname -r)" v4l2loopback-dkms
+          # Según el núcleo del equipo, los módulos de vídeo vienen de fábrica o en un paquete aparte.
+          modinfo videodev >/dev/null 2>&1 || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || { apt-cache search "linux-modules.*$(uname -r)"; exit 1; }
+          dkms status
           sudo modprobe videodev
           sudo modprobe v4l2loopback video_nr=0 card_label=camara exclusive_caps=0 max_buffers=2
           sudo chmod 666 /dev/video0
