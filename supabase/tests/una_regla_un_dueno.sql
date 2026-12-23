@@ -66,7 +66,7 @@ declare
     'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
     'private.patrol_alarm_missed', 'private.patrol_people', 'private.photo_on_duty', 'private.post_guards',
     'private.site_on_duty', 'private.temp_assign_tick', 'private.trg_site_post_deactivate',
-    'public.post_occupancy', 'public.rotate_post', 'public.submit_handover'];
+    'private.submit_handover_do', 'public.post_occupancy', 'public.rotate_post'];
   -- R2
   pat_cola constant text := 'insert\s+into\s+(public\.|private\.)?push_outbox\M';
   duenas_cola constant text[] := array['private.push_enqueue'];

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/alerts/web_alarm.dart';
 import 'package:saas_dag_app/alerts/web_alarm_banner.dart';
 import 'package:saas_dag_app/models/profile.dart';
+import 'package:saas_dag_app/screens/guard/guard_checklist.dart';
 import 'package:saas_dag_app/screens/guard/guard_session.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/screens/guard/pending_report_banner.dart';
@@ -76,6 +78,43 @@ void main() {
       await s.handover(op('r2'), postId: 'p1', reception: true);
       expect([...s.store.held, ...s.store.rejected].map((o) => o.id), contains('r2'));
       expect(s.store.dutyPostId, isNull);
+    });
+  });
+
+  // La regla de qué hora vale es del servidor (private.entry_at): el teléfono manda siempre con qué comprobarla.
+  group('Recibir, entregar y cambiar de puesto sin señal', () {
+    void phoneUp(int ms, {int boot = 7}) => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('saasdag/alarm'), (c) async => c.method == 'upClock' ? {'up_ms': ms, 'boot': boot} : null);
+    for (final (kind, fn) in [('handover', 'record_handover'), ('rotate', 'rotate_post')]) {
+      test('$fn manda cuánto pasó desde el toque, y no lo inventa si el teléfono se reinició', () async {
+        for (final (boot, age) in [(7, 10800), (8, null)]) {
+          await open(context());
+          FakeSupabase.answers['rpc/$fn'] = kind == 'handover' ? [{'r_severity': null}] : <String, Object?>{};
+          phoneUp(10800000 + 5000, boot: boot);
+          await s.store.enqueue(GuardOp(id: 'h$boot', kind: kind, label: 'x', at: DateTime.now(),
+              params: {'p_client_id': 'h$boot', '_clock': {'up_ms': 5000, 'boot': 7, 'good_at': '2026-12-22T10:00:00.000Z'}}));
+          await s.store.sync();
+          final sent = FakeSupabase.sent['rpc/$fn']! as Map;
+          expect((sent['p_clock'] as Map)['age_s'], age);
+          expect((sent['p_clock'] as Map)['good_at'], '2026-12-22T10:00:00.000Z');
+          expect(sent.keys.where((k) => '$k'.startsWith('_')), isEmpty);
+        }
+      });
+    }
+    testWidgets('"Entregar el puesto" anota el contador del teléfono al tocar', (t) async {
+      await t.runAsync(() => open(context()));
+      FakeSupabase.answers['rpc/record_handover'] = [{'r_severity': null}];
+      phoneUp(5000);
+      await t.pumpWidget(MaterialApp(home: GuardChecklistPage(session: s, post: const {'id': 'p1', 'name': 'Garita'}, kind: 'delivery')));
+      await t.tap(find.text('Entregar el puesto'));
+      for (var i = 0; i < 20; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      final sent = FakeSupabase.sent['rpc/record_handover']! as Map;
+      expect(sent['p_kind'], 'delivery');
+      expect((sent['p_clock'] as Map)['age_s'], 0);
+      await t.pumpWidget(const SizedBox());
     });
   });
 

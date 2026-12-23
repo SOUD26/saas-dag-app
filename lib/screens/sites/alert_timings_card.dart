@@ -15,7 +15,8 @@ import '../../util/clock.dart';
 // y guarda quién cambió qué y cuándo. No toca el pánico ni la escalera de alarmas.
 
 const _explain = {
-  'gps': 'El guarda apagó el GPS del teléfono o quitó el permiso de ubicación.',
+  'gps': 'El guarda apagó el GPS del teléfono o quitó el permiso de ubicación. El tiempo rojo es también el plazo de quien inicia turno '
+      'con selfie y sin ubicación.',
   'outside': 'El guarda salió del perímetro del sitio estando de turno.',
   'silent': 'El teléfono del guarda dejó de reportar (app cerrada, sin batería o sin señal).',
 };
