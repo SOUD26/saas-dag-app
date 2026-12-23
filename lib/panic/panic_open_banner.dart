@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../util/clock.dart';
 import 'emergency_calls.dart' show PanicHelpStatus;
+import 'panic_route_view.dart';
 
 /// Franja roja fija arriba mientras la empresa tenga un pánico abierto (administración, supervisor y monitoreo,
 /// en cualquier pantalla). Dice quién, dónde, a qué hora y en qué va, con UN botón que abre el caso.
@@ -34,7 +35,7 @@ class PanicOpenBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (rows.isEmpty) return const SizedBox.shrink();
     final e = rows.first;
-    final site = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String? ?? 'Sitio';
+    final site = PanicRouteView(e).place; // el sitio, o "En ruta" si va por la persona
     final name = e['sender_name'] as String? ?? 'Alguien';
     final at = DateTime.tryParse('${e['happened_at'] ?? e['created_at']}')?.toLocal();
     final more = rows.length - 1;
