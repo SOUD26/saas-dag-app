@@ -44,7 +44,7 @@ module.exports = async (aud) => {
       await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
       const f = await ui.see(sup, /Personal y puestos/);
       if (/Cubrir turno/.test(f)) throw mal('ofrece cubrir un puesto atendido', f);
-      await ui.tap(sup, /^Personal y puestos/, { wait: 3000 });
+      await ui.tap(sup, /^Personal y puestos/, { wait: 3000 }); await ui.tapText(sup, /^Puestos/, { wait: 3000 });
       const t = await ui.see(sup, /Garita principal/);
       if (/Cubrir turno/.test(t)) throw mal('ofrece cubrir un puesto atendido', t);
     });

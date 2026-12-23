@@ -61,9 +61,11 @@ module.exports = async (aud) => {
     await paso('202-5 Vuelve el internet, "Reintentar": la franja se va', [sup, mon], async () => {
       const notas = [];
       for (const [p, n] of [[sup, 'supervisor'], [mon, 'monitoreo']]) {
-        await red(p, true); await dormir(3000); await ui.tap(p, /^Reintentar/, { wait: 0, timeout: 20000 });
-        const conBoton = await medir(p, (t) => !/No se pudo actualizar/.test(t), 120);
-        notas.push(`${n}: sin franjas a los ${conBoton} s de tocar "Reintentar"`);
+        await red(p, true); await dormir(3000);
+        // La pantalla también se actualiza sola: si ya volvió, no queda botón que tocar, y está bien.
+        const boton = await ui.tap(p, /^Reintentar/, { wait: 0, timeout: 20000 }).then(() => true, () => false);
+        const s = await medir(p, (t) => !/No se pudo actualizar/.test(t), 120);
+        notas.push(boton ? `${n}: sin franjas a los ${s} s de tocar "Reintentar"` : `${n}: volvió sola antes de tocar "Reintentar"`);
       }
       return notas.join('; ');
     });
