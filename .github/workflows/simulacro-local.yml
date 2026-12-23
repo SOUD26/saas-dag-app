@@ -71,6 +71,12 @@ jobs:
           # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
           PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
 
+      # Antes de compilar: cada lectura de tabla que la app tiene escrita en lib/ se corre contra el servidor de datos de
+      # esta base (con las migraciones del PR). Falla si el servidor la rechaza por su forma: unión ambigua o que no
+      # existe, tabla o columna que no existe (así se rompió la bitácora del sitio desde el PR 96 sin que nada avisara).
+      - name: Lecturas de la app contra el servidor de datos
+        run: node e2e/uniones.js
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

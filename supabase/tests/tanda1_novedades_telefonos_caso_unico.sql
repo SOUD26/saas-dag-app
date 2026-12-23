@@ -214,6 +214,8 @@ begin
     (select count(*) from public.alert_messages where alert_id = al and body like 'Informe del guarda%') = 2);
 
   -- Caso cerrado + el guarda comenta/informa DESPUÉS con disparos: mismo número, sin reabrir, y avisa de inmediato.
+  -- Lo cierra el sistema (sin usuario): quien envió el pánico no lo cierra (panico_propio_no_se_atiende.sql).
+  perform set_config('request.jwt.claims', '{}', true);
   update public.alerts set resolved_at = now(), case_state = 'closed', closed_at = now() where id = al;
   perform pg_temp.as_user(u_guard);
   perform public.submit_incident_report(gen_random_uuid(), s1, pe, '{"what":"Después hubo disparos afuera","shots":true}', now());

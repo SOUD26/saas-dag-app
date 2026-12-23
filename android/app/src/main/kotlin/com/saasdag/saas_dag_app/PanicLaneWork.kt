@@ -152,10 +152,11 @@ object PanicLaneWork {
         }
         for (i in PanicLaneStore.smsDue(c, id, now)) {
             val h = PanicLaneStore.smsToHand(c, id, i, now) ?: continue
-            if (PanicLaneNet.handSms(c, id, h.index, h.attempt, h.number, text)) {
+            val notHanded = PanicLaneNet.handSms(c, id, h.index, h.attempt, h.number, text)
+            if (notHanded == null) {
                 PanicLaneStore.smsHanded(c, id, h.index, h.attempt)
             } else {
-                PanicLaneStore.smsAnswered(c, id, h.index, h.attempt, PanicLaneRule.SmsState.REJECTED)
+                PanicLaneStore.smsAnswered(c, id, h.index, h.attempt, notHanded)
             }
         }
     }
