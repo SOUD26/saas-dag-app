@@ -260,7 +260,7 @@ begin
     jsonb_build_object('code', c, 'at', now())), '%no está cubriendo%'));
 
   -- Llegó ANTES de que mandaran a otro (R17: cuenta desde que llega; R18: vale la hora del escaneo). El otro va en camino.
-  -- caso: 'primero' cuenta · 'llego' el otro ya llegó · 'recibio' un guarda recibió · 'reloj' su hora no se puede comprobar · 'cancelado' después de llegar · 'otro' ya llegó a cubrir otro sitio
+  -- caso: 'primero' cuenta · 'llego' el otro ya llegó · 'recibio' un guarda recibió · 'reloj' su hora no se puede comprobar · 'cancelado' después de llegar (no cuenta) · 'otro' ya llegó a cubrir otro sitio
   foreach c3 in array array['primero', 'tarde', 'cancelado', 'llego', 'recibio', 'reloj', 'otro'] loop
     update public.shift_events set happened_at = happened_at - interval '1 day' where event = 'cover_arrived' and actor_id = sup;  -- los casos anteriores ya pasaron
     x := pg_temp.sitio(co, sup, 60, true); perform pg_temp.sin_gps(x.s); c := pg_temp.qr(adm, x.s);
@@ -291,7 +291,7 @@ begin
     execute 'reset role';
     b := j ->> 'ok' = 'true' and j ->> 'late' is null and exists (select 1 from private.post_cover(k) p where p.user_id = sup and p.since = now() - interval '40 minutes' and p.left_at is null)
          and not exists (select 1 from private.cover_on_way(sup2) w where w.shift_id = t);
-    if c3 in ('primero', 'tarde', 'cancelado') then
+    if c3 in ('primero', 'tarde') then
       r := pg_temp.t(r, 'P1 llegó antes de que mandaran a otro: cubre desde su escaneo y el otro ya no va (' || c3 || ')', b);
       update public.shift_events set happened_at = happened_at - interval '2 hours' where shift_id = t and event = 'covered' and covered_by = sup2;
       perform private.cover_arrival_tick();
@@ -309,6 +309,7 @@ begin
       r := pg_temp.t(r, 'P6 no cuenta, pero queda con el porqué (' || c3 || ')', not b and j ->> 'late' = 'true' and exists (select 1 from private.site_entry_scans where shift_id = t and user_id = sup and late is not null)
         and case c3 when 'llego' then exists (select 1 from private.post_cover(k) p where p.user_id = sup2)
                     when 'recibio' then not exists (select 1 from private.post_cover(k))
+                    when 'cancelado' then not exists (select 1 from private.post_cover(k)) and not exists (select 1 from private.cover_on_way(sup2) w where w.shift_id = t)
                     when 'otro' then exists (select 1 from private.post_cover(private.shift_post(uid)) p where p.user_id = sup) and exists (select 1 from private.cover_on_way(sup2) w where w.shift_id = t)
                     else exists (select 1 from private.cover_on_way(sup2) w where w.shift_id = t) end);
     end if;
@@ -327,13 +328,9 @@ begin
     perform pg_temp.como(sup);
     j := public.shift_cover_arrive(t, null, null, null, false, c2, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '40 minutes'), jsonb_build_object('sent', now()));
     execute 'reset role';
-    if b then
-      r := pg_temp.t(r, 'L7 había llegado antes de que lo cancelaran: sigue contando (R17)', j ->> 'ok' = 'true' and j ->> 'late' is null and pg_temp.llego(t)
-        and exists (select 1 from private.post_cover(k) p where p.user_id = sup));
-    else
-      r := pg_temp.t(r, 'L8 llegó después de la cancelación: no cuenta, pero queda y se ve', j ->> 'late' = 'true' and not pg_temp.llego(t)
-        and exists (select 1 from private.site_entry_scans where shift_id = t and late = 'el turno ya estaba cancelado'));
-    end if;
+    r := pg_temp.t(r, case when b then 'L7 escaneó antes de que lo cancelaran' else 'L8 escaneó después de la cancelación' end || ': no cuenta, pero queda y se ve',
+      j ->> 'late' = 'true' and not pg_temp.llego(t) and not exists (select 1 from private.post_cover(k))
+      and exists (select 1 from private.site_entry_scans where shift_id = t and late = 'el turno ya estaba cancelado' and happened_at = now() - interval '40 minutes'));
   end loop;
 
   -- El GPS lo marcó antes de que entrara el escaneo
