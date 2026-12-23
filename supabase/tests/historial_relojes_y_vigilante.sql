@@ -75,8 +75,22 @@ begin
   select count(*) into n from private.cron_problems() where problem = 'stalled' and recent_runs = 1;
   r := r || E'\nC3 un reloj parado cuenta como problema de ahora: ' || case when n = 1 then 'ok' else 'FALLA' end;
 
+  -- Un reloj recién creado o reprogramado (número nuevo) no ha tenido sus 2 min: no es "parado" (PR 210: al pasar cuatro
+  -- relojes de cada 5 min a segundos, el vigilante habría avisado una caída falsa al publicar).
+  insert into cron.job (jobname, schedule, command) values ('r-recien', '54 seconds', 'select recien()') returning jobid into j_lento;
+  update private.cron_watch_marks set max_jobid = j_lento - 1 where at <= now() - interval '2 minutes';
+  select string_agg(jobname, ',' order by jobname) into t from private.cron_problems() where problem = 'stalled';
+  r := r || E'\nC4 un reloj creado después de la marca de 2 min no sale como parado: ' || case when t = 'r-parado' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
+  update private.cron_watch_marks set max_jobid = j_lento where at <= now() - interval '2 minutes';
+  select string_agg(jobname, ',' order by jobname) into t from private.cron_problems() where problem = 'stalled';
+  r := r || E'\nC5 pasados sus 2 min sin correr, sí: ' || case when t = 'r-parado,r-recien' then 'ok' else 'FALLA (' || coalesce(t, 'ninguno') || ')' end;
+  delete from cron.job where jobname = 'r-recien';
+  update private.cron_watch_marks set max_jobid = null;
+
   -- ── D. Señal al vigilante externo ──
   n := private.cron_watch();
+  select count(*) into n from private.cron_watch_marks m where m.at > now() - interval '5 seconds' and m.max_jobid = (select max(jobid) from cron.job);
+  r := r || E'\nC6 cada marca anota el último reloj que existía: ' || case when n = 1 then 'ok' else 'FALLA' end;
   select count(*) into n from net.llamadas;
   r := r || E'\nD1 sin dirección no se manda nada: ' || case when n = 0 then 'ok' else 'FALLA' end;
   select count(*) into n from public.app_errors where area = 'cron' and message like '%no tiene dirección%';

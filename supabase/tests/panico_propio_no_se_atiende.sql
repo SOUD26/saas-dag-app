@@ -10,19 +10,23 @@ end $f$;
 
 do $$
 declare
-  co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
+  co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid();
+  e4 uuid := gen_random_uuid(); e5 uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid(); e3 uuid := gen_random_uuid();
   r text := ''; uid uuid; ok boolean; res jsonb; ev public.panic_events%rowtype; al public.alerts%rowtype; n0 int; n1 int; v_err text; v_code text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa SOS propio');
-  foreach uid in array array[sup, sup2, adm] loop
+  foreach uid in array array[sup, sup2, adm, adm2] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, email, username) values
     (sup, co, 'supervisor', 'Sup que pide auxilio', sup || '@prueba.invalid', null),
     (sup2, co, 'supervisor', 'Sup que ayuda', sup2 || '@prueba.invalid', null),
-    (adm, co, 'company_admin', 'Admin SOS', adm || '@prueba.invalid', null);
+    (adm, co, 'company_admin', 'Admin SOS', adm || '@prueba.invalid', null),
+    -- Segundo administrador: con otro administrador activo, el caso propio lo cierra ese otro. El único administrador
+    -- sí cierra el suyo (casos U, al final).
+    (adm2, co, 'company_admin', 'Admin Dos', adm2 || '@prueba.invalid', null);
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio SOS', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup2, s, co);
 
@@ -143,7 +147,7 @@ begin
   select * into ev from public.panic_events where id = e1;
   r := r || E'\nP18 el administrador sí lo cierra, y el pánico queda cerrado: ' || case when ev.closed_at is not null then 'ok' else 'FALLA' end;
 
-  -- Ni lo reabre ni le cambia el resultado (hoy el administrador no tiene botón SOS; si lo tuviera, la regla ya vale).
+  -- Ni lo reabre ni le cambia el resultado (aquí hay otro administrador activo).
   perform pg_temp.as_user(adm);
   perform public.trigger_panic(e3, s, null, 14.6, -90.5, now());
   reset role;
@@ -185,6 +189,112 @@ begin
   ok := public.attend_panic(e2);
   reset role;
   r := r || E'\nP13 y sigue atendiendo el pánico de otra persona: ' || case when ok then 'ok' else 'FALLA' end;
+
+  -- ───────── Atender o llegar por las funciones del aviso (alert_arrive, alert_respond), no solo por las del pánico ─────────
+  perform pg_temp.as_user(sup);
+  perform public.trigger_panic(e4, s, null, 14.6, -90.5, now());
+  reset role;
+  select * into al from public.alerts where source = 'panic' and source_id = e4;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(sup);
+    res := public.alert_arrive(al.id, 14.6, -90.5);
+    v_err := 'aceptado ' || res::text;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nA1 quien lo envió no marca "Llegué al sitio" por la función del aviso: ' ||
+       case when v_code = '42501' and v_err like '%lo envió usted%' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(sup);
+    perform public.alert_respond(al.id, 'on_way');
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nA2 ni "Voy en camino": ' ||
+       case when v_code = '42501' and v_err like '%lo envió usted%' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(sup);
+    perform public.alert_respond(al.id, 'ack');
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nA3 ni "Entendido": ' || case when v_code = '42501' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  select * into al from public.alerts where id = al.id;
+  r := r || E'\nA4 el aviso sigue rojo y sin nadie atendiendo: ' ||
+       case when al.severity = 'red' and al.attend_state is null and al.attend_by is null and al.response_kind is null then 'ok'
+            else 'FALLA ' || al.severity || ' ' || coalesce(al.attend_state, '-') || ' ' || coalesce(al.response_kind, '-') end;
+  v_err := null;
+  begin
+    perform pg_temp.as_user(sup);
+    perform public.alert_respond(al.id, 'text', 'Estoy en la entrada, herido en la pierna');
+  exception when others then
+    get stacked diagnostics v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nA5 pero sí puede escribir en su caso: ' ||
+       case when v_err is null and exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.author_id = sup and m.kind = 'text')
+            then 'ok' else 'FALLA ' || coalesce(v_err, 'sin mensaje') end;
+  perform pg_temp.as_user(sup2);
+  res := public.alert_arrive(al.id, 14.6, -90.5);
+  reset role;
+  r := r || E'\nA6 y otra persona sí marca llegada en ese aviso: ' || case when (res ->> 'ok')::boolean then 'ok' else 'FALLA ' || res::text end;
+
+  -- ───────── El único administrador de la empresa: su pánico nunca queda sin quien lo cierre ─────────
+  perform set_config('request.jwt.claims', '{}', true); -- el sistema, no el último usuario de la prueba
+  update public.profiles set active = false where id = adm2;
+  perform pg_temp.as_user(adm);
+  perform public.trigger_panic(e5, s, null, 14.6, -90.5, now());
+  reset role;
+  select * into al from public.alerts where source = 'panic' and source_id = e5;
+  perform pg_temp.as_user(sup2);
+  perform public.case_escalate(al.id, 'lo pasa al administrador');
+  reset role;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(sup2);
+    perform public.case_close(al.id, 'justified', null, 'lo intenta cerrar el supervisor');
+    v_err := 'aceptado';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nU1 un caso pasado al administrador no lo cierra el supervisor: ' || case when v_code is not null then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  perform pg_temp.as_user(adm);
+  select public.alert_own_panic(a) into ok from public.alerts a where a.id = al.id;
+  reset role;
+  r := r || E'\nU2 la pantalla le deja el botón de cerrar al único administrador: ' || case when ok is false then 'ok' else 'FALLA' end;
+  v_err := null; v_code := null;
+  begin
+    perform pg_temp.as_user(adm);
+    res := public.alert_arrive(al.id, 14.6, -90.5);
+    v_err := 'aceptado ' || res::text;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_err = message_text;
+  end;
+  reset role;
+  r := r || E'\nU3 pero no es su propia ayuda (no marca llegada): ' || case when v_code = '42501' and v_err like '%lo envió usted%' then 'ok' else 'FALLA ' || coalesce(v_err, '?') end;
+  v_err := null;
+  begin
+    perform pg_temp.as_user(adm);
+    perform public.case_close(al.id, 'justified', null, 'falsa alarma, estoy bien');
+  exception when others then
+    get stacked diagnostics v_err = message_text;
+  end;
+  reset role;
+  select * into ev from public.panic_events where id = e5;
+  r := r || E'\nU4 el único administrador cierra su propio caso: ' || case when v_err is null and ev.closed_at is not null then 'ok' else 'FALLA ' || coalesce(v_err, 'sigue abierto') end;
+  r := r || E'\nU5 y queda escrito en el caso y en la bitácora de cambios: ' ||
+       case when (select count(*) from public.alert_messages m where m.alert_id = al.id and m.body like '%quien lo envió (único administrador%') = 1
+             and (select count(*) from public.audit_log l where l.action = 'panic_closed_by_sender' and l.actor = adm and l.detail = e5::text) = 1
+            then 'ok' else 'FALLA' end;
 
   raise exception E'\nINFORME:\n%', r;
 end $$;
