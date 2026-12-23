@@ -29,8 +29,9 @@ module.exports = async (aud) => {
 - tapOn: "(?s)Alertas.*"
 - extendedWaitUntil: { visible: "(?s).*Puesto sin guarda.*", timeout: 60000 }
 - tapOn: "(?s).*Puesto sin guarda.*"
-- extendedWaitUntil: { visible: "Voy a cubrir", timeout: 60000 }
-- tapOn: "Voy a cubrir"
+- extendedWaitUntil: { visible: "Voy a cubrir|Ir al sitio a corregirlo", timeout: 60000 }`);
+    // La alerta de quien cubría y se fue no trae ese botón (lo mide pr206): el otro camino es la ficha del sitio, "Cubrir turno".
+    t.maestro(`${/Voy a cubrir/.test(t.texto()) ? '- tapOn: "Voy a cubrir"' : '- tapOn: "Ir al sitio a corregirlo"\n- scrollUntilVisible: { element: "Cubrir turno", timeout: 60000 }\n- tapOn: "Cubrir turno"'}
 - extendedWaitUntil: { visible: "(?s).*En cuántos minutos llega al sitio.*", timeout: 30000 }
 - tapOn: "(?i).*(motivo|nota).*"
 - inputText: "Prueba de Claude voy"
@@ -71,6 +72,12 @@ module.exports = async (aud) => {
     await seVa(yo.id); t.gps.en(LEJOS); t.entrar((await supervisor.ya()).email); await dormir(5000);
     await cubrir(); t.foto('200-5a-en-camino'); t.ver('Llegué al sitio', 30);
   });
+  if (!(await supervisor.rpc('my_cover_pending', {})).length) {
+    await paso('200-5a bis Lo mismo sin el turno que acababa de terminar', [], async () => {
+      await admin.patch(`shifts?site_id=eq.${S.id}&ends_at=lt.${new Date().toISOString()}`, { cancelled: true });
+      await cubrir(); t.foto('200-5a-en-camino'); t.ver('Llegué al sitio', 30);
+    });
+  }
   await paso('200-5b Entra al sitio sin tocar nada: "Está cubriendo" en 3 min o menos y la roja se apaga', [adm], async () => {
     const t0 = Date.now(); const pon = setInterval(() => t.gps.en(GEO), 10000); t.gps.en(GEO);
     try { t.ver('Está cubriendo Garita principal', 240); } finally { clearInterval(pon); }
