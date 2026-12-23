@@ -9,7 +9,7 @@
 --      private.supervises_guard. Si alguien cambia una y no la otra, falla.
 --   3  Lo esperado escrito a mano (por si la regla vieja y la nueva estuvieran mal a la vez).
 --   4  Que no vuelva: ninguna política de lectura de public llama una función de permiso por cada fila, salvo las de
---      la lista EXCEPCIONES (Condominios y fichas de personal). La lista solo se achica; una tabla nueva que la
+--      la lista EXCEPCIONES (el aviso dirigido de Condominios y las fichas de personal). La lista solo se achica; una tabla nueva que la
 --      necesite se escribe ahí, a la vista del revisor. Esta parte FALLA con la base de antes de la migración.
 -- Personas: súper admin, admin A, admin B, admin de empresa apagada, supervisor del sitio 1, supervisor sin sitios,
 -- guarda del sitio 1, guarda con asignación inactiva, cliente del sitio 1, cliente de un cliente apagado, monitoreo,
@@ -30,10 +30,9 @@ declare
   cols text; origen text; nuevo text; n bigint; ve bigint; dif bigint;
   filas bigint := 0; comparadas bigint := 0; vistas bigint := 0; politicas int := 0; real text;
   excepciones text[] := array[
-    -- Condominios (módulo aparte: CLAUDE.md "Condominios no toca Seguridad"; su arreglo va en un PR de Condominios)
-    'site_areas.site_areas_read', 'site_notices.site_notices_read', 'site_units.site_units_read',
-    'site_units.site_units_read_residents', 'unit_members.unit_members_read', 'visit_passes.visit_passes_read',
-    'works_permits.works_permits_read',
+    -- Condominios: el aviso dirigido mira la fila (a qué casas va, private.notice_targets_unit) y solo corre para las
+    -- casas de quien pregunta. Las otras 6 de Condominios salieron de esta lista con la migración 20261223061900.
+    'site_notices.site_notices_read',
     -- Fichas de personal: la regla lee la ficha de OTRA persona (private.can_view_hr); no crece con el historial
     'documents.documents_select', 'staff_records.staff_select', 'face_templates.face_select'];
   hallada text[];
