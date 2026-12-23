@@ -89,7 +89,9 @@ void main() {
     expect(alertOffersCover(roja({'guard_id': 'g1'}), 'supervisor'), isTrue);
     expect(alertOffersCover(roja({'source': 'late_start', 'title': 'El guarda no ha iniciado su turno'}), 'supervisor'), isTrue);
     expect(alertOffersCover(roja({'cover_state': 'tarde'}), 'supervisor'), isTrue, reason: 'dijo que iba y no llegó: se manda a otro');
-    expect(alertOffersCover(roja(), 'monitor'), isFalse, reason: 'monitoreo no va al sitio');
+    expect(alertOffersCover(roja(), 'monitor'), isTrue, reason: 'monitoreo no va, pero manda a un guarda (Isaac, 23 dic)');
+    expect(alertCoverLabel('monitor'), 'Mandar a alguien');
+    expect(alertCoverLabel('supervisor'), 'Voy a cubrir');
     expect(alertOffersCover(roja({'cover_state': 'en_camino'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'cover_state': 'cubierto'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'case_state': 'closed'}), 'supervisor'), isFalse);
@@ -166,9 +168,9 @@ void main() {
   // Quien cubre cuenta como el guarda desde que llega (R17): la hoja no dice "sin guarda" con alguien ahí.
   for (final c in const [
     (null, 'El puesto está sin guarda', true),
-    ('en_camino', 'Ya va alguien en camino', false),
+    ('en_camino', 'Josselyn ya va en camino', false),
     ('cubierto', 'El puesto ya tiene quien lo cubre', false),
-    ('tarde', 'Quien iba a cubrir no ha llegado', true),
+    ('tarde', 'Quien iba a cubrir no llegó o avisó que no puede llegar', true),
   ]) {
     testWidgets('la hoja de la roja sin guarda dice cómo va el puesto: ${c.$1 ?? 'nadie va'}', (t) async {
       await tarjeta(t, fila: roja({'cover_state': c.$1, if (c.$1 != null) 'cover_name': 'Josselyn', if (c.$1 != null) 'severity': 'yellow'}));

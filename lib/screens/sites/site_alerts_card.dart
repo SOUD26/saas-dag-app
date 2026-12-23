@@ -77,10 +77,12 @@ class SiteAlertsCard extends StatefulWidget {
     this.onChanged,
     this.includeEscalated = false,
     @visibleForTesting this.testRows,
+    @visibleForTesting this.testRole,
   });
 
   /// Solo para pruebas de diseño: filas ya cargadas, sin servidor.
   final List<Map<String, dynamic>>? testRows;
+  final String? testRole; // con [testRows]: el rol de quien mira
 
   /// Administrador: lo que le pasaron cuenta como suyo (pendiente). Supervisor y monitoreo lo ven aparte,
   /// como "En manos del administrador", y no lo cuentan como por atender.
@@ -109,6 +111,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     super.initState();
     if (widget.testRows != null) {
       _rows = widget.testRows!;
+      _role = widget.testRole ?? _role;
       _load.ok();
       return;
     }
@@ -335,7 +338,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 if (alertOffersCover(a, _role))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: AlertCoverButton(wide: true, onPressed: () => Navigator.pop(ctx, 'cover')),
+                    child: AlertCoverButton(wide: true, role: _role, onPressed: () => Navigator.pop(ctx, 'cover')),
+                  ),
+                // Ya va alguien en camino: no se ofrece cubrir, solo cambiar a quien va (pide confirmar con el nombre).
+                if (alertOffersReplace(a, _role))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AlertReplaceButton(wide: true, onPressed: () => Navigator.pop(ctx, 'cover')),
                   ),
                 if (siteId != null &&
                     widget.onOpenSite != null &&

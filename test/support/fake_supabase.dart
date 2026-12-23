@@ -13,7 +13,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class FakeSupabase {
   static final Map<String, Object?> answers = {};
 
-  /// Lo que el servidor rechaza: función → {code, message}.
+  /// Lo que el servidor rechaza: función → {code, message}, o una función que recibe lo enviado y devuelve el rechazo
+  /// (o null si esa vez lo acepta: p. ej. rechaza hasta que llega la confirmación).
   static final Map<String, Object> failures = {};
 
   /// Lo último que se envió a cada función (el cuerpo de la consulta).
@@ -34,7 +35,8 @@ class FakeSupabase {
           return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
         }
         final path = req.url.path.replaceFirst('/rest/v1/', '');
-        final fail = allDown ?? failures[path];
+        var fail = allDown ?? failures[path];
+        if (fail is Object? Function(Object?)) fail = fail(req.body.isEmpty ? null : jsonDecode(req.body));
         if (fail == null && path.startsWith('rpc/') && req.body.isNotEmpty) sent[path] = jsonDecode(req.body);
         if (fail != null) {
           return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);

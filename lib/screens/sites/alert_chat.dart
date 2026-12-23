@@ -751,19 +751,23 @@ class _AlertChatPageState extends State<AlertChatPage> {
     final canWrite = _state.at != null && a?['guard_id'] != null && !resolved;
     // "Voy a cubrir" sale según la alerta, tenga o no guarda con quien conversar.
     final canCover = _state.at != null && alertOffersCover(a, _role);
+    // Con alguien en camino no se ofrece cubrir: solo cambiar a quien va (pide confirmar con el nombre).
+    final canReplace = _state.at != null && alertOffersReplace(a, _role);
     return Scaffold(
       appBar: AppBar(title: Text(site ?? 'Conversación')),
       body: SafeArea(
         child: Column(children: [
           Expanded(child: LoadGate(load: _state, onRetry: _load, builder: body)),
-          if (canCover && !canWrite)
+          if ((canCover || canReplace) && !canWrite)
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 border: Border(top: BorderSide(color: Color(0xFFE2DED3))),
               ),
-              child: AlertCoverButton(wide: true, onPressed: _busy ? null : _cover),
+              child: canCover
+                  ? AlertCoverButton(wide: true, role: _role, onPressed: _busy ? null : _cover)
+                  : AlertReplaceButton(wide: true, onPressed: _busy ? null : _cover),
             ),
           if (canWrite)
             Container(
@@ -779,7 +783,12 @@ class _AlertChatPageState extends State<AlertChatPage> {
                     if (canCover)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: AlertCoverButton(onPressed: _busy ? null : _cover),
+                        child: AlertCoverButton(role: _role, onPressed: _busy ? null : _cover),
+                      ),
+                    if (canReplace)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: AlertReplaceButton(onPressed: _busy ? null : _cover),
                       ),
                     if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
                       Padding(

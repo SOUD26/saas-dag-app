@@ -5,6 +5,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
+import '../supervisor/shift_cover.dart' show confirmReplaceOnWay, coverOnWay, coverReplaceLabel, coverSomeoneOnWay;
 import '../../util/clock.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -63,8 +64,11 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     }
   }
 
-  Future<void> _decide(String postId, String mode) async {
-    final ok = await showDialog<bool>(
+  /// [onWay] = quién va ya en camino a ese puesto: entonces "cubrir" es reemplazarlo y se confirma con su nombre.
+  Future<void> _decide(String postId, String mode, {String? onWay}) async {
+    final ok = onWay != null
+        ? await confirmReplaceOnWay(context, '$onWay ya va en camino.')
+        : await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(mode == 'stay' ? '¿Que siga el mismo guarda?' : '¿Vas a cubrir el puesto?'),
@@ -80,7 +84,14 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode});
+      try {
+        await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode, 'p_replace': onWay != null});
+      } on PostgrestException catch (e) {
+        // Mientras decidía, otra persona mandó a alguien: se le dice quién va y, si puede cambiarlo, se le pregunta.
+        if (!coverSomeoneOnWay(e) || e.hint != 'replace' || !mounted) rethrow;
+        if (!await confirmReplaceOnWay(context, e.message)) return;
+        await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode, 'p_replace': true});
+      }
       if (mounted) toast(context, 'Listo. El guarda ya lo ve en su teléfono.');
       await _load();
     } on PostgrestException catch (e) {
@@ -125,6 +136,8 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final supervisorCovers = cov?['kind'] == 'supervisor';
     final decided = cov?['decided'] == true;
     final acked = cov?['acked_name'] as String?;
+    // Alguien ya va en camino a este puesto (lo mandaron desde la alerta o la ficha): no se ofrece cubrir encima.
+    final onWay = coverOnWay(r);
     final String status;
     if (supervisorCovers) {
       status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando llega al sitio.';
@@ -143,6 +156,8 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
             Text('${r['missing_name'] ?? 'Nadie programado'} debía llegar el ${_hm(r['expected_at'] as String?)}.',
                 style: const TextStyle(color: AppColors.muted)),
           Text(status, style: TextStyle(color: decided || supervisorCovers ? AppColors.muted : AppColors.danger)),
+          if (onWay != null && !supervisorCovers)
+            Text('${onWay['name'] ?? 'Alguien'} ya va en camino a cubrir.', style: const TextStyle(fontWeight: FontWeight.w600)),
           if (acked != null)
             Text('Visto por $acked (anotado en la bitácora).', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           if (!supervisorCovers)
@@ -162,7 +177,13 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
                     child: const Text('Que siga el mismo guarda'),
                   ),
                 // Solo con una alerta de que al puesto le falta gente (contrato de turnos R17). Antes, se decide si sigue el mismo.
-                if (r['can_cover'] != false)
+                if (r['can_cover'] != false && onWay != null && onWay['can_replace'] == true && onWay['mine'] != true)
+                  TextButton(
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor', onWay: (onWay['name'] as String?) ?? 'Alguien'),
+                    child: const Text(coverReplaceLabel),
+                  ),
+                if (r['can_cover'] != false && onWay == null)
                   FilledButton(
                     style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                     onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor'),
