@@ -70,16 +70,20 @@ module.exports = async (aud) => {
       if (s.length !== 3) throw new Error(`quedó con: ${s.join(', ')}`);
       return s.join(', ');
     });
+    // Cada sitio vuelve a su cliente de antes, y con eso el rol cliente tiene algo que mirar.
+    for (const c of new Set(antes.map((x) => x.client_id).filter(Boolean))) {
+      await admin.rpc('set_client_sites', { p_client: c, p_sites: antes.filter((x) => x.client_id === c).map((x) => x.id) });
+    }
     // Solo se mira: queda anotado en el tablero como pendiente de Condominios.
     try {
       const cli = await aud.entrar('client'); await aud.captura(cli, '202-cliente-con-internet');
-      await red(cli, false); await ui.tapText(cli, /casa/, { wait: 8000, timeout: 8000 }).catch(() => {});
+      await red(cli, false); await ui.tapText(cli, /PRUEBA Sitio/, { wait: 8000, timeout: 8000 });
+      await ui.tapText(cli, /^Obras/, { wait: 6000, timeout: 8000 });
       await aud.captura(cli, '202-cliente-sin-internet');
       aud.anota(`- ℹ️ Rol cliente sin internet (pantallas de Condominios, sin cambios en el PR 202): ${(await ui.text(cli)).replace(/\s+/g, ' ').slice(0, 400)}`);
     } catch (e) { aud.anota(`- ℹ️ Rol cliente sin internet: no se pudo mirar (${e.message.slice(0, 150)})`); }
   } finally {
     await red(adm, true).catch(() => {});
-    for (const x of antes) await admin.patch(`sites?id=eq.${x.id}`, { client_id: x.client_id }).catch((e) => aud.anota(`- limpieza: ${e.message.slice(0, 150)}`));
     await admin.rpc('save_client', { p_id: cliente, p_data: { ...datos, active: false } }).catch(() => {});
     await limpiar(admin, S, []).catch((e) => aud.anota(`- limpieza: ${e.message.slice(0, 150)}`));
   }

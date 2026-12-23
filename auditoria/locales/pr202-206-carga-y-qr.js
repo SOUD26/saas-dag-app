@@ -29,27 +29,43 @@ module.exports = async (aud) => {
       return t.match(FRANJA)[0];
     });
     await paso('202-7 Sin internet, Personal, el supervisor: "Sitios que supervisa" avisa y "Asignar" está apagado', [adm], async () => {
-      await ui.tap(adm, /Personal/, { wait: 3000 }); await ui.tapText(adm, new RegExp(nombreSup), { wait: 6000 });
+      await ui.tap(adm, /Personal/, { wait: 3000 }); await ui.tap(adm, /^Supervisores/, { wait: 2000 }); await ui.tapText(adm, new RegExp(nombreSup), { wait: 6000 });
       const t = await ui.see(adm, /No se pudo actualizar/, { timeout: 60000 });
       await adm.page.mouse.wheel(0, 600); await dormir(1500);
       const e = await apagado(adm, /^Asignar$/);
       if (e.some((x) => x !== 'true')) throw mal('"Asignar" se puede tocar', t);
       return e.length ? '"Asignar" apagado' : 'la ficha no llega a mostrar "Asignar"';
     });
+    // Cada tarjeta se renueva a su ritmo (lo más lento, una vez por minuto): se mide cuánto tarda la última en dejar de decir
+    // que todo está bien desde que se cortó el internet. Más de 2 minutos es falla.
+    const BIEN = /\bEn orden\b|Todo atendido|Nada por atender/;
+    const medir = async (p, listo, max) => {
+      const t0 = Date.now(); let t = '';
+      while (Date.now() - t0 < max * 1000) { t = await ui.text(p); if (listo(t)) return Math.round((Date.now() - t0) / 1000); await dormir(1000); }
+      throw mal(`pasaron ${max} s y sigue igual`, t);
+    };
     for (const [p, n] of [[sup, 'Supervisor'], [mon, 'Monitoreo']]) {
-      await paso(`202-3/4 ${n} sin internet: dice que no se pudo actualizar, y nada "En orden" ni "Todo atendido"`, [p], async () => {
-        await pantalla(p); await dormir(4000); await red(p, false);
-        const t = await ui.see(p, /No se pudo actualizar/, { timeout: 150000 });
-        if (/\bEn orden\b|Todo atendido/.test(t)) throw mal('dice que está bien sin haber podido cargar', t);
+      await paso(`202-3/4 ${n} sin internet: dice que no se pudo actualizar y deja de decir "En orden" o "Todo atendido"`, [p], async () => {
+        await pantalla(p); await ui.see(p, BIEN, { timeout: 30000 }); await dormir(3000); await red(p, false);
+        const aviso = medir(p, (t) => /No se pudo actualizar|no logra preguntar/.test(t), 150);
+        const fin = medir(p, (t) => /No se pudo actualizar/.test(t) && !BIEN.test(t), 150);
+        const [x, y] = await Promise.all([aviso, fin]);
+        let nota = `primer aviso a los ${x} s; nada dice que esté bien desde los ${y} s`;
         if (p === sup) {
-          await aud.captura(sup, '202-3-supervisor-inicio'); await ui.tap(sup, /Alertas/, { wait: 4000 });
-          const u = await ui.text(sup); if (/Todo atendido/.test(u)) throw mal('Alertas dice "Todo atendido"', u);
+          await aud.captura(sup, '202-3-supervisor-inicio'); await ui.tap(sup, /Alertas/, { wait: 2000 });
+          nota += `; en Alertas, a los ${await medir(sup, (t) => /No se pudo actualizar/.test(t) && !BIEN.test(t), 90)} s de abrirla`;
         }
+        return nota;
       });
     }
-    await paso('202-5 Vuelve el internet, "Reintentar": la franja se va', [sup], async () => {
-      await red(sup, true); await dormir(3000); await ui.tap(sup, /^Reintentar/, { wait: 5000, timeout: 20000 }).catch(() => {});
-      const t = await ui.text(sup); if (/No se pudo actualizar/.test(t)) throw mal('la franja sigue', t);
+    await paso('202-5 Vuelve el internet, "Reintentar": la franja se va', [sup, mon], async () => {
+      const notas = [];
+      for (const [p, n] of [[sup, 'supervisor'], [mon, 'monitoreo']]) {
+        await red(p, true); await dormir(3000); await ui.tap(p, /^Reintentar/, { wait: 0, timeout: 20000 });
+        const conBoton = await medir(p, (t) => !/No se pudo actualizar/.test(t), 120);
+        notas.push(`${n}: sin franjas a los ${conBoton} s de tocar "Reintentar"`);
+      }
+      return notas.join('; ');
     });
     await red(adm, true); await red(mon, true);
 

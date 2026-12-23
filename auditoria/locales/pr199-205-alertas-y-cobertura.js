@@ -42,8 +42,17 @@ module.exports = async (aud) => {
     });
     await paso('200-4 Con el puesto atendido, el supervisor no tiene "Cubrir turno"', [sup], async () => {
       await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
+      const f = await ui.see(sup, /Personal y puestos/);
+      if (/Cubrir turno/.test(f)) throw mal('ofrece cubrir un puesto atendido', f);
+      await ui.tap(sup, /^Personal y puestos/, { wait: 3000 });
       const t = await ui.see(sup, /Garita principal/);
       if (/Cubrir turno/.test(t)) throw mal('ofrece cubrir un puesto atendido', t);
+    });
+    // Con internet la ficha tiene que cargar entera: la bitácora falló meses en silencio (dos o más enlaces a la misma tabla).
+    await paso('202-8 La ficha del sitio del supervisor carga completa con internet', [sup], async () => {
+      await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 6000 });
+      const t = await ui.see(sup, /Personal y puestos/);
+      if (/No se pudo actualizar/.test(t)) throw mal('dice que no se pudo actualizar', t);
     });
 
     // El guarda se va sin entregar: nace la roja y nadie la toca.
@@ -92,7 +101,7 @@ module.exports = async (aud) => {
       await aud.captura(sup, '200-6-ventana-me-voy');
       await ui.tap(sup, 'Me voy', { wait: 2000 }); const t1 = Date.now();
       await ui.see(sup, /Ya no cubre Garita principal/, { timeout: 20000 });
-      const a = await esperar('nace la roja', async () => { const x = await sola(); return x && x.severity === 'red' && !viejas.includes(x.id) && x; }, { max: 480, cada: 5 });
+      const a = await esperar('nace la roja', async () => { const x = await sola(); return x && x.severity === 'red' && !viejas.includes(x.id) && x; }, { max: 720, cada: 5 });
       const m = (Date.now() - t1) / 60e3;
       for (const p of [sup, adm]) { await pantalla(p, /Alertas/); await ui.see(p, FILA, { timeout: 30000 }); }
       if (m > 6.5) throw new Error(`tardó ${m.toFixed(1)} min`);
