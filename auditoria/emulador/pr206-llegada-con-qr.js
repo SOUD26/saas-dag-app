@@ -32,6 +32,7 @@ module.exports = async (aud) => {
   await admin.post('shifts', { company_id, site_id: S.id, guard_id: yo.id, post_id: S.puesto('Garita principal'), notes: 'Prueba de Claude', starts_at: new Date(Date.now() - 5 * 60e3).toISOString(), ends_at: new Date(Date.now() + 7 * 3600e3).toISOString() });
   await t.instalar('build/app/outputs/flutter-apk/app-release.apk');
   t.gps.prendido(false); frente(null);
+  aud.anota(`  - cámaras del teléfono: ${t.sh('dumpsys media.camera | grep -E "Number of camera devices|Facing" | head -5').replace(/\s+/g, ' ')}`);
 
   let inicio;
   await paso('206-2a GPS apagado: el inicio avisa del QR y "Iniciar turno" abre la cámara', [], async () => {
