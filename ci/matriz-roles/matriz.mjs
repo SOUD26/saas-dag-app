@@ -14,6 +14,7 @@
 //  7. (solo si VERIFICAR_FRENO=1, es decir tras publicar las funciones nuevas) el freno de gate-link y resident-invite
 import { readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { filtra, llamadas } from "./funciones.mjs";
 
 const URL_ = (process.env.STG_URL || "").replace(/\/$/, "");
 const SR = process.env.STG_SERVICE_KEY || "";
@@ -80,7 +81,9 @@ async function ensureCompany(tag) {
   return r.json[0].id;
 }
 async function ensureSite(tag) {
-  const name = `Sitio MATRIZ ${tag}`;
+  // B2: el id del primer sitio de B quedó usado en staging como id de un pánico de A (así atacaba antes esta prueba), y toda
+  // lectura de ese pánico parecería una filtración. Con otro sitio no hay que borrar nada.
+  const name = tag === "B" ? "Sitio MATRIZ B2" : `Sitio MATRIZ ${tag}`;
   let r = await rest("GET", `sites?company_id=eq.${co[tag]}&name=eq.${encodeURIComponent(name)}&select=id`);
   if (r.json?.[0]) return r.json[0].id;
   r = await rest("POST", "sites", { body: { company_id: co[tag], name, lat: 14.6, lng: -90.5, radius_m: 100 }, headers: { Prefer: "return=representation" } });
@@ -113,11 +116,21 @@ async function ensureUser(tag, role) {
   if (!tok.json?.access_token) throw new Error("no se pudo iniciar sesión como " + email + ": " + tok.text.slice(0, 120));
   return { id: u.id, email, password, jwt: tok.json.access_token, role, tag };
 }
+// Un pánico de verdad de B, para comprobar que nadie de A puede tocarlo. Es uno solo y se reutiliza.
+async function panicoDeB() {
+  const q = await rest("GET", `panic_events?company_id=eq.${co.B}&select=id&order=created_at&limit=1`);
+  if (q.json?.[0]) return q.json[0].id;
+  const id = crypto.randomUUID();
+  const r = await http("POST", "/rest/v1/rpc/trigger_panic", { key: AN, jwt: users["B.supervisor"].jwt, body: { p_id: id, p_site_id: null } });
+  if (!r.ok) throw new Error("no se pudo crear el pánico de B: " + r.text.slice(0, 200));
+  return id;
+}
 for (const t of ["A", "B"]) { co[t] = await ensureCompany(t); site[t] = await ensureSite(t); }
 for (const t of ["A", "B"]) for (const r of ROLES) users[`${t}.${r}`] = await ensureUser(t, r);
 const attackers = ROLES.map((r) => users[`A.${r}`]);
 const B = { company: co.B, site: site.B, admin: users["B.company_admin"].id, sup: users["B.supervisor"].id, guard: users["B.guard"].id };
-const bIds = [B.company, B.site, B.admin, B.sup, B.guard];
+B.panic = await panicoDeB();
+const bIds = [B.company, B.site, B.admin, B.sup, B.guard, B.panic];
 const leaks = (text) => bIds.filter((id) => text.includes(id));
 
 // ---------- fotografías para detectar cambios ----------
@@ -190,45 +203,32 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 
 // ---------- 3. FUNCIONES con datos de B ----------
 {
-  const val = (a) => {
-    const n = a.name.toLowerCase(), t = a.type;
-    if (t.startsWith("uuid[]")) return [B.site];
-    if (t.endsWith("[]")) return [];
-    if (t === "uuid") {
-      if (/company|empresa/.test(n)) return B.company;
-      if (/site|sitio|post|zone|area/.test(n)) return B.site;
-      if (/guard|user|person|staff|member|target|caller|supervisor|admin|profile|monitor|actor/.test(n)) return B.guard;
-      return B.site;
-    }
-    if (/^(int|integer|smallint|bigint|numeric)/.test(t)) return 1;
-    if (/^(double|real|float)/.test(t)) return 14.6;
-    if (t.startsWith("bool")) return true;
-    if (t.startsWith("timestamp")) return new Date().toISOString();
-    if (t.startsWith("json")) return {};
-    if (t === "date") return "2026-12-17";
-    if (/role|rol/.test(n)) return "company_admin";
-    return "x";
-  };
   const antes = { b: await snapB(), a: await snapAttackers() };
   const filt = [], mut = [], ruido = [], pasaron = new Set();
   let base = antes;
   for (const [f, args] of Object.entries(funcs)) {
-    const body = Object.fromEntries(args.map((a) => [a.name, val(a)]));
-    for (const a of attackers) {
+    const ataque = llamadas(f, args, B);
+    for (const a of attackers) for (const { body, prohibida } of ataque) {
       const r = await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
       if (r.ok) pasaron.add(f);
-      if (r.ok && leaks(r.text).length) filt.push(`${a.role}→${f}`);
+      const mal = filtra(r, prohibida, bIds);
+      if (mal) filt.push(`${a.role}→${f} (${mal})`);
     }
     let ahora = { b: await snapB(), a: await snapAttackers() };
     if (ahora.b !== base.b || ahora.a !== base.a) {
       // ¿La función lo causó o fue otro proceso (tareas programadas del staging)? Se repite: solo falla si cambia otra vez.
       base = ahora;
-      for (const a of attackers) await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
+      for (const a of attackers) for (const { body } of ataque) await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
       ahora = { b: await snapB(), a: await snapAttackers() };
       if (ahora.b !== base.b || ahora.a !== base.a) mut.push(f); else ruido.push(f);
       base = ahora;
     }
   }
+  // Los pánicos que el ataque abrió en A se cierran: abiertos seguirían escalando en staging en cada vuelta de los relojes.
+  const cierre = new Date().toISOString();
+  const cerr = await rest("PATCH", `alerts?company_id=eq.${co.A}&source=eq.panic&case_state=neq.closed`, {
+    body: { case_state: "closed", reviewed_at: cierre, review_outcome: "justified", closed_at: cierre, review_note: "Prueba de la matriz de roles" }, headers: { Prefer: "return=minimal" } });
+  if (!cerr.ok) console.log(`::warning title=Matriz de roles::no se cerraron los pánicos de prueba de A (${cerr.status})`);
   add("3 funciones", `${Object.keys(funcs).length} funciones × 3 roles de A con datos de B: filtración`, filt.length === 0, filt.length ? "FILTRAN: " + filt.join(", ") : "ninguna respuesta con datos de B");
   add("3 funciones", "mismas llamadas: cambios en la empresa B o en los propios roles", mut.length === 0, mut.length ? "CAMBIARON datos tras llamar: " + mut.join(", ") : "B y los perfiles de A intactos");
   if (ruido.length) add("3 funciones", "(informativo) cambios que NO se repitieron al llamar de nuevo", true, "probable tarea programada del staging: " + ruido.join(", "), "Info");

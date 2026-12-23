@@ -37,6 +37,8 @@ jobs:
       STG_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - name: La matriz detecta una fuga (sin staging)
+        run: node --test ci/matriz-roles/funciones.test.mjs
       # De uno en uno con el simulacro y demás pruebas contra el staging: la Free se ahoga si corren juntas.
       - name: Esperar turno en la fila de pruebas
         env:
