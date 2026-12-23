@@ -25,8 +25,9 @@
 --      turnos de un turno doble (R16), otra regla. No ve: las 2 h guardadas antes en una variable, ni lo que calcule la app en lib/.
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
 --      private.shift_cover_refusal. Nadie más escribe la lista de estados que admiten cubrir, ni los textos del rechazo, ni le
---      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los cinco que antes tenían su copia
---      (quien guarda, la lista, el tablero, los contactos de la alerta y shift_apply) le preguntan. No ve lo que calcule la app.
+--      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los seis que antes tenían su copia
+--      (quien guarda, la lista, el tablero, los contactos de la alerta, shift_apply y relief_decide) le preguntan. Tampoco decide
+--      nadie por el estado del turno, por su cuenta, que lo cubre (shift_state ... then perform private.shift_cover_do). No ve lo que calcule la app.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -96,10 +97,10 @@ declare
   -- R7: private.shift_double y shift_double_gap miden la pausa entre los dos turnos de un turno doble (R16), otra regla.
   duenas_ventana constant text[] := array['private.arrival_from', 'private.shift_double', 'private.shift_double_gap'];
   -- R8
-  pat_cubrir constant text := '''sin_llegada''[^;]{0,80}''ausente''[^;]{0,80}''en_puesto''|Este turno ya termin|ya no se puede cubrir|Ese turno todav.a no empieza|cover_allowed\s*\([^;]{0,60}shift_post';
+  pat_cubrir constant text := '''sin_llegada''[^;]{0,80}''ausente''[^;]{0,80}''en_puesto''|Este turno ya termin|ya no se puede cubrir|Ese turno todav.a no empieza|cover_allowed\s*\([^;]{0,60}shift_post|shift_state\s*\([^;]{0,200}then\s+perform\s+private\.shift_cover_do';
   duenas_cubrir constant text[] := array['private.shift_cover_refusal'];
   preguntan_cubrir constant text[] := array['private.shift_cover_do', 'public.site_cover_shifts', 'private.site_punctuality',
-    'public.alert_contacts', 'private.shift_apply'];
+    'public.alert_contacts', 'private.shift_apply', 'public.relief_decide'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_alerts', 'private.panic_help_tick'];
@@ -169,9 +170,9 @@ begin
   v := pg_temp.sobran(pat_cubrir, duenas_cubrir);
   r := pg_temp.t(r, 'R8 la dueña sigue diciendo si un turno se puede cubrir' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran('\mshift_cover_refusal\M', preguntan_cubrir);
-  r := pg_temp.t(r, 'R8 quien guarda, la lista, el tablero, los contactos y shift_apply le preguntan a la dueña' || coalesce(' (' || v || ')', ''),
+  r := pg_temp.t(r, 'R8 quien guarda, la lista, el tablero, los contactos, shift_apply y "Voy a cubrir yo" del relevo le preguntan a la dueña' || coalesce(' (' || v || ')', ''),
     v is null and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                    where n.nspname || '.' || p.proname = any (preguntan_cubrir)) = 5);
+                    where n.nspname || '.' || p.proname = any (preguntan_cubrir)) = 6);
 
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
@@ -194,6 +195,11 @@ begin
   drop function private.zz_copia_cubrir();
   execute $f$create or replace function private.zz_copia_cubrir() returns void language plpgsql as 'begin raise exception ''Este turno ya terminó.''; end'$f$;
   r := pg_temp.t(r, 'S9 detecta a quien rechaza un turno terminado por su cuenta', pg_temp.usan(pat_cubrir, duenas_cubrir) like '%zz_copia_cubrir%');
+  drop function private.zz_copia_cubrir();
+  -- Como estaba en relief_decide: mira el estado por su cuenta y con eso decide cubrir el turno.
+  execute $f$create or replace function private.zz_copia_cubrir() returns void language plpgsql as 'begin
+    if private.shift_state(null) ->> ''state'' in (''programado'', ''esperando'') then perform private.shift_cover_do(null, null, now(), null, false, null); end if; end'$f$;
+  r := pg_temp.t(r, 'S9 detecta a quien decide por el estado, por su cuenta, que cubre un turno', pg_temp.usan(pat_cubrir, duenas_cubrir) like '%zz_copia_cubrir%');
   drop function private.zz_copia_cubrir();
   execute $f$create or replace function private.zz_copia_cubrir() returns boolean language sql as 'select private.cover_allowed(null, null, null) and private.shift_cover_refusal(null) is null'$f$;
   r := pg_temp.t(r, 'S10 preguntar por un puesto o llamar a la dueña no es copia', coalesce(pg_temp.usan(pat_cubrir, duenas_cubrir), '') not like '%zz_copia_cubrir%');

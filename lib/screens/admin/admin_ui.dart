@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/breathing.dart';
-import '../../widgets/toast_layer.dart';
 import 'admin_data.dart';
 
 // "Bien" ya no es verde: el color es de las alertas. kWarn es el naranja de alerta.
@@ -243,9 +242,11 @@ class AdminPage extends StatelessWidget {
   }
 }
 
-/// Aviso corto. Sale encima de cualquier ventana u hoja abierta ([ToastLayer]); [context] se conserva por los 200 y pico
-/// lugares que ya lo llaman.
-void toast(BuildContext context, String msg) => ToastLayer.show(msg);
+void toast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(msg)));
+}
 
 ButtonStyle smallBtn() => FilledButton.styleFrom(minimumSize: const Size(0, 44));
 

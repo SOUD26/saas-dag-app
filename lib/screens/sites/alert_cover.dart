@@ -30,6 +30,15 @@ bool alertOffersCover(Map<String, dynamic>? a, String role) =>
     a?['case_state'] != 'closed' &&
     (a?['cover_state'] == null || a?['cover_state'] == 'tarde');
 
+/// Qué decirle a quien abre una alerta de puesto que no tiene guarda, según cómo va su cobertura (`alerts.cover_state`).
+/// Quien cubre cuenta como el guarda desde que llega (contrato de turnos, R17): con alguien ahí no se dice "sin guarda".
+String alertPostHint(Map<String, dynamic> a) => switch (a['cover_state']) {
+      'en_camino' => 'Ya va alguien en camino a cubrir el puesto. Si no llega a la hora que dijo, la alerta vuelve a rojo.',
+      'cubierto' => 'El puesto ya tiene quien lo cubre. La alerta sigue abierta hasta que un guarda lo reciba o se cierre el caso.',
+      'tarde' => 'Quien iba a cubrir no ha llegado: el puesto sigue sin guarda. Se puede mandar a otra persona.',
+      _ => 'El puesto está sin guarda: deja de sonar cuando alguien va a cubrirlo o un guarda lo recibe.',
+    };
+
 /// Abre "¿quién cubre?" para el puesto de la alerta (el mismo flujo de cubrir turno: en camino, hora estimada y llegada
 /// que se marca sola). Devuelve true si se guardó.
 Future<bool> coverFromAlert(BuildContext context, Map<String, dynamic> a) =>

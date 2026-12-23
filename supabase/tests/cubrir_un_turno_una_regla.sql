@@ -176,6 +176,13 @@ begin
   r := pg_temp.t(r, 'N2e quien ya va en camino puede guardar otra vez', pg_temp.no_guarda(sup, t2) is null);
   r := pg_temp.t(r, 'N2f y ese turno se sigue ofreciendo (para mandar a otro)',
     pg_temp.opciones(sup, x.s) -> 'shifts' -> 0 ->> 'state' = 'cubierto_camino' and pg_temp.ofrecidos_que_no_guardan(adm, x.s) is null);
+  -- llega quien cubre: el turno queda cubierto y ya no se ofrece ni se guarda otra vez (la lista de estados de la dueña)
+  perform pg_temp.como(sup);
+  perform public.shift_cover_arrive(t2, (select lat from public.sites where id = x.s), (select lng from public.sites where id = x.s));
+  reset role;
+  r := pg_temp.t(r, 'N2g llegó quien cubre: el turno queda cubierto', private.shift_state(t2) ->> 'state' = 'cubierto');
+  r := pg_temp.t(r, 'N2h un turno ya cubierto no se vuelve a ofrecer', pg_temp.cuantos(pg_temp.opciones(adm, x.s), 'shifts') = 0);
+  r := pg_temp.t(r, 'N2i ni se guarda otra vez, y dice por qué', pg_temp.no_guarda(adm, t2) like 'Este turno ya no se puede cubrir (estado: cubierto)%');
 
   -- ===== N3: nadie llegó. A los 40 min del turno sale la roja; el turno termina sin que nadie llegue =====
   x := pg_temp.sitio(co, sup);

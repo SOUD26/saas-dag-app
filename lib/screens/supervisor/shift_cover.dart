@@ -53,6 +53,9 @@ Future<bool> showCoverDialog(BuildContext context,
   // El motivo vive en una variable y no en un controlador: la ventana sigue dibujándose unos instantes mientras se cierra,
   // y un controlador ya liberado en ese momento rompe la pantalla.
   var note = '';
+  // Por qué no se guardó. Se muestra dentro de la ventana, fija encima de los botones: un aviso de la pantalla de fondo
+  // queda tapado por esta misma ventana y la persona no sabía qué había pasado (22 dic, fallas-pantalla-pr199-206, punto 7).
+  String? error;
   // Hora estimada de llegada: minutos desde ahora.
   final etaOptions = [for (final m in const [10, 15, 20, 30, 45]) if (m <= arrivalMinutes) m];
   if (etaOptions.isEmpty) etaOptions.add(arrivalMinutes);
@@ -77,7 +80,9 @@ Future<bool> showCoverDialog(BuildContext context,
             );
         return AlertDialog(
           title: Text(postName != null ? 'Cubrir $postName' : (open ? 'Cubrir el sitio sin guarda' : 'Cubrir turno')),
-          content: SingleChildScrollView(
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+           Flexible(
+            child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(open ? '${postName == null ? 'El sitio' : 'El puesto'} no tiene turno que cubrir. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
                   style: const TextStyle(color: AppColors.muted)),
@@ -156,15 +161,18 @@ Future<bool> showCoverDialog(BuildContext context,
                   'Si no llega a la hora estimada, la alerta vuelve a rojo y se avisa al administrador.',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),
-          ),
+          )),
+            if (error != null) CoverSaveError(error!),
+          ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
                 if (note.trim().length < 3) {
-                  toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
+                  setS(() => error = 'Escriba el motivo (mínimo 3 letras).');
                   return;
                 }
+                setS(() => error = null);
                 final eta = DateTime.now().add(Duration(minutes: etaMin)).toUtc().toIso8601String();
                 try {
                   if (open) {
@@ -187,7 +195,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   }
                   if (ctx.mounted) Navigator.pop(ctx, true);
                 } catch (e) {
-                  if (ctx.mounted) toast(ctx, _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
+                  if (ctx.mounted) setS(() => error = _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
                 }
               },
               child: const Text('Guardar'),
@@ -203,6 +211,32 @@ Future<bool> showCoverDialog(BuildContext context,
     coverChanged.value++;
   }
   return ok == true;
+}
+
+/// El motivo por el que "cubrir" no se guardó, dentro de la ventana y a la vista.
+class CoverSaveError extends StatelessWidget {
+  const CoverSaveError(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        container: true,
+        child: Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: AppColors.red.withValues(alpha: 0.08),
+            border: Border.all(color: AppColors.red),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.error_outline_rounded, color: AppColors.red, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: const TextStyle(color: AppColors.ink, fontWeight: FontWeight.w600))),
+          ]),
+        ),
+      );
 }
 
 /// "Hora por revisar": el teléfono del guarda cambió de hora (o traía una hora imposible), así que la llegada

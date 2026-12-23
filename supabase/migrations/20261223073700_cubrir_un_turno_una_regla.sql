@@ -2,14 +2,16 @@
 --
 -- Falla (22 dic, fallas-pantalla-pr199-206, punto 6): el guarda termina, no llega el relevo, el supervisor abre la roja, toca
 -- "Voy a cubrir", llena el motivo, toca "Guardar" y no pasa nada. Duraba la primera hora después del fin del turno.
--- Causa: la misma pregunta estaba escrita en cinco lugares, con respuestas distintas:
+-- Causa: la misma pregunta estaba escrita en seis lugares, con respuestas distintas:
 --   1. private.shift_cover_do (quien guarda): el turno ya empezó y NO ha terminado, y a su puesto le falta gente.
 --   2. public.site_cover_shifts (la lista de la alerta y de la ficha del sitio): terminado hace MENOS DE 1 HORA todavía vale.
 --   3. private.site_punctuality.can_cover (el tablero del supervisor): no miraba la hora y tenía otra lista de estados.
 --   4. private.shift_apply: su propia lista de estados que admiten "cubierto".
---   5. La pantalla de contactos de la alerta (relief_contacts.dart) lo calculaba ella misma con la hora del teléfono.
+--   5. public.relief_decide ("Voy a cubrir yo" de la tarjeta de relevo): sus propias horas y otra lista de estados para
+--      decidir si cubre el turno del que no llegó o el puesto.
+--   6. La pantalla de contactos de la alerta (relief_contacts.dart) lo calculaba ella misma con la hora del teléfono.
 -- La lista ofrecía un turno que quien guarda rechazaba ("Este turno ya terminó") y la app, con uno solo en la lista, lo elegía sola.
--- Corrección: una dueña, private.shift_cover_refusal, y los cinco le preguntan. Un turno terminado no se cubre: lo que está
+-- Corrección: una dueña, private.shift_cover_refusal, y los seis le preguntan. Un turno terminado no se cubre: lo que está
 -- solo es el PUESTO, y ese ya se ofrece aparte (site_cover_options.posts, site_cover_open), que sí guarda.
 -- No reaparece: supabase/tests/cubrir_un_turno_una_regla.sql comprueba que todo lo ofrecido guarda y que nada que guarda
 -- queda sin ofrecer, y una_regla_un_dueno.sql (R8) falla si alguien vuelve a escribir la regla por su cuenta.
@@ -17,9 +19,8 @@
 -- DUEÑA de "¿se puede cubrir este turno ahora?". Devuelve null si se puede; si no, la razón tal como se le dice a la persona.
 -- Se cubre un turno que está corriendo (ya empezó y no ha terminado), cuyo estado lo admite y a cuyo puesto le falta gente
 -- (private.cover_allowed, dueña de "¿se puede cubrir este puesto?").
--- p_on_way: quien pregunta ya va en camino a ese turno y solo cambia su hora de llegada; no se le pide otra vez la alerta
--- (su propio "voy" ya la puso en camino).
-create or replace function private.shift_cover_refusal(p_shift uuid, p_on_way boolean default false)
+-- Vale igual para quien ya va en camino y solo cambia su hora: la alerta que él puso en amarillo sigue pidiendo guarda.
+create or replace function private.shift_cover_refusal(p_shift uuid)
 returns text language plpgsql stable security definer set search_path to '' as $$
 declare
   sh public.shifts%rowtype;
@@ -44,12 +45,12 @@ begin
   if v_state not in ('programado', 'esperando', 'sin_llegada', 'ausente', 'en_puesto', 'tarde', 'tarde_visto', 'reloj_revisar', 'cubierto_camino') then
     return format('Este turno ya no se puede cubrir (estado: %s).', v_state);
   end if;
-  if not p_on_way and not private.cover_allowed(sh.site_id, private.shift_post(p_shift), sh.guard_id) then
+  if not private.cover_allowed(sh.site_id, private.shift_post(p_shift), sh.guard_id) then
     return 'Ahí no hay ninguna alerta de puesto sin guarda: no hay nada que cubrir.';
   end if;
   return null;
 end $$;
-revoke all on function private.shift_cover_refusal(uuid, boolean) from public, anon, authenticated;
+revoke all on function private.shift_cover_refusal(uuid) from public, anon, authenticated;
 
 -- Guardar "cubrir este turno": pregunta a la dueña.
 CREATE OR REPLACE FUNCTION private.shift_cover_do(p_shift uuid, p_covered_by uuid, p_from timestamp with time zone, p_note text, p_self_ok boolean, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone)
@@ -85,8 +86,8 @@ begin
   if length(v_note) < 3 then
     raise exception 'Escriba el motivo (mínimo 3 letras).' using errcode = '22023';
   end if;
-  -- ¿Se puede cubrir este turno? Lo dice su dueña. La alerta se pide más abajo: quien ya va en camino solo cambia su hora.
-  v_no := private.shift_cover_refusal(p_shift, true);
+  -- ¿Se puede cubrir este turno? Lo dice su dueña, igual para una cobertura nueva que para quien cambia su hora.
+  v_no := private.shift_cover_refusal(p_shift);
   if v_no is not null then
     raise exception '%', v_no using errcode = '22023';
   end if;
@@ -132,10 +133,6 @@ begin
   if v_prev is not null then
     perform private.cover_link(v_prev, p_shift, p_eta, v_note, true);
     return;
-  end if;
-  v_no := private.shift_cover_refusal(p_shift);
-  if v_no is not null then
-    raise exception '%', v_no using errcode = '22023';
   end if;
 
   v_ev := private.shift_apply(p_shift, 'covered', 'manual', now(), v_uid, v_note, null, null, null, null, v_actor, v_role,
@@ -376,4 +373,92 @@ begin
     on conflict (event, source_id) where source_id is not null do nothing;
   end if;
   return v_id;
+end $function$;
+
+-- "Voy a cubrir yo" de la tarjeta de relevo: decidía con sus propias horas y estados si cubría el turno o el puesto.
+-- Ahora le pregunta a la dueña. Lo demás queda igual.
+CREATE OR REPLACE FUNCTION public.relief_decide(p_post uuid, p_mode text, p_note text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_site uuid;
+  v_company uuid;
+  c record;
+  v_open public.shift_coverages%rowtype;
+  v_note text := left(nullif(btrim(coalesce(p_note, '')), ''), 500);
+begin
+  if p_mode is null or p_mode not in ('stay', 'supervisor') then
+    raise exception 'decisión inválida' using errcode = '22023';
+  end if;
+  select sp.site_id, s.company_id into v_site, v_company
+    from public.site_posts sp join public.sites s on s.id = sp.site_id where sp.id = p_post;
+  if v_site is null or not coalesce(private.is_admin_of(v_company)
+       or (private.user_role() = 'supervisor' and private.sees_site(v_site)), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if p_mode = 'supervisor' and private.user_role() not in ('supervisor', 'company_admin') then
+    raise exception 'solo un supervisor o administrador de la empresa puede cubrir' using errcode = '42501';
+  end if;
+
+  if p_mode = 'supervisor' and not private.cover_allowed(v_site, p_post, null) then
+    raise exception 'Todavía no hay alerta en ese puesto: el guarda sigue ahí. Podrá cubrirlo si el relevo no llega.' using errcode = '22023';
+  end if;
+
+  select * into v_open from public.shift_coverages where post_id = p_post and ended_at is null for update;
+  if not found then
+    -- Aún no pasan los 15 min: se abre el tramo ya.
+    select * into c from private.relief_check(p_post);
+    if c.guard_id is null then
+      raise exception 'no hay relevo pendiente en este puesto' using errcode = '22023';
+    end if;
+    insert into public.shift_coverages (company_id, site_id, post_id, shift_id, covering_id, kind,
+                                        missing_guard_id, missing_shift_id, started_at)
+    values (v_company, v_site, p_post, c.shift_id, c.guard_id, 'stayed', c.next_guard_id, c.next_shift_id, c.ends_at)
+    returning * into v_open;
+  end if;
+
+  if p_mode = 'stay' then
+    update public.shift_coverages set decided_by = v_uid, decided_at = now(), note = coalesce(v_note, note)
+     where id = v_open.id;
+  elsif v_open.kind <> 'supervisor' then
+    update public.shift_coverages set ended_at = greatest(now(), started_at), decided_by = v_uid, decided_at = now()
+     where id = v_open.id;
+    insert into public.shift_coverages (company_id, site_id, post_id, shift_id, covering_id, kind,
+                                        missing_guard_id, missing_shift_id, started_at, decided_by, decided_at, note)
+    values (v_company, v_site, p_post, v_open.shift_id, v_uid, 'supervisor', v_open.missing_guard_id,
+            v_open.missing_shift_id, now(), v_uid, now(), v_note);
+    -- "Voy a cubrir yo" es la misma cobertura de siempre: va en camino, marca "Llegué al sitio" y desde ahí cuenta.
+    if not exists (select 1 from private.my_covers(v_uid) k where k.post_id = p_post) then
+      -- ¿Se cubre el turno del que no llegó o el puesto? Si ese turno se puede cubrir (lo dice su dueña), el turno.
+      if v_open.missing_shift_id is not null and private.shift_cover_refusal(v_open.missing_shift_id) is null then
+        perform private.shift_cover_do(v_open.missing_shift_id, null, now(), coalesce(v_note, 'El relevo no llegó.'), false, null);
+      else
+        perform public.site_cover_open(p_site => v_site, p_covered_by => null, p_until => now() + interval '8 hours',
+                                       p_note => coalesce(v_note, 'El relevo no llegó.'), p_post => p_post);
+      end if;
+    end if;
+  end if;
+
+  update public.alerts set reviewed_by = v_uid, reviewed_at = now(), review_outcome = 'justified',
+         review_note = case p_mode when 'stay' then 'Sigue el mismo guarda hasta que llegue el relevo.'
+                                   else 'El supervisor cubre el puesto.' end
+   where source = 'relief' and reviewed_at is null and post_id = p_post
+     and source_id in (md5(v_open.shift_id::text || '|15')::uuid, md5(v_open.shift_id::text || '|60')::uuid);
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_company, v_uid, 'relief_decided', v_open.covering_id, p_post::text || ' · ' || p_mode);
+  -- Queda en la bitácora del sitio.
+  insert into public.site_log (id, company_id, site_id, post_id, author_id, category, body, happened_at)
+  values (gen_random_uuid(), v_company, v_site, p_post, v_uid, 'relevo',
+          'Relevo no llegó · ' || coalesce((select full_name from public.profiles where id = v_uid), 'Supervisor') ||
+          case p_mode when 'stay' then ' decidió: sigue ' ||
+                 coalesce((select full_name from public.profiles where id = v_open.covering_id), 'el mismo guarda') ||
+                 ' hasta que llegue el relevo.'
+               else ' va a cubrir el puesto.' end ||
+          coalesce(' Nota: ' || v_note, ''),
+          now());
+  return jsonb_build_object('mode', p_mode);
 end $function$;

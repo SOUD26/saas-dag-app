@@ -1,13 +1,9 @@
-//
 import 'package:flutter/material.dart';
-//
 import 'package:flutter_test/flutter_test.dart';
-//
 import 'package:saas_dag_app/screens/guard/stay_on_post.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_active.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart';
 import 'package:saas_dag_app/screens/supervisor/shift_cover.dart';
-import 'package:saas_dag_app/widgets/top_layer.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
@@ -125,8 +121,7 @@ void main() {
     FakeSupabase.answers['rpc/my_cover_pending'] = [];
     addTearDown(FakeSupabase.answers.clear);
     addTearDown(FakeSupabase.failures.clear);
-    // Los avisos se dibujan en la capa de encima, igual que en la app (`main.dart`).
-    await t.pumpWidget(MaterialApp(builder: (c, child) => TopLayer(child: child!), home: const Scaffold(body: CoverActiveBanner())));
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: CoverActiveBanner())));
     await settle(t);
     await t.tap(find.text('Me voy'));
     await settle(t);

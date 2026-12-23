@@ -1,10 +1,6 @@
-//
 import 'package:flutter/material.dart';
-//
 import 'package:flutter_test/flutter_test.dart';
-//
 import 'package:saas_dag_app/screens/supervisor/shift_cover.dart';
-import 'package:saas_dag_app/widgets/top_layer.dart';
 
 import 'support/fake_supabase.dart';
 
@@ -47,8 +43,6 @@ void main() {
     addTearDown(t.view.reset);
     addTearDown(FakeSupabase.answers.clear);
     await t.pumpWidget(MaterialApp(
-      // Los avisos se dibujan en la capa de encima, igual que en la app (`main.dart`).
-      builder: (c, child) => TopLayer(child: child!),
       home: Scaffold(
         body: Builder(
           builder: (c) => TextButton(onPressed: () => showSiteCoverPicker(c, 's1', postId: postId), child: const Text('abrir')),

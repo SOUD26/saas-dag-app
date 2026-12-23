@@ -327,7 +327,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               ] else ...[
                 Text(
                     alertNeedsCover(a)
-                        ? 'El puesto está sin guarda: deja de sonar cuando alguien va a cubrirlo o un guarda lo recibe.'
+                        ? alertPostHint(a)
                         : 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
                     style: const TextStyle(color: AppColors.muted)),
                 const SizedBox(height: 10),
