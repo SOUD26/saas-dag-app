@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/screens/guard/guard_session.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
 
@@ -71,7 +74,7 @@ void main() {
     await s.rotate(move('m', 'p1', 'p2'));
     expect(s.store.dutyPostId, 'p2');
     expect(s.dutyConfirmed, isFalse);
-    expect(s.unconfirmedMove?['name'], 'Garita');
+    expect(s.unconfirmedMove?.has, 'Garita');
     // Vuelve la señal: se envía solo y se confirma.
     FakeSupabase.allDown = null;
     FakeSupabase.answers['rpc/rotate_post'] = {'delivered': false};
@@ -96,7 +99,7 @@ void main() {
     expect(s.store.outbox.where((o) => o.kind == 'log'), isEmpty);
     expect(s.online, isTrue, reason: 'el servidor contestó: no es falta de señal');
     expect(s.dutyConfirmed, isFalse);
-    expect(s.unconfirmedMove?['name'], 'Garita');
+    expect(s.unconfirmedMove?.has, 'Garita');
   });
 
   test('no aceptado: el teléfono vuelve al puesto que tenía, también si la respuesta llega después', () async {
@@ -176,11 +179,132 @@ void main() {
     expect(FakeSupabase.sent.containsKey('rpc/record_handover'), isFalse);
   });
 
+  test('ya se lo recibió otro y el cambio falla: no dice que sigue en el de antes', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas(null);
+    await s.rotate(move('m', 'p1', 'p2'));
+    expect(s.dutyConfirmed, isFalse);
+    expect(s.unconfirmedMove?.has, isNull);
+    expect(s.unconfirmedMove?.text, 'Ya no tiene Garita y el cambio a Portón no ha entrado: avise a su supervisor');
+  });
+
+  test('ya se lo recibió otro y el cambio queda retenido: se queda sin puesto, no vuelve al de antes', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = {'code': '42501', 'message': 'no'};
+    FakeSupabase.answers.addAll({
+      'rpc/guard_context': context(null),
+      'rpc/post_checklist': [],
+      'rpc/guard_duty_ended': {'post_id': 'p1', 'site_id': 's1', 'at': DateTime.now().toUtc().toIso8601String(), 'reason': 'replaced'},
+    });
+    await s.rotate(move('m', 'p1', 'p2'));
+    expect(s.store.held.map((o) => o.id), ['m']);
+    expect(s.store.dutyPostId, isNull);
+    expect(s.dutyEnded, isNotNull, reason: 'se le dice por qué ya no lo tiene');
+    // Por fin lo aceptan: queda en el nuevo, sin el aviso de "turno recuperado".
+    FakeSupabase.failures.clear();
+    FakeSupabase.answers['rpc/rotate_post'] = {'delivered': false};
+    serverHas('p2');
+    await s.sync();
+    expect(s.store.dutyPostId, 'p2');
+    expect(s.store.recoveredAt, isNull);
+  });
+
+  GuardOp scan(String id) => GuardOp(id: id, kind: 'patrol_scan', label: 'Ronda', at: DateTime.now(), params: {'p_id': id, 'p_code': 'X'});
+
+  test('la ronda del puesto nuevo espera al cambio; la del puesto que ya tenía y la novedad salen', () async {
+    await open();
+    FakeSupabase.allDown = {'code': '503', 'message': 'sin servicio'};
+    await s.enqueue(scan('antes'));
+    await s.rotate(move('m', 'p1', 'p2'));
+    await s.enqueue(scan('despues'));
+    await s.enqueue(log('n'));
+    FakeSupabase.allDown = null;
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas('p1');
+    await s.sync();
+    expect(s.store.outbox.where((o) => o.kind != 'evidence').map((o) => o.id), ['m', 'despues']);
+    expect(FakeSupabase.sent['rpc/patrol_scan'], {'p_id': 'antes', 'p_code': 'X'}, reason: 'sin las claves propias del teléfono');
+    FakeSupabase.failures.clear();
+    FakeSupabase.answers['rpc/rotate_post'] = {'delivered': true};
+    serverHas('p2');
+    await s.sync();
+    expect(s.store.outbox.where((o) => o.kind != 'evidence'), isEmpty);
+    expect((FakeSupabase.sent['rpc/patrol_scan'] as Map)['p_id'], 'despues');
+  });
+
+  test('si el servidor falla siempre con un registro, a los 10 minutos se avisa al supervisor, una vez, y se sigue intentando', () async {
+    await open();
+    FakeSupabase.failures['rpc/add_log_entry'] = bug;
+    await s.enqueue(log('n'));
+    await s.sync();
+    expect(s.store.failing.map((o) => o.id), ['n']);
+    expect(FakeSupabase.sent.containsKey('rpc/report_rejected_op'), isFalse, reason: 'recién empieza a fallar');
+    // Pasan 11 minutos (también si la app se cerró: queda guardado en el teléfono).
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'guard1:${s.store.uid}:outbox';
+    await prefs.setString(key, jsonEncode([
+      for (final o in jsonDecode(prefs.getString(key)!) as List)
+        {...o as Map, if (o['failing_since'] != null) 'failing_since': DateTime.now().subtract(const Duration(minutes: 11)).toIso8601String()},
+    ]));
+    await s.sync();
+    expect((FakeSupabase.sent['rpc/report_rejected_op'] as Map)['p_id'], 'n');
+    expect(s.store.outbox.where((o) => o.id == 'n').single.reported, isTrue);
+    FakeSupabase.sent.clear();
+    await s.sync();
+    expect(FakeSupabase.sent.containsKey('rpc/report_rejected_op'), isFalse);
+    FakeSupabase.failures.clear();
+    await s.sync();
+    expect(s.store.outbox.where((o) => o.id == 'n'), isEmpty);
+  });
+
+  test('el orden entre cambios es el de la cola: el reloj del teléfono atrasado no revive un cambio viejo', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas('p1');
+    await s.rotate(move('m', 'p1', 'p2', min: 10));
+    FakeSupabase.answers['rpc/record_handover'] = [{'r_severity': null}];
+    serverHas(null);
+    await s.handover(handover('e', 'delivery', 'p2', min: 5), postId: 'p2', reception: false);
+    expect(s.store.outbox.where((o) => o.kind == 'rotate'), isEmpty);
+    expect(s.store.dutyPostId, isNull);
+  });
+
+  test('se va con el cambio sin entrar: también entrega el puesto que el servidor le tenía, para que no quede solo sin que nadie sepa', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas('p1');
+    await s.rotate(move('m', 'p1', 'p2'));
+    FakeSupabase.answers['rpc/record_handover'] = [{'r_severity': null}];
+    await s.handover(handover('e', 'delivery', 'p2', min: 5), postId: 'p2', reception: false);
+    final last = FakeSupabase.sent['rpc/record_handover'] as Map;
+    expect([last['p_kind'], last['p_post_id'], last['p_client_id']], ['delivery', 'p1', 'm']);
+    expect(s.store.outbox.where((o) => o.kind != 'evidence'), isEmpty);
+  });
+
+  test('si esa entrega del puesto anterior también falla, no detiene su siguiente turno', () async {
+    await open();
+    FakeSupabase.failures['rpc/rotate_post'] = bug;
+    serverHas('p1');
+    await s.rotate(move('m', 'p1', 'p2'));
+    var n = 0;
+    FakeSupabase.answers['rpc/record_handover'] = (Uri _) {
+      if (++n == 1) FakeSupabase.failures['rpc/record_handover'] = bug; // entra la entrega y falla la que sigue
+      return [{'r_severity': null}];
+    };
+    await s.handover(handover('e', 'delivery', 'p2', min: 5), postId: 'p2', reception: false);
+    expect(s.store.outbox.where((o) => o.kind == 'handover').map((o) => o.params['p_post_id']), ['p1']);
+    FakeSupabase.sent.clear();
+    await s.enqueue(GuardOp(id: 'v', kind: 'verification', label: 'Inicio', at: DateTime.now(), params: {'p_kind': 'shift_start', 'p_site_id': 's1'}));
+    await s.sync();
+    expect(FakeSupabase.sent.containsKey('rpc/record_verification'), isTrue);
+  });
+
   test('servidor caído, saturado o boleto vencido: se para y se espera; un error de este registro, no', () {
-    for (final c in [null, '', '502', '504', '08006', '40001', '53300', '57014', '55P03', '25006', 'PGRST000', 'PGRST003', 'PGRST301']) {
+    for (final c in [null, '', '502', '504', '08006', '53300', '57014', '25006', 'PGRST000', 'PGRST003', 'PGRST301']) {
       expect(GuardStore.failedOnlyThis(c), isFalse, reason: '$c');
     }
-    for (final c in ['55000', 'XX000', '42883', '23502', '22012', 'PGRST202', 'PGRST116']) {
+    for (final c in ['55000', '40P01', '55P03', 'XX000', '42883', '23502', '22012', 'PGRST202', 'PGRST116']) {
       expect(GuardStore.failedOnlyThis(c), isTrue, reason: c);
     }
   });

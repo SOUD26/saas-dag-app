@@ -27,6 +27,7 @@ class GuardOp {
     required this.at,
     this.error,
     this.reported = false,
+    this.failingSince,
   });
 
   final String id; // mismo id que viaja al servidor: si llega dos veces, no se duplica
@@ -40,6 +41,9 @@ class GuardOp {
   /// Hasta que eso pase, el guarda no puede quitarlo de su pantalla.
   bool reported;
 
+  /// Desde cuándo falla en el servidor (con señal). Sigue en la cola y se reintenta; pasado [GuardStore.kFailingTooLong] se avisa.
+  DateTime? failingSince;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'kind': kind,
@@ -48,6 +52,7 @@ class GuardOp {
         'at': at.toIso8601String(),
         'error': error,
         'reported': reported,
+        'failing_since': failingSince?.toIso8601String(),
       };
 
   static GuardOp fromJson(Map<String, dynamic> j) => GuardOp(
@@ -58,6 +63,7 @@ class GuardOp {
         at: DateTime.parse(j['at'] as String),
         error: j['error'] as String?,
         reported: j['reported'] == true,
+        failingSince: DateTime.tryParse('${j['failing_since']}'),
       );
 }
 
@@ -301,6 +307,11 @@ class GuardStore {
   List<GuardOp> get held => outbox.where((o) => o.error != null && !_internalKinds.contains(o.kind)).toList();
   static const _internalKinds = {'evidence', 'panic_cancel'};
 
+  /// Por enviar que no salen por una falla del servidor con ellos, no por falta de señal.
+  List<GuardOp> get failing =>
+      outbox.where((o) => o.failingSince != null && o.error == null && !_internalKinds.contains(o.kind)).toList();
+  static const kFailingTooLong = Duration(minutes: 10);
+
   List<GuardOp> get outbox => [for (final j in _list('outbox')) GuardOp.fromJson(j)];
   Future<void> _saveOutbox(List<GuardOp> l) => _put('outbox', [for (final o in l) o.toJson()]);
   List<GuardOp> get rejected => [for (final j in _list('rejected')) GuardOp.fromJson(j)];
@@ -332,11 +343,18 @@ class GuardStore {
 
   /// Avisa al servidor de cada registro rechazado (queda como alerta "No se guardó: …"). Sin señal se
   /// reintenta en la próxima pasada; un registro rechazado NUNCA desaparece sin haber quedado avisado.
+  ///
+  /// También avisa de lo que sigue en la cola porque el servidor falla con ello desde hace [kFailingTooLong]: no es la señal,
+  /// y esperando no se arregla solo.
   Future<void> reportRejected() async {
-    final pendingIds = [for (final o in rejected) if (!o.reported) o.id];
-    if (pendingIds.isEmpty) return;
+    final now = DateTime.now();
+    final list = [
+      ...rejected.where((o) => !o.reported),
+      ...failing.where((o) => !o.reported && now.difference(o.failingSince!).abs() >= kFailingTooLong),
+    ];
+    if (list.isEmpty) return;
     final done = <String>{};
-    for (final o in rejected.where((o) => !o.reported)) {
+    for (final o in list) {
       final site = o.params['p_site_id'] ?? o.params['_site'];
       try {
         await supabase.rpc('report_rejected_op', params: {
@@ -344,7 +362,7 @@ class GuardStore {
           'p_site_id': site is String ? site : null,
           'p_kind': o.kind,
           'p_label': o.label,
-          'p_error': o.error,
+          'p_error': o.error ?? 'el servidor no lo ha podido guardar; el teléfono lo sigue intentando',
           'p_happened_at': o.at.toUtc().toIso8601String(),
         });
         done.add(o.id);
@@ -356,10 +374,11 @@ class GuardStore {
       }
     }
     if (done.isEmpty) return;
-    // Se vuelve a leer: pudo entrar otro rechazado mientras se avisaba.
+    // Se vuelve a leer: pudo entrar otro mientras se avisaba.
     await _put('rejected', [
       for (final o in rejected) (o..reported = o.reported || done.contains(o.id)).toJson(),
     ]);
+    await _saveOutbox([for (final o in outbox) o..reported = o.reported || done.contains(o.id)]);
   }
 
   // ── Latido del teléfono (cada 3 min en turno). No va en la cola de registros: no se muestra como "pendiente"
@@ -394,6 +413,8 @@ class GuardStore {
   }
 
   Future<void> enqueue(GuardOp op) async {
+    // La ronda cuenta para la zona del puesto que el guarda tiene al marcarla (ver [_waitsForPost]).
+    if (_patrolKinds.contains(op.kind)) op.params['_post'] = dutyPostId;
     final l = outbox..add(op);
     await _saveOutbox(l);
     // Cada registro del guarda lleva su evidencia de ubicación (precisión y GPS falso), por la misma cola.
@@ -491,7 +512,7 @@ class GuardStore {
           return SyncResult(sent: sent, pending: q.length, online: sent > 0 || bad > 0 || waiting.isNotEmpty ? true : null, rejected: bad);
         }
         final op = nextToSend(next);
-        if (_dependsOn(op, waiting) || dutyStuck && _dutyKinds.contains(op.kind)) {
+        if (_dependsOn(op, waiting) || dutyStuck && _dutyKinds.contains(op.kind) || _waitsForPost(op, q, waiting)) {
           waiting.add(op.id);
           continue;
         }
@@ -501,8 +522,8 @@ class GuardStore {
           if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
           if (op.kind == 'handover' || op.kind == 'rotate') await _dropOldMoves(op);
           if (op.kind == 'panic') unawaited(PanicLane.markSent(op.id)); // su notificación deja de decir que falta
-          await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           if (op.kind == 'rotate') await _followMove(op, accepted: true);
+          await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
@@ -540,11 +561,10 @@ class GuardStore {
           // próxima pasada; los demás salen. Antes cualquier error desconocido se tomaba por "sin señal" y paraba toda la cola.
           // No es un "no se acepta": una falla del servidor no le quita al guarda el turno ni el puesto que acaba de registrar.
           if (failedOnlyThis(e.code)) {
-            if (_faulted.add(op.id)) {
-              ErrorReporter.report(StateError('el servidor falló con un registro: ${e.code} ${e.message}'), StackTrace.current, area: 'cola:${op.kind}');
-            }
+            await _markFailing(op, e);
             waiting.add(op.id);
-            dutyStuck |= op.kind == 'verification' || op.kind == 'handover';
+            // La entrega que quedó de un cambio que no entró no detiene a nadie: es de un puesto que ya dejó.
+            dutyStuck |= op.kind == 'verification' || op.kind == 'handover' && op.params['_left'] != true;
             continue;
           }
           return SyncResult(sent: sent, pending: q.length, online: false, rejected: bad);
@@ -577,9 +597,9 @@ class GuardStore {
   }
 
   Future<void> _reject(GuardOp op, String why) async {
+    if (op.kind == 'rotate') await _followMove(op, accepted: false);
     final q = outbox..removeWhere((o) => o.id == op.id);
     await _saveOutbox(q);
-    if (op.kind == 'rotate') await _followMove(op, accepted: false);
     if (op.kind == 'evidence' || op.kind == 'panic_cancel') return; // un extra rechazado no se le muestra al guarda
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
@@ -654,26 +674,75 @@ class GuardStore {
   static Future<bool> hasPendingPanic(String uid) async =>
       (await GuardStore.open(uid)).outbox.any((o) => o.kind == 'panic');
 
-  /// Fallas del servidor ya anotadas en "Fallos de la app" (una vez por registro, no en cada reintento).
-  final Set<String> _faulted = {};
+  /// La primera vez queda en "Fallos de la app" (una vez por registro, no en cada reintento).
+  Future<void> _markFailing(GuardOp op, PostgrestException e) async {
+    final q = outbox;
+    final i = q.indexWhere((o) => o.id == op.id);
+    if (i < 0 || q[i].failingSince != null) return;
+    ErrorReporter.report(StateError('el servidor falló con un registro: ${e.code} ${e.message}'), StackTrace.current, area: 'cola:${op.kind}');
+    q[i].failingSince = DateTime.now();
+    await _saveOutbox(q);
+    if (op.kind == 'rotate') askDuty = true;
+  }
+
+  /// Un cambio de puesto no entró: hay que preguntarle al servidor qué puesto le tiene, no suponer que sigue en el de antes
+  /// (en un cruce ya se lo pudo recibir otro guarda).
+  bool askDuty = false;
+
+  static const _patrolKinds = {'patrol_scan', 'patrol_photo'};
+
+  /// La ronda se cuenta para el puesto que el servidor le tiene al guarda: si el cambio o el relevo hacia ese puesto todavía no
+  /// entró, espera. Si saliera antes quedaría como de otra zona. Novedades, fotos, ingresos y pánico no dependen del puesto.
+  static bool _waitsForPost(GuardOp op, List<GuardOp> q, Set<String> waiting) {
+    final post = op.params['_post'];
+    return post != null && _patrolKinds.contains(op.kind) && q.any((o) => waiting.contains(o.id) &&
+        (o.kind == 'rotate' && o.params['p_to_post'] == post ||
+            o.kind == 'handover' && o.params['p_kind'] == 'reception' && o.params['p_post_id'] == post));
+  }
 
   /// Inicio de turno y movimientos de puesto: el orden importa (recibir exige haber iniciado; entregar, haber recibido).
   static const _dutyKinds = {'verification', 'handover', 'rotate'};
 
-  /// El teléfono sigue lo que el servidor contestó a un "Cambiar de puesto": aceptado, está en el nuevo; no aceptado, sigue en
-  /// el que tenía. Vale también si la respuesta llega mucho después, y si un cambio retenido por fin entra.
-  /// Si hay otro movimiento posterior en la cola, manda ese.
+  /// El teléfono sigue lo que el servidor contestó a un "Cambiar de puesto": aceptado, está en el nuevo; no aceptado, vuelve al que
+  /// tenía y se le pregunta al servidor si todavía es suyo ([askDuty]). Vale también si la respuesta llega mucho después, y si un
+  /// cambio retenido por fin entra. Si hay otro movimiento después en la cola, manda ese. El orden es el de la cola, no la hora
+  /// del teléfono, que puede atrasarse. Se llama con [op] todavía en la cola.
   Future<void> _followMove(GuardOp op, {required bool accepted}) async {
-    if (outbox.any((o) => (o.kind == 'handover' || o.kind == 'rotate') && o.id != op.id && o.at.isAfter(op.at))) return;
+    if (outbox.reversed.takeWhile((o) => o.id != op.id).any((o) => o.kind == 'handover' || o.kind == 'rotate')) return;
+    if (!accepted) askDuty = true;
     final from = op.params['p_from_post'], to = op.params['p_to_post'];
     if (dutyPostId == (accepted ? from : to)) await setDuty((accepted ? to : from) as String?, keepSince: true);
   }
 
   /// Entró un movimiento de puesto posterior a un cambio que no había podido entrar: ese cambio ya no se reintenta, porque si
   /// entrara después lo devolvería a un puesto que ya dejó. Queda avisado al supervisor como no aceptado.
+  /// Si lo que entró es una entrega (se va) y el servidor todavía le tiene el puesto de antes, ese también se entrega, con la
+  /// revisión que hizo al cambiarse: si no, quedaría solo y nadie lo sabría. Se llama con [op] todavía en la cola.
   Future<void> _dropOldMoves(GuardOp op) async {
-    for (final o in outbox.where((o) => o.kind == 'rotate' && o.id != op.id && o.at.isBefore(op.at))) {
+    final duty = context?['duty'];
+    for (final o in outbox.takeWhile((o) => o.id != op.id).toList()) {
+      if (o.kind == 'handover' && o.params['_left'] == true) await _saveOutbox(outbox..removeWhere((x) => x.id == o.id));
+      if (o.kind != 'rotate') continue;
       await _reject(o, 'No se pudo registrar a tiempo y después hubo otro movimiento de puesto.');
+      final from = o.params['p_from_post'];
+      if (op.params['p_kind'] != 'delivery' || from == null || from == op.params['p_post_id'] || duty is! Map || duty['post_id'] != from) continue;
+      await _saveOutbox(outbox
+        ..add(GuardOp(
+          id: newId(),
+          kind: 'handover',
+          label: 'Entrega del puesto anterior',
+          at: o.at,
+          params: {
+            'p_client_id': o.params['p_client_id'],
+            'p_post_id': from,
+            'p_kind': 'delivery',
+            'p_items': o.params['p_from_items'],
+            'p_shift_id': o.params['p_shift_id'],
+            'p_happened_at': o.params['p_happened_at'],
+            '_clock': o.params['_clock'],
+            '_left': true,
+          },
+        )));
     }
   }
 
@@ -684,8 +753,8 @@ class GuardStore {
     if (code == null) return false;
     if (code.startsWith('PGRST')) return !code.startsWith('PGRST0') && !code.startsWith('PGRST3');
     if (!RegExp(r'^[0-9A-Z]{5}$').hasMatch(code)) return false; // 502, 504… : ni siquiera contestó la base
-    // Conexión, choque entre dos a la vez, sin recursos, consulta cancelada o apagándose, disco, solo lectura, candado ocupado.
-    return !const {'08', '25', '40', '53', '57', '58'}.contains(code.substring(0, 2)) && code != '55P03';
+    // Conexión, solo lectura, sin recursos, consulta cancelada o apagándose, disco. Un choque entre dos a la vez (40P01) sí es solo de este.
+    return !const {'08', '25', '53', '57', '58'}.contains(code.substring(0, 2));
   }
 
   /// Sin permiso o fuera de regla: puede cambiar (reactivan al guarda, lo asignan, prenden el módulo).
@@ -782,7 +851,7 @@ class GuardStore {
       case 'consequence_answer':
         return supabase.rpc('case_consequence_answer', params: op.params);
       case 'patrol_scan':
-        return supabase.rpc('patrol_scan', params: op.params);
+        return supabase.rpc('patrol_scan', params: _rpcParams(op));
       case 'patrol_photo':
         return _sendPatrolPhoto(op);
       case 'clock_jump':

@@ -1035,13 +1035,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ),
       ];
     }
+    // "En su puesto" solo si el servidor lo confirma (contrato de turnos, R2); si no, solo la hora de salida.
+    final ok = s.dutyConfirmed;
     return [
       GuardCard(
         child: Row(children: [
-          const Icon(Icons.verified_user_rounded, color: gGreen, size: 28),
+          Icon(ok ? Icons.verified_user_rounded : Icons.schedule_rounded, color: ok ? gGreen : gSoft, size: 28),
           const SizedBox(width: 10),
           Expanded(
-            child: Text('En su puesto · su turno termina a las ${hhmm(end)}',
+            child: Text('${ok ? 'En su puesto · su' : 'Su'} turno termina a las ${hhmm(end)}',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           ),
         ]),
@@ -1105,13 +1107,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (stuck) {
       await showDone(context,
           title: 'No se aceptó el cambio',
-          sub: 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${from['name']}. Avise a su supervisor.',
+          sub: s.dutyPost == null
+              ? 'Ya no tiene ${from['name']} y tampoco tiene ${to['name']}. Avise a su supervisor.'
+              : 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${s.dutyPost!['name']}. Avise a su supervisor.',
           color: gRed,
           icon: Icons.error_rounded);
     } else if (res == null) {
       await showDone(context,
           title: 'Cambio guardado en el teléfono',
-          sub: '${s.online ? 'El servidor no lo pudo guardar todavía' : 'No hay señal'}: su empresa aún lo tiene en ${from['name']}. '
+          sub: '${s.online ? 'El servidor no lo pudo guardar todavía' : 'No hay señal'}. '
+              '${s.unconfirmedMove == null ? '' : '${s.unconfirmedMove!.text}. '}'
               'Se envía solo; en Inicio verá cuándo queda confirmado.',
           color: gAmber,
           icon: Icons.cloud_off_rounded);
@@ -1299,9 +1304,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             DutyState.confirmed => 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}',
             DutyState.unconfirmed =>
               'En turno · sin confirmar${s.store.contextAt != null ? ' desde las ${hhmm(s.store.contextAt!)}' : ''} (sin señal)',
-            _ => s.unconfirmedMove == null
-                ? 'Pendiente de enviar · el servidor aún no confirma su turno'
-                : 'Cambio de puesto sin confirmar · para su empresa sigue en ${s.unconfirmedMove!['name']}',
+            _ => s.unconfirmedMove?.text ?? 'Pendiente de enviar · el servidor aún no confirma su turno',
           }
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
@@ -1615,6 +1618,31 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           onTap: _showRejected,
           child: Text('${bad == 1 ? '1 registro no se aceptó' : '$bad registros no se aceptaron'}. Toque aquí para ver cuál. Su supervisor ya recibe el aviso.',
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
+        ),
+      );
+    }
+    final failing = s.store.failing;
+    if (failing.isNotEmpty) {
+      final told = failing.every((o) => o.reported);
+      return GuardCard(
+        color: told ? const Color(0xFFFDECEA) : const Color(0xFFFFF4E5),
+        border: told ? gRed : gAmber,
+        child: InkWell(
+          onTap: () => s.sync(),
+          child: Row(
+            children: [
+              Icon(Icons.sync_problem_rounded, color: told ? gRed : gAmber, size: 30),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '${failing.length == 1 ? '1 registro no se ha podido guardar: ${failing.first.label}' : '${failing.length} registros no se han podido guardar'}. '
+                  'No es la señal, es una falla del sistema. Se sigue intentando solo. '
+                  '${told ? 'Su supervisor ya fue avisado.' : 'Si sigue así 10 minutos, se le avisa a su supervisor.'}',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: told ? gRed : gAmber),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }

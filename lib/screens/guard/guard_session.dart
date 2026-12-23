@@ -422,7 +422,8 @@ class GuardSession extends ChangeNotifier {
         store.context,
         localPost: store.dutyPostId!,
         localSince: store.dutySince,
-        handoverPending: store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate'),
+        // Un cambio retenido no cuenta: el servidor ya contestó que no, y manda el puesto que él le tiene.
+        handoverPending: store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate' && o.error == null),
         verificationPending: store.outbox.any((o) => o.kind == 'verification'),
         now: DateTime.now(),
       )) {
@@ -454,7 +455,7 @@ class GuardSession extends ChangeNotifier {
       // se le dice al guarda que lo que anotó sin señal antes pudo perderse. Si la recepción la acaba de enviar este
       // mismo teléfono (la tenía retenida y el servidor por fin la aceptó), no se perdió nada: no se avisa.
       store.setDuty(postId, since: DateTime.tryParse('${duty['since']}'));
-      if (!store.sentKinds.contains('handover')) store.setRecovered(DateTime.now());
+      if (!store.sentKinds.contains('handover') && !store.sentKinds.contains('rotate')) store.setRecovered(DateTime.now());
     }
   }
 
@@ -482,10 +483,12 @@ class GuardSession extends ChangeNotifier {
     if (r.online != null) online = r.online!;
     // Todo rechazo queda avisado en el servidor (alerta para supervisor/administrador); nunca en silencio.
     await store.reportRejected();
-    // Si salió un inicio de turno o un puesto, se relee el turno al servidor para confirmarlo.
+    // Si salió un inicio de turno o un puesto, se relee el turno al servidor para confirmarlo. Si un cambio de puesto no entró,
+    // también: qué puesto tiene lo dice el servidor.
     final duty = {'verification', 'handover', 'rotate'};
-    if (!_confirming && store.sentKinds.any(duty.contains)) {
+    if (!_confirming && (store.askDuty || store.sentKinds.any(duty.contains))) {
       _confirming = true;
+      store.askDuty = false;
       try {
         await refresh();
       } finally {
@@ -524,16 +527,35 @@ class GuardSession extends ChangeNotifier {
     await sync();
   }
 
-  /// Puesto que el servidor todavía le tiene mientras su cambio al nuevo no se confirma (null: no hay cambio por confirmar).
-  Map<String, dynamic>? get unconfirmedMove {
-    final moves = store.outbox.where((o) => o.kind == 'rotate' && o.error == null).toList();
-    if (moves.isEmpty || dutyConfirmed || moves.last.params['p_to_post'] != store.dutyPostId) return null;
-    return postById(moves.first.params['p_from_post'] as String?);
+  /// Su cambio de puesto que falta por confirmar, y qué puesto le tiene el servidor mientras tanto (null: no hay cambio por
+  /// confirmar, o antes va otro registro del turno que el servidor tampoco conoce).
+  UnconfirmedMove? get unconfirmedMove {
+    final q = store.outbox.where((o) => o.error == null && const {'verification', 'handover', 'rotate'}.contains(o.kind)).toList();
+    if (dutyConfirmed || q.isEmpty || q.any((o) => o.kind != 'rotate') || q.last.params['p_to_post'] != store.dutyPostId) return null;
+    final duty = ctx?['duty'];
+    return UnconfirmedMove(
+      from: _postName(q.first.params['p_from_post']),
+      to: _postName(store.dutyPostId),
+      has: duty is Map && duty['stale'] != true ? _postName(duty['post_id']) : null,
+    );
   }
+
+  String _postName(Object? id) => '${postById(id as String?)?['name'] ?? 'su puesto'}';
 
   Future<void> enqueue(GuardOp op) async {
     if (op.kind == 'verification') _starts.add(op);
     await store.enqueue(op);
     notifyListeners();
   }
+}
+
+/// "Cambiar de puesto" sin confirmar. [has]: el puesto que le tiene el servidor (null: ninguno, ya lo recibió otro).
+class UnconfirmedMove {
+  const UnconfirmedMove({required this.from, required this.to, required this.has});
+  final String from, to;
+  final String? has;
+
+  String get text => has == null
+      ? 'Ya no tiene $from y el cambio a $to no ha entrado: avise a su supervisor'
+      : 'Cambio de puesto sin confirmar · para su empresa sigue en $has';
 }

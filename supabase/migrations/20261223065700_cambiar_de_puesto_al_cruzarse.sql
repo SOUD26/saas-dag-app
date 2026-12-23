@@ -2,7 +2,9 @@
 -- El segundo ya no tiene su puesto viejo (se lo recibió el primero), así que no hay entrega que hacer. La respuesta final leía
 -- igual los datos de esa entrega y PostgreSQL contestaba 55000, `record "d" is not assigned yet`: todo el cambio se deshacía.
 -- Salía según la conexión: si por ella ya había pasado un cambio con entrega, el plan guardado lo tapaba.
--- Ahora la entrega se arma solo cuando existe. Nada más cambia.
+-- Ahora la entrega se arma solo cuando existe.
+-- Y si los dos tocan a la vez, cada uno bloqueaba primero su puesto y luego el del otro: PostgreSQL rechazaba a uno (40P01). Ahora los
+-- dos puestos se toman juntos y siempre en el mismo orden: el segundo espera al primero. Prueba: supabase/tests/replica/cruce_a_la_vez.sh.
 CREATE OR REPLACE FUNCTION public.rotate_post(p_client_id uuid, p_from_post uuid, p_from_items jsonb, p_to_post uuid, p_to_items jsonb, p_orders_seen boolean DEFAULT false, p_shift_id uuid DEFAULT NULL::uuid, p_lat double precision DEFAULT NULL::double precision, p_lng double precision DEFAULT NULL::double precision, p_happened_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_clock jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -26,6 +28,7 @@ begin
     raise exception 'elija un puesto distinto al suyo' using errcode = '22023';
   end if;
   v_to_client := md5(p_client_id::text || '|to')::uuid;
+  perform 1 from public.site_posts sp where sp.id in (p_from_post, p_to_post) order by sp.id for update;
   -- Ya se registró (reintento de la cola): devolver lo mismo.
   select h.id, h.result, h.severity into r from public.post_handovers h where h.client_id = v_to_client;
   if found then
