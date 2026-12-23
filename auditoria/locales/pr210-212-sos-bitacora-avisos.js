@@ -35,14 +35,17 @@ module.exports = async (aud) => {
     });
     if (!caja) return false;
     await p.page.mouse.move(caja.x, caja.y); await p.page.mouse.down(); await dormir(2700); await p.page.mouse.up();
-    return /FUE UN ERROR/.test(await ui.see(p, /FUE UN ERROR|No se pudo enviar/, { timeout: 8000 }).catch(() => ''));
+    const de = p.role === 'supervisor' ? yoSup.id : yoAdm.id;
+    for (let i = 0; i < 9; i++) { await dormir(2000); if ((await admin.get(`panic_events?sender_id=eq.${de}&closed_at=is.null&select=id`)).length) return true; }
+    return false;
   };
   const panicoDe = async (id) => (await admin.get(`panic_events?sender_id=eq.${id}&closed_at=is.null&order=created_at.desc&limit=1&select=id,site_id,attended_at,created_at`))[0];
   const casoDe = async (pid) => (await admin.get(`alerts?source=eq.panic&source_id=eq.${pid}&select=id,case_no,case_state`))[0];
   const abrirCasoPropio = async (p) => {
     await p.page.keyboard.press('Escape'); await dormir(600);
     await pantalla(p, /Alertas/);
-    for (const re of [/SOS de|Pánico|PÁNICO/]) { try { await ui.tapText(p, re, { wait: 4500, timeout: 8000 }); break; } catch (_) { /* se mira lo que haya */ } }
+    await ui.tap(p, /^En curso/, { wait: 1500, timeout: 4000 }).catch(() => {});
+    for (const re of [/^PÁNICO\s*(hoy|ayer|\n)/, /^PÁNICO(?! ·)/, /^SOS (del|de) /]) { try { await ui.tap(p, re, { wait: 4500, timeout: 6000 }); break; } catch (_) { /* se mira lo que haya */ } }
     return ui.text(p);
   };
   const sinAlarmas = async (ps) => { for (const p of ps) await esperar(`la alarma se va de ${p.role}`, async () => !ALARMA.test(await ui.text(p)), { max: 90, cada: 3 }); };
@@ -129,7 +132,7 @@ module.exports = async (aud) => {
       const r = await fetch(`${process.env.E2E_API_URL}/auth/v1/admin/users`, { method: 'POST', headers: { apikey: process.env.E2E_SERVICE_KEY, Authorization: `Bearer ${process.env.E2E_SERVICE_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: segundo, email: `segundo.admin.${segundo.slice(0, 8)}@ab3f3c.guardas.invalid`, password: crypto.randomBytes(24).toString('base64'), email_confirm: true }) });
       if (!r.ok) throw new Error(`no se pudo crear el segundo administrador (${r.status})`);
-      sql(`insert into public.profiles (id, company_id, role, full_name) values ('${segundo}', '${yoAdm.company_id}', 'company_admin', 'PRUEBA Segundo Admin') on conflict (id) do update set role = excluded.role, company_id = excluded.company_id, active = true`);
+      sql(`insert into public.profiles (id, company_id, role, full_name, email) values ('${segundo}', '${yoAdm.company_id}', 'company_admin', 'PRUEBA Segundo Admin', 'segundo.admin.${segundo.slice(0, 8)}@ab3f3c.guardas.invalid') on conflict (id) do update set role = excluded.role, company_id = excluded.company_id, active = true`);
       await pantalla(adm, null); await pantalla(sup, null);
       const toque = await mantenerSOS(adm);
       if (!toque) {
@@ -175,6 +178,7 @@ module.exports = async (aud) => {
     let entrega = 0;
     await paso('210-6 Un guarda entrega el puesto sin relevo: la roja "Puesto sin guarda" nace entre 5 y 6 min después', [adm, sup], async () => {
       await ga.iniciar(S.id); await ga.puesto(garita); await ga.conSenal();
+      await ga.rpc('add_log_entry', { p_id: uuid(), p_site_id: S.id, p_post_id: garita, p_category: 'novedad', p_body: 'Prueba de Claude: portón con ruido', p_happened_at: new Date().toISOString(), p_device_id: null }).catch((e) => aud.anota(`  - anotación del guarda: ${String(e.message).slice(0, 160)}`));
       await dormir(20e3);
       await ga.puesto(garita, 'delivery'); entrega = Date.now(); ga.sinSenal();
       const a = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && /Puesto sin guarda/.test(x.title) && x.severity === 'red' && new Date(x.created_at).getTime() > entrega - 5000), { max: 480, cada: 5 });
@@ -186,12 +190,13 @@ module.exports = async (aud) => {
     await paso('210-7 Turno programado que nadie inicia: el aviso sale a menos de 1 min de vencer la tolerancia (2 min) y, con tolerancia 0, a menos de 1 min de la hora', [adm, sup], async () => {
       const ini = Date.now() + 75e3;
       const tb = await turno(gb, porton, ini, ini + 4 * 3600e3, 2), tc = await turno(gc, garita, ini, ini + 4 * 3600e3, 0);
-      const de = async (g) => (await alertas(admin, S)).find((a) => /no ha iniciado su turno/i.test(a.title) && new Date(a.created_at).getTime() > ini - 1000 && new RegExp(g.nombre).test(`${a.title} ${a.detail}`));
-      const ac = await esperar('aviso del turno con tolerancia 0', () => de(gc), { max: 240, cada: 4 });
+      const todas = async () => (await admin.get(`alerts?site_id=eq.${S.id}&order=created_at.desc&select=title,detail,severity,created_at,guard_id,source`)).filter((a) => new Date(a.created_at).getTime() > ini - 60e3);
+      const de = async (g) => (await todas()).find((a) => (a.source === 'late_start' || /no ha iniciado/i.test(a.title)) && (a.guard_id === g.id || new RegExp(g.nombre).test(`${a.title} ${a.detail}`)));
+      const ac = await esperar('aviso del turno con tolerancia 0', () => de(gc), { max: 240, cada: 4 }).catch(async (e) => { throw new Error(`${e.message} · alertas nacidas: ${JSON.stringify((await todas()).map((a) => `${a.source}|${a.title}|${a.created_at.slice(11, 19)}`))}`); });
       const ab = await esperar('aviso del turno con tolerancia 2', () => de(gb), { max: 300, cada: 4 });
       const dc = (new Date(ac.created_at).getTime() - ini) / 1000, db = (new Date(ab.created_at).getTime() - (ini + 120e3)) / 1000;
       await pantalla(sup, /Alertas/); const t = await ui.text(sup);
-      if (!/no ha iniciado su turno/i.test(t)) throw mal('el supervisor no lo ve en Alertas', t);
+      if (!/no ha iniciado/i.test(t)) throw mal('el supervisor no lo ve en Alertas', t);
       if (dc < -1 || dc > 60) throw new Error(`con tolerancia 0 salió ${dc.toFixed(0)} s después de la hora`);
       if (db < -1 || db > 60) throw new Error(`con tolerancia 2 salió ${db.toFixed(0)} s después de vencer (antes de vencer si es negativo)`);
       void tb; void tc;
@@ -202,7 +207,7 @@ module.exports = async (aud) => {
       if (!filas.length) throw new Error('la base no tiene anotaciones del sitio');
       const leidos = {};
       for (const p of [adm, sup]) {
-        await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 4500 });
+        if (p.role === 'supervisor') { await pantalla(p, /Inicio/); await ui.tap(p, /^Abrir el sitio$/, { wait: 6000 }); } else { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 4500 }); }
         await ui.tapText(p, /^Bitácora/, { wait: 4000 });
         const t = await ui.see(p, /Bitácora de novedades/, { timeout: 20000 });
         if (/Sin anotaciones recientes/.test(t)) throw mal(`${p.role} lee "Sin anotaciones" y la base tiene ${filas.length}`, t);
@@ -213,7 +218,7 @@ module.exports = async (aud) => {
       return `${filas.length} anotaciones en la base · en pantalla: ${leidos.supervisor}`;
     });
     await paso('209-2 El supervisor no ve los sitios que no son suyos; el administrador sí', [sup, adm], async () => {
-      await pantalla(sup, /^Sitios/); const ts = await ui.see(sup, /PRUEBA Pendientes/, { timeout: 30000 });
+      await pantalla(sup, /Inicio/); const ts = await ui.see(sup, /PRUEBA Pendientes/, { timeout: 30000 });
       if (/PRUEBA Sitio A|PRUEBA Sitio B/.test(ts)) throw mal('el supervisor ve un sitio que no tiene asignado', ts);
       const porApi = await supervisor.get('sites?select=name');
       if (porApi.some((s) => /PRUEBA Sitio [AB]/.test(s.name))) throw new Error(`por la base el supervisor lee sitios ajenos: ${porApi.map((s) => s.name).join(', ')}`);

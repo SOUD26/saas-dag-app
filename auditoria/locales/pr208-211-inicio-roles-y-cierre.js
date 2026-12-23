@@ -22,20 +22,20 @@ module.exports = async (aud) => {
     for (const p of [adm, sup, mon]) await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
 
     // ---------- PR 208, paso 1: el tiempo es el del sitio ----------
-    await paso('208-1 Inicio con selfie y sin ubicación, sitio con "sin ubicación" en 3 min: a los 2 min no hay roja; sale "Inicio de turno sin ubicación (3 min)"', [adm, sup], async () => {
+    await paso('208-1 Inicio con selfie y sin ubicación, sitio con "sin ubicación" en 7 min (lo normal son 10): a los 6 min no hay roja; sale "Inicio de turno sin ubicación (7 min)"', [adm, sup], async () => {
       sql(`delete from public.site_presence_timing where site_id = '${S.id}' and kind = 'gps';
-           insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values ('${yoAdm.company_id}', '${S.id}', 'gps', 60, 180, true)`);
+           insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values ('${yoAdm.company_id}', '${S.id}', 'gps', 60, 420, true)`);
       const t0 = Date.now();
       await ga.rpc('record_verification', { p_client_id: uuid(), p_site_id: S.id, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback', p_face_score: null, p_matched_guard_id: null,
         p_lat: null, p_lng: null, p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(), p_phone_key: ga.telefono });
       const rojas = async () => (await alertas(admin, S)).filter((a) => /Inicio de turno sin ubicación/.test(a.title) && a.severity === 'red' && new Date(a.created_at).getTime() > t0);
-      await dormir(120e3);
-      if ((await rojas()).length) throw new Error('salió antes de los 3 min del sitio');
+      await dormir(360e3);
+      if ((await rojas()).length) throw new Error('salió antes de los 7 min del sitio');
       const a = await esperar('sale la roja', async () => (await rojas())[0], { max: 240, cada: 5 });
       const m = (new Date(a.created_at).getTime() - t0) / 60e3;
-      if (!/\(3 min\)/.test(a.title)) throw new Error(`el título no dice el tiempo del sitio: ${a.title}`);
-      if (m < 2.9 || m > 4.3) throw new Error(`salió a los ${m.toFixed(1)} min`);
-      for (const p of [adm, sup]) { await pantalla(p, /Alertas/); await ui.see(p, /Inicio de turno sin ubicación \(3 min\)/, { timeout: 30000 }); }
+      if (!/\(7 min\)/.test(a.title)) throw new Error(`el título no dice el tiempo del sitio: ${a.title}`);
+      if (m < 6.9 || m > 8.3) throw new Error(`salió a los ${m.toFixed(1)} min`);
+      for (const p of [adm, sup]) { await pantalla(p, /Alertas/); await ui.see(p, /Inicio de turno sin ubicación \(7 min\)/, { timeout: 30000 }); }
       await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' }).catch(() => {});
       return `a los ${m.toFixed(1)} min · ${a.detail || ''}`.slice(0, 220);
     });
@@ -111,25 +111,29 @@ module.exports = async (aud) => {
       const a = await esperar('sale Sin señales', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => /Sin señales/i.test(x.title) && new Date(x.created_at).getTime() > t0 - 1000), { max: 720, cada: 6 });
       const m = (new Date(a.created_at).getTime() - t0) / 60e3;
       for (const p of [sup, adm]) { await pantalla(p, /Alertas/); await ui.see(p, /Sin señales/i, { timeout: 30000 }); }
-      roja = a; nace = new Date(a.created_at).getTime();
+      void a;
       return `${a.severity} a los ${m.toFixed(1)} min de callar · ${a.title} · ${(a.detail || '').slice(0, 120)}`;
     });
-    await paso('Cierre-2 Nadie responde esa alarma durante 17 min: vuelve a sonar cada 5 min y sube sola; queda escrito a quién le sonó y cuándo', [sup, mon, adm], async () => {
-      if (!roja) throw new Error('no hubo alarma que mirar');
+    await paso('Cierre-2 Alarma roja que nadie responde durante 17 min (puesto que quedó solo): vuelve a sonar cada 5 min y sube sola; queda escrito a quién le sonó y cuándo', [sup, mon, adm], async () => {
+      await gb.iniciar(S.id); await gb.puesto(garita); await gb.conSenal(); await dormir(15e3);
+      await gb.puesto(garita, 'delivery'); gb.sinSenal(); const t1 = Date.now();
+      roja = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && /Puesto sin guarda/.test(x.title) && x.severity === 'red' && new Date(x.created_at).getTime() > t1 - 5000), { max: 480, cada: 5 });
+      nace = new Date(roja.created_at).getTime();
       const lee = async () => ({ timbres: await admin.rpc('alert_rings', { p_alert: roja.id }), fila: (await admin.get(`alerts?id=eq.${roja.id}&select=severity,case_state,escalated_at,resolved_at,reviewed_at,title`))[0] });
       const marcas = [];
-      for (const min of [6, 11.5, 17]) {
+      for (const min of [1, 6, 11.5, 17]) {
         await dormir(Math.max(0, nace + min * 60e3 - Date.now()));
-        const x = await lee(); marcas.push({ min, n: (x.timbres || []).length, sev: x.fila.severity, subio: x.fila.escalated_at ? hm(x.fila.escalated_at) : null, cerrada: !!(x.fila.resolved_at || x.fila.reviewed_at) });
+        const x = await lee(); const veces = Math.max(0, ...(x.timbres || []).map((r) => r.ring || 0));
+        marcas.push({ min, filas: (x.timbres || []).length, veces, sev: x.fila.severity, subio: x.fila.escalated_at ? hm(x.fila.escalated_at) : null, cerrada: !!(x.fila.resolved_at || x.fila.reviewed_at) });
       }
       const fin = await lee();
       aud.anota(`  - nació ${hm(nace)} · marcas: ${JSON.stringify(marcas)}`);
-      aud.anota(`  - timbres: ${JSON.stringify(fin.timbres).slice(0, 1800)}`);
-      if (marcas[2].cerrada) throw new Error('la alarma se cerró sola sin que nadie respondiera y con el guarda todavía callado');
-      if (!(marcas[0].n < marcas[1].n && marcas[1].n < marcas[2].n)) throw new Error(`no volvió a sonar cada 5 min: timbres a los 6, 11.5 y 17 min = ${marcas.map((x) => x.n).join(', ')}`);
+      aud.anota(`  - timbres: ${JSON.stringify((fin.timbres || []).map((r) => `${r.ring}:${r.role}:${String(r.at).slice(11, 19)}:${r.state}`))}`);
+      if (marcas[3].cerrada) throw new Error('la alarma se cerró sola sin que nadie respondiera y con el puesto todavía vacío');
+      if (!(marcas[1].veces > marcas[0].veces && marcas[2].veces > marcas[1].veces && marcas[3].veces > marcas[2].veces)) throw new Error(`no volvió a sonar cada 5 min: veces que sonó al minuto 1, 6, 11.5 y 17 = ${marcas.map((x) => x.veces).join(', ')}`);
       if (!fin.fila.escalated_at) throw new Error('a los 17 min sin respuesta no había subido al administrador');
-      for (const p of [sup, mon, adm]) { const t = await pantalla(p, p.role === 'monitoreo' ? null : /Alertas/); if (!/Sin señales/i.test(t)) throw mal(`${p.role} no la ve`, t); }
-      return `timbres ${marcas.map((x) => `${x.min} min: ${x.n}`).join(' · ')} · subió ${hm(fin.fila.escalated_at)}`;
+      for (const p of [sup, mon, adm]) { const t = await pantalla(p, p.role === 'monitoreo' ? null : /Alertas/); if (!/Puesto sin guarda/i.test(t)) throw mal(`${p.role} no la ve`, t); }
+      return `veces que sonó: ${marcas.map((x) => `min ${x.min}: ${x.veces}`).join(' · ')} · subió ${hm(fin.fila.escalated_at)}`;
     });
     void garita; void monitoreo;
   } finally {

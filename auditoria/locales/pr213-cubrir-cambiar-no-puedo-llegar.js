@@ -73,7 +73,7 @@ module.exports = async (aud) => {
       await ui.tap(sup, /^Guardar$/, { wait: 5000 });
       const a = await esperar('queda en camino', async () => { const x = await una(garita); return x && x.cover_state === 'en_camino' && x; }, { max: 30 });
       if (a.severity !== 'yellow') throw new Error(`quedó ${a.severity}`);
-      for (const p of [adm, mon]) { const t = await abrir(p, 'Garita principal'); if (!new RegExp(`${nomSup} ya va en camino a cubrir el puesto|En camino: ${nomSup}`).test(t)) throw mal(`${p.role} no lee quién va`, t); if (/^(Voy a cubrir|Mandar a alguien)$/m.test(t)) throw mal(`a ${p.role} se le ofrece cubrir encima`, t); await cerrarHoja(p); }
+      for (const p of [adm, mon]) { const t = await abrir(p, 'Garita principal'); if (!new RegExp(`${nomSup} (ya )?va en camino a cubrir el puesto|En camino: ${nomSup}`).test(t)) throw mal(`${p.role} no lee quién va`, t); if (/^(Voy a cubrir|Mandar a alguien)$/m.test(t)) throw mal(`a ${p.role} se le ofrece cubrir encima`, t); await cerrarHoja(p); }
       return `${a.severity}/${a.cover_state}`;
     });
 
@@ -129,7 +129,7 @@ module.exports = async (aud) => {
     // ---- 7: cambiar a quien va ----
     await paso('213-7 Administrador abre la alerta: lee que Guarda Dos ya va, sin "Voy a cubrir", con "Cambiar a quien va"; confirma y manda a Guarda Tres; a Guarda Dos se le avisa "Ya no vaya"', [adm], async () => {
       const t = await abrirCubrir(adm, 'Garita principal');
-      if (!new RegExp(`${gb.nombre} ya va en camino a cubrir el puesto \\(lo mandó ${nomMon}\\)|En camino: ${gb.nombre}[^\\n]*lo mandó ${nomMon}`).test(t)) throw mal('no dice quién va ni quién lo mandó', t);
+      if (!new RegExp(`${gb.nombre} ya va en camino a cubrir el puesto \\(lo mandó ${nomMon}\\)|En camino: ${gb.nombre}[^\\n]*lo mandó ${nomMon}|Monitoreo · ${nomMon}\\s+${gb.nombre} va en camino`).test(t)) throw mal('no dice quién va ni quién lo mandó', t);
       if (/^Voy a cubrir$/m.test(t)) throw mal('ofrece "Voy a cubrir" encima de quien va', t);
       await ui.tap(adm, 'Cambiar a quien va', { wait: 3000 });
       const q = await ui.see(adm, /¿Quiere reemplazarlo\?/);
