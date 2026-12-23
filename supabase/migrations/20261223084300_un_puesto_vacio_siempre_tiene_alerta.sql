@@ -1314,6 +1314,19 @@ begin
       insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
       values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
               v_who || ' registró la entrega del puesto después de que la administración cerró su turno. El puesto sigue sin guarda.');
+    elsif new.kind = 'reception' and a.source = 'relief' and not a.review_pending and not v_admin and private.case_post_empty(a) and exists (
+            select 1 from (select l.kind, l.created_at, l.happened_at from public.post_handovers l
+                            where l.post_id = new.post_id and l.kind in ('reception', 'delivery') and l.id <> new.id and l.created_at <= new.created_at
+                            order by l.created_at desc, l.id desc limit 1) d
+             where d.kind = 'delivery' and a.created_at >= d.created_at
+               and coalesce(new.happened_at, new.created_at) <= coalesce(d.happened_at, d.created_at) + interval '5 minutes') then
+      -- Recibió a tiempo, pero su aviso entró tarde (estaba sin señal): el relevo fue a tiempo y no hay falta que decidir,
+      -- aunque el caso ya lo tuviera el administrador. La hora ya viene comprobada (private.entry_at); si no se pudo comprobar, es la de llegada.
+      update public.alerts
+         set reviewed_at = now(), review_outcome = 'justified',
+             review_note = 'Resuelta: ' || v_who || ' recibió el puesto a las ' || private.hora(a.company_id, coalesce(new.happened_at, new.created_at))
+                           || ', pero su teléfono no tenía señal y el aviso entró tarde. El relevo fue a tiempo: no hay falta que decidir.'
+       where id = a.id;
     elsif new.kind = 'reception' then
       perform private.post_case_filled(a, v_admin, 'Llegó el relevo (' || v_who || '): el puesto ya tiene guarda.', 'Resuelta: llegó el relevo.', v_who);
     elsif private.case_post_empty(a) and exists (select 1 from private.post_empty(new.post_id)) then

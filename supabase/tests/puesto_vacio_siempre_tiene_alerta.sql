@@ -104,6 +104,27 @@ exception when others then
   return sqlstate;
 end $f$;
 
+-- Un sitio con dos puestos, A en la Garita y B en el Portón (p_otro).
+create function pg_temp.dos_puestos(co uuid, sup uuid, out p_otro uuid, out s uuid, out p uuid, out a uuid, out b uuid) language plpgsql as $f$
+begin
+  select z.s, z.p, z.a, z.b into s, p, a, b from pg_temp.sitio(co, sup) z;
+  p_otro := gen_random_uuid();
+  insert into public.site_posts (id, company_id, site_id, name, shift_hours) values (p_otro, co, s, 'Portón', 8);
+  perform pg_temp.mueve(p, 'reception', a, 2 * 60); perform pg_temp.mueve(p_otro, 'reception', b, 2 * 60);
+end $f$;
+-- "Cambiar de puesto" desde el teléfono (rotate_post).
+create function pg_temp.cambia(g uuid, p_de uuid, p_a uuid) returns void language plpgsql as $f$
+begin
+  perform pg_temp.como(g); perform public.rotate_post(gen_random_uuid(), p_de, '[]'::jsonb, p_a, '[]'::jsonb); execute 'reset role';
+end $f$;
+-- "Recibir otro puesto", que es lo que la app le ofrece a quien se lo quitaron; p_hace: lo tocó hace tantos minutos, sin señal.
+create function pg_temp.recibe(g uuid, p_a uuid, p_hace int default 0) returns void language plpgsql as $f$
+begin
+  perform pg_temp.como(g);
+  perform public.record_handover(gen_random_uuid(), p_a, 'reception', '[]'::jsonb, p_happened_at => now() - make_interval(mins => p_hace),
+                                 p_clock => jsonb_build_object('age_s', p_hace * 60));
+  execute 'reset role';
+end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid; adm uuid; x record; r text := ''; a1 public.alerts%rowtype; a2 public.alerts%rowtype; v text; u uuid;
@@ -615,6 +636,43 @@ begin
   perform pg_temp.telefono(x.a, c, 0, 7); perform pg_temp.vuelta(c); perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'M3 y si sale del nuevo, su naranja es del nuevo: la roja del viejo no se la lleva', pg_temp.abiertas(x.p) = 1
     and private.relief_case_open(pg_temp.fuera(x.a)) and (pg_temp.fuera(x.a)).site_id = c);
+
+  -- ══ N. Dos guardas se cambian de puesto dentro del sitio ("Cambiar de puesto" y "Recibir otro puesto") ══
+  x := pg_temp.dos_puestos(co, sup); u := x.p_otro;
+  perform pg_temp.cambia(x.a, x.p, u); perform pg_temp.pasan(x.s, 3); perform pg_temp.recibe(x.b, x.p);
+  perform pg_temp.pasan(x.s, 20); perform pg_temp.telefono(x.a, x.s, 0); perform pg_temp.telefono(x.b, x.s, 0); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'N1 el otro tarda 3 min: ninguna roja, y cada puesto con su guarda nuevo', pg_temp.abiertas(x.p) = 0 and pg_temp.abiertas(u) = 0
+    and (select g.guard_id from private.post_guards(x.p) g where g.counts) = x.b and (select g.guard_id from private.post_guards(u) g where g.counts) = x.a);
+  x := pg_temp.dos_puestos(co, sup); u := x.p_otro;
+  perform pg_temp.cambia(x.a, x.p, u); perform pg_temp.pasan(x.s, 7); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'N2 el otro no se cambia: a los 5 min, roja solo en el que quedó sin nadie', pg_temp.abiertas(x.p) = 1 and pg_temp.abiertas(u) = 0);
+  perform pg_temp.recibe(x.b, x.p);
+  a2 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'N3 y cuando recibe, se cierra sola', not private.relief_case_open(a2) and not a2.review_pending);
+  -- Se cambió a los 2 min, pero sin señal: el aviso entra 20 min después, con la roja ya en manos del administrador.
+  x := pg_temp.dos_puestos(co, sup); u := x.p_otro;
+  perform pg_temp.cambia(x.a, x.p, u); perform pg_temp.pasan(x.s, 22); perform pg_temp.vuelta(x.s);
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
+  perform pg_temp.recibe(x.b, x.p, 20);
+  a2 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'N4 se cambió a tiempo sin señal: se cierra sola y no queda falta por decidir',
+    not private.relief_case_open(a2) and not a2.review_pending and a2.review_note like '%fue a tiempo%');
+  -- De verdad tardó 22 min: eso lo decide el administrador, como siempre (R19).
+  x := pg_temp.dos_puestos(co, sup); u := x.p_otro;
+  perform pg_temp.cambia(x.a, x.p, u); perform pg_temp.pasan(x.s, 22); perform pg_temp.vuelta(x.s);
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
+  perform pg_temp.recibe(x.b, x.p);
+  a2 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'N5 si de verdad estuvo solo 22 min, lo decide el administrador', private.relief_case_open(a2) and a2.review_pending and a2.cover_state = 'cubierto');
+  -- El puesto ya estaba solo antes de esa entrega: que el relevo reciba enseguida no borra lo anterior.
+  x := pg_temp.sitio(co, sup);
+  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60); perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s);
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
+  perform pg_temp.pasan(x.s, 1);
+  perform pg_temp.como(x.a); perform public.record_handover(gen_random_uuid(), x.p, 'delivery', '[]'::jsonb); reset role;
+  perform pg_temp.como(x.b); perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb); reset role;
+  a2 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'N6 se había ido antes de entregar: sigue por decidir', private.relief_case_open(a2) and a2.review_pending);
 
   raise exception E'\nINFORME:%', r;
 end $$;
