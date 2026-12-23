@@ -72,7 +72,10 @@ module.exports = async (aud) => {
   });
   await paso('201-A2 Se quita el modo avión: salen los SMS y la pantalla y el caso pasan a "enviado a N"', [adm], async () => {
     await t.red.normal(); t.ver('enviado a [1-9]', 90); t.foto('201-A2-enviado');
-    await ui.tapText(adm, /P[ÁA]NICO|Pánico/, { wait: 5000 }); const u = await ui.see(adm, /enviado a [1-9][^\n]*/, { timeout: 60000 });
+    // Al administrador el SOS del supervisor le suena al instante (SOS en ruta): la pantalla roja tapa la lista, y al caso
+    // se entra por su botón. Si ya no está la pantalla roja, por la fila del aviso.
+    if (/VER CASO Y MÁS OPCIONES/.test(await ui.text(adm))) await ui.tap(adm, /VER CASO Y MÁS OPCIONES/, { wait: 5000 });
+    else await ui.tapText(adm, /SOS del supervisor|P[ÁA]NICO|Pánico/, { wait: 5000 }); const u = await ui.see(adm, /enviado a [1-9][^\n]*/, { timeout: 60000 });
     return `${u.match(/enviado a [1-9][^\n]*/)[0]} · al módem: ${t.smsAlModem() - antes}`;
   });
   await paso('201-A3 Al supervisor que presionó SOS no le suena su propia alarma ni puede "ir en camino" a sí mismo', [adm], async () => {
