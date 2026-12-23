@@ -255,17 +255,26 @@ begin
 end $function$;
 
 -- ───────────────────────── 2. Relojes que vigilan un plazo en minutos: revisar cada minuto ─────────────────────────
--- Solo cambia cada cuánto corren private.relief_tick (antes '4-59/5 * * * *') y private.start_tick (antes '*/5 * * * *').
--- Un reloj de cada 5 min hace que un plazo de N minutos se cumpla entre N y N+5. Medido en la base real el 23 dic, 576
--- corridas de cada uno en 2 días: relief-tick 0,09 s de promedio y 1,73 s la más larga; start-tick 0,03 s y 0,49 s.
--- 54 s y 53 s: no coinciden entre sí ni con los relojes de 30, 55, 56, 57, 58 y 59 s. Las dos funciones ya eran seguras
--- de repetir (sus avisos se insertan con "on conflict do nothing").
+-- Solo cambia cada cuánto corren cuatro relojes; ninguno cambia lo que hace. Un reloj de cada 5 min hace que un plazo de
+-- N minutos se cumpla entre N y N+5:
+--   relief-tick (antes '4-59/5 * * * *'): "Puesto sin guarda" a los 5 min (contrato de turnos R15 y R17).
+--   start-tick  (antes '*/5 * * * *'):    "El guarda no ha iniciado su turno" al vencer la tolerancia (alertas v2 §2).
+--   photo-tick  (antes '3-58/5 * * * *'): "Solicitud de foto no atendida" al vencer el plazo; el contrato de alertas v2 lo
+--                                         pide con estas palabras: "El reloj de fotos pasa a revisar cada minuto (hoy cada 5)".
+--   patrol-tick (antes '2-57/5 * * * *'): "Ronda no hecha" al vencer el plazo + 5 min de margen (contrato de rondas).
+-- Medido en la base real el 23 dic, 576 corridas de cada uno en 2 días (promedio / la más larga): relief-tick 0,09 s / 1,73 s;
+-- start-tick 0,03 s / 0,49 s; photo-tick 0,05 s / 0,89 s; patrol-tick 0,06 s / 0,93 s.
+-- 51 a 54 s: no coinciden entre sí ni con los relojes de 30, 55, 56, 57, 58 y 59 s. Las cuatro funciones son seguras de
+-- repetir: sus avisos se insertan con "on conflict do nothing", y programar la siguiente ronda o foto no hace nada si ya
+-- hay una pendiente. overstay-tick (visitantes) sigue cada 5 min: ningún contrato le fija plazo.
 do $mig$
 declare
   r record;
 begin
   for r in select * from (values ('relief-tick', '54 seconds', 'select private.relief_tick()'),
-                                 ('start-tick',  '53 seconds', 'select private.start_tick()')) v(name, every, cmd)
+                                 ('start-tick',  '53 seconds', 'select private.start_tick()'),
+                                 ('photo-tick',  '52 seconds', 'select private.photo_tick()'),
+                                 ('patrol-tick', '51 seconds', 'select private.patrol_tick()')) v(name, every, cmd)
   loop
     if exists (select 1 from cron.job where jobname = r.name) then
       perform cron.unschedule(r.name);
