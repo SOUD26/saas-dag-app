@@ -24,7 +24,7 @@ bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.androi
 /// dejan darlo, p. ej. en apps duales): se puede continuar y el administrador queda avisado.
 /// Con lo obligatorio completo, registra el teléfono para recibir las alertas con la app cerrada.
 class PushGate extends StatefulWidget {
-  const PushGate({super.key, required this.child, this.needsLocation = false, this.needsAlways = false});
+  const PushGate({super.key, required this.child, this.needsLocation = false, this.needsAlways = false, this.sos = false});
 
   final Widget child;
 
@@ -35,6 +35,11 @@ class PushGate extends StatefulWidget {
   /// Guarda: además, ubicación "todo el tiempo". Sin ella, el servicio de turno que Android revive solo (después
   /// de cerrar la app) manda el latido sin posición. No bloquea la entrada, pero el teléfono no queda "preparado".
   final bool needsAlways;
+
+  /// Supervisor y administrador (los que tienen SOS en ruta): se les piden ubicación y SMS como a cualquiera con
+  /// botón de pánico, y además ubicación "todo el tiempo" para que, tras un SOS, su posición siga saliendo aunque
+  /// Android cierre la app. Esta última no bloquea la entrada. Los textos dicen para qué es en su caso.
+  final bool sos;
 
   @override
   State<PushGate> createState() => _PushGateState();
@@ -74,7 +79,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   // SMS (respaldo del pánico sin internet): solo guarda y supervisor; no bloquea la entrada.
   bool get _smsOk => !widget.needsLocation || _sms == true || _dndSkipped;
   // Ubicación "todo el tiempo": solo el guarda; no bloquea la entrada.
-  bool get _bgOk => !widget.needsAlways || _bgLocation == true || _dndSkipped;
+  bool get _bgOk => !(widget.needsAlways || widget.sos) || _bgLocation == true || _dndSkipped;
   bool get _allOk => _requiredOk && (_dnd == true || _dndSkipped) && _smsOk && _bgOk && (_miuiDone || _miuiSkipped);
   static bool _miuiSkipped = false;
 
@@ -372,21 +377,28 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               _Step(
                 ok: _gpsPermitted,
                 title: '6. Ubicación (GPS)',
-                body: 'Para que su supervisor sepa que llegó al sitio y que sigue en el puesto. '
-                    'Elija "Permitir" cuando el teléfono pregunte.',
+                body: widget.sos
+                    ? 'Para que, si usted aprieta SOS, quienes van a ayudarle sepan dónde está. Sin este permiso su SOS sale sin ubicación. '
+                        'Elija "Permitir" cuando el teléfono pregunte.'
+                    : 'Para que su supervisor sepa que llegó al sitio y que sigue en el puesto. '
+                        'Elija "Permitir" cuando el teléfono pregunte.',
                 action: _gps.action.isEmpty ? 'Dar permiso' : _gps.action,
                 onTap: () async {
                   await fixGps(_gps);
                   await _check();
                 },
               ),
-            if (widget.needsAlways && _gpsPermitted)
+            if ((widget.needsAlways || widget.sos) && _gpsPermitted)
               _Step(
                 ok: _bgLocation == true,
                 title: 'Ubicación todo el tiempo',
-                body: 'Para que el teléfono siga avisando dónde está durante el turno aunque la app se cierre sola. '
-                    'En la pantalla que se abre elija "Permitir todo el tiempo". '
-                    'Fuera del turno no se envía nada.',
+                body: widget.sos
+                    ? 'Para que, después de un SOS, su ubicación siga llegando a quien va a ayudarle aunque la app se cierre sola o el teléfono se reinicie. '
+                        'En la pantalla que se abre elija "Permitir todo el tiempo". '
+                        'Sin este permiso, si la app se cierra, su ubicación deja de salir hasta que la vuelva a abrir. Fuera de un SOS no se envía nada.'
+                    : 'Para que el teléfono siga avisando dónde está durante el turno aunque la app se cierre sola. '
+                        'En la pantalla que se abre elija "Permitir todo el tiempo". '
+                        'Fuera del turno no se envía nada.',
                 action: 'Permitir todo el tiempo',
                 onTap: () => _ask(Permission.locationAlways),
               ),
@@ -394,8 +406,11 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
               _Step(
                 ok: _sms == true,
                 title: 'SMS (respaldo del pánico)',
-                body: 'Si se cae el internet, el teléfono manda un mensaje de texto a su supervisor con el aviso de pánico. '
-                    'Elija "Permitir" cuando el teléfono pregunte. Necesita saldo o plan de mensajes.',
+                body: widget.sos
+                    ? 'Si se cae el internet, el teléfono manda su SOS por mensaje de texto a supervisores, monitoreo y administración. '
+                        'Sin este permiso, sin internet su SOS no sale. Elija "Permitir" cuando el teléfono pregunte. Necesita saldo o plan de mensajes.'
+                    : 'Si se cae el internet, el teléfono manda un mensaje de texto a su supervisor con el aviso de pánico. '
+                        'Elija "Permitir" cuando el teléfono pregunte. Necesita saldo o plan de mensajes.',
                 action: 'Permitir mensajes SMS',
                 onTap: () => _ask(Permission.sms),
               ),

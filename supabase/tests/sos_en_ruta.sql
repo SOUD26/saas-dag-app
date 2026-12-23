@@ -160,6 +160,12 @@ begin
   t := pg_temp.como(sup2, format('select public.panic_arrive(%L, 14.7302, -90.6300)', e1));
   select * into ev from public.panic_events where id = e1;
   r := r || E'\nL3 llegar junto a su última posición sí vale: ' || pg_temp.ok(pg_temp.j(t, 'ok') = 'true' and ev.help_arrived_by = sup2, t);
+  -- Apretó dos veces (e1b es su otro SOS): la posición es de la persona y vale para los dos.
+  select * into ev from public.panic_events where id = e1b;
+  r := r || E'\nP8 con dos SOS de la misma persona, la posición nueva llega también al primero: ' || pg_temp.ok((to_jsonb(ev) ->> 'pos_lat')::float8 = 14.73, to_jsonb(ev) ->> 'pos_lat');
+  t := pg_temp.como(adm1, format('select public.attend_panic(%L)', e1b));
+  t := pg_temp.como(adm1, format('select public.panic_arrive(%L, 14.7302, -90.6300)', e1b));
+  r := r || E'\nP8b y quien atiende ese otro SOS marca llegada junto a la persona: ' || pg_temp.ok(pg_temp.j(t, 'ok') = 'true', t);
   t := pg_temp.como(null, format('select public.panic_position_key(%L, %L, 14.9, -90.9, 15, %L)', 'llave-secreta-e1', e1, t0 + interval '90 seconds'));
   select * into ev from public.panic_events where id = e1;
   r := r || E'\nP6 con la ayuda ya ahí, el teléfono deja de mandar la posición: ' || pg_temp.ok(pg_temp.j(t, 'open') = 'false' and (to_jsonb(ev) ->> 'pos_lat')::float8 = 14.73, t);
@@ -187,8 +193,11 @@ begin
        || pg_temp.ok(pg_temp.j(t, 'ok') = 'false' and pg_temp.j(t, 'message') like '%de Sahir Supervisor%', t);
   t := pg_temp.como(sup2, format('select public.alert_arrive(%L, 14.7501, -90.6500)', al.id));
   select * into al from public.alerts where id = al.id;
-  r := r || E'\nL8c junto a la persona sí, sin sitio de por medio: '
-       || pg_temp.ok(pg_temp.j(t, 'ok') = 'true' and al.attend_state = 'en_sitio' and al.attend_by = sup2, t);
+  select * into ev from public.panic_events where id = e3;
+  r := r || E'\nL8c junto a la persona sí, y la llegada queda anotada en el SOS (no solo en el aviso): '
+       || pg_temp.ok(pg_temp.j(t, 'ok') = 'true' and al.attend_state = 'en_sitio' and ev.help_arrived_by = sup2, t);
+  t := pg_temp.como(sup1, format('select public.panic_position(%L, 14.9, -90.9, 8, %L)', e3, t0 + interval '5 minutes'));
+  r := r || E'\nL8d y con eso el teléfono deja de mandar la posición: ' || pg_temp.ok(pg_temp.j(t, 'open') = 'false', t);
 
   -- La persona nunca tuvo ubicación.
   t := pg_temp.como(sup1, format('select public.panic_route(%L, null, null, null, null, %L, null)', e4, t0));
@@ -214,6 +223,18 @@ begin
   select * into al from public.alerts where source = 'panic' and source_id = e3;
   t := pg_temp.como(sup1, format('select public.case_close(%L, ''justified'', null, ''ya estoy bien'')', al.id));
   r := r || E'\nC4 el supervisor tampoco cierra el suyo, haya los administradores que haya: ' || pg_temp.ok(t like 'ERR 42501%lo envió usted%', t);
+
+  -- Tope de 12 horas en el servidor, y una precisión absurda no rompe "Llegué".
+  t := pg_temp.como(sup2, format('select public.panic_route(%L, 14.8000, -90.8000, 3e10, %L, %L, %L)', e6, t0, t0, 'llave-secreta-e6'));
+  update public.panic_events set created_at = now() - interval '13 hours' where id = e6;
+  t := pg_temp.como(null, format('select public.panic_position_key(%L, %L, 14.9, -90.9, 15, %L)', 'llave-secreta-e6', e6, now()));
+  select * into ev from public.panic_events where id = e6;
+  r := r || E'\nP9 pasadas 12 horas el servidor ya no recibe la posición, aunque el caso siga abierto: '
+       || pg_temp.ok(pg_temp.j(t, 'open') = 'false' and (to_jsonb(ev) ->> 'pos_lat')::float8 = 14.8, t);
+  update public.panic_events set created_at = now() where id = e6;
+  t := pg_temp.como(adm1, format('select public.attend_panic(%L)', e6));
+  t := pg_temp.como(adm1, format('select public.panic_arrive(%L, 14.8030, -90.8000)', e6));   -- ~330 m
+  r := r || E'\nL9 una precisión absurda del GPS no rompe "Llegué": el margen se queda en 500 m: ' || pg_temp.ok(pg_temp.j(t, 'ok') = 'true', t);
 
   -- Único administrador activo de la empresa.
   update public.profiles set active = false where id = adm2;

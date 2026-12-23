@@ -99,7 +99,8 @@ class PanicOutbox {
     }
     _ensureTimer();
     unawaited(_backup(item, queued: true));
-    // La posición empieza a salir ya, también si el pánico todavía no llegó: quien sigue insiste hasta que llegue.
+    // El seguimiento arranca ya: su notificación dice "Enviando SOS" hasta que el servidor conteste por este pánico
+    // (PanicTrackRule.title), y la posición empieza a salir en cuanto llegue. Se confirma otra vez en [_try].
     unawaited(track(id, item['key'] as String));
     await _try(item);
   }
@@ -237,6 +238,10 @@ class PanicOutbox {
     }
     _received.add(id);
     _tell(id, (p) => p.copyWith(receivedAt: DateTime.now()));
+    // Recién ahora el servidor lo tiene: si salió tarde (sin señal, app cerrada y vuelta a abrir) el seguimiento
+    // pudo haberse rendido o no haber arrancado; aquí queda encendido seguro.
+    final key = e['key'];
+    if (key is String) unawaited(track(id, key));
     if (await _leave(id)) await _sendCancel(id);
     unawaited(_evidence(e));
     return 'sent';

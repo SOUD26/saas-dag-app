@@ -54,4 +54,19 @@ class PanicTrackRuleTest {
         assertTrue(PanicTrackRule.goOn(t0, t0 + PanicTrackRule.GIVE_UP_MS - 1, 0L, Answer.OPEN))
         assertFalse(PanicTrackRule.goOn(t0, t0 + PanicTrackRule.GIVE_UP_MS, 0L, Answer.OPEN))
     }
+
+    @Test
+    fun noDiceRecibidoHastaQueElServidorContestaPorEsePánico() {
+        // Sin señal o con la llave todavía rechazada (el SOS no ha llegado), el teléfono dice "Enviando".
+        assertFalse(PanicTrackRule.received(false, Answer.OFFLINE))
+        assertFalse(PanicTrackRule.received(false, Answer.REFUSED))
+        assertTrue(PanicTrackRule.title(false).startsWith("Enviando SOS"))
+        assertFalse(PanicTrackRule.title(false).contains("enviado", ignoreCase = true))
+        assertFalse(PanicTrackRule.title(false).contains("recibido", ignoreCase = true))
+        // Una respuesta buena prueba que el servidor lo tiene; perder la señal después no lo desdice.
+        assertTrue(PanicTrackRule.received(false, Answer.OPEN))
+        assertTrue(PanicTrackRule.received(false, Answer.CLOSED))
+        assertTrue(PanicTrackRule.received(true, Answer.OFFLINE))
+        assertTrue(PanicTrackRule.title(true).startsWith("SOS recibido"))
+    }
 }

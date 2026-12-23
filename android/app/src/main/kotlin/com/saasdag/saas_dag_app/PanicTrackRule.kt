@@ -35,6 +35,22 @@ object PanicTrackRule {
         Answer.OFFLINE -> previous
     }
 
+    /**
+     * ¿El servidor ya tiene ese SOS? Solo una respuesta buena lo prueba (la llave se registra con el SOS). Antes de eso
+     * el teléfono dice "Enviando", nunca "enviado" ni "recibido".
+     */
+    fun received(previous: Boolean, last: Answer): Boolean = previous || last == Answer.OPEN || last == Answer.CLOSED
+
+    fun title(received: Boolean): String =
+        if (received) "SOS recibido: compartiendo su ubicación" else "Enviando SOS: no cierre la app"
+
+    fun text(received: Boolean): String =
+        if (received) "Su ubicación se comparte con quienes van a ayudarle, hasta que lleguen o se cierre el caso."
+        else "Todavía no hay confirmación de que su SOS llegó. Mantenga la app abierta y, si puede, llame."
+
+    const val GAVE_UP_TITLE = "Su SOS no se confirmó"
+    const val GAVE_UP_TEXT = "No se pudo confirmar que su SOS llegó ni compartir su ubicación. Abra la app y llame por teléfono."
+
     /** ¿Se sigue mandando? [refusedSince] ya incluye la última respuesta. */
     fun goOn(startedAt: Long, now: Long, refusedSince: Long, last: Answer): Boolean = when {
         last == Answer.CLOSED -> false

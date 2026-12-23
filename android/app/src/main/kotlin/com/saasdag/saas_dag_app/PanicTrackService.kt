@@ -1,5 +1,6 @@
 package com.saasdag.saas_dag_app
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,7 +27,9 @@ import java.net.URL
  * Manda sin sesión, con la llave de ESE pánico (la app la crea al apretar SOS y el servidor guarda solo su huella): la
  * llave no sirve para nada más y deja de servir cuando la ayuda llega o el caso se cierra.
  * Hasta cuándo se manda lo decide PanicTrackRule. Lo que está siguiendo se guarda en el teléfono: si Android cierra
- * el servicio, al revivir sigue con el mismo pánico.
+ * el servicio, lo reviven su alarma propia ([armAlarm]), el encendido del teléfono y la app al abrirse (BeatReceiver);
+ * si Android no deja encender el servicio en ese momento, la vuelta se hace desde el receptor ([revive]).
+ * La notificación no dice "recibido" hasta que el servidor contestó por ese pánico (PanicTrackRule.title).
  */
 class PanicTrackService : Service() {
     private var thread: HandlerThread? = null
@@ -37,16 +40,20 @@ class PanicTrackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP || PanicTrackStore.id(this) == null) {
+        // Siempre primero a primer plano: Android cierra la app si un servicio pedido así termina sin haberlo hecho.
+        ensureChannel(this)
+        val shown = enterForeground(buildNotification(this))
+        // "Parar" solo avisa: lo que se sigue está en lo guardado. Si mientras tanto apretaron otro SOS, ese sigue.
+        if (PanicTrackStore.id(this) == null) {
             finish()
             return START_NOT_STICKY
         }
-        ensureChannel(this)
-        if (!enterForeground(buildNotification(this))) {
-            // Android no deja arrancarlo ahora: lo guardado queda, y la app lo vuelve a encender al abrirse.
+        if (!shown) {
+            // Android no deja arrancarlo ahora: lo guardado queda, y la alarma o la app lo vuelven a intentar.
             stopSelf()
             return START_NOT_STICKY
         }
+        armAlarm(this)
         if (thread == null) {
             val t = HandlerThread("saasdag-sos-ruta").also { it.start() }
             thread = t
@@ -87,9 +94,8 @@ class PanicTrackService : Service() {
         wake = null
     }
 
-    /** Ya no hay nada que seguir: se olvida la llave, se quita la notificación y el servicio se apaga. */
+    /** Ya no hay nada que seguir: se quita la notificación y el servicio se apaga (lo guardado ya lo borró [step]). */
     private fun finish() {
-        PanicTrackStore.clear(this)
         stopLoop()
         try {
             if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
@@ -111,64 +117,149 @@ class PanicTrackService : Service() {
 
     private fun runTick() {
         val h = handler ?: return
-        val id = PanicTrackStore.id(this)
-        if (id == null) {
-            finish()
-            return
-        }
         val started = SystemClock.elapsedRealtime()
         holdWake()
-        val last = send(id)
-        val now = System.currentTimeMillis()
-        val refused = PanicTrackRule.refusedSince(PanicTrackStore.refusedSince(this), now, last)
-        PanicTrackStore.setRefusedSince(this, refused)
-        // Mientras salía esta vuelta pudieron apretar otro SOS: ese sigue, aunque el anterior ya se haya cerrado.
-        if (PanicTrackStore.id(this) == id && !PanicTrackRule.goOn(PanicTrackStore.startedAt(this), now, refused, last)) {
+        if (!step(this)) {
             finish()
             return
         }
+        armAlarm(this)
         // De inicio a inicio: lo que tardó el GPS no atrasa la siguiente posición.
         val spent = SystemClock.elapsedRealtime() - started
         h.removeCallbacks(tick)
         h.postDelayed(tick, (PanicTrackRule.EVERY_MS - spent).coerceAtLeast(5_000L))
     }
 
-    /** Lee la posición (con límite de tiempo) y la manda. Sin posición manda igual: así sabe cuándo dejar de mandar. */
-    private fun send(id: String): PanicTrackRule.Answer {
-        val loc = if (PhoneReady.hasLocation(this) && PhoneReady.gpsOn(this)) BeatSender.readLocation(this) else null
-        val body = JSONObject()
-        body.put("p_key", PanicTrackStore.key(this))
-        body.put("p_id", id)
-        body.put("p_lat", loc?.latitude ?: JSONObject.NULL)
-        body.put("p_lng", loc?.longitude ?: JSONObject.NULL)
-        body.put("p_accuracy_m", if (loc != null && loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
-        body.put("p_at", BeatSender.iso(loc?.time?.takeIf { it > 0L } ?: System.currentTimeMillis()))
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL("${PanicTrackStore.url(this)}/rest/v1/rpc/panic_position_key").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                requestMethod = "POST"
-                doOutput = true
-                // Como visitante: la sesión del teléfono puede estar vencida o cerrada y no debe estorbar.
-                setRequestProperty("apikey", PanicTrackStore.apiKey(this@PanicTrackService))
-                setRequestProperty("Content-Type", "application/json")
-            }
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
-            PanicTrackRule.answer(code, text)
-        } catch (_: Exception) {
-            PanicTrackRule.Answer.OFFLINE // sin señal, o la red se colgó y venció el límite
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
-        }
-    }
-
     companion object {
         private const val CHANNEL = "sos_ubicacion"
         private const val NOTIF_ID = 7301
+        private const val NOTICE_ID = 7302
         private const val ACTION_STOP = "com.saasdag.saas_dag_app.SOS_TRACK_STOP"
+        private const val ALARM_MS = 60_000L
+        private const val REARM_MS = 15_000L
+        @Volatile private var armedAt = 0L
+
+        /**
+         * Una vuelta: lee la posición, la manda y aplica la regla. true = hay que seguir. Si ya no (la ayuda llegó,
+         * el caso se cerró, pasaron 12 h o la llave lleva 30 min rechazada) borra lo guardado y quita la alarma.
+         * La usan el servicio y, cuando Android no deja encenderlo, el receptor.
+         */
+        fun step(context: Context): Boolean {
+            val c = context.applicationContext
+            val id = PanicTrackStore.id(c) ?: run { cancelAlarm(c); return false }
+            val last = send(c, id)
+            val now = System.currentTimeMillis()
+            // Mientras salía esta vuelta pudieron apretar otro SOS: ese sigue, aunque el anterior ya se haya cerrado.
+            if (PanicTrackStore.id(c) != id) return true
+            val refused = PanicTrackRule.refusedSince(PanicTrackStore.refusedSince(c), now, last)
+            PanicTrackStore.setRefusedSince(c, refused)
+            val wasReceived = PanicTrackStore.received(c)
+            val received = PanicTrackRule.received(wasReceived, last)
+            if (received != wasReceived) {
+                PanicTrackStore.setReceived(c, true)
+                show(c, NOTIF_ID, buildNotification(c)) // de "Enviando SOS" a "SOS recibido"
+            }
+            if (PanicTrackRule.goOn(PanicTrackStore.startedAt(c), now, refused, last)) return true
+            PanicTrackStore.clear(c)
+            cancelAlarm(c)
+            // Se apaga sin que el servidor haya recibido nunca ese SOS: se dice, no se calla.
+            if (!received) show(c, NOTICE_ID, buildNotification(c, gaveUp = true))
+            return false
+        }
+
+        private fun show(c: Context, id: Int, n: Notification) {
+            try {
+                ensureChannel(c)
+                c.getSystemService(NotificationManager::class.java)?.notify(id, n)
+            } catch (_: Exception) {
+            }
+        }
+
+        /** Lee la posición (con límite de tiempo) y la manda. Sin posición manda igual: así sabe cuándo dejar de mandar. */
+        private fun send(c: Context, id: String): PanicTrackRule.Answer {
+            val loc = if (PhoneReady.hasLocation(c) && PhoneReady.gpsOn(c)) BeatSender.readLocation(c) else null
+            val body = JSONObject()
+            body.put("p_key", PanicTrackStore.key(c))
+            body.put("p_id", id)
+            body.put("p_lat", loc?.latitude ?: JSONObject.NULL)
+            body.put("p_lng", loc?.longitude ?: JSONObject.NULL)
+            body.put("p_accuracy_m", if (loc != null && loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
+            body.put("p_at", BeatSender.iso(loc?.time?.takeIf { it > 0L } ?: System.currentTimeMillis()))
+            var conn: HttpURLConnection? = null
+            return try {
+                conn = (URL("${PanicTrackStore.url(c)}/rest/v1/rpc/panic_position_key").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    requestMethod = "POST"
+                    doOutput = true
+                    // Como visitante: la sesión del teléfono puede estar vencida o cerrada y no debe estorbar.
+                    setRequestProperty("apikey", PanicTrackStore.apiKey(c))
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
+                PanicTrackRule.answer(code, text)
+            } catch (_: Exception) {
+                PanicTrackRule.Answer.OFFLINE // sin señal, o la red se colgó y venció el límite
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+
+        private fun alarmIntent(c: Context): PendingIntent = PendingIntent.getBroadcast(
+            c, 4, Intent(c, BeatReceiver::class.java).setAction(BeatReceiver.ACTION_SOS_TRACK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        /**
+         * Alarma PROPIA del seguimiento mientras haya un SOS en ruta que seguir. Cada vuelta la empuja a dentro de un
+         * minuto, así que solo suena si el servicio se murió. Con el teléfono dormido Android puede atrasarla a unos
+         * 9 min; "Forzar detención" la borra.
+         */
+        fun armAlarm(context: Context) {
+            val c = context.applicationContext
+            val now = SystemClock.elapsedRealtime()
+            if (armedAt != 0L && now - armedAt < REARM_MS) return
+            try {
+                val am = c.getSystemService(AlarmManager::class.java) ?: return
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + ALARM_MS, alarmIntent(c))
+                armedAt = now
+            } catch (_: Exception) {
+            }
+        }
+
+        fun cancelAlarm(context: Context) {
+            armedAt = 0L
+            try { context.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(context.applicationContext)) } catch (_: Exception) {}
+        }
+
+        /**
+         * La alarma sonó, el teléfono se encendió o la app se actualizó, y hay un SOS en ruta guardado: se enciende
+         * el servicio y, si Android no deja, se manda una posición desde aquí. [done] = ya se puede soltar.
+         */
+        fun revive(context: Context, done: () -> Unit = {}) {
+            val c = context.applicationContext
+            armedAt = 0L // la alarma que nos despertó ya se gastó (o el teléfono se reinició): se pone otra
+            armAlarm(c)
+            if (launch(c)) {
+                done()
+                return
+            }
+            Thread {
+                val wake = try {
+                    c.getSystemService(PowerManager::class.java)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "saasdag:sos-ruta-directo")
+                        ?.also { it.acquire(40_000L) }
+                } catch (_: Exception) { null }
+                try {
+                    step(c)
+                } finally {
+                    try { if (wake?.isHeld == true) wake.release() } catch (_: Exception) {}
+                    done()
+                }
+            }.start()
+        }
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -182,7 +273,7 @@ class PanicTrackService : Service() {
             )
         }
 
-        private fun buildNotification(context: Context): Notification {
+        private fun buildNotification(context: Context, gaveUp: Boolean = false): Notification {
             val open = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
@@ -193,12 +284,15 @@ class PanicTrackService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
             }
-            val text = "Su ubicación se comparte con quienes van a ayudarle, hasta que lleguen o se cierre el caso."
+            val received = PanicTrackStore.received(context)
+            val title = if (gaveUp) PanicTrackRule.GAVE_UP_TITLE else PanicTrackRule.title(received)
+            val text = if (gaveUp) PanicTrackRule.GAVE_UP_TEXT else PanicTrackRule.text(received)
             return b.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("SOS enviado: compartiendo su ubicación")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
-                .setOngoing(true)
+                .setOngoing(!gaveUp)
+                .setAutoCancel(gaveUp)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -210,16 +304,22 @@ class PanicTrackService : Service() {
         fun start(context: Context, id: String?, key: String?, url: String?, apiKey: String?): Boolean {
             if (id.isNullOrEmpty() || key.isNullOrEmpty() || url.isNullOrEmpty() || apiKey.isNullOrEmpty()) return false
             PanicTrackStore.follow(context, id, key, url, apiKey, System.currentTimeMillis())
+            armAlarm(context)
             return launch(context)
         }
 
         /** Al abrir la app: si quedó un pánico en seguimiento y Android había cerrado el servicio, se enciende otra vez. */
-        fun resume(context: Context): Boolean = PanicTrackStore.id(context) != null && launch(context)
+        fun resume(context: Context): Boolean {
+            if (PanicTrackStore.id(context) == null) return false
+            armAlarm(context)
+            return launch(context)
+        }
 
         /** El pánico [id] ya no se sigue (el servidor lo rechazó para siempre). Otro que se esté siguiendo no se toca. */
         fun stop(context: Context, id: String?) {
             if (PanicTrackStore.id(context) != id) return
             PanicTrackStore.clear(context)
+            cancelAlarm(context)
             try {
                 context.startService(Intent(context, PanicTrackService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {
@@ -246,7 +346,8 @@ object PanicTrackStore {
     fun follow(c: Context, id: String, key: String, url: String, apiKey: String, now: Long) {
         val same = id(c) == id
         p(c).edit().putString("id", id).putString("key", key).putString("url", url).putString("api_key", apiKey)
-            .putLong("started", if (same) startedAt(c) else now).putLong("refused", if (same) refusedSince(c) else 0L).apply()
+            .putLong("started", if (same) startedAt(c) else now).putLong("refused", if (same) refusedSince(c) else 0L)
+            .putBoolean("received", same && received(c)).apply()
     }
 
     fun clear(c: Context) = p(c).edit().clear().apply()
@@ -257,4 +358,7 @@ object PanicTrackStore {
     fun startedAt(c: Context): Long = p(c).getLong("started", 0L)
     fun refusedSince(c: Context): Long = p(c).getLong("refused", 0L)
     fun setRefusedSince(c: Context, v: Long) = p(c).edit().putLong("refused", v).apply()
+    /** ¿El servidor ya contestó por este pánico? (mientras no, la notificación dice "Enviando", no "recibido") */
+    fun received(c: Context): Boolean = p(c).getBoolean("received", false)
+    fun setReceived(c: Context, v: Boolean) = p(c).edit().putBoolean("received", v).apply()
 }

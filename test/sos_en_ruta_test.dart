@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/auth/auth_gate.dart' show sosGate;
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart' show PanicProgress;
@@ -193,11 +194,37 @@ void main() {
       expect(sent!['acc'], 9);
       expect(sent!['pos_at'], at.toIso8601String());
       expect((sent!['key'] as String).length, 64, reason: '32 bytes al azar');
-      expect(tracked, [('p1', sent!['key'])]);
+      // Dos veces: al apretar (la notificación dice "Enviando") y otra vez cuando el servidor confirmó. Si el SOS sale
+      // tarde, la segunda es la que garantiza que el seguimiento quede encendido.
+      expect(tracked, [('p1', sent!['key']), ('p1', sent!['key'])]);
       expect(jsonDecode((await SharedPreferences.getInstance()).getString('panic_out_v1') ?? '[]'), isEmpty);
     });
 
     test('cada pánico lleva una llave distinta', () => expect(PanicTrack.newKey(), isNot(PanicTrack.newKey())));
+
+    test('si el servidor no lo recibe, el seguimiento no se confirma una segunda vez', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tracked = <String>[];
+      PanicOutbox.trigger = (e) async => throw const SocketException('sin señal');
+      PanicOutbox.track = (id, key) async => tracked.add(id);
+      PanicOutbox.readContacts = () async => const [];
+      await PanicOutbox.send(
+          id: 'p2',
+          senderName: 'Sahir',
+          senderPhone: null,
+          pos: const Place(lat: 14.6, lng: -90.5),
+          progress: ValueNotifier(PanicProgress.start(DateTime.now(), onlyWhileOpen: true)));
+      expect(tracked, ['p2']);
+    });
+
+    test('el administrador pasa por la misma puerta de permisos que el supervisor: ubicación, SMS y "todo el tiempo"', () {
+      final gate = sosGate(const SizedBox());
+      expect(gate.needsLocation, isTrue, reason: 'sin esto su SOS sale sin ubicación y sin SMS de respaldo');
+      expect(gate.sos, isTrue);
+      final src = File('lib/auth/auth_gate.dart').readAsStringSync();
+      expect(RegExp(r'AppRole\.companyAdmin\) return sosGate\(').hasMatch(src), isTrue);
+      expect(RegExp(r'AppRole\.supervisor\) return sosGate\(').hasMatch(src), isTrue);
+    });
   });
 
   group('S4 · la posición se sigue mandando hasta que la ayuda llega o el caso se cierra', () {
