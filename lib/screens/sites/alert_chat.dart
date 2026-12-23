@@ -13,9 +13,9 @@ import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
+import 'alert_cover.dart';
 import 'case_panel.dart';
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
-import '../supervisor/shift_cover.dart' show showSiteCoverPicker;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -233,17 +233,6 @@ Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> m
     child: Text(s.$1, style: TextStyle(color: s.$2, fontWeight: FontWeight.w800, fontSize: 13)),
   );
 }
-
-/// ¿Es una alerta que se resuelve poniendo a alguien en el puesto? (puesto sin guarda / guarda sin iniciar turno)
-bool alertNeedsCover(Map<String, dynamic>? a) =>
-    a != null &&
-    a['site_id'] is String &&
-    (a['source'] == 'late_start' ||
-        (a['source'] == 'relief' &&
-            // El caso del relevo toma el título de los 30 min si ese aviso se le juntó.
-            ('${a['title']}' == 'Puesto sin guarda' ||
-                '${a['title']}'.startsWith('El puesto sigue sin guarda') ||
-                '${a['title']}'.startsWith('El relevo no llegó (30 min)'))));
 
 String _hmLocal(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
@@ -632,11 +621,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
 
   /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y llegada que se marca sola).
   Future<void> _cover() async {
-    final siteId = _alert?['site_id'] as String?;
-    if (siteId == null) return;
+    final a = _alert;
+    if (a == null || a['site_id'] is! String) return;
     setState(() => _busy = true);
     try {
-      final ok = await showSiteCoverPicker(context, siteId, postId: _alert?['post_id'] as String?);
+      final ok = await coverFromAlert(context, a);
       if (ok) {
         await _load();
         widget.onChanged?.call();
@@ -760,11 +749,22 @@ class _AlertChatPageState extends State<AlertChatPage> {
       );
     }
     final canWrite = _state.at != null && a?['guard_id'] != null && !resolved;
+    // "Voy a cubrir" sale según la alerta, tenga o no guarda con quien conversar.
+    final canCover = _state.at != null && alertOffersCover(a, _role);
     return Scaffold(
       appBar: AppBar(title: Text(site ?? 'Conversación')),
       body: SafeArea(
         child: Column(children: [
           Expanded(child: LoadGate(load: _state, onRetry: _load, builder: body)),
+          if (canCover && !canWrite)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: Color(0xFFE2DED3))),
+              ),
+              child: AlertCoverButton(wide: true, onPressed: _busy ? null : _cover),
+            ),
           if (canWrite)
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -776,14 +776,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(children: [
-                    if (_role != 'monitor' && alertNeedsCover(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde'))
+                    if (canCover)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: ActionChip(
-                          avatar: const Icon(Icons.directions_walk_rounded, size: 18),
-                          label: const Text('Voy a cubrir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                          onPressed: _busy ? null : _cover,
-                        ),
+                        child: AlertCoverButton(onPressed: _busy ? null : _cover),
                       ),
                     if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
                       Padding(

@@ -148,8 +148,8 @@ class _ReliefContactsState extends State<ReliefContacts> {
                   icon: const Icon(Icons.forum_rounded, size: 18),
                   label: const Text('Conversación'),
                 ),
-                // Un turno que todavía no empieza no se cubre: se cubre el puesto que está solo ahora.
-                if (DateTime.tryParse('${g['starts_at']}')?.isBefore(DateTime.now()) ?? false)
+                // Si ese turno se puede cubrir lo dice el servidor (`private.shift_cover_refusal`), no la hora de este teléfono.
+                if (g['can_cover'] == true)
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
                     onPressed: _busy ? null : () => _cover(g),
