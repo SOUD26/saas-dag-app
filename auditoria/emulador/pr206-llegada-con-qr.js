@@ -71,24 +71,27 @@ module.exports = async (aud) => {
     t.maestro(`- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }`, { callado: true });
     await dormir(3000);
   };
+  let botonEnLaAlerta;
   const cubrir = async () => {
-    await esperar('hay una roja', roja, { max: 720 }); await reabrir();
+    botonEnLaAlerta = undefined; await esperar('hay una roja', roja, { max: 720 }); await reabrir();
     t.maestro(`
 - tapOn: "(?s)Alertas.*"
 - extendedWaitUntil: { visible: "(?s).*Puesto sin guarda.*", timeout: 60000 }
 - tapOn: "(?s).*Puesto sin guarda.*"
-- extendedWaitUntil: { visible: "Voy a cubrir", timeout: 60000 }
-- tapOn: "Voy a cubrir"
+- extendedWaitUntil: { visible: "Voy a cubrir|Ir al sitio a corregirlo", timeout: 60000 }`);
+    t.foto('cubrir-la-alerta'); botonEnLaAlerta = /Voy a cubrir/.test(t.texto());
+    // Sin ese botón (alerta sin guarda) el otro camino es la ficha del sitio: "Cubrir turno".
+    t.maestro(`${botonEnLaAlerta ? '- tapOn: "Voy a cubrir"' : '- tapOn: "Ir al sitio a corregirlo"\n- scrollUntilVisible: { element: "Cubrir turno", timeout: 60000 }\n- tapOn: "Cubrir turno"'}
 - extendedWaitUntil: { visible: "(?s).*En cuántos minutos llega al sitio.*", timeout: 30000 }
 - tapOn: "(?i).*(motivo|nota).*"
 - inputText: "Prueba de Claude voy"
-- hideKeyboard
-- tapOn: "Guardar"
-- extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }`);
+- hideKeyboard`);
+    t.foto('cubrir-antes-de-guardar'); t.maestro('- tapOn: { text: "Guardar", retryTapIfNoChange: false }'); t.foto('cubrir-despues-de-guardar');
+    t.maestro('- extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }');
     await esperar('queda en camino', async () => (await supervisor.rpc('my_cover_pending', {})).length > 0, { max: 30 });
     await reabrir(); t.ver('Escanear QR de la entrada', 60);
   };
-  const meVoy = () => t.maestro('- tapOn: "Me voy"\n- extendedWaitUntil: { visible: "¿Deja el puesto?", timeout: 15000 }\n- tapOn: "Me voy"');
+  const meVoy = async () => { if (await activa()) t.maestro('- tapOn: "Me voy"\n- extendedWaitUntil: { visible: "¿Deja el puesto?", timeout: 15000 }\n- tapOn: "Me voy"'); };
   await paso('206-4 Supervisor: "Voy a cubrir" y "Escanear QR de la entrada": queda cubriendo', [], async () => {
     const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: yo.id });
     if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
@@ -96,7 +99,7 @@ module.exports = async (aud) => {
     frente(ENTRADA); t.tocar('Escanear QR de la entrada', true); t.ver('Está cubriendo Garita principal', 90); t.foto('206-4-cubriendo'); frente(null);
   });
   await paso('206-5 En modo avión el escaneo queda guardado y al volver la señal sale solo, con la hora del escaneo', [adm], async () => {
-    meVoy(); await cubrir(); await t.red.avion(false); frente(ENTRADA);
+    await meVoy(); await cubrir(); await t.red.avion(false); frente(ENTRADA);
     t.tocar('Escanear QR de la entrada', true); t.ver('Su llegada está guardada en este teléfono con su hora', 120); const cuando = Date.now(); t.foto('206-5-guardada'); frente(null);
     if (await activa()) throw new Error('el servidor ya lo cuenta sin señal');
     await dormir(4 * 60e3); await t.red.normal(); await esperar('la llegada sale sola', activa, { max: 180 }); t.ver('Está cubriendo Garita principal', 90); t.foto('206-5-salio-sola');
@@ -104,8 +107,12 @@ module.exports = async (aud) => {
     if (dif > 90) throw new Error(`la hora guardada no es la del escaneo: ${JSON.stringify(u)}`);
     return `hora del escaneo ${u.at}, recibida ${u.received_at}`;
   });
+  await paso('Contrato de turnos, "Voy a cubrir" desde la alerta de ese puesto: también cuando quien se fue era el que cubría', [], async () => {
+    if (botonEnLaAlerta === undefined) throw new Error('no se llegó a abrir la alerta');
+    if (!botonEnLaAlerta) throw new Error('la alerta no trae el botón "Voy a cubrir" (captura cubrir-la-alerta); solo se puede desde la ficha del sitio');
+  });
   await paso('206-6 "No puedo leer el QR" con foto: la llegada vale y al administrador le llega una naranja con la foto', [adm], async () => {
-    meVoy(); await cubrir(); t.tocar('Escanear QR de la entrada', true); t.tocar('No puedo leer el QR', true);
+    await meVoy(); await cubrir(); t.tocar('Escanear QR de la entrada', true); t.tocar('No puedo leer el QR', true);
     t.ver('¿No se puede leer el QR\\?', 30); t.foto('206-6-pregunta'); t.tocar('Tomar la foto', true); await dormir(6000); t.tomarFoto();
     t.ver('Está cubriendo Garita principal', 120); t.foto('206-6-cubriendo');
     const a = await esperar('la naranja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.title === 'Llegó sin leer el QR'), { max: 60 });
