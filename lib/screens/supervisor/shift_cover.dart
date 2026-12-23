@@ -50,7 +50,9 @@ Future<bool> showCoverDialog(BuildContext context,
   String? who = isSuper && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
   var from = DateTime.now();
   var until = DateTime.now().add(const Duration(hours: 8));
-  final note = TextEditingController();
+  // El motivo vive en una variable y no en un controlador: la ventana sigue dibujándose unos instantes mientras se cierra,
+  // y un controlador ya liberado en ese momento rompe la pantalla.
+  var note = '';
   // Hora estimada de llegada: minutos desde ahora.
   final etaOptions = [for (final m in const [10, 15, 20, 30, 45]) if (m <= arrivalMinutes) m];
   if (etaOptions.isEmpty) etaOptions.add(arrivalMinutes);
@@ -140,7 +142,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
               const SizedBox(height: 8),
               TextField(
-                controller: note,
+                onChanged: (v) => note = v,
                 maxLines: 2,
                 maxLength: 300,
                 textCapitalization: TextCapitalization.sentences,
@@ -159,7 +161,7 @@ Future<bool> showCoverDialog(BuildContext context,
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () async {
-                if (note.text.trim().length < 3) {
+                if (note.trim().length < 3) {
                   toast(ctx, 'Escriba el motivo (mínimo 3 letras).');
                   return;
                 }
@@ -170,7 +172,7 @@ Future<bool> showCoverDialog(BuildContext context,
                       'p_site': siteId,
                       'p_covered_by': who,
                       'p_until': until.toUtc().toIso8601String(),
-                      'p_note': note.text.trim(),
+                      'p_note': note.trim(),
                       'p_eta': eta,
                       'p_post': postId,
                     });
@@ -179,7 +181,7 @@ Future<bool> showCoverDialog(BuildContext context,
                       'p_shift': shiftId,
                       'p_covered_by': who,
                       'p_from': from.toUtc().toIso8601String(),
-                      'p_note': note.text.trim(),
+                      'p_note': note.trim(),
                       'p_eta': eta,
                     });
                   }
@@ -195,7 +197,6 @@ Future<bool> showCoverDialog(BuildContext context,
       },
     ),
   );
-  note.dispose();
   if (ok == true && who == null) {
     // Va quien lo abrió: su teléfono necesita la ubicación para marcar la llegada solo.
     await askLocationForCover();

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'toast_layer.dart';
+
 /// Capa encima de todas las pantallas (va en `MaterialApp.builder`, por fuera del Navigator).
 /// La usa la alarma de pánico: dibujada dentro de la pantalla de inicio, cualquier pantalla
-/// abierta encima (un caso, un formulario) la tapaba.
+/// abierta encima (un caso, un formulario) la tapaba. Los avisos cortos ([ToastLayer]) también van aquí, debajo de la
+/// alarma: dibujados en la pantalla, una ventana abierta los tapaba.
 class TopLayer extends StatelessWidget {
   const TopLayer({super.key, required this.child});
   final Widget child;
@@ -35,6 +38,7 @@ class TopLayer extends StatelessWidget {
           child: child,
           builder: (context, inset, child) => Padding(padding: EdgeInsets.only(top: inset), child: child),
         ),
+        const ToastLayer(),
         ValueListenableBuilder<int>(
           valueListenable: _changes,
           builder: (context, _, __) => _layers.isEmpty ? const SizedBox.shrink() : _layers.last.$2(context),
