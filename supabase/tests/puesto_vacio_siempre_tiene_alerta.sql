@@ -65,8 +65,11 @@ begin
   perform private.shift_rules_tick();
   perform private.relief_tick();
 end $f$;
+create function pg_temp.recepcion(p_post uuid) returns uuid language sql as $f$
+  select h.id from public.post_handovers h where h.post_id = p_post and h.kind = 'reception' order by h.created_at desc limit 1 $f$;
 create function pg_temp.abiertas(p_post uuid) returns int language sql as $f$
-  select count(*)::int from public.alerts a where a.post_id = p_post and a.title = 'Puesto sin guarda' and a.severity = 'red' and private.relief_case_open(a) $f$;
+  select count(*)::int from public.alerts a where a.post_id = p_post and a.title = 'Puesto sin guarda' and a.severity = 'red' and private.relief_case_open(a)
+     and a.cover_state is distinct from 'cubierto' $f$;  -- 'cubierto': terminó, solo falta decidir la falta
 create function pg_temp.roja(p_post uuid) returns public.alerts language sql as $f$
   select a from public.alerts a where a.post_id = p_post and a.title = 'Puesto sin guarda' order by private.relief_case_open(a) desc, a.created_at desc limit 1 $f$;
 create function pg_temp.fuera(g uuid) returns public.alerts language sql as $f$
@@ -100,6 +103,10 @@ declare
 begin
   insert into public.companies (id, name) values (co, 'Empresa Puesto Vacío');
   sup := pg_temp.mk('supervisor', co, 'Supervisor V'); adm := pg_temp.mk('company_admin', co, 'Admin V');
+
+  -- Los dos tienen dónde recibir avisos (si no, todo sube al administrador al nacer).
+  insert into auth.sessions (id, user_id) values (sup, sup), (adm, adm);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup), (adm, co, 'ficha-' || adm, adm);
 
   -- ══ A. El 22/12 completo: se fue sin entregar, cerraron la roja y el sistema liberó el puesto ══
   x := pg_temp.sitio(co, sup);
@@ -219,6 +226,69 @@ begin
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E6 vuelve al sitio: no queda nada sonando', (pg_temp.roja(x.p)).id is not null
     and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alarm_repeats(a)));
+  r := pg_temp.t(r, 'E6b y como nadie la había subido, se cerró sola', not private.relief_case_open(pg_temp.roja(x.p)));
+  -- Vuelve a salir: es otra ausencia, a su tiempo normal y sin esperar los 30 min.
+  perform pg_temp.pasan(x.s, 20); perform pg_temp.telefono(x.a, x.s, 0, 11);
+  perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6c sale otra vez: otra roja, a los 10 min', pg_temp.abiertas(x.p) = 1
+    and (select count(*) from public.alerts a where a.post_id = x.p and a.title = 'Puesto sin guarda') = 2);
+  -- La administración le cierra el turno con la roja abierta: es el mismo caso.
+  perform pg_temp.como(adm);
+  perform public.duty_close_by_admin(pg_temp.recepcion(x.p), 'Se fue sin avisar');
+  reset role;
+  perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6d la administración le cierra el turno: sigue siendo un solo caso', pg_temp.abiertas(x.p) = 1
+    and (select count(*) from public.alerts a where a.post_id = x.p and private.relief_case_open(a)) = 1);
+  -- La naranja ya la tenía el administrador cuando sale la roja: queda para decidir la falta, sin sonar.
+  x := pg_temp.sitio(co, sup);
+  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
+  perform pg_temp.telefono(x.a, x.s, 0, 7); perform pg_temp.vuelta(x.s);
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.fuera(x.a)).id;
+  perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
+  a2 := pg_temp.fuera(x.a);
+  r := pg_temp.t(r, 'E6e la naranja que ya tenía el administrador queda por decidir y no suena', pg_temp.abiertas(x.p) = 1
+    and a2.case_state = 'escalated' and a2.review_pending and a2.severity = 'yellow' and a2.cover_state is null);
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
+  perform pg_temp.telefono(x.a, x.s, 0); perform pg_temp.vuelta(x.s);
+  a1 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'E6f vuelve y la roja ya la tenía el administrador: por decidir, sin sonar', private.relief_case_open(a1) and a1.review_pending
+    and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alarm_repeats(a)));
+  -- Y si se va otra vez mientras el administrador no ha decidido, esa vieja no la tapa.
+  perform pg_temp.pasan(x.s, 20); perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6f2 sale otra vez con la anterior por decidir: nace otra roja que suena', pg_temp.abiertas(x.p) = 1
+    and exists (select 1 from public.alerts a where a.post_id = x.p and a.id <> a1.id and private.alarm_repeats(a)));
+  -- El supervisor justifica la naranja ("hace una ronda por la calle") y el guarda sigue afuera.
+  x := pg_temp.sitio(co, sup);
+  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
+  perform pg_temp.telefono(x.a, x.s, 0, 7); perform pg_temp.vuelta(x.s);
+  perform pg_temp.como(sup);
+  perform public.case_close((pg_temp.fuera(x.a)).id, 'justified', null, 'Hace una ronda por la calle');
+  reset role;
+  perform pg_temp.pasan(x.s, 10); perform pg_temp.telefono(x.a, x.s, 0, 17); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6i justificada por una persona: la roja no suena a los 10 min', pg_temp.abiertas(x.p) = 0);
+  perform pg_temp.pasan(x.s, 21); perform pg_temp.telefono(x.a, x.s, 0, 38); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6j a los 30 min sigue afuera: sale la roja y dice que la justificación venció', pg_temp.abiertas(x.p) = 1
+    and (pg_temp.roja(x.p)).detail like 'La justificación de las%venció%' and (pg_temp.roja(x.p)).related_alert_id is not null);
+  -- Entrega un puesto que ya estaba solo.
+  x := pg_temp.sitio(co, sup);
+  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
+  perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s);
+  perform pg_temp.mueve(x.p, 'delivery', x.a, 0);
+  n := pg_temp.abiertas(x.p);
+  perform pg_temp.pasan(x.s, 6); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6g entrega con la roja abierta: no se apaga ni nace otra', n = 1 and pg_temp.abiertas(x.p) = 1
+    and (select count(*) from public.alerts a where a.post_id = x.p) = 1);
+  -- Alguien va en camino y todavía no llega: no suena otra.
+  perform pg_temp.como(sup);
+  perform public.site_cover_open(p_site => x.s, p_covered_by => null, p_until => now() + interval '4 hours', p_note => 'Voy a cubrir', p_post => x.p);
+  reset role;
+  perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6h va en camino: ni otra alerta ni suena', (select count(*) from public.alerts a where a.post_id = x.p) = 1
+    and not private.alarm_repeats(pg_temp.roja(x.p)));
+  update public.shifts set cancelled = true where site_id = x.s and notes like 'Cobertura:%';
+  perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'E6h2 cancela y ya no va: la misma roja vuelve a sonar', pg_temp.abiertas(x.p) = 1
+    and (select count(*) from public.alerts a where a.post_id = x.p) = 1 and private.alarm_repeats(pg_temp.roja(x.p)));
   -- Salió, reportó 4 min afuera y calló: no se sabe si volvió. Lo sigue "Sin señales".
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);

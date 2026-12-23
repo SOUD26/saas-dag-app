@@ -29,8 +29,8 @@ begin
   r := pg_temp.t(r, 'F1 fuera del puesto acepta naranja a 6 minutos (2 latidos)', (select orange_s = 360 and red_s = 660 from public.site_alert_timings(s) where kind = 'outside'));
   begin perform public.set_site_alert_timing(s, 'outside', 60, 660); r := pg_temp.t(r, 'F2 menos de 2 latidos se rechaza', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F2 menos de 2 latidos se rechaza', true); end;
-  begin perform public.set_site_alert_timing(s, 'outside', 600, 660); r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', false);
-  exception when sqlstate '22023' then r := pg_temp.t(r, 'F3 el rojo sigue 5 min después del naranja', true); end;
+  begin perform public.set_site_alert_timing(s, 'outside', 600, 720); r := pg_temp.t(r, 'F3 el rojo va al menos un latido (3 min) después del naranja', false);
+  exception when sqlstate '22023' then r := pg_temp.t(r, 'F3 el rojo va al menos un latido (3 min) después del naranja', true); end;
   begin perform public.set_site_alert_timing(s, 'silent', 300, 660); r := pg_temp.t(r, 'F4 sin señales tampoco baja de 2 latidos', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F4 sin señales tampoco baja de 2 latidos', true); end;
   perform public.set_site_alert_timing(s, 'gps', 30, 600);
@@ -38,6 +38,6 @@ begin
   begin perform public.set_site_alert_timing(s, 'gps', 20, 600); r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', false);
   exception when sqlstate '22023' then r := pg_temp.t(r, 'F5 GPS conserva su mínimo de 30 s', true); end;
   reset role;
-  r := pg_temp.t(r, 'F6 el normal de fuera del puesto sigue 10/20 min', (select def_orange = 600 and def_red = 1200 from private.presence_limits('outside')));
+  r := pg_temp.t(r, 'F6 el normal de fuera del puesto es 6/10 min', (select def_orange = 360 and def_red = 600 from private.presence_limits('outside')));
   raise exception E'\nINFORME:\n%', r;
 end $$;

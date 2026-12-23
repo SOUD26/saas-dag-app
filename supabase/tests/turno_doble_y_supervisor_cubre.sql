@@ -171,6 +171,7 @@ end $f$;
 create function pg_temp.ticks() returns void language plpgsql as $f$
 begin
   perform private.relief_tick(); perform private.start_tick(); perform private.shift_end_tick(); perform private.post_short_tick();
+  perform private.cover_arrival_tick();
 end $f$;
 create function pg_temp.entrega(u uuid, p uuid) returns void language plpgsql as $f$
 begin

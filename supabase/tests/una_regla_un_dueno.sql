@@ -28,6 +28,9 @@
 --      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los seis que antes tenían su copia
 --      (quien guarda, la lista, el tablero, los contactos de la alerta, shift_apply y relief_decide) le preguntan. Tampoco decide
 --      nadie por el estado del turno, por su cuenta, que lo cubre (shift_state ... then perform private.shift_cover_do). No ve lo que calcule la app.
+--   R9 "Puesto sin guarda" (R19: un puesto vacío siempre tiene su roja, una sola): la abre y la repite private.post_empty_check, que
+--      le pregunta a private.post_empty si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
+--      cierra un turno. Nadie más inserta ese título.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -104,6 +107,9 @@ declare
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_alerts', 'private.panic_help_tick'];
+  -- R9 (sin ; de por medio: el título va en el mismo insert)
+  pat_vacio constant text := 'insert into public\.alerts\M[^;]*''Puesto sin guarda''|v_title := ''Puesto sin guarda''';
+  duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -179,6 +185,11 @@ begin
     v is null and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                     where n.nspname || '.' || p.proname = any (preguntan_cubrir)) = 6);
 
+  v := pg_temp.usan(pat_vacio, duenas_vacio);
+  r := pg_temp.t(r, 'R9 "Puesto sin guarda" solo la abre private.post_empty_check' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_vacio, duenas_vacio);
+  r := pg_temp.t(r, 'R9 las dos dueñas la siguen abriendo' || coalesce(' (' || v || ')', ''), v is null);
+
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
   create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
   create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
@@ -190,6 +201,8 @@ begin
   r := pg_temp.t(r, 'S5 detecta una copia de crear el pánico', pg_temp.usan(pat_panico, duenas_panico) like '%zz_copia_panico%');
   create function private.zz_copia_causa() returns int language sql as $f$ select count(*)::int from public.alerts a where a.cause_hold $f$;
   r := pg_temp.t(r, 'S6 detecta a quien decide por su cuenta si la causa terminó', pg_temp.usan(pat_causa, duenas_causa) like '%zz_copia_causa%');
+  create function private.zz_copia_vacio() returns void language sql as $f$ insert into public.alerts (company_id, source, severity, title) values (null, 'relief', 'red', 'Puesto sin guarda') $f$;
+  r := pg_temp.t(r, 'S11 detecta a quien abre "Puesto sin guarda" por su cuenta', pg_temp.usan(pat_vacio, duenas_vacio) like '%zz_copia_vacio%');
   -- La regla de cubrir un turno, copiada de las tres formas en que estaba antes.
   foreach v in array array[
     $f$private.cover_allowed(sh.site_id, private.shift_post(sh.id), sh.guard_id) and sh.ends_at > now() - interval '1 hour'$f$,

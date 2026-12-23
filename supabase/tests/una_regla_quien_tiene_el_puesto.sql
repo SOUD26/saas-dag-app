@@ -35,6 +35,9 @@ begin
   ge := pg_temp.mk('guard', co, 'Guarda Entrega', 'reglaunica5');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa Regla', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- El supervisor tiene dónde oír: si no, la roja sube al administrador al nacer y entonces queda por decidir en vez de cerrarse sola.
+  insert into auth.sessions (id, user_id) values (sup, sup);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup);
   insert into public.guard_sites (guard_id, site_id, company_id) values (ga, s, co), (gb, s, co), (gc, s, co), (gd, s, co), (ge, s, co);
   insert into public.site_posts (id, company_id, site_id, name, shift_hours, guards_required) values
     (p1, co, s, 'Garita Regla', 8, 2), (p2, co, s, 'Portón Regla', 8, 1);
@@ -110,11 +113,12 @@ begin
 
   -- ── Cierres ──
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p1, 'delivery', gb, now() - interval '3 minutes');
-  r := pg_temp.t(r, 'D1 al entregar el guarda real se cierra SU alerta y no la del fantasma',
-    (select x.reviewed_at is not null from public.alerts x where x.id = b.id)
+  r := pg_temp.t(r, 'D1 entregar un puesto que ya estaba solo no apaga la roja (R19); la del fantasma tampoco se toca',
+    (select private.relief_case_open(x) and x.severity = 'red' from public.alerts x where x.id = b.id)
     and (select x.reviewed_at is null from public.alerts x where x.id = a.id));
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p1, 'reception', gc, now() - interval '2 minutes');
-  r := pg_temp.t(r, 'D2 al llegar el relevo se cierra la del fantasma aunque su recepción sea de hace 6 días',
+  r := pg_temp.t(r, 'D2 al llegar el relevo se cierran la roja y la del fantasma, aunque su recepción sea de hace 6 días',
+    (select x.reviewed_at is not null from public.alerts x where x.id = b.id) and
     (select x.reviewed_at is not null and x.review_note like '%llegó el relevo%' from public.alerts x where x.id = a.id));
 
   -- ── Falta un guarda en el puesto (pide 2, hay 1) ──
@@ -188,8 +192,8 @@ begin
   r := pg_temp.t(r, 'I3 con 0 guardas "Falta un guarda" se cierra sola (queda la roja)',
     (select x.reviewed_at is not null from public.alerts x where x.id = falta));
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p3, 'delivery', gf);
-  r := pg_temp.t(r, 'I4 al entregar, la roja se cierra sola',
-    (select x.reviewed_at is not null from public.alerts x where x.source_id = md5(rf::text || '|left')::uuid));
+  r := pg_temp.t(r, 'I4 entrega y no hay nadie más: la roja sigue abierta (R19)',
+    (select private.relief_case_open(x) from public.alerts x where x.source_id = md5(rf::text || '|left')::uuid));
 
   -- ── (F2) Un naranja del mismo guarda se junta con su amarillo SIN cambiarle el título: entregar lo sigue cerrando ──
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p4, 'reception', gh, now() - interval '9 hours');
@@ -215,7 +219,11 @@ begin
     (select count(*) from public.alerts x where x.post_id = p5) = 1
     and (select x.severity = 'red' and x.title = 'Puesto sin guarda' from public.alerts x where x.id = host));
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p5, 'delivery', gi);
-  r := pg_temp.t(r, 'K2 al entregar se cierra aunque la llave de la fila sea otra',
+  r := pg_temp.t(r, 'K2 entrega el puesto que ya estaba solo: sigue abierta y no nace otra (R19)',
+    (select private.relief_case_open(x) from public.alerts x where x.id = host)
+    and (select count(*) from public.alerts x where x.post_id = p5) = 1);
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id) values (co, s, p5, 'reception', gh);
+  r := pg_temp.t(r, 'K3 al recibir otro se cierra aunque la llave de la fila sea otra',
     (select x.reviewed_at is not null from public.alerts x where x.id = host));
 
   -- ── (F3) Turno programado de 24 h en un puesto de 12: no se libera antes de que salga la roja ──
@@ -231,8 +239,8 @@ begin
   j := private.shift_rules_tick();
   r := pg_temp.t(r, 'L2 pasados 30 min del fin: primero sale la roja con "terminó su turno" y después se libera',
     exists (select 1 from public.alerts x join public.alert_messages m on m.alert_id = x.id
-             where x.post_id = p6 and x.severity = 'red' and x.title = 'Puesto sin guarda' and x.detail like '%debía terminar a las%'
-               and m.body like '%terminó su turno%')
+             where x.post_id = p6 and x.severity = 'red' and x.title = 'Puesto sin guarda' and x.detail like '%terminó su turno%'
+               and m.body like '%debía terminar a las%')
     and exists (select 1 from public.post_holder_ends e where e.reception_id = rj and e.reason = 'abandoned'));
 
   -- La tarea de cada minuto corre completa
