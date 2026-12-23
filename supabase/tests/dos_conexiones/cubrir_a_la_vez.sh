@@ -7,7 +7,11 @@
 #   D1. Mandar a otro y "No puedo llegar" casi a la vez (caso 4 del revisor): el envío no nace anulado.
 #   D2. Tarjeta de relevo y cambio por el puesto a la vez (caso 5): nadie recibe "deadlock".
 #   D4. Llegar a la vez que "No puedo llegar" o que lo cambian por otra persona: nadie recibe "deadlock".
-#   D3. Parejas de acciones al azar a la vez, en puestos de 1 y 2: después de cada pareja se cumplen las reglas
+#   D5. Un guarda RECIBE el puesto justo cuando corre el reloj (caso 1 de la 5.ª vuelta): el reloj no pisa el "Cubierto"
+#       con una roja.
+#   D6. El reloj de llegadas y el de la regla a la vez, con 15 coberturas vencidas (caso 3 de la 5.ª vuelta): ninguno
+#       se queda esperando al otro.
+#   D3. Parejas de acciones al azar a la vez (incluye recibir el puesto y el reloj), en puestos de 1 y 2: después de cada pareja se cumplen las reglas
 #       (ninguna alerta "en camino" sin nadie yendo, ninguna roja sin subir, nunca más gente que el cupo) y ninguna
 #       acción revienta con un error que no sea un rechazo dicho en palabras.
 set -u
@@ -48,7 +52,8 @@ SQL
 }
 # Una acción como esa persona, en su propia conexión. \$1 = quién, \$2 = espera antes (s), \$3 = sql. Sale "ok" o el error.
 como() {
-  psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
+  if [ "$1" = "-" ]; then { sleep "$2"; q -c "$3" >/dev/null && echo ok; } 2>&1 | grep -E "ERROR|^ok" | head -1; return; fi
+  psql "$DB" -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=verbose 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
 begin;
 select set_config('request.jwt.claims', json_build_object('sub', '$1', 'role', 'authenticated')::text, false) \gset z_
 set role authenticated;
@@ -72,9 +77,18 @@ reglas() {
      where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
        and a.case_state = 'open' and not private.alert_cause_over(a)
     union all
+    select 'roja de ya no va nadie con un guarda que recibió el puesto' from public.alerts a
+     where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
+       and a.case_state <> 'closed'
+       and exists (select 1 from private.post_guards('$GARITA') g where g.counts and (g.ends_at is null or g.ends_at > now()))
+    union all
     select 'van ' || count(*) || ' y el cupo es $1' from private.post_on_way('$S', '$GARITA') having count(*) > $1) z"
 }
-malo() { echo "$1" | grep -E "ERROR" | grep -vE "ya va en camino|no hay nada que cubrir|Usted no va en camino|ya marcó su llegada|Esa persona ya tiene un turno|ya terminó|no autorizado|Monitoreo no cubre|no hay relevo pendiente|Todavía no hay alerta|ninguna alerta|Este turno ya no se puede cubrir|ya no existe|fue cancelado|Ese es el guarda del turno" ; }
+# Un rechazo dicho en palabras a quien tocó (sin permiso 42501, dato que no vale 22023, "ya va alguien" CV001, regla del
+# negocio P0001) es una respuesta correcta. Cualquier otro error (interbloqueo 40P01, una restricción de la base que
+# reventó, un fallo interno) es una falla. Se decide por el CÓDIGO del error, no por una lista de textos: con la lista,
+# un rechazo correcto que no estaba anotado ("Usted no está cubriendo este turno.") hacía fallar la prueba a ratos.
+malo() { echo "$1" | grep -E "ERROR" | grep -vE "ERROR:  (42501|22023|CV001|P0001):" ; }
 
 # ── D1: mandar a otro y "No puedo llegar" casi a la vez. La petición que manda EMPIEZA antes y guarda después.
 ok=1; det=""
@@ -130,11 +144,60 @@ for i in 1 2 3 4 5 6; do
 done
 t "D4 llegar a la vez que \"No puedo llegar\" o que lo cambian: ninguna petición se queda esperando a la otra$det" $ok
 
+# ── D5: Sahir va a cubrir y el relevo RECIBE el puesto justo cuando corre el reloj. La recepción tarda en guardarse
+# (1 s) y el reloj arranca en medio. El puesto tiene guarda: la alerta no puede quedar roja "ya no va nadie".
+ok=1; det=""
+for i in 1 2 3; do
+  sitio 1 1
+  B="$(q -c "select guard_id from public.shifts where id = '$TURNO'")"
+  q -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$B', '$S', '$CO') on conflict do nothing" >/dev/null
+  a="$(como "$SUP" 0 "select public.shift_cover('$TURNO', null, null, 'Voy yo', now() + interval '10 minutes')")"
+  como "$B" 0 "select count(*) from public.record_handover(p_client_id => gen_random_uuid(), p_post_id => '$GARITA', p_kind => 'reception', p_items => '[]'::jsonb) \gset h_
+select pg_sleep(1)" > "$TMP/a" &
+  sleep 0.4
+  q -c "select private.cover_alert_tick() + private.cover_arrival_tick()" > "$TMP/b"
+  wait; relojes
+  m="$(reglas 1)"
+  tiene="$(q -c "select count(*) from private.post_guards('$GARITA') g where g.counts and g.guard_id = '$B'")"
+  if [ -n "$m" ] || [ "$tiene" != "1" ] || [ "$a" != "ok" ] || [ "$(cat "$TMP/a")" != "ok" ] || grep -q ERROR "$TMP/b"; then
+    ok=0; det=" (vuelta $i: $m; cubre=$a; recibe=$(cut -c1-120 "$TMP/a"); reloj=$(cut -c1-120 "$TMP/b"); tiene el puesto=$tiene)"
+  fi
+done
+t "D5 un guarda recibe el puesto justo cuando corre el reloj: la alerta no queda roja con el guarda ahí$det" $ok
+
+# ── D6: 15 sitios con quien iba a cubrir ya fuera de su hora, y los dos repasos del reloj a la vez.
+ok=1; det=""
+for i in 1 2; do
+  qs >/dev/null <<SQL
+    do \$\$ declare x record; i int; v text; begin
+      for i in 1..15 loop
+        select * into x from pg_temp.vacio('$CO', '$SUP', '$SUP2');
+        v := pg_temp.manda('$SUP', x.s, x.garita, x.pedro);
+      end loop; end \$\$;
+    set session_replication_role = replica;
+    update public.shift_events set happened_at = now() - interval '2 hours', cover_from = now() - interval '2 hours'
+     where event = 'covered' and company_id = '$CO' and needs_arrival and happened_at > now() - interval '5 minutes';
+    update public.shift_cover_eta e set eta = now() - interval '1 hour' from public.shift_events x
+     where x.id = e.event_id and x.company_id = '$CO';
+    select 1;
+SQL
+  q -c "select private.cover_alert_tick()" > "$TMP/a" &
+  q -c "select private.cover_arrival_tick()" > "$TMP/b"
+  wait
+  if grep -q "ERROR" "$TMP/a" "$TMP/b"; then ok=0; det=" (vuelta $i: regla=$(cut -c1-100 "$TMP/a"); llegadas=$(cut -c1-100 "$TMP/b"))"; fi
+  relojes
+done
+t "D6 el reloj de llegadas y el de la regla a la vez, con 15 coberturas vencidas: ninguno se queda esperando al otro$det" $ok
+
 # ── D3: parejas de acciones al azar, a la vez.
 accion() { # deja en ACC_QUIEN y ACC_SQL una acción al azar
   local g rep; g="$([ $((RANDOM % 2)) = 0 ] && echo "'$PEDRO'" || echo "'$JUAN'")"; rep="$([ $((RANDOM % 2)) = 0 ] && echo true || echo false)"
   local quien; case $((RANDOM % 3)) in 0) quien="$SUP";; 1) quien="$SUP2";; *) quien="$ADM";; esac
-  case $((RANDOM % 6)) in
+  case $((RANDOM % 8)) in
+    6) # El relevo recibe el puesto (si hay relevo); si no, corre el reloj.
+       if [ "$TURNO" != "-" ]; then ACC_QUIEN="$RELEVO"; ACC_SQL="select count(*) from public.record_handover(p_client_id => gen_random_uuid(), p_post_id => '$GARITA', p_kind => 'reception', p_items => '[]'::jsonb)"
+       else ACC_QUIEN="-"; ACC_SQL="select private.cover_arrival_tick()"; fi;;
+    7) ACC_QUIEN="-"; ACC_SQL="select private.cover_arrival_tick()";;
     0|1) ACC_QUIEN="$quien"; ACC_SQL="select public.site_cover_open(p_site => '$S', p_covered_by => $g, p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => $rep)";;
     2) if [ "$TURNO" != "-" ]; then ACC_QUIEN="$quien"; ACC_SQL="select public.shift_cover('$TURNO', $g, null, 'Lo mando yo', now() + interval '10 minutes', $rep)"
        else ACC_QUIEN="$quien"; ACC_SQL="select public.relief_decide('$GARITA', 'supervisor', 'voy yo', $rep)"; fi;;
@@ -150,6 +213,11 @@ for cupo in 1 2; do
   ok=1; det=""; n=0
   for ronda in 1 2 3 4 5; do
     sitio $cupo $((ronda % 2))
+    RELEVO="-"
+    if [ "$TURNO" != "-" ]; then
+      RELEVO="$(q -c "select guard_id from public.shifts where id = '$TURNO'")"
+      q -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$RELEVO', '$S', '$CO') on conflict do nothing" >/dev/null
+    fi
     for par in 1 2 3 4; do
       accion; q1="$ACC_QUIEN"; s1="$ACC_SQL"; accion; q2="$ACC_QUIEN"; s2="$ACC_SQL"
       como "$q1" 0.1 "$s1" > "$TMP/a" &
@@ -164,5 +232,15 @@ for cupo in 1 2; do
   done
   t "D3 puesto de $cupo: $n parejas de acciones al azar a la vez, las reglas se cumplen después de cada una$det" $ok
 done
+
+# Lo que dejó esta prueba queda apagado (es una réplica de pruebas): sin esto, cada corrida deja turnos, alertas y
+# coberturas vivas que los relojes de la corrida siguiente vuelven a recorrer, y la prueba se hace más lenta cada vez.
+q >/dev/null <<SQL
+  set session_replication_role = replica;
+  update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where company_id = '$CO' and resolved_at is null;
+  update public.shifts set cancelled = true where company_id = '$CO' and not cancelled;
+  update public.sites set active = false where company_id = '$CO';
+  update public.site_posts set active = false where company_id = '$CO';
+SQL
 
 echo "INFORME:$r"

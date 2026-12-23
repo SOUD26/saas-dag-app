@@ -3,14 +3,18 @@
 -- Aquí se mezclan al azar, en puestos de 1 y de 2 guardas: mandar por el puesto, por el turno y por la tarjeta de
 -- relevo (con y sin confirmar el cambio), "No puedo llegar" (de ahora y guardado sin señal), llegar (ahora y con el
 -- aviso atrasado, de quien sigue yendo y de quien ya fue cambiado), que venza la hora,
--- que termine o cancelen el turno que se cubría. Después de CADA paso corren los relojes y se comprueba SIEMPRE:
+-- que termine o cancelen el turno que se cubría, que el relevo RECIBA el puesto y que el puesto deje de pedir guarda
+-- a esa hora (5.ª vuelta). Después de CADA paso corren los relojes y se comprueba SIEMPRE:
 --   I1. ninguna alerta dice "en camino" sin alguien yendo a tiempo a ese puesto;
 --   I2. nadie deja de ir sin enterarse: o llegó, o lo avisó él mismo, o recibió su aviso ("Ya no vaya", "ya está otro",
 --       "su ida ya no cuenta");
 --   I3. ninguna roja de "ya no va nadie" se queda con los supervisores: el caso pasó al administrador y a monitoreo;
 --   I4. nunca van más personas en camino que el cupo del puesto;
 --   I5. lo que dice el puesto (private.post_on_way) y lo que ve cada persona en su pantalla (private.cover_on_way) coinciden;
---   I6. ningún paso revienta con un error que no sea un rechazo dicho en palabras.
+--   I6. ningún paso revienta con un error que no sea un rechazo dicho en palabras;
+--   I7. con un guarda que recibió el puesto y está en su turno, ninguna alerta queda roja "ya no va nadie";
+--   I8. en un puesto que a esa hora ya no pide guarda (R19), nada vuelve a rojo;
+--   I9. nada dice "el puesto sigue sin guarda" con un guarda todavía en el puesto.
 -- La semilla es fija: si falla, el informe dice la ronda y el paso, y se repite igual. Las dos conexiones a la vez
 -- están en supabase/tests/dos_conexiones/cubrir_a_la_vez.sh. Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -195,6 +199,19 @@ begin
     return v;
   end;
 end $f$;
+-- El guarda recibe el puesto. Devuelve null si guardó; si no, "CÓDIGO|mensaje".
+create function pg_temp.recibe(quien uuid, p_post uuid) returns text language plpgsql as $f$
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => p_post, p_kind => 'reception', p_items => '[]'::jsonb);
+  exception when others then
+    reset role;
+    return sqlstate || '|' || sqlerrm;
+  end;
+  reset role;
+  return null;
+end $f$;
 -- Quiénes van en camino a ese puesto, con su evento.
 create function pg_temp.van(p_site uuid, p_post uuid) returns table (ev uuid, u uuid, sh uuid, late boolean) language sql as $f$
   select o.event_id, o.user_id, o.shift_id, o.late from private.post_on_way(p_site, p_post) o $f$;
@@ -206,7 +223,7 @@ declare
   x record; r text := ''; v text; j jsonb; q record; a record;
   v_cupo int; v_ronda int; v_paso int; v_act int; v_quien uuid; v_guarda uuid; v_rep boolean; v_turno uuid;
   v_antes jsonb; v_log text; v_mal text; v_n int; v_pasos int := 0; v_rondas int := 0;
-  manda uuid[]; gente uuid[];
+  manda uuid[]; gente uuid[]; v_rojas int; v_dicen int;
 begin
   perform setseed(0.213);
   insert into public.companies (id, name) values (co, 'Empresa Al Azar');
@@ -229,7 +246,9 @@ begin
       v_log := '';
       for v_paso in 1..14 loop
         select coalesce(jsonb_agg(jsonb_build_object('ev', w.ev, 'u', w.u)), '[]'::jsonb) into v_antes from pg_temp.van(x.s, x.garita) w;
-        v_act := 1 + floor(random() * 10)::int;
+        select count(*) filter (where m.body like 'Vuelve a rojo:%'), count(*) filter (where m.body like '%sigue sin guarda%')
+          into v_rojas, v_dicen from public.alert_messages m where m.site_id = x.s;
+        v_act := 1 + floor(random() * 12)::int;
         v_quien := manda[1 + floor(random() * 4)::int];
         v_guarda := (array[x.pedro, x.juan, null])[1 + floor(random() * 3)::int];
         v_rep := random() < 0.5;
@@ -281,6 +300,19 @@ begin
               v_log := v_log || format(' %s:llegó-atrasado(%s)', v_paso, coalesce(left(v, 5), 'ok'));
             end if;
           end if;
+        elsif v_act = 11 then
+          -- el relevo recibe el puesto (si hay relevo en esta ronda)
+          if v_turno is not null then
+            insert into public.guard_sites (guard_id, site_id, company_id)
+            select sh.guard_id, x.s, co from public.shifts sh where sh.id = v_turno on conflict do nothing;
+            v := pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = v_turno), x.garita);
+            v_log := v_log || format(' %s:recibe(%s)', v_paso, coalesce(left(v, 5), 'ok'));
+          end if;
+        elsif v_act = 12 then
+          -- el puesto deja de pedir guarda a esta hora (su horario es más tarde); vale cuando no corre ningún turno
+          update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
+                                       cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
+          v_log := v_log || format(' %s:cierra', v_paso);
         elsif v_act = 9 then
           -- pasa el tiempo: poco, o lo bastante para que venza la hora de llegada
           perform pg_temp.pasan(x.s, (array[1, 20, 70])[1 + floor(random() * 3)::int]);
@@ -306,7 +338,7 @@ begin
         end if;
         v_pasos := v_pasos + 1;
         -- I6: un rechazo se dice en palabras (dato inválido, sin permiso, "ya va alguien"); cualquier otro error es una falla.
-        if v is not null and left(v, 5) not in ('22023', '42501', 'CV001') then
+        if v is not null and left(v, 5) not in ('22023', '42501', 'CV001', 'P0001') then
           v_mal := coalesce(v_mal, format('I6 ronda %s paso %s: %s ·%s', v_ronda, v_paso, v, v_log));
         end if;
         perform pg_temp.relojes();
@@ -324,7 +356,9 @@ begin
              and not exists (select 1 from public.shift_events ce where ce.event = 'cover_ended' and ce.ref_id = a.ev and ce.actor_id = a.u)
              and not exists (select 1 from public.push_outbox o where o.user_id = a.u
                                and (o.dedupe_key = 'cover_off:' || a.ev::text or o.dedupe_key = 'cover_lapsed:' || a.ev::text
-                                    or o.dedupe_key like 'cover_kept:' || a.ev::text || ':%')) then
+                                    or o.dedupe_key like 'cover_kept:' || a.ev::text || ':%'
+                                    -- un guarda recibió el puesto y lo liberó: "✅ X ya está en el sitio… queda libre"
+                                    or o.title like '✅ % ya está en %' and o.body like '%queda libre%')) then
             v_mal := coalesce(v_mal, format('I2 ronda %s paso %s: %s dejó de ir sin aviso ·%s', v_ronda, v_paso,
                        (select full_name from public.profiles where id = a.u), v_log));
           end if;
@@ -342,10 +376,26 @@ begin
          where exists (select 1 from pg_temp.van(x.s, x.garita) w where w.u = g)
                is distinct from exists (select 1 from private.cover_on_way(g) c where c.site_id = x.s);
         if v_n > 0 then v_mal := coalesce(v_mal, format('I5 ronda %s paso %s: el puesto y la pantalla de la persona no dicen lo mismo ·%s', v_ronda, v_paso, v_log)); end if;
+        -- I7
+        select count(*) into v_n from public.alerts al
+         where al.site_id = x.s and al.source in ('relief', 'late_start') and al.cover_state = 'tarde' and al.resolved_at is null
+           and al.case_state <> 'closed'
+           and exists (select 1 from private.post_guards(x.garita) g where g.counts and (g.ends_at is null or g.ends_at > now()));
+        if v_n > 0 then v_mal := coalesce(v_mal, format('I7 ronda %s paso %s: roja "ya no va nadie" con un guarda que recibió el puesto ·%s', v_ronda, v_paso, v_log)); end if;
+        -- I8
+        if not private.post_needs_guard(x.garita)
+           and (select count(*) from public.alert_messages m where m.site_id = x.s and m.body like 'Vuelve a rojo:%') > v_rojas then
+          v_mal := coalesce(v_mal, format('I8 ronda %s paso %s: volvió a rojo un puesto que ya no pide guarda ·%s', v_ronda, v_paso, v_log));
+        end if;
+        -- I9
+        if exists (select 1 from private.post_guards(x.garita) g where g.counts)
+           and (select count(*) from public.alert_messages m where m.site_id = x.s and m.body like '%sigue sin guarda%') > v_dicen then
+          v_mal := coalesce(v_mal, format('I9 ronda %s paso %s: dice "sigue sin guarda" con un guarda en el puesto ·%s', v_ronda, v_paso, v_log));
+        end if;
       end loop;
       v_rondas := v_rondas + 1;
     end loop;
-    r := pg_temp.t(r, format('AZ puesto de %s: 12 rondas de 14 pasos al azar, las 6 reglas se cumplen después de cada paso%s', v_cupo,
+    r := pg_temp.t(r, format('AZ puesto de %s: 12 rondas de 14 pasos al azar, las 9 reglas se cumplen después de cada paso%s', v_cupo,
                              coalesce(' (' || v_mal || ')', '')), v_mal is null);
   end loop;
   r := pg_temp.t(r, format('AZ se corrieron %s pasos en %s rondas', v_pasos, v_rondas), v_pasos = 336);

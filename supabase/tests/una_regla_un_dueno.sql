@@ -31,7 +31,7 @@
 --      el código del rechazo (CV001) ni decide por su cuenta que monitoreo puede mandar.
 --   R10 "¿Qué dice la alerta del puesto sobre quién va en camino?" (23 dic, 5.ª vuelta del PR 213): dueña
 --      private.cover_alert_sync, que lee de private.post_on_way. La persona anotada en la alerta es solo lo que se muestra.
---      La llaman "No puedo llegar" y el reloj private.cover_alert_tick (tarea 'cover-alert'). Solo ella y el reloj de
+--      La llaman "No puedo llegar" y private.cover_alert_tick, que corre dentro del reloj de llegadas (tarea 'cover-arrival'): un solo reloj. Solo ella y el reloj de
 --      llegadas devuelven a rojo una alerta que estaba "en camino". Todo lo que cambia quién va toma el mismo candado,
 --      en el mismo orden (private.cover_lock). La llegada tiene una sola dueña (private.cover_arrived_apply).
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
@@ -116,7 +116,8 @@ declare
   preguntan_camino constant text[] := array['private.shift_cover_do', 'private.cover_to_replace', 'public.relief_decide', 'private.cover_alert_sync'];
   preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json', 'public.site_cover_options'];
   -- R10
-  toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep'];
+  toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep',
+                                          'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -273,8 +274,19 @@ begin
   r := pg_temp.t(r, 'R10 la dueña lee quién va de private.post_on_way, no de la persona anotada en la alerta',
     (select p.prosrc ~ '\mpost_on_way\s*\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
-  r := pg_temp.t(r, 'R10 el reloj de la regla está programado cada minuto',
-    exists (select 1 from cron.job j where j.jobname = 'cover-alert' and j.command like '%private.cover_alert_tick()%'));
+  r := pg_temp.t(r, 'R10 un solo reloj para quien iba a cubrir: el de las llegadas llama al de la regla, y no hay otra tarea que lo llame',
+    exists (select 1 from cron.job j where j.jobname = 'cover-arrival' and j.command like '%private.cover_arrival_tick()%')
+    and pg_temp.sobran('\mcover_alert_tick\s*\(', array['private.cover_arrival_tick']) is null
+    and not exists (select 1 from cron.job j where j.command ~ 'cover_alert_tick'));
+  r := pg_temp.t(r, 'R10 la dueña vuelve a leer la alerta después de tomarla (no decide con una copia de antes)',
+    (select p.prosrc ~ 'for update;\s*select x\.\* into a from private\.cover_alert_rows' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
+  r := pg_temp.t(r, 'R10 qué se dice del puesto cuando deja de ir quien iba lo dice una sola función, que mira quién está: la dueña no lo escribe por su cuenta',
+    (select p.prosrc ~ '\mpost_guards\s*\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_gap_text')
+    and pg_temp.sobran('\mcover_gap_text\s*\(', array['private.cover_alert_sync']) is null
+    and (select p.prosrc !~* 'sin guarda' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
+  r := pg_temp.t(r, 'R10 la dueña pregunta si el puesto todavía pide guarda (R19)',
+    (select p.prosrc ~ '\mpost_needs_guard\s*\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
   v := pg_temp.sobran('\mcover_lock\s*\(', toman_candado);
   r := pg_temp.t(r, 'R10 todo lo que cambia quién va toma el candado' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('hashtextextended\s*\(\s*''cover:', array['private.cover_lock']);
