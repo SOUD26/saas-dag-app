@@ -1,14 +1,34 @@
 #!/usr/bin/env bash
 # Candado de Condominios (Isaac, 2026-12-18).
 # Uso: candado-condominio.sh <rama> <tiene_etiqueta_compartido: true|false>  (lista de archivos por stdin, uno por línea)
-# Solo vigila ramas condo/*. Cualquier otra rama pasa sin revisar.
+# Aplica a un PR de Condominios. Lo es por lo que TOCA, no por cómo se llama la rama (H-35 de la auditoría: con otro
+# nombre de rama pasaba todo): basta un archivo de código de Condominios (es_codigo_condo). Una rama condo/* también lo
+# es siempre, aunque todavía no toque nada suyo. Cualquier otro PR pasa sin revisar.
 set -u
 rama="${1:-}"; compartido="${2:-false}"
-case "$rama" in condo/*) ;; *) echo "Rama '$rama': no es condo/*, el candado no aplica."; exit 0 ;; esac
 
-# Lo que SÍ puede tocar una rama condo/* (su carpeta, sus migraciones, sus pruebas y sus documentos).
+# Código del módulo: tocar uno de estos convierte el PR en "de Condominios". Los documentos no cuentan (un PR de
+# Seguridad puede corregir un documento de Condominios sin volverse de Condominios).
+es_codigo_condo() { case "$1" in
+  lib/condominio/*|test/condominio/*|supabase/tests/condo*|supabase/migrations/*_condo_*.sql) return 0 ;;
+esac; return 1; }
+
+archivos=$(cat)
+aplica=""
+case "$rama" in condo/*) aplica="la rama es condo/*" ;; esac
+if [ -z "$aplica" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] && es_codigo_condo "$f" && { aplica="toca código de Condominios ($f)"; break; }
+  done <<< "$archivos"
+fi
+if [ -z "$aplica" ]; then echo "Este PR no toca código de Condominios y la rama '$rama' no es condo/*: el candado no aplica."; exit 0; fi
+echo "Candado de Condominios: aplica porque $aplica."
+
+# Lo que SÍ puede tocar un PR de Condominios (su carpeta, sus migraciones, sus pruebas y sus documentos).
+# lib/screens/condo/ son sus pantallas de antes de la regla de módulos (CLAUDE.md: se quedan ahí hasta su PR de mudanza):
+# son suyas, pero tocarlas no convierte en "de Condominios" a un PR de Seguridad que las ajuste.
 es_propio() { case "$1" in
-  lib/condominio/*|test/condominio/*|docs/condominio/*|supabase/tests/condo*|supabase/migrations/*_condo_*.sql) return 0 ;;
+  lib/screens/condo/*|lib/condominio/*|test/condominio/*|docs/condominio/*|supabase/tests/condo*|supabase/migrations/*_condo_*.sql) return 0 ;;
 esac; return 1; }
 
 # Compartido: solo con contrato escrito y la etiqueta "compartido-con-contrato".
@@ -29,7 +49,7 @@ while IFS= read -r f; do
   elif es_compartido "$f"; then compartidos="$compartidos$f"$'\n'
   else malos="$malos$f"$'\n'   # Seguridad, pruebas e2e, CI: no se toca desde Condominios
   fi
-done
+done <<< "$archivos"
 
 fallo=0
 if [ -n "$malos" ]; then

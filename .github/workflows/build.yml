@@ -12,13 +12,11 @@ on:
     branches: [app-login, main]
     paths-ignore:
       - 'README.md'
-  # Revisión rápida de cada pull request (no compila ni publica nada).
-  # Sin 'supabase/**' aquí tampoco: la regla de rama exige el chequeo `build`, y un PR solo de base de datos
-  # se quedaba esperándolo para siempre (2026-12-17).
+  # Revisión de cada pull request: analiza, prueba y compila web y APK, sin firmar ni publicar nada.
+  # Sin filtro de rutas: la regla de rama exige el chequeo `build`, y un PR que no lo dispara se queda esperándolo
+  # para siempre (pasó con un PR solo de base de datos, 2026-12-17; lo vigila ci/barrera/obligatorios.py).
   pull_request:
     branches: [app-login, main]
-    paths-ignore:
-      - 'README.md'
 
 permissions:
   contents: write
@@ -28,6 +26,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Orden al fusionar en app-login: build (compila) y staging-sonda a la vez; luego staging, migrate (base real),
+  # publicar y revision-real. Nada toca una base si la app no compiló, y nada se publica si la real no se migró.
+  #
   # 0) Sonda: ¿el staging contesta? El staging es una instancia Free que se cuelga horas bajo carga
   # (2026-12-21: más de 2 h sin aceptar conexiones). Un staging INALCANZABLE no debe frenar la publicación a la real
   # (decisión de Isaac, 2026-12-21). "Inalcanzable" = no conecta O no responde una consulta de prueba en 15 s (ci/sonda-staging.sh:
@@ -71,22 +72,26 @@ jobs:
             echo "## ⚠️ Staging inalcanzable: migraciones y funciones NO probadas en staging" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # 1) Las migraciones van PRIMERO al staging (copia de la base real). Si fallan ahí, no se toca la real.
+  # 2) Las migraciones van PRIMERO al staging (copia de la base real). Si fallan ahí, no se toca la real.
+  # Espera a `build`: si la app no compila o una prueba falla, no se migra ninguna base (H-33).
   staging:
-    needs: staging-sonda
+    needs: [staging-sonda, build]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging-sonda.outputs.alcanzable == 'true' }}
     uses: ./.github/workflows/staging.yml
     with:
       accion: aplicar
     secrets: inherit
 
-  # 2) Aplica las migraciones nuevas a la base REAL ANTES de publicar la web y el APK.
-  # Solo en app-login y solo si el staging pasó. Si falla, 'build' no corre y no se publica nada.
+  # 3) Aplica las migraciones nuevas a la base REAL: DESPUÉS de compilar (`build`) y ANTES de publicar (`publicar`).
+  # Solo en app-login, solo si la app compiló y solo si el staging pasó. Si falla, `publicar` no corre.
+  # Antes la real se migraba primero y se compilaba después: una compilación rota dejaba la base nueva con la app vieja
+  # publicada (H-33; pasó el 2026-12-19 y con el PR 168).
   migrate:
-    needs: [staging-sonda, staging]
+    needs: [staging-sonda, staging, build]
     # Pasa si el staging aplicó bien, o si la sonda dijo que el staging está inalcanzable (staging se salta).
     # Si el staging contestó y FALLÓ (migración mala), result == 'failure' y no se toca la real.
-    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && (needs.staging.result == 'success' || (needs.staging.result == 'skipped' && needs.staging-sonda.outputs.alcanzable == 'false'))) || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
+    # `build` tiene que haber pasado: sin eso, un staging "saltado" porque la compilación falló contaría como inalcanzable.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.build.result == 'success' && (needs.staging.result == 'success' || (needs.staging.result == 'skipped' && needs.staging-sonda.outputs.alcanzable == 'false'))) || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -174,7 +179,7 @@ jobs:
         run: |
           echo "::warning::Falta el secreto CRON_WATCH_URL. Si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
 
-  # 3) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
+  # 4) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
   comparar-esquemas:
     needs: [staging, migrate]
     if: ${{ !cancelled() && needs.migrate.result == 'success' && needs.staging.result == 'success' && github.event_name == 'push' }}
@@ -183,18 +188,16 @@ jobs:
       accion: comparar
     secrets: inherit
 
+  # 1) Analiza, prueba y compila web y APK. No depende de nada ni toca ninguna base: en un PR es el chequeo obligatorio
+  # `build`; al fusionar es el primer paso, y de él cuelgan las migraciones (`staging`, `migrate`) y la publicación (`publicar`).
+  # Lo compilado viaja a `publicar` como archivos del flujo (saas-dag-apk y saas-dag-web): se publica lo mismo que se probó.
   build:
-    needs: [staging-sonda, staging, migrate]
-    # Corre si migrate pasó, o si no aplicaba (PR, main, ejecución manual). Nunca si el staging falló.
-    if: ${{ !cancelled() && !inputs.solo_probar_migraciones && needs.staging-sonda.result != 'failure' && needs.staging.result != 'failure' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
+    if: ${{ !inputs.solo_probar_migraciones }}
     runs-on: ubuntu-latest
     # bash con pipefail: si "flutter build ... | tee" falla, el paso falla ahí mismo (no más adelante).
     defaults:
       run:
         shell: bash
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
     steps:
       - uses: actions/checkout@v4
         with:
@@ -312,66 +315,20 @@ jobs:
           cd android
           ./gradlew :app:testDebugUnitTest --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
 
-      # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
-      # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
-      - name: Armar sitio (web + enlaces al APK)
-        if: ${{ github.event_name != 'pull_request' }}
-        run: |
-          mkdir -p site
-          cp -r build/web/. site/
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/apk"
-          {
-            echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
-            echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
-          } > site/_redirects
-          # Sin caché para los archivos de la app: cada publicación se ve al abrir la página
-          # (antes el service worker mostraba la versión vieja hasta recargar dos veces).
-          {
-            echo "/"
-            echo "  Cache-Control: no-cache"
-            echo "/index.html"
-            echo "  Cache-Control: no-cache"
-            echo "/flutter_bootstrap.js"
-            echo "  Cache-Control: no-cache"
-            echo "/flutter_service_worker.js"
-            echo "  Cache-Control: no-cache"
-            echo "/main.dart.js"
-            echo "  Cache-Control: no-cache"
-            echo "/version.json"
-            echo "  Cache-Control: no-cache"
-          } > site/_headers
-          ls -la build/app/outputs/flutter-apk/
-
-      - name: Publicar APK en GitHub Releases
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /tmp/saas-dag.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk /tmp/saas-dag-32bits.apk
-          if ! gh release view apk >/dev/null 2>&1; then
-            gh release create apk --title "App Android (última versión)" \
-              --notes "Se actualiza sola con cada compilación. Teléfonos normales: saas-dag.apk. Teléfonos viejos o de 32 bits: saas-dag-32bits.apk."
-          fi
-          gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
-
+      # Lo compilado se entrega a `publicar`. Si falta un archivo, falla aquí y no se migra ninguna base.
       - uses: actions/upload-artifact@v4
         if: ${{ github.event_name != 'pull_request' }}
         with:
           name: saas-dag-apk
           path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: ${{ github.event_name != 'pull_request' }}
         with:
           name: saas-dag-web
           path: build/web
-
-      - name: Publicar en Cloudflare Pages
-        if: ${{ github.event_name != 'pull_request' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
-        run: |
-          npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
-          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g' | tee ci-logs/05-deploy.txt
+          if-no-files-found: error
 
       - name: Guardar carpetas android/web generadas
         if: ${{ success() && github.event_name != 'pull_request' }}
@@ -401,12 +358,88 @@ jobs:
           git commit -m "logs del build" --quiet
           git push -f origin HEAD:"$LOGS_BRANCH"
 
+  # 5) Publica la web y el APK que compiló `build`, con la base real ya migrada. No compila nada.
+  # En app-login solo corre si `migrate` pasó. En `main` o lanzado a mano no hay migración (migrate se salta) y publica igual que antes.
+  publicar:
+    needs: [build, migrate]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.solo_probar_migraciones && needs.build.result == 'success' && (needs.migrate.result == 'success' || (needs.migrate.result == 'skipped' && !(github.event_name == 'push' && github.ref == 'refs/heads/app-login'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: saas-dag-apk
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: saas-dag-web
+          path: web
+
+      # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
+      # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
+      - name: Armar sitio (web + enlaces al APK)
+        run: |
+          # Sin estos archivos no hay nada que publicar: se frena aquí, antes de tocar la web o el APK publicados.
+          for f in web/index.html web/main.dart.js apk/app-arm64-v8a-release.apk apk/app-armeabi-v7a-release.apk; do
+            [ -s "$f" ] || { echo "::error::Falta $f en lo que entregó build: no se publica nada."; exit 1; }
+          done
+          mkdir -p site
+          cp -r web/. site/
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/apk"
+          {
+            echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
+            echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
+          } > site/_redirects
+          # Sin caché para los archivos de la app: cada publicación se ve al abrir la página
+          # (antes el service worker mostraba la versión vieja hasta recargar dos veces).
+          {
+            echo "/"
+            echo "  Cache-Control: no-cache"
+            echo "/index.html"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_bootstrap.js"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_service_worker.js"
+            echo "  Cache-Control: no-cache"
+            echo "/main.dart.js"
+            echo "  Cache-Control: no-cache"
+            echo "/version.json"
+            echo "  Cache-Control: no-cache"
+          } > site/_headers
+          ls -la apk/
+
+      - name: Publicar APK en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp apk/app-arm64-v8a-release.apk /tmp/saas-dag.apk
+          cp apk/app-armeabi-v7a-release.apk /tmp/saas-dag-32bits.apk
+          if ! gh release view apk >/dev/null 2>&1; then
+            gh release create apk --title "App Android (última versión)" \
+              --notes "Se actualiza sola con cada compilación. Teléfonos normales: saas-dag.apk. Teléfonos viejos o de 32 bits: saas-dag-32bits.apk."
+          fi
+          gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
+
+      - name: Publicar en Cloudflare Pages
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          set -o pipefail
+          npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
+          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g'
+
   # Revisión de la base REAL después de publicar: SOLO LECTURA (Isaac, 2026-12-19). Las pruebas que escriben
   # (simulacro, Maestro, rondas-zona, matriz de roles) corren en el staging; aquí solo se mira que la web publicada
   # sea la de este commit, que el acceso de la real responda y que el enlace del APK siga vivo. No entra con ninguna cuenta.
   revision-real:
-    needs: build
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.build.result == 'success' }}
+    needs: publicar
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.publicar.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

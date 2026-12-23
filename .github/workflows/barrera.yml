@@ -1,0 +1,78 @@
+name: barrera
+
+# Barrera de fusión (PR 12 del plan de arreglos; H-33 y H-35 de la auditoría): lo que un PR puede romper sin que ningún
+# otro chequeo lo note. Corre en TODO pull request hacia app-login, sin filtro de rutas, para poder ser obligatorio.
+# No usa secretos ni ninguna base: solo lee el repositorio. Tarda alrededor de un minuto.
+#   1. Chequeos obligatorios: los de ci/chequeos-obligatorios.txt corren en todo PR, no se pueden saltar y son los que
+#      exige la regla de GitHub (proteger-app-login). Si alguien quita uno de la regla o le pone un filtro, falla.
+#   2. Funciones SQL reescritas: una migración nueva que vuelve a escribir una función y le quita algo tiene que decirlo.
+#      Tampoco se cambia una migración que ya está en app-login.
+#   3. Guiones que no corren en un PR (pruebas nocturnas, staging, publicación): al menos su sintaxis.
+#   4. Flujos de GitHub: que se puedan leer y sus expresiones existan (actionlint).
+#   5. Funciones de servidor: que compilen (antes eso se sabía recién al publicarlas en staging, ya fusionado).
+# Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
+on:
+  pull_request:
+    branches: [app-login]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: barrera-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  barrera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preparar (lector de YAML)
+        run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+
+      - name: La barrera se prueba a sí misma
+        run: |
+          bash ci/barrera/obligatorios_prueba.sh
+          bash ci/barrera/funciones_reescritas_prueba.sh
+          bash ci/barrera/candado-condominio-prueba.sh
+
+      # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
+      # que los chequeos sigan siendo obligatorios.
+      - name: Chequeos obligatorios (corren en todo PR y la regla de GitHub los exige)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/rulesets" --jq '.[] | select(.name == "proteger-app-login") | .id')
+          [ -n "$id" ] || { echo "::error::No existe la regla proteger-app-login en GitHub: la rama app-login no está protegida."; exit 1; }
+          gh api "repos/${GITHUB_REPOSITORY}/rulesets/${id}" > "$RUNNER_TEMP/regla.json"
+          python3 ci/barrera/obligatorios.py --ruleset "$RUNNER_TEMP/regla.json"
+
+      - name: Funciones SQL reescritas y migraciones ya aplicadas
+        if: ${{ !cancelled() }}
+        run: python3 ci/barrera/funciones_reescritas.py "origin/${{ github.base_ref }}"
+
+      - name: Sintaxis de los guiones de pruebas y de CI
+        if: ${{ !cancelled() }}
+        run: bash ci/barrera/sintaxis.sh
+
+      # Solo la estructura y las expresiones de los flujos; el estilo de los guiones de bash no se juzga aquí.
+      - name: Flujos de GitHub (actionlint)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash | bash -s -- 1.7.7 "$RUNNER_TEMP"
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
+
+      - uses: denoland/setup-deno@v2
+        if: ${{ !cancelled() }}
+        with:
+          deno-version: 2.1.4
+      - name: Funciones de servidor compilan (deno check)
+        if: ${{ !cancelled() }}
+        run: deno check --no-lock supabase/functions/*/index.ts
