@@ -407,7 +407,9 @@ begin
       insert into public.shift_events (company_id, site_id, shift_id, event, via, happened_at, actor_id, ref_id) values (co, x.s, c, 'cover_ended', 'app', now() - interval '21 hours', sup, u);
     end if;
     perform pg_temp.vuelta(x.s);
-    r := pg_temp.t(r, 'H11 solo lo han cubierto (' || v || ') y ayer se fue: roja, no "sin turno programado"', pg_temp.abiertas(x.p) = 1 and (pg_temp.sin_turno(x.p)).id is null);
+    n := pg_temp.abiertas(x.p);
+    perform pg_temp.cierra(adm, x.p); perform pg_temp.pasan(x.s, 5, false); perform pg_temp.vuelta(x.s);
+    r := pg_temp.t(r, 'H11 solo lo han cubierto (' || v || ') y ayer se fue: roja, no "sin turno programado"', n = 1 and (pg_temp.sin_turno(x.p)).id is null);
   end loop;
 
   -- ══ I. Se va, vuelve y se va otra vez (segunda vuelta de la revisión) ══
@@ -419,6 +421,8 @@ begin
   perform pg_temp.telefono(x.a, x.s, 0, 12); perform pg_temp.vuelta(x.s);
   a1 := pg_temp.roja(x.p);
   n := pg_temp.abiertas(x.p);
+  r := pg_temp.t(r, 'I0 con el puesto solo, nada del caso dice que el guarda "sigue en el puesto"', a1.id is not null
+    and not exists (select 1 from public.alert_messages m where m.alert_id = a1.id and m.body like '%sigue en el puesto%'));
   perform pg_temp.telefono(x.a, x.s, 0);
   perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
   select * into a2 from public.alerts a where a.id = a1.id;
