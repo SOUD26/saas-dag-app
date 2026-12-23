@@ -154,6 +154,23 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('si quien iba cubría el turno de un guarda, la ventana dice hasta qué hora cubre y no deja elegir otra', (t) async {
+    servidor(onWay: pedro);
+    final fin = DateTime.now().add(const Duration(hours: 3));
+    ((FakeSupabase.answers['rpc/site_cover_options'] as Map)['posts'] as List).first['covers_until'] = fin.toUtc().toIso8601String();
+    await pantalla(t, SiteAlertsCard(testRows: [enCamino()]));
+    await t.tap(find.textContaining('Puesto sin guarda').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cambiar a quien va'));
+    await settle(t);
+    await t.tap(find.text('Sí, reemplazarlo'));
+    await settle(t);
+    expect(find.textContaining('cuando termina el turno que se estaba cubriendo'), findsOneWidget);
+    expect(find.text('Cambiar hora'), findsNothing, reason: 'la hora la pone el turno que se cubre: no se ofrece otra');
+    expect(narrowTexts(t), isEmpty);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('quien no puede cambiarlo no llega a la ventana de cubrir: se le dice quién va y quién lo mandó', (t) async {
     servidor(onWay: {...pedro, 'can_replace': false});
     await pantalla(t, SiteAlertsCard(testRows: [enCamino()]));
@@ -267,6 +284,43 @@ void main() {
     final sent = FakeSupabase.sent['rpc/relief_decide'] as Map?;
     expect(sent?['p_mode'], 'supervisor');
     expect(sent?['p_replace'], isTrue);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('tarjeta de relevo: en un puesto de dos con dos yendo salen los DOS nombres; con uno, ese; y dice quién va tarde', (t) async {
+    servidor();
+    Map<String, dynamic> fila(List<Map<String, dynamic>> going, {Map<String, dynamic>? onWay, String kind = 'stayed', String? covering}) => {
+          'post_id': 'p1', 'post_name': 'Garita', 'can_cover': true, 'on_way': onWay, 'going': going, 'guard_name': 'Guarda A',
+          'expected_at': DateTime.now().toUtc().toIso8601String(), 'missing_name': 'Guarda B',
+          'coverage': {'kind': kind, 'started_at': DateTime.now().toUtc().toIso8601String(), 'covering_name': covering, 'decided': false, 'acked_name': null},
+        };
+    // Dos yendo, cupo lleno: a quien habría que cambiar es Juan, pero se ven los dos.
+    FakeSupabase.answers['rpc/relief_status'] = [
+      fila([{'name': 'Sahir', 'late': false}, {'name': 'Juan', 'late': false}], onWay: {...pedro, 'name': 'Juan'}),
+    ];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir y Juan ya van en camino a cubrir.'), findsOneWidget);
+    expect(find.text('Voy a cubrir yo'), findsNothing);
+    expect(narrowTexts(t), isEmpty);
+    await FakeSupabase.closeScreen(t);
+    // Puesto de dos con uno yendo: queda lugar (on_way null), pero igual se ve quién va y se ofrece cubrir.
+    FakeSupabase.answers['rpc/relief_status'] = [fila([{'name': 'Sahir', 'late': false}])];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir ya va en camino a cubrir.'), findsOneWidget);
+    expect(find.text('Voy a cubrir yo'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+    // El supervisor de la tarjeta y otro más: la línea de arriba dice Sahir y la de abajo, los dos.
+    FakeSupabase.answers['rpc/relief_status'] = [
+      fila([{'name': 'Sahir', 'late': true}, {'name': 'Juan', 'late': false}], kind: 'supervisor', covering: 'Sahir'),
+    ];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir (no llegó a su hora) y Juan ya van en camino a cubrir.'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+    // Solo va el supervisor de la tarjeta: no se repite su nombre en otra línea.
+    FakeSupabase.answers['rpc/relief_status'] = [fila([{'name': 'Sahir', 'late': false}], kind: 'supervisor', covering: 'Sahir')];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir ya va en camino a cubrir.'), findsNothing);
+    expect(find.textContaining('Sahir dijo que cubre'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });
 

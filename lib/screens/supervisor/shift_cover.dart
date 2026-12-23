@@ -26,8 +26,16 @@ String _hm(DateTime d) {
 /// [replace] = "Cambiar a quien va": ya hay alguien en camino a ese puesto y quien lo abre confirmó que lo reemplaza.
 /// Si mientras la ventana está abierta otra persona mandó a alguien, el servidor lo dice al guardar (código CV001) y aquí
 /// se pregunta lo mismo, con el nombre: nadie reemplaza a otro sin enterarse.
+/// [fixedUntil] = mandar a alguien a ese puesto cae en el turno de un guarda que otra persona ya iba a cubrir (lo dice el
+/// servidor, `covers_until`): la cobertura dura lo que ese turno, así que se muestra esa hora y no se ofrece elegir otra.
 Future<bool> showCoverDialog(BuildContext context,
-    {String? shiftId, String? siteId, String? postId, String? postName, required String guardName, bool replace = false}) async {
+    {String? shiftId,
+    String? siteId,
+    String? postId,
+    String? postName,
+    required String guardName,
+    bool replace = false,
+    DateTime? fixedUntil}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
   List<Map<String, dynamic>> guards = const [];
@@ -108,10 +116,14 @@ Future<bool> showCoverDialog(BuildContext context,
                 Expanded(
                     child: Text(
                         open
-                            ? 'Cubre desde ahora hasta las ${_hm(until)}'
+                            ? fixedUntil != null
+                                ? 'Cubre desde ahora hasta las ${_hm(fixedUntil)}, cuando termina el turno que se estaba cubriendo'
+                                : 'Cubre desde ahora hasta las ${_hm(until)}'
                             : 'Cubre desde las ${_hm(from)}',
                         style: const TextStyle(fontWeight: FontWeight.w700))),
-                if (open)
+                if (open && fixedUntil != null)
+                  const SizedBox.shrink()
+                else if (open)
                   TextButton(
                     onPressed: () async {
                       final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(until));
@@ -373,7 +385,12 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
     final rep = await _askIfOnWay(context, post);
     if (rep == null || !context.mounted) return false;
     return showCoverDialog(context,
-        siteId: siteId, postId: post?['id'] as String? ?? postId, postName: post?['name'] as String?, guardName: 'el sitio', replace: rep);
+        siteId: siteId,
+        postId: post?['id'] as String? ?? postId,
+        postName: post?['name'] as String?,
+        guardName: 'el sitio',
+        replace: rep,
+        fixedUntil: DateTime.tryParse(post?['covers_until'] as String? ?? '')?.toLocal());
   }
 
   Map<String, dynamic>? pick;
