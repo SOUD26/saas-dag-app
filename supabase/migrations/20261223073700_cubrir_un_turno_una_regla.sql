@@ -708,6 +708,7 @@ revoke all on function public.relief_decide(uuid, text, text, boolean) from publ
 grant execute on function public.relief_decide(uuid, text, text, boolean) to authenticated, service_role;
 
 -- La tarjeta de relevo dice quién va en camino al puesto (para no ofrecer "Voy a cubrir yo" encima de otra persona).
+-- on_way = a quién habría que cambiar para mandar a otro (nada si queda lugar); going = TODOS los que van, para mostrarlos.
 CREATE OR REPLACE FUNCTION public.relief_status(p_site uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -727,6 +728,9 @@ begin
       select jsonb_build_object(
         'post_id', sp.id, 'post_name', sp.name, 'can_cover', private.cover_allowed(p_site, sp.id, null),
         'on_way', private.post_on_way_json(p_site, sp.id),
+        -- Todos los que van a este puesto, primero el que mandaron antes (Isaac, 23 dic: con dos yendo se ven los dos).
+        'going', coalesce((select jsonb_agg(jsonb_build_object('name', o.name, 'late', o.late, 'eta', o.eta) order by e.happened_at, e.id)
+                             from private.post_on_way(p_site, sp.id) o join public.shift_events e on e.id = o.event_id), '[]'::jsonb),
         'guard_name', g.full_name, 'expected_at', c.ends_at, 'missing_name', n.full_name,
         'coverage', (select jsonb_build_object('kind', sc.kind, 'started_at', sc.started_at,
                                                'covering_name', cp.full_name, 'decided', sc.decided_by is not null,

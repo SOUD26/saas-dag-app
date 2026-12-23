@@ -15,6 +15,25 @@ String _hm(String? iso) {
   return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
 }
 
+/// Quiénes van en camino a un puesto, en una frase: "Pedro ya va en camino a cubrir." o "Sahir y Juan ya van en camino a
+/// cubrir.". Son TODOS los que van (`going` de `relief_status`), no solo a quien habría que cambiar: con un solo nombre
+/// en un puesto de dos parecía que faltaba mandar a otro (Isaac, 23 dic). De quien ya pasó su hora lo dice.
+/// null = no va nadie. Con un servidor anterior (sin `going`) vale el nombre de `on_way`.
+String? coverGoingText(Map<String, dynamic> r) {
+  final names = <String>[
+    if (r['going'] is List)
+      for (final g in r['going'] as List)
+        if (g is Map) '${g['name'] ?? 'Alguien'}${g['late'] == true ? ' (no llegó a su hora)' : ''}',
+  ];
+  if (names.isEmpty) {
+    final onWay = coverOnWay(r);
+    if (onWay == null) return null;
+    names.add((onWay['name'] as String?) ?? 'Alguien');
+  }
+  if (names.length == 1) return '${names.first} ya va en camino a cubrir.';
+  return '${names.sublist(0, names.length - 1).join(', ')} y ${names.last} ya van en camino a cubrir.';
+}
+
 /// "El relevo no llegó": aparece en la ficha del sitio solo cuando hay un puesto esperando relevo
 /// o alguien cubriendo. El supervisor (o el admin) decide: que siga el mismo guarda o cubrir él.
 class ReliefSiteCard extends StatefulWidget {
@@ -138,6 +157,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final acked = cov?['acked_name'] as String?;
     // Alguien ya va en camino a este puesto (lo mandaron desde la alerta o la ficha): no se ofrece cubrir encima.
     final onWay = coverOnWay(r);
+    final going = coverGoingText(r);
     final String status;
     if (supervisorCovers) {
       status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando llega al sitio.';
@@ -156,8 +176,9 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
             Text('${r['missing_name'] ?? 'Nadie programado'} debía llegar el ${_hm(r['expected_at'] as String?)}.',
                 style: const TextStyle(color: AppColors.muted)),
           Text(status, style: TextStyle(color: decided || supervisorCovers ? AppColors.muted : AppColors.danger)),
-          if (onWay != null && !supervisorCovers)
-            Text('${onWay['name'] ?? 'Alguien'} ya va en camino a cubrir.', style: const TextStyle(fontWeight: FontWeight.w600)),
+          // Todos los que van. Si el único que va es el supervisor de la línea de arriba, no se repite.
+          if (going != null && !(supervisorCovers && going == '${cov?['covering_name']} ya va en camino a cubrir.'))
+            Text(going, style: const TextStyle(fontWeight: FontWeight.w600)),
           if (acked != null)
             Text('Visto por $acked (anotado en la bitácora).', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           if (!supervisorCovers)

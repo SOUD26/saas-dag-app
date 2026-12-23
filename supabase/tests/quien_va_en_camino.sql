@@ -198,6 +198,19 @@ begin
   execute 'reset role';
   return null;
 end $f$;
+-- La tarjeta de relevo del sitio, como la ve esa persona: la fila de ese puesto.
+create function pg_temp.tarjeta_dice(quien uuid, p_site uuid, p_post uuid) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  begin
+    select e into j from jsonb_array_elements(public.relief_status(p_site)) e where e ->> 'post_id' = p_post::text;
+  exception when others then
+    j := jsonb_build_object('error', sqlerrm);
+  end;
+  execute 'reset role';
+  return j;
+end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
@@ -948,6 +961,50 @@ begin
     end loop;
   end loop;
   r := pg_temp.t(r, 'C30 puesto de uno: nunca van dos por ningún camino, y al recibir el relevo sale el anterior' || det, ok);
+
+  -- C31 (Isaac, 23 dic, letra O): en un puesto de DOS, la tarjeta de relevo muestra a todos los que van, no solo a uno.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+  perform private.relief_tick();
+  v := pg_temp.tarjeta(sup, x.garita);
+  j := pg_temp.tarjeta_dice(sup2, x.s, x.garita);
+  r := pg_temp.t(r, 'C31a va uno (Sahir) y queda lugar: la tarjeta lo nombra y no pide cambiar a nadie (' || coalesce(j ->> 'going', j::text) || ')',
+    v is null and jsonb_array_length(j -> 'going') = 1 and j -> 'going' -> 0 ->> 'name' = 'Sahir' and (j -> 'going' -> 0 ->> 'late')::boolean = false
+    and j -> 'on_way' = 'null'::jsonb);
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  j := pg_temp.tarjeta_dice(sup2, x.s, x.garita);
+  r := pg_temp.t(r, 'C31b van dos: la tarjeta nombra a los DOS, en el orden en que los mandaron (' || coalesce(j ->> 'going', j::text) || ')',
+    v is null and jsonb_array_length(j -> 'going') = 2 and j -> 'going' -> 0 ->> 'name' = 'Sahir' and j -> 'going' -> 1 ->> 'name' = 'Juan'
+    and j -> 'on_way' ->> 'name' is not null);
+  r := pg_temp.t(r, 'C31c un supervisor de otro sitio no la ve',
+    pg_temp.tarjeta_dice(sup3, x.s, x.garita) ? 'error');
+
+  -- C32 (letra C, también en puesto de dos): Pedro va y se le pasa la hora; Juan va a tiempo. Suena la roja "Dijo que
+  -- cubría y no ha llegado" por Pedro, y al mandar a un tercero sale Pedro SIN pedir confirmar; Juan sigue yendo.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 120);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  create temp table c32 on commit drop as select o.id from public.push_outbox o;
+  perform pg_temp.relojes();
+  j := pg_temp.tarjeta_dice(sup, x.s, x.garita);
+  r := pg_temp.t(r, 'C32a Pedro pasó su hora con Juan yendo a tiempo: suena la roja "no ha llegado" a supervisores y administración',
+    v = '' and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c32) and o.user_id in (sup, sup2, adm)
+                   and o.title like '🔴%no ha llegado%') = 3);
+  r := pg_temp.t(r, 'C32b la tarjeta dice quién va tarde (' || coalesce(j ->> 'going', j::text) || ')',
+    (select count(*) from jsonb_array_elements(j -> 'going') g where g ->> 'name' = 'Pedro' and (g ->> 'late')::boolean) = 1
+    and (select count(*) from jsonb_array_elements(j -> 'going') g where g ->> 'name' = 'Juan' and not (g ->> 'late')::boolean) = 1);
+  c := gen_random_uuid();
+  perform pg_temp.persona(c, co, 'guard', 'Mario');
+  v := pg_temp.manda(sup, x.s, x.garita, c);
+  r := pg_temp.t(r, 'C32c mandar a Mario no pide confirmar: sale Pedro (el que no llegó), le llega "Ya no vaya" y siguen Juan y Mario (' || coalesce(v, 'ok') || ')',
+    v is null and (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o) = 'Juan,Mario'
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.pedro and o.title like '%Ya no vaya%')
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.juan and o.title like '%Ya no vaya%'));
 
   -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
   r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',

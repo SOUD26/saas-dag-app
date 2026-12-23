@@ -287,6 +287,43 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('tarjeta de relevo: en un puesto de dos con dos yendo salen los DOS nombres; con uno, ese; y dice quién va tarde', (t) async {
+    servidor();
+    Map<String, dynamic> fila(List<Map<String, dynamic>> going, {Map<String, dynamic>? onWay, String kind = 'stayed', String? covering}) => {
+          'post_id': 'p1', 'post_name': 'Garita', 'can_cover': true, 'on_way': onWay, 'going': going, 'guard_name': 'Guarda A',
+          'expected_at': DateTime.now().toUtc().toIso8601String(), 'missing_name': 'Guarda B',
+          'coverage': {'kind': kind, 'started_at': DateTime.now().toUtc().toIso8601String(), 'covering_name': covering, 'decided': false, 'acked_name': null},
+        };
+    // Dos yendo, cupo lleno: a quien habría que cambiar es Juan, pero se ven los dos.
+    FakeSupabase.answers['rpc/relief_status'] = [
+      fila([{'name': 'Sahir', 'late': false}, {'name': 'Juan', 'late': false}], onWay: {...pedro, 'name': 'Juan'}),
+    ];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir y Juan ya van en camino a cubrir.'), findsOneWidget);
+    expect(find.text('Voy a cubrir yo'), findsNothing);
+    expect(narrowTexts(t), isEmpty);
+    await FakeSupabase.closeScreen(t);
+    // Puesto de dos con uno yendo: queda lugar (on_way null), pero igual se ve quién va y se ofrece cubrir.
+    FakeSupabase.answers['rpc/relief_status'] = [fila([{'name': 'Sahir', 'late': false}])];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir ya va en camino a cubrir.'), findsOneWidget);
+    expect(find.text('Voy a cubrir yo'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+    // El supervisor de la tarjeta y otro más: la línea de arriba dice Sahir y la de abajo, los dos.
+    FakeSupabase.answers['rpc/relief_status'] = [
+      fila([{'name': 'Sahir', 'late': true}, {'name': 'Juan', 'late': false}], kind: 'supervisor', covering: 'Sahir'),
+    ];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir (no llegó a su hora) y Juan ya van en camino a cubrir.'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+    // Solo va el supervisor de la tarjeta: no se repite su nombre en otra línea.
+    FakeSupabase.answers['rpc/relief_status'] = [fila([{'name': 'Sahir', 'late': false}], kind: 'supervisor', covering: 'Sahir')];
+    await pantalla(t, const ReliefSiteCard(siteId: 's1'));
+    expect(find.text('Sahir ya va en camino a cubrir.'), findsNothing);
+    expect(find.textContaining('Sahir dijo que cubre'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
   group('"No puedo llegar"', () {
     setUp(() async {
       CantArriveOutbox.resetForTest();
