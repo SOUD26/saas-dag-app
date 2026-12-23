@@ -42,6 +42,8 @@ for t in "$RAIZ"/supabase/tests/dos_conexiones/*.sh; do
     echo "FALLA   $n"; echo "$out" | head -8 | sed 's/^/   /'; fallas=$((fallas+1))
   fi
 done
+# Pruebas que necesitan dos conexiones a la vez (PR 218: cruce de puestos).
+if DB="$DB" bash "$AQUI/cruce_a_la_vez.sh"; then pasan=$((pasan+1)); else fallas=$((fallas+1)); fi
 echo "RESUMEN: pasan=$pasan fallan=$fallas omitidas=$omitidas pendientes_conocidas=$pendientes"
 # Las PENDIENTE son fallas reales ya conocidas (con referencia en la prueba); se listan para que no se olviden.
 [ "$pendientes" -gt 0 ] && for t in "$RAIZ"/supabase/tests/*.sql; do grep -l "pg_temp.pend(" "$t" >/dev/null 2>&1 && echo "  ver PENDIENTE en $(basename "$t")"; done
