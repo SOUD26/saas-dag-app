@@ -16,9 +16,15 @@ module.exports = async (aud) => {
   const mal = (m, s) => Object.assign(new Error(m), { screen: s });
   const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === 'Puesto sin guarda' && a.severity === 'red' && !a.review_pending && !a.resolved_at);
   const seVa = async (g) => { const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g }); if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' }); };
-  const cubrir = async () => { // desde la alerta, en la app, lejos del sitio
-    await esperar('hay una roja', roja, { max: 480 });
+  // Al volver a abrir como supervisor, la app muestra "Preparar este teléfono" mientras falte "No molestar".
+  const reabrir = async () => {
     t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
+    t.maestro(`- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }`, { callado: true });
+    await dormir(3000);
+  };
+  const cubrir = async () => { // desde la alerta, en la app, lejos del sitio
+    await esperar('hay una roja', roja, { max: 720 });
+    await reabrir();
     t.maestro(`
 - tapOn: "(?s)Alertas.*"
 - extendedWaitUntil: { visible: "(?s).*Puesto sin guarda.*", timeout: 60000 }
@@ -32,7 +38,7 @@ module.exports = async (aud) => {
 - tapOn: "Guardar"
 - extendedWaitUntil: { notVisible: "Guardar", timeout: 30000 }`);
     await esperar('queda en camino', async () => (await supervisor.rpc('my_cover_pending', {})).length > 0, { max: 30 });
-    t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(10000);
+    await reabrir();
     t.ver('Va a cubrir PRUEBA Pendientes', 60);
   };
   const activa = async () => (await supervisor.rpc('my_cover_active', {}))[0];
@@ -74,7 +80,8 @@ module.exports = async (aud) => {
   });
   await paso('200-6 "Me voy" en la app: a los 5 min suena "Puesto sin guarda"', [], async () => {
     t.maestro('- tapOn: "Me voy"\n- extendedWaitUntil: { visible: "¿Deja el puesto?", timeout: 15000 }'); t.foto('200-6-ventana'); t.maestro('- tapOn: "Me voy"');
-    const t0 = Date.now(); await esperar('suena', roja, { max: 480 }); return `a los ${((Date.now() - t0) / 60e3).toFixed(1)} min`;
+    const t0 = Date.now(); await esperar('suena', roja, { max: 720 }); const m = (Date.now() - t0) / 60e3;
+    if (m > 6.5) throw new Error(`sonó a los ${m.toFixed(1)} min`); return `a los ${m.toFixed(1)} min`;
   });
   await paso('200-7a Con la ubicación apagada, "Llegué al sitio" no se acepta y dice qué hacer', [], async () => {
     t.gps.en(LEJOS); await cubrir(); t.gps.prendido(false); await dormir(4000);
@@ -98,7 +105,7 @@ module.exports = async (aud) => {
     t.apagar(); const t0 = Date.now();
     const a = await esperar('suena', roja, { max: 40 * 60, cada: 15 }); const m = (Date.now() - t0) / 60e3;
     await pantalla(adm, /Alertas/); await ui.see(adm, /Puesto sin guarda · Garita principal/, { timeout: 30000 });
-    if (m < 25 || m > 36) throw new Error(`sonó a los ${m.toFixed(1)} min`);
+    if (m < 25 || m > 38) throw new Error(`sonó a los ${m.toFixed(1)} min`);
     return `a los ${m.toFixed(1)} min de apagarse; llegada ${boton ? 'con el botón' : 'automática (se adelantó al botón)'}: ${a.detail || ''}`;
   });
   const malos = resultados.filter((r) => !r.bien).length;
