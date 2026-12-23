@@ -185,6 +185,19 @@ begin
   execute 'reset role';
   return v;
 end $f$;
+-- Un guarda RECIBE el puesto. Devuelve null si guardó; si no, "CÓDIGO|mensaje".
+create function pg_temp.recibe(quien uuid, p_post uuid) returns text language plpgsql as $f$
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => p_post, p_kind => 'reception', p_items => '[]'::jsonb);
+  exception when others then
+    execute 'reset role';
+    return sqlstate || '|' || sqlerrm;
+  end;
+  execute 'reset role';
+  return null;
+end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
@@ -192,6 +205,7 @@ declare
   mon uuid := gen_random_uuid(); mon2 uuid := gen_random_uuid();
   x record; al public.alerts%rowtype; j jsonb; r text := ''; v text; t1 uuid; t2 uuid; n int;
   y1 record; y2 record; y3 record; ev uuid; c uuid; ok boolean;
+  modo int; cam int; det text;
 begin
   insert into public.companies (id, name) values (co, 'Empresa En Camino'), (co2, 'Otra Empresa En Camino');
   insert into public.company_modules (company_id, module, enabled) values (co, 'monitoreo', true), (co2, 'monitoreo', true) on conflict do nothing;
@@ -898,6 +912,42 @@ begin
            from public.alerts a where a.id = al.id));
   r := pg_temp.t(r, 'C29e y si lo toca él, lo lee en palabras',
     pg_temp.llega(sup, t1) like '42501|%Usted no está cubriendo este turno.%');
+
+  -- C30 (Isaac, 23 dic: en un puesto de UN guarda nunca van dos). Por los tres caminos (turno, puesto, tarjeta) y
+  -- cruzándolos, con el guarda anterior ausente (modo 0) o todavía ahí pasado de su hora (modo 1): el segundo envío
+  -- se rechaza con "ya va en camino" (hay que confirmar el cambio) y nunca quedan dos yendo. Cuando el relevo recibe
+  -- el puesto, el guarda anterior sale y solo queda el relevo.
+  ok := true; det := '';
+  for modo in 0..1 loop
+    for cam in 1..3 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      if modo = 1 then
+        update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+      end if;
+      t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C30', 20, 400);
+      select sh.guard_id into c from public.shifts sh where sh.id = t1;
+      insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co) on conflict do nothing;
+      v := case cam when 1 then pg_temp.manda_turno(sup, t1, x.pedro) when 2 then pg_temp.manda(sup, x.s, x.garita, x.pedro)
+                    else pg_temp.tarjeta(sup, x.garita) end;
+      if v is not null
+         or coalesce(pg_temp.manda_turno(sup2, t1, x.juan), '') not like 'CV001|%ya va en camino%'
+         or coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '') not like 'CV001|%ya va en camino%'
+         or coalesce(pg_temp.tarjeta(sup2, x.garita), '') not like 'CV001|%ya va en camino%'
+         or (select count(*) from private.post_on_way(x.s, x.garita)) <> 1
+         or (modo = 1) is distinct from exists (select 1 from private.post_guards(x.garita) g where g.counts and g.guard_id = x.a) then
+        ok := false; det := det || format(' [anterior %s, camino %s: 1.º=%s, van %s]', modo, cam, coalesce(v, 'ok'),
+                                          (select count(*) from private.post_on_way(x.s, x.garita)));
+      end if;
+      v := pg_temp.recibe(c, x.garita);
+      if v is not null
+         or (select string_agg(g.guard_id::text, ',') from private.post_guards(x.garita) g where g.counts) is distinct from c::text then
+        ok := false; det := det || format(' [anterior %s, camino %s: al recibir el relevo (%s) quedan %s en el puesto]', modo, cam, coalesce(v, 'ok'),
+                                          (select count(*) from private.post_guards(x.garita) g where g.counts));
+      end if;
+    end loop;
+  end loop;
+  r := pg_temp.t(r, 'C30 puesto de uno: nunca van dos por ningún camino, y al recibir el relevo sale el anterior' || det, ok);
 
   -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
   r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',
