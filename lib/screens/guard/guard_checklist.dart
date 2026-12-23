@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../phone_clock.dart';
 import '../../supabase.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -96,6 +97,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
         'p_lat': null,
         'p_lng': null,
         'p_happened_at': DateTime.now().toUtc().toIso8601String(),
+        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
         // Recibir el puesto pasa por el mismo candado que el inicio de turno (un teléfono no registrado no queda de turno).
         if (_reception) 'p_phone_key': await PhoneId.get(),
       },
