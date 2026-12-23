@@ -54,7 +54,7 @@ module.exports = async (aud) => {
     if (/Todo atendido/.test(x)) throw mal('dice "Todo atendido"', x);
   });
   await paso('202-5 Vuelve la red, Reintentar: la franja se va', [], async () => {
-    await t.red.normal(); t.maestro('- runFlow: { when: { visible: "Reintentar" }, commands: [ { tapOn: "Reintentar" } ] }');
+    await t.red.normal(); t.maestro('- runFlow: { when: { visible: "Reintentar" }, commands: [ { tapOn: { text: "Reintentar", optional: true } } ] }'); // puede irse sola antes del toque: también vale
     t.maestro('- extendedWaitUntil: { notVisible: "(?s).*No se pudo actualizar.*", timeout: 60000 }'); t.foto('202-5-volvio');
   });
 
