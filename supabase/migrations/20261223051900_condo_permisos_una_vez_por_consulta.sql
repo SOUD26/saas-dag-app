@@ -22,6 +22,8 @@
 -- (visit_passes, works_permits, site_notices) y AL FINAL las que sí se leen al decidir un permiso: site_areas y
 -- site_units (private.notice_targets_unit) y unit_members (private.is_unit_member y los avisos). Si una tabla está
 -- ocupada más de 3 s, la migración falla entera sin cambiar nada y se relanza el job "Aplicar migraciones".
+-- site_units también la leen guard_context (la app del guarda) y private.entry_insert (ingresos de garita): en el
+-- peor caso esperan unos segundos mientras se aplica. Conviene fusionar en una hora de poco movimiento.
 
 set local lock_timeout = '3s';
 
