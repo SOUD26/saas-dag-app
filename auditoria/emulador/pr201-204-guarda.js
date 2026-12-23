@@ -47,7 +47,7 @@ module.exports = async (aud) => {
   });
   let pd;
   await paso('201-D1 Guarda sin internet y sin línea, SOS: "SIN SEÑAL: NO HA SALIDO"', [], async () => {
-    internet(false); linea(false); await dormir(8000); aud.anota(`  - ${t.red.estado()}`); await sos(); t.foto('201-D1-recien'); t.ver('SIN SEÑAL: NO HA SALIDO', 60); t.foto('201-D1-sin-senal');
+    internet(false); linea(false); await dormir(8000); t.foto('201-D1-antes'); await sos(); t.foto('201-D1-recien'); t.ver('SIN SEÑAL: NO HA SALIDO', 60); t.foto('201-D1-sin-senal');
   });
   await paso('201-D2 Vuelve solo el internet: "PÁNICO RECIBIDO" y "no ha salido, faltan N (no hay línea, se sigue intentando)"', [], async () => {
     internet(true); pd = await nuevo(120); t.ver('PÁNICO RECIBIDO', 60); await dormir(5000); t.foto('201-D2-recibido'); t.ver('no ha salido, faltan? [1-9][0-9]* \\(no hay línea, se sigue intentando\\)', 60);

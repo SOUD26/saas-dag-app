@@ -162,8 +162,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -memory 3072 -cores 3 -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back ${{ env.CAMARA || 'emulated' }} -camera-front emulated
+          emulator-options: -no-window -memory 3072 -cores 3 -gpu ${{ contains(matrix.guion, 'guarda') && 'swangle_indirect' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back ${{ env.CAMARA || 'emulated' }} -camera-front emulated
           script: bash ci/correr-emulador.sh "auditoria/emulador/${{ matrix.guion }}.js"
+
+      - name: Si el emulador se cayó, por qué
+        if: failure()
+        run: sudo dmesg -T | grep -iE "qemu|segfault|oom|killed|trap" | tail -20; free -m; ls -la /tmp/android-*/ 2>/dev/null | tail -20; true
 
       - name: Resumen
         if: always()
