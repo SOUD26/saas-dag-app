@@ -466,6 +466,7 @@ class GuardStore {
     var sent = 0;
     var bad = 0;
     final waiting = <String>{}; // ids que en esta pasada no salieron
+    var dutyStuck = false; // el servidor falló con un inicio o un relevo: los que siguen esperan su turno
     try {
       // Después de horas sin señal la sesión vence: se renueva antes de enviar, para que el servidor
       // no rechace (ni se pierda) nada por eso.
@@ -490,7 +491,7 @@ class GuardStore {
           return SyncResult(sent: sent, pending: q.length, online: sent > 0 || bad > 0 || waiting.isNotEmpty ? true : null, rejected: bad);
         }
         final op = nextToSend(next);
-        if (_dependsOn(op, waiting)) {
+        if (_dependsOn(op, waiting) || dutyStuck && _dutyKinds.contains(op.kind)) {
           waiting.add(op.id);
           continue;
         }
@@ -498,8 +499,10 @@ class GuardStore {
           results[op.id] = await _send(op);
           sentKinds.add(op.kind);
           if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
+          if (op.kind == 'handover' || op.kind == 'rotate') await _dropOldMoves(op);
           if (op.kind == 'panic') unawaited(PanicLane.markSent(op.id)); // su notificación deja de decir que falta
           await _saveOutbox(outbox..removeWhere((o) => o.id == op.id)); // se vuelve a leer: pudo entrar algo mientras se enviaba
+          if (op.kind == 'rotate') await _followMove(op, accepted: true);
           sent++;
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
@@ -531,6 +534,17 @@ class GuardStore {
           if (_isInvalid(e)) {
             await _reject(op, e.message);
             bad++;
+            continue;
+          }
+          // El servidor contestó, y lo que falló es este registro: no es falta de señal. Sigue por enviar y se reintenta en la
+          // próxima pasada; los demás salen. Antes cualquier error desconocido se tomaba por "sin señal" y paraba toda la cola.
+          // No es un "no se acepta": una falla del servidor no le quita al guarda el turno ni el puesto que acaba de registrar.
+          if (failedOnlyThis(e.code)) {
+            if (_faulted.add(op.id)) {
+              ErrorReporter.report(StateError('el servidor falló con un registro: ${e.code} ${e.message}'), StackTrace.current, area: 'cola:${op.kind}');
+            }
+            waiting.add(op.id);
+            dutyStuck |= op.kind == 'verification' || op.kind == 'handover';
             continue;
           }
           return SyncResult(sent: sent, pending: q.length, online: false, rejected: bad);
@@ -565,6 +579,7 @@ class GuardStore {
   Future<void> _reject(GuardOp op, String why) async {
     final q = outbox..removeWhere((o) => o.id == op.id);
     await _saveOutbox(q);
+    if (op.kind == 'rotate') await _followMove(op, accepted: false);
     if (op.kind == 'evidence' || op.kind == 'panic_cancel') return; // un extra rechazado no se le muestra al guarda
     op.error = why;
     await _put('rejected', [...rejected.map((r) => r.toJson()), op.toJson()]);
@@ -639,6 +654,40 @@ class GuardStore {
   static Future<bool> hasPendingPanic(String uid) async =>
       (await GuardStore.open(uid)).outbox.any((o) => o.kind == 'panic');
 
+  /// Fallas del servidor ya anotadas en "Fallos de la app" (una vez por registro, no en cada reintento).
+  final Set<String> _faulted = {};
+
+  /// Inicio de turno y movimientos de puesto: el orden importa (recibir exige haber iniciado; entregar, haber recibido).
+  static const _dutyKinds = {'verification', 'handover', 'rotate'};
+
+  /// El teléfono sigue lo que el servidor contestó a un "Cambiar de puesto": aceptado, está en el nuevo; no aceptado, sigue en
+  /// el que tenía. Vale también si la respuesta llega mucho después, y si un cambio retenido por fin entra.
+  /// Si hay otro movimiento posterior en la cola, manda ese.
+  Future<void> _followMove(GuardOp op, {required bool accepted}) async {
+    if (outbox.any((o) => (o.kind == 'handover' || o.kind == 'rotate') && o.id != op.id && o.at.isAfter(op.at))) return;
+    final from = op.params['p_from_post'], to = op.params['p_to_post'];
+    if (dutyPostId == (accepted ? from : to)) await setDuty((accepted ? to : from) as String?, keepSince: true);
+  }
+
+  /// Entró un movimiento de puesto posterior a un cambio que no había podido entrar: ese cambio ya no se reintenta, porque si
+  /// entrara después lo devolvería a un puesto que ya dejó. Queda avisado al supervisor como no aceptado.
+  Future<void> _dropOldMoves(GuardOp op) async {
+    for (final o in outbox.where((o) => o.kind == 'rotate' && o.id != op.id && o.at.isBefore(op.at))) {
+      await _reject(o, 'No se pudo registrar a tiempo y después hubo otro movimiento de puesto.');
+    }
+  }
+
+  /// ¿El servidor está bien y lo que no pasa es este registro? No lo es cuando está caído, saturado o en mantenimiento, ni cuando
+  /// el boleto venció: ahí fallarían todos igual, y se para hasta la próxima pasada.
+  @visibleForTesting
+  static bool failedOnlyThis(String? code) {
+    if (code == null) return false;
+    if (code.startsWith('PGRST')) return !code.startsWith('PGRST0') && !code.startsWith('PGRST3');
+    if (!RegExp(r'^[0-9A-Z]{5}$').hasMatch(code)) return false; // 502, 504… : ni siquiera contestó la base
+    // Conexión, choque entre dos a la vez, sin recursos, consulta cancelada o apagándose, disco, solo lectura, candado ocupado.
+    return !const {'08', '25', '40', '53', '57', '58'}.contains(code.substring(0, 2)) && code != '55P03';
+  }
+
   /// Sin permiso o fuera de regla: puede cambiar (reactivan al guarda, lo asignan, prenden el módulo).
   bool _isHeld(PostgrestException e) => const {'42501', 'P0001'}.contains(e.code);
 
@@ -658,6 +707,7 @@ class GuardStore {
     if (q[i].error == null) ErrorReporter.report(StateError('registro retenido: $why'), StackTrace.current, area: 'cola:${op.kind}');
     q[i].error = why;
     await _saveOutbox(q);
+    if (op.kind == 'rotate') await _followMove(op, accepted: false);
   }
 
   Future<void> _markSynced(GuardOp op) async {

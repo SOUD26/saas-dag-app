@@ -513,6 +513,24 @@ class GuardSession extends ChangeNotifier {
     }
   }
 
+  /// "Cambiar de puesto". Mientras no salga, el teléfono trabaja con el puesto nuevo (rondas, consignas) y la pantalla dice que
+  /// falta confirmarlo ([unconfirmedMove]). Lo que conteste el servidor, ahora o después, lo sigue la cola.
+  Future<void> rotate(GuardOp op) async {
+    await enqueue(op);
+    // Pudo salir ya con un envío que estaba en marcha: entonces la cola ya puso el puesto que es.
+    if (store.outbox.any((o) => o.id == op.id && o.error == null)) {
+      await store.setDuty(op.params['p_to_post'] as String, keepSince: true);
+    }
+    await sync();
+  }
+
+  /// Puesto que el servidor todavía le tiene mientras su cambio al nuevo no se confirma (null: no hay cambio por confirmar).
+  Map<String, dynamic>? get unconfirmedMove {
+    final moves = store.outbox.where((o) => o.kind == 'rotate' && o.error == null).toList();
+    if (moves.isEmpty || dutyConfirmed || moves.last.params['p_to_post'] != store.dutyPostId) return null;
+    return postById(moves.first.params['p_from_post'] as String?);
+  }
+
   Future<void> enqueue(GuardOp op) async {
     if (op.kind == 'verification') _starts.add(op);
     await store.enqueue(op);

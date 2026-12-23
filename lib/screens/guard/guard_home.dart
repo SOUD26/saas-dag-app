@@ -1076,7 +1076,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
     if (take is! List || !mounted) return;
     final id = newId();
-    await s.enqueue(GuardOp(
+    await s.rotate(GuardOp(
       id: id,
       kind: 'rotate',
       label: 'Cambio de puesto · ${from['name']} → ${to['name']}',
@@ -1095,9 +1095,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
       },
     ));
-    await s.store.setDuty(to['id'] as String, keepSince: true);
-    _changed();
-    await s.sync();
     if (!mounted) return;
     _changed();
     final stuck = s.store.rejected.any((o) => o.id == id) || s.store.held.any((o) => o.id == id);
@@ -1107,14 +1104,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         : null;
     if (stuck) {
       await showDone(context,
-          title: 'Aún no se acepta el cambio',
-          sub: 'Quedó guardado en el teléfono y se vuelve a intentar. No lo repita; avise a su supervisor.',
+          title: 'No se aceptó el cambio',
+          sub: 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${from['name']}. Avise a su supervisor.',
           color: gRed,
           icon: Icons.error_rounded);
     } else if (res == null) {
       await showDone(context,
           title: 'Cambio guardado en el teléfono',
-          sub: 'No hay señal. Se enviará solo cuando vuelva. Ya está en ${to['name']}.',
+          sub: '${s.online ? 'El servidor no lo pudo guardar todavía' : 'No hay señal'}: su empresa aún lo tiene en ${from['name']}. '
+              'Se envía solo; en Inicio verá cuándo queda confirmado.',
           color: gAmber,
           icon: Icons.cloud_off_rounded);
     } else if (sev != null) {
@@ -1301,7 +1299,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             DutyState.confirmed => 'En turno${s.store.dutySince != null ? ' desde las ${hhmm(s.store.dutySince!)}' : ''}',
             DutyState.unconfirmed =>
               'En turno · sin confirmar${s.store.contextAt != null ? ' desde las ${hhmm(s.store.contextAt!)}' : ''} (sin señal)',
-            _ => 'Pendiente de enviar · el servidor aún no confirma su turno',
+            _ => s.unconfirmedMove == null
+                ? 'Pendiente de enviar · el servidor aún no confirma su turno'
+                : 'Cambio de puesto sin confirmar · para su empresa sigue en ${s.unconfirmedMove!['name']}',
           }
         : (shift != null
             ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
