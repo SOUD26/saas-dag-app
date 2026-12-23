@@ -98,4 +98,8 @@ Tabla `company_shift_rules` (`strict_start`, `strict_end`); solo el súper admin
 - **Entregar un puesto que ya estaba solo no apaga la roja.** La apaga que alguien reciba, que llegue quien cubre o que vuelva el guarda. Si ya había subido al administrador, queda "por decidir" sin sonar.
 - **Alguien va en camino:** no suena otra. Si esa cobertura se cancela, la misma roja vuelve a sonar; si solo tarda, lo sigue `cover_arrival_tick`.
 - **"Puesto sin turno programado"** (`private.post_no_shift`, `post_no_shift_tick`; tipo `puesto_sin_turno`): naranja solo al administrador, a los 15 min, cuando el puesto pide guarda, no tiene turno cargado y nunca ha entrado nadie.
-- Pruebas: `supabase/tests/puesto_vacio_siempre_tiene_alerta.sql`.
+- - **Se va, vuelve y se va otra vez:** si el relevo sigue sin llegar, al volver el caso pasa a "El relevo no llegó" (una sola vez) y al irse de nuevo el MISMO caso vuelve a "Puesto sin guarda", rojo, y suena. Un caso dice que el puesto está solo por su título de ahora (`case_post_empty`), nunca por su historial (`alert_merged`).
+- **Quien cubre cuenta desde que llega**, sea supervisor, administrador o el guarda que mandaron (`post_cover`). El guarda enviado cuenta así hasta que recibe el puesto; si se va, roja a los 5 min.
+- **Recibir otro puesto sin entregar el primero** deja el primero solo: roja a los 5 min (una persona, un puesto).
+- La alarma de una roja deja de repetirse a las 24 h (regla anterior, `alarm_repeats`); la alerta sigue abierta.
+- Pruebas: `supabase/tests/puesto_vacio_siempre_tiene_alerta.sql` (cada caso) y `puesto_vacio_combinaciones.sql` (mezclas, con el reloj avanzando de 3 en 3 min; más al azar con `psql -v casos=200`).

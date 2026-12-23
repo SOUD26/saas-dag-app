@@ -6,8 +6,10 @@
 -- vez por cada uno. Estaba escrita tres veces (shift_end_tick, relief_tick, cover_left_check): cerrarla la tapaba para siempre.
 -- Corrección: private.post_empty dice si un puesto está vacío, desde cuándo y por qué; private.post_empty_check, la única que abre o
 -- repite la roja. Cerrarla con el puesto vacío vale un plazo (30 min de fábrica, lo cambia el administrador por sitio).
--- No reaparece: supabase/tests/puesto_vacio_siempre_tiene_alerta.sql recorre cada forma de quedar vacío, y una_regla_un_dueno.sql (R9)
--- falla si otra función vuelve a abrir la roja por su cuenta.
+-- Un caso dice que el puesto está solo si lo dice AHORA (private.case_post_empty mira su título, no su historial): si el guarda vuelve
+-- y se va otra vez, el mismo caso vuelve a rojo. Quien cubre cuenta desde que llega, también el guarda que mandaron (private.post_cover).
+-- No reaparece: puesto_vacio_siempre_tiene_alerta.sql recorre cada forma de quedar vacío; puesto_vacio_combinaciones.sql las mezcla
+-- (salir, volver, apagar el teléfono, vencer el turno, cubrir, cerrar a mano) y exige siempre lo mismo; una_regla_un_dueno.sql (R9) falla si otra función vuelve a abrir la roja por su cuenta.
 
 -- ═══ 1. Tiempos: los límites viven en una sola función; el administrador los cambia por sitio ═══
 drop function private.presence_limits(text);
@@ -156,7 +158,94 @@ language sql immutable set search_path to '' as $$
 $$;
 revoke all on function private.closed_by_person(public.alerts) from public, anon, authenticated;
 
--- ═══ 2. Quién cuenta como presente: también deja de contar quien se fue a mitad de turno ═══
+-- ═══ 2. Quién cuenta como presente ═══
+-- Un caso dice que el puesto está solo si lo dice AHORA (su título), no si alguna vez lo dijo: quien estaba puede volver e irse otra vez.
+CREATE OR REPLACE FUNCTION private.case_post_empty(a alerts)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select a.title = 'Puesto sin guarda' or a.title like 'El puesto sigue sin guarda%'
+$function$
+
+;
+drop function private.case_vacancy(public.alerts);
+
+-- Quien cubre y ya llegó cuenta igual, sea supervisor, administrador o el guarda que mandaron (R17).
+drop function private.post_cover(uuid);
+CREATE OR REPLACE FUNCTION private.post_cover(p_post uuid)
+ RETURNS TABLE(event_id uuid, shift_id uuid, user_id uuid, since timestamp with time zone, ends_at timestamp with time zone, left_at timestamp with time zone, gone_at timestamp with time zone, inside_at timestamp with time zone)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER ROWS 2
+ SET search_path TO ''
+AS $function$
+  -- materialized: primero las coberturas de este sitio, después las funciones (se llama en cada vuelta del reloj, por cada puesto).
+  with k as materialized (
+    select e.id as event_id, sh.id as shift_id, sh.site_id, e.covered_by as user_id, a.happened_at as since, sh.ends_at, e.cover_kind = 'guard' as sent, e.happened_at as sent_at
+      from public.site_posts sp
+      join public.shifts sh on sh.site_id = sp.site_id and sh.ends_at > now() - interval '12 hours'
+      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered'
+      join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
+     where sp.id = p_post)
+  select k.event_id, k.shift_id, k.user_id, k.since, k.ends_at, g.left_at, g.gone_at,
+         coalesce(f.outside_since, f.last_fix_at)  -- la última vez que se supo que estaba adentro
+    from k
+    join public.profiles p on p.id = k.user_id
+    -- El guarda enviado reporta como guarda; el supervisor y el administrador, por su propio latido.
+    left join lateral (
+      select c.last_fix_at, c.outside_since, c.by_phone from private.cover_presence c
+       where not k.sent and c.user_id = k.user_id and c.site_id = k.site_id and c.last_fix_at >= k.since
+      union all
+      select greatest(b.last_beat_at, k.since), case when b.last_beat_at >= k.since then b.outside_since end, true
+        from (select 1) o left join public.guard_presence b on b.guard_id = k.user_id and b.site_id = k.site_id
+       where k.sent) f on true
+    cross join lateral private.presence_rule('silent', k.site_id) l
+    left join lateral (
+      select v.left_at, v.gone_at from (values
+        (1, not p.active, coalesce(f.last_fix_at, k.since), coalesce(f.last_fix_at, k.since)),
+        (2, f.outside_since is not null, f.outside_since, f.outside_since),
+        (3, f.by_phone and f.last_fix_at <= now() - make_interval(secs => l.red_s), f.last_fix_at, f.last_fix_at + make_interval(secs => l.red_s)),
+        (4, k.ends_at <= now() and coalesce(f.last_fix_at, k.since) <= now() - interval '5 minutes',
+            greatest(k.ends_at + interval '5 minutes', f.last_fix_at), greatest(k.ends_at, f.last_fix_at) + interval '5 minutes')
+      ) v(ord, applies, left_at, gone_at) where v.applies order by v.ord limit 1) g on true
+   where private.shift_post(k.shift_id) = p_post and private.cover_open(k.event_id)
+     -- El guarda enviado cuenta por su llegada hasta que recibe el puesto (desde ahí lo tiene él) o recibe otro.
+     and not (k.sent and exists (select 1 from public.post_handovers h where h.actor_id = k.user_id
+                                    and (h.post_id = p_post and h.created_at >= k.sent_at or h.kind = 'reception' and h.created_at >= k.since)))
+$function$
+
+;
+revoke all on function private.post_cover(uuid) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.cover_fills_post(p_event uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+  c record;
+begin
+  select e.covered_by_name as who, private.shift_post(e.shift_id) as post into c
+    from public.shift_events e where e.id = p_event;
+  if c.post is null then return; end if;
+  for a in
+    select x.* from public.alerts x
+     where x.post_id = c.post and x.source in ('relief', 'late_start') and private.relief_case_open(x)
+       and x.cover_state is distinct from 'cubierto' and private.case_needs_guard(x)
+     order by x.created_at, x.id for update of x
+  loop
+    perform private.post_case_filled(a, private.case_admin_closed(a.id, a.source, a.source_id, a.guard_id) is not null,
+      'Lo cubre ' || coalesce(c.who, 'el supervisor') || ', que está en el sitio.',
+      'Resuelta: lo cubre ' || coalesce(c.who, 'el supervisor') || ', que está en el sitio.', c.who);
+  end loop;
+end $function$
+
+;
+
+-- También deja de contar quien se fue a mitad de turno o recibió otro puesto.
 drop function private.post_guards(uuid);
 CREATE OR REPLACE FUNCTION private.post_guards(p_post uuid)
  RETURNS TABLE(reception_id uuid, guard_id uuid, since timestamp with time zone, ends_at timestamp with time zone, scheduled boolean, stale boolean, gone_since timestamp with time zone, counts boolean, outside boolean)
@@ -165,7 +254,9 @@ CREATE OR REPLACE FUNCTION private.post_guards(p_post uuid)
  SET search_path TO ''
 AS $function$
   with o as (
-    select oc.reception_id, oc.guard_id, oc.since, sp.site_id, coalesce(sp.shift_hours, 12) as shift_hours
+    select oc.reception_id, oc.guard_id, oc.since, sp.site_id, coalesce(sp.shift_hours, 12) as shift_hours,
+           -- Recibió otro puesto después: ya no tiene este (una persona, un puesto).
+           exists (select 1 from public.post_handovers z where z.actor_id = oc.guard_id and z.kind = 'reception' and z.created_at > oc.since and z.post_id <> p_post) as moved
       from private.post_occupants(p_post) oc
       join public.site_posts sp on sp.id = p_post
   ), e as (
@@ -201,7 +292,7 @@ AS $function$
                 else e.since + make_interval(hours => e.shift_hours) end as ends_at,
            (not e.in_shift and e.shift_end is not null) as scheduled,
            private.reception_stale(e.guard_id, e.site_id, e.since, e.shift_hours) as stale,
-           e.has_presence, e.away_since as away, e.outside, e.walked_out
+           e.has_presence, e.away_since as away, e.outside, e.walked_out, e.moved
       from e
   ), f as (
     select f0.*, case when f0.has_presence then f0.away when f0.stale then f0.since end as gone_since
@@ -210,7 +301,7 @@ AS $function$
   select f.reception_id, f.guard_id, f.since, f.ends_at, f.scheduled, f.stale, f.gone_since,
          not ((f.stale or (f.ends_at is not null and f.ends_at <= now()))
               and f.gone_since is not null and f.gone_since <= now() - interval '5 minutes')
-         and not f.walked_out,
+         and not f.walked_out and not f.moved,
          f.outside
     from f
   union all
@@ -231,6 +322,7 @@ $$;
 revoke all on function private.gone_text(uuid, boolean, timestamptz) from public, anon, authenticated;
 
 create index post_holder_ends_post_idx on public.post_holder_ends (post_id, ended_at desc);
+create index shift_events_site_cover_idx on public.shift_events (site_id, happened_at desc) where event in ('cover_arrived', 'cover_ended');
 create index alerts_post_open_idx on public.alerts (post_id) where case_state <> 'closed' and reviewed_at is null and resolved_at is null;
 
 -- ═══ 3. DUEÑA de "¿este puesto está vacío, desde cuándo y por qué?" ═══
@@ -254,12 +346,15 @@ begin
     select 'cover'::text as why, c.user_id as who, c.left_at as at, c.event_id as ref, c.shift_id as shift, false as outside, null::timestamptz as ends, false as sched
       from private.post_cover(p_post) c where c.left_at is not null
     union all
-    select 'cover', s.covered_by, s.happened_at, s.id, s.shift_id, false, null, false
-      from (select e.id, e.covered_by, n.happened_at, e.shift_id
-              from public.shift_events n join public.shift_events e on e.id = n.ref_id
-             where n.site_id = p.site_id and n.event = 'cover_ended' and n.actor_id = e.covered_by and n.happened_at > now() - interval '12 hours'
-            offset 0) s
-     where private.shift_post(s.shift_id) = p_post
+    -- Sin límite de tiempo: en un puesto que solo ha tenido coberturas no hay otra cosa que diga que está solo.
+    (select 'cover', s.covered_by, s.happened_at, s.id, s.shift_id, false, null, false
+       from (select e.id, e.covered_by, n.happened_at, e.shift_id
+               from public.shift_events n join public.shift_events e on e.id = n.ref_id join public.shifts sh on sh.id = e.shift_id
+              where n.site_id = p.site_id and (n.event = 'cover_ended' and n.actor_id = e.covered_by
+                                               -- El guarda enviado que nunca recibió: su cobertura no se cierra sola (private.post_cover la deja a las 12 h).
+                                               or n.event = 'cover_arrived' and e.cover_kind = 'guard' and sh.ends_at <= now() - interval '12 hours')
+              order by n.happened_at desc offset 0) s
+      where private.shift_post(s.shift_id) = p_post limit 1)
     union all
     -- Entregó y se fue.
     (select 'delivered', h.actor_id, h.created_at, h.id, null, false, null, false
@@ -268,6 +363,14 @@ begin
     -- Lo tiene sin entregar, pero ya no está.
     select 'gone', g.guard_id, greatest(g.gone_since, g.since), g.reception_id, null, g.outside, g.ends_at, g.scheduled
       from private.post_guards(p_post) g where g.reception_id is not null
+    union all
+    -- Recibió otro puesto sin entregar este: una persona, un puesto.
+    (select 'moved', h.actor_id, m.created_at, h.id, null, false, null, false
+       from (select l.* from public.post_handovers l where l.post_id = p_post and l.kind = 'reception' order by l.created_at desc, l.id desc limit 1) h
+       join lateral (select z.created_at from public.post_handovers z
+                      where z.actor_id = h.actor_id and z.kind = 'reception' and z.post_id <> p_post and z.created_at > h.created_at
+                      order by z.created_at limit 1) m on true
+      where not exists (select 1 from public.post_handovers d where d.post_id = p_post and d.actor_id = h.actor_id and d.kind = 'delivery' and d.created_at > h.created_at))
     union all
     -- Se lo quitaron sin entrega: lo liberó el sistema, lo cerró la administración o le desactivaron la cuenta.
     (select 'ended', n.guard_id, n.ended_at, n.reception_id, null, false, null, false
@@ -300,6 +403,11 @@ begin
     alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|empty')::uuid;
     detail := p.name || ': se entregó a las ' || private.hora(p.company_id, x.at) || ' y nadie lo ha recibido.';
+  elsif x.why = 'moved' then
+    alert_at := x.at + interval '5 minutes';
+    key := md5(x.ref::text || '|moved')::uuid;
+    detail := p.name || ': ' || coalesce(v_who, 'el guarda') || ' recibió otro puesto a las ' || private.hora(p.company_id, x.at)
+              || ' y no entregó este. Nadie tiene el puesto.';
   elsif x.why = 'gone' and x.ends <= now() then
     alert_at := greatest(x.ends, x.at) + interval '5 minutes';
     key := md5(x.ref::text || '|left')::uuid;
@@ -338,12 +446,12 @@ revoke all on function private.post_empty_case(uuid) from public, anon, authenti
 
 -- "Guarda fuera del puesto" pasa al caso del puesto, para que sea uno solo. Si ya la tenía el administrador, queda para que decida la
 -- falta, sin sonar.
-create function private.outside_to_case(p_guard uuid, p_case uuid, p_note text) returns void
+create function private.outside_to_case(p_guard uuid, p_site uuid, p_case uuid, p_note text) returns void
 language plpgsql security definer set search_path to '' as $$
 declare a public.alerts%rowtype;
 begin
   for a in select x.* from public.alerts x
-            where x.source = 'presence' and x.guard_id = p_guard and private.alert_kind(x) = 'fuera_del_puesto' and private.relief_case_open(x)
+            where x.source = 'presence' and x.guard_id = p_guard and x.site_id = p_site and private.alert_kind(x) = 'fuera_del_puesto' and private.relief_case_open(x)
               and not (x.review_pending and x.severity = 'yellow')
             for update of x
   loop
@@ -357,7 +465,7 @@ begin
       from public.alerts c where c.id = p_case;
   end loop;
 end $$;
-revoke all on function private.outside_to_case(uuid, uuid, text) from public, anon, authenticated;
+revoke all on function private.outside_to_case(uuid, uuid, uuid, text) from public, anon, authenticated;
 
 -- ¿Alguien estuvo en el puesto después de esa hora? Si nadie, es el mismo puesto vacío que una persona ya cerró.
 -- Los latidos sueltos no cuentan como volver (3 dentro del sitio, igual que "Sin señales").
@@ -368,6 +476,8 @@ language sql stable security definer set search_path to '' as $$
                   where sp.id = p_post and private.shift_post(e.shift_id) = p_post)
       or exists (select 1 from public.site_posts sp join public.guard_presence g on g.site_id = sp.site_id
                   where sp.id = p_post and g.guard_id = p_guard and g.outside_since > p_at)
+      -- Quien cubre también puede haber vuelto y salido otra vez.
+      or exists (select 1 from private.post_cover(p_post) c where c.inside_at > p_at)
       or (select count(*) >= 3 from public.guard_beats b join public.site_posts sp on sp.id = p_post and sp.site_id = b.site_id
            where b.guard_id = p_guard and b.received_at > p_at and b.inside_site)
 $$;
@@ -390,15 +500,20 @@ language sql stable security definer set search_path to '' as $$
 $$;
 revoke all on function private.cover_coming(public.alerts) from public, anon, authenticated;
 
--- El guarda que tenía el puesto volvió sin que nadie lo recibiera: la roja deja de sonar.
+-- Quien tenía o cubría el puesto volvió sin que nadie lo recibiera: la roja deja de sonar.
 create function private.post_guard_back(p_post uuid, a public.alerts) returns void
 language plpgsql security definer set search_path to '' as $$
 declare
   g record;
   v_name text;
+  v_post text;
+  v_end timestamptz;  -- la hora a la que debía llegar el relevo
 begin
   -- Alguien va en camino: no suena, y él sigue decidiendo.
   if a.cover_state = 'en_camino' and private.cover_coming(a) then return; end if;
+  -- Volvió quien cubría.
+  perform private.cover_fills_post(k.event_id) from private.post_cover(p_post) k where k.left_at is null;
+  if found then return; end if;
   -- Dentro del sitio y reportando después de la alerta. Si había callado, con regularidad: un latido suelto no es volver.
   select x.guard_id, x.ends_at into g
     from private.post_guards(p_post) x
@@ -409,11 +524,23 @@ begin
    order by x.since desc limit 1;
   if g.guard_id is null then return; end if;
   select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = g.guard_id;
-  if a.source = 'late_start' and a.guard_id is distinct from g.guard_id or g.ends_at <= now() and exists (select 1 from private.relief_check(p_post)) then
-    -- Volvió el de antes, pero el relevo sigue sin llegar: el caso sigue abierto y dice eso.
+  select c.ends_at into v_end from private.relief_check(p_post) c;
+  if a.source = 'late_start' and a.guard_id is distinct from g.guard_id then
+    select coalesce(max(sh.starts_at), v_end) into v_end from public.shifts sh
+     where sh.guard_id = a.guard_id and sh.site_id = a.site_id and not sh.cancelled and sh.starts_at <= now() and sh.ends_at > now();
+  end if;
+  if v_end <= now() then
+    -- Volvió el de antes, pero el relevo sigue sin llegar: el caso sigue abierto y dice eso. Se escribe una sola vez, porque desde aquí
+    -- ya no dice que el puesto está solo; si se va otra vez, private.post_empty_check lo vuelve a poner en rojo.
+    select sp.name into v_post from public.site_posts sp where sp.id = p_post;
     update public.alerts x
-       set title = case when x.source = 'late_start' then left('El relevo no llegó (30 min): ' || v_name || ' sigue en el puesto', 200) else 'El relevo no llegó' end,
-           severity = case when x.source = 'late_start' then x.severity else 'orange' end
+       set (title, severity) = (select t.title, t.sev from (values
+              (1, a.source = 'late_start' and v_end <= now() - interval '30 minutes', left('El relevo no llegó (30 min): ' || v_name || ' sigue en el puesto', 200), 'red'),
+              (2, a.source = 'relief' and v_end <= now() - interval '60 minutes'
+                  and exists (select 1 from public.shift_coverages k where k.post_id = p_post and k.ended_at is null and k.decided_by is null),
+                  'El relevo no llegó (1 hora sin decisión)', 'red'),
+              (3, true, 'El relevo no llegó', 'orange')) t(ord, applies, title, sev) where t.applies order by t.ord limit 1),
+           detail = v_post || ': el relevo debía llegar a las ' || private.hora(a.company_id, v_end) || '. ' || v_name || ' volvió y sigue en el puesto.'
      where x.id = a.id;
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', v_name || ' volvió al sitio. El relevo sigue sin llegar.');
@@ -425,7 +552,7 @@ end $$;
 revoke all on function private.post_guard_back(uuid, public.alerts) from public, anon, authenticated;
 
 -- ═══ 4. ÚNICA que abre o repite "Puesto sin guarda" por reloj ═══ (duty_end la abre al instante cuando cierra la administración)
--- Devuelve si abrió una (o convirtió en roja el caso que ya había).
+-- Devuelve si abrió una (o puso en rojo el caso que ya había).
 create function private.post_empty_check(p_post uuid) returns boolean
 language plpgsql security definer set search_path to '' as $$
 declare
@@ -442,7 +569,7 @@ begin
   select * into e from private.post_empty(p_post);
   c := private.post_empty_case(p_post);
   if e.reason is null then
-    if c.id is not null and private.case_vacancy(c) then perform private.post_guard_back(p_post, c); end if;
+    if c.id is not null then perform private.post_guard_back(p_post, c); end if;
     return false;
   end if;
   if c.id is not null then
@@ -453,7 +580,7 @@ begin
       values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline',
               'Vuelve a rojo: ' || coalesce(c.cover_name, 'quien iba a cubrir') || ' ya no va en camino y el puesto sigue sin guarda.');
     end if;
-    perform private.outside_to_case(g.guard_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
+    perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
        from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
     return false;
   end if;
@@ -486,11 +613,14 @@ begin
     if v_when > now() - interval '12 hours' then v_rel := v_prev.id; end if;
   end if;
   v_rel := coalesce(v_rel, v_just.id);
-  -- La misma ausencia ya tuvo su alerta y esa terminó: la siguiente lleva otra llave, una por cada vez que terminó.
+  -- La misma ausencia ya tuvo su alerta y esa terminó, o el guarda volvió y se fue otra vez con el caso abierto: la siguiente lleva otra
+  -- llave, una por cada vez. Con el caso abierto, alert_one_case la suma a él, lo pone en rojo y suena.
   v_key := e.key;
-  if v_prev.id is not null and (private.relief_case(v_key)).id is not null then
-    v_key := md5(v_key::text || '|' || v_prev.id::text || '|' || coalesce(extract(epoch from v_when)::bigint::text, ''))::uuid;
-  end if;
+  loop
+    c := private.relief_case(v_key);
+    exit when c.id is null;
+    v_key := md5(v_key::text || '|' || c.id::text || '|' || coalesce(extract(epoch from coalesce(c.closed_at, c.reviewed_at, c.resolved_at))::bigint::text, ''))::uuid;
+  end loop;
 
   insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, related_alert_id)
   values (p.company_id, p.site_id, p_post, case when e.reason <> 'cover' then e.guard_id end, 'relief', v_key, 'red', 'Puesto sin guarda',
@@ -502,7 +632,7 @@ begin
   if not v_new and v_rel is not null then
     update public.alerts set related_alert_id = v_rel where id = c.id and id <> v_rel and related_alert_id is null;
   end if;
-  perform private.outside_to_case(g.guard_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
+  perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
      from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
   return true;
 end $$;
@@ -581,8 +711,8 @@ begin
   loop
     perform private.cover_left_check(p.id);
     if private.post_empty_check(p.id) then v_alerts := v_alerts + 1; end if;
-    -- Se fue quien cubría y no llegó nadie: es lo último que pasó en el puesto, y nadie debe decir otra cosa de él.
-    if exists (select 1 from private.post_empty(p.id) e where e.reason = 'cover') then continue; end if;
+    -- El puesto está solo: nadie debe decir que el anterior "sigue en el puesto".
+    if exists (select 1 from private.post_empty(p.id)) then continue; end if;
     select * into c from private.relief_check(p.id);
     if c.guard_id is not null then
       v_late := now() - c.ends_at;
@@ -643,6 +773,7 @@ CREATE OR REPLACE FUNCTION private.alert_one_case()
 AS $function$
 declare
   m public.alerts%rowtype;
+  v_takes boolean;
 begin
   if new.site_id is null or new.source not in ('late_start', 'relief')
      or new.title = 'Falta un guarda en el puesto' then
@@ -664,20 +795,21 @@ begin
      and a.title <> 'Falta un guarda en el puesto'
      and ((new.title <> 'No entregó el puesto' and a.title <> 'No entregó el puesto')
           or a.guard_id is not distinct from new.guard_id)
-   order by (a.guard_id is not distinct from new.guard_id) desc, a.created_at limit 1;
+   -- Lo que dice que el puesto está solo va al caso que ya lo dice: una sola roja por puesto. Lo demás, al caso de ese guarda.
+   order by (private.case_post_empty(new) and private.case_post_empty(a)) desc, (a.guard_id is not distinct from new.guard_id) desc, a.created_at limit 1;
   if not found then
     return new;
   end if;
+  -- "Puesto sin guarda" manda sobre cualquier otra cosa que diga el caso: el título siempre dice lo que pasa ahora.
+  v_takes := new.severity = 'red' and (m.severity <> 'red' or new.title = 'Puesto sin guarda' and not private.case_post_empty(m));
   begin
     insert into public.alert_merged (source, source_id, case_alert, title) values (new.source, new.source_id, m.id, new.title);
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (m.company_id, m.id, m.site_id, 'Sistema', 'system', 'timeline',
-            left(new.title || coalesce(' · ' || new.detail, ''), 600));
-    if new.severity = 'red' and (m.severity <> 'red'
-                                 or (new.title = 'Puesto sin guarda' and m.title like 'El relevo no llegó (30 min)%')) then
-      -- Lo que decía ya no es verdad: toma el título y el texto de ahora, y lo anterior queda en su historial.
-      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-      values (m.company_id, m.id, m.site_id, 'Sistema', 'system', 'timeline', left('Antes decía: ' || coalesce(m.detail, m.title), 600));
+            -- Si el caso toma el aviso nuevo, en su historial queda lo que decía antes; si no, queda el aviso nuevo.
+            left(case when v_takes then 'Antes decía: ' || m.title || coalesce(' · ' || m.detail, '')
+                      else new.title || coalesce(' · ' || new.detail, '') end, 600));
+    if v_takes then
       update public.alerts set severity = 'red', title = new.title, detail = coalesce(new.detail, detail) where id = m.id;
       perform private.alert_ring(m.id, left('🔴 ' || new.title, 120), coalesce(new.detail, ''));
       perform private.alert_escalate_unreachable(m.id);
@@ -729,7 +861,7 @@ begin
        where a.source in ('relief', 'late_start') and a.site_id = p.site_id and a.post_id = p.id and private.relief_case_open(a)
          and (private.case_post_empty(a) or a.source = 'relief' and a.guard_id = o.guard_id);
       -- Ya no tiene el puesto: su "Guarda fuera del puesto" deja de sonar y, si la tenía el administrador, queda la falta por decidir.
-      perform private.outside_to_case(o.guard_id, null, v_note);
+      perform private.outside_to_case(o.guard_id, p.site_id, null, v_note);
     end loop;
   end loop;
   return v_n;
@@ -912,7 +1044,8 @@ begin
       v_sec := extract(epoch from (now() - v_start));
       if v_sec < v_rule.orange_s then continue; end if;
       -- Su puesto ya cuenta como vacío: lo dice la roja "Puesto sin guarda" (R19), que es del puesto. Un solo caso, no dos.
-      if k = 'outside' and exists (select 1 from private.post_empty((v_duty ->> 'post_id')::uuid)) then continue; end if;
+      if k = 'outside' and (exists (select 1 from private.post_empty((v_duty ->> 'post_id')::uuid))
+                            or (private.post_empty_case((v_duty ->> 'post_id')::uuid)).id is not null) then continue; end if;
       v_sev := case when v_sec >= v_rule.red_s then 'red' else 'orange' end;
       v_hm := private.hora(g.company_id, v_start);
       v_detail := coalesce(v_sname, 'Sitio') || ': ' || coalesce(g.full_name, 'El guarda') || case k
@@ -1304,9 +1437,14 @@ begin
     -- Es un caso que ya estaba abierto (el mismo, o uno al que alert_one_case lo juntó: "El relevo no llegó", "El guarda no
     -- ha iniciado su turno"…). Lo que decía ya no es verdad: toma el título y el texto de ahora y lo anterior queda en su historial.
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-    values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left(v_name || ': ' || p_note, 600)),
-           (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left('Antes decía: ' || coalesce(nullif(c.detail, v_detail), c.title), 600));
-    update public.alerts set title = v_title, detail = v_detail, post_id = coalesce(post_id, h.post_id) where id = c.id;
+    values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left(v_name || ': ' || p_note, 600));
+    if c.detail is distinct from v_detail then  -- si alert_one_case ya lo cambió, ya quedó escrito allá
+      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+      values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left('Antes decía: ' || c.title || coalesce(' · ' || c.detail, ''), 600));
+    end if;
+    -- El caso pudo haber bajado a naranja porque el guarda volvió: solo otra vez, es rojo, salvo que alguien vaya en camino.
+    if coalesce(c.cover_state, 'tarde') = 'tarde' then c.severity := 'red'; end if;
+    update public.alerts set title = v_title, detail = v_detail, severity = c.severity, post_id = coalesce(post_id, h.post_id) where id = c.id;
     -- El puesto quedó solo AHORA: vuelve a sonar, salvo que ya haya sonado en este mismo cierre, que ya dijera lo mismo, o
     -- que alguien vaya en camino (amarilla).
     if c.severity = 'red' and (v_new or c.title <> v_title)
