@@ -54,9 +54,11 @@ async function http(path, { method = 'GET', token, body, headers = {} } = {}) {
   const t0 = Date.now();
   let r, text;
   try {
+    // Una conexión por llamada. Los pasos del emulador bloquean Node varios minutos (spawnSync); el servidor cierra mientras tanto la
+    // conexión guardada, Node no se entera y la llamada siguiente moría con "fetch failed" (2026-12-23, 201-A1 y 201-B).
     r = await fetch(URL_ + path, {
       method,
-      headers: { apikey: key(), 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
+      headers: { apikey: key(), connection: 'close', 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(LIMITE_MS),
     });
