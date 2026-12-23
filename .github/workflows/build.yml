@@ -21,19 +21,28 @@ on:
 permissions:
   contents: write
 
+# En un PR, un empuje nuevo cancela la corrida anterior. En app-login NUNCA se cancela una corrida en marcha: podría
+# estar migrando la real o entre el APK y la web. La fusión siguiente espera su turno (GitHub guarda una sola en espera:
+# si entran tres seguidas, la del medio se descarta; no se pierde nada porque cada corrida publica TODO lo de su commit:
+# migraciones pendientes, todas las funciones de servidor, web y APK).
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Orden al fusionar en app-login: build (compila) y staging-sonda a la vez; luego staging, migrate (base real),
-  # publicar y revision-real. Nada toca una base si la app no compiló, y nada se publica si la real no se migró.
+  # Orden al fusionar en app-login: build (compila), staging-sonda, staging, migrate (base real), publicar y
+  # revision-real. Nada toca una base si la app no compiló, y en app-login nada se publica si la real no se migró.
+  # Lanzado a mano ("Run workflow") solo compila, o solo muestra las migraciones pendientes: nunca migra ni publica.
+  # Si un paso falla: "Re-run failed jobs" en esa misma corrida (conserva lo compilado). Detalle: docs/ci-y-entorno.md.
   #
   # 0) Sonda: ¿el staging contesta? El staging es una instancia Free que se cuelga horas bajo carga
   # (2026-12-21: más de 2 h sin aceptar conexiones). Un staging INALCANZABLE no debe frenar la publicación a la real
   # (decisión de Isaac, 2026-12-21). "Inalcanzable" = no conecta O no responde una consulta de prueba en 15 s (ci/sonda-staging.sh:
   # un staging ahogado conecta pero no responde). Un staging que contesta y rechaza una migración SÍ la frena (job `staging`).
+  # Espera a `build`: la sonda vale para el momento en que se va a usar el staging, no para 8 minutos antes
+  # (mientras se compila el staging puede colgarse o revivir; revisión del PR 214, F2).
   staging-sonda:
+    needs: build
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -121,29 +130,17 @@ jobs:
       - name: Migraciones pendientes
         run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
 
-      # Funciones de servidor: solo las que cambiaron en este push, ANTES de las migraciones (el staging ya las probó).
+      # Funciones de servidor: TODAS, en cada envío, ANTES de las migraciones (el staging ya las probó). Única regla
+      # de cómo se publican: ci/publicar-funciones.sh (la misma que usa staging.yml).
       # Regla (docs/ci-y-entorno.md): una función nueva tiene que funcionar también con la base de antes. Así, si un
       # paso posterior falla, nunca queda la base nueva con la función vieja (p. ej. un pánico que llega sin sirena).
-      - name: Publicar funciones de servidor cambiadas
+      # Antes se publicaban solo las que cambiaron respecto del envío anterior: si ese envío fallaba antes de llegar
+      # aquí, el siguiente ya no veía el cambio y la real se quedaba con la función vieja.
+      - name: Publicar funciones de servidor (todas)
         if: ${{ github.event_name == 'push' }}
-        env:
-          ANTES: ${{ github.event.before }}
         run: |
-          set -o pipefail
-          if ! git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
-            echo "::warning::No se pudo comparar con el push anterior; no se publicó ninguna función."
-            exit 0
-          fi
-          cambiadas=$(git diff --name-only "$ANTES" "$GITHUB_SHA" -- supabase/functions | cut -d/ -f3 | sort -u)
-          if [ -z "$cambiadas" ]; then echo "Ninguna función cambió."; exit 0; fi
           echo "## Funciones publicadas en la base real" >> "$GITHUB_STEP_SUMMARY"
-          for n in $cambiadas; do
-            [ -d "supabase/functions/$n" ] || { echo "$n: carpeta borrada, no se toca la publicada."; continue; }
-            flag=""
-            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
-            supabase functions deploy "$n" --project-ref "$PROJECT_REF" $flag
-            echo "- $n" >> "$GITHUB_STEP_SUMMARY"
-          done
+          bash ci/publicar-funciones.sh "$PROJECT_REF"
 
       - name: Aplicar migraciones
         if: ${{ github.event_name == 'push' }}
@@ -341,8 +338,10 @@ jobs:
             git push || true
           fi
 
+      # Si falla (dos corridas empujando a la vez), no deja `build` en rojo: de `build` cuelgan la migración y la publicación.
       - name: Publicar registro en la rama ci-logs
         if: always()
+        continue-on-error: true
         env:
           LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}
         run: |
@@ -359,10 +358,11 @@ jobs:
           git push -f origin HEAD:"$LOGS_BRANCH"
 
   # 5) Publica la web y el APK que compiló `build`, con la base real ya migrada. No compila nada.
-  # En app-login solo corre si `migrate` pasó. En `main` o lanzado a mano no hay migración (migrate se salta) y publica igual que antes.
+  # Solo al subir a la rama, nunca lanzado a mano (antes "Run workflow" publicaba desde cualquier rama y sin migrar).
+  # En app-login solo corre si `migrate` pasó. En `main` no hay migración (migrate se salta) y publica igual que antes.
   publicar:
     needs: [build, migrate]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.solo_probar_migraciones && needs.build.result == 'success' && (needs.migrate.result == 'success' || (needs.migrate.result == 'skipped' && !(github.event_name == 'push' && github.ref == 'refs/heads/app-login'))) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && (needs.migrate.result == 'success' || (needs.migrate.result == 'skipped' && github.ref != 'refs/heads/app-login')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

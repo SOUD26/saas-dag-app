@@ -2,7 +2,7 @@
 # Prueba de ci/barrera/obligatorios.py con flujos de juguete: qué frena y qué deja pasar.
 # Uso: bash ci/barrera/obligatorios_prueba.sh
 set -u
-GUION="$(cd "$(dirname "$0")" && pwd)/obligatorios.py"
+GUION="${GUION:-$(cd "$(dirname "$0")" && pwd)/obligatorios.py}"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mal=0
 # caso <nombre> <salida esperada> <texto que debe salir, o ''> [--ruleset]   (el flujo llega por stdin)
@@ -78,6 +78,12 @@ caso "continue-on-error: frena" 1 "continue-on-error" <<'YML'
 on: pull_request
 jobs:
   uno: { runs-on: ubuntu-latest, continue-on-error: true, steps: [{ run: "true" }] }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Un paso con continue-on-error: frena" 1 "continue-on-error" <<'YML'
+on: pull_request
+jobs:
+  uno: { runs-on: ubuntu-latest, steps: [{ run: "exit 1", continue-on-error: true }] }
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
 caso "Solo al etiquetar (types sin synchronize): frena" 1 "types" <<'YML'

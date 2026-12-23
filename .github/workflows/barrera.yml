@@ -11,6 +11,8 @@ name: barrera
 #   4. Flujos de GitHub: que se puedan leer y sus expresiones existan (actionlint).
 #   5. Funciones de servidor: que compilen (antes eso se sabía recién al publicarlas en staging, ya fusionado).
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
+# ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
+# trabajos, que la real reciba todas las funciones de servidor y que una fusión nueva no cancele una publicación en marcha.
 on:
   pull_request:
     branches: [app-login]
@@ -39,6 +41,7 @@ jobs:
           bash ci/barrera/obligatorios_prueba.sh
           bash ci/barrera/funciones_reescritas_prueba.sh
           bash ci/barrera/candado-condominio-prueba.sh
+          bash ci/barrera/publicacion_prueba.sh
 
       # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
       # que los chequeos sigan siendo obligatorios.

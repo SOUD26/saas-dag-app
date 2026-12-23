@@ -2,7 +2,8 @@
 """Barrera 2: una función SQL reescrita no pierde líneas sin que se note.
 
 Para cada migración NUEVA del PR, busca las funciones que vuelve a definir (`create or replace function`) y las compara
-con su definición anterior (la última migración anterior que la define, con la misma cantidad de parámetros).
+con su definición anterior: la última migración anterior que la define con la misma cantidad de parámetros o, si no
+hay, la última con el mismo nombre (una función que gana o pierde un parámetro sigue siendo la misma función).
   - Muestra, por función, los trozos que ya no están. Compara palabra por palabra: partir o unir renglones no cuenta.
   - Si un trozo DESAPARECIÓ sin que otro ocupe su lugar (borrado, no cambiado; no cuentan las variables que dejan de
     declararse), o la cabecera perdió `security definer` o `set search_path`, FALLA hasta que la migración lo diga a
@@ -181,19 +182,34 @@ def revisar(base):
         for nombre, n, cuerpo, linea in defs(archivo):
             previa = vistas_aqui.get((nombre, n))  # redefinida dos veces en el mismo archivo: contra la de arriba
             origen = archivo
+            n_antes = n
             if previa is None:
                 for f in reversed(anteriores):
                     cand = [c for (nm, k, c, _l) in defs(f) if nm == nombre and k == n]
                     if cand:
                         previa, origen = cand[-1], f
                         break
+            if previa is None:
+                # Sin versión con la misma cantidad de parámetros: es la misma función con un parámetro de más o de
+                # menos (lo habitual), así que se compara con la última del mismo nombre. Darla por "nueva" dejaba
+                # pasar sin mirar justo las reescrituras más grandes (revisión del PR 214, F3).
+                mismas = [(k, c) for (nm, k), c in vistas_aqui.items() if nm == nombre]
+                if mismas:
+                    n_antes, previa = mismas[-1]
+                else:
+                    for f in reversed(anteriores):
+                        cand = [(k, c) for (nm, k, c, _l) in defs(f) if nm == nombre]
+                        if cand:
+                            (n_antes, previa), origen = cand[-1], f
+                            break
             vistas_aqui[(nombre, n)] = cuerpo
             if previa is None:
-                continue  # función nueva (o firma nueva): nada que perder
+                continue  # ninguna función con ese nombre antes: es nueva, nada que perder
             borradas, cambiadas = comparar(previa, cuerpo)
             if not borradas and not cambiadas:
                 continue
-            informe.append(f"### `{nombre}` reescrita en `{archivo}` (antes: `{origen}`)")
+            firma = "" if n_antes == n else f"; tenía {n_antes} parámetro(s) y ahora {n}"
+            informe.append(f"### `{nombre}` reescrita en `{archivo}` (antes: `{origen}`{firma})")
             if borradas:
                 informe.append(f"Trozos que DESAPARECIERON ({len(borradas)}):\n```sql\n" + "\n".join(borradas) + "\n```")
             if cambiadas:
@@ -205,7 +221,7 @@ def revisar(base):
                 else:
                     muestra = " | ".join(x[:160] for x in borradas[:3])[:420]
                     errores.append(
-                        f"::error file={ruta},line={linea}::{nombre}: al reescribirla desaparecieron {len(borradas)} trozo(s) de la versión anterior ({origen}): {muestra}"
+                        f"::error file={ruta},line={linea}::{nombre}: al reescribirla desaparecieron {len(borradas)} trozo(s) de la versión anterior ({origen}{firma}): {muestra}"
                         f"{' …' if len(borradas) > 3 else ''}. Si fue un descuido, devuélvelo. Si es a propósito, dilo en la migración con un comentario: "
                         f"-- barrera: quita líneas de {nombre}: <qué se quitó y por qué>")
     if not informe:

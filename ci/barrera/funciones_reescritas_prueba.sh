@@ -2,7 +2,7 @@
 # Prueba de ci/barrera/funciones_reescritas.py en un repositorio de juguete: qué frena y qué deja pasar.
 # Uso: bash ci/barrera/funciones_reescritas_prueba.sh
 set -u
-GUION="$(cd "$(dirname "$0")" && pwd)/funciones_reescritas.py"
+GUION="${GUION:-$(cd "$(dirname "$0")" && pwd)/funciones_reescritas.py}"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mal=0
 M=supabase/migrations
@@ -94,10 +94,30 @@ begin
   insert into public.audit_log (action, target) values ('cerrar_turno', p_turno);
 end $$;
 SQL
-base; caso "Otra firma (dos parámetros) es función nueva: pasa" 0 "no quitan ni cambian" <<'SQL'
+base; caso "Parámetro nuevo y de paso pierde protección y una condición: frena" 1 "security definer" <<'SQL'
 create or replace function public.cerrar_turno(p_turno uuid, p_motivo text) returns void language plpgsql as $$
+declare v_guarda uuid;
+begin
+  select guard_id into v_guarda from public.shifts where id = p_turno;
+  if v_guarda is null then raise exception 'no existe'; end if;
+  update public.shifts set ended_at = now(), reason = p_motivo where id = p_turno;
+  insert into public.audit_log (action, target) values ('cerrar_turno', p_turno);
+end $$;
+SQL
+base; caso "Parámetro nuevo: dice contra qué firma comparó" 1 "tenía 1 parámetro(s) y ahora 2" <<'SQL'
+create or replace function public.cerrar_turno(p_turno uuid, p_motivo text) returns void language plpgsql security definer set search_path = '' as $$
 begin
   update public.shifts set ended_at = now() where id = p_turno;
+end $$;
+SQL
+base; caso "Parámetro nuevo sin perder nada: pasa" 0 "" <<'SQL'
+create or replace function public.cerrar_turno(p_turno uuid, p_motivo text) returns void language plpgsql security definer set search_path = '' as $$
+declare v_guarda uuid;
+begin
+  select guard_id into v_guarda from public.shifts where id = p_turno and active;
+  if v_guarda is null then raise exception 'no existe'; end if;
+  update public.shifts set ended_at = now(), reason = p_motivo where id = p_turno;
+  insert into public.audit_log (action, target) values ('cerrar_turno', p_turno);
 end $$;
 SQL
 base; caso "Función nueva y tabla nueva: pasa" 0 "no quitan ni cambian" <<'SQL'

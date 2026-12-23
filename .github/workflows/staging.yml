@@ -90,13 +90,7 @@ jobs:
       # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
       # nunca manda mensajes a personas reales.
       - name: Publicar funciones de servidor en el staging
-        run: |
-          for d in supabase/functions/*/; do
-            n=$(basename "$d")
-            flag=""
-            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
-            supabase functions deploy "$n" --project-ref "$STG_REF" $flag
-          done
+        run: bash ci/publicar-funciones.sh "$STG_REF"
 
       - name: Aplicar migraciones al staging
         id: migrar

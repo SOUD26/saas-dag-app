@@ -6,7 +6,7 @@ Lee ci/chequeos-obligatorios.txt y los flujos de .github/workflows. Falla si un 
   - no corre en todo pull request hacia app-login (filtro de rutas, de ramas o de tipo de evento);
   - puede saltarse (condición `if`, o depende de un trabajo que no es obligatorio): un chequeo saltado cuenta como
     aprobado para GitHub;
-  - tiene `continue-on-error` (nunca saldría en rojo).
+  - tiene `continue-on-error`, él o uno de sus pasos (nunca saldría en rojo).
 Con --ruleset <archivo.json> (la regla tal como la devuelve GitHub) compara además la lista con lo que la regla exige.
 
 Uso: python3 ci/barrera/obligatorios.py [--lista ARCHIVO] [--flujos CARPETA] [--ruleset ARCHIVO.json]
@@ -25,6 +25,10 @@ import yaml
 # Cualquier otra se rechaza: hay que demostrar aquí que no salta el chequeo en un PR.
 IF_PERMITIDOS = {
     "${{ !inputs.solo_probar_migraciones }}",  # build: `inputs` está vacío en un pull request
+}
+# Pasos de un trabajo obligatorio que pueden fallar sin poner el chequeo en rojo, porque no revisan nada.
+PASOS_PERMITIDOS = {
+    "Publicar registro en la rama ci-logs",  # build: solo guarda el registro; de build cuelgan la migración y la publicación
 }
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
 
@@ -126,6 +130,9 @@ def revisar(lista, carpeta, ruleset=None):
             errores.append(f"{donde}: tiene una condición `if` ({str(condicion).strip()[:90]}). Si da \"no\", el chequeo se salta y GitHub lo cuenta como aprobado. Quítala o, si en un PR siempre da \"sí\", agrégala a IF_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
         if trabajo.get("continue-on-error"):
             errores.append(f"{donde}: tiene `continue-on-error`: nunca saldría en rojo.")
+        for paso in trabajo.get("steps") or []:
+            if isinstance(paso, dict) and paso.get("continue-on-error") and paso.get("name") not in PASOS_PERMITIDOS:
+                errores.append(f"{donde}: el paso '{paso.get('name') or paso.get('uses') or paso.get('run', '')[:40]}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. Quítalo o, si el paso no revisa nada, agrégalo a PASOS_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
         for necesita in como_lista(trabajo.get("needs")):
             nombres = nombres_del_trabajo(necesita, (flujo.get("jobs") or {}).get(necesita) or {})
             if not all(n in todos for n in nombres):
