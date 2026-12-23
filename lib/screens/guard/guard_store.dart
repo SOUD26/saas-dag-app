@@ -682,7 +682,7 @@ class GuardStore {
   }
 
   /// Va con lo que pasó desde el toque: con eso el servidor sabe a qué hora fue aunque el reloj del teléfono estuviera mal.
-  Future<dynamic> _sendVerification(GuardOp op) async => supabase.rpc('record_verification', params: {
+  Future<dynamic> _sendWithClock(String fn, GuardOp op) async => supabase.rpc(fn, params: {
         for (final e in op.params.entries) if (!e.key.startsWith('_')) e.key: e.value,
         'p_clock': await PhoneClock.toSend((op.params['_clock'] as Map?)?.cast<String, dynamic>()),
       });
@@ -690,11 +690,11 @@ class GuardStore {
   Future<dynamic> _send(GuardOp op) {
     switch (op.kind) {
       case 'verification':
-        return _sendVerification(op);
+        return _sendWithClock('record_verification', op);
       case 'handover':
-        return supabase.rpc('record_handover', params: op.params);
+        return _sendWithClock('record_handover', op);
       case 'rotate':
-        return supabase.rpc('rotate_post', params: op.params);
+        return _sendWithClock('rotate_post', op);
       case 'entry':
         return supabase.rpc('register_entry', params: op.params);
       case 'exit':
