@@ -300,6 +300,7 @@ void main() {
         expect(sent?['p_shift'], 't9');
         expect(sent?['p_reason'], 'averia');
         expect(sent?['p_happened_at'], isNotNull, reason: 'lleva la hora del teléfono');
+        expect((sent?['p_clock'] as Map?)?['sent'], isNotNull, reason: 'y con qué comprobarla si el reloj del teléfono está mal');
         expect(find.text('Avisado'), findsOneWidget);
         await t.tap(find.text('Entendido'));
         await settle(t);
