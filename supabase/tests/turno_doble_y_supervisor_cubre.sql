@@ -958,12 +958,12 @@ begin
     j := pg_temp.seva(sup, uid);
   end loop;
 
-  -- S12: la llave del teléfono. Solo mientras cubre, y nunca sirve para el pánico
+  -- S12: la llave del teléfono. Solo mientras cubre o le falta avisar una llegada (v2.0: sup dejó varias sin marcar), y nunca sirve para el pánico
   n := 0;
-  perform pg_temp.como(sup);
+  perform pg_temp.como(ajeno);
   begin v := public.panic_ticket_issue(gen_random_uuid()); exception when insufficient_privilege then n := 1; end;
   reset role;
-  r := pg_temp.t(r, 'S12a sin cubrir no hay llave', n = 1);
+  r := pg_temp.t(r, 'S12a a un supervisor que no cubre ni dijo que cubría no se le da llave', n = 1);
   x := pg_temp.sitio(co, sup, 5, false);
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
   uid := pg_temp.turno(x.s, x.b);
