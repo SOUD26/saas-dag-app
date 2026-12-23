@@ -12,8 +12,10 @@
 --    Corrección: relief-tick corre cada 54 s (los relojes de 55 a 59 s ya están tomados). No cambia lo que hace.
 
 -- ───────────────────────── 1. Pánico propio ─────────────────────────
--- DUEÑA de "¿esta persona es quien envió el pánico?". La usan la tabla (abajo) y las dos funciones que ponen a alguien
--- como ayuda. A quién le SUENA ya lo decide private.panic_audience, que tampoco cuenta a quien lo envió.
+-- "¿Esta persona es quien envió el pánico?" La DUEÑA de la regla es la restricción de la tabla (abajo): nadie figura como
+-- la ayuda de su propio pánico, lo escriba quien lo escriba. Esta función es la misma pregunta para las dos funciones que
+-- ponen a alguien como ayuda, que así contestan con palabras antes de tocar nada. A quién le SUENA ya lo decide
+-- private.panic_audience, que tampoco cuenta a quien lo envió.
 create or replace function private.panic_is_own(p_sender uuid, p_user uuid) returns boolean
 language sql immutable set search_path to '' as $$
   select p_sender is not null and p_user is not null and p_sender = p_user
@@ -54,8 +56,11 @@ insert into public.audit_log (company_id, actor, action, target_user, detail)
 select f.company_id, null, 'panic_self_arrive_undone', f.sender_id, f.id::text from fixed f;
 
 alter table public.panic_events drop constraint if exists panic_events_help_is_someone_else;
+-- La restricción se escribe con las columnas, sin llamar a la función: así vale para cualquier rol que escriba la tabla
+-- (los relojes, el rol de servicio) sin depender de permisos sobre el esquema private. Si algún día no coincidieran,
+-- manda la tabla.
 alter table public.panic_events add constraint panic_events_help_is_someone_else
-  check (not private.panic_is_own(sender_id, attended_by) and not private.panic_is_own(sender_id, help_arrived_by));
+  check (attended_by is distinct from sender_id and help_arrived_by is distinct from sender_id);
 
 -- Las dos funciones que ponen a alguien como ayuda: igual que antes, más la pregunta por el pánico propio.
 CREATE OR REPLACE FUNCTION public.attend_panic(p_id uuid, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone)
@@ -81,7 +86,7 @@ begin
        or private.monitor_company() = e.company_id, false) then
     raise exception 'no autorizado' using errcode = '42501';
   end if;
-  -- Quien pidió auxilio no es su propia ayuda (private.panic_is_own; la tabla tampoco lo deja pasar).
+  -- Quien pidió auxilio no es su propia ayuda (la regla vive en la tabla; aquí se dice con palabras).
   if private.panic_is_own(e.sender_id, v_uid) then
     raise exception 'Este pánico lo envió usted: no puede atenderlo. La ayuda ya está avisada; póngase a salvo.' using errcode = '42501';
   end if;
@@ -158,7 +163,7 @@ begin
                                                           where ss.site_id = e.site_id and ss.supervisor_id = v_uid)), false) then
     raise exception 'no autorizado' using errcode = '42501';
   end if;
-  -- Quien pidió auxilio no es su propia ayuda (private.panic_is_own; la tabla tampoco lo deja pasar).
+  -- Quien pidió auxilio no es su propia ayuda (la regla vive en la tabla; aquí se dice con palabras).
   if private.panic_is_own(e.sender_id, v_uid) then
     raise exception 'Este pánico lo envió usted: la llegada la marca quien va a ayudarle.' using errcode = '42501';
   end if;
