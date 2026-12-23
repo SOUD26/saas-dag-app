@@ -171,7 +171,7 @@ class PanicHelpStatus {
     if (closed || progress?.closed == true) {
       return ('PÁNICO CERRADO', 'El caso ya fue cerrado. Si todavía necesita ayuda, llame o presione el SOS otra vez.');
     }
-    if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya está en el sitio.');
+    if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya llegó.');
     if (attendedName != null && !onTheWay) {
       return ('YA LO ATIENDEN', '$attendedName está atendiendo su pánico. Póngase a salvo y llame si puede.');
     }

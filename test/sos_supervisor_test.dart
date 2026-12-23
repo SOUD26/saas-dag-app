@@ -26,23 +26,23 @@ void main() {
 
   // El reloj de los números del supervisor (nota M4 de la revisión del PR 191).
   test('la lista de números del supervisor se renueva a los 5 min, y si falla no espera otros 5', () async {
-    SharedPreferences.setMockInitialValues({'panic_sms:b': '[{"phone":"viejo"}]'});
-    final (sites, contacts, fresh) = (PanicOutbox.readSites, PanicOutbox.readContacts, PanicOutbox.fresh);
+    SharedPreferences.setMockInitialValues({'panic_sms:ruta': '[{"phone":"viejo"}]'});
+    final (who, contacts, fresh) = (PanicOutbox.readWho, PanicOutbox.readContacts, PanicOutbox.fresh);
     addTearDown(() {
-      PanicOutbox.readSites = sites;
+      PanicOutbox.readWho = who;
       PanicOutbox.readContacts = contacts;
       PanicOutbox.fresh = fresh;
     });
     var now = t0;
-    var sitesFresh = true;
-    final failing = <String>{};
-    final asked = <(int, String)>[];
+    var whoFresh = true;
+    var failing = false;
+    final asked = <int>[];
     int seconds() => now.difference(t0).inSeconds;
     PanicOutbox.fresh = FreshContacts(now: () => now);
-    PanicOutbox.readSites = () async => ([for (final id in ['a', 'b']) {'id': id}], sitesFresh);
-    PanicOutbox.readContacts = (id) async {
-      asked.add((seconds(), id));
-      if (failing.contains(id)) throw TimeoutException('sin señal');
+    PanicOutbox.readWho = () async => whoFresh;
+    PanicOutbox.readContacts = () async {
+      asked.add(seconds());
+      if (failing) throw TimeoutException('sin señal');
       return [{'phone': 'nuevo ${seconds()}'}];
     };
     // La pantalla llama en cada vuelta, cada 20 s, como en PanicHost.
@@ -55,20 +55,20 @@ void main() {
 
     await PanicOutbox.keepFresh('sup', force: true); // al abrir
     await screen(until: 280);
-    expect(asked, [(0, 'a'), (0, 'b')], reason: 'antes de los 5 min no se pregunta');
-    failing.add('b');
+    expect(asked, [0], reason: 'antes de los 5 min no se pregunta');
+    failing = true;
     await screen(until: 320);
-    expect(asked.skip(2), [(300, 'a'), (300, 'b'), (320, 'a'), (320, 'b')], reason: 'a los 5 min; falló un sitio y se reintenta en la vuelta siguiente');
-    expect((await SharedPreferences.getInstance()).getString('panic_sms:b'), contains('nuevo 0'), reason: 'si falla queda la anterior');
-    failing.clear();
-    sitesFresh = false; // los sitios salieron de lo guardado: puede faltar uno nuevo
+    expect(asked.skip(1), [300, 320], reason: 'a los 5 min; falló y se reintenta en la vuelta siguiente');
+    expect((await SharedPreferences.getInstance()).getString('panic_sms:ruta'), contains('nuevo 0'), reason: 'si falla queda la anterior');
+    failing = false;
+    whoFresh = false; // el nombre de quien envía salió de lo guardado: la vuelta no cuenta como al día
     await screen(until: 340);
-    sitesFresh = true;
+    whoFresh = true;
     await screen(until: 380);
-    expect(asked.skip(6), [(340, 'a'), (340, 'b'), (360, 'a'), (360, 'b')]);
-    expect((await SharedPreferences.getInstance()).getString('panic_sms:b'), contains('nuevo 360'));
+    expect(asked.skip(3), [340, 360]);
+    expect((await SharedPreferences.getInstance()).getString('panic_sms:ruta'), contains('nuevo 360'));
     await PanicOutbox.keepFresh('sup', force: true); // al volver a la app no espera
-    expect(asked, hasLength(12));
+    expect(asked, hasLength(6));
   });
 
   test('la pantalla del supervisor llama a ese reloj en cada vuelta y al volver a la app', () {
@@ -267,7 +267,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       messenger.setMockMethodCallHandler(ch, (c) async => c.method == 'panicLaneStatus' ? phone : true);
       SharedPreferences.setMockInitialValues({
-        'flutter.panic_sms:s': jsonEncode([
+        'flutter.panic_sms:ruta': jsonEncode([
           {'phone': '50200000001'},
           {'phone': '50200000002'},
         ]),
@@ -287,7 +287,7 @@ void main() {
       };
       final progress = ValueNotifier(PanicProgress.start(DateTime.now(), onlyWhileOpen: true));
       await PanicOutbox.send(
-          id: id, siteId: 's', siteName: 'Casa', senderName: 'Sahir', senderPhone: null, pos: const Place(lat: 1, lng: 1), progress: progress);
+          id: id, senderName: 'Sahir', senderPhone: null, pos: const Place(lat: 1, lng: 1), progress: progress);
       return (progress, id);
     }
 
