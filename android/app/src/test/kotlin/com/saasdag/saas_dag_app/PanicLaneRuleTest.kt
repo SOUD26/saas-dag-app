@@ -344,4 +344,29 @@ class PanicLaneRuleTest {
     fun pasadasDoceHorasSeSuelta() {
         assertEquals(Step.DONE, PanicLaneRule.next(P(t0), t0 + 13 * 3600 * s, true))
     }
+
+    @Test
+    fun unFalloAlEntregarElSmsSoloEsRechazoSiElMensajeEstáMal() {
+        // Android 14 sin línea lanza ESTE error de permiso al revisar la línea, antes de mandar: no salió y puede salir después.
+        val sinLínea = SecurityException("getSubscriptionUserHandle: Neither user 10190 nor current process has android.permission.MANAGE_SUBSCRIPTION_USER_ASSOCIATION")
+        assertEquals(SmsState.NO_LINE, PanicLaneRule.smsNotHanded(sinLínea))
+        assertEquals(SmsState.REJECTED, PanicLaneRule.smsNotHanded(IllegalArgumentException("Invalid destinationAddress")))
+        assertEquals(SmsState.REJECTED, PanicLaneRule.smsNotHanded(UnsupportedOperationException()))
+        // Cualquier otro error es ambiguo: Android pudo haberlo pasado ya a la radio (en Android 14 hay código que puede
+        // fallar después de enviarlo). Un SMS por número (Isaac): no se repite; queda "sin saber si salió".
+        for (e in listOf(IllegalStateException("isEmergencyNumber"), NullPointerException(), RuntimeException("teléfono ocupado"),
+                         SecurityException("otro permiso"))) {
+            val dudoso = PanicLaneRule.smsNotHanded(e)
+            assertEquals(e.toString(), SmsState.HANDING, dudoso)
+            val quedó = PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(Sms(), t0), 1, dudoso)
+            assertFalse(quedó.missing)
+            assertFalse(PanicLaneRule.smsDue(quedó, 3, t0 + 600 * s))
+        }
+        // Lo que queda "sin línea" se repite a los 10 s; lo rechazado, nunca.
+        val falló = PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(Sms(), t0), 1, SmsState.NO_LINE)
+        assertFalse(PanicLaneRule.smsDue(falló, 3, t0 + 9 * s))
+        assertTrue(PanicLaneRule.smsDue(falló, 3, t0 + 10 * s))
+        val rechazado = PanicLaneRule.smsAnswered(PanicLaneRule.smsHanding(Sms(), t0), 1, SmsState.REJECTED)
+        assertFalse(PanicLaneRule.smsDue(rechazado, 3, t0 + 600 * s))
+    }
 }

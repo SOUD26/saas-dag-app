@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent
 import 'package:url_launcher/url_launcher.dart';
 
 import 'emergency_calls.dart';
+import 'panic_alarm_rows.dart';
 import 'panic_lane.dart';
 import 'panic_outbox.dart';
 
@@ -613,12 +614,11 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           if ((sh as List).isNotEmpty) admin = false;
         } catch (_) {}
       }
-      setState(() => _open = [
-            for (final e in List<Map<String, dynamic>>.from(rows as List))
-              // Un pánico cerrado (su caso ya se cerró) no se muestra ni suena. Se filtra aquí y no en la consulta
-              // para que la pantalla siga funcionando mientras la base aún no tiene la columna `closed_at`.
-              if (e['closed_at'] == null && (!admin || e['escalated_at'] != null)) e,
-          ]);
+      // Cerrado, propio o todavía no subido a la administración: no es alarma para esta persona (panicAlarmRows).
+      // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
+      // la columna `closed_at`.
+      setState(() => _open = panicAlarmRows(List<Map<String, dynamic>>.from(rows as List),
+          me: supabase.auth.currentUser?.id, adminWave: admin));
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);
