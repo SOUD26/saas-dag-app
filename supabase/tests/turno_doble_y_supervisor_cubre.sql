@@ -869,7 +869,7 @@ begin
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
   perform pg_temp.pasan(x.s, 10);
-  update public.site_posts set cover_from = '00:00', cover_to = '23:59' where id = x.garita;
+  update public.site_posts set cover_from = '00:00', cover_to = '00:00' where id = x.garita;  -- 24 h (hasta las 23:59 no pide guarda en el último minuto del día)
   perform pg_temp.como(adm);
   update public.shifts set cancelled = true where id = uid;
   reset role;
@@ -941,7 +941,7 @@ begin
   foreach v in array array['con turno de B', 'sin turno de B'] loop
     x := pg_temp.sitio(co, sup, 20, false);
     if v = 'sin turno de B' then update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b; end if;
-    update public.site_posts set cover_from = '00:00', cover_to = '23:59' where id = x.garita;
+    update public.site_posts set cover_from = '00:00', cover_to = '00:00' where id = x.garita;  -- 24 h (hasta las 23:59 no pide guarda en el último minuto del día)
     perform private.relief_tick();
     perform pg_temp.como(sup);
     perform public.relief_decide(x.garita, 'supervisor');
