@@ -217,7 +217,7 @@ Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?
 
 ### Reglas (S1 a S8)
 - **S1. Por la persona.** El SOS del supervisor y del administrador no pide sitio y no queda a nombre de ninguno (`panic_events.site_id` vacío = "en ruta"). El aviso dice "SOS del supervisor <nombre>" o "SOS del administrador <nombre>". Si una app anterior manda un sitio, se ignora: va por la persona.
-- **S2. Dónde está.** El pánico sale al apretar, sin esperar al GPS, con la última lectura del teléfono, su hora y su precisión. Mientras siga abierto, el teléfono de quien lo envió manda su posición cada 20 s (con la app abierta). Todos ven la **última**, con su hora y su precisión; sin ninguna, dice "Sin ubicación".
+- **S2. Dónde está.** El pánico sale al apretar, sin esperar al GPS, con la última lectura del teléfono, su hora y su precisión. Mientras siga abierto y la ayuda no haya llegado, el teléfono de quien lo envió manda su posición cada 20 s **aunque tenga la pantalla apagada o la app cerrada** (puede estar herido): lo hace un servicio propio con la notificación fija "SOS enviado: compartiendo su ubicación" (`PanicTrackService`), igual que el del guarda en turno. Deja de mandar cuando alguien marca "Llegué" o el caso se cierra (o a las 12 h). En la web la manda la página mientras siga abierta. Todos ven la **última**, con su hora y su precisión; sin ninguna, dice "Sin ubicación de <nombre> todavía: llámelo".
 - **S3. A quién le suena, al instante.** Del supervisor: monitoreo, administradores y los demás supervisores de la empresa. Del administrador: supervisores, monitoreo y los demás administradores. No hay espera de 2 min: nadie más queda por avisar. Los SMS de respaldo van a la misma lista.
 - **S4. Quién ayuda.** Cualquier supervisor o administrador de la empresa puede tocar "VOY EN CAMINO" y "LLEGUÉ"; monitoreo atiende a distancia. Nunca quien lo envió (regla del PR 210, sin cambios).
 - **S5. "Llegué" se mide contra la persona.** Contra la última posición de quien pidió auxilio; si se movió, cuenta la más reciente. Vale a 100 m o menos; si esa posición es imprecisa, el margen crece hasta su precisión, con tope de 500 m. Si la persona nunca tuvo ubicación, la llegada se acepta con el GPS de quien llega y el caso dice que no se pudo comparar.
@@ -228,7 +228,7 @@ Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?
 ### Requisitos (botón, pantalla, rol, prueba)
 | # | Hecho que lo dispara | Qué se ve y dónde | Rol | Prueba |
 |---|---|---|---|---|
-| E1 | SOS 2 s del supervisor | No pregunta el sitio. Pantalla viva "ENVIANDO… / RECIBIDO" de siempre | Supervisor (APK y web) | `sos_en_ruta_test.dart`; Redmi paso 1 |
+| E1 | SOS 2 s del supervisor | No pregunta el sitio. Pantalla viva "ENVIANDO… / RECIBIDO" de siempre. En el teléfono queda la notificación fija "SOS enviado: compartiendo su ubicación" | Supervisor (APK y web) | `sos_en_ruta_test.dart`, `PanicTrackRuleTest.kt`; simulacro 10c; Redmi paso 1 |
 | E2 | SOS 2 s del administrador | Botón SOS en su barra; lo mismo que E1 | Administrador (web y APK) | `sos_en_ruta_test.dart`; simulacro; SG paso 2 |
 | E3 | Llega el pánico | Pantalla roja "SOS DEL SUPERVISOR / ADMINISTRADOR", nombre, "En ruta", y "Ubicación de <nombre> · 14:02 · precisión 12 m" con el botón del mapa | Supervisores, monitoreo, administradores | `sos_en_ruta.sql` A1-A6, `sos_en_ruta_test.dart`; SG paso 3 |
 | E4 | La persona se mueve | La hora y la posición del botón cambian solas | Los de E3 | `sos_en_ruta.sql` P1-P5; Redmi paso 4 |
@@ -238,18 +238,20 @@ Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?
 ### Quién abre, quién cierra, a quién le llega
 | Evento | Lo abre | Lo cierra | A quién le llega y cómo se sabe | Sin teléfono / sin señal / sin permiso |
 |---|---|---|---|---|
-| SOS en ruta | Supervisor o administrador (`trigger_panic`, cola `PanicOutbox`) | S6 | S3, al instante; acuse en "A quién se avisó" del caso | Sin internet: SMS a la lista de S3 (APK). Web: no hay SMS y lo dice. Si nadie de la lista tiene dónde oír, queda dicho en el caso y se repite cada 5 min |
-| Posición de la persona | Su teléfono, cada 20 s con la app abierta (`panic_position`) | El cierre del pánico | La leen los de S3 en la pantalla roja y en el caso | Con la app cerrada o sin GPS no se actualiza: por eso se muestra la hora de la última |
+| SOS en ruta | Supervisor o administrador (`panic_route`, cola `PanicOutbox`; una app anterior entra por `trigger_panic`) | S6 | S3, al instante; acuse en "A quién se avisó" del caso | Sin internet: SMS a la lista de S3 (APK). Web: no hay SMS y lo dice. Si nadie de la lista tiene dónde oír, queda dicho en el caso y se repite cada 5 min |
+| Posición de la persona | Su teléfono, cada 20 s: el servicio de fondo con la llave de ese pánico (`panic_position_key`) o, en la web, la página con la sesión (`panic_position`) | "Llegué" de quien ayuda o el cierre del caso: el servidor contesta `open: false` y el teléfono deja de mandar | La leen los de S3 en la pantalla roja | Sin GPS o sin señal no se actualiza: por eso se muestra la hora de la última. Si Android no deja arrancar el servicio, la manda la app mientras esté abierta y lo retoma al abrirse. Sin señal al apretar: la posición empieza a llegar cuando el pánico llegue |
 | "Llegué" | Supervisor o administrador (`panic_arrive`) | Cierre del caso | Quien pidió auxilio ve "LA AYUDA LLEGÓ" | Sin GPS de quien llega: no se acepta y dice por qué (como hoy) |
 
 ### Una regla, un dueño
 - **¿Este pánico es en ruta?** `panic_events.site_id is null`. Lo decide `private.panic_create` al nacer: el de supervisor y administrador siempre.
-- **A quién le suena / a quién va el SMS:** las de siempre, `private.panic_audience` y `private.panic_sms_chain`; las dos leen la lista de la empresa en `private.panic_route_people`.
-- **Última posición de la persona:** `public.panic_position` es la única que escribe `panic_events.pos_*`.
+- **A quién le suena / a quién va el SMS:** las de siempre, `private.panic_audience` y `private.panic_sms_chain`; cuando el pánico no tiene sitio, las dos toman a los supervisores de la empresa en vez de los del sitio. Las llamadas de respaldo (`panic-escalate`) siguen la misma lista.
+- **Última posición de la persona:** `private.panic_position_set` es la única que mueve `panic_events.pos_*` (la más reciente gana; una vieja que llega tarde no la pisa) y la única que decide si hay que seguir mandando. Tiene dos puertas: `public.panic_position` (con sesión, solo quien lo envió) y `public.panic_position_key` (sin sesión, con la llave de ese pánico). Vigilado en `una_regla_un_dueno.sql` R4b.
+- **La llave del seguimiento:** la crea la app al apretar (32 bytes al azar), viaja una vez en `panic_route` y en la base queda solo su huella (`private.panic_track_keys`, sin acceso para nadie). Solo sirve para mandar la posición de ESE pánico, y deja de servir cuando la ayuda llega o el caso se cierra. En el teléfono: hasta cuándo se manda lo decide `PanicTrackRule` (Kotlin, con su prueba).
+- **Qué dice la pantalla (por sitio o en ruta):** `PanicRouteView` (`lib/panic/panic_route_view.dart`); la usan la alarma, la franja roja y el título del caso.
 - **Contra qué se mide la llegada y con qué margen:** `private.panic_target(evento)`; la usa `panic_arrive`.
 - **¿Un supervisor ve o atiende una alerta?** `private.supervisor_sees_alert(a)` (su sitio, o un SOS en ruta de su empresa). La usan `case_can_act`, `alert_respond`, `alert_guard_name`, `case_files` y los permisos de lectura.
-- **¿Puede cerrar su propio pánico?** `private.panic_own_alert` (PR 210) sigue siendo la única pregunta; la excepción del único administrador vive en `private.panic_sole_admin`.
+- **¿Puede cerrar su propio pánico?** `private.panic_own_alert` (PR 210) sigue siendo la única pregunta; la excepción del único administrador va **dentro** de ella (pregunta a `private.panic_sole_admin`); no hay una segunda regla. Vigilado en `una_regla_un_dueno.sql` R4c. Con otro administrador activo: `panico_propio_no_se_atiende.sql` P15 a P20; único: `sos_en_ruta.sql` C1 a C4.
 
-**Datos personales nuevos** (para `registro-datos-legal`): ubicación, hora y precisión del supervisor o administrador mientras su SOS está abierto (solo la última; se deja de recibir al cerrarse).
+**Datos personales nuevos** (para `registro-datos-legal`): ubicación, hora y precisión del supervisor o administrador mientras su SOS está abierto y sin ayuda en el lugar, también con la app cerrada (lo avisa la notificación fija). Se guarda solo la última; se deja de recibir al llegar la ayuda o cerrarse el caso.
 
-**Publicación:** primero la migración, después web y APK. Una app anterior sigue funcionando: manda el sitio y se ignora; no manda posición después de apretar.
+**Publicación:** primero la migración, después web y APK. Una app anterior sigue funcionando: manda el sitio y se ignora; no manda posición después de apretar. La función de llamadas `panic-escalate` se publica con el mismo PR. No depende de ningún interruptor por empresa (el pánico nunca se apaga).

@@ -155,8 +155,11 @@ object BeatSender {
 
     // ---------- Ubicación con límite de tiempo ----------
 
-    /** Hasta ~25 s en total. Prefiere una lectura de 100 m o mejor; si no llega, la mejor que hubo; si no, nada. */
-    private fun readLocation(c: Context): Location? {
+    /**
+     * Hasta ~25 s en total. Prefiere una lectura de 100 m o mejor; si no llega, la mejor que hubo; si no, nada.
+     * También la usa el seguimiento del SOS en ruta (PanicTrackService): una sola forma de leer el GPS sin la app.
+     */
+    internal fun readLocation(c: Context): Location? {
         val lm = c.getSystemService(LocationManager::class.java) ?: return null
         val plan = ArrayList<Pair<String, Long>>()
         try {

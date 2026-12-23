@@ -3,9 +3,10 @@ import '../util/clock.dart';
 
 /// Texto del SMS de respaldo del pánico: cabe en un solo mensaje (160 caracteres) y sin tildes,
 /// que obligarían a partirlo. La ubicación nunca se recorta; si falta espacio se acortan los nombres.
+/// Sin [site] es un SOS en ruta (supervisor o administrador): dice "en ruta" en vez del sitio.
 String panicSmsText({
   required String name,
-  required String site,
+  String? site,
   required DateTime start,
   required bool queued,
   required Place pos,
@@ -25,7 +26,7 @@ String panicSmsText({
   final tail = ', $hm. ${queued ? 'No llego al sistema' : 'Sin atender'}. $where${call.isEmpty ? '' : ' Llame: $call'}';
   const head = 'PANICO: ';
   var who = _plain(name);
-  var place = _plain(site);
+  var place = site == null ? 'ruta' : _plain(site);
   final room = 160 - head.length - tail.length - ' en '.length;
   if (who.length + place.length > room) {
     final half = room ~/ 2;

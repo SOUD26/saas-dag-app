@@ -213,6 +213,12 @@ class MainActivity : FlutterActivity() {
                     if (work) PanicLaneService.kick(this)
                     result.success(work)
                 }
+                // ---------- SOS en ruta: la posición sigue saliendo con la app cerrada (PanicTrackService) ----------
+                "panicTrackStart" -> result.success(PanicTrackService.start(
+                    this, call.argument<String>("id"), call.argument<String>("key"),
+                    call.argument<String>("url"), call.argument<String>("api_key")))
+                "panicTrackResume" -> result.success(PanicTrackService.resume(this))
+                "panicTrackStop" -> { PanicTrackService.stop(this, call.argument<String>("id")); result.success(true) }
                 "startDuty" -> {
                     val site = call.argument<String>("site") ?: "su sitio"
                     BeatStore.setActive(this, site)

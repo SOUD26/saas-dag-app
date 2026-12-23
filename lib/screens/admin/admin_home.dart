@@ -34,7 +34,8 @@ import 'alert_views.dart';
 import 'admin_sheets.dart';
 import 'admin_shifts.dart';
 import '../supervisor/cover_active.dart' show CoverActiveBanner;
-import '../../panic/panic.dart' show PanicHost;
+import '../../panic/panic.dart' show PanicButton, PanicHost;
+import '../../panic/sos_nav_item.dart';
 import '../../widgets/load_state.dart';
 import '../monitor/monitor_home.dart';
 import 'admin_ui.dart';
@@ -247,6 +248,9 @@ class _AdminHomeState extends State<AdminHome> {
               : AppNavBar(
                   selected: _tab,
                   onSelect: (i) => _go(i),
+                  // El administrador también puede pedir auxilio: su SOS va donde el del guarda y el del supervisor.
+                  // En la vista previa del súper admin no se muestra: ese rol no envía pánicos.
+                  leading: widget.preview ? null : const SosNavItem(role: AppRole.companyAdmin),
                   items: [
                     for (var i = 0; i < dests.length; i++)
                       AppNavItem(id: i, icon: _lineIcons[i], label: dests[i].$2, badge: i == 1 ? pendingCount : 0),
@@ -278,6 +282,12 @@ class _AdminHomeState extends State<AdminHome> {
                       NavigationRail(
                         selectedIndex: _tab,
                         labelType: NavigationRailLabelType.all,
+                        leading: widget.preview
+                            ? null
+                            : const Padding(
+                                padding: EdgeInsets.only(bottom: 8),
+                                child: PanicButton(role: AppRole.companyAdmin, size: 56),
+                              ),
                         onDestinationSelected: (i) => _go(i),
                         destinations: [
                           for (var i = 0; i < dests.length; i++)
