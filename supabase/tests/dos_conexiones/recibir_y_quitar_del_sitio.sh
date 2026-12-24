@@ -91,6 +91,8 @@ carrera admin apagar "V4 apagan el sitio y, a la vez, recibe el puesto: entra el
 # lee "Usted no está cubriendo este turno". Nunca queda contando en un puesto de un sitio que no es suyo o está apagado.
 SUP="$(q -c "select gen_random_uuid()")"
 persona "$SUP" supervisor "Sahir"
+# El guarda enviado es de otro sitio: aquí tiene el permiso temporal que da el inicio estricto (hasta que el PR 224 lo dé siempre).
+q -c "insert into public.company_shift_rules (company_id, strict_start, strict_end) values ('$CO', true, true) on conflict (company_id) do update set strict_start = true" >/dev/null
 # Un sitio nuevo con Garita, el turno de un guarda que no llegó y alguien en camino a cubrirlo ($1 = guard | sup). Deja S, GARITA, SH y W.
 cubre() {
   S="$(q -c "select gen_random_uuid()")"; GARITA="$(q -c "select gen_random_uuid()")"; SH="$(q -c "select gen_random_uuid()")"
@@ -140,6 +142,8 @@ carrera_cubre guard admin quitar_a_quien_cubre "W3 lo quitan del sitio y, a la v
 carrera_cubre guard admin apagar "W4 apagan el sitio y, a la vez, el guarda enviado toca Llegué: entra el apagado y la llegada no se marca"
 carrera_cubre sup llegar apagar "W5 el supervisor toca Llegué y, a la vez, apagan el sitio: entra la llegada y el apagado se rechaza"
 carrera_cubre sup admin apagar "W6 apagan el sitio y, a la vez, el supervisor toca Llegué: entra el apagado y la llegada no se marca"
+
+q -c "update public.company_shift_rules set strict_start = false where company_id = '$CO'" >/dev/null  # lo demás, apagado como Seguridad Guatemala
 
 # ── Mandar a cubrir a la vez que guardan los guardas del sitio o lo apagan (revisión del PR 225, 4.ª vuelta) ──
 # X1 y X2: guardar los guardas tomaba la fila de la asignación y después el candado del sitio; mandar a cubrir, al revés:
