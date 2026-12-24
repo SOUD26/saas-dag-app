@@ -22,6 +22,9 @@
 #          el número; al soltarse el candado, el reloj se lo pone. Una sola alerta, nadie suena dos veces.
 #   V1     Un pánico que lleva más de un minuto a medias aparece en la lista de fallos del servidor.
 #   R1-R3  El reloj con varios a medias no retiene la numeración mientras calcula avisos.
+#   G1-G3  Otra tarea está borrando boletos vencidos (la limpieza que hace cada aviso): el pánico no la espera.
+#   D1-D5  El reloj y alguien que tiene tomada una alerta (pasándola al administrador) no se cruzan: el reloj espera
+#          solo por la numeración y nunca por una alerta. Antes la base cortaba a uno ("deadlock detected").
 #   L1-L3  Lo mismo que O por la puerta del guarda (la llave del teléfono, sin sesión).
 # Con el código anterior (una sola operación) O y L fallan: el pánico no queda guardado.
 set -u
@@ -243,6 +246,45 @@ t "R2 ... y atender el otro pánico a medias tampoco  [$out, $(seg "$t0" "$t1") 
 wait $ES; wait $TK
 q -c "select private.panic_finish_tick()" >/dev/null
 t "R3 al final los dos quedan con número distinto y sin nada pendiente  [$(cat "$TMP/r.out")]" "$([ "$(q -c "select count(distinct case_no) from public.alerts where source = 'panic' and source_id in ('$PA', '$PB')")" = 2 ] && [ "$(pendiente "$PA")$(pendiente "$PB")" = 00 ] && echo 1 || echo 0)"
+
+# ── G. Otra tarea está borrando boletos vencidos (la limpieza que hace cada aviso) ──
+q -c "insert into private.push_tickets (fn, event_id, kind, created_at) values ('send-push', null, 'flush', now() - interval '2 hours')" >/dev/null
+q -c "begin; select private.push_ticket('send-push', null, 'flush'); select pg_sleep(5); rollback;" >/dev/null & LG=$!
+sleep 0.7
+P="$(nuevo)"
+t0=$(ahora); out="$(panico_llave "$P" 3s)"; t1=$(ahora)
+t "G1 con otra tarea borrando boletos vencidos, el pánico contesta sin esperarla  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+t "G2 ... y otra conexión ya lo ve guardado, con su alerta y la sirena de supervisor y monitoreo" "$([ "$(guardado "$P")" = 1 ] && [ "$(alertas "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && echo 1 || echo 0)"
+out="$(segundo "$P")"
+t "G3 ... el segundo tiempo tampoco la espera  [$out]" "$([ "$out" = t ] && [ "$(sirenas "$P" "$B")" = 1 ] && echo 1 || echo 0)"
+wait $LG
+q -c "delete from private.push_tickets where created_at < now() - interval '1 hour'" >/dev/null
+
+# ── D. El reloj y alguien que tiene tomada una alerta no se cruzan (antes: "deadlock detected") ──
+# El orden es fijo: el reloj espera solo por la numeración y NUNCA por una alerta.
+PA="$(nuevo)"; PB="$(nuevo)"
+panico "$PA" 3s >/dev/null; panico "$PB" 3s >/dev/null
+segundo "$PA" >/dev/null; segundo "$PB" >/dev/null
+q -c "update public.alerts set case_no = null where source = 'panic' and source_id in ('$PA', '$PB')" >/dev/null
+q -c "insert into private.panic_todo (event_id, peers_at) values ('$PA', now()), ('$PB', now())" >/dev/null
+ULT="$(q -c "select last_no from public.company_case_counter where company_id = '$CO'")"
+# (a) Alguien tiene tomada la alerta de PB (la está pasando al administrador) y además espera la numeración.
+q -c "begin; select id from public.alerts where source = 'panic' and source_id = '$PB' for update; select pg_sleep(2); select private.next_case_no('$CO'); rollback;" > "$TMP/d.out" 2>&1 & LD=$!
+sleep 0.7
+t0=$(ahora); out="$(q -c "select private.panic_finish_tick()")"; t1=$(ahora)
+t "D1 con una alerta tomada por otro, el reloj no la espera: termina enseguida y sin error  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = 1 ] && menos "$(seg "$t0" "$t1")" 1)"
+t "D2 ... numeró el otro pánico y dejó este para la vuelta siguiente, sin gastar número" "$([ "$(numero "$PA")" = 1 ] && [ "$(numero "$PB")" = 0 ] && [ "$(pendiente "$PB")" = 1 ] && [ "$(q -c "select last_no from public.company_case_counter where company_id = '$CO'")" = "$((ULT + 1))" ] && echo 1 || echo 0)"
+wait $LD
+t "D3 ... y quien tenía la alerta consiguió la numeración sin que la base cortara a nadie  [$(grep -c -i "deadlock" "$TMP/d.out")]" "$(grep -qi "error" "$TMP/d.out" && echo 0 || echo 1)"
+# (b) Al revés: la numeración está tomada 4 s. El reloj la espera (hasta 3 s) sin tener ninguna alerta tomada.
+reloj_lento 4; RL=$!; sleep 0.7
+q -c "select private.panic_finish_tick()" > "$TMP/d2.out" 2>&1 & TK=$!
+sleep 0.8
+t0=$(ahora); out="$(q -c "begin; set local statement_timeout = '3s'; select 1 from public.alerts where source = 'panic' and source_id = '$PB' for update; rollback;" | tail -1)"; t1=$(ahora)
+t "D4 mientras el reloj espera la numeración, la alerta de ese pánico está libre para quien la necesite  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = 1 ] && menos "$(seg "$t0" "$t1")" 1)"
+wait $TK; wait $RL
+q -c "select private.panic_finish_tick()" >/dev/null
+t "D5 al soltarse la numeración queda con su número, distinto del otro, y sin nada pendiente  [$(cat "$TMP/d2.out" | tail -1)]" "$([ "$(q -c "select count(distinct case_no) from public.alerts where source = 'panic' and source_id in ('$PA', '$PB')")" = 2 ] && [ "$(pendiente "$PA")$(pendiente "$PB")" = 00 ] && echo 1 || echo 0)"
 
 # ── L. Por la puerta del guarda (la llave del teléfono, sin sesión) ──
 P5="$(nuevo)"

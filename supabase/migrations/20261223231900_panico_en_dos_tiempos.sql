@@ -241,6 +241,24 @@ end $$;
 
 revoke all on function private.panic_ring(uuid, text) from public, anon, authenticated;
 
+-- ───────────────────────── 3b. El boleto de un aviso no espera a nadie ─────────────────────────
+-- Cada aviso (también los del primer tiempo del pánico) pide un boleto, y pedirlo limpia de paso los boletos vencidos.
+-- Si otra transacción abierta ya los estaba borrando, esa limpieza la esperaba: un pánico podía quedarse ahí hasta
+-- agotar su plazo y no guardarse (revisión del PR 222, G1; ya pasaba antes). La limpieza ahora se salta lo que otro
+-- tiene tomado: no es urgente y el siguiente aviso la repite. Lo demás es idéntico (20261205210000).
+create or replace function private.push_ticket(p_fn text, p_event uuid, p_kind text) returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare v_token uuid;
+begin
+  delete from private.push_tickets
+   where token in (select k.token from private.push_tickets k
+                    where k.created_at < now() - interval '30 minutes' for update skip locked);
+  insert into private.push_tickets (fn, event_id, kind) values (p_fn, p_event, p_kind) returning token into v_token;
+  return v_token::text;
+end $$;
+revoke all on function private.push_ticket(text, uuid, text) from public, anon, authenticated;
+
 -- ───────────────────────── 4. El segundo tiempo ─────────────────────────
 -- Corre SIEMPRE en otra transacción que la que guardó el pánico: la dispara private.panic_finish_kick al confirmar
 -- (misma vía que ya manda los avisos después de confirmar) y, de respaldo, el reloj panic-finish.
@@ -310,28 +328,28 @@ begin
   select * into a from public.alerts where source = 'panic' and source_id = p_id;
   v_numbered := not found or a.case_no is not null or not private.alert_born_case(a);
   if p_step in ('todo', 'numero') and not v_numbered then
+    -- Orden fijo para no cruzarse con nadie: primero la numeración (lo único por lo que aquí se puede esperar, y solo
+    -- con p_wait) y después la alerta, que NUNCA se espera: si alguien la tiene tomada (la está atendiendo o pasando
+    -- al administrador, y puede estar esperando la numeración), se deja para la vuelta siguiente. El bloque se deshace
+    -- entero si el número no se usa, para no gastar uno ni retener la numeración.
     begin
-      -- Se toma la alerta antes de pedir el número, para no gastar uno si otro camino se lo puso mientras tanto.
-      if p_wait then
-        select * into a from public.alerts where id = a.id for update;
-      else
-        select * into a from public.alerts where id = a.id for update skip locked;
+      v_no := private.next_case_no(a.company_id, p_wait);
+      if v_no is null then
+        raise exception 'la numeración está ocupada' using errcode = 'PA002';
       end if;
+      select * into a from public.alerts where id = a.id for update skip locked;
       if not found then
-        v_err := coalesce(v_err, 'número de caso: la alerta está ocupada');
+        raise exception 'la alerta está ocupada' using errcode = 'PA002';
       elsif a.case_no is not null then
-        v_numbered := true;
-      else
-        v_no := private.next_case_no(a.company_id, p_wait);
-        if v_no is null then
-          v_err := coalesce(v_err, 'número de caso: la numeración está ocupada');
-        else
-          update public.alerts set case_no = v_no where id = a.id;
-          v_numbered := true;
-        end if;
+        raise exception 'ya tiene número' using errcode = 'PA003';
       end if;
-    exception when others then
-      v_err := coalesce(v_err, 'número de caso: ' || sqlerrm);
+      update public.alerts set case_no = v_no where id = a.id;
+      v_numbered := true;
+    exception
+      when sqlstate 'PA003' then
+        v_numbered := true;
+      when others then
+        v_err := coalesce(v_err, 'número de caso: ' || sqlerrm);
     end;
   end if;
 
