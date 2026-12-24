@@ -51,10 +51,11 @@ Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantall
 5. Pasos cortos y exactos para probarlo.
 6. Reglas del contrato que toca y la prueba de cada una; supuestos y lo decidido por Claude, cada punto con `Isaac lo vio: <enlace>` o `no cambia quién puede, a quién le suena ni quién responde`; y otros arreglos recientes del mismo tema con su causa común. Las reglas se nombran con la ruta de su prueba; los supuestos van solo en lista, también los subpuntos con su marca. El chequeo `barrera` frena todo PR que toque algo más que pruebas o documentos si falta una sección, una prueba que exista o una marca; comprueba la forma, no que sea verdad: eso lo mira el revisor.
 
-## Cuándo pedir permiso (Isaac, 2026-12-18)
-Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque para fusionar. Los demás permisos no tienen sentido.
+## Cuándo pedir permiso (Isaac, 2026-12-18; fusión: 2026-12-24)
+Isaac solo quiere ver resultados, sugerencias, mejoras o fallos. Los demás permisos no tienen sentido.
+- **Fusión:** el PR se fusiona solo, sin esperar a Isaac, con el PASA por escrito del revisor independiente y los chequeos en verde. **Excepción:** si cambia quién puede hacer algo, a quién le suena o quién responde, primero se le muestra a Isaac y se espera su sí.
 - **NO pedir permiso** para: subir ramas, abrir PR (en borrador), correr pruebas, leer archivos o la base.
-- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: fusionar, cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
+- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
 - Los PR que SOLO tocan pruebas (`supabase/tests`, CI de pruebas) o documentos se fusionan solos con el chequeo verde.
 
 ## Módulos separados: Condominios no toca Seguridad (Isaac, 2026-12-18)
