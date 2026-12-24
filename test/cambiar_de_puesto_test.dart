@@ -381,4 +381,15 @@ void main() {
       expect(GuardStore.failedOnlyThis(c), isTrue, reason: c);
     }
   });
+
+  test('cambio no aceptado: dice el motivo, qué puesto tiene y qué hacer', () {
+    const why = 'No puede recibir Portón: a las 21:30 se le avisó que ya no fuera a cubrir ese puesto.';
+    expect(moveRefusedText(from: 'Garita', to: 'Portón', has: 'Garita', why: why),
+        '$why\nTodavía no tiene Portón: su puesto sigue siendo Garita. Avise a su supervisor.');
+    expect(moveRefusedText(from: 'Garita', to: 'Portón', has: null, why: why),
+        '$why\nYa no tiene Garita y tampoco tiene Portón. Avise a su supervisor.');
+    // Sin motivo (no respondió el servidor) no queda un renglón vacío.
+    expect(moveRefusedText(from: 'Garita', to: 'Portón', has: 'Garita'),
+        'Todavía no tiene Portón: su puesto sigue siendo Garita. Avise a su supervisor.');
+  });
 }

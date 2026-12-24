@@ -346,8 +346,8 @@ begin
     if p_kind = 'reception' then
       v_off := private.cover_called_off(v_uid, p_post_id, coalesce(p_at, clock_timestamp()));
       if v_off is not null then
-        raise exception 'a las % se le avisó que ya no fuera a cubrir: % ya no le toca. Si lo necesitan ahí, tienen que mandarlo otra vez',
-          private.hora(v_site.company_id, v_off), v_post.name using errcode = '22023';
+        raise exception 'No puede recibir %: a las % se le avisó que ya no fuera a cubrir ese puesto. Si lo necesitan ahí, su supervisor tiene que mandarlo otra vez y entonces podrá recibirlo.',
+          v_post.name, private.hora(v_site.company_id, v_off) using errcode = '22023';
       end if;
     end if;
   elsif not coalesce(private.is_admin_of(v_site.company_id)

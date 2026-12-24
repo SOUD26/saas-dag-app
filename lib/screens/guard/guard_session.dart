@@ -566,3 +566,12 @@ class UnconfirmedMove {
       ? 'Ya no tiene $from y el cambio a $to no ha entrado: avise a su supervisor'
       : 'Cambio de puesto sin confirmar · para su empresa sigue en $has';
 }
+
+/// Lo que lee el guarda cuando su "Cambiar de puesto" no se aceptó: el motivo del servidor (si lo dio), qué puesto tiene ahora y
+/// qué hacer. [has]: el puesto que conserva (null: ninguno).
+String moveRefusedText({required String from, required String to, required String? has, String? why}) {
+  final reason = (why ?? '').trim();
+  return '${reason.isEmpty ? '' : '$reason\n'}'
+      '${has == null ? 'Ya no tiene $from y tampoco tiene $to.' : 'Todavía no tiene $to: su puesto sigue siendo $has.'}'
+      ' Avise a su supervisor.';
+}

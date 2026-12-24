@@ -360,7 +360,7 @@ begin
       select * into x from pg_temp.avisado(co, sup, sup2, pasado, estr);
       v := pg_temp.acta(x.pedro, x.garita, 'reception');
       n := n + 1;
-      if x.err is not null or v is null or v not like '22023 a las % se le avisó que ya no fuera a cubrir: Garita ya no le toca%'
+      if x.err is not null or v is null or v not like '22023 No puede recibir Garita: a las % se le avisó que ya no fuera a cubrir ese puesto. Si lo necesitan ahí, su supervisor tiene que mandarlo otra vez%'
          or pg_temp.tiene(x.garita, x.pedro) or pasado = 'relevo' and not pg_temp.tiene(x.garita, x.juan)
          or exists (select 1 from public.post_handovers h where h.actor_id = x.pedro) then
         malos := malos || E'\n     ' || pasado || case when estr then ' · del sitio' else ' · de otro sitio' end || ' -> ' || coalesce(x.err, v, 'recibió');
@@ -377,7 +377,7 @@ begin
   select * into x from pg_temp.avisado(co, sup, sup2, 'relevo', false);
   v := pg_temp.acta(x.pedro, x.garita, 'reception');
   r := pg_temp.t(r, 'V9b vino de otro sitio: sigue sin poder después de la hora del turno, mientras le dure el permiso (' || coalesce(v, 'recibió') || ')',
-    x.err is null and v like '22023 a las %' and private.cover_called_off(x.pedro, x.garita, now() + interval '5 hours') is not null);
+    x.err is null and v like '22023 No puede recibir %' and private.cover_called_off(x.pedro, x.garita, now() + interval '5 hours') is not null);
   t := gen_random_uuid();
   perform pg_temp.como(x.pedro);
   perform public.report_rejected_op(t, x.s, 'handover', 'Recepción · Garita', substr(v, 7), now());
@@ -394,7 +394,7 @@ begin
   v := pg_temp.acta(x.pedro, x.garita, 'reception');
   r := pg_temp.t(r, 'V9e ya había iniciado turno en el sitio cuando le avisaron: recibe (' || coalesce(x.err, v, 'ok') || ')', coalesce(x.err, v) is null and pg_temp.tiene(x.garita, x.pedro));
   select * into x from pg_temp.avisado(co, sup, sup2, 'cambio', false, true, true);
-  r := pg_temp.t(r, 'V9e2 iniciar turno lejos del sitio no es haber llegado: no recibe', x.err is null and pg_temp.acta(x.pedro, x.garita, 'reception') like '22023 a las %');
+  r := pg_temp.t(r, 'V9e2 iniciar turno lejos del sitio no es haber llegado: no recibe', x.err is null and pg_temp.acta(x.pedro, x.garita, 'reception') like '22023 No puede recibir %');
   select * into x from pg_temp.avisado(co, sup, sup2, 'cambio', false);
   v := pg_temp.acta(x.pedro, x.garita, 'reception', 14);
   r := pg_temp.t(r, 'V9f recibió sin señal ANTES del aviso y entra después: vale (' || coalesce(x.err, v, 'ok') || ')', coalesce(x.err, v) is null and pg_temp.tiene(x.garita, x.pedro));
@@ -409,7 +409,7 @@ begin
   begin perform public.rotate_post(gen_random_uuid(), x.porton, '[]'::jsonb, x.garita, '[]'::jsonb); w := null; exception when others then w := sqlerrm; end;
   reset role;
   r := pg_temp.t(r, 'V9h tampoco entra por "Cambiar de puesto", y conserva el suyo (' || coalesce(v, w, 'cambió') || ')',
-    v is null and w like 'a las % se le avisó%' and pg_temp.tiene(x.porton, x.pedro) and pg_temp.tiene(x.garita, x.juan));
+    v is null and w like 'No puede recibir % se le avisó%' and pg_temp.tiene(x.porton, x.pedro) and pg_temp.tiene(x.garita, x.juan));
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (co, x.s, x.garita, x.pedro, now() + interval '30 minutes', now() + interval '8 hours');
   r := pg_temp.t(r, 'V9i si tiene su propio turno cargado ahí, es su turno: puede recibir', private.cover_called_off(x.pedro, x.garita, now()) is null);
