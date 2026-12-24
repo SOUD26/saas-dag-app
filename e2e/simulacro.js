@@ -27,7 +27,7 @@ async function paso(nombre, personas, fn) {
     resultados.push({ nombre, ok: true });
     console.log(`ok (${Math.round((Date.now() - t0) / 1000)} s)`);
   } catch (e) {
-    resultados.push({ nombre, ok: false, error: e.message, pantalla: (e.screen || '').replace(/\s+/g, ' ').slice(0, 400) });
+    resultados.push({ nombre, ok: false, error: e.message, pantalla: (e.screen || '').replace(/\s+/g, ' ').slice(0, 1200) });
     console.log(`FALLÓ: ${e.message}`);
     // Evidencia: qué pidió cada pantalla a Supabase (fallos, lentas, renovaciones del permiso) y qué llamadas de la prueba tardaron.
     for (const p of personas) if (p.net && p.net.length) console.log(`   red de ${p.role} (últimas):\n     ` + ui.colgadas(p).join('\n     '));
@@ -74,6 +74,13 @@ function correrPrimero() {
   if (!/@(127\.0\.0\.1|localhost):/.test(db)) throw new Error('SIMULACRO_PRIMERO solo vale con la base local del chequeo (E2E_DB_URL)');
   require('child_process').execFileSync('psql', [db, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', `select private.${cual}_tick()`], { stdio: ['ignore', 'ignore', 'inherit'] });
   console.log(`  corrió primero el reloj ${cual}_tick`);
+}
+// Una línea de la conversación de la alerta. Si la conversación no está abierta (al guardar "Voy a cubrir" sobre una
+// alerta "Puesto sin guarda" la pantalla vuelve a la lista), se abre tocando la alerta, como haría la persona.
+async function verConversacion(page, re, opts = {}) {
+  try { return await ui.see(page, re, { timeout: 8000 }); } catch (_) { /* no está abierta: se abre abajo */ }
+  await ui.tapText(page, reTitulo, { wait: 4000 });
+  return ui.see(page, re, opts);
 }
 const cuenta = (txt, re) => (txt.match(re) || []).length;
 
@@ -220,7 +227,7 @@ async function escribir(p, textoNota) {
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
     await ui.tap(sup, 'Guardar', { wait: 4000 });
     await ui.see(sup, /En camino/);
-    await ui.see(sup, /va en camino a cubrir el puesto · llega a las/);
+    await verConversacion(sup, /va en camino a cubrir el puesto · llega a las/);
     // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
     await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
     const a = await alertaAbierta();
@@ -259,7 +266,7 @@ async function escribir(p, textoNota) {
     }, { timeout: 540000 });
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
-    await ui.see(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
+    await verConversacion(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
     // Al pasar al administrador se vuelve caso: ahora sí lleva número.
     const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
       const x = await alertaAbierta();
@@ -278,7 +285,7 @@ async function escribir(p, textoNota) {
 
   await paso('5. El supervisor entra al sitio y su llegada se marca sola (GPS): el administrador lo ve', [adm, sup, mon], async () => {
     await ubicar(sup, SITE_GEO);
-    await ui.see(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
+    await verConversacion(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
     await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
