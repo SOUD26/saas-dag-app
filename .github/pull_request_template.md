@@ -5,12 +5,18 @@
      SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
 
 ## Función dueña de la regla
-<!-- Una por renglón: la regla y la función ÚNICA que la decide (`private.x` o `public.x`), o el archivo de la app o del
-     servidor que la decide (ruta completa). Se corrige ahí: una condición agregada fuera de ella para tapar un caso es un
-     parche y NO PASA. Si el PR no toca ninguna regla: "Ninguna: motivo". -->
+<!-- SOLO una lista o tabla, una regla por renglón, con lo ÚNICO que la decide: la función (`private.x` o `public.x`), la
+     restricción, política o disparador de la base (su nombre), o el archivo de la app o del servidor (ruta completa).
+     Se corrige ahí: una condición agregada fuera de la dueña para tapar un caso es un parche y NO PASA.
+     Si el PR no toca ninguna regla, la sección es solo "Ninguna: motivo". No vale si una migración del PR crea, cambia o
+     borra una función, política, restricción o disparador. -->
 
 ## Qué se borró
 <!-- Qué copias de la regla se quitaron de otros lugares. Si no había: "Nada: motivo". -->
+
+## Mensajes que verá cada rol
+<!-- Por rol: el texto exacto que lee en cada paso (qué pasó, qué pasa si sigue, qué le toca hacer; si algo no se puede, por
+     qué y cómo resolverlo). Si falta uno o no se entiende, el revisor dice NO PASA. Si nadie ve nada distinto, decirlo. -->
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
@@ -41,4 +47,4 @@
 <!-- El chequeo `barrera` lee esta descripción en todo PR que toque algo más que pruebas o documentos: frena si falta una
      de las tres secciones (reglas del contrato, supuestos y decidido, otros arreglos), si está vacía, si la prueba
      nombrada no existe o si un supuesto no trae su marca. Si el PR toca la base, el servidor o la app, exige también la
-     causa, la función dueña (que exista) y qué se borró. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
+     causa, la función dueña (o restricción, política, disparador o archivo; que exista) y qué se borró. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->

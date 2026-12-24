@@ -44,14 +44,14 @@ Prohibido tapar el síntoma: `try/catch` que se traga el error, timers o esperas
 - **Dos veces la misma causa:** si un PR no pasa la revisión dos veces por la misma causa, se detiene y se rediseña.
 - **Casos antes que código:** primero la lista completa de casos y después el código.
 - **No volver a preguntar:** antes de preguntarle algo a Isaac, buscar en el contrato, la memoria y el historial. Lo decidido no se vuelve a preguntar.
-- El chequeo `barrera` exige en la descripción "Causa raíz", "Función dueña de la regla" y "Qué se borró" si el PR toca la base, el servidor o la app. Solo ve que estén escritas y que la función nombrada exista; que sean verdad lo miran el revisor y `supabase/tests/una_regla_un_dueno.sql`.
+- El chequeo `barrera` exige en la descripción "Causa raíz", "Función dueña de la regla" y "Qué se borró" si el PR toca la base, el servidor o la app. "Ninguna" no vale si una migración del PR toca una función, política, restricción o disparador. Solo ve que estén escritas y que la dueña nombrada exista; que sean verdad lo miran el revisor y `supabase/tests/una_regla_un_dueno.sql`.
 
 ## Cuándo detenerse y avisar al coordinador
 Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantalla + cola/Edge + SQL/RLS), toca pánico, escalamiento, turnos o cierres, o reincide tras un arreglo anterior. El coordinador decide si abre un hilo en Opus. Un hilo no cambia de modelo por su cuenta ni sigue adelante "a ver si sale".
 
 ## Cierre obligatorio de cada PR (en el cuerpo del PR y en el aviso final)
-1. Causa raíz y capas tocadas.
-2. Qué cambia, y si necesita migración, función de servidor o APK nuevo.
+1. Causa raíz y capas tocadas, función dueña de la regla y qué se borró.
+2. Qué cambia, y si necesita migración, función de servidor o APK nuevo; y los mensajes que verá cada rol.
 3. Supuestos (lista corta; ver punto 6).
 4. Estado textual: **"verificado en pantalla"** o **"compila, sin ver en pantalla"**.
 5. Pasos cortos y exactos para probarlo.
@@ -60,9 +60,10 @@ Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantall
 ## Cuándo pedir permiso (Isaac, 2026-12-18; fusión: 2026-12-24)
 Isaac solo quiere ver resultados, sugerencias, mejoras o fallos. Los demás permisos no tienen sentido.
 - **Fusión:** el PR se fusiona solo, sin esperar a Isaac, con el PASA por escrito del revisor independiente y los chequeos en verde. **Excepción:** si cambia quién puede hacer algo, a quién le suena o quién responde, primero se le muestra a Isaac y se espera su sí.
+- **Decidido por Claude:** todo lo que se decidió sin estar en el contrato se lista aparte y se le muestra a Isaac antes de fusionar.
 - **NO pedir permiso** para: subir ramas, abrir PR (en borrador), correr pruebas, leer archivos o la base.
-- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: cambios en la base real, publicar funciones de servidor en la real, cambiar claves o rulesets, y gastos.
-- Los PR que SOLO tocan pruebas (`supabase/tests`, CI de pruebas) o documentos se fusionan solos con el chequeo verde.
+- **SÍ preguntar (tarjeta, toque directo de Isaac) antes de**: cambios en la base real fuera de una migración de PR, publicar funciones de servidor en la real fuera del CI, cambiar claves o rulesets, y gastos.
+- Los PR que solo tocan pruebas o documentos se fusionan solos con el chequeo verde, sin revisor.
 
 ## Módulos separados: Condominios no toca Seguridad (Isaac, 2026-12-18)
 Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (residentes, administradores del condominio, garita del condominio y demás) NO puede dañar, romper ni modificar lo que ya funciona en Seguridad. Dos personas trabajan en él (Isaac y su hermano, que además lleva el front end); el código debe quedar limpio, bien estructurado y escalable.
@@ -78,7 +79,7 @@ Isaac decidió: esto es un SaaS con módulos. El módulo **Condominios** (reside
 ## Contrato primero y revisor independiente (Isaac, 2026-12-19)
 Detalle en `docs/contrato-y-revision.md`. Resumen:
 - **Una regla, un lugar:** cada regla de negocio vive en una sola función definida en el contrato del módulo. Antes de escribirla, buscar si ya existe (`grep` en `supabase/migrations` y `lib`) y reutilizarla. Prohibido duplicarla.
-- **Revisor independiente:** todo PR que toque base, alertas o turnos pasa por otro Claude (Opus, decisión 2026-12-20) que no participó; recibe solo el PR y el contrato. Sin "pasa" por escrito, no se fusiona. El hilo que construye lo pide al coordinador.
+- **Revisor independiente:** todo PR, salvo los que solo tocan pruebas o documentos, pasa por otro Claude (Opus, decisión 2026-12-20) que no participó; recibe solo el PR y el contrato. Sin "pasa" por escrito, no se fusiona. El hilo que construye lo pide al coordinador.
 - **Requisito sin botón, pantalla, rol y prueba de punta a punta no se construye; lo que toca vida solo es "hecho" visto en el móvil real en Seguridad Guatemala. Tabla abre/cierra/llega con acuse, prueba que falla primero y orden de publicación: `docs/contrato-y-revision.md` §5 a 8. PR de alertas/turnos/relojes sin contrato: se detiene y avisa al coordinador.**
 - **Pruebas de coherencia:** todo PR que cambie lo que ve un rol debe dejarlas en verde (qué ve cada rol vs. la base, con datos como Seguridad Guatemala).
 
@@ -103,7 +104,7 @@ Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. 
 
 ## Flujo y reglas de CI/migraciones (siempre)
 - La auditoría de Gemini (`revision-gemini`) es opcional y solo a mano; no corre sola en los PR (2026-12-18).
-- **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el otro de los dos lo revisa antes de fusionar. `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
+- **Flujo de ramas** (Isaac y su hermano): `app-login` es lo que usa la gente (cada subida se publica en la web y en el APK), así que nadie sube directo a ella. Una rama por tarea, creada desde `app-login` (`fix/…`, `feat/…`), PR pequeño hacia `app-login`, el chequeo automático en verde, y el PASA del revisor independiente antes de fusionar (ver "Cuándo pedir permiso"). `main` y `front` no se tocan desde una tarea (`front` se pone al día con un merge aparte). Para que se cumpla de verdad: proteger `app-login` en GitHub (Settings → Branches → exigir pull request y el chequeo `build-app`).
 - **CI** (`.github/workflows/build.yml`): en un pull request analiza, prueba y compila web y APK (sin firmar ni publicar); si falla, el error exacto (archivo y línea) sale en la página del PR y en el resumen del build. Al subir a `app-login` va en este orden: compila, migra staging, migra la real y recién entonces publica lo que compiló; si no compila, no se toca ninguna base. Flutter está fijado en 3.50.1; para cambiarlo, hacerlo en su propio PR. El registro de los PR queda en la rama `ci-logs-pr`.
 - **Barrera de fusión** (detalle en `docs/ci-y-entorno.md`): los chequeos obligatorios están en `ci/chequeos-obligatorios.txt` y corren en todo PR. **No se fusiona con ningún chequeo en rojo, sea obligatorio o no**: si el rojo no es del PR, se dice por escrito en el PR de quién es antes de fusionar. Una migración que reescribe una función y le quita algo lo declara (`-- barrera: quita líneas de esquema.funcion: motivo`). Una migración que ya está en `app-login` no se edita. Las funciones de servidor importan sus librerías con versión exacta (`npm:paquete@X.Y.Z`): el CI las publica todas en cada envío, y subir una librería es un PR a propósito.
 - **Las migraciones solo las aplica el CI al fusionar** (primero staging, luego la real). Nunca aplicarlas a mano ni por MCP en la base real. El archivo en `supabase/migrations` lleva una fecha posterior a la última existente; no se renombra una migración ya aplicada.

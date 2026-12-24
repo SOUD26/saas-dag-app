@@ -9,7 +9,7 @@
 - Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar. Contratos por módulo: turnos y alertas primero.
 
 ## 2. Revisor independiente (obligatorio)
-Aplica a todo PR que toque **base de datos (migraciones/RLS), alertas o turnos**. Los PR solo de pantallas o documentos no lo necesitan.
+Aplica a **todo PR, salvo los que solo tocan pruebas o documentos**: también a los de pantallas y a los del CI.
 1. Cuándo: antes de pasar el PR de borrador a listo. El hilo que construye lo pide al coordinador (no se revisa a sí mismo).
 2. Quién: otro Claude en Opus (decisión de Isaac, 2026-12-20) que no participó; quien construye nunca se revisa a sí mismo. Recibe SOLO el PR (diff) y el contrato del módulo; no recibe la explicación del hilo, para no heredar sus supuestos.
 3. Lista fija que responde:

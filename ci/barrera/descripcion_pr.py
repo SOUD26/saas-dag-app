@@ -19,16 +19,17 @@ QUÉ EXIGE: tres secciones (títulos `##` o `###`):
   3. "Otros arreglos recientes del mismo tema y su causa común": nombra un PR, o dice "Ninguno: motivo".
 
 Y TRES MÁS (Isaac, 2026-12-24: "no quiero parches") si el PR toca la base, las funciones de servidor, el código nativo
-o la app (`REGLAS`; de la app solo queda fuera lo que es puro aspecto, `ASPECTO`):
+o la app (`REGLAS`; de la app solo queda fuera el tema de colores, `ASPECTO`):
   4. "Causa raíz": la causa, y qué otras fallas salen de ella.
-  5. "Función dueña de la regla": cada renglón nombra la función de la base que decide (`private.x` o `public.x`, creada
-     en alguna migración) o el archivo de la app o del servidor que decide (su ruta), y existe; o la sección empieza por
-     "Ninguna: motivo".
+  5. "Función dueña de la regla": solo una lista o tabla. Cada renglón nombra lo que decide la regla y existe: una función
+     (`private.x` o `public.x`), restricción, política, disparador o índice único que cree alguna migración, o un archivo
+     de la app o del servidor (su ruta). O la sección es solo "Ninguna: motivo", que no vale si una migración del PR crea,
+     cambia o borra una función, política, restricción o disparador.
   6. "Qué se borró": qué copias de la regla se quitaron, o "Nada: motivo".
 
 LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
 NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde
-o un relleno con palabras pasan; y no ve si la función nombrada es de verdad la dueña, si queda otra copia de la regla ni
+o un relleno con palabras pasan; y no ve si lo nombrado es de verdad la dueña, si queda otra copia de la regla ni
 si se agregó una condición fuera de ella: eso lo descubre el revisor independiente, que abre cada enlace y lee cada marca contra
 el contrato. Un PR también puede cambiar este mismo guion: eso también lo mira el revisor.
 
@@ -54,9 +55,20 @@ PRUEBAS = tuple(c for c in FUERA if c != "docs/")
 PRUEBA_DE_CI = re.compile(r"^(?:ci|\.github)/(?:[\w.\-]+/)*[\w.\-]*prueba\.sh$")
 # Dónde puede vivir una regla de negocio: obliga además a causa, función dueña y qué se borró.
 REGLAS = ("supabase/", "android/", "lib/")
-ASPECTO = ("lib/theme.dart", "lib/widgets/")
+ASPECTO = ("lib/theme.dart",)
 CODIGO = ("lib/", "android/app/src/main/", "supabase/functions/")  # un archivo de aquí también puede ser el dueño
 FUNCION_SQL = re.compile(r"\b(private|public)\.([a-z_][a-z0-9_]*)")
+# Lo demás de la base que también decide reglas. Cada patrón da (nombre entre comillas, nombre suelto).
+_N = r"(?:\"([^\"]+)\"|([a-z_][\w$]*))"
+CREA_OTRA = [re.compile(p) for p in (
+    r"\bcreate\s+policy\s+" + _N + r"\s+on\b",
+    r"\bconstraint\s+" + _N + r"\s+(?:check|exclude|unique|primary|foreign)\b",
+    r"\bcreate\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+" + _N + r"\s",
+    r"\bcreate\s+unique\s+index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?" + _N + r"\s+on\b")]
+REGLA_SQL = re.compile(
+    r"\b(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:constraint\s+)?(?:function|procedure|policy|trigger)\b"
+    r"|\b(?:add|drop|alter)\s+constraint\b|\bconstraint\s+\S+\s+(?:check|exclude|unique)\b"
+    r"|\bcheck\s*\(|\bcreate\s+unique\s+index\b|\brow\s+level\s+security\b")
 CREA_FUNCION = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+\"?(private|public)\"?\.\"?([a-z_][a-z0-9_]*)", re.I)
 TITULO = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")  # como GitHub: sin espacio después de # no es un título (#216 …)
 MARCA_NO_CAMBIA = "no cambia quien puede, a quien le suena ni quien responde"
@@ -240,14 +252,30 @@ def revisar_otros(renglones):
     return ['Otros arreglos recientes: tiene que nombrar al menos un PR (p. ej. "PR 216") o decir "Ninguno: motivo".']
 
 
-def funciones_de_la_base(raiz):
-    """Las funciones que crea alguna migración, como 'esquema.nombre'."""
-    carpeta, halladas = os.path.join(raiz, "supabase/migrations"), set()
+def leer_sql(ruta):
+    """Una migración sin comentarios y en minúsculas; vacía si el archivo ya no está."""
+    if not os.path.isfile(ruta):
+        return ""
+    sql = open(ruta, encoding="utf-8", errors="replace").read()
+    return re.sub(r"--[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)).lower()
+
+
+def cambia_regla_en_la_base(tocados, raiz):
+    """True si una migración del PR crea, cambia o borra una función, política, restricción o disparador."""
+    return any(REGLA_SQL.search(leer_sql(os.path.join(raiz, t)))
+               for t in tocados if t.startswith("supabase/migrations/") and t.endswith(".sql"))
+
+
+def duenas_de_la_base(raiz):
+    """Lo que crea alguna migración y puede decidir una regla: funciones ('esquema.nombre') y, por su nombre,
+    políticas, restricciones, disparadores e índices únicos."""
+    carpeta, funciones, otras = os.path.join(raiz, "supabase/migrations"), set(), set()
     for nombre in sorted(os.listdir(carpeta)) if os.path.isdir(carpeta) else []:
         if nombre.endswith(".sql"):
-            sql = open(os.path.join(carpeta, nombre), encoding="utf-8", errors="replace").read()
-            halladas |= {f"{e}.{f}".lower() for e, f in CREA_FUNCION.findall(sql)}
-    return halladas
+            sql = leer_sql(os.path.join(carpeta, nombre))
+            funciones |= {f"{e}.{f}" for e, f in CREA_FUNCION.findall(sql)}
+            otras |= {a or b for p in CREA_OTRA for a, b in p.findall(sql)}
+    return funciones, otras
 
 
 def revisar_causa(renglones):
@@ -256,28 +284,39 @@ def revisar_causa(renglones):
     return ["Causa raíz: tiene que decir cuál es la causa y qué otras fallas salen de ella, no solo un título."]
 
 
-def revisar_duena(renglones, raiz):
+def revisar_duena(renglones, raiz, regla_en_la_base):
     filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
-    lista, _ = renglones_de_lista([r for r in renglones if not FILA.match(r)])
-    m = re.match(r"(?:[-+]\s+)?ninguna\s*:(.*)", llano(" ".join(renglones).replace("*", "").replace("`", "")))
-    if m and lista and llano(lista[0].replace("*", "").replace("`", "")).startswith("ninguna"):
-        lista = lista[1:]
-    if m and not filas and not lista:
+    lista, suelto = renglones_de_lista([r for r in renglones if not FILA.match(r)])
+    solo = lista[0] if len(lista) == 1 and not suelto else " ".join(suelto) if not lista and un_parrafo(renglones) else ""
+    m = re.match(r"(?:no toca )?ninguna(?: regla)?\s*:(.*)", llano(solo.replace("*", "").replace("`", "")))
+    if m and not filas:
+        if regla_en_la_base:
+            return ['Función dueña: "Ninguna" no vale: una migración de este PR crea, cambia o borra una función, política, '
+                    "restricción o disparador. Nombre la dueña de esa regla."]
         return [] if palabras(m.group(1)) >= 3 else ['Función dueña: "Ninguna" tiene que decir por qué (Ninguna: motivo).']
-    base = funciones_de_la_base(raiz)
+    if suelto:
+        return [f'Función dueña: hay texto fuera de la lista ("{muestra(suelto[0])}…"). Cada regla va en su renglón con su '
+                'dueña; si el PR no toca ninguna, la sección es solo "Ninguna: motivo".']
+    funciones, otras = duenas_de_la_base(raiz)
 
     def nombra_duena(renglon):
-        if any(f"{e}.{f}" in base for e, f in FUNCION_SQL.findall(renglon.lower())):
+        r = renglon.lower()
+        if any(f"{e}.{f}" in funciones for e, f in FUNCION_SQL.findall(r)):
             return True
-        rutas = [r.rstrip(".") for r in RUTA.findall(renglon.replace("\\", "/"))]
-        return any(".." not in r and r.startswith(CODIGO) and os.path.isfile(os.path.join(raiz, r)) for r in rutas)
-    que = ("no nombra una función de la base que exista (p. ej. `private.cover_excess`) ni un archivo de la app o del "
-           "servidor que exista (su ruta completa)")
-    if not filas and not lista:
-        return [] if nombra_duena(" ".join(renglones)) else [
-            f'Función dueña: {que}. Si el PR no toca ninguna regla, la sección es "Ninguna: motivo".']
+        # Un nombre corriente ("visitas") no cuenta: tiene que llevar guion bajo, o ir entre comillas si lleva espacios.
+        if any(n in otras for n in re.findall(r"[a-z0-9$]*_[\w$]*", r)) or any(n in otras for n in re.findall(r'"([^"]+)"', r)):
+            return True
+        rutas = [x.rstrip(".") for x in RUTA.findall(renglon.replace("\\", "/"))]
+        return any(".." not in x and x.startswith(CODIGO) and os.path.isfile(os.path.join(raiz, x)) for x in rutas)
+    que = ("no nombra una dueña que exista: una función (p. ej. `private.cover_excess`), restricción, política o disparador "
+           "que cree alguna migración, o un archivo de la app o del servidor (su ruta completa)")
     return [f'Función dueña, renglón {i} ("{muestra(r)}…"): {que}.'
             for i, r in enumerate(filas + lista, 1) if not nombra_duena(r)]
+
+
+def un_parrafo(renglones):
+    """True si todo el texto va seguido, sin renglones en blanco en medio."""
+    return "\n\n" not in "\n".join(r.strip() for r in renglones).strip()
 
 
 def revisar_borro(renglones):
@@ -287,7 +326,7 @@ def revisar_borro(renglones):
     return ['Qué se borró: tiene que decir qué copias de la regla se quitaron, o por qué no se borra nada (Nada: motivo).']
 
 
-def revisar(descripcion, raiz=".", con_regla=False):
+def revisar(descripcion, raiz=".", con_regla=False, regla_en_la_base=False):
     """Devuelve la lista de fallas (textos seguros de imprimir)."""
     fallas = []
     halladas = secciones(descripcion)
@@ -303,7 +342,7 @@ def revisar(descripcion, raiz=".", con_regla=False):
         elif clave == "causa":
             fallas += revisar_causa(halladas[clave])
         elif clave == "duena":
-            fallas += revisar_duena(halladas[clave], raiz)
+            fallas += revisar_duena(halladas[clave], raiz, regla_en_la_base)
         elif clave == "borro":
             fallas += revisar_borro(halladas[clave])
         else:
@@ -322,7 +361,7 @@ def main():
         print("Descripción del PR: no aplica (el PR solo toca pruebas o documentos).")
         return 0
     con_regla = toca_reglas(tocados)
-    fallas = revisar(leer_descripcion(o.descripcion), o.raiz, con_regla)
+    fallas = revisar(leer_descripcion(o.descripcion), o.raiz, con_regla, cambia_regla_en_la_base(tocados, o.raiz))
     for f in fallas:
         print(f"::error::Descripción del PR: {f}")
     if fallas:

@@ -1,7 +1,8 @@
 // modo: simular
 // PR 216 con el APK de verdad en el emulador, como GUARDA: recibe el puesto en el teléfono, el GPS del teléfono se va a más
-// de 1 km sin entregar y es el latido del propio APK el que le dice al servidor que sigue afuera. Se mira: naranja a los 6 min,
-// roja "Puesto sin guarda" entre los 10 y los 13, que vuelve si la cierran con el puesto vacío, que se apaga cuando el
+// de 1 km sin entregar y es el latido del propio APK el que le dice al servidor que sigue afuera. Se mira: naranja a los 6 min
+// (hasta 10) y roja "Puesto sin guarda" a los 10 (hasta 14): el teléfono
+// reporta cada 3 min y el reloj corre cada 1. Se mira también que la roja vuelve si la cierran con el puesto vacío, que se apaga cuando el
 // teléfono vuelve al sitio, y que un teléfono callado DENTRO del sitio da "Sin señales" y no "Puesto sin guarda".
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
@@ -44,7 +45,7 @@ module.exports = async (aud) => {
     });
 
     let r1 = null, tSale = 0;
-    await paso('216-E2 Sale del sitio con el teléfono (más de 1 km) sin entregar: naranja "fuera del puesto" a los 6 min y roja "Puesto sin guarda" entre los 10 y los 13, una sola alerta abierta', [], async () => {
+    await paso('216-E2 Sale del sitio con el teléfono (más de 1 km) sin entregar: naranja "fuera del puesto" entre los 6 y los 10 min y roja "Puesto sin guarda" entre los 10 y los 14, una sola alerta abierta', [], async () => {
       t.gps.en({ ...GEO, lat: GEO.lat + 0.011 }); tSale = Date.now();
       const nar = await esperar('naranja', async () => (await alertas(admin, S)).find((a) => /fuera del puesto/i.test(a.title) && new Date(a.created_at).getTime() > tSale), { max: 660, cada: 8 })
         .catch(async () => { throw new Error(`en 11 min no salió la naranja · abiertas: ${await abiertas()} · último latido del teléfono hace ${ultimoLatido()}`); });
@@ -60,9 +61,9 @@ module.exports = async (aud) => {
       if (otras.length) aud.anota(`  - además quedan abiertas, sin pedir acción por esta salida: ${otras.map(corto).join(' | ')}`);
       const mn = min(nar, tSale), mr = min(r1, tSale);
       const nota = `naranja a los ${mn} min, roja a los ${mr} min · ${corto(r1)} · teléfono: ${telefono('216-e2-roja')}`;
-      // El teléfono reporta cada 3 min: la naranja puede salir hasta un latido después de los 6.
+      // El teléfono reporta cada 3 min y el reloj corre cada minuto: cada una puede salir hasta 4 min después de su hora.
       if (mn < 5.5 || mn > 10) throw new Error(`la naranja salió a los ${mn} min · ${nota}`);
-      if (mr < 9.5 || mr > 16.5) throw new Error(`la roja salió a los ${mr} min · ${nota}`);
+      if (mr < 9.5 || mr > 14) throw new Error(`la roja salió a los ${mr} min · ${nota}`);
       if (ab.length !== 1) throw new Error(`quedaron ${ab.length} alertas pidiendo acción por la misma salida (debe ser una) · ${nota} · ${ab.map(corto).join(' | ')}`);
       return nota;
     });

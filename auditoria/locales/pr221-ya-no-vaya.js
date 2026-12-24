@@ -72,7 +72,7 @@ module.exports = async (aud) => {
     // Va primero: a quien acaba de salir de un turno todavía no se le puede mandar (falla conocida, PR 224).
     await paso('221-9 Puesto de dos vacío con dos enviados: Guarda Dos llegó y E2E Guarda viene; Guarda Tres recibe y solo falta uno: se queda quien llegó y al que viene "Ya no vaya"', [sup, adm], async () => {
       await vaciar(gc, porton);
-      await mandar(admin, gb, porton); await llega(gb); await mandar(admin, ga, porton);
+      await mandar(admin, gb, porton); await mandar(admin, ga, porton); await llega(gb);
       if (!(await pendiente(ga))) throw new Error('E2E Guarda no quedó en camino');
       const t0 = Date.now() - 2000; await entra(gc, porton);
       const a = unAviso('E2E Guarda', ga.id, 'Ya no vaya a PRUEBA Pendientes', t0, new RegExp(`${gc.nombre} recibió Portón`));
@@ -126,20 +126,17 @@ module.exports = async (aud) => {
       if (await roja(garita)) throw new Error('llegó y la roja sigue pidiendo guarda');
       return a;
     });
-    await paso('221-3b Guarda Dos llegó y no ha recibido: la administración toca "Cerrar turno" junto a su nombre en la ficha y se abre la ventana para cerrarlo', [], async () => {
+    await paso('221-3b Guarda Dos llegó y no ha recibido: la ficha de la administración lo muestra y no le ofrece "Cerrar turno", que no tendría qué cerrar', [], async () => {
       const f = await fichaSitio(adm);
       if (!f.includes(gb.nombre)) throw mal('la ficha no muestra a quien está cubriendo', f);
-      if (!/Cerrar turno/.test(f)) return 'no se le ofrece "Cerrar turno"';
-      await ui.tap(adm, /^Cerrar turno$/, { wait: 2000 }); const t = await ui.text(adm); await aud.captura(adm, '221-3b-cerrar-turno');
-      await adm.page.keyboard.press('Escape'); await dormir(800);
-      if (!new RegExp(`¿Cerrar el turno de ${gb.nombre}\\?`).test(t)) throw mal(`el botón no abre nada${/No se pudo consultar el turno[^\n]*/.test(t) ? `; dice "${t.match(/No se pudo consultar el turno[^\n]*/)[0]}"` : ''}`, t);
+      if (/Cerrar turno/.test(f)) throw mal('ofrece "Cerrar turno" a quien no ha recibido el puesto: el servidor no tiene recepción que cerrar', f);
     });
     await paso('221-4 Guarda Tres recibe con Guarda Dos ya en el sitio: a Guarda Dos "Garita principal ya tiene guarda", y en la ficha queda solo Guarda Tres', [sup, adm], async () => {
       const t0 = Date.now() - 2000; await entra(gc, garita);
       const a = unAviso('Guarda Dos', gb.id, 'Garita principal ya tiene guarda', t0, new RegExp(`^${gc.nombre} recibió Garita principal a las .*Usted ya no cubre este puesto y queda libre\\.$`));
       ninguno('Guarda Dos', gb.id, 'Ya no vaya', t0);
       if (await quienes(garita) !== gc.nombre) throw new Error(`el servidor cuenta en Garita: ${await quienes(garita)}`);
-      for (const p of [sup, adm]) { const t = await fichaSitio(p); if (!t.includes(gc.nombre)) throw mal(`${p.role} no ve a ${gc.nombre}`, t); if (new RegExp(`Cubriendo: ${gb.nombre}`).test(t)) throw mal(`${p.role} todavía ve cubriendo a ${gb.nombre}`, t); }
+      for (const p of [sup, adm]) { const t = await fichaSitio(p); if (!t.includes(gc.nombre)) throw mal(`${p.role} no ve a ${gc.nombre}`, t); if (new RegExp(`Cubriendo: ${gb.nombre}`).test(t)) throw mal(`${p.role} todavía ve cubriendo a ${gb.nombre}`, t); if (p === adm && !/Cerrar turno/.test(t)) throw mal('a quien sí recibió no se le ofrece "Cerrar turno"', t); }
       return a;
     });
     await paso('221-5 Guarda Tres se va y Guarda Dos sigue parado en el sitio, ya libre: "Puesto sin guarda" vuelve a sonar', [adm], async () => {

@@ -169,6 +169,7 @@ async function tapText(p, re, opts = {}) {
   // `cual`: qué coincidencia, en el orden de la pantalla (0 = la primera).
   const por = p.page.getByText(re);
   if ((await por.count()) > 0) await por.nth(opts.cual ?? 0).click({ timeout: opts.timeout || 15000 });
+  else if (opts.cual) throw new Error(`se pidió la coincidencia ${opts.cual + 1} de ${re} y solo existe como nombre (aria-label): no se puede saber cuál fila es`);
   else await tap(p, re, { timeout: opts.timeout || 15000, wait: 0 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }

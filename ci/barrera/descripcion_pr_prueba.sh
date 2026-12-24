@@ -70,14 +70,14 @@ caso "solo pruebas y documentos, sin descripción: no aplica" 0 "no aplica" <<<"
 toca supabase/tests/x.sql lib/señal.dart;                   caso "pruebas más un archivo de lib con tilde: frena" 1 "Falta la sección" <<<"hola"
 
 echo "--- Causa, función dueña y qué se borró (Isaac, 2026-12-24: sin parches)"
-for f in supabase/migrations/20270101193000_x.sql supabase/functions/send-push/index.ts lib/alerts/alert_engine.dart lib/screens/guard/guard_home.dart lib/carpeta_nueva/a.dart android/app/src/main/kotlin/app/PanicLaneRule.kt; do
+for f in supabase/migrations/20270101193000_x.sql supabase/functions/send-push/index.ts lib/alerts/alert_engine.dart lib/screens/guard/guard_home.dart lib/widgets/load_state.dart lib/carpeta_nueva/a.dart android/app/src/main/kotlin/app/PanicLaneRule.kt; do
   toca "$f"; caso "toca $f sin causa, dueña ni borrado: frena" 1 'Falta la sección "## Función dueña' <<<"$BUENA"
   caso "toca $f con todo: pasa" 0 <<<"$COMPLETA"
 done
-for f in ci/x.sh .github/workflows/build.yml lib/theme.dart lib/widgets/ds.dart web/index.html; do
+for f in ci/x.sh .github/workflows/build.yml lib/theme.dart web/index.html; do
   toca "$f"; caso "toca solo $f: bastan las tres secciones de siempre" 0 <<<"$BUENA"
 done
-toca lib/widgets/ds.dart lib/panic/panic.dart; caso "aspecto más un archivo del pánico: frena" 1 'Falta la sección "## Causa' <<<"$BUENA"
+toca lib/theme.dart lib/panic/panic.dart; caso "el tema más un archivo del pánico: frena" 1 'Falta la sección "## Causa' <<<"$BUENA"
 toca supabase/migrations/20270101193000_x.sql
 caso "sin la causa: frena" 1 'Falta la sección "## Causa' <<<"$BUENA
 $D
@@ -97,6 +97,45 @@ $1" "$B"; }
 for relleno in '-' 'La de siempre, en la base.' 'Ninguna.' '- Ninguna: no' '- private.no_existe' '- `../../etc/passwd`' '- lib/alerts' '- lib/no_existe.dart' '- `supabase/tests/turnos.sql`'; do
   caso "función dueña = «$relleno»: frena" 1 "Función dueña" <<<"$(con_d "$relleno")"
 done
+# Primera revisión del PR 236, F1: la dueña también puede ser una restricción, una política, un disparador o un índice único.
+cat > "$T/repo/supabase/migrations/2_otras.sql" <<'Q'
+alter table public.shifts add constraint shifts_no_overlap exclude using gist (guard_id with =);
+create policy alerts_select on public.alerts for select using (true);
+create policy "ver mis turnos" on public.shifts for select using (true);
+create trigger profiles_guard_role before update on public.profiles for each row execute function private.x();
+create unique index if not exists alerts_one_open on public.alerts (post_id);
+-- create policy solo_comentada on public.alerts for select using (true);
+create table public.visitas (id int);
+Q
+for d in shifts_no_overlap '`public.shifts_no_overlap`' alerts_select '"ver mis turnos"' profiles_guard_role alerts_one_open; do
+  caso "la dueña es «$d», creada por una migración: pasa" 0 <<<"$(con_d "- Una persona no tiene dos turnos: $d")"
+done
+for d in no_existe_nunca solo_comentada visitas '"otra cosa"'; do
+  caso "la dueña es «$d», que ninguna migración crea como regla: frena" 1 "renglón 1" <<<"$(con_d "- Una persona no tiene dos turnos: $d")"
+done
+# F2: "Ninguna" no vale si la migración del PR toca una regla; y el texto fuera de la lista frena.
+con_sql() { printf '%s\n' "$1" > "$T/repo/supabase/migrations/20270101193000_x.sql"; }
+NINGUNA='Ninguna: corrige un error pequeño del turno.'
+for q in 'create or replace function private.a() returns int language sql as $$ select 1 $$;' 'drop function private.a();' \
+  'create policy a on public.t for select using (true);' 'drop policy a on public.t;' 'alter policy a on public.t using (false);' \
+  'create trigger a before insert on public.t for each row execute function private.x();' 'drop trigger a on public.t;' \
+  'alter table public.t add constraint a check (b > 0);' 'alter table public.t drop constraint a;' \
+  'alter table public.t add column b int check (b > 0);' 'create unique index a on public.t (b);' \
+  'alter table public.t disable row level security;' "do \$x\$ begin execute format('create policy a on %s for select using (true)', 't'); end \$x\$;"; do
+  con_sql "$q"; caso "«Ninguna» con una migración que trae «${q:0:42}»: frena" 1 '"Ninguna" no vale' <<<"$(con_d "$NINGUNA")"
+done
+con_sql '-- create function de ejemplo
+alter table public.t add column nota text;'
+caso "«Ninguna: motivo» con una migración que solo agrega una columna: pasa" 0 <<<"$(con_d "$NINGUNA")"
+rm "$T/repo/supabase/migrations/20270101193000_x.sql"
+caso "«Ninguna: motivo» y debajo un párrafo con una regla: frena" 1 "texto fuera de la lista" <<<"$(con_d 'Ninguna: solo cambia un texto de ayuda.
+
+Ahora el supervisor puede mandar a cualquiera desde tres pantallas.')"
+caso "un párrafo con una regla sin dueña y debajo una lista buena: frena" 1 "texto fuera de la lista" <<<"$(con_d 'Ahora el supervisor puede mandar a cualquiera desde tres pantallas.
+
+- Quién sobra: private.cover_excess')"
+caso "la dueña en un párrafo, sin lista: frena" 1 "texto fuera de la lista" <<<"$(con_d 'Quién sobra lo decide private.cover_excess')"
+for d in 'Ninguna regla: solo cambia un texto de ayuda.' 'No toca ninguna: solo cambia un texto de ayuda.'; do caso "«$d»: pasa" 0 <<<"$(con_d "$d")"; done
 caso "dos reglas, la segunda sin dueña: frena y dice cuál" 1 "renglón 2" <<<"$(con_d '- Quién sobra: private.cover_excess
 - Quién puede mandar: en varias pantallas')"
 caso "«Ninguna: motivo» seguido de una regla sin dueña: frena" 1 "Función dueña" <<<"$(con_d '- Ninguna: solo cambia un texto de ayuda.
