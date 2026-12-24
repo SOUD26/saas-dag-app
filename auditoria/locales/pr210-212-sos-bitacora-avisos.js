@@ -110,6 +110,7 @@ module.exports = async (aud) => {
       c1 = await casoDe(p1.id);
       const t = await abrirCasoPropio(sup);
       if (/Cerrar el caso con resultado/.test(t)) throw mal('ve el botón de cerrar su propio caso', t);
+      if (/se cierra sola cuando se corrige/.test(t)) throw mal('la hoja de su propio SOS dice "Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige" (un pánico no se cierra solo) y no explica que lo cierra otra persona', t);
       if (!/Este pánico lo envió usted: el caso lo cierra otra persona/.test(t)) throw mal('no se lee el motivo', t);
     });
     await paso('210-ataque Quien envió el pánico intenta atenderlo, llegar, responder y cerrarlo por otras puertas: el servidor lo rechaza todo', [], async () => {
