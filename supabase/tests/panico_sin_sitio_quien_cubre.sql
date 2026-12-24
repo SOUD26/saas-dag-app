@@ -3,7 +3,9 @@
 --   G. Quien cubre y ya llegó cuenta como "tiene puesto" aunque no haya recibido: el supervisor que cubre (no se apaga el
 --      sitio) y el guarda enviado (no se le quita el sitio, no se apaga, y su SOS es el pánico normal de ese sitio).
 --   H. Sitio apagado con un turno en curso que aún no recibió: su SOS es el pánico normal de ese sitio (N3).
---   I. El reloj del permiso temporal no revienta contra el candado y no le quita el sitio a quien llegó a cubrir.
+--   I. El reloj del permiso temporal no revienta contra el candado y no le quita el sitio a quien llegó a cubrir y
+--      sigue adentro. Quien llegó, nunca recibió y se fue ya no tiene el puesto: su permiso vence, se le puede quitar el
+--      sitio y su SOS no sale como pánico de ese sitio (2.ª vuelta de la revisión).
 --   J. La pantalla roja le pregunta al servidor: al supervisor que cubre monitoreo le toca desde el primer segundo.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -139,18 +141,42 @@ begin
     and not exists (select 1 from public.alerts a where a.source = 'panic' and a.source_id = p and a.title like '%no está de turno%'));
 
   -- ══════════ I. El reloj del permiso temporal y el candado preguntan lo mismo ══════════
+  set local session_replication_role = replica;  -- devolverle su permiso temporal tal como estaba
   update public.guard_sites set active = true where guard_id = beto and site_id = portal;
+  set local session_replication_role = origin;
   set local session_replication_role = replica;  -- envejecer el permiso (su historial no se cambia por la puerta normal)
   update public.guard_temp_assignments set valid_until = now() - interval '3 hours' where guard_id = beto and ended_at is null;
   set local session_replication_role = origin;
   update public.shifts set ends_at = now() - interval '150 minutes', starts_at = now() - interval '10 hours' where id = sh_garita;
   n := (select count(*) from public.guard_temp_assignments where guard_id = beto and ended_at is null);
   v := pg_temp.dice('select private.temp_assign_tick()');
-  r := pg_temp.t(r, 'I1 permiso temporal vencido con Beto todavía contando en Garita: el reloj no revienta y no le quita el sitio  [' || v || ', permisos ' || n || ']',
+  r := pg_temp.t(r, 'I1 permiso temporal vencido con Beto todavía adentro y contando en Garita: el reloj no revienta y no le quita el sitio  [' || v || ', permisos ' || n || ']',
     v = 'sin error' and n = 1
-    and exists (select 1 from private.post_guards(garita) g where g.guard_id = beto)
+    and exists (select 1 from private.post_guards(garita) g where g.guard_id = beto and g.counts)
     and exists (select 1 from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal and gs.active)
     and exists (select 1 from public.guard_temp_assignments a where a.guard_id = beto and a.ended_at is null));
+
+  -- Beto se fue hace rato sin haber recibido nunca: llegó hace 3 horas y su teléfono no reporta desde entonces.
+  set local session_replication_role = replica;  -- envejecer su llegada (el historial no se cambia por la puerta normal)
+  update public.shift_events set happened_at = now() - interval '3 hours'
+   where event = 'cover_arrived' and shift_id = sh_garita and actor_id = beto;
+  set local session_replication_role = origin;
+  r := pg_temp.t(r, 'I2 preparación: Beto llegó a cubrir, nunca recibió y se fue; el tablero ya no lo cuenta en Garita',
+    not exists (select 1 from private.post_guards(garita) g where g.guard_id = beto and g.counts));
+  r := pg_temp.t(r, 'I3 quien se fue sin recibir ya no "tiene el puesto"',
+    not exists (select 1 from private.guard_post_held(beto)));
+  v := pg_temp.dice('select private.temp_assign_tick()');
+  r := pg_temp.t(r, 'I4 su permiso temporal vence 2 horas después del turno, como dice R12  [' || v || ']',
+    v = 'sin error'
+    and not exists (select 1 from public.guard_temp_assignments a where a.guard_id = beto and a.ended_at is null)
+    and not exists (select 1 from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal and gs.active));
+  p := gen_random_uuid();
+  v := pg_temp.dice_como(beto, format('select public.trigger_panic(%L, null, null, 14.9, -90.9)', p));
+  select * into e from public.panic_events where id = p;
+  r := pg_temp.t(r, 'I5 su SOS desde la casa ya no sale como pánico de Portal  [' || v || ']', v = 'sin error' and e.site_id is null);
+  v := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', portal));
+  r := pg_temp.t(r, 'I6 y el sitio se puede apagar: nadie cuenta ya en sus puestos  [' || v || ']',
+    v = 'sin error' and not (select active from public.sites where id = portal));
 
   -- ══════════ H. Sitio apagado con un turno en curso que aún no recibió (N3) ══════════
   set local session_replication_role = replica;

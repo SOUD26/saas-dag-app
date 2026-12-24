@@ -39,7 +39,9 @@ alter table public.panic_events add constraint panic_events_route_ck
 -- cubriendo y ya llegó (el supervisor o administrador que cubre, y el guarda enviado que llegó y aún no recibe; R19).
 -- Aquí solo se elige a qué puestos preguntarle: los del sitio pedido o, sin sitio, los de los sitios donde la persona
 -- recibió, la mandaron a cubrir o está asignada. `stale` = recepción vencida (turno que ya pasó hace horas y nadie
--- cerró); quien cubre nunca está vencido. `covering` = cuenta por cubrir, sin acta.
+-- cerró): sigue teniendo el puesto hasta que se cierre su turno, que es lo que lo libera. `covering` = cuenta por
+-- cubrir, sin acta: de esos solo vale quien el tablero cuenta AHORA (`counts`). Quien llegó a cubrir, nunca recibió y
+-- se fue ya no tiene el puesto (no hay turno que cerrarle: nada más lo liberaría).
 create or replace function private.guard_post_held(p_guard uuid, p_site uuid default null)
 returns table (site_id uuid, post_id uuid, post_name text, since timestamptz, stale boolean, covering boolean)
 language sql stable security definer set search_path = ''
@@ -58,7 +60,7 @@ as $$
     from c
     join public.site_posts sp on sp.site_id = c.site_id and sp.active
     cross join lateral private.post_guards(sp.id) g
-   where g.guard_id = p_guard
+   where g.guard_id = p_guard and (g.reception_id is not null or g.counts)
    order by g.stale, g.since desc
 $$;
 revoke all on function private.guard_post_held(uuid, uuid) from public, anon, authenticated;
@@ -142,7 +144,7 @@ begin
     from public.site_posts sp
     cross join lateral private.post_guards(sp.id) g
     left join public.profiles pr on pr.id = g.guard_id
-   where sp.site_id = old.id and sp.active
+   where sp.site_id = old.id and sp.active and (g.reception_id is not null or g.counts)
    order by g.stale, g.since desc limit 1;
   if found and v_covering then
     raise exception '% está cubriendo %. Debe terminar la cobertura antes de apagar el sitio.', v_name, v_post using errcode = '22023';
