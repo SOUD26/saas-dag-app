@@ -166,9 +166,9 @@ async function sinTooltip(p) { await p.page.mouse.move(640, 880); await p.page.w
 async function tapText(p, re, opts = {}) {
   await sinTooltip(p);
   // Algunas filas de Flutter solo exponen su texto en aria-label (getByText no las ve): se busca en ambos sitios.
-  const por = p.page.getByText(re).first();
-  const n = await por.count();
-  if (n > 0) await por.click({ timeout: opts.timeout || 15000 });
+  // `cual`: qué coincidencia, en el orden de la pantalla (0 = la primera).
+  const por = p.page.getByText(re);
+  if ((await por.count()) > 0) await por.nth(opts.cual ?? 0).click({ timeout: opts.timeout || 15000 });
   else await tap(p, re, { timeout: opts.timeout || 15000, wait: 0 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
