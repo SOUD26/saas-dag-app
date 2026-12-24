@@ -194,6 +194,8 @@ begin
   set local role authenticated;
   perform public.trigger_panic(pe2, s, null, 14.6, -90.5, now());
   reset role;
+  -- Lo resuelve el administrador: quien envió el pánico no lo cierra (panico_propio_no_se_atiende.sql).
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   update public.alerts set resolved_at = now(), resolved_by = adm where source = 'panic' and source_id = pe2;
   r := r || ' | P5 cualquier camino de cierre cierra el pánico: ' || case when (select closed_at is not null from public.panic_events where id = pe2) then 'ok' else 'FALLA' end;
 

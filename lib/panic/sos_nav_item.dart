@@ -5,7 +5,7 @@ import '../widgets/app_nav.dart';
 import 'panic.dart';
 
 /// SOS en la barra de abajo: el único color permanente de la barra. Mantener 2 s (la lógica está en PanicButton).
-/// Lo usan el guarda y el supervisor (el supervisor también está en la calle: PR 4 del plan de arreglos).
+/// Lo usan el guarda, el supervisor y el administrador (los dos últimos también andan en la calle: su SOS va en ruta).
 class SosNavItem extends StatelessWidget {
   const SosNavItem({super.key, required this.role});
   final AppRole role;

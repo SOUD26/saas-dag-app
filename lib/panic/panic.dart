@@ -7,8 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent
 import 'package:url_launcher/url_launcher.dart';
 
 import 'emergency_calls.dart';
+import 'panic_alarm_rows.dart';
 import 'panic_lane.dart';
 import 'panic_outbox.dart';
+import 'panic_route_view.dart';
+import 'panic_track.dart';
 
 import '../alerts/web_alarm.dart';
 import '../models/profile.dart';
@@ -183,48 +186,16 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
       );
       return;
     }
-    // Supervisor y administrador: eligen el sitio y se envía directo.
-    String? siteId;
+    // Supervisor y administrador: SOS en ruta. Va por la persona, no por un sitio: no se pregunta nada.
     try {
-      // Sitios y nombre: del servidor si contesta en 3 s; si no, lo guardado (el botón sirve sin señal).
+      // Nombre de quien envía: del servidor si contesta en 3 s; si no, lo guardado (el botón sirve sin señal).
       final ctx = await PanicOutbox.context();
-      final list = ctx.sites;
       if (!mounted) return;
-      if (list.isEmpty) {
-        await _info('No se pudo enviar', 'Este teléfono todavía no sabe cuáles son sus sitios (nunca tuvo señal con esta cuenta). Llame ahora.', bad: true);
-        return;
-      }
-      if (list.length == 1) {
-        siteId = list.first['id'] as String;
-      } else {
-        if (!mounted) return;
-        siteId = await showDialog<String>(
-          context: context,
-          useRootNavigator: true,
-          builder: (ctx) => SimpleDialog(
-            title: const Text('¿En qué sitio?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-            children: [
-              for (final s in list)
-                SimpleDialogOption(
-                  onPressed: () => Navigator.of(ctx).pop(s['id'] as String),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(s['name'] as String? ?? 'Sitio', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                  ),
-                ),
-            ],
-          ),
-        );
-      }
-      if (siteId == null) return;
-      final site = list.firstWhere((x) => x['id'] == siteId, orElse: () => const {});
       // Sale al instante (con cola y, en el teléfono, SMS de respaldo); luego 5 s para marcar "fue un error".
       // La misma pantalla viva del guarda: dice lo que el servidor contestó y lo que Android confirmó, nada más.
       final progress = ValueNotifier(PanicProgress.start(DateTime.now(), onlyWhileOpen: true));
       unawaited(PanicOutbox.send(
         id: id,
-        siteId: siteId,
-        siteName: site['name'] as String? ?? 'Sitio',
         senderName: ctx.name,
         senderPhone: ctx.phone,
         pos: pos,
@@ -520,6 +491,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     _load().then((_) => _attendNotice());
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
+      // Su propio SOS en ruta sigue abierto: su posición se sigue mandando (también tras recargar la página).
+      unawaited(PanicTrack.resume(widget.profile.id));
       _freshContacts(force: true);
     }
     _poll = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -564,8 +537,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
   void _freshContacts({bool force = false}) => unawaited(PanicOutbox.keepFresh(widget.profile.id, force: force));
 
-  /// El supervisor también presiona SOS: su lista de números no puede quedarse con la de cuando abrió la app.
-  bool get _ownContacts => NativeAlarm.available && widget.profile.role == AppRole.supervisor;
+  /// El supervisor y el administrador también presionan SOS: su lista de números no puede quedarse con la de cuando
+  /// abrieron la app.
+  bool get _ownContacts =>
+      NativeAlarm.available && const {AppRole.supervisor, AppRole.companyAdmin}.contains(widget.profile.role);
 
   @override
   void dispose() {
@@ -613,12 +588,11 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           if ((sh as List).isNotEmpty) admin = false;
         } catch (_) {}
       }
-      setState(() => _open = [
-            for (final e in List<Map<String, dynamic>>.from(rows as List))
-              // Un pánico cerrado (su caso ya se cerró) no se muestra ni suena. Se filtra aquí y no en la consulta
-              // para que la pantalla siga funcionando mientras la base aún no tiene la columna `closed_at`.
-              if (e['closed_at'] == null && (!admin || e['escalated_at'] != null)) e,
-          ]);
+      // Cerrado, propio o todavía no subido a la administración: no es alarma para esta persona (panicAlarmRows).
+      // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
+      // la columna `closed_at`.
+      setState(() => _open = panicAlarmRows(List<Map<String, dynamic>>.from(rows as List),
+          me: supabase.auth.currentUser?.id, adminWave: admin));
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);
@@ -700,9 +674,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           ?.showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso: no hubo respuesta. Toque de nuevo.')));
       return;
     }
-    final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String?;
     await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: siteName, onChanged: _load),
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: PanicRouteView(e).place, onChanged: _load),
     ));
     if (mounted) await _load();
   }
@@ -812,9 +785,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       _say(e, 'No se pudo abrir el caso. Revise la señal; la alarma quedó reducida arriba.');
       return;
     }
-    final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String?;
     await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: siteName, onChanged: _load),
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: PanicRouteView(e).place, onChanged: _load),
     ));
     if (mounted) await _load();
   }
@@ -926,7 +898,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     await _load();
   }
 
-  /// "Llegué al sitio" del pánico: GPS dentro del sitio. Si nadie lo marca en 10 min, vuelve a sonar.
+  /// "Llegué" del pánico: GPS dentro del sitio o, en el SOS en ruta, junto a la posición más reciente de la persona
+  /// (lo mide el servidor: `panic_arrive`). Si nadie lo marca en 10 min, vuelve a sonar.
   /// Nunca se queda "leyendo": cada espera tiene tope y el motivo exacto sale en la pantalla.
   Future<void> _arrive(Map<String, dynamic> e) async {
     setState(() {
@@ -1069,14 +1042,12 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   Widget _alertView(Map<String, dynamic> e, bool mine) {
-    final siteName = (e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String? ?? 'Sitio';
-    final name = e['sender_name'] as String? ?? 'Alguien';
+    // Por sitio (guarda) o por la persona (SOS en ruta): qué dice y adónde se va lo decide PanicRouteView.
+    final view = PanicRouteView(e);
+    final name = view.name;
     final phone = e['sender_phone'] as String?;
-    // Primero donde está el guarda (GPS del pánico); si no hay, el sitio.
-    final site = e['sites'] is Map ? e['sites'] as Map : const {};
-    final hasGuardPos = e['lat'] != null && e['lng'] != null;
-    final lat = ((hasGuardPos ? e['lat'] : site['lat']) as num?)?.toDouble();
-    final lng = ((hasGuardPos ? e['lng'] : site['lng']) as num?)?.toDouble();
+    final target = view.target;
+    final targetLabel = view.targetLabel;
     final at = DateTime.tryParse(e['happened_at'] as String? ?? '');
     final more = _open.length > 1 ? _open.length - 1 : 0;
     Widget big(String t, double s, {FontWeight w = FontWeight.w700}) =>
@@ -1103,19 +1074,19 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Icon(Icons.warning_rounded, color: Colors.white, size: 84),
-              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : 'PÁNICO', 40),
+              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : view.heading, view.route && !mine ? 32 : 40),
               if (mine && !_arrived.contains(e['id']))
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: big(
                       _remote
-                          ? 'A distancia: llame al guarda y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
-                          : 'Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.',
+                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
+                          : view.arriveHelp,
                       15, w: FontWeight.w600),
                 ),
               const SizedBox(height: 14),
               big(name, 30),
-              big(siteName, 24, w: FontWeight.w700),
+              big(view.place, 24, w: FontWeight.w700),
               if (at != null) big(_panicWhen(e, at), 20, w: FontWeight.w600),
               if (_lateWhy(e) != null) ...[
                 const SizedBox(height: 6),
@@ -1163,15 +1134,17 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   solid: e['guard_cancel_at'] == null,
                 ),
               if (mine && !_arrived.contains(e['id']) && !_remote)
-                btn(_arriving ? 'LEYENDO GPS…' : 'LLEGUÉ AL SITIO', () {
+                btn(_arriving ? 'LEYENDO GPS…' : view.arriveButton, () {
                   if (!_arriving) _arrive(e);
                 }),
               if (phone != null && phone.isNotEmpty) btn('LLAMAR A ${name.split(' ').first.toUpperCase()}', () => _call(phone), solid: mine),
-              if (lat != null && lng != null) ...[
+              if (targetLabel != null) ...[
                 const SizedBox(height: 14),
-                big(hasGuardPos ? 'Ubicación del guarda' : 'Ubicación del sitio', 16, w: FontWeight.w700),
+                big(targetLabel, 16, w: FontWeight.w700),
+              ],
+              if (target != null) ...[
                 const SizedBox(height: 6),
-                LocationButton(lat: lat, lng: lng, big: true, light: true),
+                LocationButton(lat: target.lat, lng: target.lng, big: true, light: true),
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
               if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada

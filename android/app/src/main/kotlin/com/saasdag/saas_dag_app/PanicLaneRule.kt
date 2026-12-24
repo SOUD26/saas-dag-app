@@ -66,13 +66,37 @@ object PanicLaneRule {
         WAIT,
         /** La red confirmó que salió. */
         OK,
-        /** No salió, seguro: el teléfono no tenía señal de llamadas. Es lo único que se repite. */
+        /**
+         * No salió, seguro, y puede salir después: el teléfono no tenía señal de llamadas (lo dijo la red, o Android con
+         * su error conocido de "sin línea", [smsNotHanded]). Es lo único que se repite.
+         */
         NO_LINE,
         /** La red dio otro error: puede haber salido o no (pasó de verdad: error a los 66 s y el SMS sí llegó). */
         FAIL,
-        /** Android no lo aceptó (número inválido, teléfono sin mensajes): no salió y repetirlo no cambia nada. */
+        /** Android no lo aceptó por el mensaje mismo (número o texto inválido) o porque el aparato no manda mensajes: no salió y repetirlo no cambia nada. */
         REJECTED,
     }
+
+    /**
+     * Entregar el SMS a Android lanzó un error. ¿Salió? ¿Vale la pena repetirlo? Un SMS por número (Isaac): solo se
+     * repite cuando es SEGURO que no salió.
+     *
+     * - Rechazo ([SmsState.REJECTED]): el número o el texto están mal (IllegalArgumentException) o el aparato no manda
+     *   mensajes (UnsupportedOperationException). No salió y repetirlo no cambia nada.
+     * - Sin línea ([SmsState.NO_LINE], se repite): solo el error conocido de Android 14 sin línea (2026-12-23, modo avión
+     *   con Wi-Fi): un SecurityException que nombra [NO_LINE_PERMISSION]. Nace al revisar la línea, antes de mandar.
+     * - Cualquier otro error es ambiguo ([SmsState.HANDING], "sin saber si salió", no se repite): Android puede fallar
+     *   después de haber pasado el SMS a la radio, y repetirlo mandaría dos. Es el mismo estado, con las mismas reglas,
+     *   que cuando la app muere a media entrega; la pantalla dice que no se sabe y manda a llamar.
+     */
+    fun smsNotHanded(e: Throwable): SmsState = when {
+        e is IllegalArgumentException || e is UnsupportedOperationException -> SmsState.REJECTED
+        e is SecurityException && e.message.orEmpty().contains(NO_LINE_PERMISSION) -> SmsState.NO_LINE
+        else -> SmsState.HANDING
+    }
+
+    /** El permiso que Android 14 nombra en el error que lanza cuando no hay línea (ver [smsNotHanded]). */
+    const val NO_LINE_PERMISSION = "MANAGE_SUBSCRIPTION_USER_ASSOCIATION"
 
     /** [attempt] = cuántas veces se entregó a Android. */
     data class Sms(val state: SmsState = SmsState.NEW, val triedAt: Long = 0L, val attempt: Int = 0) {

@@ -41,7 +41,8 @@ begin
   update public.shifts set cancelled = true where id in (select w.shift_id from private.cover_on_way(quien) w) and id <> p_shift;
   perform pg_temp.falta(sh.site_id, private.shift_post(sh.id), sh.guard_id) from public.shifts sh where sh.id = p_shift;
   perform pg_temp.como(quien);
-  perform public.shift_cover(p_shift, null, null, 'Voy yo', case when (select starts_at from public.shifts where id = p_shift) <= now() then now() + interval '10 minutes' end);
+  -- Si ya iba otra persona, quien cubre aquí lo hace confirmando el reemplazo ("Cambiar a quien va", 23 dic).
+  perform public.shift_cover(p_shift, null, null, 'Voy yo', case when (select starts_at from public.shifts where id = p_shift) <= now() then now() + interval '10 minutes' end, true);
   execute 'reset role';
 end $f$;
 create function pg_temp.rechaza(quien uuid, q text, p_dice text) returns boolean language plpgsql as $f$
@@ -516,3 +517,52 @@ begin
   execute 'reset role';
   raise exception E'\nINFORME:%', r;
 end $$;
+
+-- Tercera vuelta del revisor del PR 213: quien iba a cubrir por el PUESTO (sin turno cargado) y llegó sin señal ANTES de
+-- que lo cambiaran conserva el puesto, igual que quien cubría un turno (L4, P0 a P6). Con el commit 26c64d5 se le decía
+-- "el turno ya estaba cancelado: usted no está cubriendo".
+do $$
+declare
+  co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); uid uuid;
+  x record; j jsonb; r text := ''; c text; c2 text; t uuid; t2 uuid;
+begin
+  perform set_config('request.jwt.claims', '{}', true);  -- el bloque anterior terminó hablando como otra persona
+  insert into public.companies (id, name) values (co, 'Empresa QR por puesto');
+  foreach uid in array array[adm, sup, sup2] loop
+    insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+    values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  end loop;
+  insert into public.profiles (id, company_id, role, full_name, email) values (adm, co, 'company_admin', 'Josselyn', adm || '@prueba.invalid'),
+    (sup, co, 'supervisor', 'Sahir', sup || '@prueba.invalid'), (sup2, co, 'supervisor', 'Otro', sup2 || '@prueba.invalid');
+  x := pg_temp.sitio(co, sup, 60, false); perform pg_temp.sin_gps(x.s); c := pg_temp.qr(adm, x.s);
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup2, x.s, co);
+  update public.shifts set cancelled = true where site_id = x.s;  -- solo queda el puesto vacío, sin turno
+  perform pg_temp.falta(x.s, x.garita);
+  perform pg_temp.como(sup);
+  t := public.site_cover_open(x.s, null, now() + interval '4 hours', 'Voy yo', now() + interval '10 minutes', x.garita);
+  execute 'reset role';
+  update public.shifts set starts_at = starts_at - interval '50 minutes' where id = t;
+  update public.shift_events set happened_at = happened_at - interval '50 minutes', cover_from = cover_from - interval '50 minutes'
+   where shift_id = t and event = 'covered';
+  update public.shift_cover_eta set eta = now() + interval '5 minutes' where event_id in (select id from public.shift_events where shift_id = t);
+  c2 := pg_temp.llave(sup);
+  -- Sahir escaneó hace 40 min sin señal; hace un momento el otro supervisor lo cambia por él mismo.
+  perform pg_temp.como(sup2);
+  t2 := public.site_cover_open(x.s, null, now() + interval '4 hours', 'Voy yo', now() + interval '10 minutes', x.garita, true);
+  execute 'reset role';
+  r := pg_temp.t(r, 'P7a cambiar a quien iba por el puesto no abre otro turno: el de cobertura pasa a quien va ahora',
+    t2 = t and (select guard_id from public.shifts where id = t) = sup2 and exists (select 1 from private.cover_on_way(sup2) w where w.shift_id = t)
+    and (select count(*) from public.push_outbox o where o.user_id = sup and o.dedupe_key like 'cover_off:%') = 1);
+  perform pg_temp.como(sup);
+  j := public.shift_cover_arrive(t, null, null, null, false, c2, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'at', now() - interval '40 minutes'),
+                                 jsonb_build_object('sent', now(), 'age_s', 2400));
+  execute 'reset role';
+  r := pg_temp.t(r, 'P7b entra el escaneo de quien había llegado antes del cambio: se queda él (' || j::text || ')',
+    (j ->> 'ok')::boolean and j ->> 'late' is null and exists (select 1 from private.post_cover(x.garita) p where p.user_id = sup));
+  r := pg_temp.t(r, 'P7c al otro se le avisa que ya no tiene que ir, deja de salirle y el turno de cobertura vuelve a quien se queda',
+    not exists (select 1 from private.cover_on_way(sup2))
+    and (select count(*) from public.push_outbox o where o.user_id = sup2 and o.dedupe_key like 'cover_kept:%') = 1
+    and (select guard_id from public.shifts where id = t) = sup);
+  raise exception E'\nINFORME:%', r;
+end $$;
+

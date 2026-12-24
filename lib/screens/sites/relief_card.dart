@@ -5,6 +5,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
+import '../supervisor/shift_cover.dart' show confirmReplaceOnWay, coverOnWay, coverReplaceLabel, coverSomeoneOnWay;
 import '../../util/clock.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -12,6 +13,25 @@ String _hm(String? iso) {
   if (iso == null) return '—';
   final d = DateTime.parse(iso).toLocal();
   return '${_two(d.day)}/${_two(d.month)} ${timeOf(d)}';
+}
+
+/// Quiénes van en camino a un puesto, en una frase: "Pedro ya va en camino a cubrir." o "Sahir y Juan ya van en camino a
+/// cubrir.". Son TODOS los que van (`going` de `relief_status`), no solo a quien habría que cambiar: con un solo nombre
+/// en un puesto de dos parecía que faltaba mandar a otro (Isaac, 23 dic). De quien ya pasó su hora lo dice.
+/// null = no va nadie. Con un servidor anterior (sin `going`) vale el nombre de `on_way`.
+String? coverGoingText(Map<String, dynamic> r) {
+  final names = <String>[
+    if (r['going'] is List)
+      for (final g in r['going'] as List)
+        if (g is Map) '${g['name'] ?? 'Alguien'}${g['late'] == true ? ' (no llegó a su hora)' : ''}',
+  ];
+  if (names.isEmpty) {
+    final onWay = coverOnWay(r);
+    if (onWay == null) return null;
+    names.add((onWay['name'] as String?) ?? 'Alguien');
+  }
+  if (names.length == 1) return '${names.first} ya va en camino a cubrir.';
+  return '${names.sublist(0, names.length - 1).join(', ')} y ${names.last} ya van en camino a cubrir.';
 }
 
 /// "El relevo no llegó": aparece en la ficha del sitio solo cuando hay un puesto esperando relevo
@@ -63,8 +83,11 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     }
   }
 
-  Future<void> _decide(String postId, String mode) async {
-    final ok = await showDialog<bool>(
+  /// [onWay] = quién va ya en camino a ese puesto: entonces "cubrir" es reemplazarlo y se confirma con su nombre.
+  Future<void> _decide(String postId, String mode, {String? onWay}) async {
+    final ok = onWay != null
+        ? await confirmReplaceOnWay(context, '$onWay ya va en camino.')
+        : await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(mode == 'stay' ? '¿Que siga el mismo guarda?' : '¿Vas a cubrir el puesto?'),
@@ -80,7 +103,14 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     if (ok != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode});
+      try {
+        await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode, 'p_replace': onWay != null});
+      } on PostgrestException catch (e) {
+        // Mientras decidía, otra persona mandó a alguien: se le dice quién va y, si puede cambiarlo, se le pregunta.
+        if (!coverSomeoneOnWay(e) || e.hint != 'replace' || !mounted) rethrow;
+        if (!await confirmReplaceOnWay(context, e.message)) return;
+        await supabase.rpc('relief_decide', params: {'p_post': postId, 'p_mode': mode, 'p_replace': true});
+      }
       if (mounted) toast(context, 'Listo. El guarda ya lo ve en su teléfono.');
       await _load();
     } on PostgrestException catch (e) {
@@ -125,6 +155,9 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     final supervisorCovers = cov?['kind'] == 'supervisor';
     final decided = cov?['decided'] == true;
     final acked = cov?['acked_name'] as String?;
+    // Alguien ya va en camino a este puesto (lo mandaron desde la alerta o la ficha): no se ofrece cubrir encima.
+    final onWay = coverOnWay(r);
+    final going = coverGoingText(r);
     final String status;
     if (supervisorCovers) {
       status = '${cov?['covering_name'] ?? 'El supervisor'} dijo que cubre (${_hm(cov?['started_at'] as String?)}). Cuenta cuando llega al sitio.';
@@ -143,6 +176,9 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
             Text('${r['missing_name'] ?? 'Nadie programado'} debía llegar el ${_hm(r['expected_at'] as String?)}.',
                 style: const TextStyle(color: AppColors.muted)),
           Text(status, style: TextStyle(color: decided || supervisorCovers ? AppColors.muted : AppColors.danger)),
+          // Todos los que van. Si el único que va es el supervisor de la línea de arriba, no se repite.
+          if (going != null && !(supervisorCovers && going == '${cov?['covering_name']} ya va en camino a cubrir.'))
+            Text(going, style: const TextStyle(fontWeight: FontWeight.w600)),
           if (acked != null)
             Text('Visto por $acked (anotado en la bitácora).', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           if (!supervisorCovers)
@@ -162,7 +198,13 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
                     child: const Text('Que siga el mismo guarda'),
                   ),
                 // Solo con una alerta de que al puesto le falta gente (contrato de turnos R17). Antes, se decide si sigue el mismo.
-                if (r['can_cover'] != false)
+                if (r['can_cover'] != false && onWay != null && onWay['can_replace'] == true && onWay['mine'] != true)
+                  TextButton(
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                    onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor', onWay: (onWay['name'] as String?) ?? 'Alguien'),
+                    child: const Text(coverReplaceLabel),
+                  ),
+                if (r['can_cover'] != false && onWay == null)
                   FilledButton(
                     style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                     onPressed: _busy ? null : () => _decide(r['post_id'] as String, 'supervisor'),

@@ -15,6 +15,7 @@ import '../../util/clock.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 import '../guard/readers.dart' show newId;
+import 'cover_cant_arrive.dart';
 
 /// Cambia cada vez que esta persona dice que cubre, llega o se va: las franjas se actualizan al momento.
 final coverChanged = ValueNotifier<int>(0);
@@ -145,8 +146,14 @@ Future<void> _tell(BuildContext context, EntryResult r) => coverNotArrived(conte
 /// Manda las llegadas que esperaban señal y dice las que no quedaron como llegada.
 Future<void> flushCoverArrivals(BuildContext context) async {
   final before = EntryOutbox.waiting.value;
+  final cantBefore = CantArriveOutbox.waiting.value;
   final tell = await EntryOutbox.flush();
-  if (!setEquals(before, EntryOutbox.waiting.value)) coverChanged.value++;
+  // Los avisos de "no puedo llegar" que esperaban señal salen por el mismo camino.
+  final refused = await CantArriveOutbox.flush();
+  if (!setEquals(before, EntryOutbox.waiting.value) || !setEquals(cantBefore, CantArriveOutbox.waiting.value)) coverChanged.value++;
+  for (final r in refused) {
+    if (context.mounted) await coverNotArrived(context, r.message ?? 'El servidor no lo aceptó.', title: 'Su aviso de "No puedo llegar" no se registró');
+  }
   for (final r in tell) {
     if (context.mounted) await _tell(context, r);
   }
@@ -210,6 +217,8 @@ class CoverPendingCard extends StatelessWidget {
             builder: (label, _) => FilledButton(onPressed: onArrive, child: Text(label)),
           ),
         ],
+        // Quien va en camino y no puede llegar lo dice aquí (también desde la web): la alerta vuelve a rojo al instante.
+        CantArriveButton(shiftId: '${it['shift_id']}', siteName: it['site_name'] as String?, onDone: () => coverChanged.value++),
       ]),
     );
   }
@@ -293,6 +302,15 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
           )
         else
           Text(coverHintFor(it['site_id'] as String?)),
+        CantArriveButton(
+          shiftId: widget.shiftId,
+          siteName: it['site_name'] as String?,
+          onDone: () async {
+            coverChanged.value++;
+            await widget.onChanged?.call();
+            await _load();
+          },
+        ),
       ]),
     );
   }

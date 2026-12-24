@@ -1,0 +1,1015 @@
+-- Prueba (contrato de turnos R17, reglas del 23 dic): con alguien EN CAMINO a un puesto nadie le pasa por encima sin
+-- confirmar; "No puedo llegar" devuelve la roja al instante; monitoreo manda a un guarda pero no va él.
+-- Cómo estaba: ganaba el último que tocaba "Voy a cubrir". Con Pedro en camino, otro supervisor mandaba a Juan sin
+-- enterarse y a Pedro nadie le avisaba: seguía viendo "Va a cubrir" y a su hora salía "Dijo que cubría y no ha llegado".
+-- Quien no podía llegar no tenía cómo decirlo: había que esperar a que venciera su hora. Monitoreo no podía mandar a nadie.
+-- Por rol: administración, supervisor del sitio, supervisor de OTRO sitio, monitoreo, monitoreo de otra empresa y guarda.
+-- Se deshace sola (INFORME). Esperado: todo "ok".
+create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
+  select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+create function pg_temp.como(u uuid) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+end $f$;
+create function pg_temp.motor(a uuid) returns text language sql as $f$ select private.alert_status(x) from public.alerts x where x.id = a $f$;
+create function pg_temp.persona(u uuid, co uuid, p_rol text, p_nombre text) returns void language plpgsql as $f$
+begin
+  insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+  values (u, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
+  insert into public.profiles (id, company_id, role, full_name, username, email)
+  values (u, co, p_rol::app_role, p_nombre, 'u' || left(replace(u::text, '-', ''), 12), u || '@prueba.invalid');
+  -- Tiene dónde oír: si no, toda roja sube al administrador al nacer.
+  insert into auth.sessions (id, user_id) values (u, u);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (u, co, 'ficha-' || u, u);
+end $f$;
+-- Un sitio con la Garita SIN GUARDA: el turno de A terminó hace 20 min, no entregó y su teléfono calla. Pedro y Juan son
+-- guardas de la empresa a quienes se puede mandar. Lo supervisan sup y sup2.
+create function pg_temp.vacio(co uuid, sup uuid, sup2 uuid, out s uuid, out garita uuid, out a uuid, out pedro uuid, out juan uuid,
+                              out alerta uuid) language plpgsql as $f$
+declare u uuid;
+begin
+  s := gen_random_uuid(); garita := gen_random_uuid(); a := gen_random_uuid(); pedro := gen_random_uuid(); juan := gen_random_uuid();
+  insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio ' || left(s::text, 4), 14.6, -90.5, 100);
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup2, s, co);
+  insert into public.site_posts (id, company_id, site_id, name) values (garita, co, s, 'Garita');
+  foreach u in array array[a, pedro, juan] loop
+    perform pg_temp.persona(u, co, 'guard', case u when a then 'Guarda A' when pedro then 'Pedro' else 'Juan' end);
+  end loop;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, s, garita, a, now() - interval '500 minutes', now() - interval '20 minutes');
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+  values (co, s, garita, 'reception', a, now() - interval '470 minutes', now() - interval '470 minutes');
+  insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site)
+  values (a, s, co, now() - interval '21 minutes', now() - interval '21 minutes', true);
+  perform private.shift_rules_tick(); perform private.relief_tick(); perform private.start_tick();
+  select x.id into alerta from public.alerts x where x.site_id = s and x.source in ('relief', 'late_start') and private.relief_case_open(x)
+   order by (x.severity = 'red') desc, x.created_at desc limit 1;
+end $f$;
+-- Manda a p_guarda (null = va quien lo toca) a cubrir el puesto. Devuelve null si guardó; si no, "CÓDIGO|pista|mensaje".
+create function pg_temp.manda(quien uuid, s uuid, p uuid, p_guarda uuid, p_reemplaza boolean default false) returns text language plpgsql as $f$
+declare v_code text; v_hint text; v_msg text;
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.site_cover_open(p_site => s, p_covered_by => p_guarda, p_until => now() + interval '4 hours', p_note => 'Lo mando yo',
+                                   p_eta => now() + interval '10 minutes', p_post => p, p_replace => p_reemplaza);
+    execute 'reset role';
+    return null;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_hint = pg_exception_hint, v_msg = message_text;
+    execute 'reset role';
+    return v_code || '|' || coalesce(v_hint, '') || '|' || v_msg;
+  end;
+end $f$;
+create function pg_temp.opciones(quien uuid, s uuid) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  begin
+    j := public.site_cover_options(s);
+  exception when others then
+    j := jsonb_build_object('error', sqlerrm);
+  end;
+  execute 'reset role';
+  return j;
+end $f$;
+-- Lo que esa persona tiene "Va a cubrir" en este sitio.
+create function pg_temp.pendientes(quien uuid, s uuid) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  select coalesce(jsonb_agg(e), '[]'::jsonb) into j from jsonb_array_elements(public.my_cover_pending()) e where e ->> 'site_id' = s::text;
+  execute 'reset role';
+  return j;
+end $f$;
+-- "No puedo llegar". Devuelve lo que contesta el servidor o {"error": ...}.
+create function pg_temp.no_llego(quien uuid, p_shift uuid, p_motivo text, p_nota text default null) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  begin
+    j := public.cover_cant_arrive(p_shift, p_motivo, p_nota);
+  exception when others then
+    j := jsonb_build_object('error', sqlerrm);
+  end;
+  execute 'reset role';
+  return j;
+end $f$;
+create function pg_temp.avisos(quien uuid, p_llave text) returns int language sql as $f$
+  select count(*)::int from public.push_outbox o where o.user_id = quien and o.dedupe_key like p_llave $f$;
+-- Pasan p_min minutos para lo que alguien cubre en este sitio.
+create function pg_temp.pasan(p_site uuid, p_min int) returns void language plpgsql as $f$
+begin
+  update public.shift_events set happened_at = happened_at - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
+   where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
+  update public.shift_cover_eta t set eta = t.eta - make_interval(mins => p_min)
+   where t.event_id in (select e.id from public.shift_events e where e.site_id = p_site);
+end $f$;
+
+-- Lo que cada quien cubría en los casos anteriores ya terminó (una persona no puede tener dos turnos a la misma hora).
+create function pg_temp.limpia(co uuid) returns void language plpgsql as $f$
+begin
+  update public.shifts set cancelled = true where company_id = co and notes like 'Cobertura:%' and not cancelled;
+end $f$;
+-- Pasan p_min minutos también para los turnos del sitio (menos el de quien ya se fue): así un turno llega a su fin.
+create function pg_temp.adelanta(p_site uuid, p_min int) returns void language plpgsql as $f$
+begin
+  update public.shifts set starts_at = starts_at - make_interval(mins => p_min), ends_at = ends_at - make_interval(mins => p_min)
+   where site_id = p_site and ends_at > now() - interval '10 minutes';
+  perform pg_temp.pasan(p_site, p_min);
+end $f$;
+-- Cuántas veces sonó esa alerta (private.alert_ring) a esa persona.
+create function pg_temp.suena(a uuid, quien uuid) returns int language sql as $f$
+  select count(*)::int from public.push_outbox o where o.user_id = quien and o.dedupe_key like 'alert_ring:' || a::text || ':%' $f$;
+-- Los relojes de cada minuto que miran a quien va en camino.
+create function pg_temp.relojes() returns void language plpgsql as $f$
+begin
+  perform private.cover_alert_tick(); perform private.cover_arrival_tick();
+end $f$;
+-- La alerta del puesto que pide guarda, como está ahora.
+create function pg_temp.roja(p_site uuid) returns public.alerts language sql as $f$
+  select a from public.alerts a where a.site_id = p_site and a.source in ('relief', 'late_start') and a.resolved_at is null
+     and a.title like 'Puesto sin guarda%' order by a.created_at desc limit 1 $f$;
+-- Un relevo B que no llegó: su turno empezó hace p_hace minutos y le quedan p_quedan. Devuelve el turno.
+create function pg_temp.relevo(co uuid, p_site uuid, p_post uuid, p_nombre text, p_hace int, p_quedan int) returns uuid language plpgsql as $f$
+declare b uuid := gen_random_uuid(); t uuid;
+begin
+  perform pg_temp.persona(b, co, 'guard', p_nombre);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, p_site, p_post, b, now() - make_interval(mins => p_hace), now() + make_interval(mins => p_quedan)) returning id into t;
+  perform private.shift_rules_tick(); perform private.start_tick();
+  return t;
+end $f$;
+-- Cubrir por el TURNO. Devuelve null si guardó; si no, "CÓDIGO|pista|mensaje".
+create function pg_temp.manda_turno(quien uuid, p_shift uuid, p_guarda uuid, p_reemplaza boolean default false) returns text language plpgsql as $f$
+declare v_code text; v_hint text; v_msg text;
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.shift_cover(p_shift, p_guarda, null, 'Lo mando yo', now() + interval '10 minutes', p_reemplaza);
+    execute 'reset role';
+    return null;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_hint = pg_exception_hint, v_msg = message_text;
+    execute 'reset role';
+    return v_code || '|' || coalesce(v_hint, '') || '|' || v_msg;
+  end;
+end $f$;
+-- "Voy a cubrir yo" de la tarjeta de relevo. Devuelve null si guardó; si no, "CÓDIGO|mensaje".
+create function pg_temp.tarjeta(quien uuid, p_post uuid, p_reemplaza boolean default false) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.relief_decide(p_post, 'supervisor', 'voy yo', p_reemplaza);
+    execute 'reset role';
+    return null;
+  exception when others then
+    v := sqlstate || '|' || sqlerrm;
+    execute 'reset role';
+    return v;
+  end;
+end $f$;
+-- "Llegué al sitio" de quien cubre. Devuelve lo que contesta el servidor o "CÓDIGO|mensaje".
+create function pg_temp.llega(quien uuid, p_shift uuid) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.como(quien);
+  begin
+    v := public.shift_cover_arrive(p_shift, 14.6, -90.5)::text;
+  exception when others then
+    v := sqlstate || '|' || sqlerrm;
+  end;
+  execute 'reset role';
+  return v;
+end $f$;
+-- Un guarda RECIBE el puesto. Devuelve null si guardó; si no, "CÓDIGO|mensaje".
+create function pg_temp.recibe(quien uuid, p_post uuid) returns text language plpgsql as $f$
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => p_post, p_kind => 'reception', p_items => '[]'::jsonb);
+  exception when others then
+    execute 'reset role';
+    return sqlstate || '|' || sqlerrm;
+  end;
+  execute 'reset role';
+  return null;
+end $f$;
+-- La tarjeta de relevo del sitio, como la ve esa persona: la fila de ese puesto.
+create function pg_temp.tarjeta_dice(quien uuid, p_site uuid, p_post uuid) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform pg_temp.como(quien);
+  begin
+    select e into j from jsonb_array_elements(public.relief_status(p_site)) e where e ->> 'post_id' = p_post::text;
+  exception when others then
+    j := jsonb_build_object('error', sqlerrm);
+  end;
+  execute 'reset role';
+  return j;
+end $f$;
+do $$
+declare
+  co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
+  adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); sup3 uuid := gen_random_uuid();
+  mon uuid := gen_random_uuid(); mon2 uuid := gen_random_uuid();
+  x record; al public.alerts%rowtype; j jsonb; r text := ''; v text; t1 uuid; t2 uuid; n int;
+  y1 record; y2 record; y3 record; ev uuid; c uuid; ok boolean;
+  modo int; cam int; det text;
+begin
+  insert into public.companies (id, name) values (co, 'Empresa En Camino'), (co2, 'Otra Empresa En Camino');
+  insert into public.company_modules (company_id, module, enabled) values (co, 'monitoreo', true), (co2, 'monitoreo', true) on conflict do nothing;
+  perform pg_temp.persona(adm, co, 'company_admin', 'Admin Camino');
+  perform pg_temp.persona(sup, co, 'supervisor', 'Sahir');
+  perform pg_temp.persona(sup2, co, 'supervisor', 'Segundo Supervisor');
+  perform pg_temp.persona(sup3, co, 'supervisor', 'Supervisor De Otro Sitio');
+  perform pg_temp.persona(mon, co, 'monitoreo', 'Mónica Monitoreo');
+  perform pg_temp.persona(mon2, co2, 'monitoreo', 'Monitoreo Ajeno');
+
+  -- ===== C1: el supervisor manda a Pedro. Nadie le pasa por encima sin confirmar =====
+  x := pg_temp.vacio(co, sup, sup2);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C1a nace la roja "Puesto sin guarda" y el puesto se ofrece sin nadie en camino', al.severity = 'red'
+    and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C1b mandar a Pedro guarda y la alerta queda en camino, a su nombre' || coalesce(' (' || v || ')', ''),
+    v is null and al.cover_state = 'en_camino' and al.cover_by = x.pedro and al.severity = 'yellow');
+  j := pg_temp.opciones(sup2, x.s) -> 'posts' -> 0 -> 'on_way';
+  r := pg_temp.t(r, 'C1c la lista dice quién va, quién lo mandó y que el otro supervisor del sitio puede cambiarlo',
+    j ->> 'name' = 'Pedro' and j ->> 'sent_name' = 'Sahir' and (j ->> 'can_replace')::boolean and not (j ->> 'mine')::boolean);
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C1d el segundo que manda sin confirmar es rechazado y se le dice quién va (' || coalesce(v, 'guardó') || ')',
+    v like 'CV001|replace|Pedro ya va en camino%' and al.cover_by = x.pedro);
+  r := pg_temp.t(r, 'C1e ese rechazo no dejó nada: Juan no va a ningún lado y Pedro sigue yendo',
+    pg_temp.pendientes(x.juan, x.s) = '[]'::jsonb and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1
+    and not exists (select 1 from public.shifts sh where sh.site_id = x.s and sh.guard_id = x.juan));
+  v := pg_temp.manda(adm, x.s, x.garita, null);
+  r := pg_temp.t(r, 'C1f tampoco la administración yendo ella misma, sin confirmar', v like 'CV001|replace|Pedro ya va en camino%');
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  r := pg_temp.t(r, 'C1g mandar otra vez al mismo que ya va no lo duplica (' || coalesce(v, 'guardó') || ')',
+    v is not null and v not like 'CV001%' and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1);
+  r := pg_temp.t(r, 'C1h un supervisor de otro sitio no puede mandar ni preguntar',
+    pg_temp.manda(sup3, x.s, x.garita, x.juan, true) like '42501|%' and pg_temp.opciones(sup3, x.s) ->> 'error' like 'no autorizado%');
+  r := pg_temp.t(r, 'C1i un guarda tampoco', pg_temp.manda(x.juan, x.s, x.garita, x.juan, true) like '42501|%');
+
+  -- ===== C2: "Cambiar a quien va", confirmado =====
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan, true);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C2a confirmado, guarda: ahora va Juan' || coalesce(' (' || v || ')', ''),
+    v is null and al.cover_state = 'en_camino' and al.cover_by = x.juan and al.cover_name = 'Juan');
+  r := pg_temp.t(r, 'C2b a Pedro ya no le sale "Va a cubrir" y su turno de cobertura quedó cancelado',
+    pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb
+    and not exists (select 1 from public.shifts sh where sh.site_id = x.s and sh.guard_id = x.pedro and not sh.cancelled));
+  r := pg_temp.t(r, 'C2c a Pedro se le avisa una vez que ya no vaya', pg_temp.avisos(x.pedro, 'cover_off:%') = 1
+    and exists (select 1 from public.push_outbox o where o.user_id = x.pedro and o.dedupe_key like 'cover_off:%'
+                   and o.title like '%Ya no vaya a%' and o.body like 'Va Juan en su lugar. Lo cambió Segundo Supervisor.%'));
+  r := pg_temp.t(r, 'C2d queda escrito en la bitácora del sitio y en la auditoría quién lo cambió',
+    exists (select 1 from public.site_log l where l.site_id = x.s and l.body like 'Pedro ya no va a cubrir%Segundo Supervisor mandó a Juan%')
+    and exists (select 1 from public.audit_log l where l.action = 'shift_cover_stood_down' and l.target_user = x.pedro and l.actor = sup2));
+  r := pg_temp.t(r, 'C2e solo va uno: Juan', (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan
+    and jsonb_array_length(pg_temp.pendientes(x.juan, x.s)) = 1);
+  -- Pasa la hora de Pedro: no sale ninguna alerta contra él (ya no iba).
+  perform pg_temp.pasan(x.s, 70);
+  perform private.cover_arrival_tick();
+  r := pg_temp.t(r, 'C2f vencida la hora, no sale "Dijo que cubría y no ha llegado" contra Pedro',
+    not exists (select 1 from public.alerts a where a.site_id = x.s and a.title = 'Dijo que cubría y no ha llegado'));
+
+  -- ===== C3: quien iba no llegó a su hora: la roja vuelve, el botón vuelve y mandar a otro no pide confirmación =====
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C3a Juan no llegó a su hora: la alerta vuelve a rojo y a sonar', al.severity = 'red' and al.cover_state = 'tarde'
+    and pg_temp.motor(al.id) = 'tomada_vencida' and private.alarm_repeats(al));
+  r := pg_temp.t(r, 'C3b el puesto se ofrece otra vez sin nadie en camino', pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C3c mandar a otro guarda sin confirmar' || coalesce(' (' || v || ')', ''), v is null and al.cover_by = x.pedro and al.cover_state = 'en_camino');
+  r := pg_temp.t(r, 'C3d al que no llegó se le avisa que ya no vaya y deja de salirle "Va a cubrir"',
+    pg_temp.avisos(x.juan, 'cover_off:%') = 1 and pg_temp.pendientes(x.juan, x.s) = '[]'::jsonb);
+
+  -- ===== C4: "No puedo llegar" =====
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  t1 := (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid;
+  r := pg_temp.t(r, 'C4a otra persona no puede decir "no puedo llegar" por Pedro', pg_temp.no_llego(x.juan, t1, 'averia') ->> 'error' like 'Usted no va en camino%');
+  r := pg_temp.t(r, 'C4b "otro" sin escribir el motivo no se acepta', pg_temp.no_llego(x.pedro, t1, 'otro') ->> 'error' like 'Diga por qué%'
+    and pg_temp.no_llego(x.pedro, t1, 'cualquiera') ->> 'error' like 'Diga por qué%');
+  n := (select count(*) from public.alerts a where a.site_id = x.s);
+  j := pg_temp.no_llego(x.pedro, t1, 'averia');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C4c Pedro avisa: la alerta vuelve a rojo al instante, sin esperar su hora (' || j::text || ')',
+    (j ->> 'ok')::boolean and al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.motor(al.id) = 'tomada_vencida' and private.alarm_repeats(al));
+  r := pg_temp.t(r, 'C4d suena con el motivo a los supervisores de ese sitio, no al de otro sitio',
+    exists (select 1 from public.push_outbox o where o.user_id = sup and o.dedupe_key like 'alert_ring:' || x.alerta || ':%'
+               and o.title like '%Pedro no puede llegar: Accidente o avería%')
+    and exists (select 1 from public.push_outbox o where o.user_id = sup2 and o.dedupe_key like 'alert_ring:' || x.alerta || ':%'
+                   and o.title like '%Pedro no puede llegar%')
+    and pg_temp.avisos(sup3, '%' || x.alerta || '%') = 0 and pg_temp.avisos(sup3, 'cover%') = 0);
+  r := pg_temp.t(r, 'C4e queda escrito en el caso y en la bitácora, con el motivo',
+    exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Pedro avisó%no puede llegar%Accidente o avería%')
+    and exists (select 1 from public.site_log l where l.site_id = x.s and l.body like 'Pedro avisó%no puede llegar%'));
+  r := pg_temp.t(r, 'C4f no es una falta automática: no nace ninguna alerta ni falta contra Pedro',
+    (select count(*) from public.alerts a where a.site_id = x.s) = n
+    and not exists (select 1 from public.shift_events e where e.site_id = x.s and e.outcome = 'fault'));
+  r := pg_temp.t(r, 'C4g a Pedro ya no le sale "Va a cubrir" y el puesto se ofrece otra vez',
+    pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  n := (select count(*) from public.push_outbox);
+  j := pg_temp.no_llego(x.pedro, t1, 'averia');
+  r := pg_temp.t(r, 'C4h repetirlo (sale de la cola sin señal) no hace nada ni vuelve a sonar', (j ->> 'already')::boolean
+    and (select count(*) from public.push_outbox) = n);
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C4i se manda a otro sin confirmar nada' || coalesce(' (' || v || ')', ''), v is null
+    and (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan);
+  r := pg_temp.t(r, 'C4j a Pedro, que ya había avisado, no se le manda "ya no vaya"', pg_temp.avisos(x.pedro, 'cover_off:%') = 0);
+  -- Juan llega: ya no puede decir "no puedo llegar".
+  t1 := (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid;
+  insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, ref_id)
+  select e.company_id, e.site_id, e.shift_id, e.guard_id, 'cover_arrived', 'app', now(), e.id
+    from public.shift_events e where e.shift_id = t1 and e.event = 'covered';
+  r := pg_temp.t(r, 'C4k quien ya llegó no puede decir "no puedo llegar": se le dice que use "Me voy"',
+    pg_temp.no_llego(x.juan, t1, 'emergencia') ->> 'error' like 'Usted ya marcó su llegada%');
+
+  -- El supervisor iba él mismo y no puede llegar: le suena al otro supervisor del sitio.
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  t1 := (pg_temp.pendientes(sup, x.s) -> 0 ->> 'shift_id')::uuid;
+  j := pg_temp.no_llego(sup, t1, 'otro', 'Se me ponchó la llanta');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C4l el supervisor que iba él mismo avisa: roja otra vez y le suena al otro supervisor, con su motivo (' || j::text || ')',
+    al.severity = 'red' and al.cover_state = 'tarde'
+    and exists (select 1 from public.push_outbox o where o.user_id = sup2 and o.dedupe_key like 'alert_ring:' || x.alerta || ':%'
+                   and o.title like '%Sahir no puede llegar: Se me ponchó la llanta%'));
+
+  -- ===== C5: monitoreo manda a un guarda, no va él =====
+  x := pg_temp.vacio(co, sup, sup2);
+  j := pg_temp.opciones(mon, x.s);
+  r := pg_temp.t(r, 'C5a monitoreo ve qué se puede cubrir en un sitio de su empresa y la lista de guardas',
+    j ->> 'sender' = 'monitor' and jsonb_array_length(j -> 'posts') = 1);
+  perform pg_temp.como(mon);
+  n := jsonb_array_length(public.site_cover_candidates(x.s));
+  reset role;
+  perform pg_temp.como(sup);
+  r := pg_temp.t(r, 'C5b es la misma lista de guardas que ve el supervisor', n = jsonb_array_length(public.site_cover_candidates(x.s)) and n >= 3);
+  reset role;
+  v := pg_temp.manda(mon, x.s, x.garita, null);
+  r := pg_temp.t(r, 'C5c monitoreo no puede ir él mismo (' || coalesce(v, 'guardó') || ')', v like '%Monitoreo no cubre en persona%');
+  v := pg_temp.manda(mon, x.s, x.garita, x.pedro);
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C5d monitoreo manda a Pedro: guarda, en camino, y queda anotado quién lo mandó' || coalesce(' (' || v || ')', ''),
+    v is null and al.cover_state = 'en_camino' and al.cover_by = x.pedro and al.response_name = 'Mónica Monitoreo'
+    and exists (select 1 from public.shift_events e where e.site_id = x.s and e.event = 'covered' and e.covered_by = x.pedro
+                   and e.actor_id = mon and e.actor_role = 'monitor'));
+  perform pg_temp.como(sup);
+  r := pg_temp.t(r, 'C5e el supervisor del sitio lo ve en su fila: en camino, Pedro',
+    exists (select 1 from public.alerts a where a.id = x.alerta and a.cover_state = 'en_camino' and a.cover_name = 'Pedro'));
+  reset role;
+  v := pg_temp.manda(sup, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C5f gana el primero: al supervisor que manda después se le dice quién va', v like 'CV001|replace|Pedro ya va en camino%');
+  v := pg_temp.manda(mon, x.s, x.garita, x.juan, true);
+  r := pg_temp.t(r, 'C5g monitoreo puede cambiar al que mandó monitoreo' || coalesce(' (' || v || ')', ''), v is null
+    and (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro, true);
+  r := pg_temp.t(r, 'C5h el supervisor del sitio puede cambiar al que mandó monitoreo' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.manda(mon, x.s, x.garita, x.juan, true);
+  r := pg_temp.t(r, 'C5i monitoreo NO puede quitar al que mandó el supervisor, ni confirmando (' || coalesce(v, 'guardó') || ')',
+    v like 'CV001|no|Pedro ya va en camino%lo mandó Sahir%' and (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.pedro);
+  r := pg_temp.t(r, 'C5j y la lista se lo dice: no puede cambiarlo',
+    not (pg_temp.opciones(mon, x.s) -> 'posts' -> 0 -> 'on_way' ->> 'can_replace')::boolean);
+  -- Pedro no puede llegar: monitoreo ya puede mandar a otro.
+  t1 := (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid;
+  j := pg_temp.no_llego(x.pedro, t1, 'emergencia');
+  v := pg_temp.manda(mon, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C5k si quien va avisa que no puede llegar, monitoreo manda a otro' || coalesce(' (' || v || ')', ''), v is null);
+  -- A quien mandó monitoreo y no puede llegar: monitoreo se entera (ahora la alerta misma le suena: el caso sube al instante).
+  t1 := (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid;
+  j := pg_temp.no_llego(x.juan, t1, 'averia');
+  r := pg_temp.t(r, 'C5l si no puede llegar a quien mandó monitoreo, monitoreo recibe el aviso',
+    pg_temp.avisos(mon, 'cover_cant:%') + pg_temp.suena(x.alerta, mon) >= 1);
+  r := pg_temp.t(r, 'C5m monitoreo de otra empresa no puede mandar ni preguntar',
+    pg_temp.manda(mon2, x.s, x.garita, x.pedro) like '42501|%' and pg_temp.opciones(mon2, x.s) ->> 'error' like 'no autorizado%');
+  update public.company_modules set enabled = false where company_id = co and module = 'monitoreo';
+  r := pg_temp.t(r, 'C5n con el módulo de monitoreo apagado, monitoreo no manda', pg_temp.manda(mon, x.s, x.garita, x.pedro) like '42501|%');
+  update public.company_modules set enabled = true where company_id = co and module = 'monitoreo';
+
+  -- ===== C6: cubrir el TURNO que corre (no el puesto) sigue las mismas reglas =====
+  x := pg_temp.vacio(co, sup, sup2);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, x.s, x.garita, x.a, now() - interval '20 minutes', now() + interval '460 minutes') returning id into t1;
+  perform private.shift_rules_tick(); perform private.start_tick();
+  perform pg_temp.como(sup);
+  perform public.shift_cover(t1, x.pedro, null, 'Lo mando yo', now() + interval '10 minutes');
+  reset role;
+  perform pg_temp.pasan(x.s, 1);  -- lo mandaron hace un minuto (en la prueba todo ocurre en el mismo instante)
+  perform pg_temp.como(sup2);
+  begin
+    perform public.shift_cover(t1, x.juan, null, 'Lo mando yo', now() + interval '10 minutes');
+    v := 'guardó';
+  exception when others then
+    v := sqlstate || '|' || sqlerrm;
+  end;
+  reset role;
+  r := pg_temp.t(r, 'C6a cubrir el turno con Pedro en camino, sin confirmar: rechazado (' || v || ')', v like 'CV001|Pedro ya va en camino%');
+  perform pg_temp.como(sup2);
+  perform public.shift_cover(t1, x.juan, null, 'Lo mando yo', now() + interval '10 minutes', true);
+  reset role;
+  r := pg_temp.t(r, 'C6b confirmado: va Juan, el turno queda cubierto por él y a Pedro se le avisa',
+    (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan and private.shift_state(t1) ->> 'state' = 'cubierto_camino'
+    and private.shift_facts(t1) ->> 'covered_by' = x.juan::text
+    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb and pg_temp.avisos(x.pedro, 'cover_off:%') >= 1
+    and exists (select 1 from public.audit_log l where l.action = 'shift_cover_stood_down' and l.target_user = x.pedro and l.actor = sup2));
+  j := pg_temp.opciones(sup, x.s);
+  r := pg_temp.t(r, 'C6c la lista de turnos también dice quién va', j -> 'shifts' -> 0 -> 'on_way' ->> 'name' = 'Juan');
+
+  -- ===== C7 a C11: tercera vuelta del revisor (PR 213). Cada una fallaba con el commit 26c64d5. =====
+
+  -- C7: "No puedo llegar" entra cuando su hora YA venció (se accidentó sin señal): igual suena con el motivo y queda en el caso.
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  t1 := (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid;
+  perform pg_temp.pasan(x.s, 70);
+  perform private.cover_arrival_tick();
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C7a pasó su hora: la alerta ya está en rojo "no llegó"', al.severity = 'red' and al.cover_state = 'tarde');
+  j := pg_temp.no_llego(x.pedro, t1, 'averia', 'choqué');
+  r := pg_temp.t(r, 'C7b el aviso que entra tarde suena con el motivo a los supervisores del sitio (' || j::text || ')',
+    (j ->> 'ok')::boolean and j ->> 'already' is null
+    and exists (select 1 from public.push_outbox o where o.user_id = sup2 and o.dedupe_key like 'alert_ring:' || x.alerta || ':%'
+                   and o.title like '%Pedro no puede llegar: Accidente o avería%'));
+  r := pg_temp.t(r, 'C7c y el motivo queda en el caso, no solo en la bitácora',
+    exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Pedro avisó%no puede llegar%choqué%')
+    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb);
+
+  -- C8: puesto de DOS guardas, vacío (R6): se manda a los dos sin quitar a nadie; con el cupo lleno, el tercero pide confirmar.
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  r := pg_temp.t(r, 'C8a con un lugar libre, la lista no pide cambiar a nadie', v is null
+    and pg_temp.opciones(sup2, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  perform pg_temp.pasan(x.s, 1);
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C8b puesto de dos: mandar al segundo no quita al primero' || coalesce(' (' || v || ')', ''), v is null
+    and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1 and jsonb_array_length(pg_temp.pendientes(x.juan, x.s)) = 1
+    and pg_temp.avisos(x.pedro, 'cover_off:%') = 0 and (select count(*) from private.post_on_way(x.s, x.garita)) = 2);
+  perform pg_temp.pasan(x.s, 1);
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  r := pg_temp.t(r, 'C8c cupo lleno: el tercero no entra sin confirmar y se le dice quién va (' || coalesce(v, 'guardó') || ')',
+    v like 'CV001|replace|Juan ya va en camino%' and (select count(*) from private.post_on_way(x.s, x.garita)) = 2);
+  v := pg_temp.manda(sup, x.s, x.garita, null, true);
+  r := pg_temp.t(r, 'C8d confirmado: sale el último que mandaron y el otro sigue' || coalesce(' (' || v || ')', ''), v is null
+    and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1 and pg_temp.pendientes(x.juan, x.s) = '[]'::jsonb
+    and pg_temp.avisos(x.juan, 'cover_off:%') = 1 and pg_temp.avisos(x.pedro, 'cover_off:%') = 0
+    and (select count(*) from private.post_on_way(x.s, x.garita)) = 2);
+
+  -- C9: tarjeta de relevo, dos personas tocan "Voy a cubrir yo": a la segunda se le dice quién va; confirmando, la reemplaza.
+  x := pg_temp.vacio(co, sup, sup2);
+  perform pg_temp.como(adm);
+  perform public.relief_decide(x.garita, 'supervisor', 'voy yo');
+  reset role;
+  perform pg_temp.pasan(x.s, 1);
+  perform pg_temp.como(sup2);
+  begin
+    perform public.relief_decide(x.garita, 'supervisor', 'voy yo');
+    v := 'guardó';
+  exception when others then
+    v := sqlstate || '|' || sqlerrm;
+  end;
+  reset role;
+  r := pg_temp.t(r, 'C9a relevo: al segundo que toca "Voy a cubrir yo" se le dice quién va (' || v || ')',
+    v like 'CV001|Admin Camino ya va en camino%' and (select o.user_id from private.post_on_way(x.s, x.garita) o) = adm);
+  r := pg_temp.t(r, 'C9b y la bitácora no dice que el segundo va a cubrir',
+    not exists (select 1 from public.site_log l where l.site_id = x.s and l.body like '%Segundo Supervisor va a cubrir el puesto%'));
+  perform pg_temp.como(sup2);
+  begin
+    perform public.relief_decide(x.garita, 'supervisor', 'voy yo', true);
+    v := 'guardó';
+  exception when others then
+    v := sqlstate || '|' || sqlerrm;
+  end;
+  reset role;
+  r := pg_temp.t(r, 'C9c confirmando, la segunda persona reemplaza a la primera y a esta se le avisa (' || v || ')',
+    v = 'guardó' and (select o.user_id from private.post_on_way(x.s, x.garita) o) = sup2 and pg_temp.avisos(adm, 'cover_off:%') = 1
+    and (select array_agg(c.covering_id) from public.shift_coverages c where c.post_id = x.garita and c.kind = 'supervisor' and c.ended_at is null) = array[sup2]);
+
+  -- C10: un "No puedo llegar" guardado sin señal entra después de que lo cambiaron y lo VOLVIERON a mandar: no tumba el envío nuevo.
+  x := pg_temp.vacio(co, sup, sup2);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, x.s, x.garita, x.a, now() - interval '20 minutes', now() + interval '460 minutes') returning id into t1;
+  perform private.shift_rules_tick(); perform private.start_tick();
+  perform pg_temp.como(sup); perform public.shift_cover(t1, x.pedro, null, 'Lo mando yo', now() + interval '10 minutes'); reset role;
+  perform pg_temp.pasan(x.s, 30);
+  perform pg_temp.como(sup); perform public.shift_cover(t1, x.juan, null, 'Lo mando yo', now() + interval '10 minutes', true); reset role;
+  perform pg_temp.pasan(x.s, 5);
+  perform pg_temp.como(sup); perform public.shift_cover(t1, x.pedro, null, 'Lo mando yo', now() + interval '10 minutes', true); reset role;
+  perform pg_temp.pasan(x.s, 1);
+  perform pg_temp.como(x.pedro);
+  j := public.cover_cant_arrive(t1, 'averia', null, now() - interval '20 minutes');
+  reset role;
+  r := pg_temp.t(r, 'C10a el aviso de hace 20 min era del envío anterior: no tumba el de ahora (' || j::text || ')',
+    (j ->> 'already')::boolean and (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.pedro);
+  perform pg_temp.como(x.pedro);
+  -- (la hora real de este instante: en una sola petición now() se queda en el inicio, antes del último envío)
+  j := public.cover_cant_arrive(t1, 'averia', null, clock_timestamp());
+  reset role;
+  r := pg_temp.t(r, 'C10b uno de ahora sí cuenta (' || j::text || ')',
+    j ->> 'already' is null and not exists (select 1 from private.post_on_way(x.s, x.garita)));
+
+  -- ══════════ 4.ª vuelta del revisor: un turno, una cobertura; la alerta se calcula de quienes van en camino ══════════
+
+  -- C12: puesto de DOS guardas, por el mismo TURNO. Un turno admite una cobertura: mandar a otro por ese turno es un
+  -- cambio (antes el segundo quitaba al primero callado, sin confirmar y sin "Ya no vaya").
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo B', 20, 460);
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.opciones(sup2, x.s);
+  r := pg_temp.t(r, 'C12a la lista dice que por ese turno va Pedro y que al puesto todavía le cabe otro', v is null
+    and (select e -> 'on_way' ->> 'name' from jsonb_array_elements(j -> 'shifts') e where e ->> 'shift_id' = t1::text) = 'Pedro'
+    and j -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  v := pg_temp.manda_turno(sup2, t1, x.juan);
+  r := pg_temp.t(r, 'C12b por el mismo turno, sin confirmar, no entra: se le dice quién va (' || coalesce(v, 'guardó') || ')',
+    v like 'CV001|replace|Pedro ya va en camino%' and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1
+    and pg_temp.avisos(x.pedro, 'cover_off:%') = 0 and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro');
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  r := pg_temp.t(r, 'C12c por el PUESTO sí entra el segundo: van los dos y a Pedro nadie lo quita' || coalesce(' (' || v || ')', ''), v is null
+    and (select count(*) from private.post_on_way(x.s, x.garita)) = 2 and pg_temp.avisos(x.pedro, 'cover_off:%') = 0
+    and jsonb_array_length(pg_temp.pendientes(x.pedro, x.s)) = 1 and jsonb_array_length(pg_temp.pendientes(x.juan, x.s)) = 1);
+  perform pg_temp.pasan(x.s, 1);
+  v := pg_temp.manda_turno(sup2, t1, null, true);
+  r := pg_temp.t(r, 'C12d confirmado por el turno: sale Pedro CON su aviso y Juan sigue' || coalesce(' (' || v || ')', ''), v is null
+    and pg_temp.avisos(x.pedro, 'cover_off:%') = 1 and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb
+    and pg_temp.avisos(x.juan, 'cover_off:%') = 0
+    and (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o) = 'Juan,Segundo Supervisor');
+
+  -- C13: puesto de DOS guardas, por la TARJETA DE RELEVO: el segundo que toca "Voy a cubrir yo" va también (cabe);
+  -- el tercero ya no entra sin confirmar.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  n := pg_temp.avisos(adm, 'cover_off:%');
+  v := pg_temp.tarjeta(adm, x.garita);
+  perform pg_temp.pasan(x.s, 1);
+  r := pg_temp.t(r, 'C13a tarjeta de relevo: va el primero' || coalesce(' (' || v || ')', ''), v is null
+    and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Admin Camino');
+  v := pg_temp.tarjeta(sup2, x.garita);
+  perform pg_temp.pasan(x.s, 1);
+  r := pg_temp.t(r, 'C13b puesto de dos: el segundo va también y al primero nadie lo quita' || coalesce(' (' || v || ')', ''), v is null
+    and (select count(*) from private.post_on_way(x.s, x.garita)) = 2 and pg_temp.avisos(adm, 'cover_off:%') = n
+    and (select array_agg(c.covering_id) from public.shift_coverages c where c.post_id = x.garita and c.ended_at is null) = array[adm]);
+  select o.event_id into t2 from private.post_on_way(x.s, x.garita) o where o.user_id = sup2;
+  v := pg_temp.tarjeta(sup, x.garita);
+  r := pg_temp.t(r, 'C13c cupo lleno: al tercero se le dice quién va (' || coalesce(v, 'guardó') || ')',
+    v like 'CV001|%ya va en camino%' and (select count(*) from private.post_on_way(x.s, x.garita)) = 2);
+  v := pg_temp.tarjeta(sup, x.garita, true);
+  r := pg_temp.t(r, 'C13d confirmando, sale el último que mandaron (con su aviso) y el primero sigue' || coalesce(' (' || v || ')', ''), v is null
+    and pg_temp.avisos(sup2, 'cover_off:' || t2::text) = 1 and pg_temp.avisos(adm, 'cover_off:%') = n
+    and (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o) = 'Admin Camino,Sahir');
+
+  -- C14: el guarda que ya terminó y se quedó esperando relevo NO ocupa el lugar de los relevos que faltan: en un
+  -- puesto de dos al que le faltan los dos relevos, se puede mandar a dos.
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  update public.guard_presence set last_beat_at = now(), happened_at = now() where guard_id = x.a and site_id = x.s;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 1);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  r := pg_temp.t(r, 'C14 el guarda que se quedó esperando relevo no ocupa cupo: se manda a los dos' || coalesce(' (' || nullif(v, '') || ')', ''),
+    v = '' and (select bool_or(g.counts) from private.post_guards(x.garita) g where g.guard_id = x.a)
+    and (select count(*) from private.post_on_way(x.s, x.garita)) = 2 and pg_temp.avisos(x.pedro, 'cover_off:%') = 0);
+
+  -- C15: se cambia a quien iba cuando el turno que cubría está por terminar. La lista dice antes de guardar hasta
+  -- cuándo cubre; al terminar ese turno sin que nadie llegara, la alerta NO se queda amarilla "en camino": vuelve a
+  -- rojo, suena, y a quien iba se le avisa que su ida ya no cuenta.
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo B', 400, 3);
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  perform pg_temp.pasan(x.s, 70); perform pg_temp.relojes();
+  j := pg_temp.opciones(sup, x.s);
+  r := pg_temp.t(r, 'C15a Pedro no llegó a su hora: la lista dice que mandar a otro cubre hasta el fin de ese turno',
+    v is null and (j -> 'posts' -> 0 ->> 'covers_until')::timestamptz = (select ends_at from public.shifts where id = t1));
+  v := pg_temp.manda(sup, x.s, x.garita, x.juan);
+  al := pg_temp.roja(x.s);
+  r := pg_temp.t(r, 'C15b se manda a Juan: la alerta queda amarilla con Juan en camino' || coalesce(' (' || v || ')', ''), v is null
+    and al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Juan');
+  n := pg_temp.suena(al.id, sup2);
+  perform pg_temp.adelanta(x.s, 5); perform pg_temp.relojes();
+  al := pg_temp.roja(x.s);
+  r := pg_temp.t(r, 'C15c el turno terminó y Juan no llegó: la alerta vuelve a rojo y suena (' || al.severity || ' ' || coalesce(al.cover_state, '-') || ')',
+    al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.suena(al.id, sup2) = n + 1
+    and al.case_state = 'escalated' and pg_temp.suena(al.id, adm) > 0 and pg_temp.suena(al.id, mon) > 0
+    and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.body like 'Vuelve a rojo: ya nadie va en camino%'));
+  r := pg_temp.t(r, 'C15d a Juan se le avisa que su ida ya no cuenta, una sola vez', pg_temp.avisos(x.juan, 'cover_lapsed:%') = 1);
+  perform pg_temp.relojes();
+  r := pg_temp.t(r, 'C15e el reloj no la vuelve a sonar cada minuto por lo mismo', pg_temp.suena(al.id, sup2) = n + 1
+    and pg_temp.avisos(x.juan, 'cover_lapsed:%') = 1);
+  r := pg_temp.t(r, 'C15f y el puesto se ofrece otra vez sin nadie en camino',
+    pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 ->> 'covers_until' is null);
+
+  -- C16: cambio de quien iba por el PUESTO pidiendo otra hora "hasta": el turno de cobertura se alarga hasta ahí.
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 1);
+  perform pg_temp.como(sup);
+  t1 := public.site_cover_open(p_site => x.s, p_covered_by => x.juan, p_until => now() + interval '7 hours', p_note => 'Va Juan',
+                               p_eta => now() + interval '10 minutes', p_post => x.garita, p_replace => true);
+  reset role;
+  r := pg_temp.t(r, 'C16 al cambiar a quien iba por el puesto vale la hora "hasta" que se pidió',
+    (select o.user_id from private.post_on_way(x.s, x.garita) o) = x.juan
+    and (select t.ends_at from public.shifts t where t.id = t1) > now() + interval '6 hours 59 minutes');
+
+  -- C17: van DOS (puesto de dos) y uno avisa "No puedo llegar". Antes, si no era el anotado en la alerta, no sonaba ni
+  -- quedaba en el caso. Ahora suena y queda escrito; la alerta sigue amarilla con el que sigue en camino.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  perform pg_temp.pasan(x.s, 1);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  perform pg_temp.pasan(x.s, 1);
+  n := pg_temp.suena(x.alerta, sup2);
+  j := pg_temp.no_llego(sup, (pg_temp.pendientes(sup, x.s) -> 0 ->> 'shift_id')::uuid, 'averia', 'choqué');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C17a van dos y avisa el que NO está anotado en la alerta: suena y queda en el caso (' || j::text || ')',
+    v = '' and j ->> 'error' is null and pg_temp.suena(x.alerta, sup2) = n + 1
+    and pg_temp.suena(x.alerta, adm) > 0 and pg_temp.suena(x.alerta, mon) > 0
+    and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Sahir avisó%no puede llegar%choqué%Sigue en camino Juan%'));
+  r := pg_temp.t(r, 'C17b la alerta sigue amarilla con quien sigue en camino (' || al.severity || ' ' || al.cover_state || ' ' || al.cover_name || ')',
+    al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Juan'
+    and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Juan');
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.no_llego(x.juan, (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid, 'emergencia');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C17c avisa también el otro: ya no va nadie, vuelve a rojo y suena (' || al.severity || ' ' || al.cover_state || ')',
+    al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.suena(x.alerta, sup2) = n + 2
+    and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+
+  -- C18: van dos, el anotado en la alerta es el que avisa: la alerta pasa a mostrar al que sigue en camino.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 1);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  perform pg_temp.pasan(x.s, 1);
+  j := pg_temp.no_llego(x.juan, (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid, 'averia');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C18 avisa el anotado y queda otro en camino: la alerta sigue amarilla y muestra al que va (' || al.severity || ' ' || al.cover_name || ')',
+    v = '' and al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Pedro'
+    and al.cover_event = (select o.event_id from private.post_on_way(x.s, x.garita) o));
+
+  -- C19: van dos, uno YA NO LLEGÓ a su hora (tiene su caso "Dijo que cubría y no ha llegado") y avisa tarde: el motivo
+  -- queda en su caso y en el del puesto, y suena.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 70);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  perform pg_temp.relojes();
+  n := pg_temp.suena(x.alerta, sup2);
+  j := pg_temp.no_llego(x.pedro, (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid, 'averia', 'choqué');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C19a quien ya iba tarde avisa: queda en su caso y en el del puesto, y suena (' || j::text || ')',
+    v = '' and j ->> 'error' is null and pg_temp.suena(x.alerta, sup2) = n + 1
+    and exists (select 1 from public.alerts a join public.alert_messages m on m.alert_id = a.id
+                 where a.site_id = x.s and a.title = 'Dijo que cubría y no ha llegado' and m.body like '%Pedro avisó%no puede llegar%')
+    and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Pedro avisó%no puede llegar%Sigue en camino Juan%'));
+  r := pg_temp.t(r, 'C19b y la alerta del puesto sigue con Juan en camino', al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Juan');
+
+  -- C20: quien iba avisa "No puedo llegar" y EN EL MISMO INSTANTE se manda a otro por ese turno. La cobertura nueva
+  -- se anota después del aviso (la hora se toma al guardar, no al empezar la petición): antes nacía anulada y la
+  -- alerta quedaba amarilla "en camino: Juan" sin nadie yendo. Aquí todo corre en una sola petición, que es el caso límite.
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo B', 20, 460);
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  j := pg_temp.no_llego(x.pedro, t1, 'averia');
+  v := coalesce(v, '') || coalesce(pg_temp.manda_turno(sup, t1, x.juan), '');
+  al := pg_temp.roja(x.s);
+  r := pg_temp.t(r, 'C20 mandar a otro justo después de un "No puedo llegar": el envío cuenta' || coalesce(' (' || nullif(v, '') || ')', ''),
+    v = '' and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Juan'
+    and al.cover_state = 'en_camino' and al.cover_name = 'Juan' and jsonb_array_length(pg_temp.pendientes(x.juan, x.s)) = 1);
+
+  -- C21: cancelan el turno que alguien iba a cubrir: la alerta no se queda "en camino", vuelve a rojo y se le avisa.
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo B', 20, 460);
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  update public.shifts set cancelled = true where id = t1;
+  perform pg_temp.relojes();
+  al := pg_temp.roja(x.s);
+  r := pg_temp.t(r, 'C21 cancelan el turno que Pedro iba a cubrir: vuelve a rojo y a Pedro se le avisa (' || al.severity || ' ' || coalesce(al.cover_state, '-') || ')',
+    v is null and al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.avisos(x.pedro, 'cover_lapsed:%') = 1);
+
+  -- C22: la regla general, sobre todo lo que dejó esta prueba: ninguna alerta dice "en camino" sin alguien yendo a tiempo.
+  perform pg_temp.relojes();
+  select count(*) into n from public.alerts a
+   where a.company_id = co and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
+     and not exists (select 1 from private.post_on_way(a.site_id, a.post_id) o where not o.late);
+  r := pg_temp.t(r, 'C22 ninguna alerta queda "en camino" sin alguien yendo a tiempo (' || n || ')', n = 0);
+
+  -- C23 (Isaac, 23 dic): "No puedo llegar" suena de inmediato y a la vez a los supervisores del sitio, a monitoreo y a
+  -- la administración, y el caso pasa al administrador ahí mismo. Antes se quedaba con los supervisores para siempre.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 1);
+  select * into al from public.alerts where id = x.alerta;
+  n := pg_temp.suena(x.alerta, adm) + pg_temp.suena(x.alerta, mon) + pg_temp.suena(x.alerta, sup2);
+  r := pg_temp.t(r, 'C23a con Pedro en camino el caso sigue con los supervisores (' || al.case_state || ')', v is null and al.case_state = 'open');
+  j := pg_temp.no_llego(x.pedro, (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid, 'averia');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C23b "No puedo llegar": suena al instante al supervisor, a monitoreo y a la administración',
+    pg_temp.suena(x.alerta, adm) + pg_temp.suena(x.alerta, mon) + pg_temp.suena(x.alerta, sup2) = n + 3
+    and pg_temp.suena(x.alerta, sup3) = 0 and pg_temp.suena(x.alerta, mon2) = 0);
+  r := pg_temp.t(r, 'C23c y el caso pasa al administrador, con el motivo escrito en el caso (' || al.case_state || ')',
+    al.case_state = 'escalated' and al.severity = 'red'
+    and exists (select 1 from public.alert_case_events e where e.alert_id = x.alerta and e.kind = 'auto_escalated' and e.note like '%Pedro avisó%no puede llegar%')
+    and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like 'Vuelve a rojo: Pedro avisó%'));
+  -- Regla general: ninguna roja de "ya no va nadie" se queda sin subir.
+  perform pg_temp.relojes();
+  select count(*) into n from public.alerts a
+   where a.company_id = co and a.cover_state = 'tarde' and a.resolved_at is null and a.case_state = 'open'
+     and not private.alert_cause_over(a);
+  r := pg_temp.t(r, 'C24 ninguna roja de "ya no va nadie" se queda sin pasar al administrador (' || n || ')', n = 0);
+
+  -- C25 (R19, 5.ª vuelta): el turno que Pedro iba a cubrir termina y a esa hora el puesto ya no pide guarda (cerró). No hay
+  -- a quién mandar: la alerta deja de decir "en camino", no vuelve a rojo, no suena a nadie y queda la nota en el caso.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C25', 60, 5);
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
+                               cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
+  perform pg_temp.adelanta(x.s, 6);
+  select * into al from public.alerts a where a.site_id = x.s and a.cover_by = x.pedro and a.resolved_at is null;
+  n := pg_temp.suena(al.id, adm) + pg_temp.suena(al.id, mon) + pg_temp.suena(al.id, sup) + pg_temp.suena(al.id, sup2);
+  perform pg_temp.relojes();
+  r := pg_temp.t(r, 'C25a el puesto ya no pide guarda a esa hora', v is null and al.id is not null and not private.post_needs_guard(x.garita));
+  select * into al from public.alerts a where a.id = al.id;
+  r := pg_temp.t(r, 'C25b la alerta deja de decir "en camino" y no vuelve a rojo ni sube (' || coalesce(al.severity, '?') || ' ' || coalesce(al.cover_state, '-') || ' ' || coalesce(al.case_state, '?') || ')',
+    al.cover_state is null and al.severity <> 'red' and al.case_state = 'open');
+  r := pg_temp.t(r, 'C25c no le suena a nadie',
+    pg_temp.suena(al.id, adm) + pg_temp.suena(al.id, mon) + pg_temp.suena(al.id, sup) + pg_temp.suena(al.id, sup2) = n);
+  r := pg_temp.t(r, 'C25d y queda escrito en el caso por qué',
+    exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.body like '%ya no pide guarda%'));
+
+  -- C26 (R19, 5.ª vuelta): Guarda A sigue en el puesto esperando a su relevo. Pedro iba a relevarlo y avisa "No puedo
+  -- llegar". Suena a todos, pero NO dice "el puesto sigue sin guarda": dice que A sigue ahí y que falta su relevo.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  -- El sitio empieza limpio y el teléfono de A sí reporta: A está ahí.
+  delete from public.alert_messages m using public.alerts a where a.id = m.alert_id and a.site_id = x.s;
+  delete from public.alert_case_events m using public.alerts a where a.id = m.alert_id and a.site_id = x.s;
+  delete from public.alerts where site_id = x.s;
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C26', 35, 300);
+  perform private.relief_tick(); perform private.shift_rules_tick();
+  select * into al from public.alerts a where a.site_id = x.s and a.source in ('relief', 'late_start') and a.resolved_at is null
+     and a.title like 'El relevo no llegó%sigue en el puesto%' limit 1;
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  r := pg_temp.t(r, 'C26a hay una alerta "El relevo no llegó: Guarda A sigue en el puesto" y Pedro va a relevarlo',
+    al.id is not null and v is null and exists (select 1 from private.post_guards(x.garita) g where g.counts and g.guard_id = x.a));
+  create temp table c26 on commit drop as select o.id from public.push_outbox o;
+  j := pg_temp.no_llego(x.pedro, t1, 'averia');
+  select * into al from public.alerts a where a.id = al.id;
+  r := pg_temp.t(r, 'C26b "No puedo llegar" suena a supervisores, monitoreo y administración (' || coalesce(al.severity, '?') || ' ' || coalesce(al.case_state, '?') || ')',
+    al.severity = 'red' and al.case_state = 'escalated'
+    and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c26) and o.user_id in (sup, sup2, mon, adm)
+            and o.title like '%Pedro no puede llegar%') = 4);
+  r := pg_temp.t(r, 'C26c el aviso y el caso dicen que Guarda A sigue en el puesto, no "sin guarda"',
+    not exists (select 1 from public.push_outbox o where o.id not in (select id from c26) and o.body ilike '%sin guarda%')
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from c26)
+                   and o.body like '% · Guarda A sigue en el puesto y su relevo no ha llegado. Mande a otra persona.')
+    and exists (select 1 from public.alert_messages m where m.alert_id = al.id
+                   and m.body like 'Vuelve a rojo:%. Guarda A sigue en el puesto y su relevo no ha llegado. Mande a otra persona.')
+    and not exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.body like 'Vuelve a rojo:%sin guarda%'));
+
+  -- C27 (6.ª vuelta, punto 3): lo que se dice del puesto cuando deja de ir quien iba, palabra por palabra, con cupo 1, 2
+  -- y 3 y con el guarda anterior ausente, presente pasado de su hora, y presente EN SU PROPIO TURNO. Antes, con que
+  -- hubiera alguien decía "sigue en el puesto y su relevo no ha llegado": en un puesto de dos, del guarda que está en su
+  -- turno decía que esperaba un relevo que no existe.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  r := pg_temp.t(r, 'C27a sin puesto conocido: "' || private.cover_gap_text(null) || '"',
+    private.cover_gap_text(null) = 'Falta quien cubra el puesto. Mande a otra persona.');
+  ok := true; v := '';
+  for n in 1..3 loop
+    update public.site_posts set guards_on_duty = n, guards_required = n where id = x.garita;
+    ok := ok and private.cover_gap_text(x.garita) = 'El puesto sigue sin guarda. Mande a otra persona.';
+    v := v || ' · cupo ' || n || ': ' || private.cover_gap_text(x.garita);
+  end loop;
+  r := pg_temp.t(r, 'C27b el anterior se fue, cupo 1, 2 y 3' || v, ok);
+  -- El anterior sigue ahí pasado de su hora (su teléfono reporta desde el sitio).
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+  ok := true; v := '';
+  for n in 1..3 loop
+    update public.site_posts set guards_on_duty = n, guards_required = n where id = x.garita;
+    ok := ok and private.cover_gap_text(x.garita) = 'Guarda A sigue en el puesto y su relevo no ha llegado. Mande a otra persona.';
+    v := v || ' · cupo ' || n || ': ' || private.cover_gap_text(x.garita);
+  end loop;
+  r := pg_temp.t(r, 'C27c el anterior sigue ahí pasado de su hora, cupo 1, 2 y 3' || v, ok);
+  -- Con cupo 2, además hay otro guarda en su propio turno: se dice de cada uno lo suyo.
+  c := gen_random_uuid();
+  perform pg_temp.persona(c, co, 'guard', 'Guarda C');
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, x.s, x.garita, c, now() - interval '100 minutes', now() + interval '300 minutes');
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+  values (co, x.s, x.garita, 'reception', c, now() - interval '95 minutes', now() - interval '95 minutes');
+  insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site)
+  values (c, x.s, co, now(), now(), true);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  r := pg_temp.t(r, 'C27d cupo 2, uno pasado de su hora y otro en su turno: "' || private.cover_gap_text(x.garita) || '"',
+    private.cover_gap_text(x.garita) = 'Guarda A sigue en el puesto y su relevo no ha llegado; Guarda C está en su turno. Mande a otra persona.');
+  -- El anterior está EN SU PROPIO TURNO (le quedan 5 horas).
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.shifts set ends_at = now() + interval '300 minutes' where guard_id = x.a and site_id = x.s;
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+  r := pg_temp.t(r, 'C27e cupo 1, el guarda está en su turno: "' || private.cover_gap_text(x.garita) || '"',
+    private.cover_gap_text(x.garita) = 'Guarda A está en el puesto. Revise el caso antes de mandar a otra persona.');
+  update public.site_posts set guards_on_duty = 3, guards_required = 3 where id = x.garita;
+  r := pg_temp.t(r, 'C27f cupo 3, uno en su turno: "' || private.cover_gap_text(x.garita) || '"',
+    private.cover_gap_text(x.garita) = 'Guarda A está en el puesto y faltan 2 guardas. Mande a otra persona.');
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  r := pg_temp.t(r, 'C27g cupo 2, uno en su turno: "' || private.cover_gap_text(x.garita) || '"',
+    private.cover_gap_text(x.garita) = 'Guarda A está en el puesto y falta otro guarda. Mande a otra persona.');
+  -- Y de punta a punta (caso 3 del revisor): puesto de dos, A en su turno, el segundo no llegó, Pedro iba y avisa que no puede.
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C27', 35, 300);
+  perform private.relief_tick(); perform private.post_short_tick();
+  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  create temp table c27 on commit drop as select o.id from public.push_outbox o;
+  j := pg_temp.no_llego(x.pedro, t1, 'averia');
+  select count(distinct o.user_id), min(o.body) into n, v from (select 1) z
+    left join public.push_outbox o on o.id not in (select id from c27) and o.user_id in (sup, sup2, mon, adm) and o.title like '%Pedro no puede llegar%';
+  r := pg_temp.t(r, 'C27h puesto de dos, "No puedo llegar": a los cuatro les dice que A está y falta otro ("' || coalesce(v, '-') || '")',
+    (j ->> 'ok')::boolean and n = 4 and v like '% · Guarda A está en el puesto y falta otro guarda. Mande a otra persona.'
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c27) and (o.body like '%relevo no ha llegado%' or o.body ilike '%sin guarda%'))
+    and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id where a.site_id = x.s
+                   and m.body like 'Vuelve a rojo:%. Guarda A está en el puesto y falta otro guarda. Mande a otra persona.'));
+
+  -- C28 (6.ª vuelta, punto 2): el reloj de cada minuto. Un fallo en UN sitio no puede callar a los demás, en ningún sentido.
+  perform pg_temp.limpia(co);
+  create temp table c28_malo (site_id uuid) on commit drop;
+  create function pg_temp.c28_falla() returns trigger language plpgsql as $f$
+  begin
+    if exists (select 1 from c28_malo z where z.site_id = new.site_id) then raise exception 'fallo provocado en la prueba'; end if;
+    return new;
+  end $f$;
+  create trigger c28_falla before insert on public.alert_messages for each row execute function pg_temp.c28_falla();
+  -- a) Falla el repaso ("poner al día") de y1; en y2 y y3 quien iba no llegó a su hora.
+  y1 := pg_temp.vacio(co, sup, sup2); v := pg_temp.manda(sup, y1.s, y1.garita, y1.pedro);
+  y2 := pg_temp.vacio(co, sup, sup2); v := coalesce(v, '') || coalesce(pg_temp.manda(sup, y2.s, y2.garita, y2.pedro), '');
+  y3 := pg_temp.vacio(co, sup, sup2); v := v || coalesce(pg_temp.manda(sup, y3.s, y3.garita, y3.pedro), '');
+  update public.shifts sh set cancelled = true from private.post_on_way(y1.s, y1.garita) o where sh.id = o.shift_id;
+  perform pg_temp.pasan(y2.s, 120); perform pg_temp.pasan(y3.s, 120);
+  insert into c28_malo values (y1.s);
+  n := (select count(*) from public.app_errors e where e.area = 'cover_alert_tick');
+  perform private.cover_arrival_tick();
+  r := pg_temp.t(r, 'C28a falla el repaso de un sitio: en los otros dos sale igual la roja "no ha llegado" y sube al administrador',
+    v = '' and (select count(*) from public.alerts a where a.site_id in (y2.s, y3.s) and a.source in ('relief', 'late_start')
+                   and a.severity = 'red' and a.cover_state = 'tarde' and a.case_state = 'escalated') = 2);
+  r := pg_temp.t(r, 'C28b el sitio que falló queda como estaba (nada a medias) y el fallo queda anotado con su sitio',
+    (select a.cover_state = 'en_camino' and a.severity = 'yellow' from public.alerts a where a.id = y1.alerta)
+    and (select count(*) from public.app_errors e where e.area = 'cover_alert_tick' and e.message like 'sitio ' || y1.s || ':%fallo provocado%') = 1
+    and (select count(*) from public.app_errors e where e.area = 'cover_alert_tick') = n + 1);
+  -- Corregido el fallo, el minuto siguiente lo alcanza.
+  delete from c28_malo;
+  perform private.cover_arrival_tick();
+  r := pg_temp.t(r, 'C28c corregido el fallo, el minuto siguiente pone al día ese sitio (vuelve a rojo)',
+    (select a.cover_state = 'tarde' and a.severity = 'red' and a.case_state = 'escalated' from public.alerts a where a.id = y1.alerta));
+  -- b) Al revés: falla "no ha llegado" de y2; y3 suena igual y el repaso de y1 también corre.
+  perform pg_temp.limpia(co);
+  y1 := pg_temp.vacio(co, sup, sup2); v := pg_temp.manda(sup, y1.s, y1.garita, y1.pedro);
+  y2 := pg_temp.vacio(co, sup, sup2); v := coalesce(v, '') || coalesce(pg_temp.manda(sup, y2.s, y2.garita, y2.pedro), '');
+  y3 := pg_temp.vacio(co, sup, sup2); v := v || coalesce(pg_temp.manda(sup, y3.s, y3.garita, y3.pedro), '');
+  update public.shifts sh set cancelled = true from private.post_on_way(y1.s, y1.garita) o where sh.id = o.shift_id;
+  perform pg_temp.pasan(y2.s, 120); perform pg_temp.pasan(y3.s, 120);
+  insert into c28_malo values (y2.s);
+  n := (select count(*) from public.app_errors e where e.area = 'cover_arrival_tick');
+  perform private.cover_arrival_tick();
+  r := pg_temp.t(r, 'C28d falla "no ha llegado" de un sitio: el otro suena igual y el repaso del tercero también corre',
+    v = '' and (select a.cover_state = 'tarde' and a.severity = 'red' and a.case_state = 'escalated' from public.alerts a where a.id = y3.alerta)
+    and (select a.cover_state = 'tarde' and a.severity = 'red' and a.case_state = 'escalated' from public.alerts a where a.id = y1.alerta));
+  r := pg_temp.t(r, 'C28e el que falló queda como estaba y anotado con su sitio',
+    (select a.cover_state = 'en_camino' and a.severity = 'yellow' and a.case_state = 'open' from public.alerts a where a.id = y2.alerta)
+    and (select count(*) from public.app_errors e where e.area = 'cover_arrival_tick' and e.message like 'sitio ' || y2.s || ':%fallo provocado%') = 1
+    and (select count(*) from public.app_errors e where e.area = 'cover_arrival_tick') = n + 1);
+  drop trigger c28_falla on public.alert_messages;
+
+  -- C29 (6.ª vuelta, punto 1): la llegada decide con el candado en la mano. A Sahir lo cambiaron por Juan; una llegada que
+  -- leyó ANTES del cambio (la suya o la que marca solo su teléfono) llega a marcar DESPUÉS: no marca nada. Aquí se llama
+  -- a la función que marca con la cobertura vieja, que es lo que pasaba al cruzarse (con dos conexiones: D7).
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C29', 20, 400);
+  v := pg_temp.manda_turno(sup, t1, null);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = sup;
+  v := coalesce(v, '') || coalesce(pg_temp.manda_turno(sup2, t1, x.juan, true), '');
+  select * into al from public.alerts a where a.site_id = x.s and a.cover_state = 'en_camino' and a.resolved_at is null limit 1;
+  r := pg_temp.t(r, 'C29a Sahir iba, lo cambiaron por Juan: su cobertura ya no está en pie',
+    v = '' and ev is not null and not private.cover_open(ev) and al.cover_name = 'Juan');
+  ok := private.cover_arrive_do(sup, t1, ev, 5, false, true);
+  r := pg_temp.t(r, 'C29b su "Llegué" que venía en camino no marca nada',
+    not ok and not exists (select 1 from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = ev));
+  ok := private.cover_arrive_do(sup, t1, ev, 5, true, true);
+  r := pg_temp.t(r, 'C29c la llegada que marca solo el teléfono tampoco, y no revienta (el latido sigue)',
+    not ok and not exists (select 1 from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = ev));
+  r := pg_temp.t(r, 'C29d Sahir no cuenta en el puesto, sigue yendo Juan y el caso sigue abierto en amarillo',
+    not exists (select 1 from private.post_guards(x.garita) g where g.counts and g.guard_id = sup)
+    and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Juan'
+    and (select a.cover_state = 'en_camino' and a.severity = 'yellow' and a.case_state = 'open' and a.resolved_at is null
+           from public.alerts a where a.id = al.id));
+  r := pg_temp.t(r, 'C29e y si lo toca él, lo lee en palabras',
+    pg_temp.llega(sup, t1) like '42501|%Usted no está cubriendo este turno.%');
+
+  -- C30 (Isaac, 23 dic: en un puesto de UN guarda nunca van dos). Por los tres caminos (turno, puesto, tarjeta) y
+  -- cruzándolos, con el guarda anterior ausente (modo 0) o todavía ahí pasado de su hora (modo 1): el segundo envío
+  -- se rechaza con "ya va en camino" (hay que confirmar el cambio) y nunca quedan dos yendo. Cuando el relevo recibe
+  -- el puesto, el guarda anterior sale y solo queda el relevo.
+  ok := true; det := '';
+  for modo in 0..1 loop
+    for cam in 1..3 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      if modo = 1 then
+        update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+      end if;
+      t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C30', 20, 400);
+      select sh.guard_id into c from public.shifts sh where sh.id = t1;
+      insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co) on conflict do nothing;
+      v := case cam when 1 then pg_temp.manda_turno(sup, t1, x.pedro) when 2 then pg_temp.manda(sup, x.s, x.garita, x.pedro)
+                    else pg_temp.tarjeta(sup, x.garita) end;
+      if v is not null
+         or coalesce(pg_temp.manda_turno(sup2, t1, x.juan), '') not like 'CV001|%ya va en camino%'
+         or coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '') not like 'CV001|%ya va en camino%'
+         or coalesce(pg_temp.tarjeta(sup2, x.garita), '') not like 'CV001|%ya va en camino%'
+         or (select count(*) from private.post_on_way(x.s, x.garita)) <> 1
+         or (modo = 1) is distinct from exists (select 1 from private.post_guards(x.garita) g where g.counts and g.guard_id = x.a) then
+        ok := false; det := det || format(' [anterior %s, camino %s: 1.º=%s, van %s]', modo, cam, coalesce(v, 'ok'),
+                                          (select count(*) from private.post_on_way(x.s, x.garita)));
+      end if;
+      v := pg_temp.recibe(c, x.garita);
+      if v is not null
+         or (select string_agg(g.guard_id::text, ',') from private.post_guards(x.garita) g where g.counts) is distinct from c::text then
+        ok := false; det := det || format(' [anterior %s, camino %s: al recibir el relevo (%s) quedan %s en el puesto]', modo, cam, coalesce(v, 'ok'),
+                                          (select count(*) from private.post_guards(x.garita) g where g.counts));
+      end if;
+    end loop;
+  end loop;
+  r := pg_temp.t(r, 'C30 puesto de uno: nunca van dos por ningún camino, y al recibir el relevo sale el anterior' || det, ok);
+
+  -- C31 (Isaac, 23 dic, letra O): en un puesto de DOS, la tarjeta de relevo muestra a todos los que van, no solo a uno.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null where guard_id = x.a;
+  perform private.relief_tick();
+  v := pg_temp.tarjeta(sup, x.garita);
+  j := pg_temp.tarjeta_dice(sup2, x.s, x.garita);
+  r := pg_temp.t(r, 'C31a va uno (Sahir) y queda lugar: la tarjeta lo nombra y no pide cambiar a nadie (' || coalesce(j ->> 'going', j::text) || ')',
+    v is null and jsonb_array_length(j -> 'going') = 1 and j -> 'going' -> 0 ->> 'name' = 'Sahir' and (j -> 'going' -> 0 ->> 'late')::boolean = false
+    and j -> 'on_way' = 'null'::jsonb);
+  v := pg_temp.manda(sup2, x.s, x.garita, x.juan);
+  j := pg_temp.tarjeta_dice(sup2, x.s, x.garita);
+  r := pg_temp.t(r, 'C31b van dos: la tarjeta nombra a los DOS, en el orden en que los mandaron (' || coalesce(j ->> 'going', j::text) || ')',
+    v is null and jsonb_array_length(j -> 'going') = 2 and j -> 'going' -> 0 ->> 'name' = 'Sahir' and j -> 'going' -> 1 ->> 'name' = 'Juan'
+    and j -> 'on_way' ->> 'name' is not null);
+  r := pg_temp.t(r, 'C31c un supervisor de otro sitio no la ve',
+    pg_temp.tarjeta_dice(sup3, x.s, x.garita) ? 'error');
+
+  -- C32 (letra C, también en puesto de dos): Pedro va y se le pasa la hora; Juan va a tiempo. Suena la roja "Dijo que
+  -- cubría y no ha llegado" por Pedro, y al mandar a un tercero sale Pedro SIN pedir confirmar; Juan sigue yendo.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  perform pg_temp.pasan(x.s, 120);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup2, x.s, x.garita, x.juan), '');
+  create temp table c32 on commit drop as select o.id from public.push_outbox o;
+  perform pg_temp.relojes();
+  j := pg_temp.tarjeta_dice(sup, x.s, x.garita);
+  r := pg_temp.t(r, 'C32a Pedro pasó su hora con Juan yendo a tiempo: suena la roja "no ha llegado" a supervisores y administración',
+    v = '' and (select count(distinct o.user_id) from public.push_outbox o where o.id not in (select id from c32) and o.user_id in (sup, sup2, adm)
+                   and o.title like '🔴%no ha llegado%') = 3);
+  r := pg_temp.t(r, 'C32b la tarjeta dice quién va tarde (' || coalesce(j ->> 'going', j::text) || ')',
+    (select count(*) from jsonb_array_elements(j -> 'going') g where g ->> 'name' = 'Pedro' and (g ->> 'late')::boolean) = 1
+    and (select count(*) from jsonb_array_elements(j -> 'going') g where g ->> 'name' = 'Juan' and not (g ->> 'late')::boolean) = 1);
+  c := gen_random_uuid();
+  perform pg_temp.persona(c, co, 'guard', 'Mario');
+  v := pg_temp.manda(sup, x.s, x.garita, c);
+  r := pg_temp.t(r, 'C32c mandar a Mario no pide confirmar: sale Pedro (el que no llegó), le llega "Ya no vaya" y siguen Juan y Mario (' || coalesce(v, 'ok') || ')',
+    v is null and (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o) = 'Juan,Mario'
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.pedro and o.title like '%Ya no vaya%')
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.juan and o.title like '%Ya no vaya%'));
+
+  -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
+  r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',
+    not has_function_privilege('authenticated', 'private.shift_cover_do(uuid,uuid,timestamptz,text,boolean,timestamptz,boolean)', 'execute')
+    and not has_function_privilege('anon', 'private.shift_cover_do(uuid,uuid,timestamptz,text,boolean,timestamptz,boolean)', 'execute'));
+
+  raise exception E'\nINFORME:%', r;
+end $$;

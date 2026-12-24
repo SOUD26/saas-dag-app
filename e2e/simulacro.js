@@ -402,6 +402,100 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // SOS en ruta (contrato en docs/alertas-y-panico.md, S1 a S8): el pánico del supervisor y del administrador va por la
+  // persona, no por un sitio. Quien pide auxilio no es su propia ayuda ni cierra su caso (22 dic 2026).
+  await paso('10c. SOS en ruta del supervisor: suena ya a monitoreo y al administrador con su nombre y "En ruta"; "Llegué" vale junto a donde está AHORA', [sup, mon, adm], async () => {
+    const p3 = api.uuid();
+    await irAInicio(sup);
+    await irAInicio(adm);
+    await api.rpc('supervisor', 'panic_route', { p_id: p3, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng, p_accuracy_m: 10, p_pos_at: new Date().toISOString() });
+    await ui.see(mon, /SOS DEL SUPERVISOR[\s\S]*PRUEBA Supervisor[\s\S]*En ruta[\s\S]*ATENDIENDO/, { timeout: 45000 });
+    // Al administrador le suena en la primera ola (no a los 2 min como el del guarda).
+    await ui.see(adm, /SOS DEL SUPERVISOR[\s\S]*PRUEBA Supervisor[\s\S]*En ruta[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
+    await ui.see(adm, /Ubicación de PRUEBA · [\s\S]*precisión 10 m/, { timeout: 20000 });
+    // Él lo ve en la franja fija de arriba (sabe que salió), nunca como alarma para atender. Su pantalla vuelve a leer
+    // cada 20 s: se esperan dos vueltas antes de mirar.
+    await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*PRUEBA Supervisor · En ruta/, { timeout: 45000 });
+    await sup.page.waitForTimeout(45000);
+    const pantalla = await ui.text(sup);
+    if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
+      const e = new Error('Al supervisor le salió la alarma de su propio pánico, con botón para atenderlo');
+      e.screen = pantalla;
+      throw e;
+    }
+    // Y si lo intenta por otro camino (teléfono viejo, doble toque), el servidor no lo acepta.
+    const rechazo = await api.rpc('supervisor', 'attend_panic', { p_id: p3 }).then(() => null, (e) => e);
+    if (!rechazo || !/lo envió usted/.test(String(rechazo.message))) {
+      throw new Error('El servidor aceptó que el supervisor atendiera su propio pánico' + (rechazo ? ': ' + rechazo.message : ''));
+    }
+    const [fila] = await api.rest('admin', `panic_events?id=eq.${p3}&select=attended_at,site_id`);
+    if (!fila || fila.attended_at) throw new Error('El pánico del supervisor quedó atendido por él mismo');
+    if (fila.site_id) throw new Error('El SOS del supervisor quedó amarrado a un sitio');
+    // Se movió 1 km: su teléfono manda la posición nueva. La llegada se mide contra esa, no contra donde apretó.
+    const lejos = { lat: SITE_GEO.lat + 0.01, lng: SITE_GEO.lng };
+    const pos = await api.rpc('supervisor', 'panic_position', { p_id: p3, p_lat: lejos.lat, p_lng: lejos.lng, p_accuracy_m: 15, p_at: new Date().toISOString() });
+    if (!pos || pos.open !== true || pos.stored !== true) throw new Error('La posición nueva del supervisor no quedó guardada: ' + JSON.stringify(pos));
+    await api.rpc('admin', 'attend_panic', { p_id: p3 });
+    const viejo = await api.rpc('admin', 'panic_arrive', { p_id: p3, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+    if (!viejo || viejo.ok !== false) throw new Error('Se aceptó "Llegué" donde el supervisor apretó, a 1 km de donde está ahora');
+    const junto = await api.rpc('admin', 'panic_arrive', { p_id: p3, p_lat: lejos.lat, p_lng: lejos.lng });
+    if (!junto || junto.ok !== true) throw new Error('No se aceptó "Llegué" junto a la posición más reciente del supervisor: ' + JSON.stringify(junto));
+    // Llegó la ayuda: su teléfono deja de mandar la posición.
+    const fin = await api.rpc('supervisor', 'panic_position', { p_id: p3, p_lat: lejos.lat, p_lng: lejos.lng, p_accuracy_m: 15, p_at: new Date().toISOString() });
+    if (!fin || fin.open !== false) throw new Error('Con la ayuda ya en el lugar, el servidor sigue pidiendo la posición');
+    const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p3}&select=id`);
+    if (!pa) throw new Error('El pánico del supervisor no tiene caso');
+    // Quien lo envió tampoco cierra su caso (Isaac, 2026-12-22): lo da por terminado otra persona.
+    const noCierra = await api.rpc('supervisor', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: intento de cerrar el caso propio' }).then(() => null, (e) => e);
+    if (!noCierra || !/lo envió usted/.test(String(noCierra.message))) {
+      throw new Error('El servidor dejó que el supervisor cerrara el caso de su propio pánico' + (noCierra ? ': ' + noCierra.message : ''));
+    }
+    await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS del supervisor, caso cerrado por el administrador' });
+    const cerrado = await esperarAPI('el pánico del supervisor se cierra', async () => {
+      const x = await api.rest('admin', `panic_events?id=eq.${p3}&select=closed_at`);
+      return x.length && x[0].closed_at ? x[0] : null;
+    }, { timeout: 30000, cada: 2000 });
+    if (!cerrado) throw new Error('El pánico del supervisor no se cerró al cerrar su caso');
+    for (const per of [sup, mon, adm]) {
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+    }
+  });
+
+  // El administrador tiene el mismo SOS (Isaac, 2026-12-23). La empresa de prueba tiene UN administrador: es el dueño
+  // y cierra su propio caso, y queda escrito. Con otro administrador activo lo cierra ese otro (supabase/tests/sos_en_ruta.sql).
+  await paso('10d. SOS en ruta del administrador: suena ya al supervisor y a monitoreo; el único administrador cierra su caso y queda anotado', [adm, sup, mon], async () => {
+    const admins = await api.rest('admin', `profiles?role=eq.company_admin&active=eq.true&select=id`);
+    if (admins.length !== 1) throw new Error(`El simulacro espera un solo administrador en la empresa de prueba y hay ${admins.length}`);
+    const p4 = api.uuid();
+    await irAInicio(sup);
+    await irAInicio(adm);
+    // El botón está en la pantalla del administrador (en la web ancha, arriba de la barra lateral).
+    await ui.see(adm, /SOS/, { timeout: 20000 });
+    await api.rpc('admin', 'panic_route', { p_id: p4, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng, p_accuracy_m: 10, p_pos_at: new Date().toISOString() });
+    await ui.see(sup, /SOS DEL ADMINISTRADOR[\s\S]*En ruta[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
+    await ui.see(mon, /SOS DEL ADMINISTRADOR[\s\S]*En ruta[\s\S]*ATENDIENDO/, { timeout: 45000 });
+    const propio = await api.rpc('admin', 'attend_panic', { p_id: p4 }).then(() => null, (e) => e);
+    if (!propio || !/lo envió usted/.test(String(propio.message))) throw new Error('El servidor aceptó que el administrador atendiera su propio pánico');
+    await api.rpc('supervisor', 'attend_panic', { p_id: p4 });
+    const llego = await api.rpc('supervisor', 'panic_arrive', { p_id: p4, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+    if (!llego || llego.ok !== true) throw new Error('El supervisor no pudo marcar "Llegué" junto al administrador: ' + JSON.stringify(llego));
+    const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p4}&select=id`);
+    if (!pa) throw new Error('El pánico del administrador no tiene caso');
+    await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS del administrador, lo cierra el unico administrador' });
+    const cerrado = await esperarAPI('el pánico del administrador se cierra', async () => {
+      const x = await api.rest('admin', `panic_events?id=eq.${p4}&select=closed_at`);
+      return x.length && x[0].closed_at ? x[0] : null;
+    }, { timeout: 30000, cada: 2000 });
+    if (!cerrado) throw new Error('El único administrador no pudo cerrar el caso de su propio pánico');
+    const notas = await api.rest('admin', `alert_messages?alert_id=eq.${pa.id}&select=body`);
+    if (!notas.some((n) => /cerrado por quien lo envió \(único administrador/.test(String(n.body)))) {
+      throw new Error('El caso no dice que lo cerró quien lo envió (único administrador)');
+    }
+    for (const per of [sup, mon, adm]) {
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+    }
+  });
+
   // ---------- Lista de Sitios y mapa (diseño 2026-12-12) ----------
   await paso('11. Administrador: lista de Sitios en tarjetas y Mapa con resumen y "Compartir ubicación"', [adm], async () => {
     await irAInicio(adm);

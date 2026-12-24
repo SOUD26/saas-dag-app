@@ -82,6 +82,10 @@ create function pg_temp.falta(p_site uuid, p_post uuid, p_guard uuid default nul
   insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail)
   select s.company_id, s.id, p_post, 'relief', 'red', 'Puesto sin guarda', 'Prueba' from public.sites s
    where s.id = p_site and not private.cover_allowed(p_site, p_post, p_guard) $f$;
+-- La cobertura se anota con la hora real en que se guarda (no la del inicio de la petición). Toda esta prueba corre en
+-- una sola petición, donde "ahora" no avanza: sin esto, lo que pasa después (llegar, latidos) quedaría antes que ella.
+create function pg_temp.ya() returns void language sql as $f$
+  update public.shift_events set happened_at = now() where event = 'covered' and happened_at > now() $f$;
 create function pg_temp.cubre(quien uuid, p_shift uuid) returns void language plpgsql as $f$
 begin
   -- Todos los sitios de esta prueba están en el mismo punto: lo que dejó "en camino" en otro caso no debe llegar con este.
@@ -90,6 +94,7 @@ begin
   perform pg_temp.como(quien);
   perform public.shift_cover(p_shift, null, null, 'Voy yo', case when (select starts_at from public.shifts where id = p_shift) <= now() then now() + interval '10 minutes' end);
   execute 'reset role';
+  perform pg_temp.ya();
 end $f$;
 -- "Voy a cubrir" un puesto desde su alerta. p_guarda = a quién manda (null = va él).
 create function pg_temp.abre(quien uuid, p_site uuid, p_post uuid, p_guarda uuid default null) returns uuid language plpgsql as $f$
@@ -100,6 +105,7 @@ begin
   perform pg_temp.como(quien);
   v := public.site_cover_open(p_site => p_site, p_covered_by => p_guarda, p_until => now() + interval '4 hours', p_note => 'Voy a cubrir', p_post => p_post);
   execute 'reset role';
+  perform pg_temp.ya();
   return v;
 end $f$;
 create function pg_temp.llego(p_shift uuid) returns boolean language sql as $f$
@@ -868,7 +874,7 @@ begin
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
   perform pg_temp.pasan(x.s, 10);
-  update public.site_posts set cover_from = '00:00', cover_to = '23:59' where id = x.garita;
+  update public.site_posts set cover_from = '00:00', cover_to = '00:00' where id = x.garita;  -- 24 h (hasta las 23:59 no pide guarda en el último minuto del día)
   perform pg_temp.como(adm);
   update public.shifts set cancelled = true where id = uid;
   reset role;
@@ -940,7 +946,7 @@ begin
   foreach v in array array['con turno de B', 'sin turno de B'] loop
     x := pg_temp.sitio(co, sup, 20, false);
     if v = 'sin turno de B' then update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b; end if;
-    update public.site_posts set cover_from = '00:00', cover_to = '23:59' where id = x.garita;
+    update public.site_posts set cover_from = '00:00', cover_to = '00:00' where id = x.garita;  -- 24 h (hasta las 23:59 no pide guarda en el último minuto del día)
     perform private.relief_tick();
     perform pg_temp.como(sup);
     perform public.relief_decide(x.garita, 'supervisor');

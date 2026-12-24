@@ -14,6 +14,9 @@ module.exports = (aud) => {
   function persona(rol, n = 1) {
     let s = null, hasta = 0;
     const ya = async () => {
+      // Las órdenes al teléfono (auditoria/telefono.js) congelan este proceso, a veces minutos, y mientras tanto el servidor
+      // cierra la conexión guardada. Sin esta vuelta Node no se entera y pide por la conexión muerta: "fetch failed".
+      await new Promise((r) => setImmediate(r));
       if (!s || Date.now() > hasta) { s = await aud.comoPersona(rol, 'sg', n); hasta = Date.now() + 200e3; }
       return s;
     };
