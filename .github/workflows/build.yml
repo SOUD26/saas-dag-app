@@ -310,12 +310,14 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         uses: ./.github/actions/android-simulado
 
+      # Las librerías se buscan primero en la copia de Maven Central de Google (el mismo guion en los dos pasos: Gradle
+      # solo encuentra sin red lo que bajó con las mismas direcciones).
       - name: Librerías de las pruebas de Kotlin
         if: ${{ github.event_name == 'pull_request' }}
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}" # el mismo Java que el paso siguiente
           cd android
-          ./gradlew :app:prepararPruebasKotlin --console=plain
+          ./gradlew --init-script ../ci/copia-maven-central.init.gradle.kts :app:prepararPruebasKotlin --console=plain
 
       # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado). No usa staging.
       # Va después de compilar: usa el gradlew que deja `flutter build`. El registro nombra cada prueba que pasó.
@@ -326,7 +328,7 @@ jobs:
           # que es más nuevo (PR 190). El de compilar no se toca (nota de la caché de Gradle, arriba).
           export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}"
           cd android
-          ./gradlew :app:testDebugUnitTest --offline --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
+          ./gradlew --init-script ../ci/copia-maven-central.init.gradle.kts :app:testDebugUnitTest --offline --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
 
       # Lo compilado se entrega a `publicar`. Si falta un archivo, falla aquí y no se migra ninguna base.
       - uses: actions/upload-artifact@v4
