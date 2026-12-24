@@ -216,9 +216,9 @@ end $f$;
 -- se pone cada acta recién guardada en esa hora, para que "hace 8 minutos" sean 8 tarde lo que tarde la corrida.
 create function pg_temp.atras(p_site uuid, p_min int) returns void language plpgsql as $f$
 begin
-  update public.post_handovers set created_at = now(), happened_at = least(happened_at, now()) where site_id = p_site and created_at > now();
+  update public.post_handovers set created_at = now(), happened_at = least(happened_at, now()) where site_id = p_site and created_at > now(); update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   update public.post_handovers set created_at = created_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min)
-   where site_id = p_site;
+   where site_id = p_site; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   update public.guard_presence set last_beat_at = last_beat_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min),
          outside_since = outside_since - make_interval(mins => p_min)
    where site_id = p_site;

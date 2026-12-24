@@ -3,10 +3,10 @@
 -- Se mira el CÓDIGO de las funciones tal como quedan tras TODAS las migraciones (no el historial de archivos).
 --
 -- Reglas vigiladas y su dueña:
---   R1 Titular del puesto ("quién tiene el puesto y cuenta como presente"): dueña private.post_guards(puesto), sobre
---      private.post_holders. Lo reemplazado, post_occupants y post_holders, solo lo pueden nombrar las funciones de la lista
---      DEUDA_TITULAR (deuda conocida, docs/modulos-y-turnos.md "Pendiente (no unificado aún)"). Una función nueva que
---      los nombre falla; una de la lista que ya no los nombre también falla (hay que tacharla: la lista solo se achica).
+--   R1 Quién está en cada puesto: se GUARDA en public.post_stays. Solo private.post_enter abre una estadía y solo private.post_leave
+--      la cierra. Quién cuenta como presente lo contesta private.post_guards(puesto). Leer la tabla directo, o las actas
+--      (post_handovers), solo lo hacen las funciones de cada lista, que no vuelven a deducir quién está. post_holder_ends es
+--      historial: nadie la nombra. Una función nueva que lo decida por su cuenta falla; una lista con nombres de más, también.
 --   R2 Cola de avisos al teléfono: dueña private.push_enqueue. Solo ella inserta en push_outbox (dedupe, vencimiento,
 --      teléfono del puesto). Nadie más, nunca.
 --   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits; private.alert_kind lo clasifica y
@@ -80,12 +80,25 @@ do $$
 declare
   r text := ''; v text;
   -- R1
-  pat_titular constant text := '\m(post_occupants|post_holders)\M';
-  deuda_titular constant text[] := array[
-    'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
-    'private.patrol_alarm_missed', 'private.patrol_people', 'private.photo_on_duty', 'private.post_guards',
-    'private.site_on_duty', 'private.temp_assign_tick', 'private.trg_site_post_deactivate',
-    'private.submit_handover_do', 'public.post_occupancy', 'public.rotate_post'];
+  pat_escribe constant text := '(insert\s+into|update|delete\s+from)\s+(public\.)?post_stays\M';
+  duenas_escribe constant text[] := array['private.post_enter', 'private.post_leave'];
+  pat_estadias constant text := '\mpost_stays\M';
+  lee_estadias constant text[] := array['private.post_enter', 'private.post_leave', 'private.post_guards', 'private.post_holders',
+    'private.post_held_since', 'private.guard_duty_posts', 'private.photo_duty', 'private.temp_assign_tick', 'private.relief_check',
+    'private.post_stay_from_handover', 'private.submit_handover_do', 'public.rotate_post', 'private.close_duty_on_deactivation',
+    -- Cómo terminó una estadía ya cerrada (motivo, quién, nota).
+    'private.duty_end', 'private.post_release_tick', 'private.duty_fault_case', 'private.case_admin_closed', 'private.post_empty',
+    'private.shift_double', 'private.guard_duty_lost', 'public.guard_duty_ended'];
+  pat_actas constant text := '\mpost_handovers\M';
+  lee_actas constant text[] := array[
+    -- Las escriben o devuelven el acta misma.
+    'private.submit_handover_do', 'public.record_handover', 'public.rotate_post', 'private.duty_end', 'public.duty_close_by_admin',
+    -- Cuentan qué pasó en el acta (hora, implementos, última acta del puesto).
+    'public.guard_context', 'private.patrol_tick', 'private.shift_end_close', 'private.post_empty', 'private.post_no_shift',
+    'private.relief_check', 'private.guard_duty_lost', 'public.guard_duty_ended',
+    -- DEUDA: todavía deducen del acta algo que ya está en post_stays. Solo se achica.
+    'private.patrol_record', 'private.post_manned_since', 'private.post_cover', 'private.cover_release', 'private.cover_was_first',
+    'private.shift_double'];
   -- R2
   pat_cola constant text := 'insert\s+into\s+(public\.|private\.)?push_outbox\M';
   duenas_cola constant text[] := array['private.push_enqueue'];
@@ -137,10 +150,16 @@ begin
     (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('post_guards', 'post_holders', 'push_enqueue', 'presence_limits')) >= 4);
 
-  v := pg_temp.usan(pat_titular, deuda_titular);
-  r := pg_temp.t(r, 'R1 nadie nuevo lee post_occupants/post_holders: use private.post_guards' || coalesce(' (' || v || ')', ''), v is null);
-  v := pg_temp.sobran(pat_titular, deuda_titular);
-  r := pg_temp.t(r, 'R1 la lista de deuda se achica: tache de deuda_titular' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan(pat_escribe, duenas_escribe);
+  r := pg_temp.t(r, 'R1 solo post_enter y post_leave escriben quién está en un puesto' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan(pat_estadias, lee_estadias);
+  r := pg_temp.t(r, 'R1 nadie nuevo lee las estadías directo: use private.post_guards' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan(pat_actas, lee_actas);
+  r := pg_temp.t(r, 'R1 nadie nuevo deduce de las actas quién está' || coalesce(' (' || v || ')', ''), v is null);
+  v := concat_ws(', ', pg_temp.sobran(pat_estadias, lee_estadias), pg_temp.sobran(pat_actas, lee_actas), pg_temp.sobran(pat_escribe, duenas_escribe));
+  r := pg_temp.t(r, 'R1 las listas no tienen nombres de más' || case when v <> '' then ' (' || v || ')' else '' end, v = '');
+  v := pg_temp.usan('\mpost_holder_ends\M', array[]::text[]);
+  r := pg_temp.t(r, 'R1 post_holder_ends es historial: nadie decide con ella' || coalesce(' (' || v || ')', ''), v is null);
 
   v := pg_temp.usan(pat_cola, duenas_cola);
   r := pg_temp.t(r, 'R2 solo private.push_enqueue escribe en push_outbox' || coalesce(' (' || v || ')', ''), v is null);
@@ -217,10 +236,15 @@ begin
   r := pg_temp.t(r, 'R11 las dos dueñas la siguen abriendo' || coalesce(' (' || v || ')', ''), v is null);
 
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
-  create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
+  -- La copia que ya nos pasó: deducir del último acta quién tiene el puesto. Y las otras dos: leer la tabla, y escribirla.
+  create function private.zz_copia_titular() returns uuid language sql as $f$
+    select h.actor_id from public.post_handovers h where h.kind = 'reception' order by h.created_at desc limit 1 $f$;
+  create function private.zz_copia_estadia() returns int language sql as $f$ select count(*)::int from public.post_stays $f$;
+  create function private.zz_copia_salida() returns void language sql as $f$ update public.post_stays set note = null $f$;
   create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
   create function private.zz_copia_senales() returns text language sql as $f$ select 'Sin señales del guarda'::text $f$;
-  r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_titular, deuda_titular) like '%zz_copia_titular%');
+  r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_actas, lee_actas) like '%zz_copia_titular%'
+    and pg_temp.usan(pat_estadias, lee_estadias) like '%zz_copia_estadia%' and pg_temp.usan(pat_escribe, duenas_escribe) like '%zz_copia_salida%');
   r := pg_temp.t(r, 'S2 detecta una copia de la cola de avisos', pg_temp.usan(pat_cola, duenas_cola) like '%zz_copia_cola%');
   r := pg_temp.t(r, 'S3 detecta una copia del título "Sin señales"', pg_temp.usan(pat_senales, duenas_senales) like '%zz_copia_senales%');
   create function private.zz_copia_panico() returns void language sql as $f$ insert into public.panic_events (id) values (null) $f$;

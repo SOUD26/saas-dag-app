@@ -154,8 +154,8 @@ begin
     not (j ->> 'empty')::boolean and j ->> 'alert' = 'closed' and (select count(*) from public.alerts q where q.site_id = x.s) = 1);
 
   -- ===== H: abre la app al día siguiente =====
-  update public.post_holder_ends set ended_at = now() - interval '20 hours' where guard_id = x.a;
-  update public.post_handovers set created_at = now() - interval '28 hours' where actor_id = x.a;
+  update public.post_stays set ended_at = now() - interval '20 hours' where guard_id = x.a;
+  update public.post_handovers set created_at = now() - interval '28 hours' where actor_id = x.a; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.como(x.a);
   r := pg_temp.t(r, 'H1 20 h después su teléfono todavía sabe que lo cerró la administración', public.guard_duty_ended() ->> 'post_id' = x.p::text);
   reset role;
@@ -170,7 +170,7 @@ begin
   perform pg_temp.como(x.c);
   r := pg_temp.t(r, 'J2 quien tiene el puesto no recibe ningún aviso', public.guard_duty_ended() is null);
   reset role;
-  update public.post_holder_ends set reason = 'abandoned', by_guard_id = null where guard_id = x.a;
+  update public.post_stays set reason = 'abandoned', by_guard_id = null where guard_id = x.a;
   perform pg_temp.como(x.a);
   r := pg_temp.t(r, 'J3 si el sistema liberó el puesto, también', public.guard_duty_ended() ->> 'reason' = 'abandoned');
   reset role;

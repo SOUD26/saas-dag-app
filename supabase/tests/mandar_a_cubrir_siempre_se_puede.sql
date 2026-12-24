@@ -205,8 +205,8 @@ declare d interval := make_interval(mins => p_min);
 begin
   perform pg_temp.envejece(s, p_min);
   set local session_replication_role = replica;
-  update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = s;
-  update public.post_holder_ends set ended_at = ended_at - d where site_id = s;
+  update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
+  update public.post_stays set ended_at = ended_at - d where site_id = s;
   update public.shift_verifications set created_at = created_at - d, happened_at = happened_at - d where site_id = s;
   update public.guard_presence set last_beat_at = last_beat_at - d, happened_at = happened_at - d where site_id = s;
   update public.shift_cover_eta t set eta = t.eta - d from public.shift_events e where e.id = t.event_id and e.site_id = s;

@@ -141,7 +141,7 @@ begin
   -- I1..I4 GPS apagado inmediato: el disparador de cada latido revisa al instante
   alter table public.guard_presence enable trigger trg_presence_on_beat;
   delete from public.post_handovers where kind = 'delivery' and actor_id = g;   -- vuelve a estar de turno
-  update public.post_handovers set created_at = now() - interval '1 hour' where kind = 'reception' and actor_id = g;
+  update public.post_handovers set created_at = now() - interval '1 hour' where kind = 'reception' and actor_id = g; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   delete from public.alerts where source = 'presence';
   delete from public.guard_presence where guard_id = g;
   delete from public.guard_beats where guard_id = g;

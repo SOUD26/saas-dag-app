@@ -65,7 +65,7 @@ begin
   perform pg_temp.como(adm);
   perform public.save_patrol_settings(s0, '{"enabled": true, "every_minutes": 30, "window_minutes": 10}');
   update public.patrol_settings set enabled_at = now() - interval '2 hours' where site_id = s0;
-  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = s0;
+  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = s0; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.patrol_schedule(s0);
   select count(*) into n from public.patrol_rounds where site_id = s0 and status = 'pending';
   x := pg_temp.abierta(s0, null);
@@ -83,7 +83,7 @@ begin
   -- ===== Zonas encendidas =====
   perform pg_temp.recibe(g1, f1);
   perform pg_temp.recibe(g2, f2);
-  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = s;
+  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.como(adm);
   perform public.save_patrol_settings(s, '{"enabled": true, "by_zone": true, "every_minutes": 30, "window_minutes": 10}');
   perform public.save_patrol_post_settings(f2, '{"every_minutes": 60, "window_minutes": 20}');
@@ -139,7 +139,7 @@ begin
   values (co, s, f1, true, g3, now() - interval '40 minutes', now() - interval '20 minutes', 2) returning * into x;
   insert into public.patrol_scans (id, company_id, site_id, round_id, point_id, guard_id, scanned_at)
   select gen_random_uuid(), co, s, x.id, id, g1, now() - interval '35 minutes' from public.patrol_points where code = 'ZONAF1PUNTO000001';
-  update public.post_handovers set created_at = now() - interval '30 minutes' where post_id = f1 and actor_id = g3 and kind = 'reception';
+  update public.post_handovers set created_at = now() - interval '30 minutes' where post_id = f1 and actor_id = g3 and kind = 'reception'; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.patrol_tick();
   select * into y from public.alerts where source = 'round' and source_id = x.id;
   r := pg_temp.t(r, 'V1 alerta "Ronda incompleta · Fase 1" a quien tenía el puesto al vencer (Luis)',
@@ -166,7 +166,7 @@ begin
   j := public.rotate_post(gen_random_uuid(), f2, '[]'::jsonb, f3, '[]'::jsonb);
   r := pg_temp.t(r, 'T0 Ana cambia de puesto (Fase 2 → Fase 3)', (j ->> 'delivered')::boolean);
   update public.post_handovers set created_at = now() - interval '40 minutes' - case when kind = 'delivery' then interval '1 second' else interval '0' end
-   where site_id = s and actor_id = g2 and rotation;
+   where site_id = s and actor_id = g2 and rotation; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.patrol_schedule(s);
   x := pg_temp.abierta(s, f3);
   r := pg_temp.t(r, 'T1 rotación: Ana queda a cargo de la ronda de Fase 3', x.id is not null and x.guard_id = g2);
@@ -193,7 +193,7 @@ begin
   r := pg_temp.t(r, 'S2 hueco de relevo (entrega hace minutos): la ronda sigue abierta', x.status = 'pending');
 
   -- ===== Supervisor que cubre Fase 2 hace la ronda con su usuario =====
-  update public.post_handovers set created_at = now() - interval '1 hour' + case when kind = 'delivery' then interval '1 second' else interval '0' end where post_id = f2;
+  update public.post_handovers set created_at = now() - interval '1 hour' + case when kind = 'delivery' then interval '1 second' else interval '0' end where post_id = f2; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   values (sh, co, s, g4, f2, now() - interval '1 hour', now() + interval '6 hours');
   insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, covered_by,
@@ -226,7 +226,7 @@ begin
   r := pg_temp.t(r, 'Q1 no se puede quitar un puesto con guarda en turno', ok and (select active from public.site_posts where id = f3));
   update public.site_posts set active = false where id = gar;
   insert into public.patrol_points (company_id, site_id, post_id, name, code) values (co, s, f2, 'Extra F2', 'ZONAF2PUNTO000002');
-  update public.post_handovers set created_at = now() - interval '20 days' where post_id = f2;
+  update public.post_handovers set created_at = now() - interval '20 days' where post_id = f2; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   delete from public.shift_events where shift_id = sh;
   update public.site_posts set active = false where id = f2;
   r := pg_temp.t(r, 'Q2 puesto vacío se quita; sus puntos QR pasan a "Todo el sitio" (no se borran)',

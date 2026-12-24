@@ -55,7 +55,7 @@ create function pg_temp.puesto(co uuid, s uuid, p_nombre text) returns uuid lang
 create function pg_temp.en_linea(s uuid) returns void language plpgsql as $f$
 begin
   set local session_replication_role = replica;
-  update public.post_handovers set created_at = happened_at where site_id = s;
+  update public.post_handovers set created_at = happened_at where site_id = s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   update public.shift_events set created_at = happened_at where site_id = s;
   update public.shift_verifications set created_at = happened_at where site_id = s;
   set local session_replication_role = origin;

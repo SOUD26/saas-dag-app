@@ -114,7 +114,7 @@ begin
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
   update private.cover_presence set outside_since = outside_since - make_interval(mins => p_min), last_fix_at = last_fix_at - make_interval(mins => p_min),
          happened_at = happened_at - make_interval(mins => p_min) where site_id = p_site;
-  update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site;
+  update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
 end $f$;
 
 do $$

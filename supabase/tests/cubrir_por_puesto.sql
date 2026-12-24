@@ -146,7 +146,7 @@ begin
 
   -- ===== K3: B no llega y C recibe el puesto, sin que nadie cierre ningún turno =====
   x := pg_temp.sitio(co, sup, 20, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;  -- A entregó
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;  -- A entregó
   perform private.start_tick();
   perform pg_temp.recibe(x.c, x.garita);
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
@@ -154,7 +154,7 @@ begin
   r := pg_temp.t(r, 'K3a a los 30 min no nace "El puesto sigue sin guarda" con C dentro; la falta de B sigue en su aviso',
     (select count(*) = 1 and bool_and(q.severity = 'orange' and q.guard_id = x.b) from public.alerts q where q.site_id = x.s and q.source = 'late_start'));
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.start_tick();
   select id into cb from public.alerts where site_id = x.s and guard_id = x.b;
   r := pg_temp.t(r, 'K3b sin nadie en el puesto sí sale la roja a los 30 min', (select q.severity = 'red' from public.alerts q where q.id = cb));
@@ -180,8 +180,8 @@ begin
   perform pg_temp.como(x.a);
   perform public.record_handover(gen_random_uuid(), x.garita, 'delivery', '[]'::jsonb);
   reset role;
-  update public.post_handovers set created_at = now() - interval '6 minutes' where site_id = x.s and kind = 'delivery';
-  update public.post_handovers set created_at = now() - interval '9 hours' where site_id = x.s and kind = 'reception';
+  update public.post_handovers set created_at = now() - interval '6 minutes' where site_id = x.s and kind = 'delivery'; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
+  update public.post_handovers set created_at = now() - interval '9 hours' where site_id = x.s and kind = 'reception'; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   n := pg_temp.sonidos(al.id);
   perform private.relief_tick();
   r := pg_temp.t(r, 'K4d A entrega y se va: el mismo caso pasa a "Puesto sin guarda" y vuelve a sonar',
@@ -222,7 +222,7 @@ begin
   reset role;
   update public.shift_events set happened_at = now() - interval '6 hours', cover_from = now() - interval '10 minutes'
    where shift_id = uid and event = 'covered';
-  update public.post_handovers set created_at = now() - interval '4 hours' where site_id = x.s;
+  update public.post_handovers set created_at = now() - interval '4 hours' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.inicia(x.a, x.s, 14.6);
   r := pg_temp.t(r, 'K4i cobertura avisada antes: A inicia otra vez y no libera', not pg_temp.libre(uid));
   perform pg_temp.recibe(x.a, x.garita);
@@ -236,9 +236,8 @@ begin
   perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'K4l recibió hace 8 h y otra vez ahora: lo tiene desde hace 8 h',
     private.post_held_since(x.a, x.garita) = now() - interval '8 hours');
-  insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
-  select h.company_id, h.site_id, h.post_id, h.id, h.actor_id, 'abandoned', now() - interval '1 hour'
-    from public.post_handovers h where h.site_id = x.s and h.created_at < now();
+  update public.post_stays set reason = 'abandoned', ended_at = now() - interval '1 hour' where site_id = x.s and ended_at is null;
+  perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'K4m el sistema lo había sacado: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
   x := pg_temp.sitio(co, sup, 0, true);
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
@@ -254,7 +253,7 @@ begin
 
   -- ===== K5: iniciar turno no es recibir el puesto =====
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.start_tick();
   select id into cb from public.alerts where site_id = x.s and guard_id = x.b;
   perform pg_temp.inicia(x.b, x.s, 14.6);

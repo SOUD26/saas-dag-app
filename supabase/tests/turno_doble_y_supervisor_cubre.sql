@@ -172,7 +172,7 @@ begin
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
   update private.cover_presence set outside_since = outside_since - make_interval(mins => p_min), last_fix_at = last_fix_at - make_interval(mins => p_min),
          happened_at = happened_at - make_interval(mins => p_min) where site_id = p_site;
-  update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site;
+  update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
 end $f$;
 create function pg_temp.ticks() returns void language plpgsql as $f$
 begin
@@ -305,7 +305,7 @@ begin
     r := pg_temp.t(r, 'D10a ' || v || ': un minuto antes no confirma por adelantado, y la app ya sabe que sigue', jsonb_array_length(j) = 1 and j -> 0 ->> 'shift_id' = x.t2::text);
     update public.shifts set starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' where id = x.t1;
     update public.shifts set starts_at = starts_at - interval '1 hour' where id = x.t2;
-    update public.post_handovers set created_at = created_at - interval '1 hour' where site_id = x.s;
+    update public.post_handovers set created_at = created_at - interval '1 hour' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     perform pg_temp.inicia(x.a, x.s, 14.6);
     r := pg_temp.t(r, 'D10b ' || v || ': ya empezado, el toque sí es del segundo: turno doble', (select double_shift and late_minutes = 0 from public.shift_log where shift_id = x.t2));
   end loop;
@@ -336,7 +336,7 @@ begin
   -- la hora del aviso manda (p_cover_at): A recibió hace 1 h, dentro de las 2 h del turno de B
   x := pg_temp.sitio(co, sup, 10, true);
   update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
-  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = x.s;
+  update public.post_handovers set created_at = now() - interval '1 hour' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   r := pg_temp.t(r, 'D9a A recibió hace 1 h: para el turno de B sí cuenta como llegada', private.is_relief_for(x.a, x.garita, (select starts_at from public.shifts where id = uid)));
   perform pg_temp.cubre(sup, uid);
@@ -396,7 +396,7 @@ begin
 
   -- S4: sale del perímetro, vuelve, y sale otra vez
   x := pg_temp.sitio(co, sup, 5, true);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -458,7 +458,7 @@ begin
 
   -- S6: cobertura sin turno cargado: a los 30 min de B no nace "El relevo no llegó: Sahir sigue"
   x := pg_temp.sitio(co, sup, 12, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita);
   perform pg_temp.como(sup);
   ca := public.site_cover_open(p_site => x.s, p_covered_by => null, p_until => now() + interval '4 hours', p_note => 'Lo cubro', p_post => x.garita);
@@ -476,7 +476,7 @@ begin
 
   -- S7: silencio del teléfono
   x := pg_temp.sitio(co, sup, 5, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -489,7 +489,7 @@ begin
   r := pg_temp.t(r, 'S7b el teléfono que reporta solo calló 45 min: sí', pg_temp.vacias(x.garita) = 1);
   -- pasada la hora que cubría, sigue contando mientras reporte
   x := pg_temp.sitio(co, sup, 60, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -505,7 +505,7 @@ begin
 
   -- S8: el administrador manda a C a relevar al supervisor: sigue contando hasta que C recibe
   x := pg_temp.sitio(co, sup, 5, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -523,7 +523,7 @@ begin
   foreach v in array array['sin GPS', 'a 150 m', 'dentro del sitio'] loop
     x := pg_temp.sitio(co, sup, 40, true);
     update public.shifts set post_id = x.garita where site_id = x.s and guard_id = x.b;
-    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     uid := pg_temp.turno(x.s, x.b);
     perform pg_temp.cubre(sup, uid);
     j := pg_temp.llega(sup, uid);
@@ -541,7 +541,7 @@ begin
   end loop;
   -- el relevo normal: C recibe pasada la hora del turno que se cubría; horas después C se va y su teléfono calla
   x := pg_temp.sitio(co, sup, 300, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -598,7 +598,7 @@ begin
 
   -- S15 (revisión, F4): el teléfono calla, suena, y vuelve la señal
   x := pg_temp.sitio(co, sup, 60, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.boton(sup, uid, 14.6);
@@ -618,7 +618,7 @@ begin
   r := pg_temp.t(r, 'S15d calla otra vez una hora: 30 min para darlo por ido y 30 más para volver. Ahí sí termina', pg_temp.libre(uid) and (j ->> 'off_turn')::boolean and pg_temp.vacias(x.garita) = 1);
   -- mientras a él se le da por ido, otro supervisor puede ir a cubrir ese puesto
   x := pg_temp.sitio(co, sup, 60, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup2, x.s, co);
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
@@ -671,7 +671,7 @@ begin
     update public.shifts set cancelled = true where guard_id = sup and notes like 'Cobertura:%';  -- lo que cubría en otro caso ya terminó
     x := pg_temp.sitio(co, sup, -n, false);
     update public.shifts set starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' where site_id = x.s and guard_id = x.a;
-    update public.post_handovers set created_at = now() - interval '1 hour', happened_at = now() - interval '1 hour' where site_id = x.s;
+    update public.post_handovers set created_at = now() - interval '1 hour', happened_at = now() - interval '1 hour' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
     foreach ca in array array[null, x.c] loop
       r := pg_temp.t(r, 'S18a B entra en ' || n || ' min y A está en el puesto: nadie puede cubrir ese turno ni ese puesto (' || case when ca is null then 'va él' else 'manda a C' end || ')',
@@ -705,7 +705,7 @@ begin
   -- S21 (R17, Isaac 22 dic): el botón "Llegué al sitio". Un sitio con GPS exige estar adentro; sin ubicación solo vale en un sitio sin GPS y en la app
   foreach v in array array['supervisor', 'administrador', 'guarda enviado'] loop
     x := pg_temp.sitio(co, sup, 40, true);
-    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     perform pg_temp.falta(x.s, x.garita);
     ca := case v when 'supervisor' then sup when 'administrador' then adm else x.c end;
     uid := pg_temp.abre(case when v = 'guarda enviado' then sup else ca end, x.s, x.garita, case when v = 'guarda enviado' then ca end);
@@ -726,7 +726,7 @@ begin
   -- sitio donde el GPS no se verifica (túnel, parqueo)
   x := pg_temp.sitio(co, sup, 40, false);
   insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values (co, x.s, 'gps', 30, 600, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita);
   uid := pg_temp.abre(sup, x.s, x.garita);
   r := pg_temp.t(r, 'S21h sitio sin GPS: desde la web no', not (pg_temp.boton(sup, uid, null, p_app => false) ->> 'ok')::boolean);
@@ -750,7 +750,7 @@ begin
   -- S22 (3.ª revisión, H1): llega y el teléfono calla enseguida. Una sola regla, sin importar cómo se marcó la llegada
   foreach v in array array['botón y se apaga', 'botón y reporta sin ubicación', 'botón, y después abre la web', 'sola y se apaga', 'sola en la web, y el teléfono reporta sin ubicación'] loop
     x := pg_temp.sitio(co, sup, 40, false);
-    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     perform pg_temp.falta(x.s, x.garita);
     uid := pg_temp.abre(sup, x.s, x.garita);
     if v like 'botón%' then
@@ -781,7 +781,7 @@ begin
   end loop;
   -- la cobertura nueva no hereda el teléfono de la anterior
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita);
   uid := pg_temp.abre(sup, x.s, x.garita);
   j := pg_temp.boton(sup, uid, 14.6, p_llave => 'vencida');
@@ -794,7 +794,7 @@ begin
   -- con las dos alertas de ubicación apagadas, tampoco lo frena una que diga que está lejos
   x := pg_temp.sitio(co, sup, 40, false);
   insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values (co, x.s, 'gps', 30, 600, false), (co, x.s, 'outside', 30, 600, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita);
   uid := pg_temp.abre(adm, x.s, x.garita);
   j := pg_temp.boton(adm, uid, 14.7);
@@ -804,7 +804,7 @@ begin
   -- S20 (R14 #14 y #20, R17): la llegada se marca sola cuando su teléfono entra al sitio, sea el supervisor, el administrador o el guarda enviado
   foreach v in array array['supervisor', 'administrador', 'guarda enviado'] loop
     x := pg_temp.sitio(co, sup, 40, true);
-    update public.post_handovers set kind = 'delivery' where site_id = x.s;
+    update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
     perform pg_temp.falta(x.s, x.garita);
     ca := case v when 'supervisor' then sup when 'administrador' then adm else x.c end;
     uid := pg_temp.abre(case when v = 'guarda enviado' then sup else ca end, x.s, x.garita, case when v = 'guarda enviado' then ca end);
@@ -828,7 +828,7 @@ begin
   end loop;
   -- con el teléfono bloqueado (la llave, sin sesión)
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita);
   uid := pg_temp.abre(sup, x.s, x.garita);
   perform pg_temp.como(sup);
@@ -846,7 +846,7 @@ begin
   j := pg_temp.seva(sup, uid);
   -- dijo que cubría los dos puestos del mismo sitio: una persona, un puesto (el último que dijo)
   x := pg_temp.sitio(co, sup, 40, true);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform pg_temp.falta(x.s, x.garita); perform pg_temp.falta(x.s, x.porton);
   uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
   perform pg_temp.cubre(sup, uid);
@@ -858,7 +858,7 @@ begin
   j := pg_temp.seva(sup, ca);
   -- mientras cubre, puede mandar a un guarda que lo releve; al recibir, queda libre
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.latido(sup, 14.6);
@@ -870,7 +870,7 @@ begin
 
   -- S19 (2.ª revisión, G2): cancelan el turno que está cubriendo. Él sigue en el puesto
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -895,7 +895,7 @@ begin
   -- lo cancelan porque a esa hora ya no hace falta nadie, y él toca "Me voy": no es un puesto abandonado
   x := pg_temp.sitio(co, sup, 40, false);
   update public.site_posts set cover_from = ((now() at time zone 'America/Guatemala') + interval '3 hours')::time, cover_to = ((now() at time zone 'America/Guatemala') + interval '4 hours')::time where id = x.garita;
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
@@ -916,7 +916,7 @@ begin
 
   -- S9: el administrador también puede cubrir, y otro supervisor no puede irse por él
   x := pg_temp.sitio(co, sup, 5, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(adm, uid);
   j := pg_temp.llega(adm, uid);
@@ -972,7 +972,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'S12a a un supervisor que no cubre ni dijo que cubría no se le da llave', n = 1);
   x := pg_temp.sitio(co, sup, 5, false);
-  update public.post_handovers set kind = 'delivery' where site_id = x.s;
+  update public.post_handovers set kind = 'delivery' where site_id = x.s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);

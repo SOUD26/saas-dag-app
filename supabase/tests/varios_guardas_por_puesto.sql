@@ -53,7 +53,7 @@ begin
   r := pg_temp.t(r, 'R3 sigue saliendo "Relevo sin entrega" al supervisor (naranja)', sev = 'orange'
      and exists (select 1 from public.alerts where site_id = s and title like 'Relevo sin entrega%'));
   r := pg_temp.t(r, 'R4 ya NO es silencioso: queda escrito a quién reemplazó', exists (
-     select 1 from public.post_holder_ends where post_id = entrada and guard_id = a and by_guard_id = b and reason = 'displaced'));
+     select 1 from public.post_stays where post_id = entrada and guard_id = a and by_guard_id = b and reason = 'displaced'));
   r := pg_temp.t(r, 'R5 el reemplazado recibe aviso en su teléfono', exists (
      select 1 from public.push_outbox where user_id = a and kind = 'post_lost'));
   r := pg_temp.t(r, 'R6 queda en la bitácora del sitio', exists (
@@ -68,7 +68,7 @@ begin
   sev := pg_temp.recibe(d, garita);
   r := pg_temp.t(r, 'C1 cupo 2: los dos (C y D) quedan de turno', pg_temp.tiene(s, garita, c) and pg_temp.tiene(s, garita, d));
   r := pg_temp.t(r, 'C2 llenar el segundo lugar NO es "relevo sin entrega"', sev is null);
-  r := pg_temp.t(r, 'C3 nadie fue reemplazado', not exists (select 1 from public.post_holder_ends where post_id = garita));
+  r := pg_temp.t(r, 'C3 nadie fue reemplazado', not exists (select 1 from public.post_stays where post_id = garita and reason = 'displaced'));
   r := pg_temp.t(r, 'C4 la ficha del sitio muestra a los dos, con su puesto',
      (select count(*) from jsonb_array_elements(private.site_on_duty(s)) x where x ->> 'post_id' = garita::text) = 2);
   r := pg_temp.t(r, 'C5 Pedir foto ofrece a los dos', (select count(*) from private.photo_on_duty(s) where guard_id in (c, d)) = 2);

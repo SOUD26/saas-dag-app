@@ -93,11 +93,11 @@ begin
   -- ── Puesto abandonado: se libera solo ──
   n := private.post_release_tick();
   r := pg_temp.t(r, 'C1 el fantasma sale del puesto (motivo abandoned); el real no',
-    n = 1 and exists (select 1 from public.post_holder_ends e where e.reception_id = ra and e.reason = 'abandoned')
-    and not exists (select 1 from public.post_holder_ends e where e.reception_id = rb));
+    n = 1 and exists (select 1 from public.post_stays e where e.reception_id = ra and e.reason = 'abandoned')
+    and not exists (select 1 from public.post_stays e where e.reception_id = rb and e.ended_at is not null));
   r := pg_temp.t(r, 'C2 ya nadie lo ve con el puesto: ni la regla nueva ni las de antes',
     not exists (select 1 from private.post_guards(p1) pg where pg.guard_id = ga)
-    and not exists (select 1 from private.post_occupants(p1) oc where oc.guard_id = ga)
+    and not exists (select 1 from public.post_stays oc where oc.post_id = p1 and oc.ended_at is null and oc.guard_id = ga)
     and not exists (select 1 from private.post_holders(s) h where h.guard_id = ga));
   r := pg_temp.t(r, 'C3 queda escrito en la bitácora del sitio y en el expediente de su aviso, que sigue abierto',
     exists (select 1 from public.site_log l where l.site_id = s and l.body like '%liberó el puesto%Guarda Fantasma%')
@@ -106,7 +106,7 @@ begin
   r := pg_temp.t(r, 'C4 la segunda vuelta no lo repite', private.post_release_tick() = 0);
 
   -- Un guarda vencido que SIGUE reportando dentro no se saca
-  update public.post_handovers set created_at = now() - interval '20 hours' where id = rb;
+  update public.post_handovers set created_at = now() - interval '20 hours' where id = rb; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   update public.guard_presence set last_beat_at = now(), happened_at = now() where guard_id = gb;
   r := pg_temp.t(r, 'C5 vencido pero reportando dentro: cuenta y no se libera',
     (select pg.stale and pg.counts from private.post_guards(p1) pg where pg.guard_id = gb) and private.post_release_tick() = 0);
@@ -151,7 +151,7 @@ begin
 
   -- ── Dos guardas del mismo puesto que desaparecen a la vez: antes cada uno tapaba al otro ──
   update public.post_handovers set created_at = now() - interval '9 hours' where post_id = p1 and kind = 'reception' and actor_id in (gb, gc)
-     and created_at > now() - interval '1 hour';
+     and created_at > now() - interval '1 hour'; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
   values (gc, co, s, now() - interval '7 hours', now() - interval '7 hours', true);
   update public.guard_presence set last_beat_at = now() - interval '7 hours' where guard_id = gb;
@@ -241,7 +241,7 @@ begin
     exists (select 1 from public.alerts x join public.alert_messages m on m.alert_id = x.id
              where x.post_id = p6 and x.severity = 'red' and x.title = 'Puesto sin guarda' and x.detail like '%terminó su turno%'
                and m.body like '%debía terminar a las%')
-    and exists (select 1 from public.post_holder_ends e where e.reception_id = rj and e.reason = 'abandoned'));
+    and exists (select 1 from public.post_stays e where e.reception_id = rj and e.reason = 'abandoned'));
 
   -- La tarea de cada minuto corre completa
   j := private.shift_rules_tick();
