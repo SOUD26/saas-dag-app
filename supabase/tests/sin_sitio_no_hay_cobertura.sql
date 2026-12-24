@@ -178,9 +178,9 @@ begin
   r := pg_temp.t(r, 'D2 Beto vuelve a entrar al perímetro: ya no cuenta en Entrada ni "tiene el puesto"',
     not exists (select 1 from private.post_guards(x.p) g where g.guard_id = beto)
     and not exists (select 1 from private.guard_post_held(beto)));
-  r := pg_temp.t(r, 'D3 Entrada vuelve a pedir guarda: roja "Puesto sin guarda" que dice que Beto lo cubría y ya no está  [' || pg_temp.alerta(x.p) || ']',
-    pg_temp.alerta(x.p) like 'red/%'
-    and exists (select 1 from public.alerts a where a.post_id = x.p and a.severity = 'red' and a.resolved_at is null
+  -- (La alerta anterior, "cubierto", y la roja nueva nacen en la misma transacción, con la misma hora: se busca la roja, no "la última".)
+  r := pg_temp.t(r, 'D3 Entrada vuelve a pedir guarda: roja "Puesto sin guarda" que dice que Beto lo cubría y ya no está',
+    exists (select 1 from public.alerts a where a.post_id = x.p and a.severity = 'red' and a.resolved_at is null
                    and a.detail like 'Entrada: Beto lo cubría y ya no está desde las %'));
   r := pg_temp.t(r, 'D4 en el registro queda quién le quitó el sitio',
     exists (select 1 from public.audit_log l where l.company_id = co and l.action = 'shift_cover_ended_without_site'
