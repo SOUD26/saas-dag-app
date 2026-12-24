@@ -677,6 +677,10 @@ begin
     perform private.alert_ring(c.id, '🔴 Puesto sin guarda', e.detail);
     -- Este caso ya tuvo una primera respuesta ("va en camino"): la escalera de "nadie respondió" no lo vuelve a mirar. Sube de una
     -- vez al administrador y a monitoreo, igual que cuando quien iba deja de ir en horario (R17).
+    -- PUNTO ÚNICO DE SUBIDA de este caso (F7). Hoy sube de una vez al administrador y a monitoreo, igual que los demás compromisos
+    -- caídos publicados (PR 213: "No puedo llegar", no llegó a su hora). La regla nueva de Isaac (24 dic: primero supervisores y
+    -- monitoreo; al administrador si no lo resuelven, o de una vez la segunda vez) tiene dueña en el PR 226
+    -- (private.alert_hold_failed): ese PR cambia ESTA llamada junto con las del 213. No escribir aquí otra versión de esa regla.
     perform private.alert_auto_escalate(c.id, 'El puesto sigue sin guarda y ya nadie va en camino. Pasó al administrador y a monitoreo.',
                                         '🔴 Nadie va en camino: ', 'El puesto sigue sin guarda. Mande a alguien.');
     return true;
