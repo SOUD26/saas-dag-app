@@ -224,6 +224,7 @@ begin
   -- Vence: terminado el turno (+2 h) y sin el puesto en la mano.
   alter table public.guard_temp_assignments disable trigger trg_guard_temp_assignments_fixed;
   update public.guard_temp_assignments set valid_until = now() - interval '1 minute' where guard_id = gc;
+  update public.shifts set ends_at = now() - interval '121 minutes', starts_at = now() - interval '6 hours' where id = sh;
   alter table public.guard_temp_assignments enable trigger trg_guard_temp_assignments_fixed;
   perform private.temp_assign_tick();
   r := pg_temp.t(r, 'E6 vencida: el guarda deja de estar asignado y el historial queda',
@@ -233,8 +234,8 @@ begin
     pg_temp.fails(format('delete from public.guard_temp_assignments where guard_id = %L', gc), '42501'));
   -- Una asignación fija hecha por el administrador no se deshace sola.
   update public.guard_sites set active = true where guard_id = g2 and site_id = s1;
-  r := pg_temp.t(r, 'E8 con el interruptor apagado el cubrir no asigna nada',
-    (select count(*) from public.guard_temp_assignments a where a.company_id = c2) = 0);
+  -- (E8 decía que con el interruptor apagado el enviado no queda asignado: desde el 24 dic 2026 queda siempre. Lo prueba
+  -- mandar_a_cubrir_siempre_se_puede.sql, V1 y V5.)
 
   -- A4: puesto sin entrega. g1 recibió hace 9 h; su turno terminó hace 20 min.
   delete from public.post_handovers where site_id = s1;
@@ -267,11 +268,11 @@ begin
   r := pg_temp.t(r, 'F5 repetir no duplica', (select count(*) from public.alerts where source = 'relief' and guard_id = g1) = 1);
   r := pg_temp.t(r, 'F6 ese caso se reconoce como "puesto_sin_guarda" (tiempos del contrato)',
     (select private.alert_kind(a) from public.alerts a where a.source = 'relief' and a.guard_id = g1) = 'puesto_sin_guarda');
-  -- Entregar cierra el caso.
+  -- Entregar un puesto que ya estaba solo no lo llena (R19): la roja sigue.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), c1, s1, post1, 'delivery', g1, now());
-  r := pg_temp.t(r, 'F7 entregar cierra el caso',
-    (select reviewed_at is not null from public.alerts where source = 'relief' and guard_id = g1));
+  r := pg_temp.t(r, 'F7 entregar un puesto que ya estaba solo no cierra la roja',
+    (select private.relief_case_open(a) and a.severity = 'red' from public.alerts a where a.source = 'relief' and a.guard_id = g1));
 
   -- Relevo que llega cierra el aviso: otro guarda (g2) recibió hace 8 h, su turno terminó hace 30 min, no entregó.
   delete from public.post_handovers where site_id = s1;
