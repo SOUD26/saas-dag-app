@@ -260,31 +260,34 @@ begin
     and (select count(*) from public.alerts where source = 'panic' and source_id = p_ana) = 1
     and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic') = 1);
 
-  -- El tiempo de la administración vive en un solo lugar: con 5 minutos, a los 3 suena solo a los supervisores y a los 6
-  -- también a la administración, una sola vez a cada quien.
-  begin
-    create or replace function private.panic_off_duty_admin_after() returns interval language sql immutable as 'select interval ''5 minutes''';
-    update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = p_ana;
-    update private.alarm_rings set last_ring_at = now() where subject_id = p_ana;
-    perform private.panic_admin_tick();
-    perform private.panic_admin_tick();
-    ok := pg_temp.sono(p_ana, sup1) and pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
-      and (select x.escalated_at from public.panic_events x where x.id = p_ana) is null;
-    update public.panic_events set created_at = now() - interval '6 minutes', happened_at = now() - interval '6 minutes' where id = p_ana;
-    perform private.panic_admin_tick();
-    perform private.panic_admin_tick();
-    ok := ok and pg_temp.sono(p_ana, adm) and (select x.escalated_at from public.panic_events x where x.id = p_ana) is not null
-      and (select max(k.veces) from (select count(*) veces from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' group by o.user_id) k) = 1;
-    raise exception 'deshacer' using errcode = 'P0099';
-  exception when sqlstate 'P0099' then null; end;
-  r := pg_temp.t(r, 'C8a el tiempo de la administración se cambia en un solo lugar: supervisores a los 2 minutos, administración al suyo, sin repetir', ok);
-  -- A los 2 minutos sin atender sube: supervisores de la empresa y administración.
+  -- A los 2 minutos sin atender sube a los supervisores; a la administración, a los 5 (Isaac, 24 dic). Una vez a cada quien.
   update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = p_ana;
   perform private.panic_admin_tick();
+  perform private.panic_admin_tick();
   select * into e from public.panic_events where id = p_ana;
-  r := pg_temp.t(r, 'C8 a los 2 minutos sin atender suena a los supervisores de la empresa y a la administración',
-    e.escalated_at is not null and (to_jsonb(e) ->> 'supervisors_at') is not null
-    and pg_temp.sono(p_ana, sup1) and pg_temp.sono(p_ana, sup2) and pg_temp.sono(p_ana, adm));
+  r := pg_temp.t(r, 'C8 a los 3 minutos sin atender ya suena a los supervisores de la empresa y todavía no a la administración',
+    e.escalated_at is null and (to_jsonb(e) ->> 'supervisors_at') is not null
+    and pg_temp.sono(p_ana, sup1) and pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
+    and (select o.body from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = sup1) = 'Nadie lo atendió en 2 minutos. Abra la app.');
+  update public.panic_events set created_at = now() - interval '6 minutes', happened_at = now() - interval '6 minutes' where id = p_ana;
+  begin
+    -- La repetición de los 5 minutos cae en la misma pasada: un solo aviso para la administración.
+    update private.alarm_rings set last_ring_at = now() - interval '6 minutes' where subject_id = p_ana;
+    perform private.panic_admin_tick();
+    perform private.panic_admin_tick();
+    ok := (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = adm) = 1
+      and (select x.escalated_at from public.panic_events x where x.id = p_ana) is not null;
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C8b si a los 5 minutos también toca repetir, a la administración le llega un solo aviso', ok);
+  perform private.panic_admin_tick();
+  perform private.panic_admin_tick();
+  select * into e from public.panic_events where id = p_ana;
+  r := pg_temp.t(r, 'C8a a los 5 minutos sin que nadie atienda suena a la administración, una vez, aunque haya gente conectada',
+    e.escalated_at is not null
+    and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = adm) = 1
+    and (select o.body from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = adm) = 'Nadie lo atendió en 5 minutos. Abra la app.'
+    and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = sup1) = 1);
   -- Monitoreo lo atiende: deja de sonar.
   v := pg_temp.dice_como(mon, format('select public.attend_panic(%L)', p_ana));
   n := (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic');
@@ -302,6 +305,12 @@ begin
   r := pg_temp.t(r, 'C10 teléfono bloqueado y sin señal (llave): el SOS de Ana se acepta; lleva dónde apretó y que llegó tarde  [' || v || ']',
     v = 'sin error' and e.site_id is null and e.offline and e.via = 'llave' and e.pos_lat = 14.55 and e.lat = 14.55
     and pg_temp.sono(e.id, mon) and not pg_temp.sono(e.id, sup1));
+  begin
+    perform private.panic_admin_tick();
+    ok := pg_temp.sono(e.id, sup1) and not pg_temp.sono(e.id, adm);
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C10b si llegó tarde por falta de señal, los 5 minutos de la administración corren desde que llegó', ok);
 
   -- "No hay monitoreo": nadie de monitoreo tiene dónde sonar → supervisores de una vez; administración todavía no.
   delete from public.device_tokens where user_id = mon;

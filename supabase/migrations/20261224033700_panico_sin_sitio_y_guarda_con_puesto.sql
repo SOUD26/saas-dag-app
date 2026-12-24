@@ -168,8 +168,11 @@ begin
     continue when x.ends_at <= now();  -- el turno que cubría ya terminó: no hay a quién avisar ni puesto que pida guarda por esto
     perform private.push_enqueue(x.user_id, v_company, 'alert',
       case when x.arrived_at is null then '✋ Ya no vaya a ' || v_site else '✋ Usted ya no cubre ' || v_site end,
-      upper(left(p_why, 1)) || substr(p_why, 2) || '. Usted ya no '
-        || case when x.arrived_at is null then 'va a cubrir' else 'cubre' end || ' ' || v_place || ' y queda libre.',
+      -- Por qué no va y qué hace ahora (Isaac, 24 dic: "mensaje claro a Beto para que sepa por qué no va y que llame a su
+      -- supervisor").
+      case when p_site_off then 'El sitio ' || v_site || ' fue desactivado.' else upper(left(p_why, 1)) || substr(p_why, 2) || '.' end
+        || ' Usted ya no ' || case when x.arrived_at is null then 'va a cubrir' else 'cubre' end || ' ' || v_place || '. Llame a '
+        || case when x.role = 'guard' then 'su supervisor' else 'la administración' end || ' para recibir nuevas instrucciones.',
       'cover_off:' || x.event_id::text, jsonb_build_object('site_id', p_site, 'shift_id', x.shift_id), interval '12 hours');
     -- El puesto vuelve a pedir guarda (si el sitio sigue encendido). No se decide aquí: lo hace la dueña de cada caso.
     -- A QUIÉN LE SUENA no se decide aquí: es la misma llamada de "No puedo llegar" (private.cover_alert_sync con nota),
@@ -394,11 +397,11 @@ revoke all on function private.panic_audience(uuid, text, text) from public, ano
 
 -- ───────────────────────── 6. El aviso ─────────────────────────
 -- Cuánto espera el SOS de un guarda que no está de turno, sin que nadie lo atienda, para sonarle a la administración.
--- Único lugar de ese número. No puede faltar: un supervisor con el teléfono apagado cuenta como conectado
+-- Único lugar de ese número (Isaac, 24 dic: "Sí, a los 5 minutos"). No puede faltar: un supervisor con el teléfono apagado cuenta como conectado
 -- (private.can_hear mira la sesión), así que "no hay nadie conectado" solo no alcanza.
 create or replace function private.panic_off_duty_admin_after() returns interval
 language sql immutable set search_path = ''
-as $$ select interval '2 minutes' $$;
+as $$ select interval '5 minutes' $$;
 revoke all on function private.panic_off_duty_admin_after() from public, anon, authenticated;
 
 -- Misma función (20261223231900). Cambia solo lo del guarda que no está de turno:
@@ -443,13 +446,15 @@ begin
   v_off := private.panic_off_duty(e);
 
   -- Guarda que no está de turno: 'escalate' lo llama el reloj desde los 2 minutos; solo suena si hay a quién subirlo.
-  v_admin_due := v_off and coalesce(e.happened_at, e.created_at) <= now() - private.panic_off_duty_admin_after();
+  -- El tiempo de la administración corre desde que el SOS llegó: uno que salió tarde por falta de señal también da esos
+  -- minutos a monitoreo y supervisores.
+  v_admin_due := v_off and e.created_at <= now() - private.panic_off_duty_admin_after();
   if v_off and p_reason = 'escalate' and e.supervisors_at is not null and (e.escalated_at is not null or not v_admin_due) then
     return 0;
   end if;
   -- ¿Ya le toca a los supervisores?
   if v_off and e.supervisors_at is null and p_reason in ('first', 'repeat', 'reopen', 'escalate')
-     and (p_reason in ('reopen', 'escalate') or e.escalated_at is not null
+     and (p_reason in ('reopen', 'escalate') or e.escalated_at is not null or (v_admin_due and p_reason = 'repeat')
           or not private.panic_monitor_hears(e.company_id)) then
     update public.panic_events set supervisors_at = now() where id = e.id and supervisors_at is null
     returning supervisors_at into e.supervisors_at;
@@ -497,7 +502,8 @@ begin
     v_kind := 'panic';
     v_ttl := interval '15 minutes';
     v_title := '🚨 ' || private.panic_title(e) || ', sin atender' || v_where;
-    v_body := 'Nadie lo atendió en 2 minutos. Abra la app.';
+    v_body := 'Nadie lo atendió en ' || case when v_admin_due then extract(epoch from private.panic_off_duty_admin_after())::int / 60 else 2 end
+              || ' minutos. Abra la app.';
   elsif p_reason = 'attended' then
     v_key := 'panic_att:' || e.id::text || ':' || e.reopen_count;
     v_kind := 'panic_attended';
@@ -1801,7 +1807,8 @@ begin
           n := n + 1;
         end if;
       end if;
-      if e.off_climbs then
+      -- Si en esta misma pasada le toca repetir, la repetición ya lo sube: nadie recibe dos avisos juntos.
+      if e.off_climbs and not e.again then
         if private.panic_ring(e.id, 'escalate') > 0 then n := n + 1; end if;
       end if;
       if e.again and not e.never_rang then

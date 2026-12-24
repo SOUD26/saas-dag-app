@@ -166,7 +166,8 @@ puerta() { { echo "set deadlock_timeout = '100ms'; begin; select cruces.soy(cruc
   echo "set local role authenticated; select cruces.hace(c, '$2') from cruces.caso c where pareja = '$1' and i = $3; commit;"; } | psql "$DB" -qAt 2>&1 | grep -E "ERROR"; }
 fijo() {  # primera, segunda
   local p="fijo:$1:$2" antes desp d i
-  q -c "select cruces.montar('$1:$2', 3)" -c "update cruces.caso set pareja = '$p' where pareja = '$1:$2'" >/dev/null || { r="$r"$'\n'"$p: FALLA no se pudo montar"; malas=$((malas+1)); return; }
+  # La matriz ya usó esa pareja: sus casos se apartan con otro nombre antes de montar los de aquí.
+  q -c "update cruces.caso set pareja = 'ya:' || pareja where pareja = '$1:$2'" -c "select cruces.montar('$1:$2', 3)" -c "update cruces.caso set pareja = '$p' where pareja = '$1:$2'" >/dev/null || { r="$r"$'\n'"$p: FALLA no se pudo montar"; malas=$((malas+1)); return; }
   antes="$(choques)"
   for i in 1 2 3; do
     { psql "$DB" -qAt -c "begin; select private.cover_lock(s) from cruces.caso where pareja = '$p' and i = $i; select pg_sleep(1.2); commit;" >/dev/null &
