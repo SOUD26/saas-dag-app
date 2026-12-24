@@ -14,7 +14,7 @@
 //  7. (solo si VERIFICAR_FRENO=1, es decir tras publicar las funciones nuevas) el freno de gate-link y resident-invite
 import { readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { filtra, llamadas } from "./funciones.mjs";
+import { abiertaSinPermiso, filtra, llamadas, llaveInventada, rechazaLlave } from "./funciones.mjs";
 
 const URL_ = (process.env.STG_URL || "").replace(/\/$/, "");
 const SR = process.env.STG_SERVICE_KEY || "";
@@ -172,18 +172,18 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     const args = Object.fromEntries(funcs[f].map((a) => [a.name, null]));
     return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
   });
-  const llego = (r) => r.ok || (r.status >= 400 && ![401, 403, 404].includes(r.status) && r.json?.code !== "42501"); // 404 = firma no encontrada, no concluyente
-  const open = fs.filter((x) => llego(x.r) && !abiertasOk.has(x.f));
+  // panic_finish_call (PR 222) no va en la lista: se abre con boleto de un solo uso y, sin él, solo puede contestar `false` (funciones.mjs).
+  const open = fs.filter((x) => abiertaSinPermiso(x.f, x.r, abiertasOk));
   add("1 anónimo", `llamar ${fs.length} funciones con la llave pública`, open.length === 0, open.length ? "ABIERTAS: " + open.map((x) => `${x.f}(${x.r.status})`).join(", ") : "todas denegadas salvo las abiertas a propósito");
   // Las funciones que se abren con la llave del teléfono: una llave inventada no entra (y no escribe nada).
   const conLlave = Object.keys(funcs).filter((f) => funcs[f].some((a) => a.name === "p_ticket"));
   const falsas = await pool(conLlave, async (f) => {
-    const args = Object.fromEntries(funcs[f].map((a) => [a.name, a.name === "p_ticket" ? randomBytes(32).toString("hex") : a.name === "p_id" ? crypto.randomUUID() : null]));
+    const args = llaveInventada(f, funcs[f], B, () => randomBytes(32).toString("hex"));
     return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
   });
   const faltan = falsas.filter((x) => noEsta(x.r)).map((x) => x.f);
   const probadas = falsas.filter((x) => !noEsta(x.r));
-  const entran = probadas.filter((x) => x.r.json?.code !== "42501");
+  const entran = probadas.filter((x) => !rechazaLlave(x.f, x.r));
   add("1 anónimo", `llave de teléfono inventada en ${probadas.length} funciones`, probadas.length > 0 && entran.length === 0, entran.length ? "NO RECHAZAN: " + entran.map((x) => `${x.f}(${x.r.status})`).join(", ") : probadas.map((x) => x.f).join(", ") + ": rechazada");
   if (faltan.length) sinComprobar("1 anónimo", "llave de teléfono inventada: funciones que no están en staging", (STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + faltan.join(", "), !STAGING_AL_DIA);
   const sinLlave = await http("POST", "/functions/v1/admin-users", { key: AN, body: {} });
