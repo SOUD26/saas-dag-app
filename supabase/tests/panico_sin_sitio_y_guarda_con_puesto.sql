@@ -260,6 +260,24 @@ begin
     and (select count(*) from public.alerts where source = 'panic' and source_id = p_ana) = 1
     and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic') = 1);
 
+  -- El tiempo de la administración vive en un solo lugar: con 5 minutos, a los 3 suena solo a los supervisores y a los 6
+  -- también a la administración, una sola vez a cada quien.
+  begin
+    create or replace function private.panic_off_duty_admin_after() returns interval language sql immutable as 'select interval ''5 minutes''';
+    update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = p_ana;
+    update private.alarm_rings set last_ring_at = now() where subject_id = p_ana;
+    perform private.panic_admin_tick();
+    perform private.panic_admin_tick();
+    ok := pg_temp.sono(p_ana, sup1) and pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
+      and (select x.escalated_at from public.panic_events x where x.id = p_ana) is null;
+    update public.panic_events set created_at = now() - interval '6 minutes', happened_at = now() - interval '6 minutes' where id = p_ana;
+    perform private.panic_admin_tick();
+    perform private.panic_admin_tick();
+    ok := ok and pg_temp.sono(p_ana, adm) and (select x.escalated_at from public.panic_events x where x.id = p_ana) is not null
+      and (select max(k.veces) from (select count(*) veces from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' group by o.user_id) k) = 1;
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C8a el tiempo de la administración se cambia en un solo lugar: supervisores a los 2 minutos, administración al suyo, sin repetir', ok);
   -- A los 2 minutos sin atender sube: supervisores de la empresa y administración.
   update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = p_ana;
   perform private.panic_admin_tick();

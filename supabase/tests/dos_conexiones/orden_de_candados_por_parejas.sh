@@ -160,5 +160,22 @@ else
     pareja "${L[a]}" "${L[b]}" "$n"
   done; done
 fi
+# Orden fijo, sin azar: otra conexión tiene el candado del sitio; una puerta llega primero y se queda esperando, y 0,3 s
+# después llega la otra. Así falla siempre (no una de cada tantas) si las dos piden los candados en orden contrario.
+puerta() { { echo "set deadlock_timeout = '100ms'; begin; select cruces.soy(cruces.quien(c, '$2')) from cruces.caso c where pareja = '$1' and i = $3;"
+  echo "set local role authenticated; select cruces.hace(c, '$2') from cruces.caso c where pareja = '$1' and i = $3; commit;"; } | psql "$DB" -qAt 2>&1 | grep -E "ERROR"; }
+fijo() {  # primera, segunda
+  local p="fijo:$1:$2" antes desp d i
+  q -c "select cruces.montar('$1:$2', 3)" -c "update cruces.caso set pareja = '$p' where pareja = '$1:$2'" >/dev/null || { r="$r"$'\n'"$p: FALLA no se pudo montar"; malas=$((malas+1)); return; }
+  antes="$(choques)"
+  for i in 1 2 3; do
+    { psql "$DB" -qAt -c "begin; select private.cover_lock(s) from cruces.caso where pareja = '$p' and i = $i; select pg_sleep(1.2); commit;" >/dev/null &
+      sleep 0.3; puerta "$p" "$1" "$i" & sleep 0.3; puerta "$p" "$2" "$i" & wait; } > "$TMP/f$i" 2>&1 &
+  done; wait
+  sleep 0.1; desp="$(choques)"; d=$((desp - antes))
+  if [ "$d" = 0 ] && ! grep -qE "deadlock|permission denied" "$TMP"/f[123]; then r="$r"$'\n'"orden fijo, primero $1 y después $2 (3 cruces): ok"
+  else malas=$((malas+1)); r="$r"$'\n'"orden fijo, primero $1 y después $2: FALLA $d choques en 3 cruces"; fi
+}
+if [ -z "${SOLO:-}" ] || [ -n "${FIJO:-}" ]; then fijo ficha apagar; fijo apagar ficha; fi
 echo "INFORME:$r"
 [ "$malas" = 0 ] && echo "$hechas parejas de puertas a la vez, $cruces_total cruces, ningún choque de candados: ok" || echo "$malas de $hechas parejas chocan: FALLA"

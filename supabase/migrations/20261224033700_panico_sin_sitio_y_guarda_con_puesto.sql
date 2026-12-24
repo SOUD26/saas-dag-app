@@ -343,8 +343,8 @@ revoke all on function private.panic_title(public.panic_events) from public, ano
 
 -- ───────────────────────── 5. A quién le suena ─────────────────────────
 -- Igual que antes, salvo el SOS de un guarda que no está de turno: a los supervisores de la empresa solo desde que el
--- pánico subió a ellos (supervisors_at, lo decide private.panic_ring). Monitoreo y administración no cambian: monitoreo
--- desde el primer segundo y la administración cuando sube (escalated_at, a los 2 minutos sin atender).
+-- pánico subió a ellos (supervisors_at, lo decide private.panic_ring). Monitoreo, desde el primer segundo. La
+-- administración, cuando sube (escalated_at): el de un guarda que no está de turno también lo decide private.panic_ring.
 create or replace function private.panic_audience(p_event uuid, p_reason text, p_part text default 'todos')
 returns table (user_id uuid, peer boolean)
 language sql stable security definer set search_path = ''
@@ -376,7 +376,7 @@ as $$
     union all
     select p.id, false from e join public.profiles p on p.company_id = e.company_id and p.role = 'company_admin'
      where (p.active or p_reason = 'closed')
-       and (p_reason in ('escalate', 'reopen', 'closed') or e.escalated_at is not null)
+       and (p_reason in ('reopen', 'closed') or e.escalated_at is not null or (p_reason = 'escalate' and not e.off_duty))
     union all
     select pp.user_id, true from e cross join lateral public.panic_peer_ids(e.id) pp
      where p_reason <> 'escalate' and p_part is distinct from 'cadena'
@@ -393,11 +393,20 @@ $$;
 revoke all on function private.panic_audience(uuid, text, text) from public, anon, authenticated;
 
 -- ───────────────────────── 6. El aviso ─────────────────────────
+-- Cuánto espera el SOS de un guarda que no está de turno, sin que nadie lo atienda, para sonarle a la administración.
+-- Único lugar de ese número. No puede faltar: un supervisor con el teléfono apagado cuenta como conectado
+-- (private.can_hear mira la sesión), así que "no hay nadie conectado" solo no alcanza.
+create or replace function private.panic_off_duty_admin_after() returns interval
+language sql immutable set search_path = ''
+as $$ select interval '2 minutes' $$;
+revoke all on function private.panic_off_duty_admin_after() from public, anon, authenticated;
+
 -- Misma función (20261223231900). Cambia solo lo del guarda que no está de turno:
 --   · sube a los supervisores (supervisors_at) si monitoreo no puede oír, si ya subió a la administración, a los 2 minutos
 --     sin atender ('escalate') o al reabrirse ('reopen');
---   · la administración entra al primer segundo solo si NADIE de la cadena (monitoreo y supervisores) puede oír; que la
---     empresa exija monitoreo y no haya nadie de turno lo manda a los supervisores, no a la administración;
+--   · la administración entra si nadie lo atendió pasado private.panic_off_duty_admin_after(), o antes si NADIE de la
+--     cadena (monitoreo y supervisores) puede oír; que la empresa exija monitoreo y no haya nadie de turno lo manda a
+--     los supervisores, no a la administración;
 --   · el texto: "<nombre> pidió ayuda, no está de turno".
 create or replace function private.panic_ring(p_event uuid, p_reason text) returns integer
 language plpgsql security definer set search_path = ''
@@ -405,6 +414,7 @@ as $$
 declare
   e public.panic_events%rowtype;
   v_off boolean;
+  v_admin_due boolean;
   v_site text;
   v_where text;
   v_post text := '';
@@ -432,7 +442,12 @@ begin
   if p_reason = 'closed' and e.closed_at is null then return 0; end if;
   v_off := private.panic_off_duty(e);
 
-  -- Guarda que no está de turno: ¿ya le toca a los supervisores?
+  -- Guarda que no está de turno: 'escalate' lo llama el reloj desde los 2 minutos; solo suena si hay a quién subirlo.
+  v_admin_due := v_off and coalesce(e.happened_at, e.created_at) <= now() - private.panic_off_duty_admin_after();
+  if v_off and p_reason = 'escalate' and e.supervisors_at is not null and (e.escalated_at is not null or not v_admin_due) then
+    return 0;
+  end if;
+  -- ¿Ya le toca a los supervisores?
   if v_off and e.supervisors_at is null and p_reason in ('first', 'repeat', 'reopen', 'escalate')
      and (p_reason in ('reopen', 'escalate') or e.escalated_at is not null
           or not private.panic_monitor_hears(e.company_id)) then
@@ -441,12 +456,15 @@ begin
   end if;
 
   -- Primera ola: si ningún supervisor ni monitoreo tiene dónde recibir, o la empresa exige monitoreo y nadie
-  -- está de turno, la administración entra desde el primer segundo.
-  if p_reason in ('first', 'repeat') and e.escalated_at is null
-     and (not exists (select 1 from private.panic_audience(e.id, 'first', 'cadena') a where private.can_hear(a.user_id))
-          or (not v_off
-              and coalesce((select c.monitoring_required from public.companies c where c.id = e.company_id), false)
-              and not exists (select 1 from public.panic_monitor_ids(e.company_id) m where m.on_duty))) then
+  -- está de turno, la administración entra desde el primer segundo. El de un guarda que no está de turno sube además
+  -- cuando pasa su tiempo sin atender.
+  if e.escalated_at is null
+     and (v_admin_due and p_reason in ('repeat', 'escalate')
+          or p_reason in ('first', 'repeat')
+             and (not exists (select 1 from private.panic_audience(e.id, 'first', 'cadena') a where private.can_hear(a.user_id))
+                  or (not v_off
+                      and coalesce((select c.monitoring_required from public.companies c where c.id = e.company_id), false)
+                      and not exists (select 1 from public.panic_monitor_ids(e.company_id) m where m.on_duty)))) then
     update public.panic_events set escalated_at = now() where id = e.id and escalated_at is null
     returning escalated_at into e.escalated_at;
   end if;
@@ -1738,3 +1756,69 @@ begin
   update public.sites s set list_order = null
    where s.company_id = p_company and s.list_order is not null and not (s.id = any (coalesce(p_sites, '{}')));
 end $function$;
+
+-- ───────────────────────── 17. El reloj no decide cuándo sube el SOS de un guarda que no está de turno ─────────────────────────
+-- La de siempre (candado_avisos_push). Cambia solo eso: para ese SOS le pregunta a private.panic_ring en vez de marcar
+-- ella misma la subida a la administración a los 2 minutos.
+CREATE OR REPLACE FUNCTION private.panic_admin_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  e record;
+  n int := 0;
+begin
+  for e in
+    select pe.id,
+           pe.push_sent_at is null as never_rang,
+           pe.escalated_at is null and not private.panic_off_duty(pe)
+             and coalesce(pe.happened_at, pe.created_at) < now() - interval '2 minutes'
+             and pe.created_at > now() - interval '2 hours' as to_admin,
+           -- Guarda que no está de turno: a quién le toca ya (supervisores, administración) lo decide private.panic_ring;
+           -- si no hay nadie nuevo, no hace nada.
+           private.panic_off_duty(pe)
+             and coalesce(pe.happened_at, pe.created_at) < now() - interval '2 minutes'
+             and pe.created_at > now() - interval '2 hours' as off_climbs,
+           coalesce(g.last_ring_at, pe.created_at) <= now() - make_interval(mins => private.alarm_repeat_minutes()) as again
+      from public.panic_events pe
+      left join private.alarm_rings g on g.subject_id = pe.id
+     where pe.closed_at is null and pe.attended_at is null
+       and pe.created_at > now() - interval '12 hours'
+     order by pe.created_at
+     for update of pe skip locked
+  loop
+    begin
+      if e.never_rang then
+        perform private.panic_ring(e.id, 'first');
+        n := n + 1;
+      end if;
+      if e.to_admin then
+        update public.panic_events set escalated_at = now() where id = e.id and escalated_at is null;
+        if found then
+          perform private.panic_ring(e.id, 'escalate');
+          n := n + 1;
+        end if;
+      end if;
+      if e.off_climbs then
+        if private.panic_ring(e.id, 'escalate') > 0 then n := n + 1; end if;
+      end if;
+      if e.again and not e.never_rang then
+        perform private.panic_ring(e.id, 'repeat');
+        n := n + 1;
+      end if;
+    exception when others then
+      perform private.server_error('panic_admin_tick', sqlerrm);
+    end;
+  end loop;
+  if exists (select 1 from public.push_outbox
+              where kind in ('panic', 'panic_attended', 'panic_closed')
+                and sent_at is null and tries < 3 and expires_at > now()
+                and created_at < now() - interval '10 seconds'
+                and (claimed_at is null or claimed_at < now() - interval '50 seconds')) then
+    perform private.push_call(null);
+  end if;
+  return n;
+end $function$;
+revoke all on function private.panic_admin_tick() from public, anon, authenticated;
