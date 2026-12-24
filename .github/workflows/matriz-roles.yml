@@ -4,10 +4,9 @@ name: matriz-roles
 # cambiar IDs, almacenamiento y admin-users. Ver ci/matriz-roles/matriz.mjs.
 # Las cuentas de prueba (MATRIZ A/B) las crea el propio script con claves inventadas en cada corrida:
 # nadie escribe ni ve contraseñas.
+# En los PR ya no corre: el staging va un PR atrás y una función nueva quedaba sin atacar. En los PR corre `matriz-local`
+# (base propia con las migraciones del PR). Aquí queda de noche, contra el staging con datos parecidos a los reales.
 on:
-  pull_request:
-    branches: [app-login]
-    paths: ['ci/matriz-roles/**', '.github/workflows/matriz-roles.yml', 'supabase/functions/**', 'supabase/migrations/**']
   workflow_dispatch:
     inputs:
       verificar_freno:
@@ -15,7 +14,7 @@ on:
         type: boolean
         default: true
   schedule:
-    - cron: '0 9 * * 1' # lunes 03:00 Guatemala
+    - cron: '0 9 * * *' # todos los días, 03:00 Guatemala
 
 permissions:
   contents: read
@@ -27,8 +26,6 @@ concurrency:
 
 jobs:
   matriz:
-    # Un PR de un fork no recibe secretos: no corre.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 215 # fila (hasta 170) + el ataque (hasta 40)
     env:
@@ -71,7 +68,7 @@ jobs:
       - name: Atacar el staging
         timeout-minutes: 25 # normal: 3 a 7 min. Sin tope propio se colgó 1 h 44 min con el staging ahogado (2026-12-22)
         env:
-          VERIFICAR_FRENO: ${{ github.event_name == 'pull_request' && '0' || (github.event_name == 'schedule' && '1' || (inputs.verificar_freno && '1' || '0')) }}
+          VERIFICAR_FRENO: ${{ github.event_name == 'schedule' && '1' || (inputs.verificar_freno && '1' || '0') }}
         run: node ci/matriz-roles/matriz.mjs
       - uses: actions/upload-artifact@v4
         if: always()
