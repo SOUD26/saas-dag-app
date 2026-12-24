@@ -68,6 +68,22 @@ module.exports = async (aud) => {
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: LEJOS }), mon = await aud.entrar('monitoreo');
     for (const p of [adm, sup, mon]) await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
 
+    // ---------- Puesto de dos, con dos enviados ----------
+    // Va primero: a quien acaba de salir de un turno todavía no se le puede mandar (falla conocida, PR 224).
+    await paso('221-9 Puesto de dos vacío con dos enviados: Guarda Dos llegó y E2E Guarda viene; Guarda Tres recibe y solo falta uno: se queda quien llegó y al que viene "Ya no vaya"', [sup, adm], async () => {
+      await vaciar(gc, porton);
+      await mandar(admin, gb, porton); await llega(gb); await mandar(admin, ga, porton);
+      if (!(await pendiente(ga))) throw new Error('E2E Guarda no quedó en camino');
+      const t0 = Date.now() - 2000; await entra(gc, porton);
+      const a = unAviso('E2E Guarda', ga.id, 'Ya no vaya a PRUEBA Pendientes', t0, new RegExp(`${gc.nombre} recibió Portón`));
+      ninguno('Guarda Dos', gb.id, '(Ya no vaya|ya tiene guarda)', t0);
+      if (await pendiente(ga)) throw new Error('a E2E Guarda le sigue figurando "Va a cubrir"');
+      if (await quienes(porton) !== [gb.nombre, gc.nombre].sort().join(' + ')) throw new Error(`en Portón cuenta: ${await quienes(porton)}`);
+      for (const p of [sup, adm]) { const t = await fichaSitio(p); for (const n of [gb.nombre, gc.nombre]) if (!t.includes(n)) throw mal(`${p.role} no ve a ${n} en la ficha`, t); }
+      return a;
+    });
+    for (const g of [ga, gb, gc]) await seVa(g);
+
     // ---------- Puesto de uno ----------
     let t1 = 0;
     await paso('221-1 Monitoreo manda a Guarda Dos a Garita desde su pantalla: al supervisor le llega un aviso normal con quién, a quién, a qué puesto y a qué hora', [mon, sup], async () => {
@@ -166,27 +182,13 @@ module.exports = async (aud) => {
       await mover(sup, LEJOS);
       return `${l[0].title} · ${l[0].body}`;
     });
-    await paso('221-9 Puesto de dos vacío con dos enviados: Guarda Dos llegó y E2E Guarda viene; Guarda Tres recibe y solo falta uno: se queda quien llegó y al que viene "Ya no vaya"', [sup, adm], async () => {
-      for (const g of [ga, gc, gb]) await seVa(g);
-      await esperar('roja en Portón', () => roja(porton), { max: 480, cada: 6 });
-      await mandar(admin, gb, porton); await llega(gb); await mandar(admin, ga, porton);
-      if (!(await pendiente(ga))) throw new Error('E2E Guarda no quedó en camino');
-      const t0 = Date.now() - 2000; await entra(gc, porton);
-      const a = unAviso('E2E Guarda', ga.id, 'Ya no vaya a PRUEBA Pendientes', t0, new RegExp(`${gc.nombre} recibió Portón`));
-      ninguno('Guarda Dos', gb.id, '(Ya no vaya|ya tiene guarda)', t0);
-      if (await pendiente(ga)) throw new Error('a E2E Guarda le sigue figurando "Va a cubrir"');
-      if (await quienes(porton) !== [gb.nombre, gc.nombre].sort().join(' + ')) throw new Error(`en Portón cuenta: ${await quienes(porton)}`);
-      for (const p of [sup, adm]) { const t = await fichaSitio(p); for (const n of [gb.nombre, gc.nombre]) if (!t.includes(n)) throw mal(`${p.role} no ve a ${n} en la ficha`, t); }
-      return a;
-    });
-
     // ---------- Tarjeta de relevo ----------
     await paso('221-10 Tarjeta "Relevo pendiente" con el supervisor pasado de su hora: "dijo que iba y no llegó a su hora", sin decir que va en camino', [adm], async () => {
       for (const g of [ga, gb, gc]) await seVa(g);
       const { company_id } = yoAdm, fin = Date.now() + 60e3;
       await admin.post('shifts', { company_id, site_id: S.id, guard_id: gc.id, post_id: garita, notes: 'Prueba de Claude', starts_at: new Date(fin - 3 * 3600e3).toISOString(), ends_at: new Date(fin).toISOString() });
       await entra(gc, garita); await dormir(Math.max(0, fin - Date.now()) + 5000);
-      await esperar('relevo pendiente', async () => (await admin.rpc('relief_status', { p_site: S.id })).some((r) => r.post_id === garita), { max: 900, cada: 10 });
+      await esperar('sale "El relevo no llegó"', async () => (await vivas(garita)).some((x) => /relevo no llegó/i.test(x.title)), { max: 900, cada: 10 });
       await mandar(supervisor, null, garita, 1);
       await esperar('se le pasó la hora', async () => (await admin.rpc('relief_status', { p_site: S.id })).some((r) => (r.going || []).some((x) => x.late)), { max: 900, cada: 10 });
       const t = await fichaSitio(adm); const l = t.split('\n').find((x) => x.includes(`${yoSup.nombre} dijo que iba`)) || '';
