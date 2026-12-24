@@ -38,9 +38,25 @@ Algo.
 $R
 $S
 $O"
+# Lo que además se exige si el PR toca un lugar donde vive una regla (la base, el servidor o la app).
+mkdir -p "$T/repo/supabase/migrations" "$T/repo/lib/alerts"; : > "$T/repo/lib/alerts/alert_engine.dart"
+echo 'create or replace function private.cover_excess(p uuid) returns int language sql as $$ select 1 $$;' > "$T/repo/supabase/migrations/1_x.sql"
+C='## Causa raíz y capas tocadas
+El cupo del puesto se decidía en dos funciones; de ahí salen también las fallas F2 y F8.
+'
+D='## Función dueña de la regla
+- Quién sobra al cubrir: `private.cover_excess`.
+'
+B='## Qué se borró
+La copia del cálculo que vivía en site_cover_open.
+'
+COMPLETA="$BUENA
+$C
+$D
+$B"
 
 echo "--- A qué PR aplica (F8: se dice qué queda fuera, no qué entra)"
-toca lib/screens/guard/guard_home.dart docs/x.md;           caso "toca lib: aplica y la descripción completa pasa" 0 <<<"$BUENA"
+toca lib/screens/guard/guard_home.dart docs/x.md;           caso "toca lib: aplica y la descripción completa pasa" 0 "la función dueña" <<<"$COMPLETA"
 toca supabase/migrations/20270101193000_x.sql;              caso "toca la base, sin descripción: frena" 1 "Falta la sección" <<<"hola"
 toca supabase/functions/send-push/index.ts;                 caso "toca una función de servidor, sin descripción: frena" 1 "Falta la sección" <<<"hola"
 toca android/app/src/main/kotlin/app/PanicLaneRule.kt;      caso "solo código nativo del teléfono (android/, el carril del pánico): frena" 1 "Falta la sección" <<<"hola"
@@ -53,7 +69,61 @@ toca supabase/tests/x.sql docs/x.md e2e/simulacro.js test/a_test.dart ci/matriz-
 caso "solo pruebas y documentos, sin descripción: no aplica" 0 "no aplica" <<<"hola"
 toca supabase/tests/x.sql lib/señal.dart;                   caso "pruebas más un archivo de lib con tilde: frena" 1 "Falta la sección" <<<"hola"
 
-toca lib/a.dart
+echo "--- Causa, función dueña y qué se borró (Isaac, 2026-12-24: sin parches)"
+for f in supabase/migrations/20270101193000_x.sql supabase/functions/send-push/index.ts lib/alerts/alert_engine.dart lib/screens/guard/guard_home.dart lib/carpeta_nueva/a.dart android/app/src/main/kotlin/app/PanicLaneRule.kt; do
+  toca "$f"; caso "toca $f sin causa, dueña ni borrado: frena" 1 'Falta la sección "## Función dueña' <<<"$BUENA"
+  caso "toca $f con todo: pasa" 0 <<<"$COMPLETA"
+done
+for f in ci/x.sh .github/workflows/build.yml lib/theme.dart lib/widgets/ds.dart web/index.html; do
+  toca "$f"; caso "toca solo $f: bastan las tres secciones de siempre" 0 <<<"$BUENA"
+done
+toca lib/widgets/ds.dart lib/panic/panic.dart; caso "aspecto más un archivo del pánico: frena" 1 'Falta la sección "## Causa' <<<"$BUENA"
+toca supabase/migrations/20270101193000_x.sql
+caso "sin la causa: frena" 1 'Falta la sección "## Causa' <<<"$BUENA
+$D
+$B"
+caso "sin la función dueña: frena" 1 'Falta la sección "## Función dueña' <<<"$BUENA
+$C
+$B"
+caso "sin decir qué se borró: frena" 1 'Falta la sección "## Qué se borró' <<<"$BUENA
+$C
+$D"
+caso "secciones con ###, numeradas y sin tildes: pasa" 0 <<<"$(printf '%s' "$COMPLETA" | sed 's/^## /### 1. /; s/Causa raíz/CAUSA RAIZ/; s/Función dueña/Funcion duena/; s/Qué se borró/Que se borro/')"
+con_c() { printf '%s\n%s\n%s\n%s' "$BUENA" "## Causa raíz
+$1" "$D" "$B"; }
+for relleno in '-' 'N/A' 'pendiente' 'Falla de la base.'; do caso "causa = «$relleno»: frena" 1 "Causa raíz" <<<"$(con_c "$relleno")"; done
+con_d() { printf '%s\n%s\n%s\n%s' "$BUENA" "$C" "## Función dueña de la regla
+$1" "$B"; }
+for relleno in '-' 'La de siempre, en la base.' 'Ninguna.' '- Ninguna: no' '- private.no_existe' '- `../../etc/passwd`' '- lib/alerts' '- lib/no_existe.dart' '- `supabase/tests/turnos.sql`'; do
+  caso "función dueña = «$relleno»: frena" 1 "Función dueña" <<<"$(con_d "$relleno")"
+done
+caso "dos reglas, la segunda sin dueña: frena y dice cuál" 1 "renglón 2" <<<"$(con_d '- Quién sobra: private.cover_excess
+- Quién puede mandar: en varias pantallas')"
+caso "«Ninguna: motivo» seguido de una regla sin dueña: frena" 1 "Función dueña" <<<"$(con_d '- Ninguna: solo cambia un texto de ayuda.
+- Quién puede mandar: en varias pantallas')"
+caso "«Ninguna: motivo»: pasa" 0 <<<"$(con_d 'Ninguna: solo cambia un texto de ayuda.')"
+caso "«- Ninguna: motivo» en lista: pasa" 0 <<<"$(con_d '- **Ninguna:** solo cambia un texto de ayuda.')"
+caso "la dueña es un archivo de la app: pasa" 0 <<<"$(con_d '- Qué dice la tarjeta: `lib/alerts/alert_engine.dart`')"
+caso "dueñas en tabla: pasa" 0 <<<"$(con_d '| Regla | Dueña |
+|---|---|
+| Quién sobra | `private.cover_excess(sitio, puesto)` |')"
+con_b() { printf '%s\n%s\n%s\n%s' "$BUENA" "$C" "$D" "## Qué se borró
+$1"; }
+for relleno in '-' 'Nada.' 'No se borra nada.' 'Nada: no'; do caso "qué se borró = «$relleno»: frena" 1 "Qué se borró" <<<"$(con_b "$relleno")"; done
+caso "«Nada: motivo»: pasa" 0 <<<"$(con_b 'Nada: la regla ya vivía en un solo lugar.')"
+caso "decisión sin marca escondida en supuestos bajo un subtítulo «### Causa raíz»: frena" 1 "texto fuera de la lista" <<<"$R
+## Supuestos y decidido por Claude
+- Uno: $NC.
+
+### Causa raíz
+El supervisor ya no recibe la sirena de noche porque sonaba dos veces en su casa.
+$O
+$C
+$D
+$B"
+
+# De aquí en adelante, las tres secciones de siempre solas: un archivo que obliga pero donde no vive una regla.
+toca web/index.html
 echo "--- Secciones"
 caso "descripción vacía: frena y nombra las tres" 1 "Otros arreglos recientes" <<<""
 caso "plantilla sin llenar (solo títulos y comentarios): frena" 1 "está vacía" <<'D'
@@ -195,8 +265,9 @@ python3 "$G" --descripcion "$T/evento.json" --archivos "$T/tocados" >/dev/null 2
 si "PR sin descripción (null): frena" '[ "$dio" = 1 ]'
 
 echo "--- La plantilla del repositorio"
+toca lib/a.dart
 python3 "$G" --descripcion "$PLANTILLA" --archivos "$T/tocados" > "$T/salida" 2>&1; dio=$?
-si "trae las tres secciones y, sin llenar, no pasa" '[ "$dio" = 1 ] && ! grep -q "Falta la sección" "$T/salida"'
+si "trae las seis secciones y, sin llenar, no pasa" '[ "$dio" = 1 ] && ! grep -q "Falta la sección" "$T/salida"'
 
 echo "--- Qué archivos toca el PR (F10)"
 ( cd "$T" && git init -q pr && cd pr && git config user.email a@b.c && git config user.name a \

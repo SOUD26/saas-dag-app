@@ -39,6 +39,12 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 
 ## Política anti-parches (obligatoria)
 Prohibido tapar el síntoma: `try/catch` que se traga el error, timers o esperas arbitrarias, filtros solo en la pantalla para esconder un fallo de SQL/RLS/cola, forzar un estado a mano. Antes de arreglar, diagnosticar la causa raíz y escribirla: en qué capa nace (pantalla, cola/Edge, SQL/RLS), cuál es la corrección estructural y por qué no reaparece. Si descubres otro problema estructural fuera del alcance del PR, va en OTRO PR, no se mezcla.
+- **Causa y dueña primero (Isaac, 2026-12-24):** antes de corregir se escribe la causa, qué otras fallas salen de ella y qué función única decide esa regla. Se corrige ahí. Si la regla se decide en varios lugares, primero se junta en uno y se borran los demás.
+- **Qué es un parche:** una condición agregada fuera de la función dueña para tapar un caso. NO PASA.
+- **Dos veces la misma causa:** si un PR no pasa la revisión dos veces por la misma causa, se detiene y se rediseña.
+- **Casos antes que código:** primero la lista completa de casos y después el código.
+- **No volver a preguntar:** antes de preguntarle algo a Isaac, buscar en el contrato, la memoria y el historial. Lo decidido no se vuelve a preguntar.
+- El chequeo `barrera` exige en la descripción "Causa raíz", "Función dueña de la regla" y "Qué se borró" si el PR toca la base, el servidor o la app. Solo ve que estén escritas y que la función nombrada exista; que sean verdad lo miran el revisor y `supabase/tests/una_regla_un_dueno.sql`.
 
 ## Cuándo detenerse y avisar al coordinador
 Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantalla + cola/Edge + SQL/RLS), toca pánico, escalamiento, turnos o cierres, o reincide tras un arreglo anterior. El coordinador decide si abre un hilo en Opus. Un hilo no cambia de modelo por su cuenta ni sigue adelante "a ver si sale".

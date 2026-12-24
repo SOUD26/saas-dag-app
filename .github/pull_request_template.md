@@ -1,7 +1,16 @@
 ## Qué cambia y para quién (rol)
 
 ## Causa raíz y capas tocadas
-<!-- En qué capa nace (pantalla, cola/Edge, SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
+<!-- Se escribe ANTES de corregir: cuál es la causa, qué otras fallas salen de ella, en qué capa nace (pantalla, cola/Edge,
+     SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
+
+## Función dueña de la regla
+<!-- Una por renglón: la regla y la función ÚNICA que la decide (`private.x` o `public.x`), o el archivo de la app o del
+     servidor que la decide (ruta completa). Se corrige ahí: una condición agregada fuera de ella para tapar un caso es un
+     parche y NO PASA. Si el PR no toca ninguna regla: "Ninguna: motivo". -->
+
+## Qué se borró
+<!-- Qué copias de la regla se quitaron de otros lugares. Si no había: "Nada: motivo". -->
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
@@ -31,4 +40,5 @@
 
 <!-- El chequeo `barrera` lee esta descripción en todo PR que toque algo más que pruebas o documentos: frena si falta una
      de las tres secciones (reglas del contrato, supuestos y decidido, otros arreglos), si está vacía, si la prueba
-     nombrada no existe o si un supuesto no trae su marca. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
+     nombrada no existe o si un supuesto no trae su marca. Si el PR toca la base, el servidor o la app, exige también la
+     causa, la función dueña (que exista) y qué se borró. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
