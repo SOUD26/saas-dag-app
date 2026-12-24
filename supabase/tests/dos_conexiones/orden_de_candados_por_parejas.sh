@@ -22,8 +22,9 @@ SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:r
 
 cat > "$TMP/base.sql" <<'SQL'
 create schema cruces;
+-- Sin limpieza automática, como todas las tablas de la réplica (replica/correr_todo.sh lo vigila).
 create table cruces.caso (pareja text, i int, co uuid, adm uuid, sup uuid, sup2 uuid, s uuid, p1 uuid, p2 uuid,
-  titular uuid, beto uuid, ana uuid, nuevo uuid, sh uuid, sh_ana uuid, primary key (pareja, i));
+  titular uuid, beto uuid, ana uuid, nuevo uuid, sh uuid, sh_ana uuid, primary key (pareja, i)) with (autovacuum_enabled = false);
 create function cruces.persona(p_co uuid, p_rol text, p_nombre text) returns uuid language plpgsql as $$
 declare v uuid := gen_random_uuid();
 begin
