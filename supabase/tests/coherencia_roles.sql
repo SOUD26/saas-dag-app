@@ -120,7 +120,7 @@ begin
   values (g_bod, co, bodega, now(), now(), 14.7, -90.6, true, 5);
 
   -- Alertas viejas y de todo tipo (las ventanas de 48 h / 7 días ya no deben esconder nada).
-  a_vieja := pg_temp.al(co, casa, g_real, 'presence', 'red', 'Guarda fuera del puesto', interval '10 days');
+  a_vieja := pg_temp.al(co, casa, g_real, 'presence', 'red', 'Guarda sin ubicación', interval '10 days');
   a_cerrada := pg_temp.al(co, casa, g_real, 'other', 'red', 'Incidente reportado', interval '3 days');
   update public.alerts set case_state = 'closed', closed_at = now() - interval '2 days',
          reviewed_at = now() - interval '2 days', review_outcome = 'justified' where id = a_cerrada;

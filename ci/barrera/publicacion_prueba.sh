@@ -55,17 +55,17 @@ cat > "$J/bin/curl" <<'FALSO'
 #!/usr/bin/env bash
 # curl de juguete: responde lo que diga $J/respuestas para la función pedida (por defecto 405).
 salida=""; url=""
-while [ $# -gt 0 ]; do case "$1" in -o) salida="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
-n="${url##*/}"; echo "$n" >> "$FALSO_DIR/pedidas"
+while [ $# -gt 0 ]; do case "$1" in -o) salida="$2"; shift ;; https://*|http://*) url="$1" ;; esac; shift; done
+n="${url##*/}"; echo "$n" >> "$FALSO_DIR/pedidas"; echo "$url" >> "$FALSO_DIR/direcciones"
 linea=$(grep "^$n " "$FALSO_DIR/respuestas" 2>/dev/null | head -1)
 codigo="${linea#* }"; codigo="${codigo%% *}"; [ -n "$linea" ] || codigo=405
 case "$codigo" in 503) echo '{"code":"BOOT_ERROR","message":"Function failed to start"}' > "$salida" ;; *) echo '{}' > "$salida" ;; esac
 printf '%s' "$codigo"
 FALSO
 chmod +x "$J/bin/curl"
-arranque() { # arranque <nombre del caso> <salida esperada> <respuestas>
-  printf '%s' "$3" > "$J/respuestas"; : > "$J/pedidas"
-  PATH="$J/bin:$PATH" FALSO_DIR="$J" PAUSA=0 bash "$A" ref-de-prueba llave-de-prueba >/tmp/arranque.out 2>&1; local dio=$?
+arranque() { # arranque <nombre del caso> <salida esperada> <respuestas> [project-ref o dirección local]
+  printf '%s' "$3" > "$J/respuestas"; : > "$J/pedidas"; : > "$J/direcciones"
+  PATH="$J/bin:$PATH" FALSO_DIR="$J" PAUSA=0 bash "$A" "${4:-ref-de-prueba}" llave-de-prueba >/tmp/arranque.out 2>&1; local dio=$?
   [ "$dio" = "$2" ] && ok "arranque: $1" || { no "arranque: $1 (salió $dio y se esperaba $2)"; sed 's/^/       /' /tmp/arranque.out; }
 }
 arranque "todas contestan 405 (arrancaron): pasa" 0 ""
@@ -79,6 +79,14 @@ arranque "una contesta 401 (la llave no sirve: no se sabe si arrancó): frena" 1
 "
 arranque "sin red todo el rato (000): frena" 1 "gate-link 000
 "
+# matriz-local le pasa la dirección de la base local del CI. Solo vale equipo local y puerto: nada que curl pueda leer como otro sitio.
+grep -q '^https://ref-de-prueba\.supabase\.co/functions/v1/' "$J/direcciones" && ok "arranque: con project-ref llama a la nube de ese proyecto" || no "arranque: con project-ref no llamó a https://<ref>.supabase.co"
+arranque "dirección de la base local: pasa" 0 "" "http://127.0.0.1:54321"
+grep -q '^http://127\.0\.0\.1:54321/functions/v1/' "$J/direcciones" && ! grep -q 'supabase\.co' "$J/direcciones" && ok "arranque: con la dirección local llama solo a la base local" || no "arranque: con la dirección local llamó a otro lado"
+for mala in "http://127.0.0.1:1@otro-host" "http://127.0.0.1:54321/x" "https://otro-host" "http://10.0.0.5:54321" "ref con espacio"; do
+  arranque "dirección que no es local ni project-ref: frena" 1 "" "$mala"
+  [ -s "$J/direcciones" ] && no "arranque: llamó a algo con una dirección rara" || ok "arranque: con una dirección rara no llama a nada"
+done
 rm -rf "$J"
 grep -q 'llave-de-prueba' /tmp/arranque.out && no "arranque: imprime la llave" || ok "arranque: no imprime la llave"
 python3 - "$F/staging.yml" <<'PY' || mal=1

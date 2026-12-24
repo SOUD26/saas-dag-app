@@ -10,19 +10,22 @@ import 'site_data.dart' show siteDbError;
 import '../../util/clock.dart';
 
 // "Tiempos de alertas" del sitio: cuánto debe pasar para que las alertas de presencia del guarda
-// (GPS apagado, fuera del puesto, sin señales) pasen a naranja y a roja. Solo administrador y súper admin
+// (GPS apagado, fuera del puesto, sin señales) pasen a naranja y a roja, y a los cuántos minutos vuelve
+// una alerta que alguien cerró con el problema todavía pasando. Solo administrador y súper admin
 // (RPC site_alert_timings / set_site_alert_timing / site_alert_timing_history). El servidor pone los límites
 // y guarda quién cambió qué y cuándo. No toca el pánico ni la escalera de alarmas.
 
 const _explain = {
   'gps': 'El guarda apagó el GPS del teléfono o quitó el permiso de ubicación. El tiempo rojo es también el plazo de quien inicia turno '
       'con selfie y sin ubicación.',
-  'outside': 'El guarda salió del perímetro del sitio estando de turno.',
+  'outside': 'El guarda salió del perímetro del sitio estando de turno. Si en el puesto no queda nadie más, la roja sale como «Puesto sin guarda».',
   'silent': 'El teléfono del guarda dejó de reportar (app cerrada, sin batería o sin señal).',
+  'reopen': 'Una persona cerró la alerta pero el puesto sigue sin guarda, o el guarda sigue fuera, sin ubicación o sin señales. '
+      'A los cuántos minutos vuelve a sonar.',
 };
 
 /// Tiempos que se ofrecen (en segundos); solo los que caben en los límites del servidor.
-const _steps = [30, 60, 120, 180, 300, 360, 420, 600, 660, 900, 1200, 1800, 2400, 3600, 5400, 7200];
+const _steps = [30, 60, 120, 180, 300, 360, 420, 480, 540, 600, 660, 720, 900, 1200, 1500, 1800, 2400, 2700, 3600, 5400, 7200];
 
 String fmtSeconds(int s) {
   if (s < 60) return '$s segundos';
@@ -73,7 +76,7 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
       return;
     }
     try {
-      final r = await supabase.rpc('site_alert_timings', params: {'p_site': widget.siteId});
+      final r = await supabase.rpc('site_alert_timings', params: {'p_site': widget.siteId, 'p_all': true});
       final h = await supabase.rpc('site_alert_timing_history', params: {'p_site': widget.siteId});
       if (!mounted) return;
       setState(() {
@@ -149,6 +152,14 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
     if (note != null) await _save(kind, null, null, enabled: false, note: note);
   }
 
+  bool _isSingle(Object? kind) => _rows!.any((r) => r['kind'] == kind && r['single'] == true);
+
+  /// "6 minutos / 10 minutos", o un solo tiempo si el plazo es único.
+  String _times(Object? kind, Object? orange, Object? red) {
+    final o = fmtSeconds((orange as num).toInt());
+    return _isSingle(kind) ? o : '$o / ${fmtSeconds((red as num).toInt())}';
+  }
+
   List<int> _options(int min, int max, int current) {
     final l = [for (final s in _steps) if (s >= min && s <= max) s];
     if (!l.contains(current)) l..add(current)..sort();
@@ -194,9 +205,9 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
                       h['new_enabled'] == false
                           ? '${h['title']}: APAGADA · ${h['note'] ?? ''}'
                           : (h['old_enabled'] == false
-                              ? '${h['title']}: encendida otra vez (${fmtSeconds((h['new_orange_s'] as num).toInt())} / ${fmtSeconds((h['new_red_s'] as num).toInt())})'
-                              : '${h['title']}: ${fmtSeconds((h['old_orange_s'] as num).toInt())} / ${fmtSeconds((h['old_red_s'] as num).toInt())}'
-                                  ' → ${fmtSeconds((h['new_orange_s'] as num).toInt())} / ${fmtSeconds((h['new_red_s'] as num).toInt())}'),
+                              ? '${h['title']}: encendida otra vez (${_times(h['kind'], h['new_orange_s'], h['new_red_s'])})'
+                              : '${h['title']}: ${_times(h['kind'], h['old_orange_s'], h['old_red_s'])}'
+                                  ' → ${_times(h['kind'], h['new_orange_s'], h['new_red_s'])}'),
                       style: const TextStyle(fontSize: 13.5),
                     ),
                   ),
@@ -223,11 +234,15 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
     final enabled = r['enabled'] != false;
     final defO = (r['def_orange'] as num).toInt();
     final defR = (r['def_red'] as num).toInt();
-    final oOpts = _options((r['min_orange'] as num).toInt(), (r['max_orange'] as num).toInt(), cur.$1);
-    final rOpts = _options((r['min_red'] as num).toInt(), (r['max_red'] as num).toInt(), cur.$2)
-        .where((s) => s >= cur.$1 + 300 || s == cur.$2)
-        .toList();
-    final invalid = cur.$2 < cur.$1 + 300;
+    final single = r['single'] == true;
+    final gap = (r['min_gap'] as num).toInt();
+    final minO = (r['min_orange'] as num).toInt();
+    final maxO = (r['max_orange'] as num).toInt();
+    final minR = (r['min_red'] as num).toInt();
+    final maxR = (r['max_red'] as num).toInt();
+    final oOpts = _options(minO, maxO, cur.$1);
+    final rOpts = _options(minR, maxR, cur.$2).where((s) => s >= cur.$1 + gap || s == cur.$2).toList();
+    final invalid = cur.$2 < cur.$1 + gap;
     final busy = _busy == kind;
 
     Widget picker(String label, Color color, List<int> opts, int value, ValueChanged<int> on) => Expanded(
@@ -273,47 +288,46 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
             ),
           ] else ...[
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            picker('Naranja a los', AppColors.orange, oOpts, cur.$1, (v) {
-              var red = cur.$2;
-              if (red < v + 300) {
-                final next = _steps.where((s) => s >= v + 300 && s <= (r['max_red'] as num).toInt());
-                if (next.isNotEmpty) red = next.first;
-              }
-              setState(() => _draft[kind] = (v, red));
-            }),
-            const SizedBox(width: 16),
-            picker('Roja a los', AppColors.danger, rOpts, cur.$2, (v) => setState(() => _draft[kind] = (cur.$1, v))),
+            if (single)
+              picker('Vuelve a los', AppColors.danger, oOpts, cur.$1, (v) => setState(() => _draft[kind] = (v, v)))
+            else ...[
+              picker('Naranja a los', AppColors.orange, oOpts, cur.$1, (v) {
+                // La roja se corre sola lo mínimo necesario.
+                final next = [...rOpts, ..._options(minR, maxR, maxR)].where((s) => s >= v + gap).toList()..sort();
+                setState(() => _draft[kind] = (v, cur.$2 >= v + gap ? cur.$2 : next.first));
+              }),
+              const SizedBox(width: 16),
+              picker('Roja a los', AppColors.danger, rOpts, cur.$2, (v) => setState(() => _draft[kind] = (cur.$1, v))),
+            ],
           ]),
-          if (kind == 'outside' && enabled && cur.$1 < 300)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text('Con menos de 5 minutos puede haber falsas alarmas: el GPS del teléfono se mueve unos metros aunque el guarda esté quieto.',
-                  style: TextStyle(color: AppColors.orange, fontSize: 13)),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              single
+                  ? 'Mínimo ${fmtSeconds(minO)}, máximo ${fmtSeconds(maxO)}. No se puede apagar.'
+                  : 'Naranja: de ${fmtSeconds(minO)} a ${fmtSeconds(maxO)}. Roja: de ${fmtSeconds(minR)} a ${fmtSeconds(maxR)}.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
             ),
-          if (kind == 'silent' && enabled && cur.$1 < 240)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text('Con menos de 4 minutos puede avisar por señal débil o ahorro de batería, y el teléfono no alcanza a "despertarse" antes. Úselo para pruebas.',
-                  style: TextStyle(color: AppColors.orange, fontSize: 13)),
-            ),
+          ),
           if (invalid)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text('El rojo debe llegar al menos 5 minutos después del naranja.',
-                  style: TextStyle(color: AppColors.danger, fontSize: 13)),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('El rojo debe llegar al menos ${fmtSeconds(gap)} después del naranja.',
+                  style: const TextStyle(color: AppColors.danger, fontSize: 13)),
             ),
           const SizedBox(height: 6),
+          if (!single)
           Wrap(spacing: 8, children: [
             OutlinedButton(
                 style: _compact,
-                onPressed: busy ? null : () => setState(() => _draft[kind] = (3600, 7200)),
-                child: const Text('Tolerancia larga (1 h)')),
+                onPressed: busy ? null : () => setState(() => _draft[kind] = (maxO, maxR)),
+                child: Text('Tolerancia larga (${maxO ~/ 60} / ${maxR ~/ 60} min)')),
             TextButton(style: _compact, onPressed: busy ? null : () => _turnOff(kind, r['title'] as String), child: const Text('Apagar esta alerta')),
           ]),
           Row(children: [
             Expanded(
               child: Text(
-                'Normal: ${fmtSeconds(defO)} / ${fmtSeconds(defR)}'
+                'Normal: ${_times(kind, defO, defR)}'
                 '${custom && r['updated_by_name'] != null ? '\nÚltimo cambio: ${r['updated_by_name']}' : ''}',
                 style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
               ),
