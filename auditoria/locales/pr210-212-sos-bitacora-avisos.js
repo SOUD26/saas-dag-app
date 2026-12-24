@@ -130,7 +130,12 @@ module.exports = async (aud) => {
       if (antes.first_response_by === yoSup.id) throw new Error('ya figuraba como su propia ayuda antes de escribir');
       const TEXTO = 'Prueba de Claude: estoy herido';
       await abrirCasoPropio(sup);
-      await sup.page.getByRole('textbox').last().click(); await sup.page.keyboard.type(TEXTO, { delay: 15 });
+      const caja = sup.page.getByRole('textbox').last();
+      await caja.click();
+      await sup.page.waitForFunction(() => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''));
+      await sup.page.keyboard.type(TEXTO, { delay: 60 });
+      const escrito = await caja.inputValue();
+      if (escrito !== TEXTO) throw new Error(`la caja no tiene lo que se tecleó: "${escrito}"`);
       await ui.tap(sup, /^Enviar$/, { wait: 3000 });
       const [fila] = await admin.get(`alerts?id=eq.${c1.id}&select=first_response_by,first_response_name`);
       if (fila.first_response_by === yoSup.id) throw new Error(`el historial dice que lo atendió quien pidió auxilio (${fila.first_response_name})`);
@@ -138,6 +143,8 @@ module.exports = async (aud) => {
         const sinLeer = (await quien.rpc('alert_unread', {})).find((x) => x.alert_id === c1.id);
         if (!sinLeer || sinLeer.last_body !== TEXTO) throw new Error(`a ${p.role} no le sale sin leer: ${JSON.stringify(sinLeer || null)}`);
       }
+      // "LA AYUDA LLEGÓ" (212-7c) le tapa la pantalla al administrador hasta que toca OCULTAR.
+      await ui.tap(adm, /^OCULTAR/, { wait: 1500 });
       const t = await pantalla(adm, null);
       await esperar('el administrador lee el mensaje nuevo en pantalla', async () => /estoy herido/i.test(await ui.text(adm)), { max: 60, cada: 5 }).catch(() => { throw mal('el administrador no ve el mensaje nuevo', t); });
       const avisos = sql(`select count(distinct o.user_id) from public.push_outbox o where o.subject_id = '${c1.id}' and o.kind = 'alert' and o.title like '%estoy herido%'`);
