@@ -392,4 +392,12 @@ void main() {
     expect(moveRefusedText(from: 'Garita', to: 'Portón', has: 'Garita'),
         'Todavía no tiene Portón: su puesto sigue siendo Garita. Avise a su supervisor.');
   });
+
+  test('recepción no aceptada: si el puesto no le toca no se le pide repetir; en lo demás, sí', () {
+    const why = 'No puede recibir Garita: a las 21:30 se canceló su ida a cubrir ese puesto. Si lo necesitan ahí, su supervisor tiene que mandarlo otra vez y entonces podrá recibirlo.';
+    expect(receptionRefusedText(why), '$why\nLlame a su supervisor.');
+    expect(receptionRefusedText('la lista de implementos está incompleta'),
+        'la lista de implementos está incompleta\nAvise a su supervisor y vuelva a intentarlo.');
+    expect(receptionRefusedText(null), 'Avise a su supervisor y vuelva a intentarlo.');
+  });
 }

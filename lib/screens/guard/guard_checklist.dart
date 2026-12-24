@@ -131,7 +131,7 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
     if (refused.isNotEmpty) {
       await showDone(context,
           title: 'No se aceptó',
-          sub: '${refused.first.error ?? ''}\nAvise a su supervisor y vuelva a intentarlo.',
+          sub: receptionRefusedText(refused.first.error),
           color: gRed,
           icon: Icons.error_rounded);
       if (mounted) Navigator.of(context).pop(false);

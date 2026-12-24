@@ -12,8 +12,14 @@
 -- Causa 2. El permiso del enviado en el sitio (R12) dependía del interruptor "inicio estricto", que es de otra cosa (GPS y
 --    teléfono al iniciar), y si fallaba el error se perdía. Ahora se da siempre y, si no se puede dar, no se manda a nadie.
 --    Además vencía con la hora del PRIMER envío: ahora lo dice private.temp_assign_until, y uno vencido no se lleva al vigente.
--- Causa 3. A quien se le dijo "Ya no vaya" le quedaba ese permiso y podía recibir y sacar al que está. Ahora lo dice
---    private.cover_called_off y lo aplica la única puerta para recibir un puesto (private.submit_handover_do).
+-- Causa 3. Nadie contestaba "¿a este guarda le toca este puesto ahora?". El permiso es del SITIO y dura hasta 2 h después del
+--    turno, y cada puerta deducía lo demás por su cuenta: quien ya no tenía que ir y quien fue mandado a otro puesto podían
+--    recibir y sacar al que está. Ahora la contesta una sola dueña, private.post_right (con private.sending_end, que dice cuándo y
+--    por qué dejó de valer un envío). Le preguntan recibir y cambiar de puesto (private.submit_handover_do) y la llegada
+--    (private.cover_arrive_do); de su respuesta salen el permiso temporal (private.temp_assign_until) y el texto para el guarda
+--    (private.post_right_text).
+--    Queda abierto, para el PR del puesto asignado, que amplía esta misma función: el horario y a qué puesto le toca ir al
+--    guarda fijo del sitio a quien nadie mandó. Para él, el resultado es el de antes de este cambio.
 -- Capa: SQL. No cambia tablas, columnas ni permisos de lectura.
 
 -- El corte de un turno: lo que su guarda hizo ANTES de esta hora es de otra estadía, aunque haya quedado anotado en él.
@@ -136,21 +142,171 @@ AS $function$
    order by abs(extract(epoch from (p_at - sh.starts_at))) limit 1
 $function$;
 
+-- ¿Cuándo y por qué deja de valer este envío? Es la mitad de private.post_right que mira UN envío; fuera de ella solo la
+-- llama el permiso temporal. Mira hechos, no los deduce. Siempre contesta: si no pasó nada antes, vale hasta que termine el turno.
+--   'no_puede'  : él mismo tocó "No puedo llegar" (y no había marcado que llegó).
+--   'cancelada' : cancelaron el turno que iba a cubrir. Cancelar no deja un hecho 'cover_ended': la hora está en
+--                 private.shift_cancellations. Si el envío tiene su 'cover_ended', el turno se canceló por eso: manda ese. (El aviso
+--                 "Su ida a cubrir … ya no cuenta" lo manda private.cover_alert_tick.)
+--   'avisado'   : mandaron a otro en su lugar o el puesto quedó completo sin él ("Ya no vaya").
+--   'cumplida'  : ya lo recibió y lo dejó: lo entregó, pasó a otro puesto, lo relevaron o le cerraron el turno.
+--   'terminada' : terminó el turno que lo mandaron a cubrir.
+-- [came] dice si ya había llegado: a quien ya estaba ahí, que le avisen o le cancelen no le quita el puesto. Haber llegado es
+-- llegada marcada, inicio de turno en el sitio o entrada escaneada, después de que lo mandaron y antes de quitárselo.
+create or replace function private.sending_end(p_event uuid) returns table (why text, at timestamptz)
+language sql stable security definer rows 1 set search_path = '' as $$
+  with e as (
+    select e.*, sh.ends_at, coalesce(sh.cancelled, false) as cancelled, private.shift_post(sh.id) as post_id
+      from public.shift_events e join public.shifts sh on sh.id = e.shift_id where e.id = p_event and e.event = 'covered'
+  ), x as (  -- la marca de que dejó de ir, si la hay
+    select x.happened_at, x.actor_id = e.covered_by as self
+      from e join public.shift_events x on x.event = 'cover_ended' and x.ref_id = e.id order by x.happened_at limit 1
+  ), off as (  -- lo primero que lo dejó sin ir
+    select f.why, f.at from (
+      select case when x.self then 'no_puede' else 'avisado' end as why, x.happened_at as at from x
+      union all
+      select 'avisado', min(n.happened_at) from e join public.shift_events n
+          on n.event = 'covered' and n.shift_id = e.shift_id and n.happened_at > e.happened_at and n.covered_by is distinct from e.covered_by
+       where not exists (select 1 from x where x.self)
+      union all
+      select 'cancelada', c.cancelled_at from e join private.shift_cancellations c on c.shift_id = e.shift_id
+       where e.cancelled and not exists (select 1 from x)) f
+     where f.at is not null order by f.at limit 1
+  ), had as (  -- la última vez que recibió ese puesto por este envío
+    select h.id, h.actor_id, h.site_id, h.created_at
+      from e join public.post_handovers h on h.post_id = e.post_id and h.actor_id = e.covered_by and h.kind = 'reception'
+                                          and coalesce(h.happened_at, h.created_at) >= e.happened_at
+     order by h.created_at desc, h.id desc limit 1
+  )
+  select q.why, q.at from (
+    select off.why, off.at from off, e
+     where not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id and a.happened_at <= off.at)
+       and (off.why = 'no_puede' or not (
+            exists (select 1 from public.shift_verifications v
+                     where v.guard_id = e.covered_by and v.site_id = e.site_id and v.kind = 'shift_start'
+                       and (v.within_perimeter or v.location_state in ('pending', 'confirmed') or private.site_without_gps(e.site_id))
+                       and coalesce(v.happened_at, v.created_at) between e.happened_at and off.at)
+         or exists (select 1 from private.site_entry_scans s
+                     where s.user_id = e.covered_by and s.site_id = e.site_id and not s.clock_bad and s.happened_at between e.happened_at and off.at)))
+    union all
+    select 'cumplida', least(
+             (select min(coalesce(h.happened_at, h.created_at)) from public.post_handovers h
+               where h.site_id = had.site_id and h.actor_id = had.actor_id and h.kind in ('reception', 'delivery')
+                 and (h.created_at, h.id) > (had.created_at, had.id)),
+             (select z.ended_at from public.post_holder_ends z where z.reception_id = had.id))
+      from had, e where private.post_held_since(e.covered_by, e.post_id) is null
+    union all
+    select 'terminada', e.ends_at from e) q
+   where q.at is not null order by q.at limit 1
+$$;
+revoke all on function private.sending_end(uuid) from public, anon, authenticated;
+
+-- ¿A ESTE GUARDA LE TOCA ESTE PUESTO A ESTA HORA? Dueña única (diagnóstico del puesto asignado, 24 dic 2026). Por ahora solo la
+-- parte de quien mandan a cubrir: ese puesto, ese envío y mientras valga.
+--   ok = true  : 'lo_tiene' (ya lo recibió), 'su_turno' (tiene ahí su propio turno cargado: un envío caído no se lo quita)
+--                o 'enviado' (su último envío a ese puesto sigue valiendo).
+--   ok = false : ese envío dejó de valer (el motivo y la hora de private.sending_end), aunque el puesto esté vacío, hasta que lo
+--                manden otra vez; o 'otro_puesto': vino de otro sitio y a ese puesto no lo mandaron.
+--   ok = null  : 'nadie_lo_mando'. Es guarda del sitio (o no es de ese sitio) y nadie lo mandó: aquí no se decide todavía.
+-- Vale lo mismo para el guarda del sitio que para el de otro sitio. [event_id] es el envío del que habla la respuesta.
+-- Sin puesto (el sitio no tiene, o el turno no lo dice) vale cualquiera, como en private.post_on_way.
+create or replace function private.post_right(p_guard uuid, p_site uuid, p_post uuid, p_at timestamptz)
+returns table (ok boolean, why text, at timestamptz, event_id uuid)
+language plpgsql stable security definer rows 1 set search_path = '' as $$
+begin
+  if private.post_held_since(p_guard, p_post) is not null then
+    return query select true, 'lo_tiene', null::timestamptz, null::uuid;
+    return;
+  end if;
+  if exists (select 1 from public.shifts s
+              where s.guard_id = p_guard and s.site_id = p_site and not coalesce(s.cancelled, false)
+                and coalesce(s.notes, '') not like 'Cobertura:%'
+                and p_at between private.arrival_from(s.starts_at) and s.ends_at
+                and coalesce(private.shift_post(s.id) = p_post, true)) then
+    return query select true, 'su_turno', null::timestamptz, null::uuid;
+    return;
+  end if;
+  return query
+    select f.at > p_at, case when f.at > p_at then 'enviado' else f.why end, f.at, l.id
+      from (select e.id from public.shift_events e join public.shifts sh on sh.id = e.shift_id
+             where e.event = 'covered' and e.site_id = p_site and e.covered_by = p_guard and e.cover_kind = 'guard'
+               and coalesce(private.shift_post(sh.id) = p_post, true) and sh.ends_at > p_at
+             order by e.happened_at desc limit 1) l
+     cross join lateral private.sending_end(l.id) f;
+  if found then return; end if;
+  if exists (select 1 from public.guard_sites g where g.guard_id = p_guard and g.site_id = p_site and g.active and g.temp) then
+    return query select false, 'otro_puesto', null::timestamptz, null::uuid;
+  else
+    return query select null::boolean, 'nadie_lo_mando', null::timestamptz, null::uuid;
+  end if;
+end $$;
+revoke all on function private.post_right(uuid, uuid, uuid, timestamptz) from public, anon, authenticated;
+
+-- Lo que lee el guarda cuando private.post_right dice que no (null si no hay nada que decirle). Solo palabras: no decide nada.
+create or replace function private.post_right_text(p_guard uuid, p_post uuid, p_at timestamptz) returns text
+language sql stable security definer set search_path = '' as $$
+  select 'No puede recibir ' || sp.name || ': ' || case
+      when r.why = 'otro_puesto' then coalesce('en este sitio lo mandaron a cubrir solo ' || (
+             select string_agg(distinct o.name, ' y ')
+               from public.site_posts o cross join lateral private.post_right(p_guard, sp.site_id, o.id, p_at) q
+              where o.site_id = sp.site_id and o.id <> sp.id and (q.why = 'enviado' or q.why = 'lo_tiene')), 'no lo mandaron a cubrir ese puesto')
+           || '. Para tomar este puesto, su supervisor tiene que mandarlo ahí y entonces podrá recibirlo.'
+      else 'a las ' || private.hora(sp.company_id, r.at) || case r.why
+             when 'no_puede' then ' usted avisó que no podía llegar'
+             when 'cancelada' then ' se canceló su ida a cubrir ese puesto'
+             when 'cumplida' then ' usted dejó ese puesto y su cobertura terminó'
+             else ' se le avisó que ya no fuera a cubrir ese puesto' end
+           || '. Si lo necesitan ahí, su supervisor tiene que mandarlo otra vez y entonces podrá recibirlo.' end
+    from public.site_posts sp cross join lateral private.post_right(p_guard, sp.site_id, sp.id, p_at) r
+   where sp.id = p_post and r.ok is false
+$$;
+revoke all on function private.post_right_text(uuid, uuid, timestamptz) from public, anon, authenticated;
+
 -- ¿Hasta cuándo dura el permiso de quien fue enviado? Hasta 2 h después de que termine el turno que cubre, como esté ahora:
 -- si lo alargaron, el permiso se alarga con él. [valid_until] es lo que se dijo al mandarlo y queda como historial.
+-- Si el envío dejó de valer antes de que llegara, hasta ese momento. A quien estuvo en el puesto se le dejan esas 2 h aunque ya lo
+-- haya entregado: sin señal, sus rondas y novedades entran tarde. Que pueda recibir otra vez no sale de aquí (private.post_right).
 create or replace function private.temp_assign_until(p_assignment uuid) returns timestamptz
 language sql stable security definer set search_path = '' as $$
-  select greatest(a.valid_until, sh.ends_at + interval '2 hours')
+  select least(greatest(a.valid_until, sh.ends_at + interval '2 hours'),
+               (select f.at from private.sending_end(a.cover_event_id) f where f.why in ('no_puede', 'avisado', 'cancelada')))
     from public.guard_temp_assignments a left join public.shifts sh on sh.id = a.shift_id
    where a.id = p_assignment
 $$;
 revoke all on function private.temp_assign_until(uuid) from public, anon, authenticated;
 
+-- No se le pudo dar el permiso: lo que lee quien manda (qué pasó, cómo quedó y qué hacer). El error técnico va en el detalle.
+create or replace function private.cover_permit_failed(p_site uuid, p_guard uuid, p_error text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  raise exception 'No se mandó a %: el sistema no le pudo dar permiso para recibir puestos en %. Nada cambió: todo sigue como estaba antes de tocar. Intente de nuevo; si vuelve a salir este mensaje, mande a otro guarda.',
+    coalesce((select p.full_name from public.profiles p where p.id = p_guard), 'ese guarda'),
+    coalesce((select st.name from public.sites st where st.id = p_site), 'ese sitio')
+    using errcode = '22023', detail = p_error;
+end $$;
+revoke all on function private.cover_permit_failed(uuid, uuid, text) from public, anon, authenticated;
+
+-- La fila del permiso se toma ANTES de escribir ningún turno (orden único de candados: sitio, asignaciones, turnos). El
+-- disparador de abajo la escribe cuando el turno ya está tomado; si la pidiera ahí por primera vez, iría al revés que quien
+-- guarda la lista de guardas del sitio. Si no hay fila, se crea apagada: sin envío no da permiso de nada.
+create or replace function private.cover_permit_lock(p_site uuid, p_guard uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.guard_sites (guard_id, site_id, company_id, active)
+  select p.id, s.id, s.company_id, false from public.profiles p join public.sites s on s.company_id = p.company_id
+   where p.id = p_guard and s.id = p_site and p.active and p.role::text = 'guard'
+  on conflict (guard_id, site_id) do nothing;
+  perform 1 from public.guard_sites g where g.guard_id = p_guard and g.site_id = p_site for update;
+exception when others then
+  perform private.cover_permit_failed(p_site, p_guard, sqlstate || ' ' || sqlerrm);
+end $$;
+revoke all on function private.cover_permit_lock(uuid, uuid) from public, anon, authenticated;
+
 -- barrera: quita líneas de private.cover_temp_assign: la condición de strict_start (dejaba al enviado sin poder recibir), el
 -- "exception when others" que se tragaba el error y el buscar-y-luego-guardar, que ahora es una sola orden (on conflict).
 -- Mandan a un guarda a cubrir: queda asignado al sitio solo por esa cobertura. Sin interruptor: sin este permiso el servidor
--- le rechaza iniciar turno y recibir. Sin atrapar errores: si el permiso no se puede dar, el envío entero se deshace y a
--- quien manda se le dice, en vez de dejar "en camino" a alguien que no va a poder recibir.
+-- le rechaza iniciar turno y recibir. Si el permiso no se puede dar, el envío entero se deshace y a quien manda se le dice con
+-- palabras (el error técnico va en el detalle), en vez de dejar "en camino" a alguien que no va a poder recibir.
 create or replace function private.cover_temp_assign() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -182,6 +338,9 @@ begin
           now(), sh.ends_at + interval '2 hours', coalesce(v_was, false))
   on conflict do nothing;
   return null;
+exception when others then
+  perform private.cover_permit_failed(new.site_id, new.covered_by, sqlstate || ' ' || sqlerrm);
+  return null;
 end $$;
 
 -- Cierra los permisos vencidos. No se le quita el sitio a quien tiene un puesto ahí ni a quien tiene otro envío vigente.
@@ -192,7 +351,7 @@ declare
   v_n int := 0;
 begin
   for t in select * from public.guard_temp_assignments a
-            where a.ended_at is null and a.valid_until <= now() and private.temp_assign_until(a.id) <= now()
+            where a.ended_at is null and private.temp_assign_until(a.id) <= now()
             order by a.guard_id, a.site_id, a.id
   loop
     -- Primero la fila y después mirar si hay otro envío: si lo están mandando otra vez justo ahora, esa fila está tomada y se
@@ -241,50 +400,265 @@ begin
                             'falta_guarda', v_short, 'liberados', v_rel, 'sin_turno', v_noshift);
 end $function$;
 
--- ¿A este guarda ya se le avisó "Ya no vaya" a este puesto? Devuelve la hora del aviso, o null si puede recibirlo.
--- (Isaac, 24 dic 2026.) Causa: el aviso terminaba su cobertura, pero al recibir el servidor solo miraba si está asignado al
--- sitio, y el permiso del enviado sigue vivo hasta 2 h después del turno: llegaba igual, recibía y sacaba al que estaba.
---   Manda su último envío a ESE puesto: si lo mandan otra vez, ese envío nuevo manda. De los demás puestos no dice nada.
---   Se le avisó cuando mandaron a otro en su lugar o cuando el puesto quedó completo sin él. Si él mismo dijo "No puedo
---   llegar", nadie le quitó el puesto: no aplica.
---   No aplica si ya había llegado cuando le avisaron (llegada marcada, inicio de turno o entrada escaneada en ese sitio, o la
---   recepción tocada antes, aunque entre después), si ya tiene el puesto, ni si tiene su propio turno cargado ahí a esa hora.
---   Al guarda fijo del sitio le dura lo que dure el turno que iba a cubrir; a quien vino de otro sitio, lo que dure su permiso.
-create or replace function private.cover_called_off(p_guard uuid, p_post uuid, p_at timestamptz) returns timestamptz
-language sql stable security definer set search_path = '' as $$
-  select t.told
-    from public.site_posts sp
-    left join public.guard_sites gs on gs.site_id = sp.site_id and gs.guard_id = p_guard and gs.active
-    cross join lateral (
-      select e.id, e.shift_id, e.happened_at
-        from public.shift_events e
-        join public.shifts sh on sh.id = e.shift_id
-        cross join lateral (select private.shift_post(sh.id) as post) o
-       where e.event = 'covered' and e.site_id = sp.site_id and e.covered_by = p_guard and e.cover_kind = 'guard'
-         and coalesce(o.post = p_post, true) and (coalesce(gs.temp, false) or sh.ends_at > p_at)
-       order by e.happened_at desc limit 1) e
-    cross join lateral (
-      select min(x.happened_at) as told from public.shift_events x
-       where x.event = 'cover_ended' and x.ref_id = e.id and x.actor_id is distinct from p_guard
-          or x.event = 'covered' and x.shift_id = e.shift_id and x.happened_at > e.happened_at and x.covered_by is distinct from p_guard) t
-   where sp.id = p_post and t.told < p_at
-     and not exists (select 1 from public.shift_events a
-                      where a.event = 'cover_arrived' and a.ref_id = e.id and a.happened_at <= t.told)
-     and not exists (select 1 from public.shift_verifications v
-                      where v.guard_id = p_guard and v.site_id = sp.site_id and v.kind = 'shift_start'
-                        and (v.within_perimeter or v.location_state in ('pending', 'confirmed') or private.site_without_gps(sp.site_id))
-                        and coalesce(v.happened_at, v.created_at) between e.happened_at and t.told)
-     and not exists (select 1 from private.site_entry_scans q
-                      where q.user_id = p_guard and q.site_id = sp.site_id and not q.clock_bad
-                        and q.happened_at between e.happened_at and t.told)
-     and not exists (select 1 from private.post_guards(p_post) g where g.guard_id = p_guard and g.reception_id is not null and g.counts)
-     and not exists (select 1 from public.shifts s
-                      where s.guard_id = p_guard and s.site_id = sp.site_id and not coalesce(s.cancelled, false)
-                        and coalesce(s.notes, '') not like 'Cobertura:%'
-                        and p_at between private.arrival_from(s.starts_at) and s.ends_at
-                        and coalesce(private.shift_post(s.id) = p_post, true))
-$$;
-revoke all on function private.cover_called_off(uuid, uuid, timestamptz) from public, anon, authenticated;
+-- Las dos puertas que mandan a alguien: igual que antes, más la fila del permiso tomada en su lugar del orden de candados.
+CREATE OR REPLACE FUNCTION private.shift_cover_do(p_shift uuid, p_covered_by uuid, p_from timestamp with time zone, p_note text, p_self_ok boolean, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone, p_replace boolean DEFAULT false)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  v_actor text;
+  v_role text := private.alert_actor_role();
+  v_who uuid := coalesce(p_covered_by, v_uid);
+  v_who_name text;
+  v_kind text;
+  v_from timestamptz;
+  v_note text := left(btrim(coalesce(p_note, '')), 300);
+  v_gname text;
+  v_text text;
+  v_ev uuid;
+  v_mins int;
+  v_prev uuid;
+  v_no text;
+  v_sender text;
+  v_at timestamptz;
+  o record;
+  r record;
+begin
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  v_sender := private.cover_sender(v_site.id);
+  if sh.id is null or v_site.id is null or v_sender is null then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Todo lo que cambia quién va a un puesto de este sitio pasa de uno en uno (mandar, cambiar, "No puedo llegar", la
+  -- tarjeta de relevo): si dos tocan casi a la vez, el segundo espera a que el primero termine y decide con lo que ve.
+  -- La hora de la cobertura se toma DESPUÉS de esperar: now() es la hora en que empezó la petición y, si mientras esperaba
+  -- entró un "No puedo llegar" o un cambio, la cobertura quedaría anotada antes que ellos y nacería anulada.
+  perform private.cover_lock(v_site.id);
+  if p_covered_by is not null then perform private.cover_permit_lock(v_site.id, p_covered_by); end if;  -- (PR 224) antes de escribir turnos
+  v_at := clock_timestamp();
+  if v_sender = 'monitor' and (p_covered_by is null or p_covered_by = v_uid) then
+    raise exception 'Monitoreo no cubre en persona: elija a un guarda.' using errcode = '22023';
+  end if;
+  if length(v_note) < 3 then
+    raise exception 'Escriba el motivo (mínimo 3 letras).' using errcode = '22023';
+  end if;
+  -- ¿Se puede cubrir este turno? Lo dice su dueña, igual para una cobertura nueva que para quien cambia su hora.
+  v_no := private.shift_cover_refusal(p_shift);
+  if v_no is not null then
+    raise exception '%', v_no using errcode = '22023';
+  end if;
+  v_from := coalesce(p_from, v_at);
+  if v_from < sh.starts_at or v_from > sh.ends_at then
+    raise exception 'La hora desde la que cubre debe estar dentro del turno.' using errcode = '22023';
+  end if;
+  if v_from > now() + interval '15 minutes' then
+    raise exception 'La hora desde la que cubre no puede ser del futuro.' using errcode = '22023';
+  end if;
+
+  select full_name into v_actor from public.profiles where id = v_uid;
+  if p_covered_by is null and not exists (select 1 from public.profiles x where x.id = v_uid and x.company_id is not null) then
+    raise exception 'El súper administrador no cubre turnos en persona: elija a un guarda.' using errcode = '22023';
+  end if;
+  select full_name into v_who_name from public.profiles where id = v_who and active;
+  if v_who_name is null then
+    raise exception 'Esa persona no está activa.' using errcode = '22023';
+  end if;
+  select full_name into v_gname from public.profiles where id = sh.guard_id;
+  if p_covered_by is null or p_covered_by = v_uid then
+    v_kind := case when v_role = 'supervisor' then 'supervisor' else 'admin' end;
+  else
+    if p_covered_by = sh.guard_id and not p_self_ok then
+      raise exception 'Ese es el guarda del turno. Elija a quien lo cubre.' using errcode = '22023';
+    end if;
+    if not exists (select 1 from public.profiles p
+                    where p.id = p_covered_by and p.active and p.role::text = 'guard' and p.company_id = v_site.company_id) then
+      raise exception 'Solo un guarda de la empresa puede cubrir.' using errcode = '22023';
+    end if;
+    v_kind := 'guard';
+  end if;
+
+  select cover_arrival_minutes into v_mins from public.companies where id = v_site.company_id;
+  if p_eta is not null and (p_eta < now() - interval '1 minute' or p_eta > now() + make_interval(mins => v_mins)) then
+    raise exception 'La hora estimada de llegada debe ser dentro de los próximos % minutos.', v_mins using errcode = '22023';
+  end if;
+  select e.id into v_prev from public.shift_events e
+   where e.event = 'covered' and e.shift_id = p_shift and e.needs_arrival and e.covered_by = v_who
+     and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = p_shift and e2.happened_at > e.happened_at)
+     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id)
+   order by e.happened_at desc limit 1;
+  if v_prev is not null then
+    perform private.cover_link(v_prev, p_shift, p_eta, v_note, true);
+    return;
+  end if;
+
+  -- ¿Ya va alguien en camino a ese puesto? Sin [p_replace] no se le pasa por encima; el código CV001 le dice a la
+  -- pantalla que pregunte "¿Quiere reemplazarlo?" (hint = 'replace') o que solo informe quién va (hint = 'no').
+  if exists (select 1 from private.post_on_way(v_site.id, private.shift_post(p_shift)) w where w.user_id = v_who) then
+    raise exception '% ya va en camino a ese puesto.', coalesce(v_who_name, 'Esa persona') using errcode = '22023';
+  end if;
+  -- A quién le quita el lugar: a quien ya va por este mismo turno (un turno, una cobertura) o, con el cupo del puesto
+  -- lleno, a quien diga la dueña. Mientras quede cupo (R6) y este turno esté libre, a nadie: van los dos.
+  select * into o from private.cover_to_replace(v_site.id, private.shift_post(p_shift), p_shift);
+  if o.event_id is not null then
+    if not o.late and not private.cover_can_replace(v_site.id, o.sent_by, o.sent_role) then
+      raise exception '% ya va en camino a cubrir este puesto%. Solo el supervisor del sitio o la administración pueden cambiarlo.',
+        coalesce(o.name, 'Alguien'), coalesce(' (lo mandó ' || o.sent_name || ')', '')
+        using errcode = 'CV001', hint = 'no';
+    end if;
+    if not o.late and not coalesce(p_replace, false) then
+      raise exception '% ya va en camino a cubrir este puesto.', coalesce(o.name, 'Alguien')
+        using errcode = 'CV001', hint = 'replace';
+    end if;
+    -- Reemplazo confirmado (o quien iba ya no llegó a su hora). Se hace SIEMPRE en el turno que cubría quien iba: ahí la
+    -- cobertura nueva deja sin efecto a la anterior y quien llegó sin señal ANTES del cambio conserva el puesto
+    -- (private.cover_was_first, R18).
+    if o.shift_id <> p_shift then
+      perform private.shift_cover_do(o.shift_id, p_covered_by, null, p_note, true, p_eta, true);
+      return;
+    end if;
+    -- Un turno de cobertura creado al vuelo va a nombre de quien cubre: pasa a quien va ahora.
+    begin
+      update public.shifts set guard_id = v_who
+       where id = p_shift and coalesce(notes, '') like 'Cobertura:%' and guard_id is distinct from v_who;
+    exception when exclusion_violation then
+      raise exception 'Esa persona ya tiene un turno a esa hora. Elija otra persona o termine su turno actual.' using errcode = '22023';
+    end;
+    v_text := coalesce(o.name, 'Quien iba') || ' ya no va a cubrir ' || v_site.name || ': ' || coalesce(v_actor, 'la administración')
+              || ' mandó a ' || v_who_name || '. Motivo: ' || v_note;
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), v_site.company_id, v_site.id, private.shift_post(p_shift), v_uid, v_actor,
+            private.alert_role_label(v_role), 'relevo', left(v_text, 2000), now());
+    insert into public.audit_log (company_id, actor, action, target_user, detail)
+    values (v_site.company_id, v_uid, 'shift_cover_stood_down', o.user_id, v_site.name || ' · ' || v_text);
+    -- Si había dicho "Voy a cubrir yo" en la tarjeta de relevo, ese tramo ya no es suyo.
+    update public.shift_coverages set ended_at = greatest(now(), started_at)
+     where site_id = v_site.id and covering_id = o.user_id and kind = 'supervisor' and ended_at is null
+       and post_id is not distinct from private.shift_post(p_shift);
+    perform private.push_enqueue(o.user_id, v_site.company_id, 'alert',
+      '✋ Ya no vaya a ' || v_site.name,
+      'Va ' || v_who_name || ' en su lugar. Lo cambió ' || coalesce(v_actor, 'la administración') || '.',
+      'cover_off:' || o.event_id::text, jsonb_build_object('site_id', v_site.id, 'shift_id', o.shift_id), interval '12 hours');
+  end if;
+
+  v_ev := private.shift_apply(p_shift, 'covered', 'manual', v_at, v_uid, v_note, null, null, null, null, v_actor, v_role,
+                              null, null, v_who, v_who_name, v_from, v_kind);
+  select cover_arrival_minutes into v_mins from public.companies where id = v_site.company_id;
+  perform private.cover_link(v_ev, p_shift, p_eta, v_note, false);
+
+  -- Una cobertura nueva reemplaza a la anterior: su alerta "no ha llegado" ya no aplica.
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema',
+           resolved_note = 'Se asignó a otra persona para cubrir: ' || coalesce(v_who_name, '?')
+     where a.shift_id = p_shift and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+    returning a.id, a.company_id, a.site_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, null, 'Sistema', 'system', 'resolved',
+            'Caso resuelto · Se asignó a otra persona para cubrir: ' || coalesce(v_who_name, '?'));
+  end loop;
+
+  v_text := 'Cubierto por ' || coalesce(v_who_name, 'otra persona') || ' desde las '
+            || private.hora(v_site.company_id, v_from);
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_site.company_id, v_uid, 'shift_covered', sh.guard_id,
+          v_site.name || ' · turno de ' || coalesce(v_gname, '?') || ' · ' || v_text || ' · en camino · ' || v_note);
+
+  perform private.cover_notify(v_ev, v_site.company_id, 'mark',
+    '🚗 ' || coalesce(v_who_name, 'Alguien') || ' va a cubrir ' || v_site.name,
+    coalesce(v_who_name, 'La persona') || ' va en camino a ' || v_site.name ||
+      case when sh.guard_id = v_who then '' else ' (turno de ' || coalesce(v_gname, '?') || ')' end ||
+      case when p_eta is not null
+           then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || '. Su llegada se marca sola al entrar al sitio.'
+           else '. Tiene ' || v_mins || ' min para llegar; su llegada se marca sola al entrar al sitio.' end,
+    v_site.id, p_shift, v_uid,
+    case when v_who is distinct from v_uid then v_who end);
+
+  -- Cuando manda monitoreo o la administración, el supervisor del sitio se entera con una notificación normal, sin
+  -- alarma: quién lo mandó, a quién, a qué puesto y a qué hora llega (Isaac, 23 dic 2026). Antes solo lo veía si abría
+  -- la alerta. Los supervisores del sitio salen de private.alert_recipients (cada supervisor, sus sitios).
+  if v_role is distinct from 'supervisor' then
+    perform private.push_enqueue(u.id, v_site.company_id, 'alert',
+      '🚗 ' || coalesce(v_who_name, 'Alguien') || ' va a cubrir ' || v_site.name,
+      coalesce(v_actor, 'La administración') || ' (' || private.alert_role_label(v_role) || ') '
+        || case when v_who = v_uid then 'va a cubrir ' else 'mandó a ' || coalesce(v_who_name, 'alguien') || ' a cubrir ' end
+        || coalesce((select sp.name from public.site_posts sp where sp.id = private.shift_post(p_shift)), v_site.name)
+        || case when p_eta is not null then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || '.'
+                else '. Tiene ' || v_mins || ' min para llegar.' end,
+      'cover_sent:' || v_ev::text || ':' || u.id::text,
+      jsonb_build_object('site_id', v_site.id, 'shift_id', p_shift), interval '12 hours')
+    from (select p.id from private.alert_recipients(v_site.company_id, v_site.id) q(id)
+            join public.profiles p on p.id = q.id and p.role::text = 'supervisor'
+           where p.id is distinct from v_uid and p.id is distinct from v_who) u;
+  end if;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.site_cover_open(p_site uuid, p_covered_by uuid, p_until timestamp with time zone, p_note text, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone, p_post uuid DEFAULT NULL::uuid, p_replace boolean DEFAULT false)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_who uuid := coalesce(p_covered_by, v_uid);
+  v_site public.sites%rowtype;
+  v_until timestamptz := coalesce(p_until, now() + interval '8 hours');
+  v_id uuid;
+  v_post uuid := p_post;
+begin
+  select * into v_site from public.sites where id = p_site and active;
+  if v_site.id is null or private.cover_sender(p_site) is null then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if v_until <= now() + interval '15 minutes' or v_until > now() + interval '24 hours' then
+    raise exception 'La hora hasta la que cubre debe ser entre 15 minutos y 24 horas desde ahora.' using errcode = '22023';
+  end if;
+  -- Una web o un APK anterior no dice el puesto: vale el único del sitio, o el único que está pidiendo guarda.
+  if v_post is null then
+    select (array_agg(sp.id))[1] into v_post from public.site_posts sp where sp.site_id = p_site and sp.active having count(*) = 1;
+  end if;
+  if v_post is null then
+    select (array_agg(distinct a.post_id))[1] into v_post from public.alerts a
+     where a.site_id = p_site and a.source in ('relief', 'late_start') and private.relief_case_open(a)
+       and a.cover_state is distinct from 'cubierto' and private.case_needs_guard(a)
+    having count(distinct a.post_id) = 1;
+  end if;
+  -- Si mandar a esta persona le quita el lugar a quien ya iba, la cobertura va en el turno de quien iba (no se abre otro):
+  -- private.shift_cover_do pide ahí la confirmación y hace el cambio.
+  perform private.cover_lock(p_site);
+  if p_covered_by is not null then perform private.cover_permit_lock(p_site, p_covered_by); end if;  -- (PR 224) antes de escribir turnos
+  select o.shift_id into v_id from private.cover_to_replace(p_site, v_post) o where o.user_id is distinct from v_who;
+  if v_id is not null then
+    perform private.shift_cover_do(v_id, p_covered_by, null, p_note, true, p_eta, p_replace);
+    -- La hora "hasta" que se pidió vale también en un cambio: el turno de cobertura de quien iba se alarga hasta ahí.
+    -- (Si quien iba cubría el turno de un guarda, la cobertura es de ese turno y termina con él: la lista lo dice antes
+    -- de guardar, [covers_until], y si se acaba sin que nadie llegue la alerta vuelve a rojo, private.cover_alert_sync.)
+    begin
+      update public.shifts t set ends_at = v_until
+       where t.id = v_id and coalesce(t.notes, '') like 'Cobertura:%' and t.ends_at < v_until;
+    exception when exclusion_violation then
+      raise exception 'Esa persona ya tiene un turno antes de esa hora. Elija una hora más temprana u otra persona.' using errcode = '22023';
+    end;
+    return v_id;
+  end if;
+  begin
+    insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at, grace_minutes, notes, created_by)
+    values (v_site.company_id, p_site, v_post, v_who, now(), v_until, 10,
+            'Cobertura: el sitio estaba sin guarda y sin turno cargado.', v_uid)
+    returning id into v_id;
+  exception when exclusion_violation then
+    raise exception 'Esa persona ya tiene un turno a esa hora. Elija otra persona o termine su turno actual.' using errcode = '22023';
+  end;
+  perform private.shift_cover_do(v_id, p_covered_by, now(), p_note, true, p_eta, p_replace);
+  return v_id;
+end $function$;
 
 CREATE OR REPLACE FUNCTION private.submit_handover_do(p_post_id uuid, p_kind text, p_items jsonb, p_note text, p_device_id uuid, p_shift_id uuid, p_orders_seen boolean, p_lat double precision, p_lng double precision, p_client_id uuid, p_at timestamp with time zone, p_offline boolean)
  RETURNS TABLE(r_id uuid, r_result text, r_severity text, r_detail text)
@@ -323,7 +697,7 @@ declare
   v_desc text;
   v_title text;
   v_result text;
-  v_off timestamptz;
+  v_no text;
 begin
   if p_kind is null or p_kind not in ('delivery', 'reception', 'inventory') then
     raise exception 'tipo de acta inválido' using errcode = '22023';
@@ -336,19 +710,19 @@ begin
   select * into v_site from public.sites where id = v_post.site_id;
 
   if p_kind in ('delivery', 'reception') then
+    -- (PR 224) ¿Este puesto le toca? Se pregunta con el puesto tomado (for update, arriba): si en ese instante lo recibe otro, uno
+    -- de los dos espera y decide con lo que hizo el otro. Va antes que "no asignado": a quien le cancelaron la ida ya se le
+    -- cerró el permiso, y tiene que leer por qué.
+    if p_kind = 'reception' and v_role = 'guard' and v_site.active then
+      v_no := private.post_right_text(v_uid, p_post_id, coalesce(p_at, clock_timestamp()));
+      if v_no is not null then
+        raise exception '%', v_no using errcode = '22023';
+      end if;
+    end if;
     if v_role is distinct from 'guard' or not v_site.active or not exists (
          select 1 from public.guard_sites gs
          where gs.site_id = v_site.id and gs.guard_id = v_uid and gs.active) then
       raise exception 'guarda no asignado a este sitio' using errcode = '42501';
-    end if;
-    -- A quien se le avisó "Ya no vaya" y no había llegado, este puesto ya no le toca. Se pregunta con el puesto tomado (for
-    -- update, arriba): si en ese instante lo recibe otro, uno de los dos espera y decide con lo que hizo el otro.
-    if p_kind = 'reception' then
-      v_off := private.cover_called_off(v_uid, p_post_id, coalesce(p_at, clock_timestamp()));
-      if v_off is not null then
-        raise exception 'No puede recibir %: a las % se le avisó que ya no fuera a cubrir ese puesto. Si lo necesitan ahí, su supervisor tiene que mandarlo otra vez y entonces podrá recibirlo.',
-          v_post.name, private.hora(v_site.company_id, v_off) using errcode = '22023';
-      end if;
     end if;
   elsif not coalesce(private.is_admin_of(v_site.company_id)
                      or (v_role = 'supervisor' and private.sees_site(v_site.id)), false) then
@@ -551,7 +925,192 @@ begin
   return query select v_id, v_result, v_sev, nullif(array_to_string(v_lines, E'\n'), '');
 end $function$;
 
+-- La lista de guardas del sitio: la fila puede nacer mientras se guarda (private.cover_permit_lock la crea al mandar a cubrir).
+-- Buscar primero y guardar después chocaba con ella ("duplicate key"); ahora es una sola orden.
+-- barrera: quita líneas de private.guard_site_put: ninguna regla; el "update y, si no hay, insert" pasa a una sola orden (on conflict)
+CREATE OR REPLACE FUNCTION private.guard_site_put(p_company uuid, p_guard uuid, p_site uuid, p_post uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  if not exists (select 1 from public.sites where id = p_site and company_id = p_company) then
+    raise exception 'Hay un sitio que no es de esta empresa.' using errcode = '22023';
+  end if;
+  if p_post is not null and not exists (
+       select 1 from public.site_posts where id = p_post and site_id = p_site and active) then
+    raise exception 'El puesto elegido no es de ese sitio.' using errcode = '22023';
+  end if;
+  insert into public.guard_sites as g (guard_id, site_id, company_id, active, post_id)
+  values (p_guard, p_site, p_company, true, p_post)
+  on conflict (guard_id, site_id) do update set active = true, post_id = excluded.post_id;
+end $function$;
+
+-- Marcar la llegada de quien cubre: la de siempre (20261223235500). Al guarda enviado, además, tiene que tocarle el puesto a esa
+-- hora según su dueña: la llegada no decide con una regla propia.
+CREATE OR REPLACE FUNCTION private.cover_arrive_do(p_user uuid, p_shift uuid, p_event uuid, p_dist real, p_auto boolean, p_by_phone boolean, p_at timestamp with time zone DEFAULT now(), p_entry text DEFAULT NULL::text, p_holds_post boolean DEFAULT false)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  v_name text;
+  v_role text;
+  v_id uuid;
+  v_hm text;
+  u uuid;
+  -- Cómo se marcó, cuando no hay una ubicación que lo pruebe.
+  v_how text := case p_entry when 'qr' then 'con el QR de la entrada' when 'no_qr' then 'sin leer el QR de la entrada' when 'post' then 'al recibir el puesto' else 'con el botón, sin GPS' end;
+  r record;
+begin
+  -- (PR 213) El candado del sitio, antes que nada, y ya con él volver a mirar que esa cobertura siga en pie: mientras
+  -- esperaba, a esta persona la pudieron cambiar por otra o pudo avisar "No puedo llegar". Sin esto quedaba contada en
+  -- el puesto junto a la nueva en camino, y el caso se cerraba solo.
+  -- (PR 221) Quien recibe el puesto ya tiene tomada la fila de ese puesto: ese es su lugar en el mismo orden (todo el que
+  -- toma el candado del sitio pide después esa fila), así que no vuelve a pedir el candado; pedirlo ahí se interbloquea.
+  if not p_holds_post then perform private.cover_lock((select s.site_id from public.shifts s where s.id = p_shift)); end if;
+  if not private.cover_open(p_event) then
+    return false;
+  end if;
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  -- El teléfono reporta sin sesión: el rol sale de la persona (las mismas palabras de private.alert_actor_role).
+  select x.full_name, case x.role::text when 'supervisor' then 'supervisor' when 'guard' then 'guard' else 'admin' end
+    into v_name, v_role from public.profiles x where x.id = p_user;
+  if v_role = 'guard' and not exists (select 1 from private.post_right(p_user, sh.site_id, private.shift_post(p_shift), p_at) q where q.ok) then
+    return false;
+  end if;
+  if v_role <> 'guard' then
+    -- Una persona, un puesto: si seguía cubriendo otro, ese queda sin ella desde ahora.
+    perform private.cover_leave(p_user, c.post_id, 'Pasó a cubrir otro puesto.')
+      from (select distinct k.post_id from private.my_covers(p_user) k where k.post_id is distinct from private.shift_post(p_shift)) c;
+    -- Empieza otra cobertura: lo que se sabía de la anterior (y si la reportaba el teléfono) ya no vale.
+    delete from private.cover_presence where user_id = p_user;
+    perform private.cover_presence_set(p_user, sh.site_id, now(), true, p_dist, p_by_phone);
+  end if;
+
+  v_id := private.shift_apply(p_shift, 'cover_arrived', case when p_dist is not null then 'app' when p_entry = 'qr' then 'qr' else 'manual' end, p_at, p_user,
+    case when p_dist is null then 'Llegó al sitio (' || v_how || ').' else 'Llegó al sitio, a ' || round(p_dist) || ' m del punto' || case when p_auto then ' (lo marcó su teléfono al entrar)' else '' end || '.' end, null, p_event, null, null, v_name, v_role, null, p_event);
+  if v_id is null then
+    return false;
+  end if;
+  v_hm := private.hora(v_site.company_id, p_at);
+
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema',
+           resolved_note = coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm
+     where a.shift_id = p_shift and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+    returning a.id, a.company_id, a.site_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, null, 'Sistema', 'system', 'resolved',
+            'Caso resuelto · ' || coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm);
+  end loop;
+
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_site.company_id, p_user, 'shift_cover_arrived', p_user,
+          v_site.name || ' · llegó a cubrir a las ' || v_hm || coalesce(' a ' || round(p_dist) || ' m', ' (' || v_how || ')'));
+  -- "Ya está en…" le llega a monitoreo y a quien lo mandó, que son quienes esperan la noticia. A la administración ya no
+  -- (Isaac, 24 dic 2026: "de tantos avisos terminará silenciando el teléfono"); lo ve en su panel y en el caso.
+  for u in
+    select p.id from public.profiles p
+     where p.company_id = v_site.company_id and p.active and p.id is distinct from p_user
+       and (p.role::text = 'monitoreo' or p.id = (select e.actor_id from public.shift_events e where e.id = p_event))
+  loop
+    perform private.push_enqueue(u, v_site.company_id, 'alert',
+      left('✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name, 120),
+      'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
+      'cover_arrive:' || v_id::text || ':' || u::text,
+      jsonb_build_object('site_id', v_site.id, 'shift_id', p_shift), interval '12 hours');
+  end loop;
+  return true;
+end $function$;
+
 -- La foto guardada (la lista de turnos la lee) se calcula otra vez con la regla nueva, solo donde puede cambiar: las coberturas y
 -- los turnos cargados con una salida poco antes de su hora. Ningún hecho se borra ni se cambia.
 select count(*) from (select private.shift_snapshot_refresh(sh.id) from public.shifts sh
   where sh.notes like 'Cobertura:%' or private.shift_cut(sh.id) >= private.arrival_from(sh.starts_at) order by sh.id) x;
+
+-- barrera: quita líneas de public.report_rejected_op: el motivo se limpia arriba (v_why) para que no salga con doble punto; y quien ya no tiene el permiso temporal también puede avisar que intentó recibir
+CREATE OR REPLACE FUNCTION public.report_rejected_op(p_id uuid, p_site_id uuid, p_kind text, p_label text, p_error text, p_happened_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_retrying boolean DEFAULT false)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_retry boolean := coalesce(p_retrying, false);
+  v_site public.sites%rowtype;
+  v_alert uuid;
+  v_title text;
+  v_detail text;
+  v_why text := coalesce(nullif(regexp_replace(btrim(coalesce(p_error, '')), '[.[:space:]]+$', ''), ''), 'sin motivo');
+begin
+  if p_id is null then
+    raise exception 'falta el identificador' using errcode = '22023';
+  end if;
+  if private.user_role() is distinct from 'guard' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select a.id into v_alert from public.alerts a
+   where a.source = 'other' and (a.source_id = p_id or v_retry and a.source_id = private.op_retry_key(p_id));
+  if v_alert is not null then
+    return v_alert;
+  end if;
+  select s.* into v_site from public.sites s
+    join public.guard_sites gs on gs.site_id = s.id
+   where s.active and gs.guard_id = v_uid and (p_site_id is null or s.id = p_site_id)
+     -- (PR 224) o lo mandaron ahí y su permiso ya se cerró: que lo haya intentado también tiene que quedar anotado.
+     and (gs.active or exists (select 1 from public.guard_temp_assignments a
+                                where a.guard_id = v_uid and a.site_id = s.id and a.valid_until > now() - interval '24 hours'))
+   order by (s.id = p_site_id) desc nulls last, gs.active desc
+   limit 1;
+  if not found then
+    raise exception 'guarda no asignado a este sitio' using errcode = '42501';
+  end if;
+  v_title := left(case when v_retry then 'Todavía no se guarda: ' when coalesce(p_error, '') like '%teléfono no registrado%' then 'Teléfono no registrado: '
+                       else 'No se guardó: ' end
+                  || coalesce(nullif(btrim(p_label), ''), coalesce(p_kind, 'registro'))
+                  || ' de ' || coalesce((select p.full_name from public.profiles p where p.id = v_uid), 'un guarda'), 120);
+  v_detail := left(case when v_retry then 'El sistema falla al guardarlo desde hace más de 10 minutos. El teléfono lo sigue intentando; si entra, este aviso se cierra solo'
+                        else 'El teléfono del guarda lo envió pero no quedó guardado. Motivo: ' || v_why end
+                   || coalesce('. Hora del teléfono: ' || private.hora(v_site.company_id, p_happened_at), '')
+                   || '. Llame al guarda para confirmar qué pasó.', 500);
+  -- (PR 224) Insiste en recibir un puesto que no le toca (private.post_right). El motivo dice el puesto y la hora del aviso:
+  -- mientras sea el mismo, es el mismo hecho. Un solo aviso; los demás intentos se anotan en él, sin sonar otra vez.
+  if not v_retry and v_why like 'No puede recibir %' then
+    perform pg_advisory_xact_lock(hashtextextended('rejected-op:' || v_uid::text, 0));
+    select a.id into v_alert from public.alerts a
+     where a.guard_id = v_uid and a.site_id = v_site.id and a.source = 'other' and a.title like 'No se guardó: %'
+       and position('Motivo: ' || v_why || '.' in a.detail) > 0 and a.created_at > now() - interval '24 hours'
+     order by a.created_at desc limit 1;
+    if v_alert is not null then
+      insert into public.alert_messages (id, company_id, alert_id, site_id, author_name, author_role, kind, body)
+      values (md5(p_id::text || '|again')::uuid, v_site.company_id, v_alert, v_site.id, 'Sistema', 'system', 'timeline',
+              coalesce((select p.full_name from public.profiles p where p.id = v_uid), 'El guarda') || ' volvió a tocar "Recibir" a las '
+              || private.hora(v_site.company_id, coalesce(p_happened_at, now())) || ' y tampoco se aceptó, por el mismo motivo.')
+      on conflict (id) do nothing;
+      return v_alert;
+    end if;
+  end if;
+  if not v_retry then
+    -- Se había avisado que se seguía intentando y nadie lo ha cerrado: el mismo aviso pasa a ser el rechazo.
+    update public.alerts a set source_id = p_id, title = v_title, detail = v_detail
+     where a.source = 'other' and a.source_id = private.op_retry_key(p_id) and a.guard_id = v_uid and private.relief_case_open(a)
+    returning a.id into v_alert;
+    if v_alert is not null then
+      return v_alert;
+    end if;
+  end if;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (v_site.company_id, v_site.id, v_uid, 'other', case when v_retry then private.op_retry_key(p_id) else p_id end, 'orange', v_title, v_detail)
+  on conflict (source, source_id) do nothing
+  returning id into v_alert;
+  return v_alert;
+end $function$;

@@ -7,6 +7,9 @@
 #   P2. Lo mandan justo cuando entra, atrasada, la salida de su puesto anterior: se acepta y esa salida no es de la cobertura.
 #   P3. Lo mandan justo cuando la administración le cierra el turno: nadie recibe "deadlock", se acepta y recibe.
 #   P4. Dos sitios mandan al mismo guarda a la vez: gana uno; en el otro sitio no le queda permiso.
+#   P5. Lo mandan justo cuando la administración guarda la lista de guardas del sitio: nadie recibe "deadlock" y los dos entran.
+#   P5b. Sin azar: quien manda espera la fila del permiso SIN tener tomados los turnos de la empresa (orden único de candados,
+#        PR 225: sitio, puestos, asignaciones, turnos). Se ve en que, mientras espera, otra persona puede dar de alta un turno.
 set -u
 DB="${1:?falta la url de la base}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"
@@ -111,5 +114,28 @@ for i in $(seq "$VUELTAS"); do
   [ "$n$m$y" = "111/1" ] || malos="$malos [$n $m $y $(cat "$TMP/a" "$TMP/b" | tr '\n' ' ')]"
 done
 t "P4 $VUELTAS veces dos sitios lo mandan a la vez: gana uno y solo ahí tiene permiso${malos}" "$([ -z "$malos" ] && echo 1)"
+
+lista() { echo "select public.set_site_guards('$S', '$1'::jsonb)::text as x"; }
+malos=""
+for i in $(seq "$VUELTAS"); do
+  sitio $((i % 2))
+  A="$(q -c "select guard_id from public.guard_sites where site_id = '$S' and guard_id <> '$PEDRO' limit 1")"
+  # La lista trae a Pedro (si no lo trae, la administración lo está quitando del sitio, y eso manda).
+  L="[{\"guard_id\":\"$PEDRO\"},{\"guard_id\":\"$A\"}]"
+  como "$ADM" "$(espera)" "$(lista "$L")" > "$TMP/a" & como "$SUP" "$(espera)" "$(manda "$S" "$GARITA" "$PEDRO")" > "$TMP/b"; wait
+  x="$(cat "$TMP/a")|$(cat "$TMP/b")|$(recibe)"; [ "$x" = "ok|ok|ok" ] || malos="$malos [$x]"
+done
+t "P5 $VUELTAS cruces de mandarlo con guardar la lista de guardas del sitio: los dos entran y recibe${malos}" "$([ -z "$malos" ] && echo 1)"
+
+vencido
+OTRO="$S"; read -r OP OG <<<"$(q -c "select sp.id || ' ' || gs.guard_id from public.site_posts sp join public.guard_sites gs on gs.site_id = sp.site_id and gs.guard_id <> '$PEDRO' where sp.site_id = '$S' limit 1")"
+sitio 1
+como "$ADM" 0 "$(lista "[{\"guard_id\":\"$PEDRO\"}]") \gset z_
+select pg_sleep(3) as y" > "$TMP/a" &
+sleep 0.7; como "$SUP" 0 "$(manda "$S" "$GARITA" "$PEDRO")" > "$TMP/b" &
+sleep 1.4; c="$(q -c "set statement_timeout = '700ms'" -c "insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values ('$CO', '$OTRO', '$OP', '$OG', now() + interval '20 days', now() + interval '20 days 8 hours')" | grep ERROR || echo ok)"
+wait
+x="$(cat "$TMP/a")|$(cat "$TMP/b")|$c|$(recibe)"
+t "P5b mientras espera que se guarde la lista no frena los turnos de los demás; después entra y recibe [$x]" "$([ "$x" = "ok|ok|ok|ok" ] && echo 1)"
 
 echo "INFORME:$r"

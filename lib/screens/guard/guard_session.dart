@@ -567,6 +567,14 @@ class UnconfirmedMove {
       : 'Cambio de puesto sin confirmar · para su empresa sigue en $has';
 }
 
+/// Lo que lee el guarda cuando su acta (recibir o entregar) no se aceptó: el motivo del servidor y qué hacer. Si el puesto no le toca
+/// ("No puede recibir …", private.reception_refusal en el servidor) el motivo ya dice qué hacer, y repetirlo no sirve de nada.
+String receptionRefusedText(String? why) {
+  final reason = (why ?? '').trim();
+  if (reason.startsWith('No puede recibir ')) return '$reason\nLlame a su supervisor.';
+  return '${reason.isEmpty ? '' : '$reason\n'}Avise a su supervisor y vuelva a intentarlo.';
+}
+
 /// Lo que lee el guarda cuando su "Cambiar de puesto" no se aceptó: el motivo del servidor (si lo dio), qué puesto tiene ahora y
 /// qué hacer. [has]: el puesto que conserva (null: ninguno).
 String moveRefusedText({required String from, required String to, required String? has, String? why}) {
