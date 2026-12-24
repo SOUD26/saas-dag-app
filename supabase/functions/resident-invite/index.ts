@@ -2,7 +2,7 @@
 // Sin sesión: crea la cuenta con correo + contraseña. Con sesión de Google (sin perfil): liga esa cuenta.
 // La validez del enlace, la casa y el perfil los decide SQL (redeem_member_invite, solo service_role).
 // verify_jwt = false: el enlace de un solo uso (192 bits) es la credencial.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
