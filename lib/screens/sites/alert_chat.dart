@@ -15,6 +15,7 @@ import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
+import 'call_confirm.dart';
 import 'alert_cover.dart';
 import 'case_panel.dart';
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
@@ -614,8 +615,14 @@ class _AlertChatPageState extends State<AlertChatPage> {
     widget.onChanged?.call();
   }
 
-  Future<void> _respond(String kind, {String? note}) async {
-    DateTime? eta;
+  /// "Hablé con él: está en el puesto": en "Sin señales" pregunta por qué no reporta y cuánto se espera.
+  Future<void> _callConfirm() async {
+    if (!alertAsksCallReason(_alert)) return _respond('call_ok');
+    final r = await askCallReason(context);
+    if (r != null && mounted) await _respond(r.kind, note: r.note, eta: r.eta);
+  }
+
+  Future<void> _respond(String kind, {String? note, DateTime? eta}) async {
     // "Voy en camino" es un compromiso: siempre lleva hora. Sin hora no frena nada.
     if (kind == 'on_way' && _role != 'monitor' && _alert?['cover_state'] == null) {
       eta = await askArrivalEta(context, presence: alertNeedsPresence(_alert));
@@ -845,7 +852,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                           key: const Key('alert-call-ok'),
                           avatar: const Icon(Icons.phone_in_talk_rounded, size: 18),
                           label: const Text('Hablé con él: está en el puesto', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                          onPressed: _busy ? null : () => _respond('call_ok'),
+                          onPressed: _busy ? null : _callConfirm,
                         ),
                       ),
                     for (final e in _quickFor(a))

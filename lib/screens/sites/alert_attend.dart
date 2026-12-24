@@ -14,7 +14,7 @@ import '../../util/clock.dart';
 // en pantalla (en camino / tomada / en el sitio / no llegó a la hora). La lógica vive en el servidor
 // (alert_respond, alert_arrive, attend_tick); aquí solo se muestra y se piden la hora y el GPS.
 
-const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at, attend_since, call_confirmed_at';
+const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at, attend_since, call_confirmed_at, call_reason';
 
 /// Filtro para las listas: lo rojo/naranja y también lo que alguien ya tomó (amarillo) sigue visible.
 const attendOrFilter = 'severity.in.(red,orange,yellow),cover_state.in.(en_camino,tarde,cubierto),attend_state.in.(en_camino,tomada,en_sitio,tarde)';
@@ -32,8 +32,13 @@ bool alertNeedsPresence(Map<String, dynamic>? a) =>
     const ['late_start', 'relief', 'other', 'round', 'verification', 'handover', 'overstay', 'curfew'].contains(a['source']);
 
 /// ¿Lo que la frena es una llamada que confirmó que el guarda está en el puesto? (falta que el teléfono lo compruebe)
-bool alertCallHold(Map<String, dynamic>? a) =>
-    a != null && a['attend_state'] == 'tomada' && a['call_confirmed_at'] != null && a['call_confirmed_at'] == a['attend_since'];
+bool alertCallHold(Map<String, dynamic>? a) => a?['attend_state'] == 'tomada' && _lastWasCall(a);
+
+/// ¿El último compromiso de la alerta fue esa llamada? (vigente o ya vencido)
+bool _lastWasCall(Map<String, dynamic>? a) => a?['call_confirmed_at'] != null && a?['call_confirmed_at'] == a?['attend_since'];
+
+/// ¿El guarda contestó que se quedó sin internet? (contrato de alertas, N9)
+bool _noData(Map<String, dynamic>? a) => a?['call_reason'] == 'sin_internet';
 
 /// ¿Se ofrece "Hablé con él: está en el puesto"? Solo donde el teléfono del guarda puede comprobarlo después, una vez por
 /// alerta y si nadie se comprometió ya (igual que public.alert_respond con 'call_ok' en el servidor).
@@ -56,6 +61,8 @@ String? attendSummary(Map<String, dynamic> a) {
       return 'Lo atiende a distancia: $name';
     case 'en_camino':
       return 'En camino: $name${eta.isEmpty ? '' : ' · llega $eta'}';
+    case 'tomada' when alertCallHold(a) && _noData(a):
+      return 'Sin internet, confirmado por llamada: $name${eta.isEmpty ? '' : ' · espera hasta las $eta'}';
     case 'tomada' when alertCallHold(a):
       return 'Confirmado por llamada: $name${eta.isEmpty ? '' : ' · falta el teléfono antes de $eta'}';
     case 'tomada':
@@ -64,6 +71,8 @@ String? attendSummary(Map<String, dynamic> a) {
       return 'En el sitio: $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}';
     case 'tarde' when a['source'] == 'panic':
       return 'Volvió a sonar: nadie marcó la llegada';
+    case 'tarde' when _lastWasCall(a):
+      return 'Volvió a rojo: $name lo confirmó por llamada y el teléfono sigue sin reportar';
     case 'tarde':
       return 'Volvió a rojo: $name no cumplió a tiempo';
   }
@@ -159,7 +168,17 @@ Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = 
     'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
     'tarde' when a?['source'] == 'panic' =>
       (Icons.warning_amber_rounded, AppColors.danger, 'El pánico volvió a sonar: nadie marcó "Llegué al sitio" a tiempo.'),
+    'tarde' when _lastWasCall(a) => (
+        Icons.warning_amber_rounded,
+        AppColors.danger,
+        '$name confirmó por llamada que el guarda está en el puesto${_noData(a) ? ' sin internet' : ''}, pero su teléfono sigue sin reportar. La alerta suena otra vez: vaya o mande a alguien.'
+      ),
     'tarde' => (Icons.warning_amber_rounded, AppColors.danger, '$name no cumplió a tiempo. La alerta volvió a rojo y suena otra vez.'),
+    'tomada' when alertCallHold(a) && _noData(a) => (
+        Icons.signal_wifi_off_rounded,
+        kYellow,
+        'Sin internet, confirmado por llamada. $name habló con el guarda: está en el puesto. Se espera a su teléfono${eta.isEmpty ? '' : ' hasta las $eta'}. Si no reporta, vuelve a sonar.'
+      ),
     'tomada' when alertCallHold(a) => (
         Icons.phone_in_talk_rounded,
         kYellow,

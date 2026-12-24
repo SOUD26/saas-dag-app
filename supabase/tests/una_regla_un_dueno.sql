@@ -390,6 +390,9 @@ begin
   r := pg_temp.t(r, 'R12c solo private.alert_climb sube una alerta por reloj' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('\mmonitor_at\s*=[^=]', array['private.alert_climb']);
   r := pg_temp.t(r, 'R12d solo private.alert_climb pasa una alerta a monitoreo' || coalesce(' (' || v || ')', ''), v is null);
+  -- La llamada que confirma (N8 y N9): quién la acepta y cuánto espera se decide en un solo lugar.
+  v := pg_temp.usan('\mcall_(confirmed_at|reason)\s*=[^=]\s*(now\(\)|case|'')', array['public.alert_respond', 'private.attend_tick', 'private.silent_cause_text']);
+  r := pg_temp.t(r, 'R12h la llamada que confirma tiene una sola puerta, public.alert_respond' || coalesce(' (' || v || ')', ''), v is null);
   -- Compromiso caído: una sola dueña cuenta las caídas y decide a quién le suena.
   v := pg_temp.usan('\mhold_fails\s*=[^=]', array['private.alert_hold_failed']);
   r := pg_temp.t(r, 'R12e solo private.alert_hold_failed cuenta un compromiso caído' || coalesce(' (' || v || ')', ''), v is null);

@@ -632,5 +632,30 @@ begin
   r := pg_temp.t(r, 'O2 pedirla a mano con una fila ajena no entrega nada', public.alert_return_card(fila) is null);
   reset role;
 
+  -- ===== S. "Sin internet, confirmado por llamada" (N9): el teléfono vuelve antes de la hora elegida =====
+  delete from public.alert_returns where guard_id = g;
+  al := pg_temp.corte(g, co, s, 39);
+  r := pg_temp.t(r, 'S1 antes de llamar, la alerta dice que no se sabe la causa',
+    (select a.detail like '%No se sabe la causa: llame al guarda.' from public.alerts a where a.id = al));
+  perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  perform public.alert_respond(al, 'call_no_data', 'Se queda, le recargo saldo', now() + interval '60 minutes');
+  reset role;
+  delete from public.push_outbox where company_id = co;
+  n := private.presence_tick(); n := private.presence_tick(); n := private.case_escalate_tick(); n := private.attend_tick();
+  r := pg_temp.t(r, 'S2 mientras se espera, sigue la misma alerta amarilla, callada, y ya dice la causa',
+    (select a.severity = 'yellow' and private.alert_status(a) = 'tomada' and a.detail like '%Contestó la llamada: se quedó sin internet.'
+       from public.alerts a where a.id = al)
+    and (select count(*) = 1 from public.alerts a where a.guard_id = g and a.source = 'presence' and a.case_state <> 'closed')
+    and not exists (select 1 from public.push_outbox o where o.company_id = co and o.kind = 'alert'));
+  j := pg_temp.vuelve(g, jsonb_build_object('v', 1, 'reason', 'sin_internet', 'from', now() - interval '38 minutes', 'to', now(), 'battery', 60));
+  r := pg_temp.t(r, 'S3 el teléfono vuelve a reportar: la causa termina sola, sin esperar la hora',
+    (select private.alert_status(a) = 'volvio_sola' and private.alert_cause_over(a) from public.alerts a where a.id = al));
+  update public.alerts set attend_eta = now() - interval '1 minute' where id = al;
+  n := private.attend_tick(); n := private.case_escalate_tick();
+  r := pg_temp.t(r, 'S4 y al llegar la hora elegida no vuelve a rojo ni suena',
+    (select a.severity = 'yellow' and private.alert_status(a) = 'volvio_sola' and a.case_state = 'open' from public.alerts a where a.id = al)
+    and not exists (select 1 from public.push_outbox o where o.company_id = co and o.kind = 'alert' and o.user_id <> g));
+
   raise exception E'\nINFORME:%', r;
 end $$;

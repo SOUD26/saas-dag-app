@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/admin/escalation_card.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
+import 'package:saas_dag_app/screens/sites/call_confirm.dart';
 import 'package:saas_dag_app/theme.dart';
 
 import 'support/layout_check.dart';
@@ -86,6 +87,87 @@ void main() {
       final voy = {...llamada, 'attend_since': '2026-12-24T08:40:00Z'};
       expect(alertCallHold(voy), isFalse);
       expect(attendSummary(voy), startsWith('Tomada por Sahir'));
+    });
+
+    final sinInternet = {
+      ...sinSenales,
+      'title': 'Sin señales del guarda',
+      'attend_state': 'tomada',
+      'attend_name': 'Sahir',
+      'attend_eta': '2026-12-24T09:10:00Z',
+      'attend_since': '2026-12-24T08:10:00Z',
+      'call_confirmed_at': '2026-12-24T08:10:00Z',
+      'call_reason': 'sin_internet',
+    };
+
+    test('sin internet: la fila dice por qué se espera y hasta qué hora; vencida, que el teléfono no reportó', () {
+      expect(attendSummary(sinInternet), startsWith('Sin internet, confirmado por llamada: Sahir · espera hasta las '));
+      final vencida = {...sinInternet, 'attend_state': 'tarde'};
+      expect(attendSummary(vencida), 'Volvió a rojo: Sahir lo confirmó por llamada y el teléfono sigue sin reportar');
+      expect(alertCanCallConfirm(vencida), isFalse, reason: 'no se renueva');
+      // Si después alguien dijo "voy" y no llegó, el que falló es él, no la llamada.
+      expect(attendSummary({...vencida, 'attend_name': 'Ana', 'attend_since': '2026-12-24T09:20:00Z'}), 'Volvió a rojo: Ana no cumplió a tiempo');
+    });
+
+    test('el motivo solo se pregunta en "Sin señales"', () {
+      expect(alertAsksCallReason(sinInternet), isTrue);
+      expect(alertAsksCallReason({...sinInternet, 'title': 'Guarda fuera del puesto'}), isFalse);
+      expect(alertAsksCallReason({...sinInternet, 'source': 'panic'}), isFalse);
+    });
+
+    testWidgets('las tarjetas de espera y de vencida se leen a 360 y 1280 px', (tester) async {
+      await checkLayout(tester, () => Column(children: [attendCard(sinInternet), attendCard({...sinInternet, 'attend_state': 'tarde'})]),
+          label: 'Sin internet', afterPump: (tester) async {
+        expect(find.textContaining('Se espera a su teléfono hasta las '), findsOneWidget);
+        expect(find.textContaining('está en el puesto sin internet, pero su teléfono sigue sin reportar'), findsOneWidget);
+      });
+    });
+
+    Future<void> abrir(WidgetTester tester, void Function(CallAnswer?) onAnswer) async {
+      await tester.pumpWidget(MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () async => onAnswer(await askCallReason(c)), child: const Text('abrir'))))));
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('la hoja: sin motivo no se confirma; sin internet exige comentario y manda el tiempo elegido', (tester) async {
+      CallAnswer? r;
+      await abrir(tester, (v) => r = v);
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+      expect(find.text('Elija el motivo'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('call-no-data')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('60 min'));
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Escriba qué le dijo y qué acordaron.'), findsOneWidget);
+      expect(r, isNull);
+      await tester.enterText(find.byKey(const Key('call-note')), 'Le recargo saldo');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(r?.kind, 'call_no_data');
+      expect(r?.note, 'Le recargo saldo');
+      expect(r!.eta!.difference(DateTime.now()).inMinutes, inInclusiveRange(58, 60));
+    });
+
+    testWidgets('la hoja: otro motivo es la llamada de 15 minutos', (tester) async {
+      CallAnswer? r;
+      await abrir(tester, (v) => r = v);
+      await tester.tap(find.byKey(const Key('call-other')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Se espera 15 minutos'), findsOneWidget);
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(r, (kind: 'call_ok', note: null, eta: null));
+    });
+
+    testWidgets('la hoja con el motivo elegido se lee a 360 y 1280 px', (tester) async {
+      await checkLayout(tester, () => Theme(data: buildTheme(), child: const CallReasonDialog()), label: 'Motivo de la llamada',
+          afterPump: (tester) async {
+        await tester.tap(find.byKey(const Key('call-no-data')));
+        await tester.pump();
+      });
     });
   });
 }

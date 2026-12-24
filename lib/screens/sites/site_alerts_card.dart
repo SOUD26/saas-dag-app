@@ -47,6 +47,7 @@ const _respLabel = {
   'help': 'Envío apoyo / aviso a la PNC',
   'on_way': 'Voy en camino',
   'call_ok': 'Confirmado por llamada',
+  'call_no_data': 'Sin internet, confirmado por llamada',
   'text': 'Mensaje',
 };
 
@@ -169,7 +170,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
     final kind = a['response_kind'];
     // Solo un compromiso con hora la saca de "por atender": un "Entendido" queda anotado y nada más.
-    if (kind != 'on_way' && kind != 'call_ok') return _Part.pending;
+    if (!const ['on_way', 'call_ok', 'call_no_data'].contains(kind)) return _Part.pending;
     final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
     final at = DateTime.tryParse(a['response_at'] as String? ?? '');
     return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;

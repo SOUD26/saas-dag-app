@@ -67,12 +67,16 @@ alter table public.alerts
   add column if not exists monitor_at timestamptz,
   add column if not exists step_at timestamptz,
   add column if not exists hold_fails int not null default 0,
-  add column if not exists call_confirmed_at timestamptz;
+  add column if not exists call_confirmed_at timestamptz,
+  add column if not exists call_reason text;
+alter table public.alerts drop constraint if exists alerts_call_reason_check;
+alter table public.alerts add constraint alerts_call_reason_check check (call_reason is null or call_reason = 'sin_internet');
+comment on column public.alerts.call_reason is 'Por qué el teléfono no reporta, según la llamada que confirmó al guarda en el puesto. sin_internet: el supervisor o monitoreo eligió cuánto esperar (hasta private.call_wait_max_minutes). Vacío: llamada sin ese motivo.';
 comment on column public.alerts.hold_fails is 'Cuántas veces se cayó un compromiso en esta alerta (dijo "voy" y no llegó, "No puedo llegar", llamada que el teléfono no confirmó). A la segunda sube directo al administrador.';
 comment on column public.alerts.call_confirmed_at is 'Cuándo alguien confirmó por llamada que el guarda está en el puesto. Vale una sola vez por alerta.';
 alter table public.alerts drop constraint if exists alerts_response_kind_check;
 alter table public.alerts add constraint alerts_response_kind_check
-  check (response_kind = any (array['ack', 'calling', 'help', 'on_way', 'text', 'call_ok']));
+  check (response_kind = any (array['ack', 'calling', 'help', 'on_way', 'text', 'call_ok', 'call_no_data']));
 comment on column public.alerts.monitor_at is 'Cuándo pasó a monitoreo (paso 2 de la escalera). Vacío: sigue con los supervisores del sitio.';
 comment on column public.alerts.step_at is 'Desde cuándo corre el paso en que va. Vacío: desde que nació.';
 
@@ -401,6 +405,9 @@ end $$;
 -- Cuánto frena la llamada que confirma (Isaac, 24 dic: 15 minutos, una sola vez).
 create or replace function private.call_confirm_minutes() returns int
 language sql immutable set search_path = '' as $$ select 15 $$;
+-- Y si el guarda contestó que se quedó sin internet, hasta cuánto puede esperar quien llamó (Isaac, 24 dic: una hora).
+create or replace function private.call_wait_max_minutes() returns int
+language sql immutable set search_path = '' as $$ select 60 $$;
 
 -- "Entendido", "Lo llamo ahora", "Envío apoyo" y un mensaje: quedan escritos y callan el teléfono de quien los tocó.
 -- No cambian el color ni frenan nada. Solo "Voy en camino" (nombre y hora) compromete.
@@ -422,8 +429,9 @@ declare
   v_text text;
   v_guard text;
   v_msg uuid;
+  v_call boolean := p_kind in ('call_ok', 'call_no_data'); -- la llamada que confirma, con o sin el motivo "sin internet"
 begin
-  if p_kind not in ('ack', 'calling', 'help', 'on_way', 'text', 'call_ok') then
+  if p_kind not in ('ack', 'calling', 'help', 'on_way', 'text', 'call_ok', 'call_no_data') then
     raise exception 'respuesta inválida' using errcode = '22023';
   end if;
   if p_kind = 'text' and v_note is null then
@@ -437,7 +445,7 @@ begin
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   -- "Hablé con él: está en el puesto". Solo donde el teléfono del guarda puede comprobarlo después, una vez por alerta.
-  if p_kind = 'call_ok' then
+  if v_call then
     if a.source <> 'presence' or a.guard_id is null or a.resolved_at is not null or a.case_state = 'closed'
        or private.alert_level(a) not in ('red', 'orange') then
       raise exception 'Esta alerta no se confirma por llamada.' using errcode = '22023';
@@ -449,6 +457,18 @@ begin
       raise exception 'Ya hay alguien atendiendo esta alerta.' using errcode = '22023';
     end if;
   end if;
+  -- "Se quedó sin internet": solo explica un teléfono que no reporta, y quien llamó dice cuánto espera y qué acordaron.
+  if p_kind = 'call_no_data' then
+    if private.alert_kind(a) <> 'sin_senales' then
+      raise exception 'El motivo "sin internet" solo vale en "Sin señales del guarda".' using errcode = '22023';
+    end if;
+    if v_note is null then
+      raise exception 'Escriba qué le dijo el guarda y qué acordaron.' using errcode = '22023';
+    end if;
+    if p_eta is null or p_eta <= now() or p_eta > now() + make_interval(mins => private.call_wait_max_minutes() + 1) then
+      raise exception 'Elija cuánto esperar: hasta % minutos.', private.call_wait_max_minutes() using errcode = '22023';
+    end if;
+  end if;
   -- La misma persona repite un botón: nada nuevo. Otra persona que también la vio sí queda anotada, y un mensaje escrito
   -- se guarda siempre, aunque diga lo mismo ("Ayuda", "Ayuda"; S10).
   if a.response_kind = p_kind and a.response_by is not distinct from v_uid
@@ -456,7 +476,8 @@ begin
   select full_name into v_name from public.profiles where id = v_uid;
   v_label := case p_kind when 'on_way' then 'Voy en camino' when 'calling' then 'Lo llamo ahora'
                          when 'help' then 'Envío apoyo' when 'text' then 'Mensaje'
-                         when 'call_ok' then 'Hablé con él: está en el puesto' else 'Entendido' end;
+                         when 'call_ok' then 'Hablé con él: está en el puesto'
+                         when 'call_no_data' then 'Sin internet, confirmado por llamada' else 'Entendido' end;
   update public.alerts
      set response_kind = p_kind, response_by = v_uid, response_name = v_name,
          response_note = v_note, response_at = now()
@@ -492,17 +513,20 @@ begin
   end if;
 
   -- ---- La llamada que confirma: frena con nombre y hora, una vez, hasta que el teléfono lo compruebe ----
-  if p_kind = 'call_ok' then
+  if v_call then
     select p.full_name into v_guard from public.profiles p where p.id = a.guard_id;
-    v_deadline := now() + make_interval(mins => private.call_confirm_minutes());
+    v_deadline := case when p_kind = 'call_no_data' then least(p_eta, now() + make_interval(mins => private.call_wait_max_minutes()))
+                       else now() + make_interval(mins => private.call_confirm_minutes()) end;
     update public.alerts
        set attend_orig_sev = coalesce(attend_orig_sev, a.severity), severity = 'yellow', attend_state = 'tomada',
            attend_by = v_uid, attend_name = v_name, attend_eta = v_deadline, attend_since = now(), attend_arrived_at = null,
-           call_confirmed_at = now()
+           call_confirmed_at = now(), call_reason = case when p_kind = 'call_no_data' then 'sin_internet' end
      where id = a.id;
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
-            coalesce(v_name, 'Alguien') || ' habló con ' || coalesce(v_guard, 'el guarda') || ': dice que está en el puesto. Falta que su teléfono lo confirme antes de las '
+            coalesce(v_name, 'Alguien') || ' habló con ' || coalesce(v_guard, 'el guarda') || ': dice que está en el puesto'
+            || case when p_kind = 'call_no_data' then ', pero se quedó sin internet. Se espera a su teléfono hasta las '
+                    else '. Falta que su teléfono lo confirme antes de las ' end
             || private.hora(a.company_id, v_deadline) || '. Si no reporta, vuelve a sonar y sube.');
     return;
   end if;
@@ -659,7 +683,7 @@ declare
 begin
   for r in
     select a.id, a.company_id, a.site_id, a.guard_id, a.title, a.attend_state, a.attend_name, a.attend_eta,
-           a.attend_since, a.call_confirmed_at
+           a.attend_since, a.call_confirmed_at, a.call_reason
       from public.alerts a
      where a.attend_state in ('en_camino', 'tomada', 'en_sitio') and a.attend_eta <= now()
        and a.resolved_at is null and a.case_state <> 'closed'
@@ -674,8 +698,11 @@ begin
       if r.attend_state = 'tomada' and r.call_confirmed_at is not distinct from r.attend_since then
         select p.full_name into v_guard from public.profiles p where p.id = r.guard_id;
         v_body := 'Vuelve a rojo: ' || coalesce(r.attend_name, 'alguien') || ' confirmó por llamada a las '
-                  || private.hora(r.company_id, r.attend_since) || ' y el teléfono de ' || coalesce(v_guard, 'el guarda')
-                  || ' no ha reportado. Mande a alguien al puesto.';
+                  || private.hora(r.company_id, r.attend_since)
+                  || case when r.call_reason = 'sin_internet'
+                       then ' que ' || coalesce(v_guard, 'el guarda') || ' está en el puesto sin internet, y a las ' || v_hm
+                            || ' su teléfono sigue sin reportar. Vaya usted o mande a alguien al puesto.'
+                       else ' y el teléfono de ' || coalesce(v_guard, 'el guarda') || ' no ha reportado. Mande a alguien al puesto.' end;
       else
         v_body := case r.attend_state
           when 'en_camino' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien iba') || ' dijo que llegaba a las ' || v_hm
@@ -1014,3 +1041,240 @@ end $$;
 -- barrera: quita líneas de private.cover_alert_sync: ya no pasa al administrador por su cuenta; el compromiso caído pasa por private.alert_hold_failed (N5).
 -- barrera: quita líneas de private.cover_arrival_tick: ya no escala ni avisa al administrador y a monitoreo (cover_notify 'late') por su cuenta; la primera caída suena a supervisores y monitoreo por private.alert_hold_failed (N5).
 -- barrera: quita líneas de private.post_empty_check: su nota, su sonido y su subida directa al administrador (F7) pasan a private.alert_hold_failed (N5).
+
+-- ─────────────────────────── "Sin señales" dice lo que ya se sabe ───────────────────────────
+-- El texto de la alerta seguía diciendo "No se sabe la causa: llame al guarda" después de que alguien ya lo llamó.
+create or replace function private.silent_cause_text(p_alert uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select case when a.call_reason = 'sin_internet' then 'Contestó la llamada: se quedó sin internet.'
+                               else 'Contestó la llamada y dijo que está en el puesto.' end
+                     from public.alerts a where a.id = p_alert and a.call_confirmed_at is not null),
+                  'No se sabe la causa: llame al guarda.')
+$$;
+revoke all on function private.silent_cause_text(uuid) from public, anon, authenticated;
+
+-- barrera: quita líneas de private.presence_check: la frase "No se sabe la causa" ahora la da private.silent_cause_text
+CREATE OR REPLACE FUNCTION private.presence_check(p_guard uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  g record;
+  k text;
+  v_duty jsonb;
+  v_since timestamptz;
+  v_start timestamptz;
+  v_rule record;
+  v_sil record;
+  v_sec numeric;
+  v_sev text;
+  v_id uuid;
+  v_sname text;
+  v_detail text;
+  v_hm text;
+  v_n int := 0;
+  u uuid;
+  v_on boolean;
+  v_live boolean;
+  v_prev record;
+  v_sid uuid;
+  v_skip boolean;
+  v_open uuid;
+  v_off boolean;
+  v_rel uuid;
+  v_al record;
+  v_from timestamptz;
+  v_back boolean;
+  v_same boolean;
+  v_ended boolean;
+begin
+  for g in
+    select gp.*, pr.full_name
+      from public.guard_presence gp
+      join public.profiles pr on pr.id = gp.guard_id and pr.active
+     where gp.guard_id = p_guard and gp.last_beat_at > now() - interval '12 hours'
+  loop
+    -- ¿Sigue de turno en ese sitio? (recibió el puesto y no lo entregó; una recepción vieja no cuenta)
+    v_duty := private.guard_duty_now(g.guard_id);
+    v_on := v_duty is not null and not coalesce((v_duty ->> 'stale')::boolean, false)
+            and (v_duty ->> 'site_id')::uuid = g.site_id;
+    v_since := case when v_on then (v_duty ->> 'since')::timestamptz end;
+    -- Lo que se sabía antes de recibir el puesto no cuenta: se mide desde que entró de turno. GPS y perímetro
+    -- solo valen mientras llegan latidos; cuando dejan de llegar lo dice "sin señales".
+    select * into v_sil from private.presence_rule('silent', g.site_id);
+    v_live := v_on and g.last_beat_at >= v_since
+              and g.last_beat_at >= now() - make_interval(secs => least(600, v_sil.orange_s));
+
+    select s.name into v_sname from public.sites s where s.id = g.site_id;
+
+    -- Despertar: al 80 % del tiempo de "sin señales" del sitio (con 6 min, a los ~4,8; con 10 min, a los 8) el servidor manda
+    -- un aviso de datos (alta prioridad, sin ruido) que obliga al teléfono a mandar un latido ya. Uno por silencio
+    -- (la clave lleva la hora del último latido). Si responde, nunca hay alerta; si no, la alerta salta a su tiempo.
+    -- Con menos de 4 minutos no hay despertar: no daría tiempo a que el teléfono responda antes de la alerta.
+    if v_on and v_sil.enabled and v_sil.orange_s >= 240
+       and now() - greatest(g.last_beat_at, v_since) >= make_interval(secs => v_sil.orange_s * 0.8) then
+      begin
+        perform private.push_enqueue(g.guard_id, g.company_id, 'wake', 'Despertar', '',
+          'wake:' || g.guard_id::text || ':' || extract(epoch from greatest(g.last_beat_at, v_since))::bigint::text,
+          jsonb_build_object('site_id', g.site_id), interval '5 minutes');
+      exception when others then
+        raise warning 'presence_check wake: %', sqlerrm;
+      end;
+    end if;
+    foreach k in array array['gps', 'outside', 'silent'] loop
+      select * into v_rule from private.presence_rule(k, g.site_id);
+      v_start := case k
+        when 'gps' then case when v_live and g.no_gps_since is not null then greatest(g.no_gps_since, v_since) end
+        when 'outside' then case when v_live and g.outside_since is not null then greatest(g.outside_since, v_since) end
+        else case when v_on and now() - greatest(g.last_beat_at, v_since) >= make_interval(secs => v_rule.orange_s)
+                  then greatest(g.last_beat_at, v_since) end end;
+
+      v_off := not v_rule.enabled;
+      if v_off then v_start := null; end if; -- apagada para este sitio: se cierra la abierta y no se abre otra
+      if v_start is null then
+        if v_off or not v_on or (k <> 'silent' and not v_live) then
+          -- Apagada para el sitio, el guarda ya no está de turno, o dejaron de llegar latidos (GPS y perímetro solo
+          -- valen con latidos; lo que sigue lo dice "sin señales"). No es "la causa terminó": se cierra con su nota.
+          update public.alerts
+             set reviewed_at = now(), review_outcome = 'justified',
+                 review_note = case when v_off then 'Esta alerta fue apagada para este sitio por el administrador.'
+                                    when v_on then 'Dejaron de llegar reportes del teléfono: lo sigue la alerta de sin señales.'
+                                    else 'La condición terminó o el guarda ya no está de turno.' end
+           where source = 'presence' and guard_id = g.guard_id and title = v_rule.title
+             and reviewed_at is null and resolved_at is null and case_state <> 'closed'
+             -- Entregar el puesto no borra la pregunta sin contestar ni lo que quedó para que lo revise una persona.
+             and (v_off or not private.alert_return_holds(id));
+          continue;
+        end if;
+        -- La causa terminó con el guarda de turno (volvió la señal, reactivó la ubicación, regresó al perímetro).
+        -- UNA dueña lo anota (private.alert_cause_end) y desde ahí la escalera queda congelada; qué sigue (preguntar
+        -- al guarda, cerrar sola o pasar a caso) lo decide private.alert_return_settle.
+        for v_al in
+          select a.id, a.created_at from public.alerts a
+           where a.source = 'presence' and a.guard_id = g.guard_id and a.title = v_rule.title
+             and a.reviewed_at is null and a.resolved_at is null and a.case_state <> 'closed'
+        loop
+          v_from := case when k = 'silent'
+            then greatest(coalesce((select max(b.received_at) from public.guard_beats b
+                                     where b.guard_id = g.guard_id and b.received_at < v_al.created_at
+                                       and b.received_at > v_al.created_at - interval '12 hours'), v_since), v_since)
+            else v_al.created_at - make_interval(secs => v_rule.orange_s) end;
+          perform private.alert_cause_end(v_al.id, v_from, case when k = 'silent' then g.last_beat_at else now() end);
+          perform private.alert_return_settle(v_al.id);
+        end loop;
+        continue;
+      end if;
+
+      v_sec := extract(epoch from (now() - v_start));
+      if v_sec < v_rule.orange_s then continue; end if;
+      -- Su puesto ya cuenta como vacío: lo dice la roja "Puesto sin guarda" (R19), que es del puesto. Un solo caso, no dos.
+      if k = 'outside' and (exists (select 1 from private.post_empty((v_duty ->> 'post_id')::uuid))
+                            or (private.post_empty_case((v_duty ->> 'post_id')::uuid)).id is not null) then continue; end if;
+      v_sev := case when v_sec >= v_rule.red_s then 'red' else 'orange' end;
+      v_hm := private.hora(g.company_id, v_start);
+      v_detail := coalesce(v_sname, 'Sitio') || ': ' || coalesce(g.full_name, 'El guarda') || case k
+        when 'gps' then ' tiene el GPS apagado o quitó el permiso de ubicación desde las ' || v_hm || '.'
+        when 'outside' then ' está fuera del perímetro del sitio desde las ' || v_hm || ' (a ' || coalesce(round(g.distance_m)::text, '?') || ' m).'
+        else ' · sin reporte desde las ' || v_hm
+             || coalesce(' · última batería ' || g.battery_pct::text || '%', '')
+             || case when g.lat is not null and g.lng is not null
+                     then ' · última ubicación guardada (ver ubicación en la alerta)'
+                     else ' · sin ubicación conocida' end
+             || '. ' end;
+
+      v_id := null;
+      v_sid := md5('presence|' || k || '|' || g.guard_id::text || '|' || extract(epoch from v_start)::bigint::text)::uuid;
+      v_skip := false;
+      v_open := null;
+      -- Lo último que pasó con esta condición en este turno. Una alerta CERRADA nunca tapa la condición para siempre:
+      --  * la cerró una PERSONA (justificada o falta) mientras SEGUÍA pasando: vale private.closed_alert_minutes(sitio).
+      --    Dentro de ese plazo no vuelve; al vencer, si la condición sigue, sale una alerta nueva, ligada, una vez por
+      --    vencimiento. Los latidos sueltos no cuentan como volver; con una falta, reportar con regularidad sí.
+      --  * la cerró una persona cuando la causa YA había terminado: fue sobre algo pasado. No tapa nada: lo que pase
+      --    ahora es otra alerta y sale a su tiempo normal.
+      --  * la cerró el sistema: no es una decisión de nadie; si la condición sigue o vuelve, sale otra.
+      v_rel := null;
+      select a.id, a.source_id, a.reviewed_at, a.resolved_at, a.case_state, a.case_outcome, a.related_alert_id,
+             coalesce(a.closed_at, a.reviewed_at, a.resolved_at) as closed_when,
+             private.closed_by_person(a) as by_person into v_prev
+        from public.alerts a
+       where a.source = 'presence' and a.guard_id = g.guard_id and a.title = v_rule.title and a.created_at >= v_since
+       order by a.created_at desc, (a.case_state <> 'closed') desc, coalesce(a.closed_at, a.reviewed_at) desc nulls first limit 1;
+      if found then
+        if v_prev.reviewed_at is null and v_prev.resolved_at is null and v_prev.case_state <> 'closed' then
+          -- Sigue abierta: es esa (un episodio = una sola alerta, aunque lleguen latidos sueltos).
+          v_sid := v_prev.source_id;
+          v_open := v_prev.id;
+          -- Un corte a mano que se supo después de cerrar también viene ligado, pero no nació por vencer un plazo.
+          if not private.alert_cut_by_hand(v_open) then v_rel := v_prev.related_alert_id; end if;
+        else
+          -- Si al cerrarla la causa ya había terminado (el teléfono ya había vuelto), lo de ahora es otra cosa.
+          v_ended := private.alert_cause_ended(v_prev.id);
+          v_same := not v_ended
+                    and (v_start <= v_prev.closed_when
+                         or (k = 'silent' and (select count(*) from public.guard_beats b
+                                                where b.guard_id = g.guard_id and b.received_at > v_prev.closed_when) < 3));
+          if v_prev.by_person and not v_ended and (v_same or v_prev.case_outcome = 'justified') then
+            if now() < v_prev.closed_when + make_interval(mins => private.closed_alert_minutes(g.site_id)) then
+              v_skip := true;
+            else
+              v_rel := v_prev.id;
+            end if;
+          end if;
+          -- Mismo inicio que la cerrada: sin esto la nueva chocaría con la vieja y no nacería.
+          if v_same or v_rel is not null then
+            v_sid := md5(v_sid::text || '|j|' || extract(epoch from v_prev.closed_when)::bigint::text)::uuid;
+          end if;
+        end if;
+      end if;
+      if v_rel is not null then v_detail := coalesce(private.closed_alert_note(v_rel), '') || v_detail; end if;
+      if v_skip then
+        continue;
+      end if;
+      if k = 'silent' then v_detail := v_detail || private.silent_cause_text(v_open); end if;
+      if v_open is not null then
+        -- La causa volvió con la alerta todavía abierta (las tres: sin señales, fuera del puesto y sin ubicación):
+        -- se reactiva, la tenga quien la tenga (cuándo suena lo decide alert_cause_resume).
+        v_back := private.alert_cause_resume(v_open);
+        -- Misma alerta abierta: solo se actualiza el texto (no es una alerta nueva, no avisa). Fuera del puesto y sin
+        -- ubicación, solo al volver a pasar: los metros cambian con cada latido.
+        if v_back or k = 'silent' then
+          update public.alerts a set detail = v_detail
+           where a.id = v_open and a.detail is distinct from v_detail;
+        end if;
+      else
+        insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, related_alert_id)
+        values (g.company_id, g.site_id, g.guard_id, 'presence', v_sid, v_sev, v_rule.title, v_detail, v_rel)
+        on conflict (source, source_id) do nothing
+        returning id into v_id;
+      end if;
+      if v_id is not null then
+        v_n := v_n + 1;
+      elsif v_sev = 'red' then
+        -- Misma alerta: sube de naranja a roja (una sola vez) y avisa de nuevo a quien la ve.
+        update public.alerts a set severity = 'red', detail = v_detail
+         where a.source = 'presence'
+           and a.source_id = v_sid
+           and a.severity = 'orange' and a.reviewed_at is null and a.resolved_at is null and a.case_state <> 'closed'
+        returning a.id into v_id;
+        if v_id is not null then
+          begin
+            for u in select * from private.alert_recipients(g.company_id, g.site_id) loop
+              if u is distinct from g.guard_id then
+                perform private.push_enqueue(u, g.company_id, 'alert', '🔴 ' || v_rule.title, left(v_detail, 300),
+                  'presence_red:' || v_id::text || ':' || u::text,
+                  jsonb_build_object('site_id', g.site_id, 'alert_id', v_id), interval '6 hours');
+              end if;
+            end loop;
+          exception when others then
+            raise warning 'presence_tick push: %', sqlerrm;
+          end;
+        end if;
+      end if;
+    end loop;
+  end loop;
+  return v_n;
+end $function$;
+revoke all on function private.presence_check(uuid) from public, anon, authenticated;

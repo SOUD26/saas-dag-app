@@ -241,6 +241,61 @@ begin
   v := pg_temp.haz(sup, format('public.alert_respond(%L, %L)', k, 'call_ok'));
   r := pg_temp.t(r, 'F6 la llamada vale una sola vez por alerta', v = 'RECHAZA 22023');
 
+  -- ══ N. Sin internet, confirmado por llamada (N9): quien llamó elige cuánto esperar, hasta 60 min, con comentario ══
+  k := gen_random_uuid(); o := gen_random_uuid();
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (k, co, s, g, 'presence', gen_random_uuid(), 'red', 'Sin señales del guarda', 'detalle'),
+         (o, co, s, g, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'detalle');
+  c := gen_random_uuid(); d := gen_random_uuid();
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (c, co, s, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'detalle'),
+         (d, co, s, g, 'panic', gen_random_uuid(), 'red', 'PÁNICO de Pedro', 'detalle');
+  r := pg_temp.t(r, 'N1 sin comentario: no se guarda y la alerta sigue sonando',
+    pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', '  ', now() + interval '45 minutes')) = 'RECHAZA 22023'
+    and pg_temp.est(k) = 'nueva/red/suena');
+  r := pg_temp.t(r, 'N2 más de 60 minutos, una hora pasada o sin hora: no se guarda',
+    pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', 'Sin saldo', now() + interval '62 minutes')) = 'RECHAZA 22023'
+    and pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', 'Sin saldo', now() - interval '1 minute')) = 'RECHAZA 22023'
+    and pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L)', k, 'call_no_data', 'Sin saldo')) = 'RECHAZA 22023'
+    and pg_temp.est(k) = 'nueva/red/suena');
+  r := pg_temp.t(r, 'N3 no vale si el guarda está fuera del puesto, en un puesto vacío ni en un pánico',
+    pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', o, 'call_no_data', 'Sin saldo', now() + interval '45 minutes')) = 'RECHAZA 22023'
+    and pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', c, 'call_no_data', 'Sin saldo', now() + interval '45 minutes')) = 'RECHAZA 22023'
+    and pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', d, 'call_no_data', 'Sin saldo', now() + interval '45 minutes')) = 'RECHAZA 22023');
+  r := pg_temp.t(r, 'N4 el guarda no puede marcarlo por su cuenta',
+    pg_temp.haz(g, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', 'Sin saldo', now() + interval '45 minutes')) = 'RECHAZA 42501');
+  v := pg_temp.haz(sup, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', 'Se queda en el sitio, le recargo saldo', now() + interval '45 minutes'));
+  r := pg_temp.t(r, 'N5 con motivo, tiempo y comentario: amarilla y callada para todos, con la hora elegida', v = 'ok' and pg_temp.est(k) = 'tomada/yellow/callada'
+    and (select attend_eta between now() + interval '44 minutes' and now() + interval '46 minutes' and attend_name = 'Sahir' from public.alerts where id = k));
+  r := pg_temp.t(r, 'N6 la alerta no queda cerrada: ni resuelta ni por decidir', (select resolved_at is null and case_state = 'open' and not review_pending from public.alerts where id = k));
+  r := pg_temp.t(r, 'N7 el caso guarda el comentario, y dice por qué se espera y hasta qué hora',
+    exists (select 1 from public.alert_messages m where m.alert_id = k and m.author_id = sup and m.body = 'Se queda en el sitio, le recargo saldo')
+    and exists (select 1 from public.alert_messages m where m.alert_id = k and m.kind = 'timeline'
+                 and m.body like 'Sahir habló con Pedro: dice que está en el puesto, pero se quedó sin internet. Se espera a su teléfono hasta las %'));
+  perform pg_temp.hace(k, 40);
+  n := private.case_escalate_tick(); n := private.attend_tick();
+  r := pg_temp.t(r, 'N8 a los 40 minutos sigue esperando: no suena ni sube, aunque ya pasaron los dos tiempos',
+    pg_temp.est(k) = 'tomada/yellow/callada' and pg_temp.paso(k) = 'supervisor' and pg_temp.who(k, $q$o.title like '🔴 Vuelve a rojo%'$q$) = '');
+  update public.alerts set attend_eta = now() - interval '1 minute' where id = k;
+  n := private.attend_tick();
+  r := pg_temp.t(r, 'N9 se cumplió el tiempo sin señal: vuelve a rojo y suena a supervisores y monitoreo, no al administrador',
+    pg_temp.est(k) = 'tomada_vencida/red/suena' and pg_temp.paso(k) = 'monitoreo'
+    and pg_temp.who(k, $q$o.title like '🔴 Vuelve a rojo%'$q$) = 'Monitoreo,Sahir,Supervisor 2');
+  r := pg_temp.t(r, 'N10 el aviso dice el motivo y qué toca hacer',
+    exists (select 1 from public.alert_messages m where m.alert_id = k
+             and m.body like 'Vuelve a rojo: Sahir confirmó por llamada a las % que Pedro está en el puesto sin internet, y a las % su teléfono sigue sin reportar. Vaya usted o mande a alguien al puesto.%'));
+  r := pg_temp.t(r, 'N11 no se renueva: la llamada vale una vez por alerta, con o sin ese motivo',
+    pg_temp.haz(sup2, format('public.alert_respond(%L, %L, %L, %L)', k, 'call_no_data', 'Otra hora más', now() + interval '30 minutes')) = 'RECHAZA 22023'
+    and pg_temp.haz(mon, format('public.alert_respond(%L, %L)', k, 'call_ok')) = 'RECHAZA 22023');
+  perform pg_temp.hace(k, 11);
+  n := private.case_escalate_tick();
+  r := pg_temp.t(r, 'N12 y si nadie se compromete, pasa al administrador al cumplirse el tiempo de monitoreo', pg_temp.paso(k) = 'admin');
+  o := gen_random_uuid();
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail)
+  values (o, co, s, g, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'detalle');
+  v := pg_temp.haz(mon, format('public.alert_respond(%L, %L, %L, %L)', o, 'call_no_data', 'Sin datos', now() + interval '60 minutes'));
+  r := pg_temp.t(r, 'N13 monitoreo también puede, y 60 minutos justos valen', v = 'ok' and pg_temp.est(o) = 'tomada/yellow/callada');
+
   -- ══ G. Los dos tiempos los pone el administrador, con mínimo y máximo que hace cumplir el servidor ══
   r := pg_temp.t(r, 'G1 4 minutos: rechazado', pg_temp.haz(adm, 'public.set_alert_steps(4, 10)') = 'RECHAZA 22023');
   r := pg_temp.t(r, 'G2 61 minutos: rechazado', pg_temp.haz(adm, 'public.set_alert_steps(10, 61)') = 'RECHAZA 22023');
