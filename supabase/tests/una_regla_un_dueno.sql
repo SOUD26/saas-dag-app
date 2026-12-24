@@ -115,7 +115,7 @@ declare
   duenas_cubrir constant text[] := array['private.shift_cover_refusal'];
   preguntan_cubrir constant text[] := array['private.shift_cover_do', 'public.site_cover_shifts', 'private.site_punctuality',
     'public.alert_contacts', 'private.shift_apply', 'public.relief_decide'];
-  -- R11
+  -- R9
   preguntan_camino constant text[] := array['private.shift_cover_do', 'private.cover_to_replace', 'public.relief_decide', 'private.cover_alert_sync'];
   preguntan_cupo constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'private.post_on_way_json', 'public.site_cover_options'];
   -- R10

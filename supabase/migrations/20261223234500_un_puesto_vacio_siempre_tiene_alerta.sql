@@ -351,6 +351,8 @@ begin
        from (select e.id, e.covered_by, n.happened_at, e.shift_id
                from public.shift_events n join public.shift_events e on e.id = n.ref_id join public.shifts sh on sh.id = e.shift_id
               where n.site_id = p.site_id and (n.event = 'cover_ended' and n.actor_id = e.covered_by
+                                               -- Solo se va de un puesto quien llegó: "No puedo llegar" también termina la cobertura, y nunca estuvo.
+                                               and exists (select 1 from public.shift_events ar where ar.event = 'cover_arrived' and ar.ref_id = e.id)
                                                -- El guarda enviado que nunca recibió: su cobertura no se cierra sola (private.post_cover la deja a las 12 h).
                                                or n.event = 'cover_arrived' and e.cover_kind = 'guard' and sh.ends_at <= now() - interval '12 hours')
               order by n.happened_at desc offset 0) s
@@ -565,6 +567,7 @@ declare
   v_rel uuid;
   v_key uuid;
   v_new boolean;
+  v_quiet boolean := false;
   p record;
 begin
   select * into e from private.post_empty(p_post);
@@ -574,19 +577,22 @@ begin
     return false;
   end if;
   if c.id is not null then
-    -- Si quien iba en camino ya no va, o no llegó a su hora, el caso vuelve a rojo, suena y sube: eso lo decide su dueña
-    -- (private.cover_alert_sync, R17), en el reloj de las llegadas. Aquí no se toca.
     perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
        from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
-    return false;
+    -- Ya está en rojo: suena. O dice "en camino": si quien iba ya no va, o no llegó a su hora, vuelve a rojo, suena y sube por su
+    -- dueña (private.cover_alert_sync, R17), en el reloj de las llegadas. Aquí no se toca.
+    if c.severity = 'red' or c.cover_state = 'en_camino' then return false; end if;
+    -- Abierto, pero callado: quien iba dejó de ir cuando el puesto ya no pedía guarda (R17 no lo devuelve a rojo a esa hora), y
+    -- ahora el puesto pide guarda otra vez y sigue vacío. Un caso abierto no tapa la roja (R19): se decide abajo, como si no sonara.
+    v_quiet := true;
   end if;
   if e.reason = 'gone' then v_just := private.outside_justified(e.guard_id, p_post, e.since); end if;
   if e.alert_at > now()
      -- El supervisor justificó esta misma salida ("hace una ronda por la calle"): vale el plazo del sitio, igual que si cerrara la roja.
      or e.reason = 'gone' and v_just.closed_at + make_interval(mins => private.closed_alert_minutes(v_just.site_id)) > now()
-     -- Alguien ya va en camino a este puesto por otro aviso (R17): no vuelve a sonar. Si no llega, ese caso se pone rojo y aquí sigue.
-     or exists (select 1 from public.alerts a where a.post_id = p_post and a.case_state <> 'closed' and a.reviewed_at is null and a.resolved_at is null
-                   and a.source in ('relief', 'late_start') and a.cover_state = 'en_camino' and private.cover_coming(a)) then
+     -- Alguien va en camino a este puesto y a tiempo (R17): no suena otra, aunque una persona haya cerrado el caso por el que iba.
+     -- Quién va lo dice solo private.post_on_way, no lo que diga una alerta. Si no llega a su hora, deja de contar aquí.
+     or exists (select 1 from public.site_posts sp cross join lateral private.post_on_way(sp.site_id, sp.id) o where sp.id = p_post and not o.late) then
     return false;
   end if;
 
@@ -596,6 +602,21 @@ begin
   if not found then return false; end if;
   select * into e from private.post_empty(p_post);
   if e.reason is null then return false; end if;
+
+  if v_quiet then
+    select a.* into c from public.alerts a where a.id = c.id for update;
+    if not private.relief_case_open(c) or c.severity = 'red' or c.cover_state is not distinct from 'en_camino' then return false; end if;
+    update public.alerts set severity = 'red', detail = e.detail where id = c.id;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline',
+            left('Vuelve a rojo: el puesto sigue sin guarda y ya nadie va en camino. Antes decía: ' || coalesce(c.detail, c.title), 600));
+    perform private.alert_ring(c.id, '🔴 Puesto sin guarda', e.detail);
+    -- Este caso ya tuvo una primera respuesta ("va en camino"): la escalera de "nadie respondió" no lo vuelve a mirar. Sube de una
+    -- vez al administrador y a monitoreo, igual que cuando quien iba deja de ir en horario (R17).
+    perform private.alert_auto_escalate(c.id, 'El puesto sigue sin guarda y ya nadie va en camino. Pasó al administrador y a monitoreo.',
+                                        '🔴 Nadie va en camino: ', 'El puesto sigue sin guarda. Mande a alguien.');
+    return true;
+  end if;
 
   select a.* into v_prev from public.alerts a
    where a.site_id = p.site_id and a.post_id = p_post and a.source in ('relief', 'late_start') and a.created_at > now() - interval '30 days'

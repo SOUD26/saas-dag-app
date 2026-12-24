@@ -1,6 +1,7 @@
 -- Un puesto vacío que pide guarda siempre tiene una roja abierta, o una persona la cerró hace menos del plazo (contrato de turnos, R19).
 -- Recorre combinaciones de lo que puede pasar en un puesto (salir, volver, apagar el teléfono, vencer el turno, cubrir, entregar,
--- cerrar a mano…) con el reloj avanzando de 3 en 3 minutos y todos los relojes del servidor, y exige siempre lo mismo.
+-- cerrar a mano, y todo el cruce con "Voy a cubrir": mandan a alguien y llega, no llega a su hora, avisa "No puedo llegar" o le
+-- cancelan la ida; el puesto cierra por hoy mientras va, y vuelve a pedir guarda después) con el reloj avanzando de 3 en 3 minutos y todos los relojes del servidor, y exige siempre lo mismo.
 -- Cada combinación es un sitio. Lo que "debería" pasar se calcula aquí con lo que cada persona hizo, sin preguntarle al servidor.
 -- Para que el tiempo avance dentro de una sola transacción, now() se cambia por un reloj de prueba en todas las funciones y se deshace
 -- al final (INFORME). Corre las combinaciones escritas abajo; para sumar otras al azar: psql -v casos=200 (unos 5 s cada una). Esperado: todo "ok".
@@ -39,6 +40,11 @@ create table pg_temp.caso (
   fin timestamptz,                                     -- a qué hora termina el turno de A
   solo_desde timestamptz,                              -- desde cuándo no lo tiene ni lo cubre nadie
   cierre timestamptz, vacio_al_cerrar boolean,         -- la última vez que una persona cerró la alerta
+  plazo interval,                                      -- cuánto vale ese cierre en este sitio (30 min de fábrica; en uno de cada tres, 6)
+  va_turno uuid, va_activo boolean not null default false,  -- Beto va en camino a cubrir y todavía no llega
+  va_hasta timestamptz,                                -- hasta cuándo va a tiempo; si dejó de ir, desde cuándo
+  cerrado boolean not null default false,              -- el puesto ya no pide guarda por su horario
+  cerro timestamptz, abre timestamptz, tf time, tt time,
   mal text);
 -- Quién responde por el puesto: 'a' lo recibió, 'b' lo recibió, 'enviado' (b, mandado a cubrir) y 'sup' (supervisor que cubre).
 create table pg_temp.persona (
@@ -102,8 +108,38 @@ begin
     execute 'reset role';
     delete from pg_temp.persona where n = p_n;
     insert into pg_temp.persona (n, que, cambio) values (p_n, 'b', t);
+    update pg_temp.caso set va_activo = false, va_hasta = null where n = p_n;
+  elsif k = 'M' then                                                       -- el supervisor manda a Beto, que sale para allá
+    if x.va_activo or exists (select 1 from pg_temp.persona z where z.n = p_n and z.que in ('b', 'sup', 'enviado')) then return; end if;
+    perform pg_temp.como(x.sup);
+    v := public.site_cover_open(p_site => x.s, p_covered_by => x.b, p_until => t + interval '6 hours', p_note => 'Va Beto', p_post => x.p,
+                                p_eta => t + interval '40 minutes');
+    execute 'reset role';
+    update pg_temp.caso set va_turno = v, va_activo = true, va_hasta = t + interval '40 minutes' where n = p_n;
+  elsif k = 'L' and x.va_activo then                                       -- Beto llega
+    perform pg_temp.como(x.b);
+    j := public.shift_cover_arrive(x.va_turno, 14.6, -90.5);
+    execute 'reset role';
+    if not (j ->> 'ok')::boolean then raise exception 'llegada: %', j; end if;
+    insert into pg_temp.persona (n, que, cambio) values (p_n, 'enviado', t);
+    update pg_temp.caso set va_activo = false, va_hasta = null where n = p_n;
+  elsif k = 'Q' and x.va_activo then                                       -- Beto avisa "No puedo llegar"
+    perform pg_temp.como(x.b);
+    perform public.cover_cant_arrive(x.va_turno, 'averia');
+    execute 'reset role';
+    update pg_temp.caso set va_activo = false, va_hasta = t where n = p_n;
+  elsif k = 'K' and x.va_activo then                                       -- le cancelan la ida
+    update public.shifts set cancelled = true where id = x.va_turno;
+    update pg_temp.caso set va_activo = false, va_hasta = t where n = p_n;
+  elsif k = 'Z' and not x.cerrado then                                     -- el puesto cierra por hoy (su horario ya no pide guarda)
+    update public.site_posts set cover_from = ((t + interval '5 hours') at time zone private.photo_tz())::time,
+                                 cover_to = ((t + interval '6 hours') at time zone private.photo_tz())::time where id = x.p;
+    update pg_temp.caso set cerrado = true, cerro = t where n = p_n;
+  elsif k = 'A' and x.cerrado then                                         -- el puesto vuelve a pedir guarda (el día siguiente)
+    update public.site_posts set cover_from = x.tf, cover_to = x.tt where id = x.p;
+    update pg_temp.caso set cerrado = false, abre = t where n = p_n;
   elsif k in ('C', 'G') then                                               -- el supervisor llega a cubrir, o llega el guarda que mandó
-    if exists (select 1 from pg_temp.persona z where z.n = p_n and z.que in ('b', 'sup', 'enviado')) then return; end if;
+    if x.va_activo or exists (select 1 from pg_temp.persona z where z.n = p_n and z.que in ('b', 'sup', 'enviado')) then return; end if;
     perform pg_temp.como(x.sup);
     v := public.site_cover_open(p_site => x.s, p_covered_by => case when k = 'G' then x.b end, p_until => t + interval '6 hours', p_note => 'Cubrir', p_post => x.p);
     if k = 'G' then perform pg_temp.como(x.b); end if;
@@ -131,6 +167,7 @@ declare
   v_vacio timestamptz;      -- desde cuándo le toca la roja
   v_lleno boolean;          -- alguien está ahí, con el teléfono encendido, desde hace un rato
   v_rojas int; v_casos int; v_reloj int; v_repite int;
+  v_va boolean := x.va_activo and t < x.va_hasta;   -- alguien va en camino y a tiempo
 begin
   select case when count(*) = 0 then x.solo_desde + interval '5 minutes' when bool_or(pg_temp.ausente(x, q) is null) then null
               else max(pg_temp.ausente(x, q)) end,
@@ -140,13 +177,24 @@ begin
     from public.alerts a
    where a.post_id = x.p and private.relief_case_open(a) and a.cover_state is distinct from 'cubierto'
      and (a.title = 'Puesto sin guarda' or a.title like 'El puesto sigue sin guarda%');
-  if v_vacio <= t - interval '10 minutes' and v_rojas = 0
-     and not coalesce(x.cierre > t - interval '37 minutes', false) then return 'vacío desde las ' || to_char(v_vacio, 'HH24:MI') || ' y sin roja'; end if;
+  -- El cruce con "Voy a cubrir" (R17). Con alguien en camino y a tiempo no suena otra roja, aunque una persona cierre el caso.
+  if v_va and x.va_hasta - interval '37 minutes' <= t and v_rojas > 0 then return 'roja con alguien en camino y a tiempo'; end if;
+  -- Con el puesto cerrado por su horario y sin turno cargado a esa hora, no nace ninguna roja.
+  if x.cerrado and exists (select 1 from public.alerts a where a.post_id = x.p and a.title = 'Puesto sin guarda' and a.created_at >= x.cerro + interval '6 minutes'
+                              and not exists (select 1 from public.shifts sh where sh.site_id = x.s and not sh.cancelled
+                                                 and sh.starts_at <= a.created_at - interval '6 minutes' and sh.ends_at > a.created_at)) then
+    return 'nació una roja con el puesto cerrado';
+  end if;
+  -- Vacío y pidiendo guarda: roja. No se exige mientras alguien va a tiempo, ni con el puesto cerrado, ni en los primeros minutos
+  -- después de que dejó de ir o de que el puesto volvió a abrir.
+  if v_vacio <= t - interval '10 minutes' and v_rojas = 0 and not x.cerrado and coalesce(x.abre, '-infinity') <= t - interval '10 minutes'
+     and not v_va and coalesce(x.va_hasta, '-infinity') <= t - interval '10 minutes'
+     and not coalesce(x.cierre > t - x.plazo - interval '7 minutes', false) then return 'vacío desde las ' || to_char(v_vacio, 'HH24:MI') || ' y sin roja'; end if;
   if v_lleno and v_rojas > 0 then return 'con alguien en el puesto y la roja abierta'; end if;
   if v_casos > 1 then return v_casos || ' casos abiertos a la vez'; end if;
   -- La cerró una persona con el puesto vacío y nadie ha vuelto: vale el plazo. (Que el relevo cargado cumpla 30 min sin llegar es otro
   -- hecho, con su propia roja: 'late_start'.)
-  if v_reloj > 0 and v_vacio <= x.cierre and x.cierre > t - interval '30 minutes' then return 'volvió antes de los 30 min de cerrarla'; end if;
+  if v_reloj > 0 and v_vacio <= x.cierre and x.cierre > t - x.plazo then return 'volvió antes del plazo de cerrarla'; end if;
   select max(z.c) into v_repite from (select count(*) as c from public.alert_messages m join public.alerts a on a.id = m.alert_id
                                         where a.site_id = x.s and m.author_name = 'Sistema' group by m.alert_id, m.body) z;
   if v_repite > 4 then return 'un mensaje repetido ' || v_repite || ' veces'; end if;
@@ -156,12 +204,14 @@ end $f$;
 do $$
 declare
   co uuid; co2 uuid; adm uuid; x pg_temp.caso; q pg_temp.persona; f record; k text; r text := ''; t timestamptz; m int; v text; i int; v_n int := 0;
-  letras constant text := 'SVTFCNnGghEPRX';
+  letras constant text := 'SVTFCNnGghEPRXMLQKZA';
   fijos constant text[] := array[
     'FSVS', 'SVSV', 'FSVSXV', 'FSXVS', 'FTVT', 'STFV', 'SXVS', 'SXFX',            -- se va y vuelve, con el turno vencido o no
     'EGR', 'EGghg', 'EGX', 'SGRV', 'FSGV',                                          -- llega el guarda que mandaron
     'ECNnN', 'ECNXnN', 'ECNX', 'SCVN', 'ECNR', 'FSCNV',                             -- cubre el supervisor, sale y vuelve
-    'PX', 'PC', 'PR', 'FEX', 'EXX', 'EXCN', 'SEX', 'TFX', 'TFVS'];                 -- otro puesto, entregas y cierres a mano
+    'PX', 'PC', 'PR', 'FEX', 'EXX', 'EXCN', 'SEX', 'TFX', 'TFVS',                  -- otro puesto, entregas y cierres a mano
+    'EML', 'EMX', 'EMLg', 'EMQ', 'EMQX', 'EMK', 'EM', 'EMR', 'EMXL',               -- mandan a Beto: llega, no llega, avisa, le cancelan, cierran el caso
+    'EMZQA', 'EMZKA', 'EMZQXA', 'EMZA', 'EMZL', 'EMZQX', 'SMZQA', 'EZA', 'EMQZA'];  -- el puesto cierra mientras va, y vuelve a pedir guarda
 begin
   -- El reloj de la prueba.
   perform set_config('prueba.reloj', (date_trunc('day', now()) + interval '15 hours')::text, true);
@@ -202,6 +252,13 @@ begin
       insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (x.sup, x.s, e);
       insert into public.guard_sites (guard_id, site_id, company_id) select g, x.s, e from unnest(array[x.a, x.b, x.c]) g;
       insert into public.site_posts (id, company_id, site_id, name, shift_hours) values (x.p, e, x.s, 'Garita', 8), (x.p2, e, x.s, 'Portón', 8);
+      select sp.cover_from, sp.cover_to into x.tf, x.tt from public.site_posts sp where sp.id = x.p;
+      x.va_activo := false; x.cerrado := false;
+      -- En uno de cada tres sitios la administración bajó a 6 min el plazo de una alerta cerrada (lo demás, de fábrica).
+      x.plazo := case when i % 3 = 0 then interval '6 minutes' else interval '30 minutes' end;
+      if i % 3 = 0 then
+        insert into public.site_presence_timing (site_id, company_id, kind, orange_s, red_s) values (x.s, e, 'reopen', 360, 360);
+      end if;
       update public.site_posts set guards_required = 0 where id = x.p2;
       -- Suelto: recibió hace 7 h un puesto de 8. Cargado: su turno termina en 3 h, o cuando la combinación diga.
       if x.turno = 'relevo' then
