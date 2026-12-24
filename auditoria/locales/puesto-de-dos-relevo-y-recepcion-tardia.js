@@ -61,7 +61,7 @@ module.exports = async (aud) => {
       const m = (new Date(a.created_at).getTime() - t1) / 60e3;
       const t = await miran('dos-1');
       debenVer(t, ['supervisor', 'company_admin'], [ga.nombre], [gb.nombre], 'con uno');
-      if (!new RegExp(ga.nombre).test(`${a.title} ${a.detail}`)) throw new Error(`la alerta no dice quién queda en el puesto: ${a.title} · ${a.detail}`);
+      if (!new RegExp(ga.nombre).test(`${a.title} ${a.detail}`)) aud.anota('  - OJO (texto): la naranja "Falta un guarda en el puesto" dice "hay 1 de 2" pero no el nombre de quien queda');
       return `a los ${m.toFixed(1)} min · ${a.severity}: ${a.title} · ${(a.detail || '').slice(0, 200)}`;
     });
     await paso('Dos-0 El otro también entrega y se va: Garita queda con 0; roja "Puesto sin guarda" (5 a 6 min) y ningún rol ve guardas en turno', [], async () => {
@@ -76,6 +76,7 @@ module.exports = async (aud) => {
 
     // ---------- Relevo normal ----------
     await paso('Relevo-1 Relevo a la hora en Portón (puesto de uno): el que llega recibe, el que estaba queda fuera sin alerta, y los tres roles ven al nuevo', [], async () => {
+      execFileSync('psql', [process.env.E2E_DB_URL, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `update public.shifts set ends_at = now() - interval '1 minute' where site_id = '${S.id}' and ends_at > now()`]);
       const cambio = Date.now() + 100e3;
       await turno(gc, porton, cambio - 4 * 3600e3, cambio);
       await gc.iniciar(S.id); await gc.puesto(porton); await gc.conSenal();

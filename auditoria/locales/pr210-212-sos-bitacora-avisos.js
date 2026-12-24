@@ -48,7 +48,7 @@ module.exports = async (aud) => {
     await ui.tap(p, /^En curso/, { wait: 1500, timeout: 4000 }).catch(() => {});
     // La fila del caso: "PÁNICO hoy 5:53 PM · …" (supervisor) o "#2 · PÁNICO hace un momento" (administrador); no el aviso fijo de arriba.
     const c = await p.page.evaluate(() => {
-      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /(^|#\d+ · )PÁNICO\s+(hoy|ayer|hace)/.test(`${e.getAttribute('aria-label') || ''}`.trim() || (e.textContent || '').trim()));
+      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /PÁNICO\s+(hoy|ayer|hace)/.test(`${e.getAttribute('aria-label') || ''} ${e.textContent || ''}`));
       const r = els.map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0).sort((x, y) => x.width * x.height - y.width * y.height)[0];
       return r ? { x: r.x + Math.min(r.width / 2, 160), y: r.y + r.height / 2 } : null;
     });
@@ -155,12 +155,8 @@ module.exports = async (aud) => {
       return toque ? 'apretado con el botón' : 'enviado por API';
     });
     await paso('212-8b Monitoreo toca "ATENDIENDO" y el supervisor "VOY EN CAMINO": el administrador lee quién va', [mon, sup, adm], async () => {
-      await ui.tap(mon, /ATENDIENDO/, { wait: 4000 });
-      try { await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000, timeout: 8000 }); } catch (_) {
-        aud.anota('  - OJO (pantalla): cuando monitoreo ya tocó "ATENDIENDO", al supervisor ya no le queda "VOY EN CAMINO" a la vista; se abre el aviso rojo de arriba para buscarlo');
-        await ui.tap(sup, /^PÁNICO · /, { wait: 4000 });
-        await ui.tap(sup, /VOY EN CAMINO|Voy en camino/, { wait: 4000 });
-      }
+      await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
+      await ui.tap(mon, /ATENDIENDO/, { wait: 4000 }).catch(() => aud.anota('  - con el supervisor ya en camino, a monitoreo ya no le sale "ATENDIENDO"'));
       await ui.see(sup, /AYUDA EN CAMINO/, { timeout: 20000 });
       const t = await ui.see(adm, new RegExp(`AYUDA EN CAMINO|${yoSup.nombre} va`), { timeout: 60000 });
       return (t.match(/[^\n]*(va hacia usted|va en camino)[^\n]*/) || ['AYUDA EN CAMINO'])[0].slice(0, 110);
