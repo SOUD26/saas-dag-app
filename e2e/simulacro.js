@@ -245,10 +245,11 @@ async function escribir(p, textoNota) {
     if (paso1.case_state === 'open' && (!paso1.monitor_at || paso1.hold_fails !== 1)) {
       throw new Error(`El compromiso se cayó y la alerta no pasó a monitoreo: ${JSON.stringify(paso1)}`);
     }
-    // Nadie se compromete: al tiempo de monitoreo pasa al administrador y se vuelve caso: ahora sí lleva número.
-    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
+    // Nadie se compromete: al tiempo de monitoreo pasa al administrador. El número ya lo trae del paso 3 ("Abrir caso"),
+    // así que lo que se espera es el estado, no el número (esperar el número pasaba al instante y no probaba nada).
+    const N = (await esperarAPI('nadie se compromete: pasa al administrador', async () => {
       const x = await alertaAbierta();
-      return x && x.case_no != null ? x : null;
+      return x && x.case_state === 'escalated' && x.case_no != null ? x : null;
     }, { timeout: 480000 })).case_no;
     await api.rpc('admin', 'set_alert_steps', { p_sup: 8, p_mon: 10 });
     // Antes bastaba ver "Por revisar", que también tiene la tarjeta VIEJA ("En camino"): la prueba daba por bueno
@@ -256,7 +257,8 @@ async function escribir(p, textoNota) {
     const tarjeta = new RegExp(`#${N} · El puesto sigue sin guarda`);
     await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
     await ui.tapText(adm, /El puesto sigue sin guarda/, { wait: 4000 });
-    await ui.see(adm, /Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
+    // Subió por reloj (nadie se comprometió), no porque alguien la pasara: el expediente lo dice así.
+    await ui.see(adm, /Escalado solo \(sin atender\)|Pasado al administrador/);
     await cerrarHoja(adm);
     await verRefrescando(mon, /El puesto sigue sin guarda \(30 min\)[^\n]*\s+PRUEBA Sitio B/);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
