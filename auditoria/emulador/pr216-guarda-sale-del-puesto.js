@@ -20,7 +20,6 @@ module.exports = async (aud) => {
   const garita = S.puesto('Garita principal');
   const { company_id } = await admin.ya();
   const t0 = Date.now();
-  await admin.post('shifts', { company_id, site_id: S.id, guard_id: ga.id, post_id: garita, notes: 'Prueba de Claude', starts_at: new Date(t0 - 600e3).toISOString(), ends_at: new Date(t0 + 6 * 3600e3).toISOString() });
   await admin.rpc('set_site_alert_timing', { p_site: S.id, p_kind: 'reopen', p_orange_s: 360, p_red_s: 360 });
   const mal = (m, s) => Object.assign(new Error(m), { screen: s });
   const vivas = (l) => l.filter((a) => a.case_state !== 'closed' && !a.resolved_at && !a.reviewed_at);
@@ -34,6 +33,8 @@ module.exports = async (aud) => {
   t.gps.en(GEO);
   try {
     await paso('216-E1 El guarda entra en el APK, inicia turno y recibe Garita: el servidor lo tiene en el puesto y no hay alerta', [], async () => {
+      // El turno se carga para ya, cuando el teléfono está listo: así nadie lleva 5 min de atraso al recibir.
+      await admin.post('shifts', { company_id, site_id: S.id, guard_id: ga.id, post_id: garita, notes: 'Prueba de Claude', starts_at: new Date(Date.now() - 30e3).toISOString(), ends_at: new Date(Date.now() + 6 * 3600e3).toISOString() });
       t.entrar(yo.email); t.iniciarTurno(); await dormir(20e3);
       const o = await admin.rpc('post_occupancy', { p_site: S.id });
       const en = (o.find((r) => r.post_id === garita)?.guards || []).map((g) => g.name).join(' + ');
@@ -51,13 +52,17 @@ module.exports = async (aud) => {
       r1 = await esperar('roja', () => roja(tSale), { max: 780, cada: 8 })
         .catch(async () => { throw new Error(`a los ${((Date.now() - tSale) / 60000).toFixed(0)} min de salir no hay roja · abiertas: ${await abiertas()} · último latido del teléfono hace ${ultimoLatido()}`); });
       await dormir(8000);
-      const ab = vivas(await alertas(admin, S));
+      // Las que piden acción por esta salida: rojas o naranjas del puesto o del guarda. Una amarilla "por decidir" no cuenta
+      // (si la naranja ya la tenía el administrador, queda por decidir sin sonar).
+      const ab = vivas(await alertas(admin, S)).filter((a) => ['red', 'orange'].includes(a.severity) && !a.review_pending && /fuera del puesto|sin guarda/i.test(a.title));
+      const otras = vivas(await alertas(admin, S)).filter((a) => !ab.includes(a));
+      if (otras.length) aud.anota(`  - además quedan abiertas, sin pedir acción por esta salida: ${otras.map(corto).join(' | ')}`);
       const mn = min(nar, tSale), mr = min(r1, tSale);
       const nota = `naranja a los ${mn} min, roja a los ${mr} min · ${corto(r1)} · teléfono: ${telefono('216-e2-roja')}`;
       // El teléfono reporta cada 3 min: la naranja puede salir hasta un latido después de los 6.
       if (mn < 5.5 || mn > 10) throw new Error(`la naranja salió a los ${mn} min · ${nota}`);
       if (mr < 9.5 || mr > 16.5) throw new Error(`la roja salió a los ${mr} min · ${nota}`);
-      if (ab.length !== 1) throw new Error(`quedaron ${ab.length} alertas abiertas (debe ser una): ${ab.map(corto).join(' | ')}`);
+      if (ab.length !== 1) throw new Error(`quedaron ${ab.length} alertas pidiendo acción por la misma salida (debe ser una) · ${nota} · ${ab.map(corto).join(' | ')}`);
       return nota;
     });
 
@@ -96,11 +101,12 @@ module.exports = async (aud) => {
       if (!sin) throw new Error(`en 13 min callado no salió "Sin señales" · abiertas: ${await abiertas()}`);
       return `"Sin señales" a los ${min(sin, tq)} min: ${corto(sin)} · ninguna "Puesto sin guarda" · teléfono: ${telefono('216-e5-sin-senal')}`;
     });
-    await paso('216-E6 Vuelve la señal: "Sin señales" deja de estar abierta', [], async () => {
+    await paso('216-E6 Vuelve la señal: la alerta "Sin señales" dice que volvió y desde cuándo hasta cuándo estuvo callado; como fue modo avión (a mano), queda para que el administrador decida', [], async () => {
       await t.red.normal(); const tv = Date.now();
-      await esperar('se cierra Sin señales', async () => !vivas(await alertas(admin, S)).some((a) => /Sin señales/i.test(a.title)), { max: 420, cada: 8 })
-        .catch(async () => { throw new Error(`7 min después de volver la señal sigue abierta · abiertas: ${await abiertas()} · último latido hace ${ultimoLatido()}`); });
-      return `${((Date.now() - tv) / 1000).toFixed(0)} s después de volver la señal · abiertas: ${await abiertas()}`;
+      const a = await esperar('dice que volvió', async () => (await alertas(admin, S)).find((x) => /Sin señales/i.test(x.title) && /volvió/.test(x.detail || '')), { max: 420, cada: 8 })
+        .catch(async () => { throw new Error(`7 min después de volver la señal la alerta no dice que volvió · abiertas: ${await abiertas()} · último latido hace ${ultimoLatido()}`); });
+      if (a.case_state === 'closed') throw new Error(`se cerró sola un corte hecho a mano (modo avión): ${corto(a)}`);
+      return `${((Date.now() - tv) / 1000).toFixed(0)} s después de volver la señal · ${corto(a)} · teléfono: ${telefono('216-e6-con-senal')}`;
     });
   } finally {
     await t.red.normal().catch(() => {});
