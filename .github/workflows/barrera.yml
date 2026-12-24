@@ -50,6 +50,7 @@ jobs:
           bash ci/barrera/candado-condominio-prueba.sh
           bash ci/barrera/publicacion_prueba.sh
           bash ci/barrera/descripcion_pr_prueba.sh
+          bash ci/android-simulado-prueba.sh
 
       # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
       # que los chequeos sigan siendo obligatorios.
