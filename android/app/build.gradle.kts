@@ -84,8 +84,9 @@ tasks.withType<Test>().configureEach {
 }
 
 // Baja y compila todo lo que usan las pruebas de Kotlin, sin correrlas. Después se corren con --offline.
+// Depende de los archivos que usa la tarea de pruebas, no de la tarea: con `named(...).map { }` Gradle también la corría.
 tasks.register("prepararPruebasKotlin") {
-    val librerias = tasks.named<Test>("testDebugUnitTest").map { it.classpath }
+    val librerias = tasks.named<Test>("testDebugUnitTest").get().classpath
     dependsOn(librerias)
-    doLast { librerias.get().files }
+    doLast { librerias.files }
 }

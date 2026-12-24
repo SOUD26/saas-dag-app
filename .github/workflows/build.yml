@@ -329,6 +329,10 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}"
           cd android
           ./gradlew --init-script ../ci/copia-maven-central.init.gradle.kts :app:testDebugUnitTest --offline --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
+          # Si no corrió ninguna en ESTE paso, no vale (en la revisión del PR 235 corrían en el paso anterior, con red).
+          if ! grep -q ' PASSED$' ../ci-logs/05-kotlin-test.txt; then
+            echo "::error::Las pruebas de Kotlin no corrieron en este paso (el registro no nombra ninguna que pasara)."; exit 1
+          fi
 
       # Lo compilado se entrega a `publicar`. Si falta un archivo, falla aquí y no se migra ninguna base.
       - uses: actions/upload-artifact@v4
