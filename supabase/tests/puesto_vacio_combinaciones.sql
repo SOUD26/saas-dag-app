@@ -235,7 +235,9 @@ declare
     'PX', 'PC', 'PR', 'FEX', 'EXX', 'EXCN', 'SEX', 'TFX', 'TFVS',                  -- otro puesto, entregas y cierres a mano
     'EML', 'EMX', 'EMLg', 'EMQ', 'EMQX', 'EMK', 'EM', 'EMR', 'EMXL',               -- mandan a Beto: llega, no llega, avisa, le cancelan, cierran el caso
     'EMZQA', 'EMZKA', 'EMZQXA', 'EMZA', 'EMZL', 'EMZQX', 'SMZQA', 'EZA', 'EMQZA',   -- el puesto cierra mientras va, y vuelve a pedir guarda
-    'ED', 'EW', 'SD', 'SW', 'EDR', 'EWX', 'EDZA', 'EMQD', 'EMQW', 'EDM', 'FSDV', 'EWC'];  -- atienden la roja: Entendido o Voy en camino
+    'ED', 'EW', 'SD', 'SW', 'EDR', 'EWX', 'EDZA', 'EMQD', 'EMQW', 'EDM', 'FSDV', 'EWC',  -- atienden la roja: Entendido o Voy en camino
+    -- F11: la atienden, se vence su plazo ('.' = 18 min sin que nadie haga nada), mandan a Beto, el puesto cierra, Beto deja de ir y abre otra vez
+    'ED.MZKA', 'ED.MZQA', 'EW.MZKA', 'EW.MZQA', 'ED.MQZA', 'EW..MKZA', 'SD.MZQA', 'ED..MZA', 'EW.MZQXA', 'ED.MZL'];
 begin
   -- El reloj de la prueba.
   perform set_config('prueba.reloj', (date_trunc('day', now()) + interval '15 hours')::text, true);

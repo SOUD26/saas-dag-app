@@ -584,11 +584,29 @@ revoke all on function private.post_guard_back(uuid, public.alerts) from public,
 -- private.post_empty_check: quien va a cubrir (private.cover_alert_sync, R17) y quien la atiende ("Entendido", "Lo llamo ahora",
 -- "Voy en camino", "Llegué": alert_respond / alert_arrive, con private.attend_tick que la devuelve a rojo al vencer su plazo).
 -- Sin dueño queda solo un caso: alguien iba a cubrir (cover_event), dejó de ir cuando el puesto ya no pedía guarda (R17 no lo
--- devuelve a rojo a esa hora y borra "en camino") y nadie lo tiene tomado. OJO: si cambia cómo calla "Entendido" (PR "Evitar que
--- una alerta se calle gratis"), la condición de atención se cambia aquí y en ningún otro lado.
+-- devuelve a rojo a esa hora y borra "en camino") y nadie lo lleva (private.attend_alive: ni atendida, o atendida y con el plazo
+-- ya vencido, que es F11 de la 6.ª vuelta). OJO: si cambia cómo calla "Entendido" (PR "Evitar que
+-- una alerta se calle gratis"), la condición de atención se cambia en private.attend_alive y en ningún otro lado.
+--
+-- ¿Alguien lleva esta alerta AHORA por haberla atendido? Único lugar que clasifica los estados de atención (alerts.attend_state):
+--   vivos  (alguien la lleva): 'tomada' ("Entendido", "Lo llamo ahora"), 'en_camino' ("Voy en camino"), 'a_distancia', 'en_sitio' ("Llegué")
+--   muertos (nadie la lleva):  null (nadie la atendió) y 'tarde' (quien la llevaba dejó vencer su plazo; private.attend_tick ya la
+--                              devolvió a rojo una vez y no lo vuelve a hacer).
+-- Un estado que no esté en la lista cuenta como muerto: ante la duda, la alerta suena. puesto_vacio_siempre_tiene_alerta.sql (V1)
+-- falla si la tabla admite un estado que aquí no está clasificado.
+create function private.attend_alive(a public.alerts) returns boolean
+language sql immutable set search_path to '' as $$
+  select case a.attend_state
+           when 'tomada' then true when 'en_camino' then true when 'a_distancia' then true when 'en_sitio' then true
+           when 'tarde' then false
+           else false
+         end
+$$;
+revoke all on function private.attend_alive(public.alerts) from public, anon, authenticated;
+
 create function private.case_left_alone(a public.alerts) returns boolean
 language sql immutable set search_path to '' as $$
-  select a.severity <> 'red' and a.cover_state is null and a.cover_event is not null and a.attend_state is null
+  select a.severity <> 'red' and a.cover_state is null and a.cover_event is not null and not private.attend_alive(a)
 $$;
 revoke all on function private.case_left_alone(public.alerts) from public, anon, authenticated;
 
