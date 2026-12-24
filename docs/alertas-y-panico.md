@@ -291,7 +291,7 @@ No hay botón ni pantalla nuevos: el cambio es que no se pierda ninguno.
 |---|---|---|---|---|---|
 | `actuar_ya` | nace roja sin tomar, vence un compromiso o la pasan al administrador | alguien la toma, se cubre el puesto o se cierra | rojo | Urgente · actuar ya | por atender (o "En manos del administrador") |
 | `hoy` | naranja sin tomar | la toman, sube o se cierra | naranja | Para hoy | por atender |
-| `por_decidir` | lo urgente terminó y falta decidir la falta, también si ya estaba con el administrador | una persona decide | naranja | Por decidir falta | Por decidir falta (o "En manos del administrador") |
+| `por_decidir` | lo urgente terminó, o sigue en otra alerta ("Puesto sin guarda"), y falta decidir la falta, también si ya estaba con el administrador | una persona decide | naranja | Por decidir falta | Por decidir falta (o "En manos del administrador") |
 | `en_curso` | alguien va en camino o llegó | vence (vuelve a `actuar_ya`) o se cierra | amarillo | En curso | En curso |
 | `volvio_sola` | la señal volvió y se espera al guarda | contesta o vence el plazo | gris | Volvió sola | Volvió sola |
 | `cuando_se_pueda` | nace amarilla | se cierra | amarillo | Cuando puedas | Para revisar cuando pueda |

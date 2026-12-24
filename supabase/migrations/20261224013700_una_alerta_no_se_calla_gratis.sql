@@ -112,6 +112,10 @@ language sql immutable set search_path to '' as $$
     when a.review_pending and a.resolved_at is not null and a.reviewed_at is null and a.case_state = 'open' then 'por_decidir'
     when a.reviewed_at is not null or a.resolved_at is not null then 'resuelta'
     when private.alert_cause_over(a) then 'volvio_sola'
+    -- F12: ya la tenía el administrador y dejó de urgir (private.fault_to_decide la pone amarilla y con la falta pendiente):
+    -- también es "por decidir". No lo es si está en rojo o naranja, ni el amarillo de quien la está atendiendo.
+    when a.case_state = 'escalated' and a.review_pending and a.severity = 'yellow' and a.cover_state is null
+         and not private.attend_alive(a) then 'por_decidir'
     when a.cover_state = 'cubierto' or a.attend_state = 'en_sitio' then 'en_sitio'
     when a.cover_state = 'tarde' or a.attend_state = 'tarde' then 'tomada_vencida'
     when a.cover_state = 'en_camino' or private.attend_alive(a) then 'tomada' -- qué atención sigue viva lo dice su única dueña (PR 216)

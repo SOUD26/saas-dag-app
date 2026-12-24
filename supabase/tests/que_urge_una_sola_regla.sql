@@ -26,7 +26,7 @@ declare
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid(); ajeno uuid := gen_random_uuid();
   g uuid := gen_random_uuid(); s uuid := gen_random_uuid(); p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid(); p5 uuid := gen_random_uuid();
-  u uuid; a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; fila public.alerts%rowtype; sv text; subidas uuid[] := '{}'; j jsonb; r text := '';
+  u uuid; a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; fila public.alerts%rowtype; sv text; v text; subidas uuid[] := '{}'; j jsonb; r text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Urge'), (co2, 'Empresa Ajena');
   insert into public.company_alert_engine (company_id, new_engine) values (co, true), (co2, true)
@@ -86,6 +86,22 @@ begin
   r := pg_temp.t(r, 'D5 al supervisor y a monitoreo no les suma lo que falta decidir',
     (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'supervisor', sup))
     and (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'monitoreo', mon)));
+
+  -- F12: la del guarda (fuera del puesto) no la cubre nadie: pasada al administrador, solo falta decidir su falta.
+  a4 := pg_temp.al(co, s, p1, g, 'orange', 'Guarda fuera del puesto', 'presence');
+  update public.alerts set case_state = 'escalated', escalated_at = now() where id = a4;
+  v := pg_temp.ve(adm, a4) ->> 'group';
+  perform private.fault_to_decide(a4, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".', null);
+  r := pg_temp.t(r, 'D6 la del guarda, pasada al administrador, era urgente (' || v || ') y al faltar solo la decisión queda por decidir, sin rojo, para los tres',
+    v = 'actuar_ya'
+    and (select bool_and(pg_temp.ve(x, a4) ->> 'group' = 'por_decidir' and pg_temp.ve(x, a4) ->> 'color' <> 'rojo'
+                         and not (pg_temp.ve(x, a4) ->> 'rings')::boolean) from unnest(array[adm, sup, mon]) x));
+  r := pg_temp.t(r, 'D7 una pasada al administrador que sigue urgente no se tapa: roja, naranja o vencida van en actuar ya; con alguien en camino, en curso',
+    (select string_agg(private.alert_group(z), ',' order by v.n) from (values
+        (1, '{"severity":"red"}'), (2, '{"severity":"orange"}'), (3, '{"severity":"red","attend_state":"tarde"}'),
+        (4, '{"attend_state":"en_camino"}'), (5, '{"review_pending":false}')) v(n, j)
+      cross join lateral jsonb_populate_record(null::public.alerts, '{"case_state":"escalated","severity":"yellow","review_pending":true,"source":"presence","title":"Guarda fuera del puesto"}'::jsonb || v.j::jsonb) z)
+    = 'actuar_ya,actuar_ya,actuar_ya,en_curso,actuar_ya');
 
   -- ===== El resto del ciclo =====
   update public.alerts set cover_state = 'en_camino', cover_name = 'Sup' where id = a1;

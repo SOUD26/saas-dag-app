@@ -6,7 +6,7 @@
 enum AlertGroup { actNow, today, toDecide, inProgress, backAlone, whenPossible }
 
 const kDecideTitle = 'Por decidir falta';
-const kDecideHint = 'El guarda ya llegó. Decida si fue falta o justifíquela.';
+const kDecideHint = 'Esta alerta ya no urge. Decida si fue falta o justifíquela.';
 const kInProgressTitle = 'En curso';
 const kInProgressHint =
     'Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.';

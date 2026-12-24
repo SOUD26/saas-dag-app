@@ -278,6 +278,9 @@ begin
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'E6e la naranja que ya tenía el administrador queda por decidir y no suena', pg_temp.abiertas(x.p) = 1
     and a2.case_state = 'escalated' and a2.review_pending and a2.severity = 'yellow' and a2.cover_state is null);
+  r := pg_temp.t(r, 'E6e2 y en la bandeja del administrador va en "Por decidir", no en "Urgente"; la roja sí es urgente (' || coalesce(private.alert_group(a2), '-') || ')',
+    private.alert_group(a2) = 'por_decidir' and private.alert_group_color(private.alert_group(a2), false) <> 'rojo'
+    and private.alert_group(pg_temp.roja(x.p)) = 'actuar_ya');
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
   perform pg_temp.telefono(x.a, x.s, 0); perform pg_temp.vuelta(x.s);
   a1 := pg_temp.roja(x.p);

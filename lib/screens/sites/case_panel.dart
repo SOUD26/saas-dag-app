@@ -736,9 +736,10 @@ class _CasePanelState extends State<CasePanel> {
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
     final suggested = a['suggested_fault'] as String?;
-    // Falta una decisión: abierto, o ya en manos del administrador y con el puesto cubierto (lo urgente terminó).
-    final pending = a['review_pending'] == true &&
-        (state == 'open' || (state == 'escalated' && a['cover_state'] == 'cubierto'));
+    // Falta una decisión: abierto, o ya en manos del administrador y lo urgente terminó (lo dice el servidor; con el motor
+    // apagado, solo si el puesto quedó cubierto).
+    final decide = AlertCard.parse(a['alert_card']).serverGroup == AlertGroup.toDecide || a['cover_state'] == 'cubierto';
+    final pending = a['review_pending'] == true && (state == 'open' || (state == 'escalated' && decide));
     final isAdmin = _role == 'admin';
     final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
     final auto = a['escalated_auto'] == true;
