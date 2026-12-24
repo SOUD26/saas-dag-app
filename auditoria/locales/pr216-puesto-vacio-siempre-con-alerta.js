@@ -116,7 +116,16 @@ module.exports = async (aud) => {
       await pantalla(mon, null);
       if (mn < 5.5 || mn > 8.5) throw new Error(`la naranja salió a los ${mn} min (debe ser a los 6)`);
       if (mr < 9.5 || mr > 14) throw new Error(`la roja salió a los ${mr} min (debe ser entre 10 y 13)`);
-      if (ab.length !== 1) throw new Error(`quedaron ${ab.length} alertas abiertas por la misma salida (debe ser una): ${ab.map(corto).join(' | ')}`);
+      // R19: si la naranja ya la tenía el administrador cuando nace la roja (sube sola si a nadie más le puede sonar), no se
+      // cierra: queda solo para decidir la falta, sin sonar. No es una segunda alerta, pero él debe verla en "Por decidir falta".
+      const porDecidir = ab.filter((a) => a.review_pending && a.severity === 'yellow');
+      const piden = ab.filter((a) => !porDecidir.includes(a));
+      if (piden.length !== 1) throw new Error(`quedaron ${piden.length} alertas que piden acción por la misma salida (debe ser una): ${piden.map(corto).join(' | ')}`);
+      for (const a of porDecidir) {
+        const [c] = await admin.get(`alerts?id=eq.${a.id}&select=alert_card`);
+        const grupo = c.alert_card && c.alert_card.group;
+        if (grupo !== 'por_decidir') throw new Error(`${corto(a)}: solo falta decidir la falta, pero al administrador le sale como "${grupo}" y no en "Por decidir falta"`);
+      }
       return `naranja a los ${mn} min, roja a los ${mr} min · una sola abierta: ${corto(roja)}`;
     });
 
