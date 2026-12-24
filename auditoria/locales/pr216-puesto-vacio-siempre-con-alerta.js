@@ -145,7 +145,8 @@ module.exports = async (aud) => {
       await dormir(150e3);
       if (await rojaDe(garita)) throw new Error('con el guarda de vuelta salió otra roja');
       const ts = await pantalla(sup, /Alertas/);
-      return `se apagó ${s} s después de volver · el caso quedó: ${como.severity} "${como.title}" ${como.case_state}${como.review_pending ? ' · falta por decidir' : ''}${como.resolved_at ? ' · resuelta' : ''} · supervisor ${/Puesto sin guarda/.test(ts.split('Por decidir')[0]) ? 'todavía ve un "Puesto sin guarda" arriba' : 'ya no la ve entre las que piden acción'}`;
+      if (/Puesto sin guarda · Garita/.test(ts.split('Por decidir')[0])) throw mal('con el guarda de vuelta, el supervisor sigue viendo "Puesto sin guarda · Garita" entre las que piden acción', ts);
+      return `se apagó ${s} s después de volver · el caso quedó: ${como.severity} "${como.title}" ${como.case_state}${como.review_pending ? ' · falta por decidir' : ''}${como.resolved_at ? ' · resuelta' : ''} · supervisor ${/Puesto sin guarda · Garita/.test(ts.split('Por decidir')[0]) ? 'todavía ve "Puesto sin guarda · Garita" entre las que piden acción' : 'ya no ve la de Garita entre las que piden acción'}`;
     });
 
     await paso('216-8 Alguien recibe el puesto: las rojas de Portón y de Bodega se apagan', [sup, mon], async () => {
