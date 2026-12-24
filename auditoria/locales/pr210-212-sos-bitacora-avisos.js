@@ -132,8 +132,10 @@ module.exports = async (aud) => {
       await abrirCasoPropio(sup);
       const caja = sup.page.getByRole('textbox').last();
       await caja.click();
-      await sup.page.waitForFunction(() => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''));
-      await sup.page.keyboard.type(TEXTO, { delay: 60 });
+      // Como en la entrada (ui.js): si ya se escribió en otra caja, Flutter web pierde la primera letra tecleada en el mismo
+      // instante del toque. Medido el 24 dic: pasa a 0 ms y ya no a 50 ms, así que a una persona no le ocurre.
+      await dormir(700);
+      await sup.page.keyboard.type(TEXTO, { delay: 15 });
       const escrito = await caja.inputValue();
       if (escrito !== TEXTO) throw new Error(`la caja no tiene lo que se tecleó: "${escrito}"`);
       await ui.tap(sup, /^Enviar$/, { wait: 3000 });
