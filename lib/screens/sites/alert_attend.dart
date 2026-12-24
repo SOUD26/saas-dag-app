@@ -14,7 +14,7 @@ import '../../util/clock.dart';
 // en pantalla (en camino / tomada / en el sitio / no llegó a la hora). La lógica vive en el servidor
 // (alert_respond, alert_arrive, attend_tick); aquí solo se muestra y se piden la hora y el GPS.
 
-const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at';
+const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at, attend_since, call_confirmed_at';
 
 /// Filtro para las listas: lo rojo/naranja y también lo que alguien ya tomó (amarillo) sigue visible.
 const attendOrFilter = 'severity.in.(red,orange,yellow),cover_state.in.(en_camino,tarde,cubierto),attend_state.in.(en_camino,tomada,en_sitio,tarde)';
@@ -31,6 +31,22 @@ bool alertNeedsPresence(Map<String, dynamic>? a) =>
     a['site_id'] is String &&
     const ['late_start', 'relief', 'other', 'round', 'verification', 'handover', 'overstay', 'curfew'].contains(a['source']);
 
+/// ¿Lo que la frena es una llamada que confirmó que el guarda está en el puesto? (falta que el teléfono lo compruebe)
+bool alertCallHold(Map<String, dynamic>? a) =>
+    a != null && a['attend_state'] == 'tomada' && a['call_confirmed_at'] != null && a['call_confirmed_at'] == a['attend_since'];
+
+/// ¿Se ofrece "Hablé con él: está en el puesto"? Solo donde el teléfono del guarda puede comprobarlo después, una vez por
+/// alerta y si nadie se comprometió ya (igual que public.alert_respond con 'call_ok' en el servidor).
+bool alertCanCallConfirm(Map<String, dynamic>? a) =>
+    a != null &&
+    a['source'] == 'presence' &&
+    a['guard_id'] != null &&
+    a['call_confirmed_at'] == null &&
+    (a['attend_state'] == null || a['attend_state'] == 'tarde') &&
+    a['cover_state'] == null &&
+    a['resolved_at'] == null &&
+    a['case_state'] != 'closed';
+
 /// Texto corto del estado para las filas de las listas (null si la alerta no tiene reloj en marcha).
 String? attendSummary(Map<String, dynamic> a) {
   final name = (a['attend_name'] as String?) ?? 'Alguien';
@@ -40,6 +56,8 @@ String? attendSummary(Map<String, dynamic> a) {
       return 'Lo atiende a distancia: $name';
     case 'en_camino':
       return 'En camino: $name${eta.isEmpty ? '' : ' · llega $eta'}';
+    case 'tomada' when alertCallHold(a):
+      return 'Confirmado por llamada: $name${eta.isEmpty ? '' : ' · falta el teléfono antes de $eta'}';
     case 'tomada':
       return 'Tomada por $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}';
     case 'en_sitio':
@@ -52,27 +70,30 @@ String? attendSummary(Map<String, dynamic> a) {
   return null;
 }
 
-/// Pregunta en cuántos minutos llega. Devuelve la hora estimada, o null si cancela.
-Future<DateTime?> askArrivalEta(BuildContext context) async {
+/// Pregunta en cuántos minutos llega (o, si la alerta no se resuelve yendo al sitio, en cuántos la resuelve).
+/// Devuelve la hora del compromiso, o null si cancela.
+Future<DateTime?> askArrivalEta(BuildContext context, {bool presence = true}) async {
   var min = 15;
   return showDialog<DateTime>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setS) => AlertDialog(
-        title: const Text('¿En cuántos minutos llega?'),
+        title: Text(presence ? '¿En cuántos minutos llega?' : '¿En cuántos minutos la resuelve?'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 4, children: [
             for (final m in const [10, 15, 20, 30, 45])
               ChoiceChip(label: Text('$m min'), selected: min == m, onSelected: (_) => setS(() => min = m)),
           ]),
           const SizedBox(height: 10),
-          const Text(
-              'Debe marcar "Llegué al sitio" con el GPS a esa hora. Si no, la alerta vuelve a rojo y sube al administrador.',
-              style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          Text(
+              presence
+                  ? 'Debe marcar "Llegué al sitio" con el GPS a esa hora. Si no, la alerta vuelve a rojo y suena otra vez.'
+                  : 'Queda a su nombre con esa hora y deja de sonar a los demás. Si a esa hora sigue abierta, vuelve a rojo y suena otra vez.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12)),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, DateTime.now().add(Duration(minutes: min))), child: const Text('Voy en camino')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, DateTime.now().add(Duration(minutes: min))), child: Text(presence ? 'Voy en camino' : 'Me comprometo')),
         ],
       ),
     ),
@@ -138,8 +159,13 @@ Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = 
     'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
     'tarde' when a?['source'] == 'panic' =>
       (Icons.warning_amber_rounded, AppColors.danger, 'El pánico volvió a sonar: nadie marcó "Llegué al sitio" a tiempo.'),
-    'tarde' => (Icons.warning_amber_rounded, AppColors.danger, '$name no cumplió a tiempo. La alerta volvió a rojo y está en manos del administrador.'),
-    _ => (Icons.visibility_rounded, kYellow, '$name la tomó${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
+    'tarde' => (Icons.warning_amber_rounded, AppColors.danger, '$name no cumplió a tiempo. La alerta volvió a rojo y suena otra vez.'),
+    'tomada' when alertCallHold(a) => (
+        Icons.phone_in_talk_rounded,
+        kYellow,
+        '$name habló con el guarda: dice que está en el puesto. Falta que su teléfono lo compruebe${eta.isEmpty ? '' : ' antes de las $eta'}. Si no reporta, vuelve a sonar.'
+      ),
+    _ => (Icons.visibility_rounded, kYellow, '$name se comprometió a resolverla${eta.isEmpty ? '' : ' antes de las $eta'}.'),
   };
   return Container(
     margin: const EdgeInsets.only(bottom: 8),

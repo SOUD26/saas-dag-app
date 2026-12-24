@@ -76,7 +76,8 @@ begin
   reset role;
   r := pg_temp.t(r, 'P3g los intentos fallidos no dejaron nada',
     (select count(*) from public.phone_grants where company_id = c1) = 0
-    and (select case_state from public.alerts where id = al1) = 'open');
+    -- sitio sin supervisor ni monitoreo: la alerta nace con el administrador (un paso sin nadie se salta); sigue sin cerrar
+    and (select case_state from public.alerts where id = al1) = 'escalated');
 
   -- 2 veces.
   perform pg_temp.as_user(u_admin);

@@ -8,7 +8,8 @@
 --   I1. ninguna alerta dice "en camino" sin alguien yendo a tiempo a ese puesto;
 --   I2. nadie deja de ir sin enterarse: o llegó, o lo avisó él mismo, o recibió su aviso ("Ya no vaya", "ya está otro",
 --       "su ida ya no cuenta");
---   I3. ninguna roja de "ya no va nadie" se queda con los supervisores: el caso pasó al administrador y a monitoreo;
+--   I3. ninguna roja de "ya no va nadie" se queda solo con los supervisores: pasó al menos a monitoreo y, si es la
+--       segunda vez que un compromiso se cae en esa alerta, al administrador (Isaac, 24 dic);
 --   I4. nunca van más personas en camino que el cupo del puesto;
 --   I5. lo que dice el puesto (private.post_on_way) y lo que ve cada persona en su pantalla (private.cover_on_way) coinciden;
 --   I6. ningún paso revienta con un error que no sea un rechazo dicho en palabras;
@@ -366,8 +367,8 @@ begin
         -- I3
         select count(*) into v_n from public.alerts al
          where al.site_id = x.s and al.source in ('relief', 'late_start') and al.cover_state = 'tarde' and al.resolved_at is null
-           and al.case_state = 'open' and not private.alert_cause_over(al);
-        if v_n > 0 then v_mal := coalesce(v_mal, format('I3 ronda %s paso %s: roja sin subir al administrador ·%s', v_ronda, v_paso, v_log)); end if;
+           and al.case_state = 'open' and (al.monitor_at is null or al.hold_fails >= 2) and not private.alert_cause_over(al);
+        if v_n > 0 then v_mal := coalesce(v_mal, format('I3 ronda %s paso %s: roja sin subir a quien le toca ·%s', v_ronda, v_paso, v_log)); end if;
         -- I4
         select count(*) into v_n from pg_temp.van(x.s, x.garita);
         if v_n > v_cupo then v_mal := coalesce(v_mal, format('I4 ronda %s paso %s: van %s y el cupo es %s ·%s', v_ronda, v_paso, v_n, v_cupo, v_log)); end if;

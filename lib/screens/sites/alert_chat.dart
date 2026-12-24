@@ -585,9 +585,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
 
   Future<void> _respond(String kind, {String? note}) async {
     DateTime? eta;
-    // "Voy en camino" en una alerta que se resuelve yendo al sitio: pide la hora estimada de llegada.
-    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert) && _alert?['cover_state'] == null) {
-      eta = await askArrivalEta(context);
+    // "Voy en camino" es un compromiso: siempre lleva hora. Sin hora no frena nada.
+    if (kind == 'on_way' && _role != 'monitor' && _alert?['cover_state'] == null) {
+      eta = await askArrivalEta(context, presence: alertNeedsPresence(_alert));
       if (eta == null) return;
     }
     setState(() => _busy = true);
@@ -599,6 +599,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (eta != null) 'p_eta': eta.toUtc().toIso8601String(),
       });
       _text.clear();
+      // Que nadie crea que con esto ya la atendió: solo un compromiso con hora la frena.
+      if (mounted && (const ['ack', 'calling', 'help'].contains(kind) || (kind == 'on_way' && _role == 'monitor'))) {
+        toast(context, 'Queda anotado. La alerta sigue sonando a los demás y sigue subiendo hasta que alguien se comprometa con hora.');
+      }
       await _load();
       widget.onChanged?.call();
     } catch (e) {
@@ -797,6 +801,16 @@ class _AlertChatPageState extends State<AlertChatPage> {
                           avatar: const Icon(Icons.my_location_rounded, size: 18),
                           label: const Text('Llegué al sitio', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                           onPressed: _busy ? null : _alertArrive,
+                        ),
+                      ),
+                    if (alertCanCallConfirm(a))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          key: const Key('alert-call-ok'),
+                          avatar: const Icon(Icons.phone_in_talk_rounded, size: 18),
+                          label: const Text('Hablé con él: está en el puesto', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : () => _respond('call_ok'),
                         ),
                       ),
                     for (final e in _quick.entries)

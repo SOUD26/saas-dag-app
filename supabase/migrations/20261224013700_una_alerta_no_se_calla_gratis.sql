@@ -1,0 +1,866 @@
+-- Una alerta sin resolver siempre sube, y la administración es la última (Isaac, 24 dic 2026).
+-- Diagnóstico: fallas F2, F3 y decisiones D2 y D7 de "otros fallos lógicos en Seguridad" (24 dic).
+--
+-- CAUSA: cinco funciones decidían por su cuenta si una alerta seguía subiendo, cada una con otra pregunta:
+--   · case_escalate_tick miraba "¿alguien escribió algo?" (first_response_at): un "ok" en el chat la frenaba para siempre,
+--     y además solo miraba 12 horas y un mensaje del guarda reiniciaba la cuenta;
+--   · alert_respond ponía amarilla la alerta con "Entendido", "Lo llamo" o "Envío apoyo": callada para todos, sin límite;
+--   · alert_auto_escalate avisaba a la administración y a monitoreo a la vez; monitoreo no oía nada antes;
+--   · set_alert_escalation aceptaba de 1 a 240 minutos y había un solo tiempo.
+--
+-- CORRECCIÓN (contrato de alertas v2, "Decisiones del 24 dic"):
+--   N1 Qué frena la subida lo contesta UNA función: private.alert_hold. Frenan un compromiso vigente con nombre y hora,
+--      alguien en el sitio, la causa que terminó sola y el cierre de una persona. Nada más.
+--   N2 "Entendido" (y "Lo llamo", "Envío apoyo") es por persona: calla el teléfono de quien lo toca (private.alert_acks).
+--   N3 Escalera de tres pasos: supervisores del sitio, monitoreo, administración (private.alert_step). Subir es de
+--      private.alert_climb y de nadie más; un paso sin nadie que pueda oír se salta.
+--   N4 Dos tiempos por empresa (private.alert_step_minutes; public.set_alert_steps): de 5 a 60 minutos cada uno.
+--   N6 Sin ventana de 12 horas: lo abierto sube.
+--   El pánico no se toca.
+-- PENDIENTE de la respuesta de Isaac (pregunta 2): a quién le suena cuando vence un compromiso o alguien avisa "No puedo
+-- llegar". Hasta entonces eso sigue como lo decidió el 23 dic (de una vez a supervisores, monitoreo y administración):
+-- private.attend_tick, private.cover_alert_sync y private.cover_arrival_tick no cambian aquí.
+
+-- ─────────────────────────── 1. Datos ───────────────────────────
+alter table public.companies
+  add column if not exists alert_step_sup_minutes int not null default 8,
+  add column if not exists alert_step_mon_minutes int not null default 10;
+comment on column public.companies.alert_step_sup_minutes is
+  'Minutos que tienen los supervisores del sitio para comprometerse con una roja antes de que pase a monitoreo. Naranjas: el doble.';
+comment on column public.companies.alert_step_mon_minutes is
+  'Minutos que tiene monitoreo para comprometerse con una roja antes de que pase a la administración. Naranjas: el doble.';
+
+-- El primer tiempo es el que cada empresa ya tenía para sus rojas (la mitad de su "escalado", mínimo 5), con el máximo
+-- del contrato (60). Lo que se recorta queda en la bitácora de cambios.
+insert into public.audit_log (company_id, action, detail)
+select c.id, 'alert_steps_set',
+       'El tiempo de escalado era ' || c.alert_escalation_minutes || ' min (rojas a los '
+       || greatest(5, ceil(c.alert_escalation_minutes / 2.0)::int) || '). El máximo es 60: quedó en 60.'
+  from public.companies c
+ where greatest(5, ceil(c.alert_escalation_minutes / 2.0)::int) > 60;
+update public.companies
+   set alert_step_sup_minutes = least(60, greatest(5, ceil(alert_escalation_minutes / 2.0)::int));
+alter table public.companies
+  add constraint companies_alert_step_sup_range check (alert_step_sup_minutes between 1 and 60),
+  add constraint companies_alert_step_mon_range check (alert_step_mon_minutes between 1 and 60);
+grant select (alert_step_sup_minutes, alert_step_mon_minutes) on public.companies to authenticated;
+-- El administrador de la empresa puede actualizar su fila de companies (política companies_update_admin), y con eso
+-- escribía estos tiempos directo por la API, sin mínimo ni máximo. Ahora solo entran por public.set_alert_steps.
+create or replace function private.companies_alert_times_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if (select auth.uid()) is not null
+     and (new.alert_step_sup_minutes is distinct from old.alert_step_sup_minutes
+          or new.alert_step_mon_minutes is distinct from old.alert_step_mon_minutes
+          or new.alert_escalation_minutes is distinct from old.alert_escalation_minutes)
+     and coalesce(current_setting('saasdag.alert_steps', true), '') <> 'on' then
+    raise exception 'Los tiempos de alerta se cambian en el Panel, en "Tiempos de alerta".' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_companies_alert_times_guard on public.companies;
+create trigger trg_companies_alert_times_guard before update on public.companies
+  for each row execute function private.companies_alert_times_guard();
+
+
+alter table public.alerts
+  add column if not exists monitor_at timestamptz,
+  add column if not exists step_at timestamptz,
+  add column if not exists hold_fails int not null default 0,
+  add column if not exists call_confirmed_at timestamptz;
+comment on column public.alerts.hold_fails is 'Cuántas veces se cayó un compromiso en esta alerta (dijo "voy" y no llegó, "No puedo llegar", llamada que el teléfono no confirmó). A la segunda sube directo al administrador.';
+comment on column public.alerts.call_confirmed_at is 'Cuándo alguien confirmó por llamada que el guarda está en el puesto. Vale una sola vez por alerta.';
+alter table public.alerts drop constraint if exists alerts_response_kind_check;
+alter table public.alerts add constraint alerts_response_kind_check
+  check (response_kind = any (array['ack', 'calling', 'help', 'on_way', 'text', 'call_ok']));
+comment on column public.alerts.monitor_at is 'Cuándo pasó a monitoreo (paso 2 de la escalera). Vacío: sigue con los supervisores del sitio.';
+comment on column public.alerts.step_at is 'Desde cuándo corre el paso en que va. Vacío: desde que nació.';
+
+-- Quién dijo "Entendido" en cada alerta: calla SU teléfono, no el de los demás. Sin acceso por la API.
+create table if not exists private.alert_acks (
+  alert_id uuid not null references public.alerts (id) on delete cascade,
+  user_id uuid not null,
+  at timestamptz not null default now(),
+  primary key (alert_id, user_id)
+);
+revoke all on private.alert_acks from public, anon, authenticated;
+
+-- ─────────────────────────── 2. Las dueñas ───────────────────────────
+-- ¿Esta alerta sigue la escalera? (el pánico tiene su motor; los avisos de configuración van una vez a la administración)
+create or replace function private.alert_climbs(a public.alerts) returns boolean
+language sql immutable set search_path = '' as $$
+  select a.source <> 'panic' and a.title not like 'Supervisor sin actividad%' and not private.alert_once(a)
+     and private.alert_level(a) in ('red', 'orange')
+$$;
+
+-- ¿En qué paso va? supervisor · monitoreo · admin.
+create or replace function private.alert_step(a public.alerts) returns text
+language sql immutable set search_path = '' as $$
+  select case when a.case_state = 'closed' then null
+              when a.case_state = 'escalated' then 'admin'
+              when a.monitor_at is not null then 'monitoreo'
+              else 'supervisor' end
+$$;
+
+-- Estado único. Un solo cambio: 'tomada' ya no depende de cuál fue la ÚLTIMA respuesta escrita. Desde hoy ese estado
+-- solo lo pone un compromiso con hora ("Voy en camino" o la llamada que confirma); antes, un "Entendido" de otra persona
+-- después del "voy" lo borraba sin querer.
+create or replace function private.alert_status(a public.alerts) returns text
+language sql immutable set search_path to '' as $$
+  select case
+    when a.case_state = 'closed' then 'cerrada'
+    when a.review_pending and a.resolved_at is not null and a.reviewed_at is null and a.case_state = 'open' then 'por_decidir'
+    when a.reviewed_at is not null or a.resolved_at is not null then 'resuelta'
+    when private.alert_cause_over(a) then 'volvio_sola'
+    when a.cover_state = 'cubierto' or a.attend_state = 'en_sitio' then 'en_sitio'
+    when a.cover_state = 'tarde' or a.attend_state = 'tarde' then 'tomada_vencida'
+    when a.cover_state = 'en_camino' or a.attend_state in ('en_camino', 'a_distancia', 'tomada') then 'tomada'
+    when private.alert_level(a) = 'yellow' then 'cuando_se_pueda'
+    else 'nueva'
+  end
+$$;
+
+-- ¿Algo frena la subida? ÚNICA dueña (N1). Solo frena lo que el estado único llama tomada (compromiso vigente con
+-- nombre y hora: alguien va en camino), en el sitio, volvió sola, por decidir, resuelta o cerrada. Un "Entendido", un
+-- texto, un mensaje del guarda o la edad de la alerta no cambian ese estado, así que no frenan.
+create or replace function private.alert_hold(a public.alerts) returns boolean
+language sql immutable set search_path = '' as $$
+  select private.alert_status(a) not in ('nueva', 'tomada_vencida')
+$$;
+
+-- ¿Cuánto espera cada paso? Rojas: el tiempo de la empresa. Naranjas: el doble, con el mismo máximo.
+create or replace function private.alert_step_minutes(p_company uuid, p_step text, p_level text) returns int
+language sql stable security definer set search_path = '' as $$
+  select least(60, case when p_level = 'red' then 1 else 2 end
+                   * case when p_step = 'supervisor' then c.alert_step_sup_minutes else c.alert_step_mon_minutes end)
+    from public.companies c where c.id = p_company
+$$;
+
+-- A quién le suena. Los pasos se suman: al subir, a los de abajo les sigue sonando. Con p_only, solo la gente de ese paso.
+-- Lo que no sigue la escalera suena como siempre (supervisores del sitio o, si no hay, la administración).
+drop function if exists private.alert_ring_audience(uuid);
+create or replace function private.alert_ring_audience(p_alert uuid, p_only text default null) returns setof uuid
+language sql stable security definer set search_path = '' as $$
+  select distinct x.u
+    from public.alerts a
+    cross join lateral (
+      select ss.supervisor_id as u, 'supervisor' as st
+        from public.supervisor_sites ss
+        join public.profiles p on p.id = ss.supervisor_id and p.active and p.role = 'supervisor'
+       where private.alert_climbs(a) and ss.site_id = a.site_id
+      union all
+      select r, 'supervisor' from private.alert_recipients(a.company_id, a.site_id) r where not private.alert_climbs(a)
+      union all
+      select p.id, 'monitoreo' from public.profiles p
+       where p.company_id = a.company_id and p.active and p.role::text = 'monitoreo'
+      union all
+      select p.id, 'admin' from public.profiles p
+       where p.company_id = a.company_id and p.active and p.role = 'company_admin') x
+   where a.id = p_alert and x.u is distinct from a.guard_id
+     and case when p_only is not null then x.st = p_only
+              when x.st = 'supervisor' then true
+              when x.st = 'monitoreo' then private.alert_step(a) in ('monitoreo', 'admin')
+              else private.alert_step(a) = 'admin' end
+$$;
+revoke all on function private.alert_ring_audience(uuid, text) from public, anon, authenticated;
+
+-- Subir un paso. ÚNICA que sube por la escalera (N3). Devuelve el paso al que llegó, o nada si no subió.
+-- p_to = 'admin' la lleva directo a la administración (lo que solo ella decide: una falta, un corte a mano).
+create or replace function private.alert_climb(p_alert uuid, p_to text default null, p_note text default null,
+                                               p_push_title text default null, p_push_body text default null,
+                                               p_quiet boolean default false)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+  v_from text;
+  v_to text;
+  v_min int;
+  v_skip boolean := false;
+  v_has_sup boolean;
+  v_note text;
+  v_title text;
+  v_body text;
+  v_site text;
+  v_n int;
+  u uuid;
+begin
+  select * into a from public.alerts x where x.id = p_alert for update;
+  if a.id is null or a.case_state <> 'open' or private.alert_cause_over(a) then return null; end if; -- la causa terminó: no sube
+  v_from := private.alert_step(a);
+  v_to := coalesce(p_to, case when v_from = 'supervisor' then 'monitoreo' else 'admin' end);
+  if v_to = 'monitoreo' and v_from <> 'supervisor' then v_to := 'admin'; end if;
+  -- Un paso sin nadie que pueda oír se salta.
+  if v_to = 'monitoreo' and not exists (select 1 from private.alert_ring_audience(a.id, 'monitoreo') m where private.can_hear(m)) then
+    v_to := 'admin'; v_skip := p_to is null;
+  end if;
+  v_min := private.alert_step_minutes(a.company_id, v_from, private.alert_level(a));
+  v_has_sup := exists (select 1 from private.alert_ring_audience(a.id, 'supervisor'));
+  if v_to = 'monitoreo' then
+    v_note := case when v_has_sup then 'Supervisor sin responder: nadie se comprometió con hora en ' || v_min || ' minutos. Pasó a monitoreo.'
+                   else 'Sin supervisor asignado a este sitio. Pasó a monitoreo.' end;
+    v_title := '⏱ Supervisor sin responder (' || v_min || ' min): ';
+    v_body := case when v_has_sup then 'El supervisor no se ha comprometido. Atiéndala usted.' else 'Sitio sin supervisor. Atiéndala usted.' end;
+    update public.alerts x set monitor_at = now(), step_at = now() where x.id = a.id;
+  else
+    v_note := case when v_from = 'monitoreo' then 'Monitoreo sin responder: nadie se comprometió con hora en ' || v_min || ' minutos. Pasó al administrador.'
+                   when v_skip and v_has_sup then 'Supervisor sin responder: nadie se comprometió con hora en ' || v_min
+                        || ' minutos, y monitoreo no tiene dónde recibir el aviso. Pasó al administrador.'
+                   when v_skip then 'Sin supervisor asignado a este sitio y monitoreo no tiene dónde recibir el aviso. Pasó al administrador.'
+                   else 'Pasó al administrador.' end;
+    v_title := case when v_from = 'monitoreo' then '⏱ Monitoreo sin responder (' || v_min || ' min): '
+                    else '⏱ Supervisor sin responder (' || v_min || ' min): ' end;
+    v_body := 'Nadie se ha comprometido. Atiéndala usted.';
+    update public.alerts x
+       set case_state = 'escalated', escalated_at = now(), escalated_name = 'Sistema', escalated_auto = true,
+           monitor_at = coalesce(x.monitor_at, now()), step_at = now()
+     where x.id = a.id;
+    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+    values (a.company_id, a.id, a.site_id, a.guard_id, 'auto_escalated', 'Sistema', 'system', left(coalesce(p_note, v_note), 600));
+  end if;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, 'Sistema', 'system', case when v_to = 'admin' then 'escalated' else 'timeline' end,
+          left(coalesce(p_note, v_note), 600));
+  begin
+    select s.name into v_site from public.sites s where s.id = a.site_id;
+    v_n := private.ring_mark(a.id); -- subir cuenta como una vez más que sonó (y la repetición espera desde aquí)
+    -- Suena a quienes se suman: la gente del paso nuevo y la de un paso saltado (una sola vez por persona).
+    -- Con p_quiet no suena aquí: quien la llamó le suena a todos enseguida (private.alert_hold_failed).
+    for u in select m from private.alert_ring_audience(a.id, 'monitoreo') m where not p_quiet
+             union
+             select m from private.alert_ring_audience(a.id, 'admin') m where v_to = 'admin' and not p_quiet loop
+      perform private.push_enqueue(u, a.company_id, 'alert', coalesce(p_push_title, v_title) || left(a.title, 70),
+        coalesce(v_site || ' · ', '') || coalesce(p_push_body, v_body),
+        'case_auto:' || a.id::text || ':' || u::text,
+        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', v_n, 'sev', a.severity,
+                           'notice_key', 'alert:' || a.id::text),
+        interval '12 hours');
+    end loop;
+  exception when others then
+    perform private.server_error('alert_climb', sqlerrm);
+  end;
+  return v_to;
+end $$;
+revoke all on function private.alert_climb(uuid, text, text, text, text, boolean) from public, anon, authenticated;
+
+-- Lo que decide solo la administración (una falta, un corte a mano) sigue yendo directo a ella, por la misma dueña.
+create or replace function private.alert_auto_escalate(p_alert uuid, p_note text, p_push_title text, p_push_body text)
+returns boolean language sql security definer set search_path = '' as $$
+  select private.alert_climb(p_alert, 'admin', p_note, p_push_title, p_push_body) is not null
+$$;
+
+-- El paso en que va se quedó sin nadie que pueda oír (ni teléfono con la app ni la página abierta): sube ya.
+create or replace function private.alert_escalate_unreachable(p_alert uuid) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+  v_step text;
+  v_has boolean;
+begin
+  select * into a from public.alerts where id = p_alert;
+  if a.id is null or a.case_state <> 'open' or a.resolved_at is not null or a.reviewed_at is not null
+     or not private.alert_climbs(a) or private.alert_hold(a) then
+    return false;
+  end if;
+  v_step := private.alert_step(a);
+  if exists (select 1 from private.alert_ring_audience(a.id) u where private.can_hear(u)) then return false; end if;
+  v_has := exists (select 1 from private.alert_ring_audience(a.id, 'supervisor'));
+  return private.alert_climb(a.id, null,
+    case when v_step = 'monitoreo'
+         then 'Ni los supervisores del sitio ni monitoreo tienen dónde recibir el aviso (ni teléfono con la app ni la página abierta). Pasó de inmediato al administrador.'
+         when v_has
+         then 'Ningún supervisor de este sitio tiene dónde recibir el aviso (ni teléfono con la app ni la página abierta). Pasó de inmediato al siguiente.'
+         else 'Sitio sin supervisor asignado. Pasó de inmediato al siguiente.' end,
+    '⏱ Sin nadie que reciba el aviso: ',
+    'El paso anterior no tiene dónde recibirla. Atiéndala usted.') is not null;
+end $$;
+
+-- El reloj que sube (tarea 'case-escalate', cada minuto). Una sola pregunta: ¿sigue la escalera, nada la frena y ya
+-- pasó el tiempo de su paso? Sin ventana de horas (N6), sin mirar quién escribió (F2).
+create or replace function private.case_escalate_tick() returns integer
+language plpgsql security definer set search_path = '' as $$
+declare
+  r record;
+  v_n int := 0;
+begin
+  for r in
+    select a.id
+      from public.alerts a
+     where a.case_state = 'open' and a.resolved_at is null -- solo para no recorrer el historial; la regla es la de abajo
+       and private.alert_climbs(a) and not private.alert_hold(a)
+       and coalesce(a.step_at, a.created_at)
+           <= now() - make_interval(mins => private.alert_step_minutes(a.company_id, private.alert_step(a), private.alert_level(a)))
+     order by a.created_at
+     limit 100
+     for update of a skip locked
+  loop
+    begin
+      if private.alert_climb(r.id) is not null then v_n := v_n + 1; end if;
+    exception when others then
+      perform private.server_error('case_escalate_tick', sqlerrm);
+    end;
+  end loop;
+  return v_n;
+end $$;
+
+-- ¿Se repite la alarma de esta roja? Misma pregunta de "qué la frena".
+create or replace function private.alarm_repeats(a public.alerts)
+returns boolean language sql stable set search_path = '' as $$
+  select a.severity = 'red' and a.source <> 'panic'
+     and a.resolved_at is null and a.reviewed_at is null and a.case_state <> 'closed'
+     and a.created_at > now() - interval '24 hours'
+     and not private.alert_hold(a)
+$$;
+
+-- Sonar. La repetición (sin título) no le suena a quien ya dijo "Entendido". Un hecho nuevo (con título: alguien que iba
+-- ya no va, el caso subió a rojo) le suena a todos y borra los "Entendido": hay algo que no han visto.
+create or replace function private.alert_ring(p_alert uuid, p_title text default null, p_body text default null)
+returns int language plpgsql security definer set search_path to '' as $$
+declare
+  a public.alerts%rowtype;
+  v_site text;
+  v_n int;
+  v_min int;
+  v_sent int := 0;
+  u uuid;
+begin
+  select * into a from public.alerts where id = p_alert;
+  if a.id is null then return 0; end if;
+  select s.name into v_site from public.sites s where s.id = a.site_id;
+  if p_title is not null then delete from private.alert_acks k where k.alert_id = a.id; end if;
+  v_n := private.ring_mark(a.id);
+  v_min := greatest(1, round(extract(epoch from now() - a.created_at) / 60)::int);
+  for u in select x from private.alert_ring_audience(a.id) x
+            where not exists (select 1 from private.alert_acks k where k.alert_id = a.id and k.user_id = x) loop
+    perform private.push_enqueue(u, a.company_id, 'alert',
+      coalesce(p_title, '🔴 Sin atender hace ' || v_min || ' min: ' || left(a.title, 70)),
+      coalesce(v_site || ' · ', '') || coalesce(p_body, 'Nadie se ha comprometido a atenderla. Ábrala y atiéndala.'),
+      'alert_ring:' || a.id::text || ':' || v_n || ':' || u::text,
+      jsonb_build_object('site_id', a.site_id, 'alert_id', a.id, 'ring', v_n, 'sev', 'red',
+                         'notice_key', 'alert:' || a.id::text),
+      make_interval(mins => private.alarm_repeat_minutes() * 2));
+    v_sent := v_sent + 1;
+  end loop;
+  return v_sent;
+end $$;
+
+-- Al nacer: suena a los supervisores del sitio y, si ninguno puede oír, sube de una vez.
+create or replace function private.alert_notify() returns trigger
+language plpgsql security definer set search_path to '' as $$
+declare
+  v_site text;
+  u uuid;
+begin
+  if new.severity not in ('red', 'orange') or new.source = 'panic'
+     or (new.source = 'relief' and new.title not in ('Puesto sin guarda', 'Falta un guarda en el puesto'))
+     -- Nace con la causa ya terminada (private.hand_cut_after_close): no está pasando nada en el sitio. Avisa quien la sube.
+     or private.alert_cause_over(new) then
+    return new;
+  end if;
+  begin
+    select s.name into v_site from public.sites s where s.id = new.site_id;
+    for u in select x from private.alert_ring_audience(new.id, 'supervisor') x where not private.alert_once(new)
+             union
+             select x from private.alert_recipients(new.company_id, null) x where private.alert_once(new) loop
+      if u is distinct from new.guard_id then
+        perform private.push_enqueue(
+          u, new.company_id, 'alert',
+          case new.severity when 'red' then '🔴 ' else '🟠 ' end || new.title,
+          coalesce(v_site || ' · ', '') || coalesce(left(case when v_site is not null and new.detail like v_site || ': %'
+                                                       then substr(new.detail, length(v_site) + 3) else new.detail end, 300), ''),
+          'alert:' || new.id::text || ':' || u::text,
+          jsonb_build_object('site_id', new.site_id, 'alert_id', new.id, 'ring', 0, 'sev', new.severity,
+                             'notice_key', 'alert:' || new.id::text),
+          interval '6 hours');
+      end if;
+    end loop;
+    perform private.ring_mark(new.id);
+    if not private.alert_once(new) then perform private.alert_escalate_unreachable(new.id); end if;
+  exception when others then
+    perform private.server_error('alert_notify', sqlerrm);
+  end;
+  return new;
+end $$;
+
+-- ─────────────────────────── 3. Responder a una alerta ───────────────────────────
+-- Cuánto frena la llamada que confirma (Isaac, 24 dic: 15 minutos, una sola vez).
+create or replace function private.call_confirm_minutes() returns int
+language sql immutable set search_path = '' as $$ select 15 $$;
+
+-- "Entendido", "Lo llamo ahora", "Envío apoyo" y un mensaje: quedan escritos y callan el teléfono de quien los tocó.
+-- No cambian el color ni frenan nada. Solo "Voy en camino" (nombre y hora) compromete.
+create or replace function public.alert_respond(p_alert_id uuid, p_kind text, p_note text default null::text, p_eta timestamp with time zone default null::timestamp with time zone)
+returns void language plpgsql security definer set search_path to '' as $function$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text := private.alert_actor_role();
+  v_who text := private.alert_role_label(private.alert_actor_role());
+  v_note text := left(private.norm_text(p_note), 300);
+  v_label text;
+  v_cover int;
+  v_max int;
+  v_state text;
+  v_deadline timestamptz;
+  v_hm text;
+  v_text text;
+  v_guard text;
+begin
+  if p_kind not in ('ack', 'calling', 'help', 'on_way', 'text', 'call_ok') then
+    raise exception 'respuesta inválida' using errcode = '22023';
+  end if;
+  if p_kind = 'text' and v_note is null then
+    raise exception 'escribe la respuesta' using errcode = '22023';
+  end if;
+  select * into a from public.alerts where id = p_alert_id for update;
+  if not found or not coalesce(
+       private.is_admin_of(a.company_id)
+       or private.supervisor_sees_alert(a)
+       or private.monitor_company() = a.company_id, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- "Hablé con él: está en el puesto". Solo donde el teléfono del guarda puede comprobarlo después, una vez por alerta.
+  if p_kind = 'call_ok' then
+    if a.source <> 'presence' or a.guard_id is null or a.resolved_at is not null or a.case_state = 'closed'
+       or private.alert_level(a) not in ('red', 'orange') then
+      raise exception 'Esta alerta no se confirma por llamada.' using errcode = '22023';
+    end if;
+    if a.call_confirmed_at is not null then
+      raise exception 'Ya se confirmó por llamada una vez y el teléfono no reportó. Mande a alguien al puesto.' using errcode = '22023';
+    end if;
+    if private.alert_hold(a) then
+      raise exception 'Ya hay alguien atendiendo esta alerta.' using errcode = '22023';
+    end if;
+  end if;
+  -- La misma persona repite lo mismo: nada nuevo. Otra persona que también la vio sí queda anotada.
+  if a.response_kind = p_kind and a.response_by is not distinct from v_uid
+     and a.response_note is not distinct from v_note and p_kind <> 'on_way' then return; end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  v_label := case p_kind when 'on_way' then 'Voy en camino' when 'calling' then 'Lo llamo ahora'
+                         when 'help' then 'Envío apoyo' when 'text' then 'Mensaje'
+                         when 'call_ok' then 'Hablé con él: está en el puesto' else 'Entendido' end;
+  update public.alerts
+     set response_kind = p_kind, response_by = v_uid, response_name = v_name,
+         response_note = v_note, response_at = now()
+   where id = a.id;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, p_kind, coalesce(v_note, v_label));
+  -- quien responde ya leyó la conversación
+  insert into public.alert_staff_reads (alert_id, user_id, read_at) values (a.id, v_uid, now())
+  on conflict (alert_id, user_id) do update set read_at = now();
+  if a.site_id is not null then
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), a.company_id, a.site_id, a.post_id, v_uid, v_name, v_who, 'respuesta',
+            left(a.title || ' · ' || coalesce(v_note, v_label), 2000), now());
+  end if;
+  -- Al guarda solo si la alerta es suya (la reportó él o escribió en ella); un mensaje escrito le llega siempre.
+  if a.guard_id is not null and a.guard_id <> v_uid and (p_kind = 'text' or private.guard_in_alert(a)) then
+    perform private.push_enqueue(
+      a.guard_id, a.company_id, 'alert_response',
+      v_who || ': ' || case when p_kind = 'text' then left(v_note, 80) else v_label end,
+      coalesce(v_name || ' · ', '') || a.title || case when p_kind <> 'text' then coalesce(' · ' || v_note, '') else '' end,
+      'alert_resp:' || a.id::text || ':' || p_kind || ':' || md5(coalesce(v_note, '')),
+      jsonb_build_object('site_id', a.site_id, 'alert_id', a.id),
+      interval '6 hours');
+  end if;
+
+  -- Monitoreo no va en persona: su "voy" vale como "la vi". Su compromiso es mandar a alguien (cubrir).
+  if p_kind in ('ack', 'calling', 'help') or (p_kind = 'on_way' and v_role = 'monitor') then
+    -- N2: calla SU teléfono. La alerta sigue igual para todos y sigue subiendo.
+    insert into private.alert_acks (alert_id, user_id) values (a.id, v_uid)
+    on conflict (alert_id, user_id) do update set at = now();
+    return;
+  end if;
+
+  -- ---- La llamada que confirma: frena con nombre y hora, una vez, hasta que el teléfono lo compruebe ----
+  if p_kind = 'call_ok' then
+    select p.full_name into v_guard from public.profiles p where p.id = a.guard_id;
+    v_deadline := now() + make_interval(mins => private.call_confirm_minutes());
+    update public.alerts
+       set attend_orig_sev = coalesce(attend_orig_sev, a.severity), severity = 'yellow', attend_state = 'tomada',
+           attend_by = v_uid, attend_name = v_name, attend_eta = v_deadline, attend_since = now(), attend_arrived_at = null,
+           call_confirmed_at = now()
+     where id = a.id;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
+            coalesce(v_name, 'Alguien') || ' habló con ' || coalesce(v_guard, 'el guarda') || ': dice que está en el puesto. Falta que su teléfono lo confirme antes de las '
+            || private.hora(a.company_id, v_deadline) || '. Si no reporta, vuelve a sonar y sube.');
+    return;
+  end if;
+
+  -- ---- Compromiso con nombre y hora: lo único que la frena para todos ----
+  if p_kind = 'on_way' and private.attend_applies(a)
+     and (a.severity in ('red', 'orange') or a.attend_state is not null) then
+    select c.cover_arrival_minutes into v_cover from public.companies c where c.id = a.company_id;
+    if p_eta is not null and (p_eta < now() - interval '1 minute' or p_eta > now() + make_interval(mins => v_cover)) then
+      raise exception 'La hora estimada de llegada debe ser dentro de los próximos % minutos.', v_cover using errcode = '22023';
+    end if;
+    if private.attend_needs_presence(a) then
+      v_state := 'en_camino';
+      v_deadline := coalesce(p_eta, now() + make_interval(mins => v_cover));
+      v_hm := private.hora(a.company_id, v_deadline);
+      v_text := coalesce(v_name, 'Alguien') || ' va en camino · llega a las ' || v_hm
+                || '. Si no marca "Llegué al sitio" a esa hora, la alerta vuelve a rojo y suena otra vez.';
+    else
+      v_state := 'tomada';
+      -- Una app anterior no manda la hora: se le pone la del paso en que va, nunca más que la llegada a cubrir.
+      v_max := least(v_cover, private.alert_step_minutes(a.company_id, coalesce(private.alert_step(a), 'supervisor'), private.alert_level(a)));
+      v_deadline := coalesce(p_eta, now() + make_interval(mins => v_max));
+      v_hm := private.hora(a.company_id, v_deadline);
+      v_text := coalesce(v_name, 'Alguien') || ' se comprometió a resolverla antes de las ' || v_hm
+                || '. Si no, vuelve a rojo y suena otra vez.';
+    end if;
+    update public.alerts
+       set attend_orig_sev = coalesce(attend_orig_sev, a.severity), severity = 'yellow', attend_state = v_state, attend_by = v_uid, attend_name = v_name,
+           attend_eta = v_deadline, attend_since = now(), attend_arrived_at = null
+     where id = a.id;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', v_text);
+  end if;
+end $function$;
+
+-- ─────────────────────────── 4. Los dos tiempos ───────────────────────────
+-- Los cambia el administrador de la empresa: de 5 a 60 minutos cada uno. El súper admin puede bajar hasta 1 (pruebas).
+create or replace function public.set_alert_steps(p_sup int, p_mon int, p_company uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_company uuid := coalesce(p_company, private.user_company());
+  v_floor int := case when private.user_role() = 'super_admin' then 1 else 5 end;
+begin
+  if v_company is null or not private.is_admin_of(v_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if p_sup is null or p_mon is null or p_sup < v_floor or p_mon < v_floor or p_sup > 60 or p_mon > 60 then
+    raise exception 'Cada tiempo va de % a 60 minutos.', v_floor using errcode = '22023';
+  end if;
+  perform set_config('saasdag.alert_steps', 'on', true); -- única puerta (private.companies_alert_times_guard)
+  update public.companies
+     set alert_step_sup_minutes = p_sup, alert_step_mon_minutes = p_mon,
+         alert_escalation_minutes = p_sup * 2 -- valor anterior, solo para una app que todavía lo muestra
+   where id = v_company;
+  perform set_config('saasdag.alert_steps', 'off', true);
+  insert into public.audit_log (company_id, actor, action, detail)
+  values (v_company, (select auth.uid()), 'alert_steps_set',
+          'supervisor a monitoreo ' || p_sup || ' min · monitoreo a administración ' || p_mon || ' min');
+  return jsonb_build_object('sup', p_sup, 'mon', p_mon, 'admin_at', p_sup + p_mon);
+end $$;
+revoke all on function public.set_alert_steps(int, int, uuid) from public, anon;
+grant execute on function public.set_alert_steps(int, int, uuid) to authenticated;
+
+-- La app anterior manda un solo número (el "escalado": las rojas subían a la mitad). Vale como el primer tiempo.
+create or replace function public.set_alert_escalation(p_minutes int)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if p_minutes is null or p_minutes < 10 or p_minutes > 120 then
+    raise exception 'entre 10 y 120 minutos' using errcode = '22023';
+  end if;
+  perform public.set_alert_steps(ceil(p_minutes / 2.0)::int,
+            (select c.alert_step_mon_minutes from public.companies c where c.id = private.user_company()));
+end $$;
+
+-- ─────────────────────────── 5. Lo que ya estaba abierto ───────────────────────────
+-- Alertas que alguien calló con "Entendido", "Lo llamo" o "Envío apoyo": vuelven a su color y siguen la escalera.
+insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
+       '"' || case a.response_kind when 'calling' then 'Lo llamo ahora' when 'help' then 'Envío apoyo' else 'Entendido' end
+       || '" ya no frena la alerta: solo la frena un compromiso con hora. Vuelve a su color y sigue subiendo.'
+  from public.alerts a
+ where a.case_state <> 'closed' and a.resolved_at is null
+   and a.attend_state = 'tomada' and a.response_kind is distinct from 'on_way';
+insert into private.alert_acks (alert_id, user_id, at)
+select a.id, a.attend_by, coalesce(a.attend_since, now())
+  from public.alerts a
+ where a.case_state <> 'closed' and a.resolved_at is null and a.attend_by is not null
+   and a.attend_state = 'tomada' and a.response_kind is distinct from 'on_way'
+on conflict do nothing;
+update public.alerts a
+   set severity = coalesce(a.attend_orig_sev, a.severity), attend_orig_sev = null, attend_state = null, attend_eta = null
+ where a.case_state <> 'closed' and a.resolved_at is null
+   and a.attend_state = 'tomada' and a.response_kind is distinct from 'on_way';
+
+-- ─────────────────────────── 6. Compromiso caído ───────────────────────────
+-- ÚNICA dueña de "alguien se comprometió y no cumplió" (Isaac, 24 dic): dijo "voy" y no llegó a su hora, avisó
+-- "No puedo llegar", o confirmó por llamada y el teléfono no reportó. La primera vez en la alerta suena a los
+-- supervisores del sitio y a monitoreo, y al administrador solo si nadie se compromete en el tiempo de monitoreo.
+-- La segunda vez en la misma alerta sube al administrador de una vez (sin ese tope, alguien diría "voy" toda la noche).
+create or replace function private.alert_hold_failed(p_alert uuid, p_note text, p_title text, p_body text,
+                                                     p_actor uuid default null, p_actor_name text default null,
+                                                     p_actor_role text default null)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+  v_to text;
+  v_note text;
+begin
+  select * into a from public.alerts x where x.id = p_alert for update;
+  if a.id is null or a.case_state = 'closed' or a.resolved_at is not null then return null; end if;
+  update public.alerts x set hold_fails = x.hold_fails + 1 where x.id = a.id;
+  if a.case_state = 'open' and private.alert_climbs(a) and not private.alert_cause_over(a) then
+    if a.hold_fails >= 1 then
+      v_to := private.alert_climb(a.id, 'admin',
+        p_note || ' Es la segunda vez que un compromiso se cae en esta alerta: pasó al administrador.', null, null, true);
+    elsif private.alert_step(a) = 'supervisor' then
+      v_to := private.alert_climb(a.id, 'monitoreo',
+        p_note || ' Suena otra vez a los supervisores del sitio y a monitoreo. Si nadie se compromete en '
+        || private.alert_step_minutes(a.company_id, 'monitoreo', private.alert_level(a)) || ' minutos, pasa al administrador.',
+        null, null, true);
+    else
+      v_note := p_note || ' Suena otra vez a los supervisores del sitio y a monitoreo. Si nadie se compromete en '
+        || private.alert_step_minutes(a.company_id, 'monitoreo', private.alert_level(a)) || ' minutos, pasa al administrador.';
+      update public.alerts x set step_at = now() where x.id = a.id; -- el tiempo de monitoreo corre desde la caída
+    end if;
+  else
+    v_note := p_note;
+  end if;
+  if v_to is null then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'),
+            'timeline', left(v_note, 600));
+  end if;
+  begin
+    perform private.alert_ring(a.id, p_title, p_body); -- hecho nuevo: suena a todos los del paso y borra los "Entendido"
+  exception when others then
+    perform private.server_error('alert_hold_failed', sqlerrm);
+  end;
+  return coalesce(v_to, private.alert_step(a));
+end $$;
+revoke all on function private.alert_hold_failed(uuid, text, text, text, uuid, text, text) from public, anon, authenticated;
+
+-- El reloj de los compromisos (tarea 'attend-tick'): a su hora vencida, la alerta vuelve a rojo y pasa por la dueña.
+-- Sin ventana de horas (N6).
+create or replace function private.attend_tick() returns integer
+language plpgsql security definer set search_path to '' as $$
+declare
+  r record;
+  v_n int := 0;
+  v_body text;
+  v_hm text;
+  v_guard text;
+begin
+  for r in
+    select a.id, a.company_id, a.site_id, a.guard_id, a.title, a.attend_state, a.attend_name, a.attend_eta,
+           a.attend_since, a.call_confirmed_at
+      from public.alerts a
+     where a.attend_state in ('en_camino', 'tomada', 'en_sitio') and a.attend_eta <= now()
+       and a.resolved_at is null and a.case_state <> 'closed'
+       and a.cover_state is distinct from 'cubierto' -- el puesto ya tiene quien lo cubra: solo falta decidir
+       and not private.alert_cause_over(a) -- la causa terminó: el plazo de quien la tomó no la sube
+     order by a.attend_eta
+     limit 100
+     for update of a skip locked
+  loop
+    begin
+      v_hm := private.hora(r.company_id, r.attend_eta);
+      if r.attend_state = 'tomada' and r.call_confirmed_at is not distinct from r.attend_since then
+        select p.full_name into v_guard from public.profiles p where p.id = r.guard_id;
+        v_body := 'Vuelve a rojo: ' || coalesce(r.attend_name, 'alguien') || ' confirmó por llamada a las '
+                  || private.hora(r.company_id, r.attend_since) || ' y el teléfono de ' || coalesce(v_guard, 'el guarda')
+                  || ' no ha reportado. Mande a alguien al puesto.';
+      else
+        v_body := case r.attend_state
+          when 'en_camino' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien iba') || ' dijo que llegaba a las ' || v_hm
+                                || ' y no marcó "Llegué al sitio".'
+          when 'en_sitio' then 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien llegó') || ' llegó al sitio y la alerta sigue sin resolverse a las '
+                               || v_hm || '.'
+          else 'Vuelve a rojo: ' || coalesce(r.attend_name, 'quien la tomó') || ' se comprometió a resolverla antes de las '
+               || v_hm || ' y sigue abierta.' end;
+      end if;
+      update public.alerts set severity = 'red', attend_state = 'tarde', attend_orig_sev = null where id = r.id;
+      if r.site_id is not null then
+        insert into public.site_log (id, company_id, site_id, author_name, author_label, category, body, happened_at)
+        values (gen_random_uuid(), r.company_id, r.site_id, 'Sistema', 'Sistema', 'respuesta',
+                left(r.title || ' · ' || v_body, 2000), now());
+      end if;
+      perform private.alert_hold_failed(r.id, v_body, '🔴 Vuelve a rojo: ' || left(r.title, 70), v_body);
+      v_n := v_n + 1;
+    exception when others then
+      perform private.server_error('attend_tick', sqlerrm);
+    end;
+  end loop;
+  return v_n;
+end $$;
+
+-- Cubrir un puesto: las dos funciones que subían solas al administrador cuando quien iba dejaba de ir ahora pasan por
+-- la dueña. Es el mismo texto de la migración 20261223073700 con ese único cambio.
+create or replace function private.cover_alert_sync(p_site uuid, p_post uuid, p_note text default null, p_title text default null,
+                                                    p_actor uuid default null, p_actor_name text default null,
+                                                    p_actor_role text default null)
+returns int language plpgsql security definer set search_path = '' as $$
+declare
+  a public.alerts%rowtype;
+  w record;
+  v_n int := 0;
+  v_red boolean;
+  v_fail boolean;
+  v_text text;
+  v_arr uuid;
+  v_id uuid;
+  v_post uuid;
+begin
+  perform private.cover_lock(p_site);
+  for v_id in select x.id from private.cover_alert_rows(p_site, p_post) x order by x.created_at, x.id loop
+    -- Tomarla y volver a leerla, en ese orden: lo que vale es cómo está AHORA.
+    perform 1 from public.alerts z where z.id = v_id for update;
+    select x.* into a from private.cover_alert_rows(p_site, p_post) x where x.id = v_id;
+    continue when not found;
+    v_post := coalesce(a.post_id, p_post, (select min(x.id::text)::uuid from public.site_posts x where x.site_id = p_site and x.active
+                                            having count(*) = 1));
+    -- Quien está anotado ya llegó y sigue cubriendo: esa alerta ya no es de "en camino". Normalmente la pasa a
+    -- "Cubierto" su llegada; si la llegada y otro cambio se cruzaron, se le aplica aquí la misma regla de la llegada.
+    select ar.id into v_arr from public.shift_events ar
+     where ar.event = 'cover_arrived' and ar.ref_id = a.cover_event and private.cover_open(a.cover_event) limit 1;
+    if v_arr is not null then
+      perform private.cover_arrived_apply(v_arr);
+      continue;
+    end if;
+    -- Quién va: primero quien va a tiempo; entre iguales, el último que mandaron.
+    select q.* into w
+      from (select o.*, row_number() over () as n from private.post_on_way(p_site, coalesce(a.post_id, p_post)) o) q
+     order by q.late, q.n limit 1;
+    if w.event_id is not null and not w.late then
+      continue when p_note is null and a.cover_state = 'en_camino' and a.cover_event is not distinct from w.event_id;
+      v_red := false;
+      v_text := coalesce(p_note || '. ', '') || 'Sigue en camino ' || coalesce(w.name, 'otra persona') || '.';
+    elsif w.event_id is not null then
+      -- La anotada es justo quien no llegó a su hora: la sube el reloj de llegadas, con su aviso al administrador.
+      continue when p_note is null and a.cover_event is not distinct from w.event_id;
+      v_red := true;
+      v_text := 'Vuelve a rojo: ' || coalesce(p_note, 'ya nadie va en camino a tiempo a cubrir este puesto') || '. '
+                || coalesce(w.name, 'Quien iba') || ' tampoco ha llegado a su hora. Hay que mandar a otra persona.';
+    elsif v_post is not null and not private.post_needs_guard(v_post) then
+      -- R19: a esta hora el puesto ya no pide guarda. No hay a quién mandar: no vuelve a rojo ni suena.
+      continue when a.cover_state = 'tarde' and p_note is null;
+      update public.alerts z set cover_state = case when a.cover_state = 'en_camino' then null else z.cover_state end
+       where z.id = a.id;
+      insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+      values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'), 'timeline',
+              left(coalesce(p_note, 'La cobertura de ' || coalesce(a.cover_name, 'quien iba') || ' terminó sin que llegara')
+                   || '. Ya nadie va en camino. A esta hora el puesto ya no pide guarda: no se manda a nadie más. Queda para que la administración la revise y la cierre.', 600));
+      continue;
+    else
+      continue when p_note is null and a.cover_state = 'tarde';
+      v_red := true;
+      v_text := 'Vuelve a rojo: ' || coalesce(p_note, 'ya nadie va en camino a cubrir este puesto (la cobertura de '
+                || coalesce(a.cover_name, 'quien iba') || ' terminó sin que llegara)')
+                || '. ' || private.cover_gap_text(v_post);
+    end if;
+    -- A QUIÉN LE SUENA (Isaac, 24 dic; reemplaza la del 23): quien iba deja de ir sin llegar —avisó "No puedo llegar",
+    -- terminó o cancelaron el turno que cubría—. Es un compromiso caído y lo decide su única dueña
+    -- (private.alert_hold_failed): la primera vez suena a los supervisores del sitio y a monitoreo, y al administrador
+    -- solo si nadie se compromete en su tiempo; la segunda vez en la misma alerta, al administrador de una vez.
+    -- Si ya estaba "tarde" (ya se contó cuando no llegó a su hora), el aviso de ahora no cuenta otra caída.
+    v_fail := v_red and a.cover_state is distinct from 'tarde';
+    update public.alerts z
+       set severity = case when v_red then 'red' else 'yellow' end,
+           cover_state = case when v_red then 'tarde' else 'en_camino' end,
+           cover_event = coalesce(w.event_id, z.cover_event), cover_shift = coalesce(w.shift_id, z.cover_shift),
+           cover_by = coalesce(w.user_id, z.cover_by), cover_name = coalesce(w.name, z.cover_name),
+           cover_eta = case when w.event_id is not null then w.eta else z.cover_eta end
+     where z.id = a.id;
+    if v_fail then
+      perform private.alert_hold_failed(a.id, left(v_text, 400), coalesce(p_title, '🔴 Ya nadie va en camino a cubrir'),
+                                        private.cover_gap_text(v_post), p_actor, p_actor_name, p_actor_role);
+      v_n := v_n + 1;
+      continue;
+    end if;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'),
+            'timeline', left(v_text, 600));
+    -- Solo se puso al día a quién se muestra (sigue yendo alguien y nadie avisó nada): no suena.
+    continue when not v_red and p_note is null;
+    perform private.alert_ring(a.id,
+      coalesce(p_title, '🔴 Ya nadie va en camino a cubrir'),
+      case when v_red then private.cover_gap_text(v_post)
+           else 'Sigue en camino ' || coalesce(w.name, 'otra persona') || '. Si al puesto le falta otro guarda, mande a alguien más.' end);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+
+create or replace function private.cover_arrival_tick() returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  r record;
+  v_id uuid;
+  v_n int := 0;
+  u uuid;
+  v_body text;
+  v_hm text;
+  l record;
+  v_linked int;
+begin
+  -- (PR 213) Primera mitad: quién no llegó a su hora.
+  begin
+    for r in
+      select e.id as ev, e.company_id, e.site_id, e.shift_id, e.covered_by, e.covered_by_name, e.happened_at,
+             e.cover_from, c.cover_arrival_minutes as mins, st.name as site_name, g.full_name as gname,
+             sh.guard_id as shift_guard
+        from public.shift_events e
+        join public.shifts sh on sh.id = e.shift_id and not sh.cancelled and sh.ends_at > now()
+        join public.sites st on st.id = e.site_id
+        join public.companies c on c.id = e.company_id
+        left join public.profiles g on g.id = sh.guard_id
+       where e.event = 'covered' and e.needs_arrival
+         and private.cover_deadline(e.id, e.happened_at, e.cover_from, c.cover_arrival_minutes) <= now()
+         and e.happened_at > now() - interval '24 hours'
+         and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = e.shift_id
+                          and e2.happened_at > e.happened_at)
+         and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id)
+       order by e.site_id, e.id  -- (PR 213)
+       limit 50
+    loop
+      begin  -- (PR 213) esta cobertura, sola
+        -- (PR 213) El candado del sitio y, ya con él, volver a mirar: entre la lectura y el candado pudo llegar o lo pudieron cambiar.
+        continue when not private.cover_lock(r.site_id, false);
+        continue when not private.cover_open(r.ev)
+                   or exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = r.ev);
+        v_hm := private.hora(r.company_id, r.happened_at);
+        v_body := coalesce(r.covered_by_name, 'La persona') || ' dijo a las ' || v_hm || ' que cubría ' || r.site_name ||
+                  case when r.shift_guard is distinct from r.covered_by then ' (turno de ' || coalesce(r.gname, '?') || ')' else '' end ||
+                  ' y no ha marcado "Llegué al sitio" en ' || r.mins || ' minutos. El puesto puede estar sin guarda.';
+        -- Si la cobertura nació de una alerta, esa misma alerta vuelve a rojo y sube al administrador: un hecho, un caso.
+        if exists (select 1 from public.alerts x where x.cover_event = r.ev) then
+          for l in
+            update public.alerts a
+               set severity = 'red', cover_state = 'tarde'
+             where a.cover_event = r.ev and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
+               and not private.alert_cause_over(a)
+            returning a.id, a.company_id, a.site_id, a.guard_id
+          loop
+            v_n := v_n + 1;
+            -- Compromiso caído: lo decide su única dueña (primera vez, supervisores y monitoreo; segunda, administrador).
+            perform private.alert_hold_failed(l.id,
+              'Vuelve a rojo: ' || coalesce(r.covered_by_name, 'quien cubría') || ' dijo a las ' || v_hm
+              || ' que iba a cubrir y no marcó "Llegué al sitio" a tiempo. El puesto puede estar sin guarda.',
+              '🔴 No ha llegado a cubrir: ' || r.site_name, v_body);
+          end loop;
+          continue;
+        end if;
+        v_id := null;
+        -- Nace abierta, con los supervisores del sitio, y de una vez pasa por la dueña de "compromiso caído".
+        insert into public.alerts (company_id, site_id, guard_id, related_guard_id, source, source_id, severity, title, detail, shift_id)
+        values (r.company_id, r.site_id, r.covered_by, case when r.shift_guard is distinct from r.covered_by then r.shift_guard end,
+                'other', md5('coverlate|' || r.ev::text)::uuid, 'red',
+                'Dijo que cubría y no ha llegado', v_body, r.shift_id)
+        on conflict (source, source_id) do nothing
+        returning id into v_id;
+        if v_id is not null then
+          v_n := v_n + 1;
+          perform private.alert_hold_failed(v_id, r.mins || ' minutos sin marcar llegada.',
+            '🔴 Dijo que cubría y no ha llegado: ' || r.site_name, v_body);
+        end if;
+      exception when others then
+        perform private.server_error('cover_arrival_tick', 'sitio ' || r.site_id::text || ': ' || sqlerrm);
+      end;
+    end loop;
+  exception when others then
+    perform private.server_error('cover_arrival_tick', sqlerrm);
+  end;
+  -- (PR 213) Lo que nadie toca: el turno que alguien iba a cubrir terminó o lo cancelaron.
+  begin
+    v_n := v_n + private.cover_alert_tick();
+  exception when others then
+    perform private.server_error('cover_arrival_tick', 'poner al día: ' || sqlerrm);
+  end;
+  return v_n;
+end $$;

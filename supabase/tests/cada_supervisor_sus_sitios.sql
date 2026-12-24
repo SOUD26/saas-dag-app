@@ -109,15 +109,17 @@ begin
   -- ===== Sitio sin supervisor asignado: a la administración, no a los supervisores de otros sitios =====
   a := pg_temp.roja(co, sc, 'relief', 'Puesto sin guarda');
   v := pg_temp.avisados(a);
-  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va a la administración (fue a: ' || v || ')', v = 'Admin');
+  -- 24 dic: primero monitoreo; a la administración le suena solo si monitoreo tampoco se compromete.
+  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va primero a monitoreo, no a la administración (fue a: ' || v || ')',
+    v = 'Monitoreo' and (select x.case_state = 'open' and x.monitor_at is not null from public.alerts x where x.id = a));
   v := pg_temp.la_ven(a, ana, beto, mudo, mon, adm);
   r := pg_temp.t(r, 'B2 sitio sin supervisor: ningún supervisor ve la fila (la ven: ' || v || ')', v = 'Monitoreo, Admin');
 
   -- ===== El supervisor asignado no tiene dónde recibir el aviso: sube de inmediato =====
   a := pg_temp.roja(co, sd, 'relief', 'Puesto sin guarda');
   v := pg_temp.avisados(a);
-  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: pasa de inmediato a administración y monitoreo (fue a: ' || v || ')',
-    (select x.case_state from public.alerts x where x.id = a) = 'escalated' and v like '%Admin%' and v like '%Monitoreo%'
+  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: pasa de inmediato a monitoreo, todavía no a la administración (fue a: ' || v || ')',
+    (select x.case_state = 'open' and x.monitor_at is not null from public.alerts x where x.id = a) and v not like '%Admin%' and v like '%Monitoreo%'
     and v not like '%Ana%' and v not like '%Beto%');
 
   -- ===== Pánico de un guarda en un sitio: supervisores de ESE sitio y monitoreo =====

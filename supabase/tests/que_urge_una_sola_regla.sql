@@ -93,7 +93,8 @@ begin
   update public.alerts set cover_state = 'tarde' where id = a1;
   r := pg_temp.t(r, 'C2 no llegó a la hora: vuelve a actuar ya, en rojo',
     pg_temp.ve(adm, a1) ->> 'group' = 'actuar_ya' and pg_temp.ve(adm, a1) ->> 'color' = 'rojo');
-  update public.alerts set attend_state = 'tomada', attend_orig_sev = 'red', severity = 'yellow', response_kind = 'ack' where id = a2;
+  -- 24 dic: "Entendido" solo queda anotado; no cambia el estado ni el color de la fila.
+  update public.alerts set response_kind = 'ack', response_name = 'Sup', response_at = now() where id = a2;
   r := pg_temp.t(r, 'C3 "Entendido" no la baja: sigue en actuar ya, en rojo',
     pg_temp.ve(sup, a2) ->> 'group' = 'actuar_ya' and pg_temp.ve(sup, a2) ->> 'color' = 'rojo');
   a3 := pg_temp.al(co, s, p1, g, 'yellow', 'Aviso menor', 'other');

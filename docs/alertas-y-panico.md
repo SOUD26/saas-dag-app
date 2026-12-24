@@ -55,6 +55,44 @@
   - "Sitio sin números de emergencia": si el sitio vuelve a quedarse sin números nace una alerta NUEVA (antes se revivía la vieja).
   - Pruebas: `supabase/tests/la_alarma_se_repite.sql`, `test/la_alarma_se_repite_test.dart` y pasos 0, 1 y 8 del simulacro.
 
+## Una alerta no se calla gratis (2026-12-24; migración `20261224013700_una_alerta_no_se_calla_gratis`)
+Decisiones de Isaac del 24 dic (contrato de alertas v2, sección "Decisiones de Isaac del 24 dic 2026"; diseño en `diagnosticos/diseno-alerta-no-se-calla-gratis-2026-12-24.md` del Project). **Reemplaza** lo que arriba dice de que la escalera sube a "administración y monitoreo" juntos y de `alert_auto_escalate` como única subida. No toca el pánico.
+
+### Requisitos (botón, pantalla, rol, prueba)
+| Hecho | Botón / pantalla | Rol | Prueba |
+|---|---|---|---|
+| "Entendido", "Lo llamo ahora", "Envío apoyo" quedan escritos y callan solo ese teléfono | Chat de la alerta y hoja de la alerta del sitio; aviso "Queda anotado. La alerta sigue sonando a los demás…" | Supervisor, monitoreo, administrador | `una_alerta_no_se_calla_gratis.sql` A1 a A8 |
+| Un texto en el chat no frena la subida | Chat de la alerta | Los tres y el guarda | B1, B2 |
+| Solo un compromiso con hora la frena para todos | "Voy en camino" (siempre pide hora), "Voy a cubrir" / "Mandar a alguien" | Supervisor, administrador; monitoreo manda | E1 a E3 |
+| Compromiso caído: 1.ª vez supervisores y monitoreo; 2.ª vez, administrador | Suena sola; el caso lo dice | Los tres | E4 a E8, `quien_va_en_camino.sql` C23b a C23d |
+| Llamada que confirma, 15 min, una vez | Botón "Hablé con él: está en el puesto" en alertas de presencia | Los tres | F1 a F6, `test/una_alerta_no_se_calla_gratis_test.dart` |
+| Tres pasos con dos tiempos | Panel del administrador, "Tiempos de alerta": dos botones y "Si nadie responde, a usted le suena a los N minutos" | Administrador | D1 a D8, G1 a G8 |
+| Roja de más de 12 h sigue subiendo | (sola) | Los tres | C1 |
+| Paso sin nadie se salta | (sola) | Los tres | H1, H2 |
+
+### Quién abre, quién cierra, a quién le llega
+| Paso | Quién lo abre | A quién le suena | Qué lo cierra / frena |
+|---|---|---|---|
+| Nace | El sistema (la alerta) | Supervisores del sitio | Compromiso con hora, llegada, causa terminada, cierre |
+| Pasa a monitoreo | `case-escalate` al tiempo 1, o al nacer si ningún supervisor puede oír, o un compromiso caído | Se suma monitoreo | Lo mismo |
+| Pasa al administrador | `case-escalate` al tiempo 2, monitoreo sin dónde recibir, o segunda caída | Se suma el administrador | Lo mismo; el caso lo cierra el administrador |
+
+### Una regla, un dueño
+- **¿Algo frena la subida y la repetición?** `private.alert_hold(alerta)`: lee el estado único (`private.alert_status`). La usan `case_escalate_tick`, `alarm_repeats` y `alert_escalate_unreachable`. Prohibido volver a decidir con `first_response_at`, con quién escribió o con la edad de la alerta.
+- **¿Sigue la escalera?** `private.alert_climbs` (no el pánico, no "Supervisor sin actividad", no los avisos que van una vez a la administración). **¿En qué paso va?** `private.alert_step` (`alerts.monitor_at`, `case_state`).
+- **Subir:** solo `private.alert_climb`. `private.alert_auto_escalate` queda como puerta a la administración para lo que solo ella decide y la llama.
+- **A quién le suena:** `private.alert_ring_audience(alerta, paso)`; los pasos se suman.
+- **"Entendido" por persona:** tabla `private.alert_acks`; la escribe `public.alert_respond` y la borra `private.alert_ring` cuando hay un hecho nuevo.
+- **Compromiso caído:** solo `private.alert_hold_failed` (cuenta en `alerts.hold_fails`). La llaman `attend_tick`, `cover_arrival_tick` y `cover_alert_sync`.
+- **Los dos tiempos:** `companies.alert_step_sup_minutes` y `alert_step_mon_minutes`; los lee `private.alert_step_minutes` y los escribe `public.set_alert_steps` (5 a 60; súper admin desde 1). Un disparador (`companies_alert_times_guard`) rechaza escribirlos directo por la API. `alert_escalation_minutes` queda como espejo para la app anterior (`set_alert_escalation` sigue aceptando su número y lo traduce).
+- **La llamada que confirma:** `public.alert_respond(…, 'call_ok')`, `alerts.call_confirmed_at`, 15 min (`private.call_confirm_minutes`). El PR del candado debe ampliar esta puerta a "Puesto sin guarda" y "No ha iniciado su turno", no crear otra.
+
+### Orden de publicación y límites
+- Solo migración y app (web y APK). No hay función de servidor nueva. La app anterior sigue funcionando: sus botones hacen lo nuevo (el "Entendido" ya no pone amarillo); su "Voy en camino" sin hora recibe la hora del paso.
+- No depende del interruptor del motor nuevo ni de inicio/fin estricto: vale para todas las empresas.
+- Al aplicarse, las alertas abiertas que estaban calladas por un "Entendido" vuelven a su color con una nota.
+- Deuda anotada: `public.alert_arrive` todavía lee `alert_escalation_minutes` para el plazo de "en el sitio".
+
 ## La causa terminó: "volvió sola" (2026-12-21, caso real #324)
 **Problema:** la escalera solo preguntaba "¿alguien respondió?". El teléfono volvió a las 16:57 y a las 17:00 la alerta pasó igual al administrador con número de caso; a las 17:03 la cerró el sistema como "Justificada". Ninguna función era dueña de "la causa terminó".
 

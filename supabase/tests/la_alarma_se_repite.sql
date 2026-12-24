@@ -55,7 +55,7 @@ declare
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   r text := ''; n int; j jsonb; v text;
 begin
-  insert into public.companies (id, name, alert_escalation_minutes) values (co, 'Empresa Repite', 10), (co2, 'Empresa Ajena', 10);
+  insert into public.companies (id, name, alert_step_sup_minutes) values (co, 'Empresa Repite', 5), (co2, 'Empresa Ajena', 5);
   adm := pg_temp.mk('company_admin', co, 'Admin');
   sup := pg_temp.mk('supervisor', co, 'Supervisor');
   mon := pg_temp.mk('monitoreo', co, 'Monitoreo');
@@ -97,12 +97,14 @@ begin
   r := pg_temp.t(r, 'R7 los avisos repetidos reemplazan al anterior en el teléfono (misma llave de aviso)',
     (select count(distinct o.data ->> 'notice_key') from public.push_outbox o where o.subject_id = a1) = 1);
 
-  -- Pasa al administrador por plazo: desde ahí la repetición también le suena a él y a monitoreo
+  -- Sube por plazo (24 dic: un paso a la vez). Aquí monitoreo no tiene teléfono ni página abierta: ese paso se salta y
+  -- llega al administrador, y el caso lo dice. El orden completo está en una_alerta_no_se_calla_gratis.sql.
   update public.alerts set created_at = now() - interval '11 minutes' where id = a1;
   n := private.case_escalate_tick();
-  r := pg_temp.t(r, 'R8 a su plazo pasa al administrador y a monitoreo (texto de siempre)',
+  r := pg_temp.t(r, 'R8 a su plazo sube; monitoreo no tiene dónde recibir y pasa al administrador',
     (select case_state = 'escalated' from public.alerts where id = a1)
-    and exists (select 1 from public.alert_messages m where m.alert_id = a1 and m.body like 'Supervisor sin responder: nadie atendió en 5 minutos.%')
+    and exists (select 1 from public.alert_messages m where m.alert_id = a1
+                 and m.body = 'Supervisor sin responder: nadie se comprometió con hora en 5 minutos, y monitoreo no tiene dónde recibir el aviso. Pasó al administrador.')
     and pg_temp.who(a1, $q$o.dedupe_key like 'case_auto:%'$q$) = 'Admin,Monitoreo');
   n := private.alarm_repeat_tick();
   r := pg_temp.t(r, 'R9 subir cuenta como sonido: no repite en el mismo minuto', (select count(*) from public.push_outbox where subject_id = a1 and dedupe_key like 'alert_ring:%') = 2);

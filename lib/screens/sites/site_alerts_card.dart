@@ -45,6 +45,7 @@ const _respLabel = {
   'calling': 'Lo llamo ahora',
   'help': 'Envío apoyo / aviso a la PNC',
   'on_way': 'Voy en camino',
+  'call_ok': 'Confirmado por llamada',
   'text': 'Mensaje',
 };
 
@@ -166,7 +167,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutGuard(a)) return state == 'closed' ? _Part.done : _Part.pending;
     final kind = a['response_kind'];
-    if (kind == null || kind == 'text') return _Part.pending;
+    // Solo un compromiso con hora la saca de "por atender": un "Entendido" queda anotado y nada más.
+    if (kind != 'on_way' && kind != 'call_ok') return _Part.pending;
     final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
     final at = DateTime.tryParse(a['response_at'] as String? ?? '');
     return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
@@ -250,7 +252,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           params: {'p_alert_id': id, 'p_kind': kind, 'p_note': note});
       if (mounted)
         toast(context,
-            _aboutGuard(a) ? 'Se avisó al guarda' : 'Marcada como atendida');
+            _aboutGuard(a) ? 'Se avisó al guarda' : 'Queda anotado. La alerta sigue abierta hasta que alguien se comprometa con hora.');
       await reload();
       widget.onChanged?.call();
     } catch (e) {
@@ -377,7 +379,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 ],
-                if (resp == null || a['attend_state'] == 'tarde')
+                if (resp == null || resp == 'text' || a['attend_state'] == 'tarde')
                   OutlinedButton(
                     onPressed: () => Navigator.pop(ctx, 'ack'),
                     child: const Text('Entendido, ya lo veo'),

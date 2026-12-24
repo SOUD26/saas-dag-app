@@ -37,7 +37,8 @@ begin
   select private.alert_state(a), private.alert_color(a) into st, col from public.alerts a where id = a1;
   r := r || ' | E2 "Voy en camino": en_camino y amarillo: ' || case when st = 'en_camino' and col = 'yellow' then 'ok' else 'FALLA ' || st || '/' || col end;
   select private.alert_state(a), private.alert_color(a) into st, col from public.alerts a where id = a3;
-  r := r || ' | E3 "Entendido" (tomada) cuenta como en_camino: ' || case when st = 'en_camino' and col = 'yellow' then 'ok' else 'FALLA ' || st || '/' || col end;
+  -- 24 dic: "Entendido" ya no toma la alerta; sigue abierta y con su color.
+  r := r || ' | E3 "Entendido" no la toma: sigue abierta y naranja: ' || case when st = 'abierta' and col = 'orange' then 'ok' else 'FALLA ' || st || '/' || col end;
 
   set local role authenticated;
   perform public.alert_arrive(a1, 14.6, -90.5);

@@ -185,16 +185,17 @@ begin
     pg_temp.motor(ca) = 'nueva' and (select q.severity = 'red' from public.alerts q where q.id = ca)
     and exists (select 1 from public.alert_messages m where m.alert_id = ca and m.body like '%registró la entrega%'));
 
-  -- ===== H1: ya había subido, el administrador tocó "Entendido", y llega el relevo =====
+  -- ===== H1: ya había subido, el administrador dijo "voy" con hora, y llega el relevo =====
+  -- (24 dic: "Entendido" ya no toma la alerta ni le pone plazo; solo un compromiso con hora)
   x := pg_temp.sitio(co, sup, 60, false);
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into ca from public.alerts where site_id = x.s;
   update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema' where id = ca;
   perform pg_temp.como(adm);
-  perform public.alert_respond(ca, 'ack');
+  perform public.alert_respond(ca, 'on_way', null, now() + interval '20 minutes');
   reset role;
-  r := pg_temp.t(r, 'H1a alguien la tomó: corre su plazo', (select q.attend_state = 'tomada' and q.attend_eta is not null from public.alerts q where q.id = ca));
+  r := pg_temp.t(r, 'H1a alguien la tomó: corre su plazo', (select q.attend_state = 'en_camino' and q.attend_eta is not null from public.alerts q where q.id = ca));
   perform pg_temp.recibe(x.c, x.garita);
   update public.alerts set attend_eta = now() - interval '1 minute' where id = ca;
   perform private.attend_tick();
@@ -207,7 +208,7 @@ begin
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into cb from public.alerts where site_id = x.s;
   perform pg_temp.como(adm);
-  perform public.alert_respond(cb, 'ack');
+  perform public.alert_respond(cb, 'on_way', null, now() + interval '20 minutes');
   reset role;
   update public.alerts set attend_eta = now() - interval '1 minute' where id = cb;
   perform private.attend_tick();

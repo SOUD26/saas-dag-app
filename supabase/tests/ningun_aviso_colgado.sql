@@ -52,20 +52,22 @@ begin
   n := private.attend_tick();
   r := r || ' | A3 vuelve a rojo y escala (1 aviso): ' ||
        case when n = 1 and (select severity = 'red' and case_state = 'escalated' and attend_state = 'tarde' and escalated_auto from public.alerts where id = a_round) then 'ok' else 'FALLA n=' || n end;
+  -- (24 dic) el compromiso caído suena otra vez a todos los que ya tienen la alerta; aquí ya estaba con el administrador.
   r := r || ' | A3b aviso al teléfono del admin y de monitoreo: ' ||
-       case when (select count(*) from public.push_outbox where company_id = co and dedupe_key like 'attend_late:' || a_round || '%') = 2 then 'ok' else 'FALLA' end;
-  r := r || ' | A3c queda en la línea de tiempo del caso: ' ||
-       case when exists (select 1 from public.alert_case_events where alert_id = a_round and kind = 'auto_escalated' and note like 'Vuelve a rojo%') then 'ok' else 'FALLA' end;
+       case when (select count(distinct o.user_id) from public.push_outbox o where o.company_id = co and o.subject_id = a_round
+                   and o.title like '🔴 Vuelve a rojo%' and o.user_id in (adm, mon)) = 2 then 'ok' else 'FALLA' end;
+  r := r || ' | A3c queda en la conversación del caso: ' ||
+       case when exists (select 1 from public.alert_messages where alert_id = a_round and author_role = 'system' and body like 'Vuelve a rojo%') then 'ok' else 'FALLA' end;
   n := private.attend_tick();
   r := r || ' | A4 otra vuelta del reloj no repite: ' || case when n = 0 then 'ok' else 'FALLA n=' || n end;
 
-  -- A5 el admin la toma con "Entendido": amarillo con segundo reloj (tomada)
+  -- A5 (24 dic) "Entendido" del admin queda anotado y no la toma: sigue roja y vencida, sonando
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.alert_respond(a_round, 'ack');
   reset role;
-  r := r || ' | A5 "Entendido" no apaga el seguimiento (tomada con reloj): ' ||
-       case when (select severity = 'yellow' and attend_state = 'tomada' and attend_eta > now() from public.alerts where id = a_round) then 'ok' else 'FALLA' end;
+  r := r || ' | A5 "Entendido" no la toma ni la calla: sigue roja y vencida: ' ||
+       case when (select severity = 'red' and attend_state = 'tarde' and private.alarm_repeats(x) from public.alerts x where id = a_round) then 'ok' else 'FALLA' end;
 
   -- A6 llegada fuera del radio rechazada, dentro aceptada
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
@@ -73,7 +75,7 @@ begin
   j := public.alert_arrive(a_round, 14.7, -90.6);
   reset role;
   r := r || ' | A6 llegada lejos rechazada y anotada: ' ||
-       case when (j->>'ok')::boolean = false and (select attend_state from public.alerts where id = a_round) = 'tomada'
+       case when (j->>'ok')::boolean = false and (select attend_state from public.alerts where id = a_round) = 'tarde'
                  and exists (select 1 from public.alert_messages where alert_id = a_round and body like '%no se aceptó%') then 'ok' else 'FALLA ' || j::text end;
   set local role authenticated;
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
@@ -119,14 +121,14 @@ begin
   r := r || ' | A11 alerta de foto: tomada (no pide llegada): ' ||
        case when (select attend_state = 'tomada' from public.alerts where id = a_photo) then 'ok' else 'FALLA' end;
 
-  -- A12 monitoreo responde "Voy en camino": cuenta como tomada
+  -- A12 (24 dic) monitoreo responde "Voy en camino": no va en persona, queda anotado y no la toma
   update public.alerts set attend_state = null, severity = 'red', attend_eta = null where id = a_photo;
   perform set_config('request.jwt.claims', json_build_object('sub', mon, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.alert_respond(a_photo, 'on_way');
   reset role;
   r := r || ' | A12 monitoreo no "va en camino": ' ||
-       case when (select attend_state = 'tomada' from public.alerts where id = a_photo) then 'ok' else 'FALLA' end;
+       case when (select attend_state is null and severity = 'red' from public.alerts where id = a_photo) then 'ok' else 'FALLA' end;
 
   -- A13 "Supervisor sin actividad" queda fuera del segundo reloj
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);

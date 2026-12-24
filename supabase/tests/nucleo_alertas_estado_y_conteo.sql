@@ -122,9 +122,9 @@ begin
   reset role;
 
   r := pg_temp.t(r, 'E1 alerta nueva roja: nueva y roja', pg_temp.st(n1) = 'nueva' and pg_temp.col(n1) = 'rojo');
-  r := pg_temp.t(r, 'E2 "Entendido" = Recibido: sigue nueva y naranja aunque hoy la app la pinte amarilla',
+  r := pg_temp.t(r, 'E2 "Entendido" = Recibido: sigue nueva y naranja, y la fila tampoco cambia de color (24 dic)',
                  pg_temp.st(n2) = 'nueva' and pg_temp.col(n2) = 'naranja'
-                 and (select severity = 'yellow' and attend_state = 'tomada' from public.alerts where id = n2));
+                 and (select severity = 'orange' and attend_state is null from public.alerts where id = n2));
   r := pg_temp.t(r, 'E3 "Voy en camino" con hora: tomada y amarilla', pg_temp.st(n3) = 'tomada' and pg_temp.col(n3) = 'amarillo');
   r := pg_temp.t(r, 'E4 amarilla sin tomar: cuando_se_pueda', pg_temp.st(n4) = 'cuando_se_pueda' and pg_temp.col(n4) = 'amarillo');
   r := pg_temp.t(r, 'E5 escalada sigue sin tomar (estado nueva, dueño admin)',
@@ -234,12 +234,13 @@ begin
     from private.alert_alarm_plan(p3);
   r := pg_temp.t(r, 'P8 la escalera de "Puesto sin guarda" no cambió (supervisor 15 min)', aud = 'supervisor:15');
   -- Desde el paso 2 las PANTALLAS leen lo nuevo detrás del interruptor; los RELOJES todavía no (paso 4).
-  r := pg_temp.t(r, 'P9 ningún reloj ni aviso lee lo nuevo (solo pantallas del paso 2 y el número del paso 3)',
+  -- 24 dic (paso 4): los relojes que suben y repiten leen el estado único por una sola puerta, private.alert_hold.
+  r := pg_temp.t(r, 'P9 ningún reloj ni aviso lee el estado único por su cuenta (solo las pantallas, el número y private.alert_hold)',
                  not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
                               where s.nspname in ('public', 'private') and p.prokind = 'f'
                                 and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
                                                       'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado', 'alert_group', 'alert_card', 'alarm_repeats',
-                                                      'alert_engine_on', 'counts_role', 'alert_born_case',
+                                                      'alert_engine_on', 'counts_role', 'alert_born_case', 'alert_hold',
                                                       'alarm_repeat_tick') -- PR 2 del plan: el reloj que repite las rojas usa el estado único
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));
 
