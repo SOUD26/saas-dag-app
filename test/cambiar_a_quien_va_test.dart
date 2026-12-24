@@ -287,7 +287,7 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  testWidgets('tarjeta de relevo: en un puesto de dos con dos yendo salen los DOS nombres; con uno, ese; y dice quién va tarde', (t) async {
+  testWidgets('tarjeta de relevo: en un puesto de dos con dos yendo salen los DOS nombres; con uno, ese; y quien no llegó a su hora va en su propia frase', (t) async {
     servidor();
     Map<String, dynamic> fila(List<Map<String, dynamic>> going, {Map<String, dynamic>? onWay, String kind = 'stayed', String? covering}) => {
           'post_id': 'p1', 'post_name': 'Garita', 'can_cover': true, 'on_way': onWay, 'going': going, 'guard_name': 'Guarda A',
@@ -314,7 +314,7 @@ void main() {
       fila([{'name': 'Sahir', 'late': true}, {'name': 'Juan', 'late': false}], kind: 'supervisor', covering: 'Sahir'),
     ];
     await pantalla(t, const ReliefSiteCard(siteId: 's1'));
-    expect(find.text('Sahir (no llegó a su hora) y Juan ya van en camino a cubrir.'), findsOneWidget);
+    expect(find.text('Juan ya va en camino a cubrir. Sahir dijo que iba y no llegó a su hora.'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
     // Solo va el supervisor de la tarjeta: no se repite su nombre en otra línea.
     FakeSupabase.answers['rpc/relief_status'] = [fila([{'name': 'Sahir', 'late': false}], kind: 'supervisor', covering: 'Sahir')];

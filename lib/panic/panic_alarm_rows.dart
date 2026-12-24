@@ -1,3 +1,6 @@
+/// ¿Este pánico lo envió [me]? Quien pide auxilio no es su propia ayuda (`private.panic_is_own` en el servidor).
+bool panicIsOwn(Map<String, dynamic> e, String? me) => me != null && e['sender_id'] == me;
+
 /// Qué pánicos abiertos le tocan a esta persona como ALARMA para atender (pantalla roja y sirena).
 ///
 /// Única regla de la app para eso; la usa [PanicHost]. El servidor ya decide a quién le suena
@@ -14,7 +17,7 @@ List<Map<String, dynamic>> panicAlarmRows(
     [
       for (final e in rows)
         if (e['closed_at'] == null &&
-            (me == null || e['sender_id'] != me) &&
+            !panicIsOwn(e, me) &&
             (!adminWave || e['escalated_at'] != null))
           e,
     ];

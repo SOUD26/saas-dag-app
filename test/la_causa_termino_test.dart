@@ -99,7 +99,7 @@ void main() {
   });
 
   testWidgets('La etiqueta dice "Volvió sola" en vez de "Sin atender"', (t) async {
-    await t.pumpWidget(MaterialApp(home: alertStatusPill({'case_state': 'open'}, const [], back: info({}))));
+    await t.pumpWidget(MaterialApp(home: alertStatusPill({'case_state': 'open'}, back: info({}))));
     expect(find.text('Volvió sola'), findsOneWidget);
   });
 
