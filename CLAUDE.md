@@ -75,6 +75,11 @@ Detalle en `docs/contrato-y-revision.md`. Resumen:
 - **Requisito sin botón, pantalla, rol y prueba de punta a punta no se construye; lo que toca vida solo es "hecho" visto en el móvil real en Seguridad Guatemala. Tabla abre/cierra/llega con acuse, prueba que falla primero y orden de publicación: `docs/contrato-y-revision.md` §5 a 8. PR de alertas/turnos/relojes sin contrato: se detiene y avisa al coordinador.**
 - **Pruebas de coherencia:** todo PR que cambie lo que ve un rol debe dejarlas en verde (qué ve cada rol vs. la base, con datos como Seguridad Guatemala).
 
+## Mensajes, tiempos y vigilancia de reglas (todo PR)
+- **Mensajes claros (Isaac, 2026-12-24):** el sistema guía a la persona en cada paso: qué pasó, qué pasa si sigue y qué le toca hacer ahora. Si algo no se puede, dice por qué y cómo resolverlo. Cada PR lista en su descripción los mensajes que verá cada rol; si falta uno o no se entiende, el revisor dice NO PASA.
+- **Tiempos (Isaac, 2026-12-23):** los tiempos de alertas los puede cambiar el administrador, con mínimo y máximo y sin chocar con el latido. Los del pánico quedan fijos. Un valor así no se escribe suelto en el código: sale de un solo lugar.
+- **Vigilancia:** todo PR que toque una regla de negocio que nadie vigila la suma a `supabase/tests/una_regla_un_dueno.sql` con su dueña.
+
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
 Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. Tabla antigua→nueva: `docs/equivalencias-claude-md.md`.
 - `docs/pantallas-y-diseno.md` — léelo cuando toques cualquier pantalla (texto en filas, botones, prueba a 360/1280 px, horas 12/24 h).
