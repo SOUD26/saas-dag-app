@@ -10,12 +10,18 @@ name: barrera
 #   3. Guiones que no corren en un PR (pruebas nocturnas, staging, publicación): al menos su sintaxis.
 #   4. Flujos de GitHub: que se puedan leer y sus expresiones existan (actionlint).
 #   5. Funciones de servidor: que compilen (antes eso se sabía recién al publicarlas en staging, ya fusionado).
+#   6. Funciones de servidor: librerías con versión exacta.
+#   7. Descripción del PR (si toca base, funciones de servidor o lib): trae las reglas del contrato con su prueba, los
+#      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
+#      las listas existan, no que sean verdad: eso sigue siendo del revisor.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
 # ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
 # trabajos, que la real reciba todas las funciones de servidor y que una fusión nueva no cancele una publicación en marcha.
 on:
   pull_request:
     branches: [app-login]
+    # `edited`: al corregir la descripción del PR, el chequeo se repite solo (paso 7).
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: read
@@ -42,6 +48,7 @@ jobs:
           bash ci/barrera/funciones_reescritas_prueba.sh
           bash ci/barrera/candado-condominio-prueba.sh
           bash ci/barrera/publicacion_prueba.sh
+          bash ci/barrera/descripcion_pr_prueba.sh
 
       # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
       # que los chequeos sigan siendo obligatorios.
@@ -55,6 +62,13 @@ jobs:
           [ -n "$id" ] || { echo "::error::No existe la regla proteger-app-login en GitHub: la rama app-login no está protegida."; exit 1; }
           gh api "repos/${GITHUB_REPOSITORY}/rulesets/${id}" > "$RUNNER_TEMP/regla.json"
           python3 ci/barrera/obligatorios.py --ruleset "$RUNNER_TEMP/regla.json"
+
+      # La descripción es texto ajeno: se lee del archivo del evento, nunca se pega en un comando ni se imprime tal cual.
+      - name: Descripción del PR (reglas del contrato, supuestos con su marca, otros arreglos)
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/tocados.txt"
+          python3 ci/barrera/descripcion_pr.py --descripcion "$GITHUB_EVENT_PATH" --archivos "$RUNNER_TEMP/tocados.txt"
 
       - name: Funciones SQL reescritas y migraciones ya aplicadas
         if: ${{ !cancelled() }}
