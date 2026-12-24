@@ -144,6 +144,8 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function private.temp_assign_until(uuid) from public, anon, authenticated;
 
+-- barrera: quita líneas de private.cover_temp_assign: la condición de strict_start (dejaba al enviado sin poder recibir), el
+-- "exception when others" que se tragaba el error y el buscar-y-luego-guardar, que ahora es una sola orden (on conflict).
 -- Mandan a un guarda a cubrir: queda asignado al sitio solo por esa cobertura. Sin interruptor: sin este permiso el servidor
 -- le rechaza iniciar turno y recibir. Sin atrapar errores: si el permiso no se puede dar, el envío entero se deshace y a
 -- quien manda se le dice, en vez de dejar "en camino" a alguien que no va a poder recibir.
@@ -215,6 +217,7 @@ begin
   return v_n;
 end $$;
 
+-- barrera: quita líneas de private.shift_rules_tick: ninguna regla; temp_assign_tick sigue corriendo, pero de último (orden de candados).
 create or replace function private.shift_rules_tick()
  RETURNS jsonb
  LANGUAGE plpgsql
