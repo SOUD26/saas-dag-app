@@ -11,8 +11,8 @@ build
 candado-condominio
 local (permiso 300 s)
 local (permiso 3600 s)
-pendiente: barrera
-pendiente: todas-las-pruebas
-pendiente: numeracion-casos
-pendiente: sonda-staging
-pendiente: matriz-local
+barrera
+todas-las-pruebas
+numeracion-casos
+sonda-staging
+matriz-local
