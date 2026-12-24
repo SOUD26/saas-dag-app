@@ -38,6 +38,9 @@ jobs:
       E2E_OUT: ${{ github.workspace }}/e2e/capturas
       E2E_BASE: http://localhost:8080/
       JWT_EXP: ${{ inputs.jwt_exp || matrix.jwt }}
+      # El puesto vacío tiene dos relojes y una sola alerta (PR 216). Cada corrida prueba siempre un camino: la de 300 s
+      # con el reloj del puesto primero (relief) y la de 3600 s con el del turno sin llegada primero (start).
+      SIMULACRO_PRIMERO: ${{ (inputs.jwt_exp || matrix.jwt) == '300' && 'relief' || 'start' }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
