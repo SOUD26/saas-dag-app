@@ -28,7 +28,7 @@ Cubre la migración `20261224193700_panico_sin_sitio_y_guarda_con_puesto.sql`. L
 | **K3.** Varios sitios: se toma completo el de menor `id` (sitio y sus puestos) y después el siguiente | `private.sites_lock(sitios)`, que llama a `private.cover_lock` |
 | **K4.** Qué sitios toma una llegada: el sitio al que llega y el de cada puesto que la persona deja de cubrir | `private.cover_arrive_lock(persona, turno)`, que llama a `private.sites_lock` |
 | **K5.** Un reloj no espera por nadie: si algo está tomado, no se queda con nada y lo mira en la siguiente pasada | el dato `esperar = false` de `private.posts_lock` y `private.cover_lock` |
-| **K6.** Quien solo escribe *sobre* un puesto (bitácora, alerta, turno, pánico) no toma el puesto | nadie lo toma: el modo de K1 lo deja pasar |
+| **K6.** Quien solo escribe *sobre* un puesto (bitácora, alerta, turno, pánico) no toma el puesto | el modo que usa `private.posts_lock`, que lo deja pasar; esas acciones no llaman a ningún candado |
 
 ## Orden, acciones y vigilantes
 
