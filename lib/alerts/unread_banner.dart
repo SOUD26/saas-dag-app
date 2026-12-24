@@ -25,7 +25,7 @@ class UnreadAlertsBanner extends StatelessWidget {
         final live = list.any((u) => !u.dispute);
         final tone = live ? AppColors.danger : AppColors.warn;
         final header = live
-            ? (n == 1 ? '1 mensaje nuevo del guarda' : '$n mensajes nuevos de guardas')
+            ? (n == 1 ? '1 mensaje nuevo' : '$n mensajes nuevos')
             : (n == 1 ? '1 respuesta del guarda sobre una falta' : '$n respuestas de guardas sobre faltas');
         return Container(
           margin: const EdgeInsets.only(bottom: 14),
