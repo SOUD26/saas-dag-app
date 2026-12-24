@@ -5,6 +5,7 @@
 # aceptaban los dos toques y quedaba el guarda en un puesto de un sitio al que ya no estaba asignado (o apagado).
 # Ahora los dos toman el mismo candado (las filas de los puestos del sitio) antes de mirar: el segundo espera al primero
 # y ve lo que dejó. Se acepta UNO de los dos, en cualquier orden, y nunca queda el guarda fantasma.
+# También (W1 a W6): el "Llegué" de quien fue a cubrir, a la vez que lo quitan del sitio o apagan el sitio.
 # Uso: recibir_y_quitar_del_sitio.sh <url de la base de pruebas>   (la llama supabase/tests/replica/correr_todo.sh al final).
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
 set -u
@@ -83,5 +84,61 @@ carrera recibir quitar "V1 recibe el puesto y, a la vez, lo quitan del sitio: en
 carrera recibir apagar "V2 recibe el puesto y, a la vez, apagan el sitio: entra la recepción y el apagado se rechaza"
 carrera admin quitar "V3 lo quitan del sitio y, a la vez, recibe el puesto: entra el quitar y la recepción se rechaza"
 carrera admin apagar "V4 apagan el sitio y, a la vez, recibe el puesto: entra el apagado y la recepción se rechaza"
+
+# ── "Llegué" de quien fue a cubrir, a la vez que lo quitan del sitio o apagan el sitio (revisión del PR 225, 3.ª vuelta) ──
+# Quitar o apagar termina la ida de quien va en camino (private.cover_end_without_site) y los dos toques toman el mismo
+# candado (private.cover_lock): o llegó antes (y entonces no se le puede quitar el sitio ni apagarlo) o llegó después y
+# lee "Usted no está cubriendo este turno". Nunca queda contando en un puesto de un sitio que no es suyo o está apagado.
+SUP="$(q -c "select gen_random_uuid()")"
+persona "$SUP" supervisor "Sahir"
+# Un sitio nuevo con Garita, el turno de un guarda que no llegó y alguien en camino a cubrirlo ($1 = guard | sup). Deja S, GARITA, SH y W.
+cubre() {
+  S="$(q -c "select gen_random_uuid()")"; GARITA="$(q -c "select gen_random_uuid()")"; SH="$(q -c "select gen_random_uuid()")"
+  local titular; titular="$(q -c "select gen_random_uuid()")"; persona "$titular" guard "Titular"
+  if [ "$1" = "guard" ]; then W="$(q -c "select gen_random_uuid()")"; persona "$W" guard "Beto"; else W="$SUP"; fi
+  q -c "insert into public.sites (id, company_id, name, lat, lng, radius_m) values ('$S', '$CO', 'Portal ' || left('$S', 4), 14.6, -90.5, 100)" \
+    -c "insert into public.site_posts (id, company_id, site_id, name, guards_required) values ('$GARITA', '$CO', '$S', 'Garita', 1)" \
+    -c "insert into public.supervisor_sites (supervisor_id, site_id, company_id) values ('$SUP', '$S', '$CO')" \
+    -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$titular', '$S', '$CO')" \
+    -c "insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values ('$SH', '$CO', '$S', '$GARITA', '$titular', now() - interval '1 hour', now() + interval '7 hours')" \
+    -c "insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail) values ('$CO', '$S', '$GARITA', '$titular', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba')" >/dev/null
+  TIT="$titular"
+  como "$SUP" "select public.shift_cover('$SH', '$W', null, 'voy', now() + interval '10 minutes') is null;" 0 >/dev/null
+}
+llegar() { echo "select public.shift_cover_arrive('$SH', 14.6, -90.5) is not null;"; }
+quitar_a_quien_cubre() { echo "select public.set_site_guards('$S', '[{\"guard_id\": \"$TIT\", \"post_id\": null}]'::jsonb) is not null;"; }
+# ¿Quedó contando en Garita sin asignación activa (si es guarda) o con el sitio apagado?
+fantasma_que_cubre() {
+  q -c "select count(*) from private.post_guards('$GARITA') g
+         where g.guard_id = '$W'
+           and (not (select s.active from public.sites s where s.id = '$S')
+                or (select p.role = 'guard' from public.profiles p where p.id = '$W')
+                   and not exists (select 1 from public.guard_sites gs where gs.guard_id = '$W' and gs.site_id = '$S' and gs.active))"
+}
+# $1 = quién cubre (guard | sup), $2 = quién toca primero (llegar | admin), $3 = qué hace el administrador
+carrera_cubre() {
+  cubre "$1"
+  local primero segundo qp qs
+  if [ "$2" = "llegar" ]; then primero="$(llegar)"; qp="$W"; segundo="$($3)"; qs="$ADM"
+  else primero="$($3)"; qp="$ADM"; segundo="$(llegar)"; qs="$W"; fi
+  como "$qp" "$primero" 2 > "$TMP/a" &
+  sleep 0.7
+  como "$qs" "$segundo" 0 > "$TMP/b"
+  wait
+  local a b f
+  a="$(cat "$TMP/a")"; b="$(cat "$TMP/b")"; f="$(fantasma_que_cubre)"
+  local bien=0
+  if [ "$a" = "ok" ] && [ "$f" = "0" ]; then
+    if [ "$2" = "llegar" ]; then echo "$b" | grep -Eq "llegó a cubrir Garita|está cubriendo Garita" && bien=1
+    else echo "$b" | grep -q "Usted no está cubriendo este turno" && bien=1; fi
+  fi
+  t "$4 [primero: $a | segundo: $(echo "$b" | cut -c1-110) | fantasmas: $f]" "$bien"
+}
+carrera_cubre guard llegar quitar_a_quien_cubre "W1 el guarda enviado toca Llegué y, a la vez, lo quitan del sitio: entra la llegada y el quitar se rechaza"
+carrera_cubre guard llegar apagar "W2 el guarda enviado toca Llegué y, a la vez, apagan el sitio: entra la llegada y el apagado se rechaza"
+carrera_cubre guard admin quitar_a_quien_cubre "W3 lo quitan del sitio y, a la vez, toca Llegué: entra el quitar y la llegada no se marca"
+carrera_cubre guard admin apagar "W4 apagan el sitio y, a la vez, el guarda enviado toca Llegué: entra el apagado y la llegada no se marca"
+carrera_cubre sup llegar apagar "W5 el supervisor toca Llegué y, a la vez, apagan el sitio: entra la llegada y el apagado se rechaza"
+carrera_cubre sup admin apagar "W6 apagan el sitio y, a la vez, el supervisor toca Llegué: entra el apagado y la llegada no se marca"
 
 echo "INFORME:$r"

@@ -90,6 +90,98 @@ begin
 end $$;
 revoke all on function private.site_posts_try_lock(uuid) from public, anon, authenticated;
 
+-- ───────────────────────── 1b. Sin el sitio no hay cobertura ─────────────────────────
+-- DUEÑA de "qué pasa con la cobertura o la ida de una persona cuando deja de tener el sitio": termina ahí mismo.
+--   · Iba EN CAMINO: su ida termina, le llega "Ya no vaya" y la alerta del puesto vuelve a pedir guarda por su dueña
+--     (private.cover_alert_sync), igual que cuando alguien avisa "No puedo llegar".
+--   · Ya había LLEGADO, no recibió y no cuenta en el puesto (salió o dejó de reportar; si contara, el candado de abajo no
+--     deja quitarle el sitio): queda escrito que dejó de cubrir a la hora en que salió, que es lo que el puesto vacío
+--     (private.post_empty, R19) entiende como "se fue quien cubría", y esa dueña decide la roja. Se le avisa que queda libre.
+-- Sin esto la cobertura seguía abierta sin asignación: al tocar "Llegué", o al volver a entrar al perímetro, la persona
+-- contaba en el puesto de un sitio que ya no era suyo y no podía recibirlo (revisión del PR 225, 3.ª vuelta).
+-- [p_user] nulo = todas las personas (el sitio se apaga). La llaman solo los dos disparadores de abajo, ya con los
+-- candados del sitio y después de comprobar que esa persona no cuenta en ningún puesto.
+create or replace function private.cover_end_without_site(p_site uuid, p_user uuid, p_why text, p_site_off boolean) returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_actor text;
+  v_role text;
+  v_site text;
+  v_company uuid;
+  x record;
+  l record;
+  v_text text;
+  v_place text;
+  v_left timestamptz;
+  v_n int := 0;
+begin
+  select name, company_id into v_site, v_company from public.sites where id = p_site;
+  select full_name into v_actor from public.profiles where id = v_uid;
+  v_actor := coalesce(v_actor, 'Sistema');
+  v_role := case when v_uid is null then 'system' else private.alert_actor_role() end;
+  for x in
+    select e.id as event_id, e.shift_id, e.covered_by as user_id,
+           coalesce(e.covered_by_name, pr.full_name, 'Quien iba') as name,
+           case pr.role::text when 'supervisor' then 'supervisor' when 'guard' then 'guard' else 'admin' end as role,
+           (select a.happened_at from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id limit 1) as arrived_at,
+           private.shift_post(sh.id) as post_id, sh.ends_at, sh.cancelled
+      from public.shift_events e
+      join public.shifts sh on sh.id = e.shift_id and sh.ends_at > now() - interval '12 hours'
+      left join public.profiles pr on pr.id = e.covered_by
+     where e.event = 'covered' and e.site_id = p_site and (p_user is null or e.covered_by = p_user)
+       and private.cover_open(e.id)
+     order by e.happened_at, e.id
+  loop
+    v_place := coalesce((select sp.name from public.site_posts sp where sp.id = x.post_id), v_site);
+    if x.arrived_at is null then
+      continue when x.cancelled or x.ends_at <= now();  -- ya no iba a ningún lado
+      v_text := x.name || ' ya no va a cubrir ' || v_place || ': ' || p_why || ' antes de que llegara. Se le avisó que ya no vaya y queda libre.';
+      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', clock_timestamp(), v_uid, v_actor, v_role);
+    else
+      -- Solo la cobertura que todavía podía contar en el puesto (quien después recibió el puesto ya lo tuvo por su acta).
+      select c.left_at into v_left from private.post_cover(x.post_id) c where c.event_id = x.event_id;
+      continue when not found;
+      v_left := greatest(coalesce(v_left, clock_timestamp()), x.arrived_at);
+      v_text := x.name || ' dejó de cubrir ' || v_place || ' a las ' || private.hora(v_company, v_left) || ' sin haber recibido el puesto, y '
+                || p_why || ': su cobertura terminó. Se le avisó que queda libre.';
+      -- Quien dejó de cubrir es la persona, a la hora en que salió; quién le quitó el sitio queda aparte, en el registro.
+      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', v_left, x.user_id, x.name, x.role);
+      insert into public.audit_log (company_id, actor, action, target_user, detail)
+      values (v_company, v_uid, 'shift_cover_ended_without_site', x.user_id, v_site || ' · ' || v_text);
+    end if;
+    v_n := v_n + 1;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', left(v_text, 600)
+      from public.alerts a where a.cover_event = x.event_id;
+    -- Si ya le había salido "no ha llegado", deja de aplicar: ya no tiene que ir.
+    for l in
+      update public.alerts a
+         set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema', resolved_note = left(v_text, 300)
+       where a.shift_id = x.shift_id and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+      returning a.id, a.company_id, a.site_id
+    loop
+      insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+      values (l.company_id, l.id, l.site_id, null, 'Sistema', 'system', 'resolved', left('Caso resuelto · ' || v_text, 600));
+    end loop;
+    continue when x.ends_at <= now();  -- el turno que cubría ya terminó: no hay a quién avisar ni puesto que pida guarda por esto
+    perform private.push_enqueue(x.user_id, v_company, 'alert',
+      case when x.arrived_at is null then '✋ Ya no vaya a ' || v_site else '✋ Usted ya no cubre ' || v_site end,
+      upper(left(p_why, 1)) || substr(p_why, 2) || '. Usted ya no '
+        || case when x.arrived_at is null then 'va a cubrir' else 'cubre' end || ' ' || v_place || ' y queda libre.',
+      'cover_off:' || x.event_id::text, jsonb_build_object('site_id', p_site, 'shift_id', x.shift_id), interval '12 hours');
+    -- El puesto vuelve a pedir guarda (si el sitio sigue encendido). No se decide aquí: lo hace la dueña de cada caso.
+    if not p_site_off and x.arrived_at is null then
+      perform private.cover_alert_sync(p_site, x.post_id, left(v_text, 300), null, v_uid, v_actor, v_role);
+    elsif not p_site_off then
+      perform private.post_empty_check(x.post_id);
+    end if;
+  end loop;
+  return v_n;
+end $$;
+revoke all on function private.cover_end_without_site(uuid, uuid, text, boolean) from public, anon, authenticated;
+
 -- ───────────────────────── 2. Con un puesto en la mano no se le quita el sitio ni se apaga el sitio ─────────────────────────
 -- Va en la tabla para que valga por todas las puertas: set_site_guards, set_guard_sites, save_site, el panel y cualquier
 -- escritura directa. Cuenta también el puesto vencido: ese turno se cierra primero ("Cerrar turno"), que es lo que deja
@@ -108,6 +200,9 @@ begin
   if tg_op = 'DELETE' and not old.active then
     return old;
   end if;
+  -- Primero el candado de las coberturas del sitio y después sus puestos, en ese orden siempre (el mismo de "Llegué" y de
+  -- mandar a cubrir): así un "Llegué" que se cruza con esto pasa antes o después, nunca a medias.
+  perform private.cover_lock(old.site_id);
   perform private.site_posts_lock(old.site_id);
   select h.post_name, h.covering into v_post, v_covering from private.guard_post_held(old.guard_id, old.site_id) h limit 1;
   if found then
@@ -119,6 +214,9 @@ begin
     raise exception '% está en %. Cámbielo de puesto o cierre su turno primero.', coalesce(v_name, 'El guarda'), v_post
       using errcode = '22023';
   end if;
+  -- No cuenta en ningún puesto: si iba en camino o había llegado sin recibir, eso termina con la asignación.
+  perform private.cover_end_without_site(old.site_id, old.guard_id,
+    case when (select auth.uid()) is null then 'su permiso para este sitio terminó' else 'la administración le quitó este sitio' end, false);
   return case tg_op when 'DELETE' then old else new end;
 end $$;
 revoke all on function private.trg_guard_site_keep_post() from public, anon, authenticated;
@@ -138,6 +236,7 @@ begin
   if not (old.active and not new.active) then
     return new;
   end if;
+  perform private.cover_lock(old.id);
   perform private.site_posts_lock(old.id);
   -- Quien cuenta en un puesto de este sitio, con acta o cubriendo (lo mismo que ve el tablero).
   select coalesce(pr.full_name, 'Alguien'), sp.name, g.reception_id is null into v_name, v_post, v_covering
@@ -152,6 +251,8 @@ begin
   if found then
     raise exception '% está en %. Cierre su turno antes de apagar el sitio.', v_name, v_post using errcode = '22023';
   end if;
+  -- Nadie cuenta en un puesto: quien iba en camino a este sitio, o llegó sin recibir, deja de cubrirlo.
+  perform private.cover_end_without_site(old.id, null, 'la administración apagó el sitio', true);
   return new;
 end $$;
 revoke all on function private.trg_site_off_keep_post() from public, anon, authenticated;
@@ -731,7 +832,8 @@ begin
             where a.ended_at is null and a.valid_until <= now() and private.temp_assign_until(a.id) <= now()
             order by a.guard_id, a.site_id, a.id
   loop
-    if not private.site_posts_try_lock(t.site_id) then
+    -- Los dos candados del sitio en su orden de siempre y sin esperar: si alguien lo tiene, queda para el minuto siguiente.
+    if not private.cover_lock(t.site_id, false) or not private.site_posts_try_lock(t.site_id) then
       continue;
     end if;
     -- Primero la fila y después mirar si hay otro envío: si lo están mandando otra vez justo ahora, esa fila está tomada y se
