@@ -91,7 +91,9 @@ begin
   reset role;
   r := r || ' | C10 llegada dentro del radio: ' || case when (j ->> 'ok')::boolean and private.shift_state(sh) ->> 'state' = 'cubierto' then 'ok' else 'FALLA ' || j::text end;
   r := r || ' | C11 alerta resuelta al llegar: ' || case when (select resolved_at from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado') is not null then 'ok' else 'FALLA' end;
-  r := r || ' | C12 aviso de llegada: ' || case when (select count(*) from public.push_outbox where user_id in (adm, mon) and title like '%ya está en%') = 2 then 'ok' else 'FALLA' end;
+  -- (Isaac, 24 dic 2026) "Ya está en…" le llega a monitoreo y a quien lo mandó; a la administración ya no. Aquí fue el supervisor en persona.
+  r := r || ' | C12 aviso de llegada a monitoreo y no a la administración: ' || case when (select count(*) from public.push_outbox where user_id = mon and title like '%ya está en%') = 1
+          and not exists (select 1 from public.push_outbox where user_id = adm and title like '%ya está en%') then 'ok' else 'FALLA' end;
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   j := public.shift_cover_arrive(sh, 14.6, -90.5);
