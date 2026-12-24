@@ -213,7 +213,7 @@ begin
   if found then
     select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = old.guard_id;
     if v_covering then
-      raise exception '% llegó a cubrir %. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que el relevo lo reciba.', coalesce(v_name, 'El guarda'), v_post
+      raise exception '% llegó a cubrir %. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que otro guarda reciba el puesto, o a que lo reciba él y cierre su turno.', coalesce(v_name, 'El guarda'), v_post
         using errcode = '22023';
     end if;
     raise exception '% está en %. Cámbielo de puesto o cierre su turno primero.', coalesce(v_name, 'El guarda'), v_post

@@ -70,7 +70,8 @@ class PanicRouteView {
     final acc = (e['pos_accuracy_m'] as num?)?.round();
     return '${targetIsOld ? 'ÚLTIMA ubicación de $firstName, NO es de ahora' : 'Ubicación de $firstName'}'
         '${at == null ? '' : ' · ${fmtWhen(at, now: now)}'}'
-        '${acc == null ? '' : ' · precisión $acc m'}';
+        '${acc == null ? '' : ' · precisión $acc m'}'
+        '${targetIsOld ? '. Llame a $firstName para saber dónde está.' : ''}';
   }
 
   String? get targetLabel => targetLabelAt();

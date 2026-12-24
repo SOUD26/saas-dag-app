@@ -123,7 +123,7 @@ begin
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', portal,
          jsonb_build_array(jsonb_build_object('guard_id', viejo, 'post_id', null))));
   r := pg_temp.t(r, 'G3 quitar del sitio a Beto, que llegó a cubrir y no ha recibido: no deja  [' || v || ']',
-    v = '22023: Beto llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que el relevo lo reciba.'
+    v = '22023: Beto llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que otro guarda reciba el puesto, o a que lo reciba él y cierre su turno.'
     and exists (select 1 from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal and gs.active));
   v := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', portal));
   r := pg_temp.t(r, 'G4 apagar el sitio con Beto cubriendo adentro: no deja  [' || v || ']',

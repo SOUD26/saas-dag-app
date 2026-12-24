@@ -45,7 +45,7 @@ void main() {
       final at = DateTime.parse('2026-12-04T02:49:00Z').toLocal();
       expect(v.targetIsOld, isTrue);
       expect(v.targetLabelAt(now: DateTime.parse('2026-12-24T05:01:00Z').toLocal()),
-          'ÚLTIMA ubicación de Ana, NO es de ahora · ${fmtDayTime(at)}');
+          'ÚLTIMA ubicación de Ana, NO es de ahora · ${fmtDayTime(at)}. Llame a Ana para saber dónde está.');
     });
 
     test('la del momento en que apretó sale como siempre, con su hora', () {
