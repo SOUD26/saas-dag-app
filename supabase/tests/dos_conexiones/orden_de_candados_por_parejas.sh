@@ -7,7 +7,9 @@
 # también los choques que un disparador atrapa y solo anota.
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
-#   SOLO="a:b c:d"  solo esas parejas
+#   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces)
+# La matriz completa se reparte en 4 copias de la base, a la vez: el contador de choques es por base, así que cada una cuenta
+# los suyos. De corrido, 595 parejas no caben en el tope de 20 minutos por prueba.
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
 set -u
 DB="${1:?falta la url de la base}"
@@ -16,15 +18,15 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 
 # Las puertas. Una puerta nueva que escriba sitios, puestos, asignaciones o turnos se agrega aquí y en cruces.hace.
-PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes"
+PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
-SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega"
+SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota"
 
 cat > "$TMP/base.sql" <<'SQL'
 create schema cruces;
 -- Sin limpieza automática, como todas las tablas de la réplica (replica/correr_todo.sh lo vigila).
 create table cruces.caso (pareja text, i int, co uuid, adm uuid, sup uuid, sup2 uuid, s uuid, p1 uuid, p2 uuid,
-  titular uuid, beto uuid, ana uuid, nuevo uuid, sh uuid, sh_ana uuid, primary key (pareja, i)) with (autovacuum_enabled = false);
+  titular uuid, beto uuid, ana uuid, nuevo uuid, sh uuid, sh_ana uuid, s2 uuid, sh2 uuid, primary key (pareja, i)) with (autovacuum_enabled = false);
 create function cruces.persona(p_co uuid, p_rol text, p_nombre text) returns uuid language plpgsql as $$
 declare v uuid := gen_random_uuid();
 begin
@@ -39,7 +41,7 @@ create function cruces.soy(p uuid) returns void language sql as
 $$ select set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true) $$;
 -- Un sitio con dos puestos: en Garita el titular no llegó y Beto va en camino a cubrirla; en Fase 1 está Ana, que recibió.
 create function cruces.montar(p_pareja text, p_n int) returns void language plpgsql as $$
-declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid;
+declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_sh uuid;
 begin
   insert into public.companies (id, name) values (v_co, 'Cruces ' || p_pareja);
   insert into public.clients (company_id, name) values (v_co, 'Cliente');
@@ -60,13 +62,45 @@ begin
     insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
     values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
     perform cruces.soy(c.sup);
-    perform public.shift_cover(c.sh, c.beto, null, 'voy', now() + interval '10 minutes');
+    -- "Me voy" y pasar a otro sitio son de quien ya cubre Garita: ahí llegó Sahir, y no va Beto.
+    perform public.shift_cover(c.sh, case when p_pareja ~ '(se_va|cambia_sitio|cruza)' then c.sup else c.beto end, null, 'voy', now() + interval '10 minutes');
+    if p_pareja ~ '(se_va|cambia_sitio|cruza)' then perform public.shift_cover_arrive(c.sh, 14.6, -90.5); end if;
+    -- cambia_sitio: Sahir cubre Garita y va para Norte. cruza: Sonia cubre Norte y va para Garita de este sitio.
+    if p_pareja ~ '(cambia_sitio|cruza)' then
+      c.s2 := gen_random_uuid(); c.sh2 := gen_random_uuid(); v_q := gen_random_uuid();
+      insert into public.sites (id, company_id, name, lat, lng, radius_m) values (c.s2, v_co, 'Norte ' || k, 14.7, -90.6, 100);
+      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Caseta', 2);
+      insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (c.sup, c.s2, v_co), (c.sup2, c.s2, v_co);
+      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+      values (c.sh2, v_co, c.s2, v_q, cruces.persona(v_co, 'guard', 'Luis'), now() - interval '1 hour', now() + interval '7 hours');
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
+      values (v_co, c.s2, v_q, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba'),
+             (v_co, c.s, c.p2, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+      if p_pareja ~ 'cruza' then
+        v_sh := gen_random_uuid();
+        insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+        values (v_sh, v_co, c.s2, v_q, cruces.persona(v_co, 'guard', 'Eva'), now() - interval '1 hour', now() + interval '7 hours');
+        perform cruces.soy(c.sup2);
+        perform public.shift_cover(v_sh, c.sup2, null, 'voy', now() + interval '10 minutes');
+        perform public.shift_cover_arrive(v_sh, 14.7, -90.6);
+        perform public.shift_cover(c.sh_ana, c.sup2, null, 'voy', now() + interval '10 minutes');
+      end if;
+      perform cruces.soy(c.sup);
+      perform public.shift_cover(c.sh2, c.sup, null, 'voy', now() + interval '10 minutes');
+    end if;
+    if p_pareja ~ 'relevo' then  -- Ana se quedó en Garita porque el titular no llegó: la tarjeta de relevo le pregunta al supervisor
+      insert into public.shift_coverages (company_id, site_id, post_id, shift_id, covering_id, kind, missing_guard_id, missing_shift_id, started_at)
+      values (v_co, c.s, c.p1, c.sh_ana, c.ana, 'stayed', c.titular, c.sh, now());
+    end if;
     -- Con Ana en Fase 1 no se puede apagar el sitio: para "apagar" el puesto queda solo, salvo que el otro lado sea ella.
-    if p_pareja !~ 'apagar' or p_pareja ~ '(entrega|rota|cierra_turno|desactiva)' then
+    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(entrega|rota|cierra_turno|desactiva)' then
       perform cruces.soy(c.ana);
       perform public.record_handover(gen_random_uuid(), c.p2, 'reception', '[]'::jsonb);
     end if;
-    if p_pareja ~ 'aprobar' then  -- un sitio por aprobar (se arma sin disparadores: con gente adentro no se deja apagar)
+    if p_pareja ~ '(^|:)qr(:|$)' then  -- el QR de la entrada solo existe en sitios sin GPS
+      insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values (v_co, c.s, 'gps', 60, 600, false);
+    end if;
+    if p_pareja ~ '(aprobar|devolver)' then  -- un sitio por aprobar (se arma sin disparadores: con gente adentro no se deja apagar)
       perform set_config('session_replication_role', 'replica', true);
       update public.sites set status = 'pending', active = false where id = c.s;
       perform set_config('session_replication_role', 'origin', true);
@@ -76,7 +110,8 @@ begin
 end $$;
 -- Quién toca cada puerta (nulo = un reloj del servidor).
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
-  select case when p in ('manda', 'abre') then c.sup2 when p in ('llega', 'no_llega') then c.beto when p = 'recibe' then c.nuevo
+  select case when p in ('manda', 'abre', 'relevo', 'cruza') then c.sup2 when p in ('llega', 'no_llega', 'latido', 'panico_suelto') then c.beto
+              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('inicia', 'panico') then c.titular when p = 'recibe' then c.nuevo
               when p in ('entrega', 'rota') then c.ana when p = 'relojes' then null else c.adm end $$;
 create function cruces.hace(c cruces.caso, p text) returns void language plpgsql as $$
 begin
@@ -107,6 +142,18 @@ begin
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
         values (c.co, c.s, c.p1, c.nuevo, now() + interval '1 day', now() + interval '32 hours');
     when 'cambia_turno' then update public.shifts set guard_id = c.nuevo, ends_at = ends_at + interval '1 hour' where id = c.sh;
+    when 'se_va' then perform public.shift_cover_leave(c.sh);
+    when 'cambia_sitio' then perform public.shift_cover_arrive(c.sh2, 14.7, -90.6);
+    when 'cruza' then perform public.shift_cover_arrive(c.sh_ana, 14.6, -90.5);
+    when 'inicia' then perform public.record_verification(gen_random_uuid(), c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now());
+    when 'latido' then perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 5, 80, false, '{}'::jsonb, false, null);
+    when 'relevo' then perform public.relief_decide(c.p1, 'supervisor', 'El relevo no llegó', true);
+    when 'panico' then perform public.trigger_panic(gen_random_uuid(), c.s, null, 14.6, -90.5);
+    when 'panico_suelto' then perform public.trigger_panic(gen_random_uuid(), null, null, 14.6, -90.5);
+    when 'devolver' then perform public.return_site(c.s, 'corrija');
+    when 'qr' then perform public.site_entry_qr_new(c.s);
+    when 'encuesta' then perform public.save_site_survey(c.s, '{}'::jsonb);
+    when 'modo' then perform public.set_site_entry_mode(c.s, 'vehicles');
     when 'relojes' then
       perform private.temp_assign_tick(); perform private.cover_alert_tick(); perform private.cover_arrival_tick();
       perform private.relief_tick(); perform private.shift_end_tick();
@@ -116,7 +163,7 @@ grant usage on schema cruces to authenticated;
 grant select on cruces.caso to authenticated;
 grant execute on all functions in schema cruces to authenticated;
 SQL
-q -f "$TMP/base.sql" || { echo "INFORME: FALLA no se pudo preparar"; exit 1; }
+[ -n "${YA_PREPARADA:-}" ] || q -f "$TMP/base.sql" || { echo "INFORME: FALLA no se pudo preparar"; exit 1; }
 
 # Un lado de la pareja: a cada tantos milisegundos, en el mismo instante que el otro lado, toca su puerta en el caso i.
 lado() {  # pareja, puerta, cruces, inicio
@@ -152,14 +199,31 @@ pareja() {  # a, b, cruces
     -c "update public.alerts set case_state = 'closed', resolved_at = coalesce(resolved_at, now()) where case_state <> 'closed' and company_id in (select co from cruces.caso where pareja = '$p')" >/dev/null
 }
 if [ -n "${SOLO:-}" ]; then
-  for x in $SOLO; do pareja "${x%:*}" "${x#*:}" "$CRUCES"; done
+  for x in $SOLO; do IFS=: read -r a b n <<<"$x"; pareja "$a" "$b" "${n:-$CRUCES}"; done
 else
-  L=($PUERTAS)
+  L=($PUERTAS); k=0; lista=("" "" "" "")
   for ((a = 0; a < ${#L[@]}; a++)); do for ((b = a; b < ${#L[@]}; b++)); do
     n="$CRUCES"
     case " $SENALADAS " in *" ${L[a]}:${L[b]} "*|*" ${L[b]}:${L[a]} "*) [ "$n" -lt 40 ] && n=40;; esac
-    pareja "${L[a]}" "${L[b]}" "$n"
+    lista[k % 4]+=" ${L[a]}:${L[b]}:$n"; k=$((k+1))
   done; done
+  # Dos supervisores que se cambian de sitio en el mismo instante: cada llegada termina la cobertura del otro sitio.
+  lista[k % 4]+=" cambia_sitio:cruza:40"; k=$((k+1))
+  ADM="${DB%/*}/postgres"; pids=()
+  for j in 0 1 2 3; do
+    psql "$ADM" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists cruces_$j with (force)" -c "create database cruces_$j template \"${DB##*/}\"" >/dev/null 2>&1 || { echo "INFORME: FALLA no se pudo copiar la base"; exit 1; }
+  done
+  for j in 0 1 2 3; do YA_PREPARADA=1 SOLO="${lista[j]}" bash "$0" "${DB%/*}/cruces_$j" > "$TMP/parte$j" 2>&1 & pids+=($!); done
+  wait "${pids[@]}"
+  for j in 0 1 2 3; do
+    psql "$ADM" -qAt -c "drop database if exists cruces_$j with (force)" >/dev/null 2>&1
+    r="$r$(grep -E ": FALLA|^-- |^   " "$TMP/parte$j" | sed '1s/^/\n/')"
+    read -r h c m <<<"$(sed -n 's/^HECHAS //p' "$TMP/parte$j")"
+    # Una parte que no llegó a su final cuenta como falla: nunca un verde por parejas que no se cruzaron.
+    [ -n "${m:-}" ] || { r="$r"$'\n'"parte $j: FALLA no terminó"; h=0; c=0; m=1; }
+    hechas=$((hechas+h)); cruces_total=$((cruces_total+c)); malas=$((malas+m))
+  done
+  [ "$hechas" = "$k" ] || { r="$r"$'\n'"FALLA se cruzaron $hechas parejas de $k"; malas=$((malas+1)); }
 fi
 # Orden fijo, sin azar: otra conexión tiene el candado del sitio; una puerta llega primero y se queda esperando, y 0,3 s
 # después llega la otra. Así falla siempre (no una de cada tantas) si las dos piden los candados en orden contrario.
@@ -180,4 +244,5 @@ fijo() {  # primera, segunda
 }
 if [ -z "${SOLO:-}" ] || [ -n "${FIJO:-}" ]; then fijo ficha apagar; fijo apagar ficha; fi
 echo "INFORME:$r"
+[ -n "${YA_PREPARADA:-}" ] && echo "HECHAS $hechas $cruces_total $malas"
 [ "$malas" = 0 ] && echo "$hechas parejas de puertas a la vez, $cruces_total cruces, ningún choque de candados: ok" || echo "$malas de $hechas parejas chocan: FALLA"

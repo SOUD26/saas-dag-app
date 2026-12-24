@@ -365,9 +365,12 @@ begin
   begin
     perform private.panic_admin_tick();
     ok := pg_temp.sono(e.id, sup1) and not pg_temp.sono(e.id, adm);
+    v := (select o.body from public.push_outbox o where o.subject_id = e.id and o.kind = 'panic' and o.user_id = sup1);
     raise exception 'deshacer' using errcode = 'P0099';
   exception when sqlstate 'P0099' then null; end;
   r := pg_temp.t(r, 'C10b si llegó tarde por falta de señal, los 5 minutos de la administración corren desde que llegó', ok);
+  r := pg_temp.t(r, 'C10c y a los supervisores no les dice "en 2 minutos", porque acaba de llegar  [' || coalesce(v, 'nada') || ']',
+    v ~ '^Lo apretó a las .+ y llegó hasta ahora\. Abra la app\.$');
 
   -- "No hay monitoreo": nadie de monitoreo tiene dónde sonar → supervisores de una vez; administración todavía no.
   delete from public.device_tokens where user_id = mon;
@@ -398,17 +401,26 @@ begin
   perform pg_temp.como(ana);
   j := public.panic_lane_info(null);
   reset role;
-  r := pg_temp.t(r, 'C14 lo que guarda el teléfono de Ana: sin sitio, "no está de turno", monitoreo primero y los demás después',
+  r := pg_temp.t(r, 'C14 SMS de Ana: a monitoreo y supervisores; la administración no está en la lista, porque ellos tienen teléfono',
     j ->> 'site_id' is null and (j ->> 'off_duty')::boolean
     and (select string_agg(c ->> 'name' || '=' || (c ->> 'wave'), ',' order by c ->> 'name') from jsonb_array_elements(j -> 'contacts') c)
-        = 'Admin Uno=2,Marta Sup=2,Monica Mon=1,Sahir Sup=2');
+        = 'Marta Sup=1,Monica Mon=1,Sahir Sup=1');
   update public.profiles set phone = null where id = mon;
   perform pg_temp.como(ana);
   j := public.panic_lane_info(null);
   reset role;
-  r := pg_temp.t(r, 'C15 si nadie de monitoreo tiene teléfono anotado, el SMS va primero a los supervisores',
+  r := pg_temp.t(r, 'C15 si nadie de monitoreo tiene teléfono anotado, el SMS va a los supervisores y sigue sin ir a la administración',
     (select string_agg(c ->> 'name' || '=' || (c ->> 'wave'), ',' order by c ->> 'name') from jsonb_array_elements(j -> 'contacts') c)
-        = 'Admin Uno=2,Marta Sup=1,Sahir Sup=1');
+        = 'Marta Sup=1,Sahir Sup=1');
+  begin
+    update public.profiles set phone = '  ' where id in (sup1, sup2);
+    perform pg_temp.como(ana);
+    j := public.panic_lane_info(null);
+    reset role;
+    ok := (select string_agg(c ->> 'name', ',' order by c ->> 'name') from jsonb_array_elements(j -> 'contacts') c) = 'Admin Uno';
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C15b si ni monitoreo ni supervisores tienen teléfono anotado, el SMS va a la administración', ok);
   perform pg_temp.como(dani);
   j := public.panic_lane_info(null);
   reset role;

@@ -136,8 +136,8 @@ begin
     and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
                  where a.post_id = x.p and m.body like 'Beto ya no va a cubrir Garita: la administración le quitó este sitio%'));
   v := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.60, -90.5)', x.sh));
-  r := pg_temp.t(r, 'A4 Beto llega y toca "Llegué": no se marca y no cuenta en Garita  [' || v || ']',
-    v like '42501: Usted no está cubriendo este turno.%'
+  r := pg_temp.t(r, 'A4 Beto llega y toca "Llegué": no se marca, no cuenta en Garita, y lee por qué y a quién llamar  [' || v || ']',
+    v = '42501: Usted no está cubriendo este turno. Usted ya no tiene asignado el sitio Portal: ya no le toca cubrir Garita, Portal. Llame a su supervisor para recibir nuevas instrucciones.'
     and not exists (select 1 from private.post_guards(x.p) g where g.guard_id = beto)
     and not exists (select 1 from private.guard_post_held(beto)));
   r := pg_temp.t(r, 'A5 queda en la bitácora del sitio y en el registro',
@@ -154,8 +154,8 @@ begin
   r := pg_temp.t(r, 'B1b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, beto), 'nada') || ']',
     pg_temp.aviso_texto(x.sh, beto) like 'El sitio Bodega fue desactivado. Usted ya no va a cubrir %. Llame a su supervisor para recibir nuevas instrucciones.');
   v := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.61, -90.5)', x.sh));
-  r := pg_temp.t(r, 'B2 su "Llegué" en el sitio apagado no se marca  [' || v || ']',
-    v like '42501: Usted no está cubriendo este turno.%'
+  r := pg_temp.t(r, 'B2 su "Llegué" en el sitio apagado no se marca y dice que el sitio fue desactivado  [' || v || ']',
+    v like '42501: Usted no está cubriendo este turno. El sitio Bodega fue desactivado: %Llame a su supervisor para recibir nuevas instrucciones.'
     and not exists (select 1 from private.post_guards(x.p) g where g.guard_id = beto));
 
   -- ══════════ C. Supervisor en camino y apagan el sitio ══════════
@@ -248,7 +248,8 @@ begin
   r := pg_temp.t(r, 'S2 Muelle vuelve a pedir guarda: la alerta vuelve a rojo  [' || pg_temp.alerta(x.p) || ']', pg_temp.alerta(x.p) = 'red/tarde');
   v := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.67, -90.5)', x.sh));
   r := pg_temp.t(r, 'S3 su "Llegué" no se marca y no cuenta en Muelle  [' || v || ']',
-    v <> 'sin error' and not exists (select 1 from private.post_guards(x.p) g where g.guard_id = sup1));
+    v = '42501: Usted no está cubriendo este turno. Usted ya no tiene asignado el sitio Lago: ya no le toca cubrir Muelle, Lago. Llame a la administración para recibir nuevas instrucciones.'
+    and not exists (select 1 from private.post_guards(x.p) g where g.guard_id = sup1));
 
   x := pg_temp.sitio(co, 'Cerro', 'Antena', sup1, 14.68);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
@@ -261,6 +262,25 @@ begin
   r := pg_temp.t(r, 'S5 tampoco por "Sitios que supervisa" ni borrando la fila  [' || w || ' / ' || pg_temp.dice(format('delete from public.supervisor_sites where supervisor_id = %L and site_id = %L', sup1, x.s)) || ']',
     w like '%Sahir está cubriendo Antena%'
     and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = sup1 and ss.site_id = x.s));
+
+  -- ── "Llegué" y "Me voy" cuando ya no le toca: siempre dicen por qué y qué hacer (6.ª vuelta de la revisión) ──
+  x := pg_temp.sitio(co, 'Valle', 'Portón', sup1, 14.69);
+  v := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.69, -90.5)', x.sh));
+  r := pg_temp.t(r, 'T1 a quien nadie mandó  [' || v || ']',
+    v = '42501: Usted no está cubriendo este turno. Nadie lo mandó a cubrirlo. Llame a su supervisor para recibir nuevas instrucciones.');
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'va él'));
+  v := v || ' / ' || pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'', true)', x.sh, sup1, 'voy yo'));
+  update public.guard_sites set active = true where guard_id = beto and site_id = x.s;
+  w := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.69, -90.5)', x.sh));
+  r := pg_temp.t(r, 'T2 a quien cambiaron por otra persona: dice quién va ahora  [' || v || ' / ' || w || ']',
+    v = 'sin error / sin error'
+    and w = '42501: Usted no está cubriendo este turno. Ahora Portón, Valle le toca a Sahir: usted ya no tiene que ir. Llame a su supervisor para recibir nuevas instrucciones.');
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.69, -90.5)', x.sh));
+  v := v || ' / ' || pg_temp.dice_como(sup1, format('select public.shift_cover_leave(%L)', x.sh));
+  w := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.69, -90.5)', x.sh));
+  r := pg_temp.t(r, 'T3 a quien ya se había ido: a qué hora dejó de cubrir y cómo volver  [' || v || ' / ' || w || ']',
+    v = 'sin error / sin error'
+    and w ~ '^42501: Usted no está cubriendo este turno\. Usted dejó de cubrir Portón, Valle a las .+\. Si el puesto necesita guarda, tóquelo en la alerta con "Voy a cubrir" o llame a la administración\.$');
 
   raise exception E'\nINFORME:\n%', r;
 end $$;
