@@ -39,6 +39,7 @@ jobs:
   aplicar:
     if: ${{ inputs.accion != 'comparar' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # normal: menos de 1 min. El staging ya se colgó más de 2 h (2026-12-21); colgado retiene la publicación en la real
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
@@ -90,13 +91,12 @@ jobs:
       # Mismas funciones de servidor que la real. Sin las claves de Firebase/SMS/llamadas: el staging
       # nunca manda mensajes a personas reales.
       - name: Publicar funciones de servidor en el staging
-        run: |
-          for d in supabase/functions/*/; do
-            n=$(basename "$d")
-            flag=""
-            case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
-            supabase functions deploy "$n" --project-ref "$STG_REF" $flag
-          done
+        run: bash ci/publicar-funciones.sh "$STG_REF"
+
+      # Las llama una por una (un GET que no hace nada) y exige la respuesta propia de cada función. Si una no arranca
+      # con las librerías de este commit, se frena aquí: no se migra el staging y build.yml no toca la real.
+      - name: Las funciones publicadas arrancan
+        run: bash ci/arranque-funciones.sh "$STG_REF" "$STG_ANON"
 
       - name: Aplicar migraciones al staging
         id: migrar
@@ -132,6 +132,7 @@ jobs:
     needs: aplicar
     if: ${{ !cancelled() && (inputs.accion == 'comparar' || inputs.accion == '') && (needs.aplicar.result == 'success' || needs.aplicar.result == 'skipped') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # normal: 1 a 2 min
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }} # token de la base real (solo lectura aquí)
     steps:

@@ -198,6 +198,29 @@ begin
   execute 'reset role';
   return null;
 end $f$;
+-- Un guarda ENTREGA el puesto. Devuelve null si guardó; si no, "CÓDIGO|mensaje".
+create function pg_temp.entrega(quien uuid, p_post uuid) returns text language plpgsql as $f$
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => p_post, p_kind => 'delivery', p_items => '[]'::jsonb);
+  exception when others then
+    execute 'reset role';
+    return sqlstate || '|' || sqlerrm;
+  end;
+  execute 'reset role';
+  return null;
+end $f$;
+-- Pasan p_min minutos para todo lo del sitio: actas, latidos y coberturas. Después corren los relojes.
+create function pg_temp.atras(p_site uuid, p_min int) returns void language plpgsql as $f$
+begin
+  update public.post_handovers set created_at = created_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min)
+   where site_id = p_site;
+  update public.guard_presence set last_beat_at = last_beat_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min)
+   where site_id = p_site;
+  perform pg_temp.pasan(p_site, p_min);
+  perform private.shift_rules_tick(); perform private.relief_tick(); perform private.start_tick(); perform pg_temp.relojes();
+end $f$;
 -- Recibe el puesto SIN SEÑAL: el toque fue hace p_min minutos y el registro entra ahora.
 create function pg_temp.recibe_tarde(quien uuid, p_post uuid, p_min int) returns text language plpgsql as $f$
 begin
@@ -1355,6 +1378,88 @@ begin
   v := v || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t2), x.garita), '');
   r := pg_temp.t(r, 'C37d supervisor ya en el sitio cubriendo un puesto de dos: con un relevo sigue cubriendo (' || ok || '); con el segundo queda libre (' || v || ')',
     v = '' and det like '%"ok": true%' and ok and not private.cover_open(ev));
+
+  -- ===== C38 (revisión, 2.ª vuelta, N1): quien ya no está en el puesto no ocupa lugar. Un puesto de dos pide dos: si quien
+  -- cubría ya recibió y entregó, rotó a otro puesto o se fue del sitio, el que mandan después sigue haciendo falta.
+  declare
+    i int; b1 uuid; p2 uuid; sh2 uuid; caso text; pasos text;
+  begin
+    for i in 1..6 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      if i <> 5 then update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita; end if;
+      t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C38', 20, 400);
+      select sh.guard_id into b1 from public.shifts sh where sh.id = t1;
+      insert into public.guard_sites (guard_id, site_id, company_id) values (b1, x.s, co), (x.pedro, x.s, co), (x.juan, x.s, co)
+        on conflict do nothing;
+      pasos := coalesce(pg_temp.manda(sup, x.s, x.garita, case when i = 3 then null else x.pedro end), '');
+      select o.event_id, o.shift_id into ev, sh2 from private.post_on_way(x.s, x.garita) o;
+      case i
+        when 1 then caso := 'a puesto de dos: Pedro, enviado, recibe, entrega y se va';
+          pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 30);
+          pasos := pasos || coalesce(pg_temp.entrega(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 8);
+        when 2 then caso := 'b puesto de dos: Pedro marcó "Llegué", no recibió y su teléfono dice que está fuera hace 20 min';
+          pasos := pasos || case when pg_temp.llega(x.pedro, sh2) like '%"ok": true%' then '' else 'no llegó' end;
+          perform pg_temp.atras(x.s, 25);
+          insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site, outside_since)
+          values (x.pedro, x.s, co, now(), now(), false, now() - interval '20 minutes');
+        when 3 then caso := 'c puesto de dos: el supervisor llegó a cubrir y salió del sitio hace 19 min';
+          pasos := pasos || case when pg_temp.llega(sup, sh2) like '%"ok": true%' then '' else 'no llegó' end;
+          perform pg_temp.atras(x.s, 20);
+          update private.cover_presence set outside_since = now() - interval '19 minutes', last_fix_at = now() where user_id = sup and site_id = x.s;
+        when 4 then caso := 'd puesto de dos: Pedro, enviado, recibió la Garita y después rotó al Parqueo';
+          p2 := gen_random_uuid();
+          insert into public.site_posts (id, company_id, site_id, name) values (p2, co, x.s, 'Parqueo');
+          pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 30);
+          pasos := pasos || coalesce(pg_temp.recibe(x.pedro, p2), ''); perform pg_temp.atras(x.s, 15);
+        when 5 then caso := 'e puesto de uno: Pedro, enviado, recibió y entregó bien';
+          pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 30);
+          pasos := pasos || coalesce(pg_temp.entrega(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 8);
+        else caso := 'f puesto de dos: Pedro marcó "Llegué" hace 3 h, no recibió y su teléfono no ha dicho nada';
+          pasos := pasos || case when pg_temp.llega(x.pedro, sh2) like '%"ok": true%' then '' else 'no llegó' end;
+          perform pg_temp.atras(x.s, 180);
+      end case;
+      perform pg_temp.atras(x.s, 0);
+      if i <> 5 then pasos := pasos || coalesce(pg_temp.manda(case when i = 3 then sup2 else sup end, x.s, x.garita, x.juan), ''); end if;
+      perform pg_temp.marca();
+      pasos := pasos || coalesce(pg_temp.recibe(b1, x.garita), '');
+      if i = 5 then
+        r := pg_temp.t(r, 'C38' || caso || '. Recibe el relevo: a Pedro, que ya cumplió, no le llega ningún aviso (' || pasos || ')',
+          pasos = '' and pg_temp.nuevos(x.pedro, '%') = 0);
+      else
+        r := pg_temp.t(r, 'C38' || caso || '. Mandan a Juan y recibe UN relevo: falta uno, Juan sigue yendo y no recibe "Ya no vaya" (' || pasos || ')',
+          pasos = '' and exists (select 1 from private.post_on_way(x.s, x.garita) o where o.user_id = x.juan)
+          and pg_temp.nuevos(x.juan, '✋%') = 0);
+      end if;
+    end loop;
+  end;
+
+  -- ===== C39 (Isaac, 24 dic 03:13Z): "Pedro ya está en…" le llega a monitoreo y a quien lo mandó. A la administración ya
+  -- no le suena el teléfono por eso, salvo que lo haya mandado ella.
+  declare
+    i int; sh2 uuid; pasos text; quien uuid;
+  begin
+    for i in 1..4 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      insert into public.guard_sites (guard_id, site_id, company_id) values (x.pedro, x.s, co) on conflict do nothing;
+      quien := case i when 1 then mon when 2 then sup when 3 then adm else sup end;
+      pasos := coalesce(pg_temp.manda(quien, x.s, x.garita, x.pedro), '');
+      select o.shift_id into sh2 from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+      perform pg_temp.marca();
+      if i = 4 then pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), '');
+      else pasos := pasos || case when pg_temp.llega(x.pedro, sh2) like '%"ok": true%' then '' else 'no llegó' end; end if;
+      r := pg_temp.t(r, 'C39' || (array['a manda monitoreo y Pedro toca "Llegué": le llega a monitoreo; a la administración y a los supervisores, no',
+          'b manda el supervisor: le llega a él y a monitoreo; a la administración y al otro supervisor, no',
+          'c manda la administración: le llega a ella, porque lo mandó, y a monitoreo',
+          'd manda el supervisor y Pedro recibe el puesto sin tocar "Llegué": igual, a él y a monitoreo; a la administración, no'])[i]
+          || ' (' || pasos || ')',
+        pasos = '' and pg_temp.nuevos(mon, '✅ Pedro ya está en %') = 1
+        and pg_temp.nuevos(adm, '✅ Pedro ya está en %') = case when i = 3 then 1 else 0 end
+        and pg_temp.nuevos(sup, '✅ Pedro ya está en %') = case when i in (2, 4) then 1 else 0 end
+        and pg_temp.nuevos(sup2, '✅ Pedro ya está en %') = 0 and pg_temp.nuevos(x.pedro, '✅ Pedro ya está en %') = 0);
+    end loop;
+  end;
 
   -- C34 (Isaac, 23 dic 19:09Z): cuando manda monitoreo o la administración, a los supervisores DEL SITIO les llega una
   -- notificación normal con quién mandó, a quién, a qué puesto y a qué hora llega. Si manda un supervisor, no.

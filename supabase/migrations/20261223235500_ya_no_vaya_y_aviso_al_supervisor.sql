@@ -9,8 +9,9 @@
 -- Capa: SQL. No cambia tablas ni permisos.
 
 -- ¿Quiénes de los que cubren o vienen a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y
--- los que ya llegaron a cubrir (supervisor, administración o guarda enviado que todavía no recibe el puesto). Quien ya recibió el puesto no es candidato: lo tiene él y se
--- cuenta una sola vez, como presente. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
+-- los que ya llegaron a cubrir y siguen contando en el puesto sin haberlo recibido (lo dice private.post_guards; requiere la
+-- migración 20261223234500). Quien ya recibió el puesto no es candidato: lo tiene él y se cuenta una sola vez, como presente.
+-- Quien ya lo entregó, rotó a otro puesto o se fue del sitio no ocupa lugar. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
 -- private.cover_to_replace). Salen primero quien no llegó a su hora, después el último que mandaron y al final quien ya llegó.
 -- Mientras quede lugar, nadie.
 create or replace function private.cover_excess(p_site uuid, p_post uuid)
@@ -20,15 +21,14 @@ language sql stable security definer set search_path = '' as $$
     select o.event_id, o.shift_id, o.user_id, o.name, null::timestamptz as arrived_at, row_number() over () as n
       from private.post_on_way(p_site, p_post) o
     union all
-    select e.id, e.shift_id, e.covered_by, e.covered_by_name, a.happened_at, 100000 + row_number() over (order by a.happened_at desc, e.id)
-      from public.shifts sh
-      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered'
-      join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
-      cross join lateral (select private.shift_post(sh.id) as post) sp
-     where sh.site_id = p_site and sh.ends_at > now() - interval '12 hours' and private.cover_open(e.id)
-       and (sp.post is not distinct from p_post
-            or (sp.post is null or p_post is null)
-               and (select count(*) from public.site_posts x where x.site_id = p_site and x.active) <= 1)
+    -- Ya llegó a cubrir y sigue contando en el puesto sin haberlo recibido. Quién sigue ahí no se decide aquí: lo dice
+    -- private.post_guards (su fila sin recepción sale de private.post_cover). Quien ya recibió el puesto, lo entregó, rotó a
+    -- otro o se fue del sitio no ocupa lugar: contarlo le quitaba el lugar a quien sí hace falta (revisión, 2.ª vuelta, N1).
+    select k.event_id, k.shift_id, k.user_id, e.covered_by_name, k.since, 100000 + row_number() over (order by k.since desc, k.event_id)
+      from private.post_cover(p_post) k
+      join public.shift_events e on e.id = k.event_id
+     where exists (select 1 from private.post_guards(p_post) g
+                    where g.guard_id = k.user_id and g.reception_id is null and g.counts)
   ), w as materialized (
     select c.*, row_number() over (order by c.n) as k
       from c
@@ -89,6 +89,7 @@ declare
   v_role text;
   v_id uuid;
   v_hm text;
+  u uuid;
   -- Cómo se marcó, cuando no hay una ubicación que lo pruebe.
   v_how text := case p_entry when 'qr' then 'con el QR de la entrada' when 'no_qr' then 'sin leer el QR de la entrada' when 'post' then 'al recibir el puesto' else 'con el botón, sin GPS' end;
   r record;
@@ -138,14 +139,24 @@ begin
   insert into public.audit_log (company_id, actor, action, target_user, detail)
   values (v_site.company_id, p_user, 'shift_cover_arrived', p_user,
           v_site.name || ' · llegó a cubrir a las ' || v_hm || coalesce(' a ' || round(p_dist) || ' m', ' (' || v_how || ')'));
-  perform private.cover_notify(v_id, v_site.company_id, 'arrive',
-    '✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name,
-    'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
-    v_site.id, p_shift, p_user);
+  -- "Ya está en…" le llega a monitoreo y a quien lo mandó, que son quienes esperan la noticia. A la administración ya no
+  -- (Isaac, 24 dic 2026: "de tantos avisos terminará silenciando el teléfono"); lo ve en su panel y en el caso.
+  for u in
+    select p.id from public.profiles p
+     where p.company_id = v_site.company_id and p.active and p.id is distinct from p_user
+       and (p.role::text = 'monitoreo' or p.id = (select e.actor_id from public.shift_events e where e.id = p_event))
+  loop
+    perform private.push_enqueue(u, v_site.company_id, 'alert',
+      left('✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name, 120),
+      'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
+      'cover_arrive:' || v_id::text || ':' || u::text,
+      jsonb_build_object('site_id', v_site.id, 'shift_id', p_shift), interval '12 hours');
+  end loop;
   return true;
 end $function$;
 revoke all on function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text, boolean) from public, anon, authenticated;
 
+-- barrera: quita líneas de private.cover_release: la pregunta de si esta recepción releva a esta cobertura (is_relief_for, post_held_since, arrival_from y el turno doble) ya no va escrita aquí; se mudó entera a private.cover_relieved_by, que este mismo bucle llama. No se perdió ninguna condición.
 CREATE OR REPLACE FUNCTION private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
  LANGUAGE plpgsql

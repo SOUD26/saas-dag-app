@@ -11,6 +11,16 @@
 -- No reaparece: puesto_vacio_siempre_tiene_alerta.sql recorre cada forma de quedar vacío; puesto_vacio_combinaciones.sql las mezcla
 -- (salir, volver, apagar el teléfono, vencer el turno, cubrir, cerrar a mano) y exige siempre lo mismo; una_regla_un_dueno.sql (R11) falla si otra función vuelve a abrir la roja por su cuenta.
 
+-- Lo que estas funciones reescritas ya no traen, a propósito (chequeo "barrera" del CI):
+-- barrera: quita líneas de private.post_cover: ya no se limita a supervisor y administrador (cover_kind); el guarda enviado a cubrir también cuenta desde que llega (R17, aprobado por Isaac el 23 dic).
+-- barrera: quita líneas de private.cover_fills_post: mismo motivo, quien llena el puesto puede ser también el guarda enviado.
+-- barrera: quita líneas de private.shift_end_tick: ya no abre "Puesto sin guarda" por su cuenta (llave |left); la abre solo private.post_empty_check, a la que llama.
+-- barrera: quita líneas de private.relief_tick: ya no abre "Puesto sin guarda" tras una entrega (llave |empty); la abre solo private.post_empty_check, a la que llama.
+-- barrera: quita líneas de private.cover_left_check: ya no busca a quien cubría y se fue para abrir la roja; solo termina la cobertura de quien no volvió en 30 min. La roja es de private.post_empty_check.
+-- barrera: quita líneas de private.alert_one_case: la condición de qué aviso se queda con el caso no se quitó, pasó a la variable v_takes y pregunta a private.case_post_empty en vez de comparar un título fijo.
+-- barrera: quita líneas de private.post_release_tick: liberar el puesto ya no cierra ni resuelve la roja del puesto solo (antes filtraba por la llave |noentrego); solo le deja la nota (aprobado por Isaac el 23 dic, regla 3).
+-- barrera: quita líneas de private.presence_check: "la cerró una persona" no se quitó, ahora lo contesta private.closed_by_person, una sola función para todas.
+
 -- ═══ 1. Tiempos: los límites viven en una sola función; el administrador los cambia por sitio ═══
 drop function private.presence_limits(text);
 create function private.presence_limits(p_kind text)
@@ -383,7 +393,17 @@ begin
        from public.post_handovers h where h.post_id = p_post and h.kind in ('reception', 'delivery') and h.created_at <= now() - interval '15 days'
       order by h.created_at desc, h.id desc limit 1)
   ) q order by q.at desc limit 1;
-  if not found then return; end if;  -- nunca ha entrado nadie: private.post_no_shift
+  if not found then
+    -- Nunca ha entrado nadie (un puesto nuevo). Con un turno cargado que ya empezó, está vacío desde la hora de ese turno, igual que
+    -- cualquier otro (R19): el primer día de un sitio no espera a los 30 min de "no inició turno". Sin turno cargado no hay a quién
+    -- esperar: lo dice private.post_no_shift ("Puesto sin turno programado").
+    select 'never'::text as why, null::uuid as who, sh.starts_at as at, sh.id as ref, sh.id as shift, false as outside, null::timestamptz as ends, true as sched
+      into x
+      from public.shifts sh
+     where sh.site_id = p.site_id and not sh.cancelled and sh.starts_at <= now() and sh.ends_at > now() and private.shift_post(sh.id) = p_post
+     order by sh.starts_at limit 1;
+    if not found then return; end if;
+  end if;
 
   -- ¿Pide guarda? Desde hace 5 min: el que entra a las 6:00 no tiene la roja encima a las 6:00.
   -- El turno que se cubría pide guarda hasta que termina, salvo que la administración lo haya cancelado (el de "Cobertura:" lo
@@ -405,6 +425,10 @@ begin
     alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|empty')::uuid;
     detail := p.name || ': se entregó a las ' || private.hora(p.company_id, x.at) || ' y nadie lo ha recibido.';
+  elsif x.why = 'never' then
+    alert_at := x.at + interval '5 minutes';
+    key := md5(x.ref::text || '|never')::uuid;
+    detail := p.name || ': el turno empezó a las ' || private.hora(p.company_id, x.at) || ' y nadie ha recibido el puesto.';
   elsif x.why = 'moved' then
     alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|moved')::uuid;
@@ -556,6 +580,36 @@ revoke all on function private.post_guard_back(uuid, public.alerts) from public,
 
 -- ═══ 4. ÚNICA que abre o repite "Puesto sin guarda" por reloj ═══ (duty_end la abre al instante cuando cierra la administración)
 -- Devuelve si abrió una (o puso en rojo el caso que ya había).
+-- ¿Este caso abierto quedó sin nadie que lo lleve? Único lugar donde se decide (R19). El amarillo tiene dos dueños y ninguno es
+-- private.post_empty_check: quien va a cubrir (private.cover_alert_sync, R17) y quien la atiende ("Entendido", "Lo llamo ahora",
+-- "Voy en camino", "Llegué": alert_respond / alert_arrive, con private.attend_tick que la devuelve a rojo al vencer su plazo).
+-- Sin dueño queda solo un caso: alguien iba a cubrir (cover_event), dejó de ir cuando el puesto ya no pedía guarda (R17 no lo
+-- devuelve a rojo a esa hora y borra "en camino") y nadie lo lleva (private.attend_alive: ni atendida, o atendida y con el plazo
+-- ya vencido, que es F11 de la 6.ª vuelta). OJO: si cambia cómo calla "Entendido" (PR "Evitar que
+-- una alerta se calle gratis"), la condición de atención se cambia en private.attend_alive y en ningún otro lado.
+--
+-- ¿Alguien lleva esta alerta AHORA por haberla atendido? Único lugar que clasifica los estados de atención (alerts.attend_state):
+--   vivos  (alguien la lleva): 'tomada' ("Entendido", "Lo llamo ahora"), 'en_camino' ("Voy en camino"), 'a_distancia', 'en_sitio' ("Llegué")
+--   muertos (nadie la lleva):  null (nadie la atendió) y 'tarde' (quien la llevaba dejó vencer su plazo; private.attend_tick ya la
+--                              devolvió a rojo una vez y no lo vuelve a hacer).
+-- Un estado que no esté en la lista cuenta como muerto: ante la duda, la alerta suena. puesto_vacio_siempre_tiene_alerta.sql (V1)
+-- falla si la tabla admite un estado que aquí no está clasificado.
+create function private.attend_alive(a public.alerts) returns boolean
+language sql immutable set search_path to '' as $$
+  select case a.attend_state
+           when 'tomada' then true when 'en_camino' then true when 'a_distancia' then true when 'en_sitio' then true
+           when 'tarde' then false
+           else false
+         end
+$$;
+revoke all on function private.attend_alive(public.alerts) from public, anon, authenticated;
+
+create function private.case_left_alone(a public.alerts) returns boolean
+language sql immutable set search_path to '' as $$
+  select a.severity <> 'red' and a.cover_state is null and a.cover_event is not null and not private.attend_alive(a)
+$$;
+revoke all on function private.case_left_alone(public.alerts) from public, anon, authenticated;
+
 create function private.post_empty_check(p_post uuid) returns boolean
 language plpgsql security definer set search_path to '' as $$
 declare
@@ -582,9 +636,10 @@ begin
        from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
     -- Ya está en rojo: suena. O dice "en camino": si quien iba ya no va, o no llegó a su hora, vuelve a rojo, suena y sube por su
     -- dueña (private.cover_alert_sync, R17), en el reloj de las llegadas. Aquí no se toca.
-    if c.severity = 'red' or c.cover_state = 'en_camino' then return false; end if;
-    -- Abierto, pero callado: quien iba dejó de ir cuando el puesto ya no pedía guarda (R17 no lo devuelve a rojo a esa hora), y
-    -- ahora el puesto pide guarda otra vez y sigue vacío. Un caso abierto no tapa la roja (R19): se decide abajo, como si no sonara.
+    -- Amarillo porque alguien lo atiende: tiene su plazo y su reloj (private.attend_tick). Tampoco se toca.
+    if not private.case_left_alone(c) then return false; end if;
+    -- Abierto y sin dueño: quien iba dejó de ir cuando el puesto ya no pedía guarda, y ahora el puesto pide guarda otra vez y
+    -- sigue vacío. Un caso abierto que nadie lleva no tapa la roja (R19): se decide abajo, como si no sonara.
     v_quiet := true;
   end if;
   if e.reason = 'gone' then v_just := private.outside_justified(e.guard_id, p_post, e.since); end if;
@@ -614,7 +669,7 @@ begin
 
   if v_quiet then
     select a.* into c from public.alerts a where a.id = c.id for update;
-    if v_coming or not private.relief_case_open(c) or c.severity = 'red' or c.cover_state is not distinct from 'en_camino' then return false; end if;
+    if v_coming or not private.relief_case_open(c) or not private.case_left_alone(c) then return false; end if;
     update public.alerts set severity = 'red', detail = e.detail where id = c.id;
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline',
@@ -622,6 +677,10 @@ begin
     perform private.alert_ring(c.id, '🔴 Puesto sin guarda', e.detail);
     -- Este caso ya tuvo una primera respuesta ("va en camino"): la escalera de "nadie respondió" no lo vuelve a mirar. Sube de una
     -- vez al administrador y a monitoreo, igual que cuando quien iba deja de ir en horario (R17).
+    -- PUNTO ÚNICO DE SUBIDA de este caso (F7). Hoy sube de una vez al administrador y a monitoreo, igual que los demás compromisos
+    -- caídos publicados (PR 213: "No puedo llegar", no llegó a su hora). La regla nueva de Isaac (24 dic: primero supervisores y
+    -- monitoreo; al administrador si no lo resuelven, o de una vez la segunda vez) tiene dueña en el PR 226
+    -- (private.alert_hold_failed): ese PR cambia ESTA llamada junto con las del 213. No escribir aquí otra versión de esa regla.
     perform private.alert_auto_escalate(c.id, 'El puesto sigue sin guarda y ya nadie va en camino. Pasó al administrador y a monitoreo.',
                                         '🔴 Nadie va en camino: ', 'El puesto sigue sin guarda. Mande a alguien.');
     return true;

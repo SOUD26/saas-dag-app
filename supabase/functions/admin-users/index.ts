@@ -1,7 +1,7 @@
 // Función de servidor: crear usuarios y resetear contraseñas.
 // Todas las reglas de "quién puede qué" viven en SQL (authorize_* / provision_user);
 // aquí solo se identifica a quien llama y se usa la API de administración de Auth.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",

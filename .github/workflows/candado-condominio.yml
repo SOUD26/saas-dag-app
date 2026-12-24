@@ -1,7 +1,8 @@
 name: candado-condominio
 
 # Corre en TODO pull request hacia app-login para que pueda ser chequeo obligatorio.
-# Si la rama no es condo/*, pasa sin revisar nada. Si lo es, solo deja tocar lo propio de Condominios.
+# Si el PR no toca código de Condominios (ni la rama es condo/*), pasa sin revisar nada. Si lo toca, solo deja tocar lo
+# propio de Condominios. La regla y su prueba: .github/scripts/candado-condominio.sh y ci/barrera/candado-condominio-prueba.sh.
 on:
   pull_request:
     branches: [app-login]

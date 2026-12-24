@@ -1,7 +1,7 @@
 // Lector de placa y DPI/licencia con Gemini.
 // La llave vive solo aquí (secreto GEMINI_API_KEY). La función no guarda fotos.
 // Atiende a todas las empresas activas (decisión de Isaac, 2026-11-27).
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",

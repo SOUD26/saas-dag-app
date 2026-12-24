@@ -2,7 +2,7 @@
 // (por ejemplo, al borrar los datos demo). Qué borrar lo decide la base (storage_orphans_batch,
 // solo service_role); Supabase no deja borrar archivos desde SQL. La despierta
 // private.storage_orphans_tick(). Pide el boleto de un solo uso de la base (x-push-ticket); sin él, 401. No recibe datos del llamador.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
