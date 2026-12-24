@@ -141,4 +141,58 @@ carrera_cubre guard admin apagar "W4 apagan el sitio y, a la vez, el guarda envi
 carrera_cubre sup llegar apagar "W5 el supervisor toca Llegué y, a la vez, apagan el sitio: entra la llegada y el apagado se rechaza"
 carrera_cubre sup admin apagar "W6 apagan el sitio y, a la vez, el supervisor toca Llegué: entra el apagado y la llegada no se marca"
 
+# ── Mandar a cubrir a la vez que guardan los guardas del sitio o lo apagan (revisión del PR 225, 4.ª vuelta) ──
+# X1 y X2: guardar los guardas tomaba la fila de la asignación y después el candado del sitio; mandar a cubrir, al revés:
+# se esperaban entre sí y al administrador le salía "deadlock detected". Ahora los dos toman primero el sitio.
+# X3 y X4: mandar a cubrir miraba si el sitio estaba encendido antes de esperar el candado y no volvía a mirar: la
+# persona quedaba en camino a un sitio apagado. Ahora vuelve a mirar con el candado en la mano.
+# Muchos cruces casi simultáneos: el choque dependía del instante exacto.
+CRUCES="${CRUCES:-40}"
+# Un sitio con Garita sin guarda (alerta abierta), Viejo y Beto asignados y un supervisor nuevo (sin otra cobertura a
+# esa hora). Deja S, GARITA, VIEJO, BETO y SUPL.
+libre() {
+  S="$(q -c "select gen_random_uuid()")"; GARITA="$(q -c "select gen_random_uuid()")"
+  VIEJO="$(q -c "select gen_random_uuid()")"; BETO="$(q -c "select gen_random_uuid()")"
+  SUPL="$(q -c "select gen_random_uuid()")"
+  persona "$VIEJO" guard "Viejo"; persona "$BETO" guard "Beto"; persona "$SUPL" supervisor "Sahir"
+  q -c "insert into public.sites (id, company_id, name, lat, lng, radius_m) values ('$S', '$CO', 'Portal ' || left('$S', 4), 14.6, -90.5, 100)" \
+    -c "insert into public.site_posts (id, company_id, site_id, name, guards_required) values ('$GARITA', '$CO', '$S', 'Garita', 1)" \
+    -c "insert into public.supervisor_sites (supervisor_id, site_id, company_id) values ('$SUPL', '$S', '$CO')" \
+    -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$VIEJO', '$S', '$CO'), ('$BETO', '$S', '$CO')" \
+    -c "insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail) values ('$CO', '$S', '$GARITA', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba')" >/dev/null
+}
+# Una orden como esa persona, tras una espera de centésimas, en su propia conexión. Sale "ok" o el error.
+ya() {  # quién, orden
+  { echo "select set_config('request.jwt.claims', json_build_object('sub', '$1', 'role', 'authenticated')::text, false) \gset z_"
+    echo "set role authenticated;"; echo "select pg_sleep(0.0$((RANDOM % 2))$((RANDOM % 10))) \gset z_"; echo "$2"; } \
+    | psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 | grep -E "ERROR" | head -1 | grep . || echo ok
+}
+manda() { echo "select public.site_cover_open('$S', '$1', now() + interval '3 hours', 'voy', now() + interval '10 minutes', '$GARITA') \gset z_"; }
+deja() { echo "select public.set_site_guards('$S', '[{\"guard_id\": \"$1\", \"post_id\": null}]'::jsonb) \gset z_"; }
+# ¿Alguien va en camino o cubre en un sitio apagado?
+en_apagado() { q -c "select count(*) from public.shift_events ev join public.sites s on s.id = ev.site_id where ev.site_id = '$S' and ev.event = 'covered' and private.cover_open(ev.id) and not s.active"; }
+cruces() {  # nombre, orden del administrador (función y argumento), a quién mandan (BETO | SUP), qué se mira
+  local tec=0 mal=0 raro="" i a b w
+  for i in $(seq "$CRUCES"); do
+    libre
+    if [ "$4" = "SUP" ]; then w="$SUPL"; else w="$BETO"; fi
+    case "$2" in deja_a_viejo) a="$(deja "$VIEJO")";; deja_a_beto) a="$(deja "$BETO")";; apagar) a="$(apagar)";; esac
+    ya "$ADM" "$a" > "$TMP/a" & ya "$SUPL" "$(manda "$w")" > "$TMP/b"; wait
+    a="$(cat "$TMP/a")"; b="$(cat "$TMP/b")"
+    if echo "$a$b" | grep -q "deadlock"; then tec=$((tec + 1)); fi
+    if [ "$a" != "ok" ]; then mal=$((mal + 1)); raro="[$(echo "$a" | cut -c1-80)]"; fi
+    if [ "$3" = "apagado" ]; then
+      [ "$(en_apagado)" = "0" ] || { mal=$((mal + 1)); raro="[quedó en camino a un sitio apagado]"; }
+      [ "$b" = "ok" ] || echo "$b" | grep -Eq "sitio está apagado|no autorizado" || { mal=$((mal + 1)); raro="[$(echo "$b" | cut -c1-80)]"; }
+    else
+      [ "$b" = "ok" ] || { mal=$((mal + 1)); raro="[$(echo "$b" | cut -c1-80)]"; }
+    fi
+  done
+  t "$1 [errores técnicos: $tec | cruces mal: $mal] $raro" "$([ "$tec" = 0 ] && [ "$mal" = 0 ] && echo 1)"
+}
+cruces "X1 $CRUCES veces quitan a Beto del sitio a la vez que lo mandan a cubrir Garita: los dos toques entran, sin error técnico" deja_a_viejo quitar BETO
+cruces "X2 $CRUCES veces quitan a Viejo del sitio a la vez que mandan a Beto a cubrir Garita: los dos toques entran, sin error técnico" deja_a_beto quitar BETO
+cruces "X3 $CRUCES veces apagan el sitio a la vez que mandan a Beto a cubrir Garita: nunca queda en camino a un sitio apagado" apagar apagado BETO
+cruces "X4 $CRUCES veces apagan el sitio a la vez que el supervisor dice que va a cubrir Garita: nunca queda en camino a un sitio apagado" apagar apagado SUP
+
 echo "INFORME:$r"

@@ -228,5 +228,28 @@ begin
     and n = (select count(*) from public.alerts a where a.post_id = x.p)
     and not exists (select 1 from public.audit_log l where l.company_id = co and l.action = 'shift_cover_ended_without_site' and l.detail like 'Centro%'));
 
+  -- ── El supervisor al que le quitan el sitio (4.ª vuelta de la revisión): la misma regla que el guarda ──
+  x := pg_temp.sitio(co, 'Lago', 'Muelle', sup1, 14.67);
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
+  w := pg_temp.dice_como(adm, format('select public.set_site_supervisors(%L, %L::uuid[])', x.s, '{}'));
+  r := pg_temp.t(r, 'S1 a Sahir, que va en camino a cubrir Muelle, le quitan Lago de sus sitios: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, sup1), 'nada') || ']',
+    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Lago');
+  r := pg_temp.t(r, 'S2 Muelle vuelve a pedir guarda: la alerta vuelve a rojo  [' || pg_temp.alerta(x.p) || ']', pg_temp.alerta(x.p) = 'red/tarde');
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.67, -90.5)', x.sh));
+  r := pg_temp.t(r, 'S3 su "Llegué" no se marca y no cuenta en Muelle  [' || v || ']',
+    v <> 'sin error' and not exists (select 1 from private.post_guards(x.p) g where g.guard_id = sup1));
+
+  x := pg_temp.sitio(co, 'Cerro', 'Antena', sup1, 14.68);
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
+  v := v || ' / ' || pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.68, -90.5)', x.sh));
+  w := pg_temp.dice_como(adm, format('select public.set_site_supervisors(%L, %L::uuid[])', x.s, '{}'));
+  r := pg_temp.t(r, 'S4 Sahir ya llegó y cubre Antena: no se le puede quitar Cerro por "Supervisores del sitio" y sigue cubriendo  [' || v || ' / ' || w || ']',
+    v = 'sin error / sin error' and w like '%Sahir está cubriendo Antena%' and pg_temp.cubre(x.sh, sup1)
+    and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = sup1 and ss.site_id = x.s));
+  w := pg_temp.dice_como(adm, format('select public.set_supervisor_sites(%L, %L::uuid[])', sup1, '{}'));
+  r := pg_temp.t(r, 'S5 tampoco por "Sitios que supervisa" ni borrando la fila  [' || w || ' / ' || pg_temp.dice(format('delete from public.supervisor_sites where supervisor_id = %L and site_id = %L', sup1, x.s)) || ']',
+    w like '%Sahir está cubriendo Antena%'
+    and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = sup1 and ss.site_id = x.s));
+
   raise exception E'\nINFORME:\n%', r;
 end $$;

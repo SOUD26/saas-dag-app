@@ -882,3 +882,794 @@ as $$
 $$;
 revoke all on function public.panic_off_duty_mine() from public, anon;
 grant execute on function public.panic_off_duty_mine() to authenticated;
+
+-- ───────────────────────── 13. Un solo orden de candados para quien cambia las asignaciones de un sitio ─────────────────────────
+-- 4.ª vuelta de la revisión, falla 1. Los disparadores de arriba toman private.cover_lock DESPUÉS de la fila de la
+-- asignación (un disparador por fila corre con la fila ya tomada), y mandar a cubrir toma primero private.cover_lock y
+-- después la fila (permiso temporal del enviado): guardar los guardas de un sitio a la vez que mandaban a alguien daba
+-- "deadlock detected" (85 de 160 cruces). El orden es uno solo y es el de siempre: primero el sitio (cover_lock), después
+-- sus puestos, después las asignaciones y al final los turnos. Las cinco funciones que guardan asignaciones lo toman al
+-- entrar; los disparadores lo vuelven a pedir (ya lo tienen) para la escritura directa que no pase por ellas.
+-- Queda UNA escritura directa sin ese orden: la app apaga un sitio con un update a public.sites (site_data.dart). No
+-- cruza con mandar a cubrir: cambiar "active" no espera a quien da de alta un turno de ese sitio, ni al revés.
+create or replace function private.sites_lock(p_sites uuid[]) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare s uuid;
+begin
+  for s in select distinct x from unnest(p_sites) x where x is not null order by 1 loop
+    perform private.cover_lock(s);
+  end loop;
+end $$;
+revoke all on function private.sites_lock(uuid[]) from public, anon, authenticated;
+
+-- Igual que en 20261129002656, más el candado al entrar.
+CREATE OR REPLACE FUNCTION public.set_site_guards(p_site uuid, p_items jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_company uuid;
+  v_name text;
+  v_guards uuid[] := '{}';
+  it jsonb;
+  v_guard uuid;
+begin
+  select company_id, name into v_company, v_name from public.sites where id = p_site;
+  if v_company is null or not private.is_admin_of(v_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Antes de tocar ninguna asignación: el orden único del sitio (el mismo de mandar a cubrir y de "Llegué").
+  perform private.sites_lock(array[p_site]);
+  if jsonb_typeof(coalesce(p_items, '[]'::jsonb)) <> 'array' then
+    raise exception 'datos inválidos' using errcode = '22023';
+  end if;
+  for it in select x from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) t(x) loop
+    v_guard := private.try_uuid(it ->> 'guard_id');
+    if v_guard is null or v_guard = any (v_guards) or not exists (
+         select 1 from public.profiles where id = v_guard and company_id = v_company and role = 'guard') then
+      raise exception 'Revise los guardas elegidos.' using errcode = '22023';
+    end if;
+    perform private.guard_site_put(v_company, v_guard, p_site, private.try_uuid(it ->> 'post_id'));
+    v_guards := v_guards || v_guard;
+  end loop;
+  update public.guard_sites set active = false
+   where site_id = p_site and active and not (guard_id = any (v_guards));
+  insert into public.audit_log (company_id, actor, action, detail)
+  values (v_company, (select auth.uid()), 'site_guards_set', v_name || ': ' || cardinality(v_guards) || ' guardas');
+end $function$;
+
+-- Igual que en 20261129002656, más el candado al entrar.
+CREATE OR REPLACE FUNCTION public.set_guard_sites(p_guard uuid, p_items jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_company uuid;
+  v_name text;
+  v_sites uuid[] := '{}';
+  it jsonb;
+  v_site uuid;
+begin
+  select company_id, full_name into v_company, v_name from public.profiles where id = p_guard and role = 'guard';
+  if v_company is null or not private.is_admin_of(v_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if jsonb_typeof(coalesce(p_items, '[]'::jsonb)) <> 'array' then
+    raise exception 'datos inválidos' using errcode = '22023';
+  end if;
+  -- Antes de tocar ninguna asignación: el orden único de cada sitio que tiene o que va a tener, siempre en el mismo orden.
+  perform private.sites_lock(array(
+    select gs.site_id from public.guard_sites gs where gs.guard_id = p_guard
+    union
+    select private.try_uuid(x ->> 'site_id') from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) t(x)));
+  for it in select x from jsonb_array_elements(coalesce(p_items, '[]'::jsonb)) t(x) loop
+    v_site := private.try_uuid(it ->> 'site_id');
+    if v_site is null or v_site = any (v_sites) then
+      raise exception 'Revise los sitios: cada sitio una sola vez.' using errcode = '22023';
+    end if;
+    perform private.guard_site_put(v_company, p_guard, v_site, private.try_uuid(it ->> 'post_id'));
+    v_sites := v_sites || v_site;
+  end loop;
+  update public.guard_sites set active = false
+   where guard_id = p_guard and active and not (site_id = any (v_sites));
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_company, (select auth.uid()), 'guard_sites_set', p_guard, cardinality(v_sites) || ' sitios');
+end $function$;
+
+-- Igual que en 20261219153700, más el candado antes de tomar la fila del sitio.
+CREATE OR REPLACE FUNCTION public.save_site(p_site_id uuid, p_payload jsonb, p_submit boolean DEFAULT false)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role public.app_role := private.user_role();
+  v_new boolean := p_site_id is null;
+  v_company uuid;
+  v_site public.sites%rowtype;
+  v_admin boolean;
+  v_id uuid;
+  v_status text;
+  v_name text;
+  v_lat double precision;
+  v_lng double precision;
+  v_radius int;
+  v_client uuid;
+  v_client_name text;
+  v_rounds boolean;
+  v_rounds_every int;
+  v_visitors boolean;
+  v_survey jsonb;
+  v_assign_on boolean;
+  v_assign jsonb := '{}'::jsonb;   -- guarda -> puesto
+  p jsonb;
+  i jsonb;
+  c jsonb;
+  g text;
+  v_post_id uuid;
+  v_post public.site_posts%rowtype;
+  v_pname text;
+  v_from time;
+  v_to time;
+  v_hours int;
+  v_req int;
+  v_duty int;
+  v_days smallint[];
+  v_orders text;
+  v_sort int := 0;
+  v_type public.implement_types%rowtype;
+  v_impl uuid;
+  v_qty int;
+  v_contact uuid;
+  v_cname text;
+  v_trained date;
+  v_keep_posts uuid[] := '{}';
+  v_keep_impl uuid[] := '{}';
+  v_keep_contacts uuid[] := '{}';
+begin
+  if v_role is null or v_role not in ('super_admin', 'company_admin', 'supervisor') then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'datos inválidos' using errcode = '22023';
+  end if;
+
+  -- ---- Empresa y permisos ----
+  if v_new then
+    if v_role = 'super_admin' then
+      v_company := private.try_uuid(p_payload ->> 'company_id');
+      if v_company is null or not exists (select 1 from public.companies where id = v_company) then
+        raise exception 'indica la empresa' using errcode = '22023';
+      end if;
+    else
+      v_company := private.user_company();
+    end if;
+  else
+    -- Antes de tomar la fila del sitio: el orden único del sitio (el mismo de mandar a cubrir y de "Llegué"). Mandar a
+    -- cubrir da de alta un turno de este sitio con ese candado ya tomado; al revés, se esperarían entre sí.
+    perform private.sites_lock(array[p_site_id]);
+    select * into v_site from public.sites where id = p_site_id for update;
+    if not found then
+      raise exception 'sitio no encontrado' using errcode = '42501';
+    end if;
+    v_company := v_site.company_id;
+  end if;
+
+  v_admin := private.is_admin_of(v_company);
+  if not v_admin then
+    if v_role <> 'supervisor' or v_company is distinct from private.user_company() then
+      raise exception 'no autorizado' using errcode = '42501';
+    end if;
+    if not v_new and (v_site.proposed_by is distinct from v_uid or v_site.status = 'approved') then
+      raise exception 'solo puedes cambiar tus propuestas que aún no están aprobadas' using errcode = '42501';
+    end if;
+  end if;
+
+  -- ---- Datos del sitio ----
+  v_name := private.norm_text(p_payload ->> 'name');
+  if v_name is null then
+    raise exception 'escribe el nombre del sitio' using errcode = '22023';
+  end if;
+  begin
+    v_lat := (p_payload ->> 'lat')::double precision;
+    v_lng := (p_payload ->> 'lng')::double precision;
+    v_radius := coalesce((p_payload ->> 'radius_m')::int, 100);
+  exception when others then
+    raise exception 'la ubicación no es válida' using errcode = '22023';
+  end;
+  if v_lat is null or v_lng is null or v_lat not between -90 and 90 or v_lng not between -180 and 180 then
+    raise exception 'marca la ubicación del sitio en el mapa' using errcode = '22023';
+  end if;
+  if v_radius not between 10 and 5000 then
+    raise exception 'el perímetro debe estar entre 10 y 5000 metros' using errcode = '22023';
+  end if;
+
+  v_client := private.try_uuid(p_payload ->> 'client_id');
+  if v_client is not null and not exists (
+       select 1 from public.clients cl where cl.id = v_client and cl.company_id = v_company) then
+    raise exception 'cliente inválido' using errcode = '22023';
+  end if;
+  v_client_name := case when v_client is null then private.norm_text(p_payload ->> 'proposed_client_name') end;
+
+  begin
+    v_rounds := coalesce((p_payload ->> 'rounds_required')::boolean, false);
+    v_rounds_every := case when v_rounds then (p_payload ->> 'rounds_every_minutes')::int end;
+    v_visitors := coalesce((p_payload ->> 'visitor_control')::boolean, false);
+    v_assign_on := v_admin and coalesce((p_payload ->> 'assign_guards')::boolean, false);
+  exception when others then
+    raise exception 'servicios inválidos' using errcode = '22023';
+  end;
+  if v_rounds and (v_rounds_every is null or v_rounds_every not between 15 and 1440) then
+    raise exception 'indica cada cuánto se hacen las rondas (entre 15 minutos y 24 horas)' using errcode = '22023';
+  end if;
+  if v_visitors and (v_new or not v_site.visitor_control) and not exists (
+       select 1 from public.company_modules m
+       where m.company_id = v_company and m.module = 'ingresos' and m.enabled) then
+    raise exception 'el control de visitas es un módulo aparte: pide que lo activen para tu empresa' using errcode = '22023';
+  end if;
+
+  v_survey := coalesce(p_payload -> 'survey', '{}'::jsonb);
+  if jsonb_typeof(v_survey) <> 'object' then
+    raise exception 'levantamiento inválido' using errcode = '22023';
+  end if;
+
+  -- ---- Crear o actualizar el sitio ----
+  if v_new then
+    v_status := case when v_admin then 'approved' when p_submit then 'pending' else 'draft' end;
+    insert into public.sites (company_id, client_id, name, lat, lng, radius_m, active, status, address,
+                              proposed_by, submitted_at, approved_by, approved_at, proposed_client_name,
+                              rounds_required, rounds_every_minutes, visitor_control,
+                              survey, survey_at, survey_by)
+    values (v_company, v_client, v_name, v_lat, v_lng, v_radius, v_status = 'approved', v_status,
+            p_payload ->> 'address',
+            case when v_admin then null else v_uid end,
+            case when v_status = 'pending' then now() end,
+            case when v_admin then v_uid end,
+            case when v_admin then now() end,
+            v_client_name, v_rounds, v_rounds_every, v_visitors,
+            v_survey,
+            case when v_survey <> '{}'::jsonb then now() end,
+            case when v_survey <> '{}'::jsonb then v_uid end)
+    returning id into v_id;
+    if not v_admin then
+      insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (v_uid, v_id, v_company);
+    end if;
+  else
+    v_id := p_site_id;
+    update public.sites set
+      client_id = v_client,
+      name = v_name,
+      lat = v_lat,
+      lng = v_lng,
+      radius_m = v_radius,
+      address = p_payload ->> 'address',
+      proposed_client_name = v_client_name,
+      rounds_required = v_rounds,
+      rounds_every_minutes = v_rounds_every,
+      visitor_control = v_visitors,
+      survey = v_survey,
+      survey_at = case when v_survey is distinct from v_site.survey then now() else survey_at end,
+      survey_by = case when v_survey is distinct from v_site.survey then v_uid else survey_by end,
+      status = case when not v_admin and p_submit then 'pending' else status end,
+      submitted_at = case when not v_admin and p_submit then now() else submitted_at end
+    where id = v_id;
+  end if;
+
+  -- ---- Puestos, su inventario y sus guardas ----
+  if jsonb_typeof(coalesce(p_payload -> 'posts', '[]'::jsonb)) <> 'array' then
+    raise exception 'puestos inválidos' using errcode = '22023';
+  end if;
+  for p in select x from jsonb_array_elements(coalesce(p_payload -> 'posts', '[]'::jsonb)) as t(x) loop
+    v_pname := private.norm_text(p ->> 'name');
+    if v_pname is null then
+      raise exception 'cada puesto necesita un nombre' using errcode = '22023';
+    end if;
+    begin
+      v_from := coalesce((p ->> 'cover_from')::time, '06:00'::time);
+      v_to := coalesce((p ->> 'cover_to')::time, v_from);
+      v_hours := coalesce((p ->> 'shift_hours')::int, 12);
+      v_req := coalesce((p ->> 'guards_required')::int, 1);
+      -- Guardas a la vez: si quien guarda no lo manda (app anterior), el puesto conserva el suyo; uno nuevo nace con 1.
+      v_duty := case when (p ->> 'guards_on_duty') is not null then least(50, greatest(1, (p ->> 'guards_on_duty')::int)) end;
+      v_days := case when jsonb_typeof(p -> 'days') = 'array'
+                     then array(select (d)::smallint from jsonb_array_elements_text(p -> 'days') as e(d))
+                     else '{1,2,3,4,5,6,7}'::smallint[] end;
+    exception when others then
+      raise exception 'el horario del puesto "%" no es válido', v_pname using errcode = '22023';
+    end;
+    if v_hours not between 1 and 24 then
+      raise exception 'el turno del puesto "%" debe durar entre 1 y 24 horas', v_pname using errcode = '22023';
+    end if;
+    if v_req not between 0 and 50 then
+      raise exception 'revisa los guardas requeridos del puesto "%"', v_pname using errcode = '22023';
+    end if;
+    if cardinality(v_days) = 0 or not (v_days <@ '{1,2,3,4,5,6,7}'::smallint[]) then
+      raise exception 'elige los días del puesto "%"', v_pname using errcode = '22023';
+    end if;
+    v_orders := nullif(btrim(coalesce(p ->> 'orders', '')), '');
+    if length(v_orders) > 4000 then
+      raise exception 'las consignas del puesto "%" son demasiado largas', v_pname using errcode = '22023';
+    end if;
+
+    v_post_id := private.try_uuid(p ->> 'id');
+    if v_post_id is not null then
+      select * into v_post from public.site_posts where id = v_post_id and site_id = v_id for update;
+      if not found then
+        raise exception 'puesto inválido' using errcode = '22023';
+      end if;
+      update public.site_posts set
+        name = v_pname, cover_from = v_from, cover_to = v_to, shift_hours = v_hours, days = v_days,
+        guards_required = v_req, guards_on_duty = coalesce(v_duty, guards_on_duty), orders = v_orders,
+        orders_updated_at = case when v_orders is distinct from v_post.orders then now() else orders_updated_at end,
+        sort_order = v_sort, active = true
+      where id = v_post_id;
+    else
+      insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, days,
+                                     guards_required, guards_on_duty, orders, orders_updated_at, sort_order)
+      values (v_company, v_id, v_pname, v_from, v_to, v_hours, v_days, v_req, coalesce(v_duty, 1), v_orders,
+              case when v_orders is not null then now() end, v_sort)
+      returning id into v_post_id;
+    end if;
+    v_keep_posts := v_keep_posts || v_post_id;
+    v_sort := v_sort + 1;
+
+    if jsonb_typeof(coalesce(p -> 'implements', '[]'::jsonb)) <> 'array' then
+      raise exception 'implementos inválidos en el puesto "%"', v_pname using errcode = '22023';
+    end if;
+    for i in select x from jsonb_array_elements(coalesce(p -> 'implements', '[]'::jsonb)) as t(x) loop
+      v_impl := private.try_uuid(i ->> 'id');
+      select * into v_type from public.implement_types
+       where id = private.try_uuid(i ->> 'type_id') and company_id = v_company;
+      if not found or (v_impl is null and not v_type.active) then
+        raise exception 'tipo de implemento inválido en el puesto "%"', v_pname using errcode = '22023';
+      end if;
+      begin
+        v_qty := coalesce((i ->> 'quantity')::int, 1);
+      exception when others then
+        v_qty := 0;
+      end;
+      if v_qty not between 1 and 10000 then
+        raise exception 'revisa la cantidad de % en el puesto "%"', v_type.name, v_pname using errcode = '22023';
+      end if;
+      if v_impl is not null then
+        update public.site_implements set
+          post_id = v_post_id, type_id = v_type.id, label = i ->> 'label', serial = i ->> 'serial',
+          quantity = v_qty, active = true
+        where id = v_impl and site_id = v_id;
+        if not found then
+          raise exception 'implemento inválido' using errcode = '22023';
+        end if;
+      else
+        insert into public.site_implements (company_id, site_id, post_id, type_id, label, serial, quantity)
+        values (v_company, v_id, v_post_id, v_type.id, i ->> 'label', i ->> 'serial', v_qty)
+        returning id into v_impl;
+      end if;
+      v_keep_impl := v_keep_impl || v_impl;
+    end loop;
+
+    if v_assign_on and jsonb_typeof(p -> 'guards') = 'array' then
+      for g in select x from jsonb_array_elements_text(p -> 'guards') as t(x) loop
+        if private.try_uuid(g) is null or not exists (
+             select 1 from public.profiles pr
+             where pr.id = private.try_uuid(g) and pr.company_id = v_company and pr.role = 'guard' and pr.active) then
+          raise exception 'guarda inválido' using errcode = '22023';
+        end if;
+        if v_assign ? g then
+          raise exception 'un guarda solo puede tener un puesto por sitio' using errcode = '22023';
+        end if;
+        v_assign := v_assign || jsonb_build_object(g, v_post_id);
+      end loop;
+    end if;
+  end loop;
+
+  if cardinality(v_keep_posts) = 0 then
+    raise exception 'el sitio necesita al menos un puesto' using errcode = '22023';
+  end if;
+  update public.site_posts set active = false
+   where site_id = v_id and active and not (id = any (v_keep_posts));
+  update public.site_implements set active = false
+   where site_id = v_id and active and not (id = any (v_keep_impl));
+
+  if v_assign_on then
+    update public.guard_sites set active = false
+     where site_id = v_id and active and not (v_assign ? guard_id::text);
+    for g in select k from jsonb_object_keys(v_assign) as t(k) loop
+      update public.guard_sites set active = true, post_id = (v_assign ->> g)::uuid
+       where site_id = v_id and guard_id = g::uuid;
+      if not found then
+        insert into public.guard_sites (guard_id, site_id, company_id, active, post_id)
+        values (g::uuid, v_id, v_company, true, (v_assign ->> g)::uuid);
+      end if;
+    end loop;
+  end if;
+
+  -- ---- Administradores y contactos del cliente ----
+  if jsonb_typeof(coalesce(p_payload -> 'contacts', '[]'::jsonb)) <> 'array' then
+    raise exception 'contactos inválidos' using errcode = '22023';
+  end if;
+  for c in select x from jsonb_array_elements(coalesce(p_payload -> 'contacts', '[]'::jsonb)) as t(x) loop
+    v_contact := private.try_uuid(c ->> 'id');
+    v_cname := private.norm_text(c ->> 'full_name');
+    if v_cname is null then
+      raise exception 'cada contacto necesita su nombre' using errcode = '22023';
+    end if;
+    begin
+      v_trained := nullif(c ->> 'trained_at', '')::date;
+    exception when others then
+      raise exception 'la fecha de capacitación de % no es válida', v_cname using errcode = '22023';
+    end;
+    if v_trained > current_date then
+      raise exception 'la fecha de capacitación no puede ser futura' using errcode = '22023';
+    end if;
+    if v_contact is not null then
+      update public.site_contacts set
+        full_name = v_cname,
+        job_title = private.norm_text(c ->> 'job_title'),
+        phone = private.norm_phone(c ->> 'phone'),
+        email = private.norm_email(c ->> 'email'),
+        is_admin = coalesce((c ->> 'is_admin')::boolean, false),
+        trained_by = case when v_trained is distinct from trained_at
+                          then case when v_trained is null then null else v_uid end
+                          else trained_by end,
+        trained_at = v_trained,
+        active = true
+      where id = v_contact and site_id = v_id;
+      if not found then
+        raise exception 'contacto inválido' using errcode = '22023';
+      end if;
+    else
+      insert into public.site_contacts (company_id, site_id, full_name, job_title, phone, email, is_admin,
+                                        trained_at, trained_by)
+      values (v_company, v_id, v_cname, private.norm_text(c ->> 'job_title'), private.norm_phone(c ->> 'phone'),
+              private.norm_email(c ->> 'email'), coalesce((c ->> 'is_admin')::boolean, false),
+              v_trained, case when v_trained is not null then v_uid end)
+      returning id into v_contact;
+    end if;
+    v_keep_contacts := v_keep_contacts || v_contact;
+  end loop;
+  update public.site_contacts set active = false
+   where site_id = v_id and active and not (id = any (v_keep_contacts));
+
+  return v_id;
+end $function$;
+
+-- ───────────────────────── 14. Mandar a cubrir vuelve a mirar el sitio con el candado tomado ─────────────────────────
+-- 4.ª vuelta, falla 2. Igual que en 20261223235500, más la comprobación después de private.cover_lock.
+CREATE OR REPLACE FUNCTION private.shift_cover_do(p_shift uuid, p_covered_by uuid, p_from timestamp with time zone, p_note text, p_self_ok boolean, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone, p_replace boolean DEFAULT false)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  v_actor text;
+  v_role text := private.alert_actor_role();
+  v_who uuid := coalesce(p_covered_by, v_uid);
+  v_who_name text;
+  v_kind text;
+  v_from timestamptz;
+  v_note text := left(btrim(coalesce(p_note, '')), 300);
+  v_gname text;
+  v_text text;
+  v_ev uuid;
+  v_mins int;
+  v_prev uuid;
+  v_no text;
+  v_sender text;
+  v_at timestamptz;
+  o record;
+  r record;
+begin
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  v_sender := private.cover_sender(v_site.id);
+  if sh.id is null or v_site.id is null or v_sender is null then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Todo lo que cambia quién va a un puesto de este sitio pasa de uno en uno (mandar, cambiar, "No puedo llegar", la
+  -- tarjeta de relevo): si dos tocan casi a la vez, el segundo espera a que el primero termine y decide con lo que ve.
+  -- La hora de la cobertura se toma DESPUÉS de esperar: now() es la hora en que empezó la petición y, si mientras esperaba
+  -- entró un "No puedo llegar" o un cambio, la cobertura quedaría anotada antes que ellos y nacería anulada.
+  perform private.cover_lock(v_site.id);
+  v_at := clock_timestamp();
+  -- Con el candado en la mano se vuelve a mirar el sitio: si lo apagaron mientras esta petición esperaba, ya no se manda a
+  -- nadie (antes solo se miraba al entrar, y la persona quedaba en camino a un sitio apagado). Vale para todas las puertas.
+  if not exists (select 1 from public.sites s where s.id = v_site.id and s.active) then
+    raise exception 'Ese sitio está apagado: ya no se manda a nadie a cubrirlo.' using errcode = '22023';
+  end if;
+  if v_sender = 'monitor' and (p_covered_by is null or p_covered_by = v_uid) then
+    raise exception 'Monitoreo no cubre en persona: elija a un guarda.' using errcode = '22023';
+  end if;
+  if length(v_note) < 3 then
+    raise exception 'Escriba el motivo (mínimo 3 letras).' using errcode = '22023';
+  end if;
+  -- ¿Se puede cubrir este turno? Lo dice su dueña, igual para una cobertura nueva que para quien cambia su hora.
+  v_no := private.shift_cover_refusal(p_shift);
+  if v_no is not null then
+    raise exception '%', v_no using errcode = '22023';
+  end if;
+  v_from := coalesce(p_from, v_at);
+  if v_from < sh.starts_at or v_from > sh.ends_at then
+    raise exception 'La hora desde la que cubre debe estar dentro del turno.' using errcode = '22023';
+  end if;
+  if v_from > now() + interval '15 minutes' then
+    raise exception 'La hora desde la que cubre no puede ser del futuro.' using errcode = '22023';
+  end if;
+
+  select full_name into v_actor from public.profiles where id = v_uid;
+  if p_covered_by is null and not exists (select 1 from public.profiles x where x.id = v_uid and x.company_id is not null) then
+    raise exception 'El súper administrador no cubre turnos en persona: elija a un guarda.' using errcode = '22023';
+  end if;
+  select full_name into v_who_name from public.profiles where id = v_who and active;
+  if v_who_name is null then
+    raise exception 'Esa persona no está activa.' using errcode = '22023';
+  end if;
+  select full_name into v_gname from public.profiles where id = sh.guard_id;
+  if p_covered_by is null or p_covered_by = v_uid then
+    v_kind := case when v_role = 'supervisor' then 'supervisor' else 'admin' end;
+  else
+    if p_covered_by = sh.guard_id and not p_self_ok then
+      raise exception 'Ese es el guarda del turno. Elija a quien lo cubre.' using errcode = '22023';
+    end if;
+    if not exists (select 1 from public.profiles p
+                    where p.id = p_covered_by and p.active and p.role::text = 'guard' and p.company_id = v_site.company_id) then
+      raise exception 'Solo un guarda de la empresa puede cubrir.' using errcode = '22023';
+    end if;
+    v_kind := 'guard';
+  end if;
+
+  select cover_arrival_minutes into v_mins from public.companies where id = v_site.company_id;
+  if p_eta is not null and (p_eta < now() - interval '1 minute' or p_eta > now() + make_interval(mins => v_mins)) then
+    raise exception 'La hora estimada de llegada debe ser dentro de los próximos % minutos.', v_mins using errcode = '22023';
+  end if;
+  select e.id into v_prev from public.shift_events e
+   where e.event = 'covered' and e.shift_id = p_shift and e.needs_arrival and e.covered_by = v_who
+     and not exists (select 1 from public.shift_events e2 where e2.event in ('covered', 'cover_ended') and e2.shift_id = p_shift and e2.happened_at > e.happened_at)
+     and not exists (select 1 from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id)
+   order by e.happened_at desc limit 1;
+  if v_prev is not null then
+    perform private.cover_link(v_prev, p_shift, p_eta, v_note, true);
+    return;
+  end if;
+
+  -- ¿Ya va alguien en camino a ese puesto? Sin [p_replace] no se le pasa por encima; el código CV001 le dice a la
+  -- pantalla que pregunte "¿Quiere reemplazarlo?" (hint = 'replace') o que solo informe quién va (hint = 'no').
+  if exists (select 1 from private.post_on_way(v_site.id, private.shift_post(p_shift)) w where w.user_id = v_who) then
+    raise exception '% ya va en camino a ese puesto.', coalesce(v_who_name, 'Esa persona') using errcode = '22023';
+  end if;
+  -- A quién le quita el lugar: a quien ya va por este mismo turno (un turno, una cobertura) o, con el cupo del puesto
+  -- lleno, a quien diga la dueña. Mientras quede cupo (R6) y este turno esté libre, a nadie: van los dos.
+  select * into o from private.cover_to_replace(v_site.id, private.shift_post(p_shift), p_shift);
+  if o.event_id is not null then
+    if not o.late and not private.cover_can_replace(v_site.id, o.sent_by, o.sent_role) then
+      raise exception '% ya va en camino a cubrir este puesto%. Solo el supervisor del sitio o la administración pueden cambiarlo.',
+        coalesce(o.name, 'Alguien'), coalesce(' (lo mandó ' || o.sent_name || ')', '')
+        using errcode = 'CV001', hint = 'no';
+    end if;
+    if not o.late and not coalesce(p_replace, false) then
+      raise exception '% ya va en camino a cubrir este puesto.', coalesce(o.name, 'Alguien')
+        using errcode = 'CV001', hint = 'replace';
+    end if;
+    -- Reemplazo confirmado (o quien iba ya no llegó a su hora). Se hace SIEMPRE en el turno que cubría quien iba: ahí la
+    -- cobertura nueva deja sin efecto a la anterior y quien llegó sin señal ANTES del cambio conserva el puesto
+    -- (private.cover_was_first, R18).
+    if o.shift_id <> p_shift then
+      perform private.shift_cover_do(o.shift_id, p_covered_by, null, p_note, true, p_eta, true);
+      return;
+    end if;
+    -- Un turno de cobertura creado al vuelo va a nombre de quien cubre: pasa a quien va ahora.
+    begin
+      update public.shifts set guard_id = v_who
+       where id = p_shift and coalesce(notes, '') like 'Cobertura:%' and guard_id is distinct from v_who;
+    exception when exclusion_violation then
+      raise exception 'Esa persona ya tiene un turno a esa hora. Elija otra persona o termine su turno actual.' using errcode = '22023';
+    end;
+    v_text := coalesce(o.name, 'Quien iba') || ' ya no va a cubrir ' || v_site.name || ': ' || coalesce(v_actor, 'la administración')
+              || ' mandó a ' || v_who_name || '. Motivo: ' || v_note;
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), v_site.company_id, v_site.id, private.shift_post(p_shift), v_uid, v_actor,
+            private.alert_role_label(v_role), 'relevo', left(v_text, 2000), now());
+    insert into public.audit_log (company_id, actor, action, target_user, detail)
+    values (v_site.company_id, v_uid, 'shift_cover_stood_down', o.user_id, v_site.name || ' · ' || v_text);
+    -- Si había dicho "Voy a cubrir yo" en la tarjeta de relevo, ese tramo ya no es suyo.
+    update public.shift_coverages set ended_at = greatest(now(), started_at)
+     where site_id = v_site.id and covering_id = o.user_id and kind = 'supervisor' and ended_at is null
+       and post_id is not distinct from private.shift_post(p_shift);
+    perform private.push_enqueue(o.user_id, v_site.company_id, 'alert',
+      '✋ Ya no vaya a ' || v_site.name,
+      'Va ' || v_who_name || ' en su lugar. Lo cambió ' || coalesce(v_actor, 'la administración') || '.',
+      'cover_off:' || o.event_id::text, jsonb_build_object('site_id', v_site.id, 'shift_id', o.shift_id), interval '12 hours');
+  end if;
+
+  v_ev := private.shift_apply(p_shift, 'covered', 'manual', v_at, v_uid, v_note, null, null, null, null, v_actor, v_role,
+                              null, null, v_who, v_who_name, v_from, v_kind);
+  select cover_arrival_minutes into v_mins from public.companies where id = v_site.company_id;
+  perform private.cover_link(v_ev, p_shift, p_eta, v_note, false);
+
+  -- Una cobertura nueva reemplaza a la anterior: su alerta "no ha llegado" ya no aplica.
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema',
+           resolved_note = 'Se asignó a otra persona para cubrir: ' || coalesce(v_who_name, '?')
+     where a.shift_id = p_shift and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+    returning a.id, a.company_id, a.site_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, null, 'Sistema', 'system', 'resolved',
+            'Caso resuelto · Se asignó a otra persona para cubrir: ' || coalesce(v_who_name, '?'));
+  end loop;
+
+  v_text := 'Cubierto por ' || coalesce(v_who_name, 'otra persona') || ' desde las '
+            || private.hora(v_site.company_id, v_from);
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_site.company_id, v_uid, 'shift_covered', sh.guard_id,
+          v_site.name || ' · turno de ' || coalesce(v_gname, '?') || ' · ' || v_text || ' · en camino · ' || v_note);
+
+  perform private.cover_notify(v_ev, v_site.company_id, 'mark',
+    '🚗 ' || coalesce(v_who_name, 'Alguien') || ' va a cubrir ' || v_site.name,
+    coalesce(v_who_name, 'La persona') || ' va en camino a ' || v_site.name ||
+      case when sh.guard_id = v_who then '' else ' (turno de ' || coalesce(v_gname, '?') || ')' end ||
+      case when p_eta is not null
+           then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || '. Su llegada se marca sola al entrar al sitio.'
+           else '. Tiene ' || v_mins || ' min para llegar; su llegada se marca sola al entrar al sitio.' end,
+    v_site.id, p_shift, v_uid,
+    case when v_who is distinct from v_uid then v_who end);
+
+  -- Cuando manda monitoreo o la administración, el supervisor del sitio se entera con una notificación normal, sin
+  -- alarma: quién lo mandó, a quién, a qué puesto y a qué hora llega (Isaac, 23 dic 2026). Antes solo lo veía si abría
+  -- la alerta. Los supervisores del sitio salen de private.alert_recipients (cada supervisor, sus sitios).
+  if v_role is distinct from 'supervisor' then
+    perform private.push_enqueue(u.id, v_site.company_id, 'alert',
+      '🚗 ' || coalesce(v_who_name, 'Alguien') || ' va a cubrir ' || v_site.name,
+      coalesce(v_actor, 'La administración') || ' (' || private.alert_role_label(v_role) || ') '
+        || case when v_who = v_uid then 'va a cubrir ' else 'mandó a ' || coalesce(v_who_name, 'alguien') || ' a cubrir ' end
+        || coalesce((select sp.name from public.site_posts sp where sp.id = private.shift_post(p_shift)), v_site.name)
+        || case when p_eta is not null then '. Llega a las ' || private.hora(v_site.company_id, p_eta) || '.'
+                else '. Tiene ' || v_mins || ' min para llegar.' end,
+      'cover_sent:' || v_ev::text || ':' || u.id::text,
+      jsonb_build_object('site_id', v_site.id, 'shift_id', p_shift), interval '12 hours')
+    from (select p.id from private.alert_recipients(v_site.company_id, v_site.id) q(id)
+            join public.profiles p on p.id = q.id and p.role::text = 'supervisor'
+           where p.id is distinct from v_uid and p.id is distinct from v_who) u;
+  end if;
+end $function$;
+
+-- ───────────────────────── 15. El supervisor al que le quitan el sitio: la misma regla que el guarda ─────────────────────────
+-- 4.ª vuelta, falla 3 (PENDIENTE de que Isaac la vea). "Nadie figura en un puesto de un sitio que ya no es suyo" miraba la
+-- asignación del guarda y no la del supervisor: Sahir iba a cubrir Garita, le quitaban Portal de "Sitios que supervisa"
+-- y seguía en camino o contando en un sitio que ya no podía ver. Ahora: si cuenta en un puesto, no se le quita el sitio
+-- hasta que termine de cubrir; si iba en camino o llegó y ya no está, su ida o su cobertura termina (la misma dueña,
+-- private.cover_end_without_site).
+create or replace function private.trg_supervisor_site_keep_post() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_post text;
+  v_name text;
+begin
+  if tg_op = 'UPDATE' and new.supervisor_id = old.supervisor_id and new.site_id = old.site_id then
+    return new;
+  end if;
+  perform private.cover_lock(old.site_id);
+  perform private.site_posts_lock(old.site_id);
+  select h.post_name into v_post from private.guard_post_held(old.supervisor_id, old.site_id) h limit 1;
+  if found then
+    select coalesce(full_name, 'El supervisor') into v_name from public.profiles where id = old.supervisor_id;
+    raise exception '% está cubriendo %. No se le puede quitar el sitio hasta que termine de cubrir ese puesto.', coalesce(v_name, 'El supervisor'), v_post
+      using errcode = '22023';
+  end if;
+  perform private.cover_end_without_site(old.site_id, old.supervisor_id, 'la administración le quitó este sitio', false);
+  return case tg_op when 'DELETE' then old else new end;
+end $$;
+revoke all on function private.trg_supervisor_site_keep_post() from public, anon, authenticated;
+
+drop trigger if exists trg_supervisor_sites_keep_post on public.supervisor_sites;
+create trigger trg_supervisor_sites_keep_post before update or delete on public.supervisor_sites
+  for each row execute function private.trg_supervisor_site_keep_post();
+
+-- Igual que en 20261128181815, más el candado al entrar.
+CREATE OR REPLACE FUNCTION public.set_site_supervisors(p_site uuid, p_supervisor_ids uuid[])
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_site public.sites%rowtype;
+  v_ids uuid[] := coalesce(p_supervisor_ids, '{}');
+  v_bad int;
+  v_added text;
+  v_removed text;
+begin
+  select * into v_site from public.sites where id = p_site;
+  if not found or not coalesce(private.is_admin_of(v_site.company_id), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  perform private.sites_lock(array[p_site]);
+  select count(*) into v_bad from unnest(v_ids) x
+   where not private.profile_in(x, v_site.company_id, 'supervisor');
+  if v_bad > 0 then
+    raise exception 'Hay personas que no son supervisores de esta empresa.' using errcode = '22023';
+  end if;
+
+  select string_agg(p.full_name, ', ' order by p.full_name) into v_removed
+    from public.supervisor_sites ss join public.profiles p on p.id = ss.supervisor_id
+   where ss.site_id = p_site and not (ss.supervisor_id = any(v_ids));
+  select string_agg(p.full_name, ', ' order by p.full_name) into v_added
+    from public.profiles p
+   where p.id = any(v_ids)
+     and not exists (select 1 from public.supervisor_sites ss where ss.site_id = p_site and ss.supervisor_id = p.id);
+
+  delete from public.supervisor_sites where site_id = p_site and not (supervisor_id = any(v_ids));
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id)
+  select x, p_site, v_site.company_id from unnest(v_ids) x
+   where not exists (select 1 from public.supervisor_sites ss where ss.site_id = p_site and ss.supervisor_id = x);
+
+  if v_added is not null or v_removed is not null then
+    insert into public.audit_log (company_id, actor, action, detail)
+    values (v_site.company_id, (select auth.uid()), 'site_supervisors_set',
+            v_site.name || coalesce(' · agregó: ' || v_added, '') || coalesce(' · quitó: ' || v_removed, ''));
+  end if;
+  return (select count(*) from public.supervisor_sites where site_id = p_site)::int;
+end $function$;
+
+-- Igual que en 20261128181815, más el candado al entrar.
+CREATE OR REPLACE FUNCTION public.set_supervisor_sites(p_supervisor uuid, p_site_ids uuid[])
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_company uuid;
+  v_name text;
+  v_ids uuid[] := coalesce(p_site_ids, '{}');
+  v_bad int;
+  v_added text;
+  v_removed text;
+begin
+  select company_id, full_name into v_company, v_name
+    from public.profiles where id = p_supervisor and role = 'supervisor';
+  if v_company is null or not coalesce(private.is_admin_of(v_company), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  perform private.sites_lock(array(
+    select ss.site_id from public.supervisor_sites ss where ss.supervisor_id = p_supervisor
+    union
+    select x from unnest(v_ids) x));
+  select count(*) into v_bad from unnest(v_ids) x
+   where not exists (select 1 from public.sites s where s.id = x and s.company_id = v_company);
+  if v_bad > 0 then
+    raise exception 'Hay sitios que no son de esta empresa.' using errcode = '22023';
+  end if;
+
+  select string_agg(s.name, ', ' order by s.name) into v_removed
+    from public.supervisor_sites ss join public.sites s on s.id = ss.site_id
+   where ss.supervisor_id = p_supervisor and not (ss.site_id = any(v_ids));
+  select string_agg(s.name, ', ' order by s.name) into v_added
+    from public.sites s
+   where s.id = any(v_ids)
+     and not exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = p_supervisor and ss.site_id = s.id);
+
+  delete from public.supervisor_sites where supervisor_id = p_supervisor and not (site_id = any(v_ids));
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id)
+  select p_supervisor, x, v_company from unnest(v_ids) x
+   where not exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = p_supervisor and ss.site_id = x);
+
+  if v_added is not null or v_removed is not null then
+    insert into public.audit_log (company_id, actor, action, target_user, detail)
+    values (v_company, (select auth.uid()), 'supervisor_sites_set', p_supervisor,
+            coalesce(v_name, 'Supervisor') || coalesce(' · agregó: ' || v_added, '') || coalesce(' · quitó: ' || v_removed, ''));
+  end if;
+  return (select count(*) from public.supervisor_sites where supervisor_id = p_supervisor)::int;
+end $function$;
