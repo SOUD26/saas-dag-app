@@ -65,7 +65,12 @@ module.exports = async (aud) => {
     await paso('226-4 El teléfono vuelve a reportar: la alerta termina sola, sin esperar la hora elegida', [sup], async () => {
       await ga.conSenal(); await ga.latido();
       await pantalla(sup, /Alertas/);
-      return (await ui.see(sup, /Volvió sola[^\n]*|volvió sola[^\n]*/, { timeout: 90000 })).match(/[^\n]*olvió sola[^\n]*/)[0];
+      const r = (await ui.see(sup, /Volvió sola[^\n]*|volvió sola[^\n]*/, { timeout: 90000 })).match(/[^\n]*olvió sola[^\n]*/)[0];
+      await abrir(sup);
+      const t = await ui.see(sup, /Expediente/, { timeout: 20000 });
+      await aud.captura(sup, 'volvio-supervisor');
+      if (/Sin internet, confirmado por llamada\./.test(t)) throw Object.assign(new Error('dice que se espera a un teléfono que ya volvió'), { screen: t });
+      return r;
     });
     await limpiar(admin, S, [ga]).catch(() => {});
 

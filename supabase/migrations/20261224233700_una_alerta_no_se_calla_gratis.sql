@@ -522,6 +522,8 @@ begin
            attend_by = v_uid, attend_name = v_name, attend_eta = v_deadline, attend_since = now(), attend_arrived_at = null,
            call_confirmed_at = now(), call_reason = case when p_kind = 'call_no_data' then 'sin_internet' end
      where id = a.id;
+    -- El detalle deja de decir "No se sabe la causa" en el momento, sin esperar a que pase el reloj.
+    update public.alerts set detail = replace(detail, private.silent_cause_text(null), private.silent_cause_text(a.id)) where id = a.id;
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
             coalesce(v_name, 'Alguien') || ' habló con ' || coalesce(v_guard, 'el guarda') || ': dice que está en el puesto'

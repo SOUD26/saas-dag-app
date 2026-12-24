@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_card.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast;
@@ -155,10 +156,13 @@ Future<bool> alertArrive(BuildContext context, String alertId) async {
   }
 }
 
-/// Tarjeta con el estado del segundo reloj. Con [onArrive] sale el botón "Llegué al sitio".
-Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = false}) {
+/// Tarjeta con el estado del segundo reloj. Con [onArrive] sale el botón "Llegué al sitio". [card]: el grupo más
+/// reciente del servidor, si quien la muestra ya lo leyó; si no, el que trae la fila.
+Widget attendCard(Map<String, dynamic>? a, {AlertCard? card, VoidCallback? onArrive, bool busy = false}) {
   final st = a?['attend_state'] as String?;
   if (st == null || a?['resolved_at'] != null || a?['case_state'] == 'closed') return const SizedBox.shrink();
+  // La llamada esperaba al teléfono y el teléfono ya volvió: no queda nada que esperar.
+  if (_lastWasCall(a) && (card ?? AlertCard.parse(a?['alert_card'])).serverGroup == AlertGroup.backAlone) return const SizedBox.shrink();
   final name = (a?['attend_name'] as String?) ?? 'Alguien';
   final eta = attendHm(a?['attend_eta'] as String?);
   final (IconData, Color, String) v = switch (st) {

@@ -11,6 +11,7 @@ import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/app_sheet.dart';
 import '../../widgets/load_state.dart';
+import '../sites/alert_attend.dart' show attendCard;
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
@@ -750,6 +751,7 @@ class _AlertSheetState extends State<_AlertSheet> {
           if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
             CoverNowBlock(
                 alertId: a.id, state: a.coverState!, name: a.coverName, since: a.coverSince, eta: a.coverEta),
+          if (!closed) attendCard({...?a.attend, 'case_state': _state}, card: _card),
           if (isIdle) ...[
             _row('Supervisor', d.guardName(a.relatedGuardId)),
           ] else ...[

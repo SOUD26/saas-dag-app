@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/screens/admin/admin_data.dart';
+import 'package:saas_dag_app/screens/admin/alert_views.dart' show showAlertSheet;
 import 'package:saas_dag_app/screens/admin/escalation_card.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/call_confirm.dart';
 import 'package:saas_dag_app/theme.dart';
 
+import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 
 /// Una alerta no se calla gratis (24 dic): los dos tiempos del administrador y la llamada que confirma.
 void main() {
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    await FakeSupabase.start();
+    await FakeSupabase.signIn();
+  });
   Widget card() => Theme(
         data: buildTheme(),
         child: const Padding(
@@ -113,6 +121,29 @@ void main() {
       expect(alertAsksCallReason(sinInternet), isTrue);
       expect(alertAsksCallReason({...sinInternet, 'title': 'Guarda fuera del puesto'}), isFalse);
       expect(alertAsksCallReason({...sinInternet, 'source': 'panic'}), isFalse);
+    });
+
+    testWidgets('el teléfono ya volvió: la tarjeta deja de decir que se espera; un "voy en camino" sigue a la vista', (tester) async {
+      const volvio = {'alert_card': {'group': 'volvio_sola', 'color': 'gris'}};
+      await tester.pumpWidget(MaterialApp(home: attendCard({...sinInternet, ...volvio})));
+      expect(find.byType(Text), findsNothing);
+      await tester.pumpWidget(MaterialApp(home: attendCard({...sinInternet, ...volvio, 'attend_state': 'en_camino', 'attend_since': '2026-12-24T09:20:00Z'})));
+      expect(find.textContaining('Sahir va en camino'), findsOneWidget);
+    });
+
+    testWidgets('la hoja del administrador dice quién llamó, por qué se espera y hasta qué hora', (tester) async {
+      tester.view.physicalSize = const Size(360, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final a = AAlert(id: 'a1', source: 'presence', severity: 'yellow', title: 'Sin señales del guarda', createdAt: DateTime.now(), attend: sinInternet);
+      final d = AdminData(companyId: 'c1', clients: const [], sites: const [], guards: const [], assign: const {}, verifs: const [], alerts: [a]);
+      await tester.pumpWidget(MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showAlertSheet(c, d, a, () async {}), child: const Text('abrir'))))));
+      await tester.tap(find.text('abrir'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('Sin internet, confirmado por llamada. Sahir habló con el guarda'), findsOneWidget);
+      await FakeSupabase.closeScreen(tester);
     });
 
     testWidgets('las tarjetas de espera y de vencida se leen a 360 y 1280 px', (tester) async {

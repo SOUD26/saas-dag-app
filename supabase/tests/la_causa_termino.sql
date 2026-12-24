@@ -641,6 +641,8 @@ begin
   execute 'set local role authenticated';
   perform public.alert_respond(al, 'call_no_data', 'Se queda, le recargo saldo', now() + interval '60 minutes');
   reset role;
+  r := pg_temp.t(r, 'S1b al marcarlo, el detalle deja de decir que no se sabe la causa, sin esperar al reloj',
+    (select a.detail like '%Contestó la llamada: se quedó sin internet.' and a.detail not like '%No se sabe%' from public.alerts a where a.id = al));
   delete from public.push_outbox where company_id = co;
   n := private.presence_tick(); n := private.presence_tick(); n := private.case_escalate_tick(); n := private.attend_tick();
   r := pg_temp.t(r, 'S2 mientras se espera, sigue la misma alerta amarilla, callada, y ya dice la causa',

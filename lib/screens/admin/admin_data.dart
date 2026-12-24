@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
 import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
+import '../sites/alert_attend.dart' show attendColumns;
 import 'staff_file.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
@@ -129,6 +130,7 @@ class AAlert {
     this.coverName,
     this.coverEta,
     this.coverSince,
+    this.attend,
     this.motor,
     this.card = const AlertCard(),
     this.ret,
@@ -147,6 +149,8 @@ class AAlert {
   final String? coverName;
   final DateTime? coverEta;
   final DateTime? coverSince;
+  /// Quién se comprometió, hasta qué hora y por qué ([attendColumns]): lo pinta `attendCard`, igual que en el chat.
+  final Map<String, dynamic>? attend;
   final int? caseNo;
   final String? relatedAlertId; // caso al que remite (p. ej. la alerta que el supervisor no atendió)
   final int repeatCount; // cuántas veces se repitió el mismo hecho dentro de este caso
@@ -649,7 +653,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, $attendColumns, '
           'alert_card${engine ? ', alert_motor_estado, alert_return_card' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
@@ -852,6 +856,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
           coverName: r['cover_name'] as String?,
           coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
           coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
+          attend: r['attend_state'] == null ? null : r,
           motor: r['alert_motor_estado'] as String?,
           ret: AlertReturn.parse(r['alert_return_card']),
           card: AlertCard.parse(r['alert_card']),
