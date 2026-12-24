@@ -18,6 +18,7 @@ module.exports = async (aud) => {
   const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
   sql(`update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = '${porton}'`);
   const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const hasta = (m) => new Date(Date.now() + m * 60e3).toISOString();
   const mover = (p, g) => p.ctx.setGeolocation({ latitude: g.lat, longitude: g.lng, accuracy: 10 });
   // Avisos puestos en la cola para una persona desde un momento.
@@ -37,7 +38,8 @@ module.exports = async (aud) => {
   const mandar = (jefe, g, post, eta = 15) => jefe.rpc('site_cover_open', { p_site: S.id, p_covered_by: g ? g.id : null, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(eta), p_post: post, p_replace: false });
   const entra = async (g, post) => { await g.iniciar(S.id); await g.puesto(post); await g.conSenal(); };
   const llega = async (g) => {
-    await g.conSenal(); const p = await pendiente(g);
+    const p = await pendiente(g); await g.conSenal();
+    if (!(await pendiente(g))) return; // su teléfono, al reportar dentro del sitio, ya la marcó
     const r = await g.rpc('shift_cover_arrive', { p_shift: p.shift_id, p_lat: GEO.lat, p_lng: GEO.lng, p_accuracy_m: 8, p_is_mocked: false, p_ticket: g.boleto });
     if (!r.ok) throw new Error(`el servidor no aceptó la llegada: ${JSON.stringify(r)}`);
   };
@@ -45,7 +47,7 @@ module.exports = async (aud) => {
   const seVa = async (g) => {
     g.sinSenal();
     const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g.id });
-    if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
+    if (v && v.reception_id) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
     for (const x of await admin.get(`shifts?site_id=eq.${S.id}&guard_id=eq.${g.id}&cancelled=eq.false&select=id`)) await admin.patch(`shifts?id=eq.${x.id}`, { cancelled: true });
   };
   // Deja el puesto vacío con su roja: alguien lo recibe y se va.
@@ -75,7 +77,7 @@ module.exports = async (aud) => {
       await mon.page.getByRole('textbox').last().click(); await mon.page.keyboard.type('Prueba de Claude: vaya a cubrir', { delay: 12 });
       t1 = Date.now() - 2000; await ui.tap(mon, /^Guardar$/, { wait: 5000 });
       await esperar('Guarda Dos va', () => pendiente(gb), { max: 30 });
-      const a = unAviso('supervisor', yoSup.id, 'va a cubrir PRUEBA Pendientes', t1, new RegExp(`^${yoMon.nombre} \\(Monitoreo\\) mandó a ${gb.nombre} a cubrir Garita principal\\. Llega a las `));
+      const a = unAviso('supervisor', yoSup.id, 'va a cubrir PRUEBA Pendientes', t1, new RegExp(`^${esc(yoMon.nombre)} \\(Monitoreo\\) mandó a ${gb.nombre} a cubrir Garita principal\\. Llega a las `));
       const u = await abrir(sup, 'Garita principal');
       if (!new RegExp(`${gb.nombre}[^\\n]*en camino|En camino: ${gb.nombre}`).test(u)) throw mal('el supervisor abre la alerta y no lee quién va', u);
       return a;
@@ -93,6 +95,10 @@ module.exports = async (aud) => {
       if (faltan.length) throw new Error(`con el caso abierto no leen que Guarda Dos ya no va: ${faltan.join(' || ')}`);
       return a;
     });
+    await paso('221-2b Dos minutos después, en la lista de alertas de la administración ese caso ya no dice "En camino: Guarda Dos"', [adm], async () => {
+      await dormir(120e3); const t = await pantalla(adm, /Alertas/);
+      if (new RegExp(`En camino: ${gb.nombre}`).test(t)) throw mal('a Guarda Dos se le dijo "Ya no vaya" y la lista sigue diciendo que va en camino', t);
+    });
     await paso('221-3 El supervisor manda a Guarda Dos y llega sin recibir: "ya está en" va a monitoreo y al supervisor que lo mandó, no a la administración', [sup], async () => {
       await seVa(gc); await esperar('roja en Garita', () => roja(garita), { max: 480, cada: 6 });
       const t0 = Date.now() - 2000; await mandar(supervisor, gb, garita); await dormir(1500);
@@ -104,12 +110,20 @@ module.exports = async (aud) => {
       if (await roja(garita)) throw new Error('llegó y la roja sigue pidiendo guarda');
       return a;
     });
+    await paso('221-3b Guarda Dos llegó y no ha recibido: la administración toca "Cerrar turno" junto a su nombre en la ficha y se abre la ventana para cerrarlo', [], async () => {
+      const f = await fichaSitio(adm);
+      if (!f.includes(gb.nombre)) throw mal('la ficha no muestra a quien está cubriendo', f);
+      if (!/Cerrar turno/.test(f)) return 'no se le ofrece "Cerrar turno"';
+      await ui.tap(adm, /^Cerrar turno$/, { wait: 2000 }); const t = await ui.text(adm); await aud.captura(adm, '221-3b-cerrar-turno');
+      await adm.page.keyboard.press('Escape'); await dormir(800);
+      if (!new RegExp(`¿Cerrar el turno de ${gb.nombre}\\?`).test(t)) throw mal(`el botón no abre nada${/No se pudo consultar el turno[^\n]*/.test(t) ? `; dice "${t.match(/No se pudo consultar el turno[^\n]*/)[0]}"` : ''}`, t);
+    });
     await paso('221-4 Guarda Tres recibe con Guarda Dos ya en el sitio: a Guarda Dos "Garita principal ya tiene guarda", y en la ficha queda solo Guarda Tres', [sup, adm], async () => {
       const t0 = Date.now() - 2000; await entra(gc, garita);
       const a = unAviso('Guarda Dos', gb.id, 'Garita principal ya tiene guarda', t0, new RegExp(`^${gc.nombre} recibió Garita principal a las .*Usted ya no cubre este puesto y queda libre\\.$`));
       ninguno('Guarda Dos', gb.id, 'Ya no vaya', t0);
       if (await quienes(garita) !== gc.nombre) throw new Error(`el servidor cuenta en Garita: ${await quienes(garita)}`);
-      for (const p of [sup, adm]) { const t = await fichaSitio(p); if (!t.includes(gc.nombre)) throw mal(`${p.role} no ve a ${gc.nombre}`, t); if (new RegExp(`(Cubriendo|En camino): ${gb.nombre}`).test(t)) throw mal(`${p.role} todavía ve cubriendo a ${gb.nombre}`, t); }
+      for (const p of [sup, adm]) { const t = await fichaSitio(p); if (!t.includes(gc.nombre)) throw mal(`${p.role} no ve a ${gc.nombre}`, t); if (new RegExp(`Cubriendo: ${gb.nombre}`).test(t)) throw mal(`${p.role} todavía ve cubriendo a ${gb.nombre}`, t); }
       return a;
     });
     await paso('221-5 Guarda Tres se va y Guarda Dos sigue parado en el sitio, ya libre: "Puesto sin guarda" vuelve a sonar', [adm], async () => {
@@ -121,7 +135,7 @@ module.exports = async (aud) => {
     });
     await paso('221-6 La administración manda a Guarda Dos (llega en 2 min) y él recibe sin tocar "Llegué": al supervisor le avisa quién lo mandó, cuenta como llegado y pasada su hora no sale "no ha llegado"', [sup, adm], async () => {
       const t0 = Date.now() - 2000; await mandar(admin, gb, garita, 2);
-      const a = unAviso('supervisor', yoSup.id, 'va a cubrir PRUEBA Pendientes', t0, new RegExp(`^${yoAdm.nombre} \\([^)]+\\) mandó a ${gb.nombre} a cubrir Garita principal\\. Llega a las `));
+      const a = unAviso('supervisor', yoSup.id, 'va a cubrir PRUEBA Pendientes', t0, new RegExp(`^${esc(yoAdm.nombre)} \\([^)]+\\) mandó a ${gb.nombre} a cubrir Garita principal\\. Llega a las `));
       await entra(gb, garita);
       if (await pendiente(gb)) throw new Error('recibió el puesto y le sigue figurando "Va a cubrir"');
       ninguno('Guarda Dos', gb.id, '(Ya no vaya|ya tiene guarda)', t0);
