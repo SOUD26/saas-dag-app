@@ -2,6 +2,11 @@
 -- Diagnóstico: fallas F1 y F4 de "otros fallos lógicos de Seguridad" (24 dic 2026). Contrato: docs/alertas-y-panico.md,
 -- "Pánico sin sitio y guarda con puesto" (reglas N1 a N9). Prueba: supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql.
 --
+-- Lo que estas funciones dejan de traer, a propósito (chequeo barrera):
+-- barrera: quita líneas de private.panic_ring: el nombre del lugar ya no se arma aquí (sitio o "en ruta"); lo da su dueña nueva private.panic_place, que agrega "No está de turno" para el guarda sin sitio
+-- barrera: quita líneas de private.panic_create: la precisión y la hora del GPS del toque pasan a las variables v_pos_acc y v_pos_at, porque sin GPS al apretar ahora se usa la última ubicación que mandó el teléfono
+-- barrera: quita líneas de public.panic_lane_info: se quita la salida vacía cuando no hay sitio, porque el guarda sin sitio ahora recibe off_duty y los contactos de su empresa para los SMS
+--
 -- Causa (una sola, vista por dos lados): el PERMISO se mira en la asignación (guard_sites) y el PUESTO en las actas
 -- (post_handovers), y nada obligaba a que las dos cosas dijeran lo mismo.
 --   F4: quitar al guarda del sitio o apagar el sitio no miraba si tenía un puesto: quedaba "en Garita" 10 h o más, sin poder
