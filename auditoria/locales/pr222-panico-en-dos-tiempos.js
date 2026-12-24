@@ -15,8 +15,11 @@ module.exports = async (aud) => {
   const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
   const nombres = { [yoSup.id]: 'supervisor', [yoMon.id]: 'monitoreo', [yoAdm.id]: 'administrador', [ga.id]: 'quien lo envió', [gb.id]: 'compañero' };
   // Avisos encolados desde t0: a quién, cuántos y a los cuántos segundos.
-  const avisos = (t0) => sql(`select user_id || '|' || kind || '|' || round(extract(epoch from created_at - to_timestamp(${t0 / 1000}))::numeric, 1) || '|' || title from public.push_outbox where created_at > to_timestamp(${(t0 - 2000) / 1000}) order by created_at`)
-    .split('\n').filter(Boolean).map((l) => { const [u, kind, s, title] = l.split('|'); return { quien: nombres[u] || u.slice(0, 8), kind, s: Number(s), title }; });
+  const avisos = (t0) => sql(`select user_id || '|' || kind || '|' || round(extract(epoch from created_at - to_timestamp(${t0 / 1000}))::numeric, 1) || '|' || coalesce(data->>'event_id', '') || '|' || coalesce(data->>'ring', '') || '|' || title from public.push_outbox where created_at > to_timestamp(${(t0 - 2000) / 1000}) order by created_at`)
+    .split('\n').filter(Boolean).map((l) => { const [u, kind, s, evento, ring, ...t] = l.split('|'); return { quien: nombres[u] || u.slice(0, 8), kind, s: Number(s), evento, ring, title: t.join('|') }; });
+  // Solo los avisos de ESTE pánico (los llevan en data.event_id). Un aviso ajeno que llegue en ese rato
+  // (p. ej. "Sitio sin números de emergencia") no es un duplicado del pánico.
+  const delPanico = async (t0, id) => (await avisos(t0)).filter((x) => x.evento === id);
   try {
     const sup = await aud.entrar('supervisor'), mon = await aud.entrar('monitoreo'), adm = await aud.entrar('company_admin');
     for (const p of [sup, mon, adm]) await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
@@ -54,18 +57,25 @@ module.exports = async (aud) => {
       return `caso #${a.case_no} (visto con número a los ${s.toFixed(0)} s o antes) · al administrador también le llega`;
     });
     await paso('222-4 El teléfono reintenta el mismo pánico 3 veces (como cuando no le llega la respuesta): contesta al instante y no duplica pánico, alerta ni avisos', [], async () => {
-      const antes = await avisos(t0);
+      const antes = await delPanico(t0, id);
+      if (!antes.length) throw new Error('no hay avisos de este pánico antes de los reintentos: no se puede comprobar que no se dupliquen');
       const tiempos = [];
       for (let i = 0; i < 3; i++) { const t = Date.now(); await ga.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng }); tiempos.push(Date.now() - t); await dormir(4000); }
       await dormir(25e3);
       const n = sql(`select (select count(*) from public.panic_events where sender_id = '${ga.id}' and created_at > to_timestamp(${(t0 - 2000) / 1000})) || '|' || (select count(*) from public.alerts where source = 'panic' and source_id = '${id}')`);
-      const despues = await avisos(t0);
-      const porPersona = {}; for (const x of despues.filter((y) => /p[aá]nic|SOS/i.test(`${y.kind} ${y.title}`))) porPersona[`${x.quien} ${x.kind}`] = (porPersona[`${x.quien} ${x.kind}`] || 0) + 1;
+      const todos = await avisos(t0);
+      const despues = todos.filter((x) => x.evento === id);
+      const ajenos = todos.filter((x) => x.evento !== id);
+      if (ajenos.length) aud.anota(`  - avisos que no son de este pánico en ese rato (no cuentan): ${ajenos.map((x) => `${x.quien} ${x.kind} "${x.title}"`).join(' · ')}`);
+      const porPersona = {}; for (const x of despues) porPersona[`${x.quien} ${x.kind}`] = (porPersona[`${x.quien} ${x.kind}`] || 0) + 1;
       aud.anota(`  - avisos de pánico por persona y tipo tras los reintentos: ${JSON.stringify(porPersona)}`);
       if (n !== '1|1') throw new Error(`pánicos|alertas = ${n} (debe ser 1|1)`);
-      if (despues.length !== antes.length) throw new Error(`los reintentos encolaron ${despues.length - antes.length} avisos más: ${JSON.stringify(despues.slice(antes.length))}`);
+      const clave = (x) => `${x.quien}|${x.kind}|${x.ring}`;
+      const repetidos = despues.map(clave).filter((k, i, v) => v.indexOf(k) !== i);
+      if (repetidos.length) throw new Error(`avisos de este pánico repetidos para la misma persona, tipo y timbre: ${JSON.stringify(repetidos)}`);
+      if (despues.length !== antes.length) throw new Error(`los reintentos encolaron ${despues.length - antes.length} avisos más de este pánico: ${JSON.stringify(despues.slice(antes.length))}`);
       if (Math.max(...tiempos) > 3000) throw new Error(`un reintento tardó ${Math.max(...tiempos)} ms`);
-      return `reintentos en ${tiempos.join(', ')} ms · 1 pánico, 1 alerta, ${despues.length} avisos (igual que antes)`;
+      return `reintentos en ${tiempos.join(', ')} ms · 1 pánico, 1 alerta, ${despues.length} avisos de este pánico (igual que antes)`;
     });
     await paso('222-5 No queda nada a medias: sin pendientes del segundo paso y sin "panico_a_medias" en Fallos de la app', [], async () => {
       const r = sql(`select (select count(*) from private.panic_todo) || '|' || (select count(*) from public.app_errors where created_at > to_timestamp(${(t0 - 2000) / 1000}) and (coalesce(area, '') || coalesce(message, '')) ~ 'panico_a_medias|panic_finish')`);
