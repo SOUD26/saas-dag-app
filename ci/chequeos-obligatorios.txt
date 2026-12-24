@@ -15,3 +15,4 @@ pendiente: barrera
 pendiente: todas-las-pruebas
 pendiente: numeracion-casos
 pendiente: sonda-staging
+pendiente: matriz-local
