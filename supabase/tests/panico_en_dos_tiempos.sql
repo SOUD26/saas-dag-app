@@ -261,10 +261,12 @@ begin
   reset role;
   select (l.body ->> 'p_ticket')::uuid into uid from net.llamadas l where l.body ->> 'p_event' = p6::text order by l.id desc limit 1;
   perform pg_temp.anon();
-  ok := not public.panic_finish_call(gen_random_uuid(), p6) and not public.panic_finish_call(uid, p1);
+  ok := not public.panic_finish_call(gen_random_uuid(), p6) and not public.panic_finish_call(uid, p1)
+        and not public.panic_finish_call(null, null) and not public.panic_finish_call(null, p6) and not public.panic_finish_call(uid, null);
   reset role;
-  r := pg_temp.t(r, 'R5 boleto inventado o de otro pánico: no hace nada',
-    ok and pg_temp.sirenas(p6, b) = 0 and exists (select 1 from private.panic_todo where event_id = p6));
+  r := pg_temp.t(r, 'R5 sin boleto, con boleto inventado o de otro pánico: contesta falso y no hace nada (ni gasta el boleto bueno)',
+    ok and pg_temp.sirenas(p6, b) = 0 and exists (select 1 from private.panic_todo where event_id = p6 and tries = 0 and last_error is null)
+       and exists (select 1 from private.push_tickets k where k.token = uid));
   perform pg_temp.anon();
   ok := public.panic_finish_call(uid, p6);
   n := case when public.panic_finish_call(uid, p6) then 1 else 0 end;
