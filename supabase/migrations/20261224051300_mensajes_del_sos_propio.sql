@@ -4,6 +4,8 @@
 --      también el de quien pidió ayuda: el historial decía "Atendida por" esa misma persona, y ya no cambiaba.
 --   2. Un mensaje solo avisaba al guarda de la alerta, y "sin leer" solo contaba mensajes de guardas. En un SOS sin
 --      guarda nadie se enteraba de lo escrito, ni quien pidió auxilio de lo que le contestaban.
+--   3. Un mensaje igual al último de la alerta se perdía sin decirlo ("Ayuda" dos veces, o contestar con las mismas
+--      palabras), y la caja se vaciaba como si se hubiera enviado. Al guarda tampoco le avisaba el repetido.
 -- En la base real no hay ningún caso con el dato mal (revisado el 24 dic, solo lectura): no se corrige nada de antes.
 
 -- Dueña de "¿este aviso es el pánico que envió esta persona?" (sin excepción del administrador único: aunque pueda cerrar
@@ -102,3 +104,110 @@ as $$
    group by m.alert_id, al.id, al.site_id, s.name, al.title, al.case_no
    order by max(m.created_at) desc
 $$;
+
+-- Lo que una persona escribe se guarda y avisa siempre, aunque repita lo último (S10). El doble toque lo frena la pantalla,
+-- que apaga el botón mientras envía. Lo demás de la función queda igual.
+-- barrera: quita líneas de public.alert_respond: la salida por "misma respuesta" deja de aplicar a los mensajes escritos, y el aviso de un mensaje al guarda se distingue por mensaje y no por su texto.
+CREATE OR REPLACE FUNCTION public.alert_respond(p_alert_id uuid, p_kind text, p_note text DEFAULT NULL::text, p_eta timestamp with time zone DEFAULT NULL::timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_role text := private.alert_actor_role();
+  v_who text := private.alert_role_label(private.alert_actor_role());
+  v_note text := left(private.norm_text(p_note), 300);
+  v_label text;
+  v_cover int;
+  v_esc int;
+  v_mins int;
+  v_state text;
+  v_deadline timestamptz;
+  v_hm text;
+  v_text text;
+  v_msg uuid;
+begin
+  if p_kind not in ('ack', 'calling', 'help', 'on_way', 'text') then
+    raise exception 'respuesta inválida' using errcode = '22023';
+  end if;
+  if p_kind = 'text' and v_note is null then
+    raise exception 'escribe la respuesta' using errcode = '22023';
+  end if;
+  select * into a from public.alerts where id = p_alert_id for update;
+  if not found or not coalesce(
+       private.is_admin_of(a.company_id)
+       or private.supervisor_sees_alert(a)
+       or private.monitor_company() = a.company_id, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  -- Un botón rápido repetido no dice nada nuevo; un mensaje escrito sí, aunque diga lo mismo ("Ayuda", "Ayuda").
+  if p_kind not in ('on_way', 'text') and a.response_kind = p_kind and a.response_note is not distinct from v_note then return; end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  v_label := case p_kind when 'on_way' then 'Voy en camino' when 'calling' then 'Lo llamo ahora'
+                         when 'help' then 'Envío apoyo' when 'text' then 'Mensaje' else 'Entendido' end;
+  update public.alerts
+     set response_kind = p_kind, response_by = v_uid, response_name = v_name,
+         response_note = v_note, response_at = now()
+   where id = a.id;
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, p_kind, coalesce(v_note, v_label))
+  returning id into v_msg;
+  -- quien responde ya leyó la conversación
+  insert into public.alert_staff_reads (alert_id, user_id, read_at) values (a.id, v_uid, now())
+  on conflict (alert_id, user_id) do update set read_at = now();
+  if a.site_id is not null then
+    insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+    values (gen_random_uuid(), a.company_id, a.site_id, a.post_id, v_uid, v_name, v_who, 'respuesta',
+            left(a.title || ' · ' || coalesce(v_note, v_label), 2000), now());
+  end if;
+  -- Al guarda solo si la alerta es suya (la reportó él o escribió en ella); un mensaje escrito le llega siempre.
+  if a.guard_id is not null and a.guard_id <> v_uid and (p_kind = 'text' or private.guard_in_alert(a)) then
+    perform private.push_enqueue(
+      a.guard_id, a.company_id, 'alert_response',
+      v_who || ': ' || case when p_kind = 'text' then left(v_note, 80) else v_label end,
+      coalesce(v_name || ' · ', '') || a.title || case when p_kind <> 'text' then coalesce(' · ' || v_note, '') else '' end,
+      'alert_resp:' || a.id::text || ':' || p_kind || ':' || case when p_kind = 'text' then v_msg::text else md5(coalesce(v_note, '')) end,
+      jsonb_build_object('site_id', a.site_id, 'alert_id', a.id),
+      interval '6 hours');
+  end if;
+
+  -- ---- Segundo reloj: la respuesta NO apaga el seguimiento ----
+  if p_kind <> 'text' and private.attend_applies(a)
+     and (a.severity in ('red', 'orange') or a.attend_state is not null) then
+    select c.cover_arrival_minutes, c.alert_escalation_minutes into v_cover, v_esc
+      from public.companies c where c.id = a.company_id;
+    v_hm := null;
+    if p_kind = 'on_way' and p_eta is not null
+       and (p_eta < now() - interval '1 minute' or p_eta > now() + make_interval(mins => v_cover)) then
+      raise exception 'La hora estimada de llegada debe ser dentro de los próximos % minutos.', v_cover using errcode = '22023';
+    end if;
+    if a.attend_state = 'en_sitio' and p_kind <> 'on_way' then
+      -- Ya está en el sitio: un "Entendido" más no cambia nada, el reloj de resolución sigue.
+      return;
+    end if;
+    if p_kind = 'on_way' and v_role <> 'monitor' and private.attend_needs_presence(a) then
+      v_state := 'en_camino';
+      v_deadline := coalesce(p_eta, now() + make_interval(mins => v_cover));
+      v_hm := private.hora(a.company_id, v_deadline);
+      v_text := coalesce(v_name, 'Alguien') || ' va en camino · llega a las ' || v_hm
+                || '. Si no marca "Llegué al sitio" a esa hora, la alerta vuelve a rojo y sube al administrador.';
+    else
+      v_state := 'tomada';
+      v_mins := case when coalesce(a.attend_orig_sev, a.severity) = 'red' then greatest(5, ceil(v_esc / 2.0)::int) else v_esc end;
+      v_deadline := now() + make_interval(mins => v_mins);
+      v_hm := private.hora(a.company_id, v_deadline);
+      v_text := coalesce(v_name, 'Alguien') || ' la tomó (' || v_label || '). Debe resolverse antes de las ' || v_hm
+                || ' o vuelve a rojo y sube al administrador.';
+    end if;
+    update public.alerts
+       set attend_orig_sev = coalesce(attend_orig_sev, a.severity), severity = 'yellow', attend_state = v_state, attend_by = v_uid, attend_name = v_name,
+           attend_eta = v_deadline, attend_since = now(), attend_arrived_at = null
+     where id = a.id;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', v_text);
+  end if;
+end $function$;

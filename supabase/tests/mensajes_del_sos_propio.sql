@@ -46,7 +46,7 @@ declare
   sup1 uuid := gen_random_uuid(); sup2 uuid := gen_random_uuid(); adm1 uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid();
   mon uuid := gen_random_uuid(); gua uuid := gen_random_uuid(); supx uuid := gen_random_uuid();
   e1 uuid := gen_random_uuid(); e2 uuid := gen_random_uuid(); eg uuid := gen_random_uuid();
-  r text := ''; uid uuid; t text; al public.alerts%rowtype; ev public.panic_events%rowtype; motor boolean; n int; n0 int;
+  r text := ''; uid uuid; t text; al public.alerts%rowtype; ev public.panic_events%rowtype; motor boolean; n int; n0 int; n2 int;
   t0 timestamptz := now() - interval '1 minute';
 begin
   insert into public.companies (id, name) values (co, 'Empresa mensajes SOS'), (co2, 'Otra empresa');
@@ -102,6 +102,16 @@ begin
                          pg_temp.avisados('Ya salgo ' || motor)::text || ' ' || pg_temp.sin_leer(sup1, al.id));
     t := pg_temp.como(sup1, format('select public.alert_mark_seen(%L)', al.id));
     r := r || E'\nM9 al abrirlo queda leído: ' || pg_temp.ok(pg_temp.sin_leer(sup1, al.id) = '0');
+    -- Repetir lo mismo no es "nada nuevo": quien está herido insiste, y otro puede contestar con las mismas palabras.
+    t := pg_temp.como(sup1, format('select public.alert_respond(%L, ''text'', %L)', al.id, 'Ayuda ' || motor));
+    t := pg_temp.como(sup1, format('select public.alert_respond(%L, ''text'', %L)', al.id, 'Ayuda ' || motor));
+    select count(*) into n from public.alert_messages m where m.alert_id = al.id and m.author_id = sup1 and m.body = 'Ayuda ' || motor;
+    select count(*) into n2 from public.push_outbox o where o.user_id = adm1 and o.title like '💬%Ayuda ' || motor || '%';
+    r := r || E'\nM10 si escribe lo mismo otra vez, se guarda y se avisa otra vez: ' || pg_temp.ok(n = 2 and n2 = 2, n || ' guardados, ' || n2 || ' avisos');
+    t := pg_temp.como(sup2, format('select public.alert_respond(%L, ''text'', %L)', al.id, 'Ayuda ' || motor));
+    select count(*) into n from public.alert_messages m where m.alert_id = al.id and m.author_id = sup2 and m.body = 'Ayuda ' || motor;
+    select count(*) into n2 from public.push_outbox o where o.user_id = sup1 and o.title like '💬%Ayuda ' || motor || '%';
+    r := r || E'\nM11 si otro contesta con las mismas palabras, se guarda y le llega a quien pidió auxilio: ' || pg_temp.ok(n = 1 and n2 = 1, n || ' guardados, ' || n2 || ' avisos');
     t := pg_temp.como(sup2, format('select public.case_close(%L, ''justified'', null, ''ayuda dada'')', al.id));
   end loop;
 
@@ -124,6 +134,14 @@ begin
   select count(*) into n from public.push_outbox o where o.title like '%Voy por la puerta norte%' or o.body like '%Voy por la puerta norte%';
   r := r || E'\nG1 al guarda le llega una sola vez lo que le escriben, por el camino de siempre: '
          || pg_temp.ok(al.guard_id = gua and n = 1 and exists (select 1 from public.push_outbox o where o.user_id = gua and o.kind = 'alert_response'), n || ' ' || t);
+
+  t := pg_temp.como(sup1, format('select public.alert_respond(%L, ''text'', ''Voy por la puerta norte'')', al.id));
+  select count(*) into n from public.push_outbox o where o.user_id = gua and o.kind = 'alert_response';
+  r := r || E'\nG2 si se le escribe lo mismo otra vez, también le llega: ' || pg_temp.ok(n = 2, n || ' avisos');
+  t := pg_temp.como(sup1, format('select public.alert_respond(%L, ''help'')', al.id));
+  t := pg_temp.como(sup1, format('select public.alert_respond(%L, ''help'')', al.id));
+  select count(*) into n from public.alert_messages m where m.alert_id = al.id and m.kind = 'help';
+  r := r || E'\nG3 un botón rápido repetido sigue contando una sola vez: ' || pg_temp.ok(n = 1, n || ' ' || t);
 
   raise exception E'\nINFORME:\n%', r;
 end $$;
