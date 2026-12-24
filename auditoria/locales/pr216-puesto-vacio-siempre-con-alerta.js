@@ -161,19 +161,21 @@ module.exports = async (aud) => {
       return `rojas abiertas del sitio después: ${quedan.map(corto).join(' | ') || 'ninguna'}`;
     });
 
-    await paso('216-9 "Puesto sin turno programado" (Parqueo pide guarda, no tiene turno y nunca entró nadie): naranja a los 15 min, solo al administrador', [adm, sup], async () => {
+    await paso('216-9 "Puesto sin turno programado" (Parqueo pide guarda, no tiene turno y nunca entró nadie): naranja a los 15 min, solo al administrador', [adm, sup, mon], async () => {
       if (estado !== 'approved') aud.anota(`  - ojo: el sitio no está aprobado ("${estado}") y este aviso solo sale en sitios aprobados`);
       const a = await esperar('aviso de Parqueo', async () => vivas(await alertas(admin, S)).find((x) => x.post_id === parqueo && x.title === 'Puesto sin turno programado'), { max: Math.max(120, 22 * 60 - (Date.now() - t0) / 1000), cada: 10 })
         .catch(async () => { throw new Error(`a los ${((Date.now() - t0) / 60000).toFixed(0)} min de crear el puesto no salió · de Parqueo: ${(await delPuesto(parqueo)).map(corto).join(' | ') || 'nada'}`); });
       const m = Number(min(a, t0));
       const ta = await pantalla(adm, /Alertas/); if (!/Puesto sin turno programado/.test(ta)) throw mal('el administrador no lo ve en Alertas', ta);
-      const tsup = await pantalla(sup, /Alertas/);
+      const tsup = await pantalla(sup, /Alertas/), tmon = await pantalla(mon, null);
       const avisados = sql(`select count(*) from public.push_outbox where user_id in ('${yoSup.id}', '${yoMon.id}') and (title ~ 'sin turno programado' or body ~ 'sin turno programado')`) * 1;
       if (a.severity !== 'orange') throw new Error(`salió ${a.severity}, no naranja`);
       if (m < 14.5 || m > 18.5) throw new Error(`salió a los ${m} min de crear el puesto (debe ser a los 15)`);
       if (avisados) throw new Error(`se le mandaron ${avisados} avisos a supervisor o monitoreo (es solo del administrador)`);
-      if (/Puesto sin turno programado/.test(tsup)) throw mal('el supervisor lo ve en su pantalla de Alertas (es solo del administrador)', tsup);
-      return `a los ${m} min · ${corto(a)} · ni al supervisor ni a monitoreo se les avisó`;
+      // La campana sale de private.alert_counts, que sí mira alert_rules.seen_by; la lista tiene que mostrar lo mismo.
+      const laVen = [['el supervisor', tsup], ['monitoreo', tmon]].filter(([, x]) => /Puesto sin turno programado/.test(x)).map(([n]) => n);
+      if (laVen.length) throw mal(`${laVen.join(' y ')} lo ve en su lista de alertas y se le cuenta por atender (es solo del administrador)`, tsup);
+      return `a los ${m} min · ${corto(a)} · ni al supervisor ni a monitoreo se les avisó ni les sale`;
     });
   } finally {
     clearInterval(afuera);
