@@ -864,3 +864,17 @@ begin
   end;
   return v_n;
 end $$;
+
+-- ───────────────────────── Lo que se quitó a propósito al reescribir (barrera de fusión) ─────────────────────────
+-- barrera: quita líneas de private.alert_status: ya no exige response_kind = 'on_way' para "tomada"; un "Entendido" posterior no deshace el compromiso de otro (N1).
+-- barrera: quita líneas de private.alert_ring_audience: monitoreo y administración ya no entran juntos al escalar; entra cada uno en su paso (private.alert_step, N3).
+-- barrera: quita líneas de private.alert_auto_escalate: ya no sube ni avisa por su cuenta; queda como envoltura de private.alert_climb, única que sube (N3).
+-- barrera: quita líneas de private.alert_escalate_unreachable: deja de decidir con first_response_at y con su propia lista de excluidas y de supervisores; pregunta a private.alert_hold, private.alert_climbs y private.alert_ring_audience, y sube por private.alert_climb.
+-- barrera: quita líneas de private.case_escalate_tick: se van first_response_at, la ventana de 12 horas, el reinicio por mensaje del guarda y el cálculo propio de minutos (N1, N4, N6); el tiempo lo da private.alert_step_minutes y sube private.alert_climb.
+-- barrera: quita líneas de private.alarm_repeats: la lista de estados que repiten pasa a private.alert_hold (lo que frena la subida frena la repetición, N1).
+-- barrera: quita líneas de private.alert_notify: el "sin sitio" de las alertas de una sola vez sigue, escrito aparte (alert_recipients(empresa, null) cuando alert_once); el resto usa private.alert_ring_audience.
+-- barrera: quita líneas de public.alert_respond: "Entendido", "Lo llamo" y "Envío apoyo" solo se anotan por persona y salen antes (también con alguien en el sitio), y "voy" ya no depende del rol para pedir hora (N2).
+-- barrera: quita líneas de public.set_alert_escalation: ya no escribe la columna ni la bitácora por su cuenta; valida y delega en public.set_alert_steps, que comprueba el permiso y anota en audit_log (N4).
+-- barrera: quita líneas de private.attend_tick: se va la ventana de 48 horas (N6) y la subida directa con aviso al administrador y a monitoreo; el compromiso caído pasa por private.alert_hold_failed (N5).
+-- barrera: quita líneas de private.cover_alert_sync: ya no pasa al administrador por su cuenta; el compromiso caído pasa por private.alert_hold_failed (N5).
+-- barrera: quita líneas de private.cover_arrival_tick: ya no escala ni avisa al administrador y a monitoreo (cover_notify 'late') por su cuenta; la primera caída suena a supervisores y monitoreo por private.alert_hold_failed (N5).
