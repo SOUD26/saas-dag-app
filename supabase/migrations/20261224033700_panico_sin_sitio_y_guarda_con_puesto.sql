@@ -27,6 +27,9 @@
 -- ───────────────────────── 0. Datos ─────────────────────────
 -- Cuándo empezó a sonar a los supervisores el SOS de un guarda que no está de turno (vacío = solo monitoreo todavía).
 alter table public.panic_events add column if not exists supervisors_at timestamptz;
+-- Desde cuándo está otra vez sin nadie que lo atienda (alguien dijo "voy" y no marcó llegada). Solo la escribe
+-- private.panic_help_tick; la lee private.panic_ring para contar el tiempo de la administración.
+alter table public.panic_events add column if not exists reopened_at timestamptz;
 
 -- Sin sitio: antes solo supervisor y administrador (SOS en ruta). Ahora también el guarda que no está de turno.
 alter table public.panic_events drop constraint if exists panic_events_route_ck;
@@ -379,7 +382,7 @@ as $$
     union all
     select p.id, false from e join public.profiles p on p.company_id = e.company_id and p.role = 'company_admin'
      where (p.active or p_reason = 'closed')
-       and (p_reason in ('reopen', 'closed') or e.escalated_at is not null or (p_reason = 'escalate' and not e.off_duty))
+       and (p_reason = 'closed' or (p_reason = 'reopen' and not e.off_duty) or e.escalated_at is not null or (p_reason = 'escalate' and not e.off_duty))
     union all
     select pp.user_id, true from e cross join lateral public.panic_peer_ids(e.id) pp
      where p_reason <> 'escalate' and p_part is distinct from 'cadena'
@@ -404,11 +407,28 @@ language sql immutable set search_path = ''
 as $$ select interval '5 minutes' $$;
 revoke all on function private.panic_off_duty_admin_after() from public, anon, authenticated;
 
+-- El caso de un pánico que se reabrió pasa a la administración: única dueña. La llaman private.panic_help_tick (en el
+-- momento, todo pánico) y private.panic_ring (guarda que no está de turno, cuando le toca a la administración).
+create or replace function private.panic_case_to_admin(p_event uuid, p_note text) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.alerts a
+     set case_state = 'escalated', escalated_at = coalesce(a.escalated_at, now()),
+         escalated_name = coalesce(a.escalated_name, 'Sistema'), escalated_auto = coalesce(a.escalated_auto, true)
+   where a.source = 'panic' and a.source_id = p_event and a.resolved_at is null and a.case_state <> 'closed';
+  insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
+  select a.company_id, a.id, a.site_id, a.guard_id, 'auto_escalated', 'Sistema', 'system', p_note
+    from public.alerts a where a.source = 'panic' and a.source_id = p_event;
+end $$;
+revoke all on function private.panic_case_to_admin(uuid, text) from public, anon, authenticated;
+
 -- Misma función (20261223231900). Cambia solo lo del guarda que no está de turno:
 --   · sube a los supervisores (supervisors_at) si monitoreo no puede oír, si ya subió a la administración, a los 2 minutos
 --     sin atender ('escalate') o al reabrirse ('reopen');
 --   · la administración entra si nadie lo atendió pasado private.panic_off_duty_admin_after(), o antes si NADIE de la
---     cadena (monitoreo y supervisores) puede oír; que la empresa exija monitoreo y no haya nadie de turno lo manda a
+--     cadena (monitoreo y supervisores) puede oír. Si alguien dijo "voy" y no marcó llegada, ese tiempo empieza de nuevo
+--     (Isaac, 24 dic: "Primero sin Josselyn"): vuelve a sonar a supervisores y monitoreo, y a ella después. Que la empresa exija monitoreo y no haya nadie de turno lo manda a
 --     los supervisores, no a la administración;
 --   · el texto: "<nombre> pidió ayuda, no está de turno".
 create or replace function private.panic_ring(p_event uuid, p_reason text) returns integer
@@ -418,6 +438,8 @@ declare
   e public.panic_events%rowtype;
   v_off boolean;
   v_admin_due boolean;
+  v_admin_now boolean := false;
+  v_late text;
   v_site text;
   v_where text;
   v_post text := '';
@@ -448,7 +470,8 @@ begin
   -- Guarda que no está de turno: 'escalate' lo llama el reloj desde los 2 minutos; solo suena si hay a quién subirlo.
   -- El tiempo de la administración corre desde que el SOS llegó: uno que salió tarde por falta de señal también da esos
   -- minutos a monitoreo y supervisores.
-  v_admin_due := v_off and e.created_at <= now() - private.panic_off_duty_admin_after();
+  -- Si alguien dijo "voy" y no marcó llegada, corre desde que volvió a quedar sin nadie.
+  v_admin_due := v_off and coalesce(e.reopened_at, e.created_at) <= now() - private.panic_off_duty_admin_after();
   if v_off and p_reason = 'escalate' and e.supervisors_at is not null and (e.escalated_at is not null or not v_admin_due) then
     return 0;
   end if;
@@ -465,13 +488,25 @@ begin
   -- cuando pasa su tiempo sin atender.
   if e.escalated_at is null
      and (v_admin_due and p_reason in ('repeat', 'escalate')
-          or p_reason in ('first', 'repeat')
+          or (p_reason in ('first', 'repeat') or (v_off and p_reason = 'reopen'))
              and (not exists (select 1 from private.panic_audience(e.id, 'first', 'cadena') a where private.can_hear(a.user_id))
                   or (not v_off
                       and coalesce((select c.monitoring_required from public.companies c where c.id = e.company_id), false)
                       and not exists (select 1 from public.panic_monitor_ids(e.company_id) m where m.on_duty)))) then
     update public.panic_events set escalated_at = now() where id = e.id and escalated_at is null
     returning escalated_at into e.escalated_at;
+    v_admin_now := v_off;
+    -- El caso de uno que se reabrió pasa a la administración en este momento, no antes.
+    if v_off and e.reopen_count > 0 then
+      perform private.panic_case_to_admin(e.id, case when v_admin_due then 'La ayuda no marcó llegada y nadie más lo atendió en '
+        || extract(epoch from private.panic_off_duty_admin_after())::int / 60 || ' minutos.'
+        else 'La ayuda no marcó llegada y no hay supervisores ni monitoreo conectados.' end);
+    end if;
+  end if;
+  -- Lo que se lee cuando ya se cumplió el tiempo de la administración.
+  if v_admin_now and v_admin_due then
+    v_late := case when e.reopen_count > 0 then 'La ayuda no marcó llegada y nadie más lo atendió en ' else 'Nadie lo atendió en ' end
+      || extract(epoch from private.panic_off_duty_admin_after())::int / 60 || ' minutos. Abra la app.';
   end if;
 
   v_site := private.panic_place(e);
@@ -485,7 +520,7 @@ begin
     v_title := '🚨 ' || private.panic_title(e) || v_where;
     v_body := case p_reason when 'first' then 'Presionó el botón de pánico. Abra la app.'
                             when 'reopen' then 'La ayuda no marcó llegada. Vuelve a sonar.'
-                            else 'Sigue sin atender. Abra la app.' end;
+                            else coalesce(v_late, 'Sigue sin atender. Abra la app.') end;
   elsif p_reason = 'peers' then
     -- Los compañeros de la primera ola: la misma sirena y el mismo número de vez que ya sonó a la cadena (no cuenta
     -- como una vez más). Si la cadena todavía no sonó, no hay nada que completar.
@@ -502,8 +537,7 @@ begin
     v_kind := 'panic';
     v_ttl := interval '15 minutes';
     v_title := '🚨 ' || private.panic_title(e) || ', sin atender' || v_where;
-    v_body := 'Nadie lo atendió en ' || case when v_admin_due then extract(epoch from private.panic_off_duty_admin_after())::int / 60 else 2 end
-              || ' minutos. Abra la app.';
+    v_body := coalesce(v_late, 'Nadie lo atendió en 2 minutos. Abra la app.');
   elsif p_reason = 'attended' then
     v_key := 'panic_att:' || e.id::text || ':' || e.reopen_count;
     v_kind := 'panic_attended';
@@ -1829,3 +1863,62 @@ begin
   return n;
 end $function$;
 revoke all on function private.panic_admin_tick() from public, anon, authenticated;
+
+-- ───────────────────────── 18. Alguien dijo "voy" y no marcó llegada ─────────────────────────
+-- La de siempre (20261222083700). Cambia solo el SOS de un guarda que no está de turno (Isaac, 24 dic: "Primero sin
+-- Josselyn"): al reabrirse no sube a la administración; la sube private.panic_ring cuando pasa su tiempo sin que nadie lo
+-- atienda, o de una vez si no hay supervisores ni monitoreo conectados. Y el mensaje nombra el botón que existe: "Llegué" si va por la persona.
+-- barrera: quita líneas de private.panic_help_tick: pasar el caso a la administración (alerta y expediente) lo hace ahora su dueña private.panic_case_to_admin, con lo mismo
+CREATE OR REPLACE FUNCTION private.panic_help_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  e record;
+  n int := 0;
+  v_hm text;
+  v_btn text;
+begin
+  for e in
+    select pe.id, pe.company_id, pe.site_id, pe.post_id, pe.attended_name, pe.attended_role::text as attended_role, pe.help_eta,
+           private.panic_off_duty(pe) as off_duty
+      from public.panic_events pe
+     where pe.closed_at is null and pe.attended_at is not null and pe.help_arrived_at is null and pe.help_eta <= now()
+       and pe.created_at > now() - interval '12 hours'
+     for update skip locked
+  loop
+    v_hm := private.hora(e.company_id, e.help_eta);
+    v_btn := case when e.site_id is null then '"Llegué"' else '"Llegué al sitio"' end;
+    update public.panic_events
+       set attended_by = null, attended_name = null, attended_at = null, help_eta = null,
+           escalated_at = case when e.off_duty then null else now() end, reopened_at = now(), reopen_count = reopen_count + 1
+     where id = e.id;
+    update public.alerts a
+       set severity = 'red', attend_state = 'tarde', attend_orig_sev = null
+     where a.source = 'panic' and a.source_id = e.id and a.resolved_at is null and a.case_state <> 'closed';
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'escalated',
+           'El pánico vuelve a sonar: ' || coalesce(e.attended_name, 'quien atendía')
+           || case when e.attended_role = 'monitoreo' then ' lo atendía a distancia y a las ' || v_hm || ' nadie había marcado ' || v_btn || '.'
+                   else ' dijo que llegaba a las ' || v_hm || ' y nadie marcó ' || v_btn || '.' end
+      from public.alerts a where a.source = 'panic' and a.source_id = e.id;
+    if not e.off_duty then
+      perform private.panic_case_to_admin(e.id, 'El pánico volvió a sonar: nadie marcó llegada antes de las ' || v_hm || '.');
+    end if;
+    if e.site_id is not null then
+      insert into public.site_log (id, company_id, site_id, post_id, author_name, author_label, category, body, happened_at)
+      values (gen_random_uuid(), e.company_id, e.site_id, e.post_id, 'Sistema', 'Sistema', 'panico',
+              'El pánico vuelve a sonar: nadie marcó llegada antes de las ' || v_hm, now());
+    end if;
+    begin
+      perform private.panic_ring(e.id, 'reopen');
+    exception when others then
+      perform private.server_error('panic_help_tick', sqlerrm);
+    end;
+    n := n + 1;
+  end loop;
+  return n;
+end $function$;
+revoke all on function private.panic_help_tick() from public, anon, authenticated;

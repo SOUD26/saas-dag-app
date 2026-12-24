@@ -148,7 +148,7 @@ pareja() {  # a, b, cruces
   q -c "set session_replication_role = replica" -c "update public.sites set active = false where company_id in (select co from cruces.caso where pareja = '$p')" \
     -c "update public.shifts set cancelled = true where company_id in (select co from cruces.caso where pareja = '$p')" \
     -c "update public.guard_sites set active = false where company_id in (select co from cruces.caso where pareja = '$p')" \
-    -c "update public.alerts set status = 'closed', closed_at = now() where status <> 'closed' and company_id in (select co from cruces.caso where pareja = '$p')" >/dev/null
+    -c "update public.alerts set case_state = 'closed', resolved_at = coalesce(resolved_at, now()) where case_state <> 'closed' and company_id in (select co from cruces.caso where pareja = '$p')" >/dev/null
 }
 if [ -n "${SOLO:-}" ]; then
   for x in $SOLO; do pareja "${x%:*}" "${x#*:}" "$CRUCES"; done

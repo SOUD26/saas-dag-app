@@ -1097,7 +1097,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   padding: const EdgeInsets.only(top: 6),
                   child: big(
                       _remote
-                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
+                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar ${view.ringsAgain}. Ahí el supervisor puede avisar que va.'
                           : view.arriveHelp,
                       15, w: FontWeight.w600),
                 ),

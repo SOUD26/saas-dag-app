@@ -127,7 +127,7 @@ declare
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
-    'private.cover_arrived_apply', 'private.panic_help_tick'];
+    'private.cover_arrived_apply', 'private.panic_case_to_admin'];
   -- R11 (sin ; de por medio: el título va en el mismo insert)
   pat_vacio constant text := 'insert into public\.alerts\M[^;]*''Puesto sin guarda''|v_title := ''Puesto sin guarda''';
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
@@ -187,7 +187,7 @@ begin
         and p.prosrc ~ '\malert_cause_over\M'));
 
   -- Todo reloj que sube una alerta le pregunta a la dueña. Las excepciones no son relojes de la causa: las toca una persona
-  -- (case_escalate, case_reopen, cover_release, cover_arrived_apply) o son del pánico, que nunca se congela (panic_help_tick).
+  -- (case_escalate, case_reopen, cover_release, cover_arrived_apply) o son del pánico, que nunca se congela (panic_case_to_admin).
   v := (select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
          where n.nspname in ('public', 'private') and p.prosrc ~* pat_sube and p.prosrc !~ '\malert_cause_over\M'
            and (n.nspname || '.' || p.proname) <> all (suben_sin_causa));

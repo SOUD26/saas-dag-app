@@ -37,6 +37,8 @@ end $f$;
 -- ¿Le sonó este pánico a esta persona?
 create function pg_temp.sono(ev uuid, u uuid) returns boolean language sql as $f$
   select exists (select 1 from public.push_outbox o where o.subject_id = ev and o.kind = 'panic' and o.user_id = u) $f$;
+create function pg_temp.veces(ev uuid, u uuid) returns int language sql as $f$
+  select count(*)::int from public.push_outbox o where o.subject_id = ev and o.kind = 'panic' and o.user_id = u $f$;
 -- Frase 5 del diagnóstico: nadie figura en un puesto de un sitio al que ya no está asignado, ni de un sitio apagado.
 create function pg_temp.fantasmas(co uuid) returns text language sql as $f$
   select string_agg(pr.full_name || ' en ' || sp.name, ', ')
@@ -69,7 +71,7 @@ declare
   tk_eva text := 'llave-prueba-eva';
   p uuid; p_ana uuid := gen_random_uuid(); p_fito uuid := gen_random_uuid(); p_gil uuid := gen_random_uuid();
   p_hugo uuid := gen_random_uuid();
-  rec uuid; uid uuid; r text := ''; v text; j jsonb; e public.panic_events%rowtype; n int; ok boolean;
+  rec uuid; uid uuid; r text := ''; v text; j jsonb; e public.panic_events%rowtype; n int; ok boolean; ok_b boolean; ok_d boolean;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Sin Sitio');
   foreach uid in array array[adm, sup1, sup2, mon, beto, ana, carlos, dani, eva, fito, gil, hugo, ivan, baja] loop
@@ -296,6 +298,61 @@ begin
   r := pg_temp.t(r, 'C9 monitoreo lo atiende y ya no suena a nadie más  [' || v || ']',
     v = 'sin error' and (select attended_by from public.panic_events where id = p_ana) = mon
     and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic') = n);
+
+  -- Alguien dijo que lo atendía y a la hora nadie marcó llegada (Isaac, 24 dic: "Primero sin Josselyn").
+  begin
+    declare
+      a1 int; a2 int; a3 int; s1 int; m1 int; caso1 text; caso2 text; ok1 boolean; ok2 boolean; ok4 boolean;
+    begin
+      a1 := pg_temp.veces(p_ana, adm); s1 := pg_temp.veces(p_ana, sup1); m1 := pg_temp.veces(p_ana, mon);
+      update public.panic_events set help_eta = now() - interval '1 minute' where id = p_ana;
+      perform private.panic_help_tick();
+      perform private.panic_admin_tick();
+      select a.case_state into caso1 from public.alerts a where a.source = 'panic' and a.source_id = p_ana;
+      ok1 := pg_temp.veces(p_ana, sup1) = s1 + 1 and pg_temp.veces(p_ana, mon) = m1 + 1 and pg_temp.veces(p_ana, adm) = a1
+        and (select x.escalated_at is null and x.attended_at is null from public.panic_events x where x.id = p_ana) and caso1 <> 'escalated';
+      ok4 := exists (select 1 from public.alert_messages am join public.alerts a on a.id = am.alert_id
+                      where a.source_id = p_ana and am.body like 'El pánico vuelve a sonar:%nadie había marcado "Llegué".');
+      -- A los 4 minutos todavía no; a los 6, sí, una vez, y ahí el caso pasa a la administración.
+      update public.panic_events set reopened_at = now() - interval '4 minutes' where id = p_ana;
+      perform private.panic_admin_tick();
+      a2 := pg_temp.veces(p_ana, adm);
+      update public.panic_events set reopened_at = now() - interval '6 minutes' where id = p_ana;
+      update private.alarm_rings set last_ring_at = now() - interval '6 minutes' where subject_id = p_ana;
+      perform private.panic_admin_tick();
+      perform private.panic_admin_tick();
+      a3 := pg_temp.veces(p_ana, adm);
+      select a.case_state into caso2 from public.alerts a where a.source = 'panic' and a.source_id = p_ana;
+      ok2 := a2 = a1 and a3 = a1 + 1 and caso2 = 'escalated'
+        and exists (select 1 from public.push_outbox o where o.subject_id = p_ana and o.user_id = adm
+                     and o.body = 'La ayuda no marcó llegada y nadie más lo atendió en 5 minutos. Abra la app.');
+      ok := ok1; ok_b := ok2; ok_d := ok4;
+      raise exception 'deshacer' using errcode = 'P0099';
+    end;
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C9a dijo que lo atendía y nadie marcó llegada: vuelve a sonar a supervisores y monitoreo, todavía no a la administración, y el caso no dice que subió', ok);
+  r := pg_temp.t(r, 'C9b cinco minutos después sin que nadie atienda: suena a la administración una vez, le dice por qué, y el caso pasa a ella', ok_b);
+  r := pg_temp.t(r, 'C9c el caso dice que nadie marcó "Llegué" (el botón que ve quien va por la persona)', ok_d);
+  begin
+    delete from public.device_tokens where user_id in (mon, sup1, sup2);
+    n := pg_temp.veces(p_ana, adm);
+    update public.panic_events set help_eta = now() - interval '1 minute' where id = p_ana;
+    perform private.panic_help_tick();
+    ok := pg_temp.veces(p_ana, adm) = n + 1 and (select x.escalated_at is not null from public.panic_events x where x.id = p_ana)
+      and exists (select 1 from public.alerts a where a.source_id = p_ana and a.case_state = 'escalated');
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C9d si en ese momento no hay supervisores ni monitoreo conectados, a la administración le suena de una vez', ok);
+  begin
+    -- El mismo caso en un pánico de sitio no cambia: vuelve a sonar a todos de una vez, también a la administración.
+    update public.panic_events set site_id = (select x.id from public.sites x where x.company_id = co order by x.id limit 1), help_eta = now() - interval '1 minute' where id = p_ana;
+    n := pg_temp.veces(p_ana, adm);
+    perform private.panic_help_tick();
+    ok := pg_temp.veces(p_ana, adm) = n + 1
+      and exists (select 1 from public.alerts a where a.source_id = p_ana and a.case_state = 'escalated');
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C9e el pánico de un sitio sigue igual: vuelve a sonar a todos de una vez', ok);
 
   -- Por la llave, con el teléfono bloqueado y sin señal, con GPS al apretar.
   perform pg_temp.anon();

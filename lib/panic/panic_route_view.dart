@@ -34,8 +34,13 @@ class PanicRouteView {
   /// Botón de llegada: en ruta se llega junto a la persona, no a un sitio.
   String get arriveButton => route ? 'LLEGUÉ' : 'LLEGUÉ AL SITIO';
 
+  /// A quién le vuelve a sonar si nadie marca la llegada. El de un guarda que no está de turno no despierta de una vez al
+  /// administrador (Isaac, 24 dic); cuándo le toca lo decide el servidor (`private.panic_ring`).
+  String get ringsAgain =>
+      offDuty ? 'a supervisores y monitoreo y, si nadie lo atiende, después al administrador' : 'a todos';
+
   String get arriveHelp => route
-      ? 'Al llegar junto a $firstName toque "LLEGUÉ". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.'
+      ? 'Al llegar junto a $firstName toque "LLEGUÉ". Si nadie lo marca en 10 min, el pánico vuelve a sonar $ringsAgain.'
       : 'Al llegar toque "LLEGUÉ AL SITIO". Si nadie lo marca en 10 min, el pánico vuelve a sonar a todos.';
 
   /// Adónde ir. En ruta: la posición MÁS RECIENTE de la persona (`pos_*`), no la de cuando apretó; el sitio no existe.

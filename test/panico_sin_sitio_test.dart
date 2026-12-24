@@ -66,6 +66,10 @@ void main() {
 
     test('el SOS en ruta del supervisor y el pánico de un sitio no cambian', () {
       final ruta = PanicRouteView(_sos(role: 'supervisor'));
+      // Quién vuelve a escuchar la alarma si nadie marca la llegada: solo cambia en el guarda que no está de turno.
+      expect(PanicRouteView(_sos()).arriveHelp,
+          'Al llegar junto a Ana toque "LLEGUÉ". Si nadie lo marca en 10 min, el pánico vuelve a sonar a supervisores y monitoreo y, si nadie lo atiende, después al administrador.');
+      expect(ruta.arriveHelp, endsWith('el pánico vuelve a sonar a todos.'));
       expect([ruta.offDuty, ruta.heading, ruta.place], [false, 'SOS DEL SUPERVISOR', 'En ruta']);
       final sitio = PanicRouteView({'site_id': 's1', 'sites': {'name': 'Portal'}, 'sender_role': 'guard'});
       expect([sitio.offDuty, sitio.heading, sitio.place], [false, 'PÁNICO', 'Portal']);
