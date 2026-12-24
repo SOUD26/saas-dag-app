@@ -75,6 +75,19 @@ begin
 end $$;
 revoke all on function private.site_posts_lock(uuid) from public, anon, authenticated;
 
+-- Lo mismo para un reloj, que no espera por nadie: toma las filas que estén libres y dice si las tomó todas.
+create or replace function private.site_posts_try_lock(p_site uuid) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_got int;
+begin
+  select count(*) into v_got
+    from (select sp.id from public.site_posts sp where sp.site_id = p_site order by sp.id for update skip locked) x;
+  return v_got = (select count(*) from public.site_posts sp where sp.site_id = p_site);
+end $$;
+revoke all on function private.site_posts_try_lock(uuid) from public, anon, authenticated;
+
 -- ───────────────────────── 2. Con un puesto en la mano no se le quita el sitio ni se apaga el sitio ─────────────────────────
 -- Va en la tabla para que valga por todas las puertas: set_site_guards, set_guard_sites, save_site, el panel y cualquier
 -- escritura directa. Cuenta también el puesto vencido: ese turno se cierra primero ("Cerrar turno"), que es lo que deja
@@ -702,7 +715,9 @@ grant execute on function public.panic_lane_info(uuid) to authenticated;
 -- Misma función (20261224021700). Solo cambia a quién le pregunta si la persona sigue en un puesto de ese sitio: antes
 -- miraba las actas por su cuenta; ahora le pregunta a private.guard_post_held, la misma del candado de arriba. Así el
 -- reloj nunca intenta quitar una asignación que el candado va a rechazar (también espera a quien llegó a cubrir y no
--- ha recibido).
+-- ha recibido). Y toma primero los puestos del sitio y después la asignación, en el mismo orden que quien manda a cubrir
+-- (el puesto y después la asignación): al revés se cruzaban (prueba dos_conexiones/enviado_a_la_vez.sh, P1). Si alguien
+-- tiene tomado un puesto de ese sitio justo ahora, lo deja para el minuto siguiente.
 -- barrera: quita líneas de private.temp_assign_tick: deja de leer private.post_occupants por su cuenta; "sigue en un puesto de ese sitio" lo responde private.guard_post_held, que además cuenta a quien cubre y ya llegó
 create or replace function private.temp_assign_tick() returns integer
 language plpgsql security definer set search_path = '' as $$
@@ -714,6 +729,9 @@ begin
             where a.ended_at is null and a.valid_until <= now() and private.temp_assign_until(a.id) <= now()
             order by a.guard_id, a.site_id, a.id
   loop
+    if not private.site_posts_try_lock(t.site_id) then
+      continue;
+    end if;
     -- Primero la fila y después mirar si hay otro envío: si lo están mandando otra vez justo ahora, esa fila está tomada y se
     -- deja para el minuto siguiente (el reloj no espera por nadie).
     perform 1 from public.guard_sites g where g.guard_id = t.guard_id and g.site_id = t.site_id for update skip locked;
