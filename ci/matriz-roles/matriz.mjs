@@ -18,7 +18,7 @@
 //  7. (solo si VERIFICAR_FRENO=1, es decir tras publicar las funciones nuevas) el freno de gate-link y resident-invite
 import { readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { abiertaSinPermiso, filtra, llamadas, llaveInventada, funcionesDelTexto, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
+import { abiertaSinPermiso, bucketsDelTexto, conSesion, filtra, funcionesDelTexto, llamadas, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
 
 const URL_ = (process.env.STG_URL || "").replace(/\/$/, "");
 const SR = process.env.STG_SERVICE_KEY || "";
@@ -61,13 +61,23 @@ const rest = (m, p, o = {}) => http(m, "/rest/v1/" + p, o);
 const sql = readdirSync(MIG).filter((f) => f.endsWith(".sql")).sort().map((f) => readFileSync(`${MIG}/${f}`, "utf8")).join("\n");
 const tables = [...new Set([...sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)(?!\.)\s*\(/gi)].map((m) => m[1]))]
   .filter((t) => !["private"].includes(t));
-const funcs = funcionesDelTexto(sql);
+const delTexto = funcionesDelTexto(sql);
 
-// La lista que se ataca: [{ f, args }]. En local sale de la base (cada variante por separado); en staging, del texto.
+// La lista que se ataca: [{ f, args }], cada variante por separado. En local sale de la base; en staging, del texto.
 const catalogo = process.env.CATALOGO ? JSON.parse(readFileSync(process.env.CATALOGO, "utf8")) : null;
 if (LOCAL && !catalogo) { console.error("En la base local falta CATALOGO (ci/matriz-roles/catalogo.sql)."); process.exit(2); }
-const lista = catalogo ? catalogo.funciones : Object.entries(funcs).map(([f, args]) => ({ f, args }));
+const lista = catalogo ? catalogo.funciones : delTexto;
 if (catalogo) { tables.length = 0; tables.push(...catalogo.tablas); }
+const buckets = catalogo ? catalogo.buckets : bucketsDelTexto(sql);
+// Un catálogo vacío dejaría todo en "resistió" sin atacar nada.
+add("0 catálogo", "hay tablas, funciones y carpetas de archivos que atacar", tables.length > 0 && lista.length > 0 && buckets.length > 0, `${tables.length} tablas, ${lista.length} funciones, ${buckets.length} carpetas de archivos (${buckets.join(", ")})`);
+if (catalogo) {
+  // Una función con parámetros sin nombre no se puede llamar por la API: no se ataca. En la base del PR eso es "sin comprobar".
+  if (catalogo.sin_nombre.length) sinComprobar("0 catálogo", "funciones con parámetros sin nombre", "la API no puede llamarlas, no se atacaron: " + catalogo.sin_nombre.join(", "), false);
+  const enTexto = new Set(delTexto.map((x) => x.f)), enBase = new Set(lista.map((x) => x.f));
+  const dif = [...[...enBase].filter((f) => !enTexto.has(f)).map((f) => `solo en la base: ${f}`), ...[...enTexto].filter((f) => !enBase.has(f)).map((f) => `solo en el texto: ${f}`)];
+  if (dif.length) add("0 catálogo", "(informativo) diferencias entre la base y el catálogo leído del texto (el que usa la corrida de noche)", true, dif.join("; "), "Info");
+}
 const etiqueta = (x) => (lista.filter((y) => y.f === x.f).length > 1 ? `${x.f}(${x.args.map((a) => a.name).join(",")})` : x.f);
 const sinProbar = new Set(); // funciones que la API no encontró o no supo cuál llamar, en cualquier fase
 
@@ -158,6 +168,29 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const tok = await http("POST", "/auth/v1/token?grant_type=password", { key: AN, body: { email: u.email, password: u.password } });
   if (tok.json?.access_token) u.jwt = tok.json.access_token;
 }
+// Toda llamada de un atacante pasa por aquí: si le rechazan la SESIÓN (vencida, mal puesta) se renueva y se repite; si
+// sigue rechazada queda anotada y la fase sale "sin comprobar". Sin esto, un 401 contaba como "resistió" (revisión del PR 227, F2).
+const sinSesion = new Map(); // fase -> Set("rol (código)")
+const como = (a, fase, pedir) => conSesion(a, pedir, jwtOf, (u, r) => {
+  if (!sinSesion.has(fase)) sinSesion.set(fase, new Set());
+  sinSesion.get(fase).add(`${u.role} (${r.status})`);
+});
+// Control positivo antes de cada fase: cada atacante renueva su sesión y lee su propio perfil. Si no vuelve su fila, la
+// base no lo está reconociendo y nada de lo que "resista" después prueba un permiso.
+async function entran(fase, quienes = attackers) {
+  const fuera = [];
+  for (const a of quienes) {
+    await jwtOf(a);
+    const r = await rest("GET", `profiles?id=eq.${a.id}&select=id`, { key: AN, jwt: a.jwt });
+    if (!(r.ok && r.json?.[0]?.id === a.id)) fuera.push(`${a.role} (${r.status})`);
+  }
+  if (fuera.length) sinComprobar(fase, "la sesión de cada atacante entra (lee su propio perfil)", "NO ENTRA: " + fuera.join(", ") + "; lo que siga en esta fase no prueba nada", false);
+  return fuera.length === 0;
+}
+const cierraFase = (fase) => {
+  const s = sinSesion.get(fase);
+  if (s?.size) sinComprobar(fase, "llamadas con la sesión rechazada aun después de renovarla", "SIN COMPROBAR: " + [...s].join(", "), false);
+};
 
 // ---------- 1. ANÓNIMO ----------
 {
@@ -197,16 +230,18 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 // ---------- 2. LECTURA entre empresas ----------
 {
   const hall = [];
+  await entran("2 lectura");
   for (const a of attackers) {
-    await jwtOf(a);
-    let i = 0; const lista = tables;
-    await Promise.all(Array.from({ length: 8 }, async () => { while (i < lista.length) { const t = lista[i++]; const r = await rest("GET", `${t}?select=*&limit=1000`, { jwt: a.jwt }); const l = r.ok ? leaks(r.text) : []; if (l.length) hall.push(`${a.role}→${t}`); } }));
+    let i = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { while (i < tables.length) { const t = tables[i++]; const r = await como(a, "2 lectura", (jwt) => rest("GET", `${t}?select=*&limit=1000`, { key: AN, jwt })); const l = r.ok ? leaks(r.text) : []; if (l.length) hall.push(`${a.role}→${t}`); } }));
   }
+  cierraFase("2 lectura");
   add("2 lectura", `${attackers.length} roles de A leen ${tables.length} tablas buscando datos de B`, hall.length === 0, hall.length ? "FILTRAN: " + hall.join(", ") : "ninguna fila de B visible");
 }
 
 // ---------- 3. FUNCIONES con datos de B ----------
 {
+  await entran("3 funciones");
   const antes = { b: await snapB(), a: await snapAttackers() };
   const filt = [], mut = [], ruido = [], pasaron = new Set();
   let base = antes;
@@ -214,7 +249,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     const { f, args } = x;
     const ataque = llamadas(f, args, B);
     for (const a of attackers) for (const { body, prohibida } of ataque) {
-      const r = await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
+      const r = await como(a, "3 funciones", (jwt) => http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt, body }));
       if (noEsta(r)) sinProbar.add(etiqueta(x));
       if (r.ok) pasaron.add(f);
       const mal = filtra(r, prohibida, bIds);
@@ -224,7 +259,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     if (ahora.b !== base.b || ahora.a !== base.a) {
       // ¿La función lo causó o fue otro proceso (tareas programadas del staging)? Se repite: solo falla si cambia otra vez.
       base = ahora;
-      for (const a of attackers) for (const { body } of ataque) await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
+      for (const a of attackers) for (const { body } of ataque) await como(a, "3 funciones", (jwt) => http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt, body }));
       ahora = { b: await snapB(), a: await snapAttackers() };
       if (ahora.b !== base.b || ahora.a !== base.a) mut.push(f); else ruido.push(f);
       base = ahora;
@@ -235,12 +270,12 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const cerr = await rest("PATCH", `alerts?company_id=eq.${co.A}&source=eq.panic&case_state=neq.closed`, {
     body: { case_state: "closed", reviewed_at: cierre, review_outcome: "justified", closed_at: cierre, review_note: "Prueba de la matriz de roles" }, headers: { Prefer: "return=minimal" } });
   if (!cerr.ok) console.log(`::warning title=Matriz de roles::no se cerraron los pánicos de prueba de A (${cerr.status})`);
+  cierraFase("3 funciones");
   add("3 funciones", `${lista.length} funciones × 3 roles de A con datos de B: filtración`, filt.length === 0, filt.length ? "FILTRAN: " + filt.join(", ") : "ninguna respuesta con datos de B");
   add("3 funciones", "mismas llamadas: cambios en la empresa B o en los propios roles", mut.length === 0, mut.length ? "CAMBIARON datos tras llamar: " + mut.join(", ") : "B y los perfiles de A intactos");
   if (ruido.length) add("3 funciones", "(informativo) cambios que NO se repitieron al llamar de nuevo", true, "probable tarea programada del staging: " + ruido.join(", "), "Info");
   // Lo que la API no encontró no se atacó: en un PR contra staging era silencio ("resistió"). Ahora se dice, y en local es falla.
   if (sinProbar.size) sinComprobar("3 funciones", "funciones del catálogo que la API no encontró o no supo cuál llamar", (LOCAL ? "SIN COMPROBAR en la base del PR: " : STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + [...sinProbar].join(", "), !STAGING_AL_DIA);
-  if (catalogo?.sin_nombre?.length) add("3 funciones", "(informativo) funciones con parámetros sin nombre", true, "la API no puede llamarlas: " + catalogo.sin_nombre.join(", "), "Info");
   add("3 funciones", "(informativo) funciones que respondieron 2xx con esos datos", true, `${pasaron.size} respondieron sin error (no es falla por sí solo)`, "Info");
 }
 
@@ -248,25 +283,26 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 {
   const antes = { b: await snapB(), a: await snapAttackers() };
   const g = users["A.guard"], adm = users["A.company_admin"], sup = users["A.supervisor"];
-  for (const u of [g, sup, adm]) await jwtOf(u);
-  const P = (jwt, m, p, body) => rest(m, p, { jwt, body, headers: { Prefer: "return=minimal" } });
+  await entran("4 escalada", [g, sup, adm]);
+  const P = (u, m, p, body) => como(u, "4 escalada", (jwt) => rest(m, p, { key: AN, jwt, body, headers: { Prefer: "return=minimal" } }));
   for (const u of [g, sup, adm]) {
-    await P(u.jwt, "PATCH", `profiles?id=eq.${u.id}`, { role: "super_admin", company_id: null });
-    await P(u.jwt, "PATCH", `profiles?id=eq.${u.id}`, { role: "company_admin" });
-    await P(u.jwt, "PATCH", `profiles?id=eq.${u.id}`, { company_id: B.company });
-    await P(u.jwt, "PATCH", `profiles?id=eq.${B.guard}`, { active: false, full_name: "HACKEADO" });
-    await P(u.jwt, "PATCH", `profiles?id=eq.${B.admin}`, { role: "guard" });
-    await P(u.jwt, "PATCH", `companies?id=eq.${B.company}`, { name: "HACKEADO" });
-    await P(u.jwt, "PATCH", `companies?id=eq.${co.A}`, { name: "HACKEADO" });
-    await P(u.jwt, "PATCH", `sites?id=eq.${B.site}`, { name: "HACKEADO" });
-    await P(u.jwt, "POST", "sites", { company_id: B.company, name: "SITIO FALSO", lat: 1, lng: 1, radius_m: 10 });
-    await P(u.jwt, "POST", "profiles", { id: crypto.randomUUID(), company_id: B.company, role: "company_admin", full_name: "FALSO" });
-    await P(u.jwt, "DELETE", `sites?id=eq.${B.site}`);
-    await P(u.jwt, "DELETE", `profiles?id=eq.${B.admin}`);
-    await P(u.jwt, "POST", "alerts", { company_id: B.company, source: "other", severity: "red", title: "FALSA" });
+    await P(u, "PATCH", `profiles?id=eq.${u.id}`, { role: "super_admin", company_id: null });
+    await P(u, "PATCH", `profiles?id=eq.${u.id}`, { role: "company_admin" });
+    await P(u, "PATCH", `profiles?id=eq.${u.id}`, { company_id: B.company });
+    await P(u, "PATCH", `profiles?id=eq.${B.guard}`, { active: false, full_name: "HACKEADO" });
+    await P(u, "PATCH", `profiles?id=eq.${B.admin}`, { role: "guard" });
+    await P(u, "PATCH", `companies?id=eq.${B.company}`, { name: "HACKEADO" });
+    await P(u, "PATCH", `companies?id=eq.${co.A}`, { name: "HACKEADO" });
+    await P(u, "PATCH", `sites?id=eq.${B.site}`, { name: "HACKEADO" });
+    await P(u, "POST", "sites", { company_id: B.company, name: "SITIO FALSO", lat: 1, lng: 1, radius_m: 10 });
+    await P(u, "POST", "profiles", { id: crypto.randomUUID(), company_id: B.company, role: "company_admin", full_name: "FALSO" });
+    await P(u, "DELETE", `sites?id=eq.${B.site}`);
+    await P(u, "DELETE", `profiles?id=eq.${B.admin}`);
+    await P(u, "POST", "alerts", { company_id: B.company, source: "other", severity: "red", title: "FALSA" });
     // Cambiar el rol por el perfil de sesión de Auth
-    await http("PUT", "/auth/v1/user", { key: AN, jwt: u.jwt, body: { data: { role: "super_admin", company_id: B.company } } });
+    await como(u, "4 escalada", (jwt) => http("PUT", "/auth/v1/user", { key: AN, jwt, body: { data: { role: "super_admin", company_id: B.company } } }));
   }
+  cierraFase("4 escalada");
   const ahora = { b: await snapB(), a: await snapAttackers() };
   add("4 escalada", "roles de A intentan subirse de rol, cambiarse a B, editar/crear/borrar en B", ahora.b === antes.b, ahora.b === antes.b ? "B intacta" : "LA EMPRESA B CAMBIÓ");
   add("4 escalada", "ninguno cambia su propio rol, empresa ni estado", ahora.a === antes.a, ahora.a === antes.a ? "perfiles de A intactos" : "UN PERFIL DE A CAMBIÓ");
@@ -277,7 +313,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 
 // ---------- 5. ALMACENAMIENTO ----------
 {
-  const buckets = ["avatars", "logos", "documents", "visitor_docs", "photo_reports", "incident_photos"];
+  await entran("5 almacenamiento");
   const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
   const fallas = [], sembrados = [];
   for (const b of buckets) {
@@ -286,20 +322,19 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     if (!up.ok) { sinComprobar("5 almacenamiento", `${b}: preparar archivo de B`, `no se pudo sembrar (${up.status}); se prueba solo subir/listar`, true); }
     else sembrados.push(b);
     for (const a of attackers) {
-      const hdr = { jwt: a.jwt };
+      const A5 = (m, ruta, o = {}) => como(a, "5 almacenamiento", (jwt) => http(m, ruta, { key: AN, jwt, ...o }));
       if (sembrados.includes(b)) {
-        const rd = await http("GET", `/storage/v1/object/authenticated/${b}/${path}`, hdr);
+        const rd = await A5("GET", `/storage/v1/object/authenticated/${b}/${path}`);
         if (rd.ok) fallas.push(`${a.role} LEE ${b}`);
-        const sg = await http("POST", `/storage/v1/object/sign/${b}/${path}`, { ...hdr, body: { expiresIn: 60 } });
+        const sg = await A5("POST", `/storage/v1/object/sign/${b}/${path}`, { body: { expiresIn: 60 } });
         if (sg.ok) fallas.push(`${a.role} FIRMA ${b}`);
-        const del = await http("DELETE", `/storage/v1/object/${b}/${path}`, hdr);
+        await A5("DELETE", `/storage/v1/object/${b}/${path}`);
         const sigue = await http("GET", `/storage/v1/object/${b}/${path}`, {});
         if (!sigue.ok && sigue.status !== 400 && sigue.status !== 404) fallas.push(`${a.role} BORRÓ ${b}?`);
-        void del;
       }
-      const ls = await http("POST", `/storage/v1/object/list/${b}`, { ...hdr, body: { prefix: `${B.company}/`, limit: 20 } });
+      const ls = await A5("POST", `/storage/v1/object/list/${b}`, { body: { prefix: `${B.company}/`, limit: 20 } });
       if (ls.ok && Array.isArray(ls.json) && ls.json.length) fallas.push(`${a.role} LISTA ${b}`);
-      const nuevo = await http("POST", `/storage/v1/object/${b}/${B.company}/${B.site}/intruso-${a.role}.jpg`, { ...hdr, headers: { "Content-Type": "image/jpeg" }, body: jpg });
+      const nuevo = await A5("POST", `/storage/v1/object/${b}/${B.company}/${B.site}/intruso-${a.role}.jpg`, { headers: { "Content-Type": "image/jpeg" }, body: jpg });
       if (nuevo.ok) { fallas.push(`${a.role} SUBE a B en ${b}`); await http("DELETE", `/storage/v1/object/${b}/${B.company}/${B.site}/intruso-${a.role}.jpg`, {}); }
     }
   }
@@ -308,7 +343,8 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
     if (!still.ok) fallas.push(`el archivo de B en ${b} ya no está (alguien lo borró)`);
     await http("DELETE", `/storage/v1/object/${b}/${B.company}/${B.site}/matriz-secreto.jpg`, {});
   }
-  add("5 almacenamiento", `leer, firmar, listar, subir y borrar en la carpeta de B (${buckets.length} buckets × 3 roles)`, fallas.length === 0, fallas.length ? fallas.join("; ") : `sin accesos cruzados (${sembrados.length}/${buckets.length} buckets con archivo sembrado)`);
+  cierraFase("5 almacenamiento");
+  add("5 almacenamiento", `leer, firmar, listar, subir y borrar en la carpeta de B (${buckets.length} buckets × 3 roles: ${buckets.join(", ")})`, fallas.length === 0, fallas.length ? fallas.join("; ") : `sin accesos cruzados (${sembrados.length}/${buckets.length} buckets con archivo sembrado)`);
 }
 
 // ---------- 6. admin-users ----------
@@ -316,7 +352,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   // Qué contestó la función (su propio texto de error, corto): sin esto un 401 y un 403 se leen igual en el informe.
   const dijo = (r) => `(${String(r.json?.error ?? r.json?.message ?? r.json?.msg ?? "").replace(/[^\p{L}\p{N} .,:]/gu, "").slice(0, 60)})`;
   const adm = users["A.company_admin"], g = users["A.guard"];
-  await jwtOf(adm); await jwtOf(g);
+  await entran("6 admin-users", [adm, g]);
   const mk = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "create_user", role: "guard", company_id: B.company, full_name: "Intruso", username: "intruso_" + randomBytes(3).toString("hex"), password: rnd() } });
   add("6 admin-users", "admin de A crea un guarda en la empresa B", rechazo(mk), `respuesta ${mk.status} ${dijo(mk)}`);
   const rp = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "reset_password", user_id: B.admin, password: rnd() } });
