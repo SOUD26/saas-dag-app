@@ -12,6 +12,8 @@
 -- Causa 2. El permiso del enviado en el sitio (R12) dependía del interruptor "inicio estricto", que es de otra cosa (GPS y
 --    teléfono al iniciar), y si fallaba el error se perdía. Ahora se da siempre y, si no se puede dar, no se manda a nadie.
 --    Además vencía con la hora del PRIMER envío: ahora lo dice private.temp_assign_until, y uno vencido no se lleva al vigente.
+-- Causa 3. A quien se le dijo "Ya no vaya" le quedaba ese permiso y podía recibir y sacar al que está. Ahora lo dice
+--    private.cover_called_off y lo aplica la única puerta para recibir un puesto (private.submit_handover_do).
 -- Capa: SQL. No cambia tablas, columnas ni permisos de lectura.
 
 -- El corte de un turno: lo que su guarda hizo ANTES de esta hora es de otra estadía, aunque haya quedado anotado en él.
@@ -237,6 +239,316 @@ begin
   v_tmp := private.temp_assign_tick();
   return jsonb_build_object('ubicacion', v_loc, 'temporales', v_tmp, 'fin_de_turno', v_end,
                             'falta_guarda', v_short, 'liberados', v_rel, 'sin_turno', v_noshift);
+end $function$;
+
+-- ¿A este guarda ya se le avisó "Ya no vaya" a este puesto? Devuelve la hora del aviso, o null si puede recibirlo.
+-- (Isaac, 24 dic 2026.) Causa: el aviso terminaba su cobertura, pero al recibir el servidor solo miraba si está asignado al
+-- sitio, y el permiso del enviado sigue vivo hasta 2 h después del turno: llegaba igual, recibía y sacaba al que estaba.
+--   Manda su último envío a ESE puesto: si lo mandan otra vez, ese envío nuevo manda. De los demás puestos no dice nada.
+--   Se le avisó cuando mandaron a otro en su lugar o cuando el puesto quedó completo sin él. Si él mismo dijo "No puedo
+--   llegar", nadie le quitó el puesto: no aplica.
+--   No aplica si ya había llegado cuando le avisaron (llegada marcada, inicio de turno o entrada escaneada en ese sitio, o la
+--   recepción tocada antes, aunque entre después), si ya tiene el puesto, ni si tiene su propio turno cargado ahí a esa hora.
+--   Al guarda fijo del sitio le dura lo que dure el turno que iba a cubrir; a quien vino de otro sitio, lo que dure su permiso.
+create or replace function private.cover_called_off(p_guard uuid, p_post uuid, p_at timestamptz) returns timestamptz
+language sql stable security definer set search_path = '' as $$
+  select t.told
+    from public.site_posts sp
+    left join public.guard_sites gs on gs.site_id = sp.site_id and gs.guard_id = p_guard and gs.active
+    cross join lateral (
+      select e.id, e.shift_id, e.happened_at
+        from public.shift_events e
+        join public.shifts sh on sh.id = e.shift_id
+        cross join lateral (select private.shift_post(sh.id) as post) o
+       where e.event = 'covered' and e.site_id = sp.site_id and e.covered_by = p_guard and e.cover_kind = 'guard'
+         and coalesce(o.post = p_post, true) and (coalesce(gs.temp, false) or sh.ends_at > p_at)
+       order by e.happened_at desc limit 1) e
+    cross join lateral (
+      select min(x.happened_at) as told from public.shift_events x
+       where x.event = 'cover_ended' and x.ref_id = e.id and x.actor_id is distinct from p_guard
+          or x.event = 'covered' and x.shift_id = e.shift_id and x.happened_at > e.happened_at and x.covered_by is distinct from p_guard) t
+   where sp.id = p_post and t.told < p_at
+     and not exists (select 1 from public.shift_events a
+                      where a.event = 'cover_arrived' and a.ref_id = e.id and a.happened_at <= t.told)
+     and not exists (select 1 from public.shift_verifications v
+                      where v.guard_id = p_guard and v.site_id = sp.site_id and v.kind = 'shift_start'
+                        and (v.within_perimeter or v.location_state in ('pending', 'confirmed') or private.site_without_gps(sp.site_id))
+                        and coalesce(v.happened_at, v.created_at) between e.happened_at and t.told)
+     and not exists (select 1 from private.site_entry_scans q
+                      where q.user_id = p_guard and q.site_id = sp.site_id and not q.clock_bad
+                        and q.happened_at between e.happened_at and t.told)
+     and not exists (select 1 from private.post_guards(p_post) g where g.guard_id = p_guard and g.reception_id is not null and g.counts)
+     and not exists (select 1 from public.shifts s
+                      where s.guard_id = p_guard and s.site_id = sp.site_id and not coalesce(s.cancelled, false)
+                        and coalesce(s.notes, '') not like 'Cobertura:%'
+                        and p_at between private.arrival_from(s.starts_at) and s.ends_at
+                        and coalesce(private.shift_post(s.id) = p_post, true))
+$$;
+revoke all on function private.cover_called_off(uuid, uuid, timestamptz) from public, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.submit_handover_do(p_post_id uuid, p_kind text, p_items jsonb, p_note text, p_device_id uuid, p_shift_id uuid, p_orders_seen boolean, p_lat double precision, p_lng double precision, p_client_id uuid, p_at timestamp with time zone, p_offline boolean)
+ RETURNS TABLE(r_id uuid, r_result text, r_severity text, r_detail text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role public.app_role := private.user_role();
+  v_post public.site_posts%rowtype;
+  v_site public.sites%rowtype;
+  v_prev public.post_handovers%rowtype;
+  v_compare uuid;
+  v_related uuid;
+  v_no_delivery boolean := false;
+  v_id uuid;
+  v_expected int;
+  v_given int;
+  rec record;
+  v_status text;
+  v_counted int;
+  v_note text;
+  v_exp_status text;
+  v_exp_count int;
+  v_base int;
+  v_worse boolean;
+  v_diff boolean;
+  v_item_sev text;
+  v_sev text;
+  v_mismatch boolean := false;
+  v_issues boolean := false;
+  v_weapon boolean := false;
+  v_license boolean;
+  v_lines text[] := '{}';
+  v_desc text;
+  v_title text;
+  v_result text;
+  v_off timestamptz;
+begin
+  if p_kind is null or p_kind not in ('delivery', 'reception', 'inventory') then
+    raise exception 'tipo de acta inválido' using errcode = '22023';
+  end if;
+  -- Un acta a la vez por puesto.
+  select * into v_post from public.site_posts where id = p_post_id and active for update;
+  if not found then
+    raise exception 'puesto no encontrado' using errcode = '42501';
+  end if;
+  select * into v_site from public.sites where id = v_post.site_id;
+
+  if p_kind in ('delivery', 'reception') then
+    if v_role is distinct from 'guard' or not v_site.active or not exists (
+         select 1 from public.guard_sites gs
+         where gs.site_id = v_site.id and gs.guard_id = v_uid and gs.active) then
+      raise exception 'guarda no asignado a este sitio' using errcode = '42501';
+    end if;
+    -- A quien se le avisó "Ya no vaya" y no había llegado, este puesto ya no le toca. Se pregunta con el puesto tomado (for
+    -- update, arriba): si en ese instante lo recibe otro, uno de los dos espera y decide con lo que hizo el otro.
+    if p_kind = 'reception' then
+      v_off := private.cover_called_off(v_uid, p_post_id, coalesce(p_at, clock_timestamp()));
+      if v_off is not null then
+        raise exception 'a las % se le avisó que ya no fuera a cubrir: % ya no le toca. Si lo necesitan ahí, tienen que mandarlo otra vez',
+          private.hora(v_site.company_id, v_off), v_post.name using errcode = '22023';
+      end if;
+    end if;
+  elsif not coalesce(private.is_admin_of(v_site.company_id)
+                     or (v_role = 'supervisor' and private.sees_site(v_site.id)), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if p_device_id is not null and not exists (
+       select 1 from public.devices d where d.id = p_device_id and d.site_id = v_site.id and d.active) then
+    raise exception 'teléfono no vinculado a este sitio' using errcode = '42501';
+  end if;
+  if p_shift_id is not null and not exists (
+       select 1 from public.shifts s where s.id = p_shift_id and s.site_id = v_site.id and s.guard_id = v_uid) then
+    raise exception 'turno inválido' using errcode = '22023';
+  end if;
+
+  -- Cada implemento activo del puesto debe venir exactamente una vez.
+  if p_items is null or jsonb_typeof(p_items) <> 'array' then
+    raise exception 'lista de implementos inválida' using errcode = '22023';
+  end if;
+  select count(*) into v_expected from public.site_implements where post_id = p_post_id and active;
+  select count(distinct si.id) into v_given
+    from jsonb_array_elements(p_items) as x(item)
+    join public.site_implements si
+      on si.id = private.try_uuid(x.item ->> 'implement_id') and si.post_id = p_post_id and si.active;
+  if v_given <> v_expected or jsonb_array_length(p_items) <> v_expected then
+    raise exception 'la lista de implementos está incompleta o no corresponde al puesto' using errcode = '22023';
+  end if;
+
+  -- ¿Contra qué se compara una recepción?
+  if p_kind = 'reception' and v_post.guards_on_duty > 1 then
+    -- Cupo mayor a 1: si ya lo tiene, nada; si está lleno, reemplaza al que lleva más tiempo (sin entrega);
+    -- si hay lugar libre, se compara con la última entrega del puesto.
+    if exists (select 1 from private.post_occupants(p_post_id) oc where oc.guard_id = v_uid) then
+      null;
+    elsif (select count(*) from private.post_occupants(p_post_id) oc where oc.guard_id <> v_uid)
+          >= v_post.guards_on_duty then
+      v_no_delivery := true;
+      select oc.guard_id into v_related from private.post_occupants(p_post_id) oc
+       where oc.guard_id <> v_uid order by oc.since asc limit 1;
+    else
+      select * into v_prev from public.post_handovers
+       where post_id = p_post_id and kind in ('delivery', 'inventory') and created_at > now() - interval '15 days'
+       order by created_at desc, id desc limit 1;
+      if found then
+        v_compare := v_prev.id;
+        v_related := v_prev.actor_id;
+      end if;
+    end if;
+  end if;
+  select * into v_prev from public.post_handovers
+   where post_id = p_post_id order by created_at desc, id desc limit 1;
+  if found and p_kind = 'reception' and v_post.guards_on_duty = 1 then
+    if v_prev.kind = 'reception' and v_prev.actor_id = v_uid then
+      null;                               -- vuelve a recibir el mismo guarda: solo cuenta lo que empeoró
+    elsif v_prev.kind = 'reception' then
+      v_no_delivery := true;              -- el turno anterior recibió y nunca entregó
+      v_related := v_prev.actor_id;
+    else
+      v_compare := v_prev.id;             -- entrega (o inventario) más reciente
+      v_related := v_prev.actor_id;
+    end if;
+  end if;
+
+  perform set_config('app.in_handover', 'on', true);
+
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, shift_id, device_id,
+                                     compared_to, orders_seen_at, note, lat, lng, created_at,
+                                     client_id, happened_at, offline)
+  values (v_site.company_id, v_site.id, p_post_id, p_kind, v_uid, p_shift_id, p_device_id, v_compare,
+          case when p_orders_seen then coalesce(v_post.orders_updated_at, now()) end,
+          left(private.norm_text(p_note), 1000), p_lat, p_lng, clock_timestamp(),
+          p_client_id, p_at, p_offline)
+  returning id into v_id;
+
+  for rec in
+    select si.id, si.status as cur_status, si.quantity, si.last_counted, si.label, si.serial,
+           t.name as type_name, t.severity as type_sev, t.tracking, t.needs_weapon_license,
+           x.item
+    from public.site_implements si
+    join public.implement_types t on t.id = si.type_id
+    join jsonb_array_elements(p_items) as x(item) on private.try_uuid(x.item ->> 'implement_id') = si.id
+    where si.post_id = p_post_id and si.active
+    order by t.sort_order, t.name, si.label
+  loop
+    v_status := rec.item ->> 'status';
+    if v_status is null or v_status not in ('ok', 'damaged', 'missing') then
+      raise exception 'marca el estado de %', rec.type_name using errcode = '22023';
+    end if;
+    v_counted := null;
+    if rec.tracking = 'count' then
+      begin
+        v_counted := (rec.item ->> 'counted')::int;
+      exception when others then
+        v_counted := null;
+      end;
+      if v_counted is null or v_counted not between 0 and 10000 then
+        raise exception 'escribe cuántas unidades de % hay', rec.type_name using errcode = '22023';
+      end if;
+      if v_counted < rec.quantity then
+        v_status := 'missing';          -- faltan unidades
+      end if;
+    end if;
+    v_note := left(private.norm_text(rec.item ->> 'note'), 300);
+
+    v_exp_status := null;
+    v_exp_count := null;
+    if v_compare is not null then
+      select hi.status, hi.counted into v_exp_status, v_exp_count
+        from public.post_handover_items hi
+       where hi.handover_id = v_compare and hi.implement_id = rec.id;
+    end if;
+
+    insert into public.post_handover_items (handover_id, implement_id, status, counted, note,
+                                            expected_status, expected_count)
+    values (v_id, rec.id, v_status, v_counted, v_note, v_exp_status, v_exp_count);
+
+    -- ¿Empeoró respecto a lo último que se sabía?
+    v_base := least(coalesce(rec.last_counted, rec.quantity), rec.quantity);
+    v_worse := private.status_rank(v_status) > private.status_rank(rec.cur_status)
+               or (rec.tracking = 'count' and v_counted < v_base);
+    -- ¿No cuadra con la entrega?
+    v_diff := v_exp_status is not null and (
+                private.status_rank(v_status) > private.status_rank(v_exp_status)
+                or (rec.tracking = 'count' and v_exp_count is not null and v_counted < v_exp_count));
+
+    v_item_sev := null;
+    if v_worse then
+      v_item_sev := case when v_status = 'missing' then rec.type_sev else private.sev_down(rec.type_sev) end;
+    end if;
+    if v_diff then
+      v_mismatch := true;
+      v_item_sev := private.sev_max(v_item_sev, 'orange');
+      if v_status = 'missing' then
+        v_item_sev := private.sev_max(v_item_sev, rec.type_sev);
+      end if;
+    end if;
+    if v_status <> 'ok' then
+      v_issues := true;
+    end if;
+    -- Recibe arma o munición (aunque sea incompleta).
+    if rec.needs_weapon_license and (v_status <> 'missing' or coalesce(v_counted, 0) > 0) then
+      v_weapon := true;
+    end if;
+
+    if v_item_sev is not null then
+      v_sev := private.sev_max(v_sev, v_item_sev);
+      v_desc := rec.type_name || coalesce(' ' || rec.label, '') || coalesce(' (serie ' || rec.serial || ')', '');
+      v_lines := v_lines || (
+        v_desc || ': '
+        || case v_status when 'missing' then 'falta' when 'damaged' then 'mal estado' else 'bien' end
+        || case when rec.tracking = 'count' then ' (' || v_counted || ' de ' || rec.quantity || ')' else '' end
+        || case when v_diff then ' · la entrega decía '
+                  || case v_exp_status when 'missing' then 'falta' when 'damaged' then 'mal estado' else 'bien' end
+                  || case when v_exp_count is not null then ' (' || v_exp_count || ')' else '' end
+                else '' end
+        || coalesce(' — ' || v_note, ''));
+    end if;
+
+    update public.site_implements
+       set status = v_status, status_note = v_note, status_at = now(),
+           last_counted = coalesce(v_counted, last_counted)
+     where id = rec.id
+       and (status is distinct from v_status or status_note is distinct from v_note
+            or (v_counted is not null and last_counted is distinct from v_counted));
+  end loop;
+
+  if v_no_delivery then
+    v_sev := private.sev_max(v_sev, 'orange');
+    v_lines := array_prepend('El turno anterior no entregó el puesto', v_lines);
+  end if;
+  if p_kind = 'reception' and v_weapon then
+    select exists (
+      select 1 from public.documents d
+      join public.document_types t on t.id = d.type_id
+      where d.profile_id = v_uid and t.key = 'weapon_license' and d.expires_on >= current_date)
+    into v_license;
+    if not v_license then
+      v_sev := 'red';
+      v_lines := array_prepend('Recibió un arma sin licencia de portación vigente', v_lines);
+    end if;
+  end if;
+
+  v_result := case when v_mismatch then 'mismatch' when v_issues then 'issues' else 'ok' end;
+  update public.post_handovers set result = v_result, severity = v_sev where id = v_id;
+
+  if v_sev is not null then
+    v_title := case
+      when v_license is false then 'Arma sin licencia vigente'
+      when v_mismatch then 'El relevo no cuadra'
+      when v_no_delivery then 'Relevo sin entrega'
+      when p_kind = 'delivery' then 'Entrega con novedades'
+      when p_kind = 'inventory' then 'Inventario con novedades'
+      else 'Recepción con novedades' end;
+    insert into public.alerts (company_id, site_id, post_id, guard_id, related_guard_id, source, source_id,
+                               severity, title, detail)
+    values (v_site.company_id, v_site.id, p_post_id, case when v_role = 'guard' then v_uid end, v_related,
+            'handover', v_id, v_sev, v_title || ' · ' || v_post.name, array_to_string(v_lines, E'\n'));
+  end if;
+
+  perform set_config('app.in_handover', 'off', true);
+  return query select v_id, v_result, v_sev, nullif(array_to_string(v_lines, E'\n'), '');
 end $function$;
 
 -- La foto guardada (la lista de turnos la lee) se calcula otra vez con la regla nueva, solo donde puede cambiar: las coberturas y
