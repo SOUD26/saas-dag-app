@@ -146,6 +146,7 @@ begin
 end $function$;
 revoke all on function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text, boolean) from public, anon, authenticated;
 
+-- barrera: quita líneas de private.cover_release: la pregunta de si esta recepción releva a esta cobertura (is_relief_for, post_held_since, arrival_from y el turno doble) ya no va escrita aquí; se mudó entera a private.cover_relieved_by, que este mismo bucle llama. No se perdió ninguna condición.
 CREATE OR REPLACE FUNCTION private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
  LANGUAGE plpgsql
