@@ -125,6 +125,25 @@ module.exports = async (aud) => {
       if (fila.attend_by === yoSup.id) throw new Error('quedó como quien lo atiende');
       return `${r.length} intentos rechazados`;
     });
+    await paso('229-1 Quien pidió auxilio escribe en su caso: a administrador y monitoreo les sale el mensaje nuevo, y no queda como quien lo atendió', [sup, adm, mon], async () => {
+      const antes = (await admin.get(`alerts?id=eq.${c1.id}&select=first_response_by,first_response_name`))[0];
+      if (antes.first_response_by === yoSup.id) throw new Error('ya figuraba como su propia ayuda antes de escribir');
+      const TEXTO = 'Prueba de Claude: estoy herido';
+      await abrirCasoPropio(sup);
+      await sup.page.getByRole('textbox').last().click(); await sup.page.keyboard.type(TEXTO, { delay: 15 });
+      await ui.tap(sup, /^Enviar$/, { wait: 3000 });
+      const [fila] = await admin.get(`alerts?id=eq.${c1.id}&select=first_response_by,first_response_name`);
+      if (fila.first_response_by === yoSup.id) throw new Error(`el historial dice que lo atendió quien pidió auxilio (${fila.first_response_name})`);
+      for (const [p, quien] of [[adm, admin], [mon, persona('monitoreo')]]) {
+        const sinLeer = (await quien.rpc('alert_unread', {})).find((x) => x.alert_id === c1.id);
+        if (!sinLeer || sinLeer.last_body !== TEXTO) throw new Error(`a ${p.role} no le sale sin leer: ${JSON.stringify(sinLeer || null)}`);
+      }
+      const t = await pantalla(adm, null);
+      await esperar('el administrador lee el mensaje nuevo en pantalla', async () => /estoy herido/i.test(await ui.text(adm)), { max: 60, cada: 5 }).catch(() => { throw mal('el administrador no ve el mensaje nuevo', t); });
+      const avisos = sql(`select count(distinct o.user_id) from public.push_outbox o where o.subject_id = '${c1.id}' and o.kind = 'alert' and o.title like '%estoy herido%'`);
+      if (Number(avisos) < 2) throw new Error(`el aviso normal salió para ${avisos} personas`);
+      return `aviso normal a ${avisos} personas; primera respuesta: ${fila.first_response_name || 'nadie todavía'}`;
+    });
     await paso('210-3b El administrador cierra el caso del supervisor y la alarma se va de las tres pantallas', [adm, sup, mon], async () => {
       await admin.rpc('case_close', { p_alert_id: c1.id, p_outcome: 'justified', p_note: 'Prueba de Claude: SOS del supervisor' });
       for (const p of [adm, sup, mon]) await p.page.keyboard.press('Escape').catch(() => {});

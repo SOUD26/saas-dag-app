@@ -517,7 +517,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                   : done
                                       ? '$sub · Cerrada'
                                       : (unread > 0
-                                          ? '$sub · El guarda respondió'
+                                          ? '$sub · ${a['guard_id'] != null ? 'El guarda respondió' : 'Mensaje nuevo'}'
                                           : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,

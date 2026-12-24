@@ -224,6 +224,32 @@ void main() {
       });
     }
 
+    test('"En atención" solo si alguien respondió: lo que escribe quien pidió auxilio no cuenta', () {
+      String pill(Map<String, dynamic> a) => (((alertStatusPill(a) as Container).child as Text).data)!;
+      expect(pill(sos()), 'Sin atender');
+      expect(pill(sos({'first_response_at': '2026-12-24T10:00:00Z'})), 'En atención');
+    });
+
+    testWidgets('el administrador único: en su propio SOS sí ve cómo cerrar el caso', (t) async {
+      size(t, const Size(360, 1400));
+      FakeSupabase.answers.addAll({
+        'profiles': [
+          {'role': 'company_admin'},
+        ],
+        'alerts': [sos({'alert_own_panic': false})],
+        'panic_events': [
+          {'id': 'p1', 'sender_id': FakeSupabase.uid},
+        ],
+      });
+      await t.pumpWidget(app(const AlertChatPage(alertId: 'a1')));
+      await settle(t);
+      await settle(t);
+      expect(find.textContaining('lo cierra otra persona'), findsNothing);
+      expect(find.text('Cerrar el caso con resultado'), findsOneWidget);
+      expect(find.byType(ActionChip), findsNothing);
+      await FakeSupabase.closeScreen(t);
+    });
+
     testWidgets('si no se pudo saber quién lo envió se dice, no se ofrecen respuestas rápidas y se puede escribir', (t) async {
       size(t, const Size(360, 1400));
       FakeSupabase.answers.addAll({

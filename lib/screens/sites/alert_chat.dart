@@ -197,10 +197,11 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
-Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs, {AlertReturn? back}) {
+Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
-  final attended = msgs.any((m) => m['author_role'] != 'guard');
+  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
+  final attended = alert?['first_response_at'] != null;
   final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
@@ -337,7 +338,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -374,7 +375,7 @@ class _AlertChatState extends State<AlertChat> {
           const Icon(Icons.forum_rounded, color: AppColors.navy, size: 20),
           const SizedBox(width: 6),
           const Expanded(child: Text('Conversación', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-          alertStatusPill(_alert, _msgs),
+          alertStatusPill(_alert),
         ]),
         const SizedBox(height: 8),
         alertCoverCard(_alert),
@@ -499,7 +500,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               .maybeSingle());
       final aF = runOnce(supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
           .eq('id', widget.alertId)
           .maybeSingle());
       final rowsF = runOnce(supabase
@@ -545,7 +546,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
@@ -698,7 +699,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           Text(_return == null ? title : '$title · ${_return!.duration}',
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, height: 1.2)),
           const SizedBox(height: 6),
-          Align(alignment: Alignment.centerLeft, child: alertStatusPill(a, _msgs, back: _return)),
+          Align(alignment: Alignment.centerLeft, child: alertStatusPill(a, back: _return)),
           // Lo primero que se lee: si lo que dijo el guarda coincide con lo que registró el teléfono.
           if (_return != null) AlertReturnCard(info: _return!),
           const SizedBox(height: 12),
@@ -861,6 +862,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                   const SizedBox(width: 8),
                   IconButton.filled(
                     style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                    tooltip: 'Enviar',
                     onPressed: _busy
                         ? null
                         : () {
