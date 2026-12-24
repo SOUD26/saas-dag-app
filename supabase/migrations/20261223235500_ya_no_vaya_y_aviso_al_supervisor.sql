@@ -9,8 +9,9 @@
 -- Capa: SQL. No cambia tablas ni permisos.
 
 -- ¿Quiénes de los que cubren o vienen a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y
--- los que ya llegaron a cubrir (supervisor, administración o guarda enviado que todavía no recibe el puesto). Quien ya recibió el puesto no es candidato: lo tiene él y se
--- cuenta una sola vez, como presente. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
+-- los que ya llegaron a cubrir y siguen contando en el puesto sin haberlo recibido (lo dice private.post_guards; requiere la
+-- migración 20261223234500). Quien ya recibió el puesto no es candidato: lo tiene él y se cuenta una sola vez, como presente.
+-- Quien ya lo entregó, rotó a otro puesto o se fue del sitio no ocupa lugar. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
 -- private.cover_to_replace). Salen primero quien no llegó a su hora, después el último que mandaron y al final quien ya llegó.
 -- Mientras quede lugar, nadie.
 create or replace function private.cover_excess(p_site uuid, p_post uuid)
