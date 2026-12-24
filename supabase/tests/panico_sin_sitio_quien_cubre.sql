@@ -116,8 +116,12 @@ begin
     and (select active from public.sites where id = bodega));
 
   -- A Beto lo mandan a cubrir Garita; llega y todavía no toca "Recibir".
+  -- Beto es de otro sitio: el permiso temporal que miran G3 e I lo da el inicio estricto (hasta que el PR 224 lo dé siempre).
+  insert into public.company_shift_rules (company_id, strict_start, strict_end) values (co, true, true)
+    on conflict (company_id) do update set strict_start = true;
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', sh_garita, beto, 'voy'));
   v := v || ' / ' || pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.6, -90.5)', sh_garita));
+  update public.company_shift_rules set strict_start = false where company_id = co;  -- lo demás, como Seguridad Guatemala
   r := pg_temp.t(r, 'G2 preparación: Beto llegó a cubrir Garita; cuenta en el puesto sin acta  [' || v || ']',
     exists (select 1 from private.post_guards(garita) g where g.guard_id = beto and g.reception_id is null and g.counts));
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', portal,
@@ -155,6 +159,19 @@ begin
     and exists (select 1 from private.post_guards(garita) g where g.guard_id = beto and g.counts)
     and exists (select 1 from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal and gs.active)
     and exists (select 1 from public.guard_temp_assignments a where a.guard_id = beto and a.ended_at is null));
+
+  -- Lo vuelven a mandar mientras vence el permiso anterior: el vencido se cierra y el nuevo sigue valiendo.
+  begin
+    insert into public.guard_temp_assignments (company_id, site_id, guard_id, valid_until) values (co, portal, beto, now() + interval '3 hours');
+    set local session_replication_role = replica;
+    update public.shift_events set happened_at = now() - interval '3 hours' where event = 'cover_arrived' and shift_id = sh_garita and actor_id = beto;
+    set local session_replication_role = origin;
+    v := pg_temp.dice('select private.temp_assign_tick()');
+    v := v || ' / ' || (select count(*) from public.guard_temp_assignments a where a.guard_id = beto and a.ended_at is null)
+           || ' / ' || (select active from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal);
+    raise exception using errcode = 'P0098', message = v;
+  exception when sqlstate 'P0098' then v := sqlerrm; end;
+  r := pg_temp.t(r, 'I1b con otro envío vigente, vence solo el permiso viejo y Beto conserva el sitio  [' || v || ']', v = 'sin error / 1 / true');
 
   -- Beto se fue hace rato sin haber recibido nunca: llegó hace 3 horas y su teléfono no reporta desde entonces.
   set local session_replication_role = replica;  -- envejecer su llegada (el historial no se cambia por la puerta normal)

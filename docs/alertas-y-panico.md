@@ -307,7 +307,7 @@ Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?
 
 **Publicación:** primero la migración, después web y APK. Una app anterior sigue funcionando: manda el sitio y se ignora; no manda posición después de apretar. La función de llamadas `panic-escalate` se publica con el mismo PR. No depende de ningún interruptor por empresa (el pánico nunca se apaga).
 
-## Pánico sin sitio y guarda con puesto (2026-12-24; migración `20261224033700_panico_sin_sitio_y_guarda_con_puesto`)
+## Pánico sin sitio y guarda con puesto (2026-12-24; migración `20261224193700_panico_sin_sitio_y_guarda_con_puesto`)
 Fallas F1 y F4 del diagnóstico "otros fallos lógicos de Seguridad" (24 dic). **Causa (una sola):** el permiso se miraba en la asignación (`guard_sites`) y el puesto en las actas (`post_handovers`), y nada obligaba a que dijeran lo mismo. Se podía quitar del sitio (o apagar el sitio) a un guarda con el puesto en la mano: quedaba "en Garita" 10 h o más, sin poder entregar y sin ninguna alerta. Y como el pánico buscaba el sitio solo entre las asignaciones activas, el de ese guarda (y el de cualquiera sin sitio) se **rechazaba** por las dos puertas con "Usted no tiene ningún sitio asignado".
 
 ### Reglas (N1 a N9)

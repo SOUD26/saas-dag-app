@@ -93,6 +93,43 @@ begin
 end $$;
 revoke all on function private.site_posts_try_lock(uuid) from public, anon, authenticated;
 
+-- La dueña de "esta cobertura terminó" (20261223073700) guarda además POR QUÉ, en `end_cause` del hecho `cover_ended`:
+-- 'sin_sitio' = le quitaron o apagaron el sitio; nulo = lo demás. Lo lee private.cover_not_yours: que hoy no tenga la
+-- asignación no prueba que se la quitaron (a quien mandan desde otro sitio nunca se la dieron). Gana un dato, así que
+-- cambia de forma: se quita la de siete datos para que no queden dos.
+alter table public.shift_events add column if not exists end_cause text check (end_cause in ('sin_sitio'));
+drop function if exists private.cover_stand_down(uuid, text, text, timestamptz, uuid, text, text);
+create or replace function private.cover_stand_down(p_event uuid, p_text text, p_via text, p_at timestamptz,
+                                                    p_actor uuid, p_actor_name text, p_actor_role text, p_cause text default null)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  e public.shift_events%rowtype;
+  v_site text;
+  v_id uuid;
+begin
+  select * into e from public.shift_events where id = p_event and event = 'covered';
+  if e.id is null then return false; end if;
+  insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, actor_id, actor_name,
+                                   actor_role, reason, end_cause, ref_id, source_id)
+  values (e.company_id, e.site_id, e.shift_id, e.guard_id, 'cover_ended', p_via, greatest(p_at, e.happened_at), p_actor,
+          p_actor_name, p_actor_role, left(p_text, 500), p_cause, e.id, e.id)
+  on conflict do nothing
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.shifts set cancelled = true where id = e.shift_id and coalesce(notes, '') like 'Cobertura:%';
+  update public.shift_coverages set ended_at = greatest(now(), started_at)
+   where site_id = e.site_id and covering_id = e.covered_by and kind = 'supervisor' and ended_at is null
+     and post_id is not distinct from private.shift_post(e.shift_id);
+  select name into v_site from public.sites where id = e.site_id;
+  insert into public.site_log (id, company_id, site_id, post_id, author_id, author_name, author_label, category, body, happened_at)
+  values (gen_random_uuid(), e.company_id, e.site_id, private.shift_post(e.shift_id), p_actor, p_actor_name,
+          private.alert_role_label(p_actor_role), 'relevo', left(p_text, 2000), now());
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (e.company_id, p_actor, 'shift_cover_stood_down', e.covered_by, coalesce(v_site, '?') || ' · ' || p_text);
+  return true;
+end $$;
+revoke all on function private.cover_stand_down(uuid, text, text, timestamptz, uuid, text, text, text) from public, anon, authenticated;
+
 -- ───────────────────────── 1b. Sin el sitio no hay cobertura ─────────────────────────
 -- DUEÑA de "qué pasa con la cobertura o la ida de una persona cuando deja de tener el sitio": termina ahí mismo.
 --   · Iba EN CAMINO: su ida termina, le llega "Ya no vaya" y la alerta del puesto vuelve a pedir guarda por su dueña
@@ -141,7 +178,7 @@ begin
     if x.arrived_at is null then
       continue when x.cancelled or x.ends_at <= now();  -- ya no iba a ningún lado
       v_text := x.name || ' ya no va a cubrir ' || v_place || ': ' || p_why || ' antes de que llegara. Se le avisó que ya no vaya y queda libre.';
-      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', clock_timestamp(), v_uid, v_actor, v_role);
+      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', clock_timestamp(), v_uid, v_actor, v_role, 'sin_sitio');
     else
       -- Solo la cobertura que todavía podía contar en el puesto (quien después recibió el puesto ya lo tuvo por su acta).
       select c.left_at into v_left from private.post_cover(x.post_id) c where c.event_id = x.event_id;
@@ -150,7 +187,7 @@ begin
       v_text := x.name || ' dejó de cubrir ' || v_place || ' a las ' || private.hora(v_company, v_left) || ' sin haber recibido el puesto, y '
                 || p_why || ': su cobertura terminó. Se le avisó que queda libre.';
       -- Quien dejó de cubrir es la persona, a la hora en que salió; quién le quitó el sitio queda aparte, en el registro.
-      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', v_left, x.user_id, x.name, x.role);
+      continue when not private.cover_stand_down(x.event_id, v_text, 'manual', v_left, x.user_id, x.name, x.role, 'sin_sitio');
       insert into public.audit_log (company_id, actor, action, target_user, detail)
       values (v_company, v_uid, 'shift_cover_ended_without_site', x.user_id, v_site || ' · ' || v_text);
     end if;
@@ -887,11 +924,11 @@ revoke all on function public.panic_lane_info(uuid) from public, anon;
 grant execute on function public.panic_lane_info(uuid) to authenticated;
 
 -- ───────────────────────── 11. El permiso temporal del enviado a cubrir vence con la misma pregunta ─────────────────────────
--- Misma función (20261224021700). Solo cambia a quién le pregunta si la persona sigue en un puesto de ese sitio: antes
+-- Misma función (20261218013700) y vence a la misma hora de siempre. Cambia a quién le pregunta si la persona sigue en un puesto de ese sitio: antes
 -- miraba las actas por su cuenta; ahora le pregunta a private.guard_post_held, la misma del candado de arriba. Así el
 -- reloj nunca intenta quitar una asignación que el candado va a rechazar (también espera a quien llegó a cubrir y no
 -- ha recibido). Y toma primero los puestos del sitio y después la asignación, en el mismo orden que quien manda a cubrir
--- (el puesto y después la asignación): al revés se cruzaban (prueba dos_conexiones/enviado_a_la_vez.sh, P1). Si alguien
+-- (el puesto y después la asignación): al revés se cruzaban (prueba dos_conexiones/orden_de_candados_por_parejas.sh). Si alguien
 -- tiene tomado un puesto de ese sitio justo ahora, lo deja para el minuto siguiente.
 -- barrera: quita líneas de private.temp_assign_tick: deja de leer private.post_occupants por su cuenta; "sigue en un puesto de ese sitio" lo responde private.guard_post_held, que además cuenta a quien cubre y ya llegó
 create or replace function private.temp_assign_tick() returns integer
@@ -901,7 +938,7 @@ declare
   v_n int := 0;
 begin
   for t in select * from public.guard_temp_assignments a
-            where a.ended_at is null and a.valid_until <= now() and private.temp_assign_until(a.id) <= now()
+            where a.ended_at is null and a.valid_until <= now()
             order by a.guard_id, a.site_id, a.id
   loop
     -- Los dos candados del sitio en su orden de siempre y sin esperar: si alguien lo tiene, queda para el minuto siguiente.
@@ -919,7 +956,7 @@ begin
     end if;
     if not exists (select 1 from public.guard_temp_assignments o
                     where o.guard_id = t.guard_id and o.site_id = t.site_id and o.id <> t.id and o.ended_at is null
-                      and private.temp_assign_until(o.id) > now()) then
+                      and o.valid_until > now()) then
       perform set_config('app.temp_assign', 'on', true);
       update public.guard_sites set active = false
        where guard_id = t.guard_id and site_id = t.site_id and temp;
@@ -1980,9 +2017,11 @@ begin
   else
     select e.* into last from public.shift_events e where e.event = 'covered' and e.shift_id = p_shift order by e.happened_at desc limit 1;
     select e.* into fin from public.shift_events e where e.event = 'cover_ended' and e.ref_id = mine.id limit 1;
-    v_lost := not st.active
-      or (v_role = 'guard' and not exists (select 1 from public.guard_sites g where g.guard_id = p_user and g.site_id = st.id and g.active))
-      or (v_role = 'supervisor' and not exists (select 1 from public.supervisor_sites g where g.supervisor_id = p_user and g.site_id = st.id));
+    -- "Se lo quitaron" lo dice el hecho, no la falta de asignación: a quien mandaron desde otro sitio nunca se la dieron.
+    v_lost := not st.active or coalesce(fin.end_cause = 'sin_sitio', false) and not case v_role
+      when 'guard' then exists (select 1 from public.guard_sites g where g.guard_id = p_user and g.site_id = st.id and g.active)
+      when 'supervisor' then exists (select 1 from public.supervisor_sites g where g.supervisor_id = p_user and g.site_id = st.id)
+      else true end;
     v_why := case
       when not st.active then 'El sitio ' || st.name || ' fue desactivado: ya no hay que cubrir ' || v_place || '.'
       when v_lost then 'Usted ya no tiene asignado el sitio ' || st.name || ': ya no le toca cubrir ' || v_place || '.'

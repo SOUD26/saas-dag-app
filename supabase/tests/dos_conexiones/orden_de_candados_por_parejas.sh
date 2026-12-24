@@ -7,9 +7,11 @@
 # también los choques que un disparador atrapa y solo anota.
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
-#   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces)
+#   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto)
+# ESTRICTAS se cruzan otra vez con el inicio de turno estricto encendido: ahí mandar a un guarda escribe además su permiso
+# temporal en guard_sites, y el reloj lo encuentra vencido y lo quita.
 # La matriz completa se reparte en 4 copias de la base, a la vez: el contador de choques es por base, así que cada una cuenta
-# los suyos. De corrido, 595 parejas no caben en el tope de 20 minutos por prueba.
+# los suyos. De corrido, tantas parejas no caben en el tope de 20 minutos por prueba.
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
 set -u
 DB="${1:?falta la url de la base}"
@@ -21,6 +23,9 @@ q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota"
+
+# Puertas que tocan el permiso temporal: contra todas, también en modo estricto.
+ESTRICTAS="manda abre relevo relojes"
 
 cat > "$TMP/base.sql" <<'SQL'
 create schema cruces;
@@ -45,6 +50,8 @@ declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_s
 begin
   insert into public.companies (id, name) values (v_co, 'Cruces ' || p_pareja);
   insert into public.clients (company_id, name) values (v_co, 'Cliente');
+  if p_pareja ~ '^estricto:' then insert into public.company_shift_rules (company_id, strict_start, strict_end) values (v_co, true, true)
+    on conflict (company_id) do update set strict_start = true, strict_end = true; end if;
   v_adm := cruces.persona(v_co, 'company_admin', 'Admin');
   for k in 1 .. p_n loop
     c := null; c.pareja := p_pareja; c.i := k; c.co := v_co; c.adm := v_adm;
@@ -61,6 +68,12 @@ begin
       (c.sh_ana, v_co, c.s, c.p2, c.ana, now() - interval '1 hour', now() + interval '7 hours');
     insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
     values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+    if p_pareja ~ '^estricto:' then  -- con inicio estricto, para recibir hay que haber iniciado turno: Ana y Nuevo ya lo hicieron
+      perform set_config('session_replication_role', 'replica', true);
+      insert into public.shift_verifications (id, company_id, site_id, guard_id, kind, method, within_perimeter, location_state, created_at)
+      select gen_random_uuid(), v_co, c.s, g, 'shift_start', 'password_fallback', true, 'confirmed', now() from unnest(array[c.ana, c.nuevo]) g;
+      perform set_config('session_replication_role', 'origin', true);
+    end if;
     perform cruces.soy(c.sup);
     -- "Me voy" y pasar a otro sitio son de quien ya cubre Garita: ahí llegó Sahir, y no va Beto.
     perform public.shift_cover(c.sh, case when p_pareja ~ '(se_va|cambia_sitio|cruza)' then c.sup else c.beto end, null, 'voy', now() + interval '10 minutes');
@@ -103,6 +116,11 @@ begin
     if p_pareja ~ '(aprobar|devolver)' then  -- un sitio por aprobar (se arma sin disparadores: con gente adentro no se deja apagar)
       perform set_config('session_replication_role', 'replica', true);
       update public.sites set status = 'pending', active = false where id = c.s;
+      perform set_config('session_replication_role', 'origin', true);
+    end if;
+    if p_pareja ~ '^estricto:.*relojes' then  -- el permiso de Beto ya venció: el reloj se lo quita en el cruce
+      perform set_config('session_replication_role', 'replica', true);
+      update public.guard_temp_assignments set valid_until = now() - interval '1 minute' where site_id = c.s and ended_at is null;
       perform set_config('session_replication_role', 'origin', true);
     end if;
     insert into cruces.caso select c.*;
@@ -183,8 +201,8 @@ lado() {  # pareja, puerta, cruces, inicio
 choques() { q -c "select pg_stat_force_next_flush()" -c "select deadlocks from pg_stat_database where datname = current_database()" | tail -1; }
 
 r=""; malas=0; hechas=0; cruces_total=0
-pareja() {  # a, b, cruces
-  local p="$1:$2" n="$3" antes desp ini d s
+pareja() {  # a, b, cruces, estricto (vacío = apagado)
+  local p="${4:+estricto:}$1:$2" n="$3" antes desp ini d s
   q -c "select cruces.montar('$p', $n)" >/dev/null || { r="$r"$'\n'"$p: FALLA no se pudo montar"; malas=$((malas+1)); return; }
   antes="$(choques)"; ini="$(q -c "select extract(epoch from clock_timestamp()) + 0.35")"
   lado "$p" "$1" "$n" "$ini" > "$TMP/a" & lado "$p" "$2" "$n" "$ini" > "$TMP/b"; wait
@@ -199,7 +217,7 @@ pareja() {  # a, b, cruces
     -c "update public.alerts set case_state = 'closed', resolved_at = coalesce(resolved_at, now()) where case_state <> 'closed' and company_id in (select co from cruces.caso where pareja = '$p')" >/dev/null
 }
 if [ -n "${SOLO:-}" ]; then
-  for x in $SOLO; do IFS=: read -r a b n <<<"$x"; pareja "$a" "$b" "${n:-$CRUCES}"; done
+  for x in $SOLO; do IFS=: read -r a b n e <<<"$x"; pareja "$a" "$b" "${n:-$CRUCES}" "${e:-}"; done
 else
   L=($PUERTAS); k=0; lista=("" "" "" "")
   for ((a = 0; a < ${#L[@]}; a++)); do for ((b = a; b < ${#L[@]}; b++)); do
@@ -207,6 +225,7 @@ else
     case " $SENALADAS " in *" ${L[a]}:${L[b]} "*|*" ${L[b]}:${L[a]} "*) [ "$n" -lt 40 ] && n=40;; esac
     lista[k % 4]+=" ${L[a]}:${L[b]}:$n"; k=$((k+1))
   done; done
+  for a in $ESTRICTAS; do for b in "${L[@]}"; do lista[k % 4]+=" $a:$b:$CRUCES:estricto"; k=$((k+1)); done; done
   # Dos supervisores que se cambian de sitio en el mismo instante: cada llegada termina la cobertura del otro sitio.
   lista[k % 4]+=" cambia_sitio:cruza:40"; k=$((k+1))
   ADM="${DB%/*}/postgres"; pids=()
