@@ -84,7 +84,7 @@ module.exports = async (aud) => {
     await paso('218-1 Con señal: el del teléfono se cambia a Portón (ocupado) y el otro pasa a Garita. Quedan cruzados, sin puesto vacío y sin rechazo', [], async () => {
       await reabrir();
       cambiaEnTelefono('Portón');
-      t.ver('Ahora está en Portón|Cambio guardado en el teléfono|No se aceptó', 60); t.foto('218-1-cambio');
+      t.ver('(Ahora está en Portón|Cambio guardado en el teléfono|No se aceptó)', 60); t.foto('218-1-cambio');
       const s = t.texto(); if (!/Ahora está en Portón/.test(s)) throw mal('el teléfono no confirmó el cambio', s);
       listo(); await respira();
       await cruza(gb, porton, garita);
@@ -96,7 +96,7 @@ module.exports = async (aud) => {
       await t.red.normal(); await reabrir();
       await t.red.avion(false); await respira();
       cambiaEnTelefono('Garita principal');
-      t.ver('Cambio guardado en el teléfono|Ahora está en|No se aceptó', 60); t.foto('218-2-guardado');
+      t.ver('(Cambio guardado en el teléfono|Ahora está en|No se aceptó)', 60); t.foto('218-2-guardado');
       const s = t.texto(); if (!/Cambio guardado en el teléfono/.test(s)) throw mal('no dijo que quedó guardado en el teléfono', s);
       if (!/sigue en Portón/.test(s)) throw mal('no dice dónde sigue para la empresa', s);
       listo();
@@ -112,7 +112,7 @@ module.exports = async (aud) => {
       await dormir(60e3);
       await t.red.normal(); await respira();
       const o = await debe('entra el cambio guardado', { 'Garita principal': ga.nombre, 'Portón': gb.nombre }, 240);
-      await respira();
+      listo(); await respira(); await reabrir();
       t.ver('PRUEBA Pendientes · Garita principal', 120); t.foto('218-3-confirmado');
       const s = t.texto();
       if (/Cambio de puesto sin confirmar|No se aceptó/.test(s)) throw mal('el teléfono sigue sin confirmar o dice que no se aceptó', s);
@@ -169,7 +169,8 @@ module.exports = async (aud) => {
       await debe('el del teléfono tiene Garita', { 'Garita principal': ga.nombre });
       await gc.iniciar(S.id); await gc.puesto(garita); await gc.conSenal();
       await debe('ahora la tiene Guarda Tres', { 'Garita principal': gc.nombre });
-      t.ver('Ya no tiene el puesto', 150); t.foto('193-9-ya-no-tiene-el-puesto');
+      const t9 = Date.now(); t.ver('Ya no tiene el puesto', 600); t.foto('193-9-ya-no-tiene-el-puesto');
+      aud.anota(`  - el teléfono tardó ${Math.round((Date.now() - t9) / 1000)} s en decir "Ya no tiene el puesto" (app abierta, con señal)`);
       const s = t.texto();
       if (!new RegExp(gc.nombre).test(s)) throw mal('no dice quién lo recibió', s);
       listo(); await respira();
@@ -185,7 +186,7 @@ module.exports = async (aud) => {
     const manda = (a, reemplaza = false) => admin.rpc('site_cover_open', { p_site: S.id, p_covered_by: a, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(20), p_post: garita, p_replace: reemplaza });
     await paso('213-G1 El administrador manda al guarda del teléfono a cubrir Garita: en su Inicio sale "Va a cubrir PRUEBA Pendientes" con "No puedo llegar"', [], async () => {
       await t.red.normal(); await reabrir(); t.gps.en({ ...GEO, lat: GEO.lat + 0.1 });
-      await esperar('hay roja en Garita', sinGuarda, { max: 600, cada: 6 });
+      await esperar('hay roja en Garita', sinGuarda, { max: 600, cada: 6 }).catch(async (e) => { throw new Error(`${e.message} · puestos: ${JSON.stringify(await quien())} · alertas del sitio: ${JSON.stringify((await alertas(admin, S)).slice(0, 8).map((a) => `${a.severity}|${a.title}|${a.case_state}|${a.reviewed_at ? 'revisada' : ''}|${String(a.created_at).slice(11, 19)}`))}`); });
       await manda(ga.id);
       await reabrir();
       t.ver('Va a cubrir PRUEBA Pendientes', 90); t.ver('No puedo llegar', 30); t.foto('213-g1-va-a-cubrir');

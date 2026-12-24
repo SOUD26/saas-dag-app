@@ -26,8 +26,9 @@ module.exports = async (aud) => {
       sql(`delete from public.site_presence_timing where site_id = '${S.id}' and kind = 'gps';
            insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values ('${yoAdm.company_id}', '${S.id}', 'gps', 60, 420, true)`);
       const t0 = Date.now();
-      await ga.rpc('record_verification', { p_client_id: uuid(), p_site_id: S.id, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback', p_face_score: null, p_matched_guard_id: null,
-        p_lat: null, p_lng: null, p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(), p_phone_key: ga.telefono });
+      const cid = uuid();
+      await ga.rpc('record_verification', { p_client_id: cid, p_site_id: S.id, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback', p_face_score: null, p_matched_guard_id: null,
+        p_lat: null, p_lng: null, p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: `${yoAdm.company_id}/${S.id}/${cid}.jpg`, p_happened_at: new Date().toISOString(), p_phone_key: ga.telefono });
       const rojas = async () => (await alertas(admin, S)).filter((a) => /Inicio de turno sin ubicación/.test(a.title) && a.severity === 'red' && new Date(a.created_at).getTime() > t0);
       await dormir(360e3);
       if ((await rojas()).length) throw new Error('salió antes de los 7 min del sitio');
