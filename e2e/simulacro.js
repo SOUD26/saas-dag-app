@@ -75,13 +75,6 @@ function correrPrimero() {
   require('child_process').execFileSync('psql', [db, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', `select private.${cual}_tick()`], { stdio: ['ignore', 'ignore', 'inherit'] });
   console.log(`  corrió primero el reloj ${cual}_tick`);
 }
-// Una línea de la conversación de la alerta. Si la conversación no está abierta (al guardar "Voy a cubrir" sobre una
-// alerta "Puesto sin guarda" la pantalla vuelve a la lista), se abre tocando la alerta, como haría la persona.
-async function verConversacion(page, re, opts = {}) {
-  try { return await ui.see(page, re, { timeout: 8000 }); } catch (_) { /* no está abierta: se abre abajo */ }
-  await ui.tapText(page, reTitulo, { wait: 4000 });
-  return ui.see(page, re, opts);
-}
 const cuenta = (txt, re) => (txt.match(re) || []).length;
 
 // Mira la pantalla de alguien hasta que aparezca lo que debe verse. El administrador y monitoreo
@@ -185,7 +178,7 @@ async function escribir(p, textoNota) {
 
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
-  let conversacionSigueAbierta = false;
+  let conversacionSigueAbierta = false, sinConversacion = false;
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
   console.log(`  alerta #${alerta.case_no} (${alerta.severity}, ${alerta.source}: "${alerta.title}")`);
   // Motor nuevo (paso 3): un aviso nace SIN número de caso; lo recibe al pasar al administrador.
@@ -228,9 +221,11 @@ async function escribir(p, textoNota) {
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
     await ui.tap(sup, 'Guardar', { wait: 4000 });
     await ui.see(sup, /En camino/);
-    // ¿La conversación sigue abierta después de guardar? Se anota aquí y se exige en el paso 2b.
+    // La conversación de la alerta debe seguir abierta y decirlo. Por el camino relief hoy no hay conversación (falla
+    // conocida, paso 2b): ahí el supervisor lo ve en la fila de su lista ("En camino", ya comprobado arriba).
     conversacionSigueAbierta = await ui.see(sup, /va en camino a cubrir el puesto · llega a las/, { timeout: 8000 }).then(() => true, () => false);
-    await verConversacion(sup, /va en camino a cubrir el puesto · llega a las/);
+    sinConversacion = alerta.source === 'relief' && !conversacionSigueAbierta;
+    if (!sinConversacion && !conversacionSigueAbierta) throw new Error('La conversación de la alerta no dice "va en camino a cubrir el puesto · llega a las"');
     // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
     await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
     const a = await alertaAbierta();
@@ -241,14 +236,15 @@ async function escribir(p, textoNota) {
     if (!(despues.en_curso >= 1)) throw new Error('La alerta tomada no quedó contada como "en curso"');
   });
 
-  // FALLA CONOCIDA de pantalla (24 dic, anotada en el tablero): si la alerta es "Puesto sin guarda" (relief) y se cubre
-  // un turno, al guardar "Voy a cubrir" la conversación se cierra y el supervisor vuelve a la lista; con la alerta del
-  // turno sin llegada (late_start) queda abierta. Debe quedar abierta en los dos caminos. Mientras no se arregle, el
+  // FALLA CONOCIDA (24 dic, anotada en el tablero): el mismo hecho (el guarda del turno no llegó) abre una alerta CON
+  // el guarda si corre primero start_tick (late_start) y SIN guarda si corre primero relief_tick ("Puesto sin guarda" del
+  // puesto nuevo, PR 216). Sin guarda, la pantalla la trata como alerta del sitio: no hay conversación y al guardar "Voy a
+  // cubrir" el supervisor vuelve a la lista. Debe verse igual por los dos caminos. Mientras no se arregle en la base, el
   // paso sale marcado como falla conocida; cuando se arregle, este paso FALLA para que se quite la marca y quede exigido.
   await paso('2b. Tras guardar "Voy a cubrir", la conversación de la alerta sigue abierta', [sup], async () => {
     if (alerta.source === 'relief') {
       if (conversacionSigueAbierta) throw new Error('Ya funciona: la conversación sigue abierta por el camino relief. Quite la marca de falla conocida de este paso para que quede exigido.');
-      return { noProbado: 'FALLA CONOCIDA: por el camino relief la conversación se cierra al guardar "Voy a cubrir" (tablero, 24 dic)' };
+      return { noProbado: 'FALLA CONOCIDA: por el camino relief la alerta nace sin el guarda del turno y no tiene conversación (tablero, 24 dic)' };
     }
     if (!conversacionSigueAbierta) throw new Error('La conversación se cerró al guardar "Voy a cubrir" (por el camino late_start debe seguir abierta)');
   });
@@ -281,7 +277,7 @@ async function escribir(p, textoNota) {
     }, { timeout: 540000 });
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
-    await verConversacion(sup, /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
+    await ui.see(sup, sinConversacion ? /No llegó a la hora: PRUEBA Supervisor/ : /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
     // Al pasar al administrador se vuelve caso: ahora sí lleva número.
     const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
       const x = await alertaAbierta();
@@ -300,7 +296,7 @@ async function escribir(p, textoNota) {
 
   await paso('5. El supervisor entra al sitio y su llegada se marca sola (GPS): el administrador lo ve', [adm, sup, mon], async () => {
     await ubicar(sup, SITE_GEO);
-    await verConversacion(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
+    await ui.see(sup, sinConversacion ? /Está cubriendo [^.]*PRUEBA Sitio B/ : /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
     await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
