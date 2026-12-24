@@ -190,9 +190,9 @@ module.exports = async (aud) => {
       const caseta = R.puesto('Caseta'), { company_id } = yoAdm, fin = Date.now() + 90e3;
       await admin.post('shifts', { company_id, site_id: R.id, guard_id: gc.id, post_id: caseta, notes: 'Prueba de Claude', starts_at: new Date(fin - 6 * 3600e3).toISOString(), ends_at: new Date(fin).toISOString() });
       await gc.iniciar(R.id); await gc.puesto(caseta); await gc.conSenal(); atrasarRecepcion(gc.id, 5);
-      // "El relevo no llegó" nace a los 15 min de la hora de salida, con el reloj de cada minuto.
-      await esperar('sale "El relevo no llegó"', async () => (await alertas(admin, R, '&case_state=neq.closed')).some((x) => /relevo no llegó/i.test(x.title)), { max: 1200, cada: 10 })
-        .catch(async (e) => { throw new Error(`${e.message} · abiertas: ${(await alertas(admin, R, '&case_state=neq.closed')).map((x) => `${x.severity} ${x.title}`).join(' | ') || 'nada'}`); });
+      // La tarjeta nace a los 15 min de la hora de salida. Se espera la tarjeta y no una alerta con ese título: con "No
+      // entregó el puesto" abierta, alert_one_case mete ahí "El relevo no llegó" y la lista no lo dice (falla aparte, ya pasada).
+      await esperar('la tarjeta dice que el relevo no llegó', async () => (await admin.rpc('relief_status', { p_site: R.id })).some((r) => r.coverage), { max: 1500, cada: 10 });
       await supervisor.rpc('site_cover_open', { p_site: R.id, p_covered_by: null, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(1), p_post: caseta, p_replace: false });
       await esperar('se le pasó la hora', async () => (await admin.rpc('relief_status', { p_site: R.id })).some((r) => (r.going || []).some((x) => x.late)), { max: 900, cada: 10 });
       await pantalla(adm, /^Sitios/); await ui.tapText(adm, /PRUEBA Relevo/, { wait: 6000 }); const t = await ui.text(adm); const l = t.split('\n').find((x) => x.includes(`${yoSup.nombre} dijo que iba`)) || '';
