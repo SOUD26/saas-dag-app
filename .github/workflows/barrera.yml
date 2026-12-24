@@ -11,7 +11,7 @@ name: barrera
 #   4. Flujos de GitHub: que se puedan leer y sus expresiones existan (actionlint).
 #   5. Funciones de servidor: que compilen (antes eso se sabía recién al publicarlas en staging, ya fusionado).
 #   6. Funciones de servidor: librerías con versión exacta.
-#   7. Descripción del PR (si toca base, funciones de servidor o lib): trae las reglas del contrato con su prueba, los
+#   7. Descripción del PR (salvo que el PR solo toque pruebas o documentos): trae las reglas del contrato con su prueba, los
 #      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
 #      las listas existan, no que sean verdad: eso sigue siendo del revisor.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # para leer la descripción del PR en el momento
 
 concurrency:
   group: barrera-${{ github.ref }}
@@ -63,12 +64,19 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/rulesets/${id}" > "$RUNNER_TEMP/regla.json"
           python3 ci/barrera/obligatorios.py --ruleset "$RUNNER_TEMP/regla.json"
 
-      # La descripción es texto ajeno: se lee del archivo del evento, nunca se pega en un comando ni se imprime tal cual.
+      # La descripción es texto ajeno: va de GitHub a un archivo y de ahí al guion; nunca se pega en un comando ni se
+      # imprime tal cual. Se lee de GitHub en el momento (no del evento guardado): así repetir una corrida vieja mira
+      # la descripción de ahora, no la que había cuando se creó. Si GitHub no la entrega, falla.
       - name: Descripción del PR (reglas del contrato, supuestos con su marca, otros arreglos)
         if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.event.pull_request.number }}
         run: |
-          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/tocados.txt"
-          python3 ci/barrera/descripcion_pr.py --descripcion "$GITHUB_EVENT_PATH" --archivos "$RUNNER_TEMP/tocados.txt"
+          set -o pipefail
+          bash ci/barrera/archivos_tocados.sh "origin/${{ github.base_ref }}" > "$RUNNER_TEMP/tocados.txt"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMERO}" --jq '.body // ""' > "$RUNNER_TEMP/descripcion.md"
+          python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
 
       - name: Funciones SQL reescritas y migraciones ya aplicadas
         if: ${{ !cancelled() }}

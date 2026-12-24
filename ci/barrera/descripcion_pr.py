@@ -5,48 +5,76 @@ Por qué (Isaac, 2026-12-24): CLAUDE.md y las reglas del proyecto ya exigían "s
 prueba" y "decidido por Claude", pero la plantilla del PR no traía esas secciones y ningún chequeo miraba la
 descripción: la regla dependía de que alguien se acordara. Aquí deja de depender de eso.
 
-Aplica a los PR que tocan `supabase/migrations/`, `supabase/functions/` o `lib/`. Los de solo pruebas o documentos
-quedan fuera. Exige tres secciones (títulos `##`), con contenido:
-  1. "Reglas del contrato que toca y su prueba"
-  2. "Supuestos y decidido por Claude": en lista, y CADA punto con una de dos marcas:
-       `Isaac lo vio: <enlace https>`   o   `no cambia quién puede, a quién le suena ni quién responde`
-  3. "Otros arreglos recientes del mismo tema y su causa común"
+A QUÉ PR APLICA: a todos, salvo que TODO lo que toca sea pruebas o documentos (lista `FUERA`). Se dice qué queda
+fuera y no qué entra, para que una carpeta nueva quede cubierta sola (el código nativo del pánico vive en `android/`).
 
-LÍMITE: comprueba que las listas existan y que cada punto lleve su marca, NO que sean verdad ni que estén completas.
-Eso sigue siendo trabajo del revisor independiente, que lee estas secciones contra el contrato.
+QUÉ EXIGE: tres secciones (títulos `##` o `###`):
+  1. "Reglas del contrato que toca y su prueba": cada renglón de lista o de tabla nombra una prueba que EXISTE en el
+     repositorio (su ruta), o la sección dice "No toca ninguna: motivo".
+  2. "Supuestos y decidido por Claude": solo una lista, sin texto suelto ni subtítulos. CADA punto, también cada
+     subpunto, lleva UNA de dos marcas:
+        `Isaac lo vio: <enlace>`  (a un mensaje del proyecto en claude.ai o a este repositorio en github.com)
+        `no cambia quién puede, a quién le suena ni quién responde`
+  3. "Otros arreglos recientes del mismo tema y su causa común": nombra un PR, o dice "Ninguno: motivo".
+
+LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
+NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde
+o un relleno con palabras pasan: los descubre el revisor independiente, que abre cada enlace y lee cada marca contra
+el contrato. Un PR también puede cambiar este mismo guion: eso también lo mira el revisor.
 
 La descripción es texto ajeno: se lee de un archivo, nunca se ejecuta ni se pasa por la línea de comandos, y nunca se
 imprime tal cual (un texto que empiece por `::` daría órdenes al registro de GitHub); de un punto solo se muestran
 letras y números.
 
 Uso: descripcion_pr.py --descripcion <archivo.md | evento.json> --archivos <lista de archivos tocados, uno por línea>
+     [--raiz <carpeta del repositorio>]   (donde se busca que exista la prueba nombrada; por defecto, la actual)
 """
 import argparse
 import json
+import os
 import re
 import sys
 import unicodedata
 
-CARPETAS = ("supabase/migrations/", "supabase/functions/", "lib/")
+# Lo único que NO obliga a traer las secciones: pruebas y documentos. Todo lo demás obliga.
+FUERA = ("docs/", "supabase/tests/", "test/", "e2e/", "auditoria/", "maestro/", "ci/matriz-roles/",
+         "android/app/src/test/", "android/app/src/androidTest/", "integration_test/")
 MARCA_NO_CAMBIA = "no cambia quien puede, a quien le suena ni quien responde"
-MARCA_VISTO = re.compile(r"isaac lo vio:\s*<?https://[^\s<>()\[\]]+")
+VISTO = re.compile(r"isaac lo vio:\s*(?:\[[^\]]*\]\(\s*)?<?(\S+)")
+ENLACE_VALIDO = re.compile(r"^https://(?:claude\.ai/[\w\-./?=&%#:~+]+|github\.com/soud26/saas-dag-app/[\w\-./?=&%#:~+]+)$")
 SECCIONES = [
     ("contrato", "Reglas del contrato que toca y su prueba", lambda t: "reglas del contrato" in t),
     ("decidido", "Supuestos y decidido por Claude", lambda t: "supuestos" in t and "decidido por claude" in t),
     ("otros", "Otros arreglos recientes del mismo tema y su causa común", lambda t: "otros arreglos" in t and "causa comun" in t),
 ]
-PUNTO = re.compile(r"^(?:[-*+]|\d+[.)])\s+(.*)$")
+PUNTO = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
+FILA = re.compile(r"^\s*\|(.+)\|\s*$")
+CASILLA = re.compile(r"^\[[ xX]\]\s*")
+RUTA = re.compile(r"[\w.\-]+(?:/[\w.\-*]+)+")
+UN_PR = re.compile(r"\bpr\s*#?\d+|#\d+|/pull/\d+")
 
 
 def llano(texto):
-    """Minúsculas, sin tildes y con los espacios juntos: para comparar sin depender de cómo se escribió."""
-    sin = "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn")
+    """Minúsculas, sin tildes, sin letras invisibles y con los espacios juntos: para comparar sin depender de la forma."""
+    sin = "".join(c for c in unicodedata.normalize("NFKD", texto)
+                  if unicodedata.category(c) not in ("Mn", "Cf", "Cc") or c in "\n\t")
     return re.sub(r"\s+", " ", sin.lower()).strip()
+
+
+def palabras(texto):
+    """Cuántas palabras de verdad trae (tres letras o más), sin marcas de formato ni etiquetas."""
+    limpio = re.sub(r"<[^>]*>", " ", llano(texto))
+    return len(re.findall(r"[^\W\d_]{3,}", limpio, flags=re.UNICODE))
 
 
 def muestra(texto):
     """Lo único que se imprime de la descripción: letras, números y espacios, recortado."""
     return re.sub(r"\s+", " ", re.sub(r"[^\w ]", " ", texto, flags=re.UNICODE)).strip()[:70]
+
+
+def obliga(tocados):
+    """True si el PR toca algo que no sea pruebas o documentos."""
+    return any(not (t.startswith(FUERA) or t.lower().endswith(".md")) for t in tocados)
 
 
 def leer_descripcion(ruta):
@@ -57,62 +85,129 @@ def leer_descripcion(ruta):
 
 
 def secciones(descripcion):
-    """Parte la descripción por títulos `##` (fuera de bloques de código y de comentarios)."""
+    """Parte la descripción por títulos `##` o `###` (fuera de bloques de código y de comentarios)."""
     texto = re.sub(r"<!--.*?-->", "", descripcion.replace("\r\n", "\n"), flags=re.S)
-    halladas, actual, en_codigo = {}, None, False
+    halladas, actual, nivel, en_codigo = {}, None, 0, False
     for renglon in texto.split("\n"):
         if renglon.lstrip().startswith("```"):
             en_codigo = not en_codigo
-        titulo = None if en_codigo else re.match(r"^##(?!#)\s*(.+?)\s*#*\s*$", renglon)
-        if titulo:
-            t = llano(titulo.group(1))
-            actual = next((clave for clave, _, es in SECCIONES if es(t)), None)
-            if actual and actual not in halladas:
-                halladas[actual] = []
-            elif actual:
-                actual = None  # título repetido: cuenta solo la primera
-        elif re.match(r"^#(?!#)", renglon) and not en_codigo:
+        titulo = None if en_codigo else re.match(r"^(#{1,6})\s*(.+?)\s*#*\s*$", renglon)
+        if not titulo:
+            if actual:
+                halladas[actual].append(renglon)
+            continue
+        n, t = len(titulo.group(1)), llano(titulo.group(2))
+        clave = next((c for c, _, es in SECCIONES if es(t)), None) if n in (2, 3) else None
+        if clave and clave not in halladas:
+            halladas[clave], actual, nivel = [], clave, n
+        elif actual and n > nivel:
+            halladas[actual].append(renglon)  # subtítulo dentro de la sección: es parte de ella
+        else:
             actual = None
-        elif actual:
-            halladas[actual].append(renglon)
     return halladas
 
 
-def puntos(renglones):
-    """Los puntos de primer nivel de una lista (cada uno con lo que sigue debajo) y el texto suelto de antes."""
-    lista, suelto = [], []
+def renglones_de_lista(renglones):
+    """Parte una sección en puntos (de cualquier nivel, cada uno con sus renglones de continuación) y texto suelto."""
+    lista, suelto, abierto, hueco = [], [], False, False
     for r in renglones:
         m = PUNTO.match(r)
         if m:
-            lista.append(m.group(1))
-        elif r.strip() and lista:
-            lista[-1] += " " + r.strip()  # continuación o subpunto del punto anterior
-        elif r.strip():
+            lista.append(CASILLA.sub("", m.group(1)))
+            abierto, hueco = True, False
+        elif not r.strip():
+            hueco = True
+        elif abierto and (r[:1] in (" ", "\t") or not hueco) and not r.lstrip().startswith("#"):
+            lista[-1] += " " + r.strip()  # continuación del mismo punto
+        else:
             suelto.append(r.strip())
+            abierto = False
     return lista, suelto
 
 
-def revisar(descripcion):
+def marca_de(punto):
+    """'visto', 'no-cambia', 'las-dos', 'enlace-malo' o None."""
+    t = llano(punto.replace("*", "").replace("`", ""))
+    no_cambia = MARCA_NO_CAMBIA in t
+    m = VISTO.search(t)
+    if m and no_cambia:
+        return "las-dos"
+    if no_cambia:
+        return "no-cambia"
+    if not m:
+        return None
+    enlace = m.group(1).rstrip(">).,;")
+    return "visto" if ENLACE_VALIDO.match(enlace) and ".." not in enlace else "enlace-malo"
+
+
+def sin_marca(punto):
+    """El punto sin su marca ni su enlace: lo que queda es lo que se asumió o se decidió."""
+    t = llano(punto.replace("*", "").replace("`", "")).replace(MARCA_NO_CAMBIA, " ")
+    return re.sub(r"isaac lo vio:\s*\S*(?:\s*\(?<?https://\S+)?", " ", t)
+
+
+def revisar_contrato(renglones, raiz):
+    texto = llano(" ".join(renglones))
+    m = re.search(r"no toca ninguna\s*:?(.*)", texto)
+    if m:
+        return [] if palabras(m.group(1)) >= 3 else ['Reglas del contrato: "No toca ninguna" tiene que decir por qué (No toca ninguna: motivo).']
+    filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
+    lista, _ = renglones_de_lista([r for r in renglones if not FILA.match(r)])
+    def existe(renglon):
+        return any(os.path.exists(os.path.join(raiz, p.rstrip("."))) for p in RUTA.findall(renglon.replace("\\", "/")) if ".." not in p)
+    if not filas and not lista:
+        return [] if existe(" ".join(renglones)) else [
+            'Reglas del contrato: tiene que nombrar la prueba de cada regla con su ruta en el repositorio (p. ej. `supabase/tests/turnos.sql`), o decir "No toca ninguna: motivo".']
+    return [f'Reglas del contrato, renglón {i} ("{muestra(r)}…"): no nombra una prueba que exista en el repositorio (su ruta).'
+            for i, r in enumerate(filas + lista, 1) if not existe(r)]
+
+
+def revisar_decidido(renglones):
+    lista, suelto = renglones_de_lista(renglones)
+    fallas = []
+    if not lista:
+        fallas.append('"Supuestos y decidido por Claude" tiene que ser una lista (un punto por renglón, con "- ").')
+    elif suelto:
+        fallas.append(f'"Supuestos y decidido por Claude": hay texto fuera de la lista ("{muestra(suelto[0])}…"). '
+                      "En esta sección todo va como punto, con su marca: ni párrafos ni subtítulos.")
+    for i, p in enumerate(lista, 1):
+        marca = marca_de(p)
+        if marca in ("visto", "no-cambia") and palabras(sin_marca(p)) >= 1:
+            continue
+        motivo = {
+            None: 'le falta la marca: "Isaac lo vio: <enlace>" o "no cambia quién puede, a quién le suena ni quién responde". Los subpuntos también la llevan',
+            "las-dos": "trae las dos marcas; es una o la otra",
+            "enlace-malo": '"Isaac lo vio" tiene que enlazar a un mensaje del proyecto en claude.ai o a este repositorio en github.com (enlace completo, con https)',
+        }.get(marca, "trae la marca pero no dice qué se asumió o se decidió")
+        fallas.append(f'Supuestos y decidido por Claude, punto {i} ("{muestra(p)}…"): {motivo}.')
+    return fallas
+
+
+def revisar_otros(renglones):
+    texto = llano(" ".join(renglones))
+    if UN_PR.search(texto):
+        return []
+    m = re.search(r"ningun[oa]\s*:?(.*)", texto)
+    if m and palabras(m.group(1)) >= 3:
+        return []
+    return ['Otros arreglos recientes: tiene que nombrar al menos un PR (p. ej. "PR 216") o decir "Ninguno: motivo".']
+
+
+def revisar(descripcion, raiz="."):
     """Devuelve la lista de fallas (textos seguros de imprimir)."""
     fallas = []
     halladas = secciones(descripcion)
     for clave, nombre, _ in SECCIONES:
         if clave not in halladas:
             fallas.append(f'Falta la sección "## {nombre}".')
-            continue
-        if not llano(" ".join(halladas[clave])):
+        elif palabras(" ".join(halladas[clave])) < 2:
             fallas.append(f'La sección "## {nombre}" está vacía. Si de verdad no hay nada, se escribe y se dice por qué.')
-    if "decidido" in halladas and llano(" ".join(halladas["decidido"])):
-        lista, suelto = puntos(halladas["decidido"])
-        if not lista:
-            fallas.append('"Supuestos y decidido por Claude" tiene que ser una lista (un punto por renglón, con "- ").')
-        if suelto and lista:
-            fallas.append('"Supuestos y decidido por Claude": hay texto antes de la lista que no es un punto; cada supuesto o decisión va como punto.')
-        for i, p in enumerate(lista, 1):
-            t = llano(p)
-            if MARCA_NO_CAMBIA not in t and not MARCA_VISTO.search(t):
-                fallas.append(f'Supuestos y decidido por Claude, punto {i} ("{muestra(p)}…"): le falta la marca. '
-                              'Tiene que decir "Isaac lo vio: <enlace https>" o "no cambia quién puede, a quién le suena ni quién responde".')
+        elif clave == "contrato":
+            fallas += revisar_contrato(halladas[clave], raiz)
+        elif clave == "decidido":
+            fallas += revisar_decidido(halladas[clave])
+        else:
+            fallas += revisar_otros(halladas[clave])
     return fallas
 
 
@@ -120,12 +215,13 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--descripcion", required=True)
     a.add_argument("--archivos", required=True)
+    a.add_argument("--raiz", default=".")
     o = a.parse_args()
     tocados = [r.strip() for r in open(o.archivos, encoding="utf-8", errors="replace") if r.strip()]
-    if not any(t.startswith(CARPETAS) for t in tocados):
-        print("Descripción del PR: no aplica (el PR no toca supabase/migrations, supabase/functions ni lib).")
+    if not obliga(tocados):
+        print("Descripción del PR: no aplica (el PR solo toca pruebas o documentos).")
         return 0
-    fallas = revisar(leer_descripcion(o.descripcion))
+    fallas = revisar(leer_descripcion(o.descripcion), o.raiz)
     for f in fallas:
         print(f"::error::Descripción del PR: {f}")
     if fallas:

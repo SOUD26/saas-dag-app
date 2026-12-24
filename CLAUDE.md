@@ -49,7 +49,7 @@ Detente y avisa (con lo que ya sabes) si el fallo: cruza 3 o más capas (pantall
 3. Supuestos (lista corta; ver punto 6).
 4. Estado textual: **"verificado en pantalla"** o **"compila, sin ver en pantalla"**.
 5. Pasos cortos y exactos para probarlo.
-6. Reglas del contrato que toca y la prueba de cada una; supuestos y lo decidido por Claude, cada punto con `Isaac lo vio: <enlace>` o `no cambia quién puede, a quién le suena ni quién responde`; y otros arreglos recientes del mismo tema con su causa común. El chequeo `barrera` frena el PR (base, funciones de servidor o `lib`) si falta una sección o una marca; no comprueba que sea verdad: eso lo mira el revisor.
+6. Reglas del contrato que toca y la prueba de cada una; supuestos y lo decidido por Claude, cada punto con `Isaac lo vio: <enlace>` o `no cambia quién puede, a quién le suena ni quién responde`; y otros arreglos recientes del mismo tema con su causa común. Las reglas se nombran con la ruta de su prueba; los supuestos van solo en lista, también los subpuntos con su marca. El chequeo `barrera` frena todo PR que toque algo más que pruebas o documentos si falta una sección, una prueba que exista o una marca; comprueba la forma, no que sea verdad: eso lo mira el revisor.
 
 ## Cuándo pedir permiso (Isaac, 2026-12-18)
 Isaac solo quiere ver resultados, sugerencias, mejoras o fallos, y dar su toque para fusionar. Los demás permisos no tienen sentido.
