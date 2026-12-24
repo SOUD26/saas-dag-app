@@ -1,0 +1,77 @@
+name: matriz-local
+
+# La matriz de roles (ci/matriz-roles/matriz.mjs) contra una base Supabase NUEVA y propia de esta corrida, con las
+# migraciones y las funciones de servidor DEL PR. Por qué: contra el staging (que va un PR atrás) una función que el PR
+# estrena quedaba "sin comprobar" y el chequeo salía verde; se atacaba recién en el PR siguiente (PR 222, 2026-12-24).
+# Aquí todo lo del PR existe, así que "sin comprobar" cuenta como FALLA.
+# No usa staging ni la fila (ci/fila-e2e.sh), ni ningún secreto: las llaves son las de la base local y mueren con ella.
+# Corre en TODO pull request hacia app-login, sin filtro de rutas, para poder ser un chequeo exigido.
+# NO cubre: datos parecidos a los reales (la base nace vacía, solo con las empresas MATRIZ A y B); eso lo sigue
+# mirando `matriz-roles` de noche contra el staging.
+on:
+  pull_request:
+    branches: [app-login]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matriz-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matriz-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: La matriz detecta una fuga (sin base)
+        run: node --test ci/matriz-roles/funciones.test.mjs
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Levantar Supabase local (migraciones y funciones del PR)
+        env:
+          CON_FUNCIONES: '1'
+        run: |
+          bash ci/supabase-local.sh
+          . /tmp/sb.env
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "STG_URL=$API_URL"
+            echo "STG_ANON_KEY=$ANON_KEY"
+            echo "STG_SERVICE_KEY=$SERVICE_ROLE_KEY"
+            echo "MATRIZ_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      # Si una función de servidor no arranca aquí, la matriz no la estaría atacando: se frena antes, no se da por buena.
+      - name: Las funciones de servidor del PR arrancan
+        run: bash ci/arranque-funciones.sh "$STG_URL" "$STG_ANON_KEY"
+      - name: Catálogo leído de la base (tablas y funciones que existen de verdad)
+        run: |
+          psql "$MATRIZ_DB_URL" -v ON_ERROR_STOP=1 -Atq -f ci/matriz-roles/catalogo.sql > /tmp/catalogo.json
+          jq -r '"Catálogo: \(.tablas|length) tablas y vistas, \(.funciones|length) funciones, \(.sin_nombre|length) con parámetros sin nombre"' /tmp/catalogo.json
+      - name: Atacar la base del PR
+        timeout-minutes: 20
+        env:
+          MATRIZ_LOCAL: '1'
+          CATALOGO: /tmp/catalogo.json
+          VERIFICAR_FRENO: '1'
+        run: node ci/matriz-roles/matriz.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matriz-local-informe
+          path: matriz-roles-informe.md
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Registro de Supabase local si falló
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}' | head -20
+          docker logs --tail 60 "supabase_edge_runtime_$(basename "$PWD")" 2>&1 | tail -60 || true

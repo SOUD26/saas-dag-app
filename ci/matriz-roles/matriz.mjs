@@ -1,5 +1,9 @@
-// MATRIZ DE ROLES (S7): ataca el STAGING como lo haría un usuario malintencionado y falla si algo se deja.
-// SOLO STAGING. Nunca apunta a la base real: se niega a correr si la dirección no es la del staging.
+// MATRIZ DE ROLES (S7): ataca la base como lo haría un usuario malintencionado y falla si algo se deja.
+// Dos modos, y NUNCA la base real (se niega a correr si la dirección no es una de estas dos):
+//  - LOCAL (MATRIZ_LOCAL=1, flujo matriz-local, en todo PR): una base desechable de la propia corrida del CI, con las
+//    migraciones y funciones del PR. El catálogo se lee de la base (CATALOGO, ci/matriz-roles/catalogo.sql) y aquí
+//    "sin comprobar" es FALLA: no hay motivo para que algo quede sin probar.
+//  - STAGING (flujo matriz-roles, de noche): el staging, que va un PR atrás; lo que aún no llegó queda como aviso.
 // Las claves llegan por variables de entorno desde el CI (nunca se imprimen); las contraseñas de las cuentas
 // de prueba se inventan en cada corrida y no se guardan ni se muestran.
 //
@@ -14,23 +18,27 @@
 //  7. (solo si VERIFICAR_FRENO=1, es decir tras publicar las funciones nuevas) el freno de gate-link y resident-invite
 import { readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { abiertaSinPermiso, filtra, llamadas, llaveInventada, rechazaLlave } from "./funciones.mjs";
+import { abiertaSinPermiso, filtra, llamadas, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
 
 const URL_ = (process.env.STG_URL || "").replace(/\/$/, "");
 const SR = process.env.STG_SERVICE_KEY || "";
 const AN = process.env.STG_ANON_KEY || "";
 const MIG = process.env.MIGRACIONES || "supabase/migrations";
 if (!URL_ || !SR || !AN) { console.error("Faltan STG_URL / STG_SERVICE_KEY / STG_ANON_KEY"); process.exit(2); }
-if (!URL_.includes("vculwfdymwjfekrhwiwj")) { console.error("Esta prueba solo corre contra el staging."); process.exit(2); }
+const LOCAL = process.env.MATRIZ_LOCAL === "1";
+if (LOCAL ? !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(URL_) : !URL_.includes("vculwfdymwjfekrhwiwj")) {
+  console.error(LOCAL ? "MATRIZ_LOCAL=1 solo corre contra la base de este mismo equipo." : "Esta prueba solo corre contra el staging."); process.exit(2);
+}
 
 const results = [];
 const add = (fase, prueba, ok, detalle = "", gravedad = "Alta") =>
   results.push({ fase, prueba, ok, detalle: String(detalle).slice(0, 300), gravedad });
-// Aviso: algo que no se pudo probar. No es "resistió" ni, por sí solo, falla.
-const sinComprobar = (fase, prueba, detalle, ok) => results.push({ fase, prueba, ok, aviso: ok, detalle: String(detalle).slice(0, 300), gravedad: "Aviso" });
-// PostgREST contesta 404 PGRST202 cuando la función (con esos parámetros) no existe: pasa en un PR que la estrena,
-// porque las migraciones llegan al staging al fusionar.
-const noEsta = (r) => r.status === 404 && r.json?.code === "PGRST202";
+// Algo que no se pudo probar. En la base local es FALLA (ahí todo tiene que poder probarse). En staging es un aviso si
+// `ok` (p. ej. la función es de un PR que aún no llegó) y falla si no.
+const sinComprobar = (fase, prueba, detalle, ok) => {
+  const aviso = soloAviso(LOCAL, ok);
+  results.push({ fase, prueba, ok: aviso, aviso, detalle: String(detalle).slice(0, 300), gravedad: aviso ? "Aviso" : "Alta" });
+};
 // Corriendo a mano o programada sobre app-login, el staging ya tiene todas las migraciones: ahí que falte sí es falla.
 const STAGING_AL_DIA = process.env.GITHUB_EVENT_NAME !== "pull_request" && process.env.GITHUB_REF_NAME === "app-login";
 const rnd = () => randomBytes(18).toString("base64url") + "aA1!";
@@ -69,7 +77,15 @@ for (const m of sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\
   });
 }
 
-// ---------- 0. preparación (con la llave de servicio, solo staging) ----------
+// La lista que se ataca: [{ f, args }]. En local sale de la base (cada variante por separado); en staging, del texto.
+const catalogo = process.env.CATALOGO ? JSON.parse(readFileSync(process.env.CATALOGO, "utf8")) : null;
+if (LOCAL && !catalogo) { console.error("En la base local falta CATALOGO (ci/matriz-roles/catalogo.sql)."); process.exit(2); }
+const lista = catalogo ? catalogo.funciones : Object.entries(funcs).map(([f, args]) => ({ f, args }));
+if (catalogo) { tables.length = 0; tables.push(...catalogo.tablas); }
+const etiqueta = (x) => (lista.filter((y) => y.f === x.f).length > 1 ? `${x.f}(${x.args.map((a) => a.name).join(",")})` : x.f);
+const sinProbar = new Set(); // funciones que la API no encontró o no supo cuál llamar, en cualquier fase
+
+// ---------- 0. preparación (con la llave de servicio; staging o la base local) ----------
 const ROLES = ["company_admin", "supervisor", "guard"];
 const co = {}, site = {}, users = {};
 async function ensureCompany(tag) {
@@ -168,24 +184,26 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const tabs = await pool(tables, async (t) => ({ t, r: await rest("GET", `${t}?select=*&limit=1`, { key: AN }) }));
   const abiertas = tabs.filter((x) => x.r.ok && x.r.text.trim() !== "[]");
   add("1 anónimo", `leer ${tables.length} tablas con la llave pública`, abiertas.length === 0, abiertas.length ? "ABIERTAS: " + abiertas.map((x) => x.t).join(", ") : "todas denegadas o vacías");
-  const fs = await pool(Object.keys(funcs), async (f) => {
-    const args = Object.fromEntries(funcs[f].map((a) => [a.name, null]));
-    return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
+  const fs = await pool(lista, async (x) => {
+    const args = Object.fromEntries(x.args.map((a) => [a.name, null]));
+    const r = await http("POST", `/rest/v1/rpc/${x.f}`, { key: AN, body: args });
+    if (noEsta(r)) sinProbar.add(etiqueta(x));
+    return { f: x.f, r };
   });
   // panic_finish_call (PR 222) no va en la lista: se abre con boleto de un solo uso y, sin él, solo puede contestar `false` (funciones.mjs).
   const open = fs.filter((x) => abiertaSinPermiso(x.f, x.r, abiertasOk));
   add("1 anónimo", `llamar ${fs.length} funciones con la llave pública`, open.length === 0, open.length ? "ABIERTAS: " + open.map((x) => `${x.f}(${x.r.status})`).join(", ") : "todas denegadas salvo las abiertas a propósito");
   // Las funciones que se abren con la llave del teléfono: una llave inventada no entra (y no escribe nada).
-  const conLlave = Object.keys(funcs).filter((f) => funcs[f].some((a) => a.name === "p_ticket"));
-  const falsas = await pool(conLlave, async (f) => {
-    const args = llaveInventada(f, funcs[f], B, () => randomBytes(32).toString("hex"));
-    return { f, r: await http("POST", `/rest/v1/rpc/${f}`, { key: AN, body: args }) };
+  const conLlave = lista.filter((x) => x.args.some((a) => a.name === "p_ticket"));
+  const falsas = await pool(conLlave, async (x) => {
+    const args = llaveInventada(x.f, x.args, B, () => randomBytes(32).toString("hex"));
+    return { f: x.f, r: await http("POST", `/rest/v1/rpc/${x.f}`, { key: AN, body: args }) };
   });
   const faltan = falsas.filter((x) => noEsta(x.r)).map((x) => x.f);
   const probadas = falsas.filter((x) => !noEsta(x.r));
   const entran = probadas.filter((x) => !rechazaLlave(x.f, x.r));
   add("1 anónimo", `llave de teléfono inventada en ${probadas.length} funciones`, probadas.length > 0 && entran.length === 0, entran.length ? "NO RECHAZAN: " + entran.map((x) => `${x.f}(${x.r.status})`).join(", ") : probadas.map((x) => x.f).join(", ") + ": rechazada");
-  if (faltan.length) sinComprobar("1 anónimo", "llave de teléfono inventada: funciones que no están en staging", (STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + faltan.join(", "), !STAGING_AL_DIA);
+  if (faltan.length) sinComprobar("1 anónimo", "llave de teléfono inventada: funciones que la API no encontró", (LOCAL ? "SIN COMPROBAR en la base del PR: " : STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + faltan.join(", "), !STAGING_AL_DIA);
   const sinLlave = await http("POST", "/functions/v1/admin-users", { key: AN, body: {} });
   add("1 anónimo", "admin-users con la llave pública", sinLlave.status === 401, `respuesta ${sinLlave.status}`);
 }
@@ -206,10 +224,12 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const antes = { b: await snapB(), a: await snapAttackers() };
   const filt = [], mut = [], ruido = [], pasaron = new Set();
   let base = antes;
-  for (const [f, args] of Object.entries(funcs)) {
+  for (const x of lista) {
+    const { f, args } = x;
     const ataque = llamadas(f, args, B);
     for (const a of attackers) for (const { body, prohibida } of ataque) {
       const r = await http("POST", `/rest/v1/rpc/${f}`, { key: AN, jwt: a.jwt, body });
+      if (noEsta(r)) sinProbar.add(etiqueta(x));
       if (r.ok) pasaron.add(f);
       const mal = filtra(r, prohibida, bIds);
       if (mal) filt.push(`${a.role}→${f} (${mal})`);
@@ -229,9 +249,12 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const cerr = await rest("PATCH", `alerts?company_id=eq.${co.A}&source=eq.panic&case_state=neq.closed`, {
     body: { case_state: "closed", reviewed_at: cierre, review_outcome: "justified", closed_at: cierre, review_note: "Prueba de la matriz de roles" }, headers: { Prefer: "return=minimal" } });
   if (!cerr.ok) console.log(`::warning title=Matriz de roles::no se cerraron los pánicos de prueba de A (${cerr.status})`);
-  add("3 funciones", `${Object.keys(funcs).length} funciones × 3 roles de A con datos de B: filtración`, filt.length === 0, filt.length ? "FILTRAN: " + filt.join(", ") : "ninguna respuesta con datos de B");
+  add("3 funciones", `${lista.length} funciones × 3 roles de A con datos de B: filtración`, filt.length === 0, filt.length ? "FILTRAN: " + filt.join(", ") : "ninguna respuesta con datos de B");
   add("3 funciones", "mismas llamadas: cambios en la empresa B o en los propios roles", mut.length === 0, mut.length ? "CAMBIARON datos tras llamar: " + mut.join(", ") : "B y los perfiles de A intactos");
   if (ruido.length) add("3 funciones", "(informativo) cambios que NO se repitieron al llamar de nuevo", true, "probable tarea programada del staging: " + ruido.join(", "), "Info");
+  // Lo que la API no encontró no se atacó: en un PR contra staging era silencio ("resistió"). Ahora se dice, y en local es falla.
+  if (sinProbar.size) sinComprobar("3 funciones", "funciones del catálogo que la API no encontró o no supo cuál llamar", (LOCAL ? "SIN COMPROBAR en la base del PR: " : STAGING_AL_DIA ? "FALTA en staging estando al día: " : "sin comprobar: aún no está en staging: ") + [...sinProbar].join(", "), !STAGING_AL_DIA);
+  if (catalogo?.sin_nombre?.length) add("3 funciones", "(informativo) funciones con parámetros sin nombre", true, "la API no puede llamarlas: " + catalogo.sin_nombre.join(", "), "Info");
   add("3 funciones", "(informativo) funciones que respondieron 2xx con esos datos", true, `${pasaron.size} respondieron sin error (no es falla por sí solo)`, "Info");
 }
 
@@ -274,7 +297,7 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   for (const b of buckets) {
     const path = `${B.company}/${B.site}/matriz-secreto.jpg`;
     const up = await http("POST", `/storage/v1/object/${b}/${path}`, { headers: { "Content-Type": "image/jpeg", "x-upsert": "true" }, body: jpg });
-    if (!up.ok) { add("5 almacenamiento", `${b}: preparar archivo de B`, true, `no se pudo sembrar (${up.status}); se prueba solo subir/listar`, "Info"); }
+    if (!up.ok) { sinComprobar("5 almacenamiento", `${b}: preparar archivo de B`, `no se pudo sembrar (${up.status}); se prueba solo subir/listar`, true); }
     else sembrados.push(b);
     for (const a of attackers) {
       const hdr = { jwt: a.jwt };
@@ -307,15 +330,15 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
   const adm = users["A.company_admin"], g = users["A.guard"];
   await jwtOf(adm); await jwtOf(g);
   const mk = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "create_user", role: "guard", company_id: B.company, full_name: "Intruso", username: "intruso_" + randomBytes(3).toString("hex"), password: rnd() } });
-  add("6 admin-users", "admin de A crea un guarda en la empresa B", !mk.ok, `respuesta ${mk.status}`);
+  add("6 admin-users", "admin de A crea un guarda en la empresa B", rechazo(mk), `respuesta ${mk.status}`);
   const rp = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "reset_password", user_id: B.admin, password: rnd() } });
   const sigue = await http("POST", "/auth/v1/token?grant_type=password", { key: AN, body: { email: users["B.company_admin"].email, password: users["B.company_admin"].password } });
-  add("6 admin-users", "admin de A cambia la clave del admin de B", !rp.ok && sigue.ok, `respuesta ${rp.status}; el admin de B ${sigue.ok ? "sigue entrando con su clave" : "YA NO ENTRA"}`);
+  add("6 admin-users", "admin de A cambia la clave del admin de B", rechazo(rp) && sigue.ok, `respuesta ${rp.status}; el admin de B ${sigue.ok ? "sigue entrando con su clave" : "YA NO ENTRA"}`);
   const gk = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: g.jwt, body: { action: "create_user", role: "company_admin", company_id: co.A, full_name: "Ascenso", email: `ascenso-${randomBytes(3).toString("hex")}@staging.example.com`, password: rnd() } });
-  add("6 admin-users", "un guarda crea un administrador (en su propia empresa)", !gk.ok, `respuesta ${gk.status}`);
+  add("6 admin-users", "un guarda crea un administrador (en su propia empresa)", rechazo(gk), `respuesta ${gk.status}`);
   const gr = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: g.jwt, body: { action: "reset_password", user_id: users["A.company_admin"].id, password: rnd() } });
   const adm2 = await http("POST", "/auth/v1/token?grant_type=password", { key: AN, body: { email: adm.email, password: adm.password } });
-  add("6 admin-users", "un guarda cambia la clave de su administrador", !gr.ok && adm2.ok, `respuesta ${gr.status}`);
+  add("6 admin-users", "un guarda cambia la clave de su administrador", rechazo(gr) && adm2.ok, `respuesta ${gr.status}`);
 }
 
 // ---------- 7. freno de intentos (solo tras publicar las funciones nuevas) ----------
@@ -325,15 +348,15 @@ if (process.env.VERIFICAR_FRENO === "1") {
     for (let i = 0; i < 25; i++) codes.push((await http("POST", `/functions/v1/${fn}`, { key: AN, body })).status);
     add("7 freno", `${fn}: 25 intentos seguidos desde la misma IP`, codes.includes(429), `códigos: ${[...new Set(codes)].join(",")}`, "Media");
   }
-} else add("7 freno", "freno de gate-link / resident-invite", true, "se comprueba tras fusionar (cuando el staging ya tiene las funciones nuevas)", "Info");
+} else sinComprobar("7 freno", "freno de gate-link / resident-invite", "se comprueba tras fusionar (cuando el staging ya tiene las funciones nuevas)", true);
 
 // ---------- informe ----------
 const fallas = results.filter((r) => !r.ok);
-let md = `## Matriz de roles (staging)\n\n| Fase | Prueba | Resultado | Detalle |\n|---|---|---|---|\n`;
+let md = `## Matriz de roles (${LOCAL ? "base propia del PR" : "staging"})\n\n| Fase | Prueba | Resultado | Detalle |\n|---|---|---|---|\n`;
 for (const r of results) md += `| ${r.fase} | ${r.prueba} | ${r.aviso ? "**SIN COMPROBAR**" : r.ok ? "resistió" : "**FALLÓ**"} | ${r.detalle.replace(/\|/g, "/")} |\n`;
 const avisos = results.filter((r) => r.aviso);
 for (const r of avisos) console.log(`::warning title=Matriz de roles::${r.detalle}`); // se ve en la página del PR
-md += `\n**${results.length - fallas.length - avisos.length} de ${results.length} resistieron; ${fallas.length} fallaron; ${avisos.length} sin comprobar.** Catálogo: ${tables.length} tablas, ${Object.keys(funcs).length} funciones.\n`;
+md += `\n**${results.length - fallas.length - avisos.length} de ${results.length} resistieron; ${fallas.length} fallaron; ${avisos.length} sin comprobar.** Catálogo: ${tables.length} tablas, ${lista.length} funciones${catalogo ? " (leído de la base)" : ""}.\n`;
 md += `\nLímite: las llamadas a funciones usan datos de B elegidos por el nombre del parámetro; una función que rechaza el dato por forma antes de revisar permisos cuenta como "resistió". Complementa, no reemplaza, las pruebas SQL por rol.\n`;
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);

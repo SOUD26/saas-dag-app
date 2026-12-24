@@ -1,7 +1,7 @@
 // node --test ci/matriz-roles/   (sin staging ni claves)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BOLETO_DE_UN_USO, ID_DEL_TELEFONO, abiertaSinPermiso, filtra, llamadas, llaveInventada, rechazaLlave } from "./funciones.mjs";
+import { BOLETO_DE_UN_USO, ID_DEL_TELEFONO, abiertaSinPermiso, filtra, llamadas, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
 
 const B = { company: "b-empresa", site: "b-sitio", guard: "b-guarda", panic: "b-panico" };
 const bIds = Object.values(B);
@@ -57,4 +57,25 @@ test("llamada vacía de un anónimo: las demás funciones siguen igual", () => {
   assert.equal(abiertaSinPermiso("otra", r(200, false), abiertasOk), true);
   assert.equal(abiertaSinPermiso("otra", formato, abiertasOk), true);
   assert.equal(abiertaSinPermiso("panic_lane", formato, abiertasOk), false);
+});
+
+// ---------- "sin comprobar" no es "resistió" (matriz-local, 2026-12-24) ----------
+test("una función que la API no encontró o no supo cuál llamar no se atacó", () => {
+  assert.equal(noEsta({ status: 404, json: { code: "PGRST202" } }), true);
+  assert.equal(noEsta({ status: 300, json: { code: "PGRST203" } }), true);
+  assert.equal(noEsta({ status: 403, json: { code: "42501" } }), false); // la rechazó: sí se atacó
+  assert.equal(noEsta({ status: 404, json: null }), false);
+});
+test("en la base propia del PR, sin comprobar es falla aunque en staging fuera esperable", () => {
+  assert.equal(soloAviso(true, true), false);
+  assert.equal(soloAviso(true, false), false);
+});
+test("en staging, sin comprobar es aviso solo si era esperable", () => {
+  assert.equal(soloAviso(false, true), true);
+  assert.equal(soloAviso(false, false), false);
+});
+test("una función de servidor caída o que no contesta no cuenta como rechazo", () => {
+  for (const status of [0, 500, 502, 503]) assert.equal(rechazo({ status }), false);
+  for (const status of [400, 401, 403]) assert.equal(rechazo({ status }), true);
+  assert.equal(rechazo({ status: 200 }), false);
 });

@@ -75,3 +75,18 @@ export function abiertaSinPermiso(f, r, abiertasOk) {
   const llego = r.ok || (r.status >= 400 && ![401, 403, 404].includes(r.status) && r.json?.code !== "42501");
   return llego && !abiertasOk.has(f);
 }
+
+// ---------- qué cuenta como "probado" ----------
+/// ¿La API no llegó a llamar la función? PGRST202: no existe con esos parámetros (en staging pasa con la función que un
+/// PR estrena). PGRST203: hay dos variantes con los mismos nombres y la API no sabe cuál llamar. En los dos casos la
+/// función NO se atacó: no es "resistió".
+export const noEsta = (r) => (r.status === 404 && r.json?.code === "PGRST202") || r.json?.code === "PGRST203";
+
+/// Un rechazo de verdad es una respuesta 4xx de quien atiende. Sin respuesta (0) o un 5xx no prueban nada: la función de
+/// servidor puede estar caída, y eso no es "resistió".
+export const rechazo = (r) => r.status >= 400 && r.status < 500;
+
+/// Algo que no se pudo probar, ¿queda como aviso (verde) o es falla? En la base propia del PR SIEMPRE es falla: ahí todo
+/// lo del PR existe y nada tiene por qué quedar sin probar. En staging es aviso solo si quien llama dice que es esperable
+/// (`esperable`: p. ej. la función es de un PR que aún no llegó al staging).
+export const soloAviso = (local, esperable) => esperable && !local;
