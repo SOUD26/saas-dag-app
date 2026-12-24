@@ -8,41 +8,57 @@
 --    en el inicio de turno, el disparador se lo tragaba y la cobertura no terminaba.
 -- Capa: SQL. No cambia tablas ni permisos.
 
--- ¿Quiénes de los que cubren o vienen a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y
--- los que ya llegaron a cubrir y siguen contando en el puesto sin haberlo recibido (lo dice private.post_guards; requiere la
--- migración 20261223234500). Quien ya recibió el puesto no es candidato: lo tiene él y se cuenta una sola vez, como presente.
--- Quien ya lo entregó, rotó a otro puesto o se fue del sitio no ocupa lugar. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
--- private.cover_to_replace). Salen primero quien no llegó a su hora, después el último que mandaron y al final quien ya llegó.
--- Mientras quede lugar, nadie.
+-- ¿A quiénes de los que cubren o vienen a cubrir este puesto hay que liberar? Son DOS preguntas y cada una tiene su parte:
+--
+-- 1) ¿Quién ocupa lugar y no cabe? Ocupan lugar los que van en camino (private.post_on_way) y los que ya llegaron a cubrir y
+--    siguen contando en el puesto sin haberlo recibido (lo dice private.post_guards; requiere la migración 20261223234500).
+--    Quien ya recibió el puesto no es candidato: lo tiene él y se cuenta una sola vez, como presente. Presentes: los de
+--    private.post_guards con su turno vigente (la misma cuenta de private.cover_to_replace). Salen primero quien no llegó a su
+--    hora, después el último que mandaron y al final quien ya llegó. Mientras quede lugar, nadie.
+-- 2) ¿Quién llegó a cubrir, ya no está y el puesto ya no lo necesita? Quien salió del sitio o calló no ocupa lugar (contarlo le
+--    quitaba el lugar a quien sí hace falta), pero su cobertura sigue abierta. Cuando el puesto queda con toda su gente, esa
+--    cobertura termina (R17: deja de contar "si un guarda recibe ESE puesto después de él"). Si no terminara, al volver contaría
+--    como un guarda de más y taparía la roja cuando el relevo se va (revisión, 3.ª vuelta, V1). Mientras falte alguien, sigue
+--    abierta: puede volver y hace falta.
+-- Quien recibió el puesto con esa cobertura y ya lo entregó o rotó no entra en ninguna de las dos: ya cumplió.
 create or replace function private.cover_excess(p_site uuid, p_post uuid)
 returns table (event_id uuid, shift_id uuid, user_id uuid, name text, arrived_at timestamptz)
 language sql stable security definer set search_path = '' as $$
-  with c as materialized (
+  with g as materialized (
+    select x.guard_id, x.reception_id, x.counts, x.ends_at from private.post_guards(p_post) x
+  ), k as materialized (
+    -- Los que llegaron a cubrir este puesto y no lo han recibido (private.post_cover), con su nombre y si siguen contando.
+    select c.event_id, c.shift_id, c.user_id, e.covered_by_name as name, c.since,
+           exists (select 1 from g where g.guard_id = c.user_id and g.reception_id is null and g.counts) as here
+      from private.post_cover(p_post) c
+      join public.shift_events e on e.id = c.event_id
+  ), c as materialized (
     select o.event_id, o.shift_id, o.user_id, o.name, null::timestamptz as arrived_at, row_number() over () as n
       from private.post_on_way(p_site, p_post) o
     union all
-    -- Ya llegó a cubrir y sigue contando en el puesto sin haberlo recibido. Quién sigue ahí no se decide aquí: lo dice
-    -- private.post_guards (su fila sin recepción sale de private.post_cover). Quien ya recibió el puesto, lo entregó, rotó a
-    -- otro o se fue del sitio no ocupa lugar: contarlo le quitaba el lugar a quien sí hace falta (revisión, 2.ª vuelta, N1).
-    select k.event_id, k.shift_id, k.user_id, e.covered_by_name, k.since, 100000 + row_number() over (order by k.since desc, k.event_id)
-      from private.post_cover(p_post) k
-      join public.shift_events e on e.id = k.event_id
-     where exists (select 1 from private.post_guards(p_post) g
-                    where g.guard_id = k.user_id and g.reception_id is null and g.counts)
+    select k.event_id, k.shift_id, k.user_id, k.name, k.since, 100000 + row_number() over (order by k.since desc, k.event_id)
+      from k where k.here
   ), w as materialized (
     select c.*, row_number() over (order by c.n) as k
       from c
-     where not exists (select 1 from private.post_guards(p_post) g
-                        where g.guard_id = c.user_id and g.reception_id is not null and g.counts)
+     where not exists (select 1 from g where g.guard_id = c.user_id and g.reception_id is not null and g.counts)
+  ), n as materialized (
+    select (select count(distinct g.guard_id) from g where g.counts and (g.ends_at is null or g.ends_at > now())) as present,
+           (select count(distinct g.guard_id) from g where g.counts and (g.ends_at is null or g.ends_at > now())
+               and not exists (select 1 from w x where x.user_id = g.guard_id)) as others,
+           greatest(coalesce((select sp.guards_on_duty from public.site_posts sp where sp.id = p_post), 1), 1) as seats
   )
-  select w.event_id, w.shift_id, w.user_id, w.name, w.arrived_at
-    from w
-   where w.k <= (select count(*) from w)
-                + (select count(distinct g.guard_id) from private.post_guards(p_post) g
-                    where g.counts and (g.ends_at is null or g.ends_at > now())
-                      and not exists (select 1 from w x where x.user_id = g.guard_id))
-                - greatest(coalesce((select sp.guards_on_duty from public.site_posts sp where sp.id = p_post), 1), 1)
-   order by w.k
+  select r.event_id, r.shift_id, r.user_id, r.name, r.arrived_at
+    from (
+      -- 1) Ocupan lugar y no caben.
+      select w.event_id, w.shift_id, w.user_id, w.name, w.arrived_at, w.k as ord
+        from w, n where w.k <= (select count(*) from w) + n.others - n.seats
+      union all
+      -- 2) Llegaron, ya no están y el puesto quedó completo sin ellos.
+      select k.event_id, k.shift_id, k.user_id, k.name, k.since, 1000000 + row_number() over (order by k.since desc, k.event_id)
+        from k, n where not k.here and n.present >= n.seats
+    ) r
+   order by r.ord
 $$;
 revoke all on function private.cover_excess(uuid, uuid) from public, anon, authenticated;
 

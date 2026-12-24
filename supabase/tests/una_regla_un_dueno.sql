@@ -346,8 +346,9 @@ begin
       where n.nspname = 'private' and p.proname = 'cover_excess'));
   -- Quién llegó a cubrir y sigue en el puesto lo dice private.post_guards (con private.post_cover). La cuenta de quién sobra
   -- no lo vuelve a decidir: con su propia copia contaba a quien ya había entregado, rotado o salido del sitio.
-  r := pg_temp.t(r, 'R10 la cuenta de quién sobra no decide por su cuenta quién sigue en el puesto: se lo pregunta a post_guards',
-    (select p.prosrc ~ 'from private\.post_cover\(p_post\) k' and p.prosrc ~ 'g\.guard_id = k\.user_id and g\.reception_id is null and g\.counts'
+  r := pg_temp.t(r, 'R10 la cuenta de quién sobra no decide por su cuenta quién sigue en el puesto (se lo pregunta a post_guards), y con el puesto completo libera a quien llegó y ya no está',
+    (select p.prosrc ~ 'from private\.post_cover\(p_post\) c' and p.prosrc ~ 'g\.guard_id = c\.user_id and g\.reception_id is null and g\.counts'
+            and p.prosrc ~ 'not k\.here and n\.present >= n\.seats'
             and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') !~ 'guard_presence|cover_presence|post_handovers|cover_arrived|cover_open'
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_excess'));
   -- "Ya está en…" va a monitoreo y a quien lo mandó (Isaac, 24 dic). Si la llegada volviera a avisar con cover_notify, le
