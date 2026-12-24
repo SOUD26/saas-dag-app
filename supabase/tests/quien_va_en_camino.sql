@@ -650,6 +650,9 @@ begin
   r := pg_temp.t(r, 'C17c avisa también el otro: ya no va nadie, vuelve a rojo y suena (' || al.severity || ' ' || al.cover_state || ')',
     al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.suena(x.alerta, sup2) = n + 2
     and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  r := pg_temp.t(r, 'C17e la nota con el motivo queda a nombre de quien avisó, que es lo que la muestra como mensaje nuevo',
+    (select count(*) from public.alert_messages m where m.alert_id = x.alerta and m.author_id = x.juan and m.author_role = 'guard'
+        and m.body like 'Vuelve a rojo%no puede llegar%') = 1);
   r := pg_temp.t(r, 'C17d es la segunda caída de la misma alerta: le suena al administrador de una vez (caídas: ' || al.hold_fails || ')',
     al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
 
@@ -1051,6 +1054,17 @@ begin
   select * into al from public.alerts a where a.id = x.alerta;
   r := pg_temp.t(r, 'C33c mandan a Juan y tampoco puede: segunda caída, al administrador de una vez (caídas ' || al.hold_fails || ')',
     v is null and j ->> 'error' is null and al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
+
+  -- C34: primera caída con motivo. El supervisor y monitoreo la tienen como mensaje nuevo (public.alert_unread cuenta lo que
+  -- escribe un guarda), una sola vez, y la nota dice en cuánto pasa al administrador.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  j := pg_temp.no_llego(x.pedro, (pg_temp.pendientes(x.pedro, x.s) -> 0 ->> 'shift_id')::uuid, 'averia');
+  select count(*) into n from public.alert_messages m where m.alert_id = x.alerta and m.body like '%no puede llegar%';
+  r := pg_temp.t(r, 'C34 la primera caída queda escrita una vez, a nombre del guarda, con su motivo y el tiempo que falta (' || n || ')',
+    v is null and j ->> 'error' is null and n = 1 and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta
+      and m.author_id = x.pedro and m.author_role = 'guard' and m.body like 'Vuelve a rojo%no puede llegar%Si nadie se compromete en % minutos, pasa al administrador.'));
 
   -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
   r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',

@@ -220,14 +220,16 @@ begin
     insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role, note)
     values (a.company_id, a.id, a.site_id, a.guard_id, 'auto_escalated', 'Sistema', 'system', left(coalesce(p_note, v_note), 600));
   end if;
-  insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-  values (a.company_id, a.id, a.site_id, 'Sistema', 'system', case when v_to = 'admin' then 'escalated' else 'timeline' end,
-          left(coalesce(p_note, v_note), 600));
+  -- Con p_quiet la nota y el sonido los pone quien la llamó (private.alert_hold_failed), a nombre de quien avisó.
+  if not p_quiet then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, 'Sistema', 'system', case when v_to = 'admin' then 'escalated' else 'timeline' end,
+            left(coalesce(p_note, v_note), 600));
+  end if;
   begin
     select s.name into v_site from public.sites s where s.id = a.site_id;
     v_n := private.ring_mark(a.id); -- subir cuenta como una vez más que sonó (y la repetición espera desde aquí)
     -- Suena a quienes se suman: la gente del paso nuevo y la de un paso saltado (una sola vez por persona).
-    -- Con p_quiet no suena aquí: quien la llamó le suena a todos enseguida (private.alert_hold_failed).
     for u in select m from private.alert_ring_audience(a.id, 'monitoreo') m where not p_quiet
              union
              select m from private.alert_ring_audience(a.id, 'admin') m where v_to = 'admin' and not p_quiet loop
@@ -601,28 +603,26 @@ begin
   -- Uno avisó que no llega y otro sigue yendo a tiempo: ese compromiso la sostiene, no sube. Pero la caída ya cuenta: si
   -- el otro también falla, es la segunda en la misma alerta (Isaac, 24 dic).
   if p_held then return private.alert_step(a); end if;
+  v_note := p_note;
   if a.case_state = 'open' and private.alert_climbs(a) and not private.alert_cause_over(a) then
     if a.hold_fails >= 1 then
-      v_to := private.alert_climb(a.id, 'admin',
-        p_note || ' Es la segunda vez que un compromiso se cae en esta alerta: pasó al administrador.', null, null, true);
-    elsif private.alert_step(a) = 'supervisor' then
-      v_to := private.alert_climb(a.id, 'monitoreo',
-        p_note || ' Suena otra vez a los supervisores del sitio y a monitoreo. Si nadie se compromete en '
-        || private.alert_step_minutes(a.company_id, 'monitoreo', private.alert_level(a)) || ' minutos, pasa al administrador.',
-        null, null, true);
+      v_note := p_note || ' Es la segunda vez que un compromiso se cae en esta alerta: pasó al administrador.';
+      v_to := private.alert_climb(a.id, 'admin', v_note, null, null, true);
     else
-      v_note := p_note || ' Suena otra vez a los supervisores del sitio y a monitoreo. Si nadie se compromete en '
-        || private.alert_step_minutes(a.company_id, 'monitoreo', private.alert_level(a)) || ' minutos, pasa al administrador.';
-      update public.alerts x set step_at = now() where x.id = a.id; -- el tiempo de monitoreo corre desde la caída
+      if private.alert_step(a) = 'supervisor' then
+        v_to := private.alert_climb(a.id, 'monitoreo', p_note, null, null, true);
+      else
+        update public.alerts x set step_at = now() where x.id = a.id; -- el tiempo de monitoreo corre desde la caída
+      end if;
+      v_note := p_note || case when v_to = 'admin' then ' Monitoreo no tiene dónde recibir el aviso: pasó al administrador.'
+        else ' Suena otra vez a los supervisores del sitio y a monitoreo. Si nadie se compromete en '
+             || private.alert_step_minutes(a.company_id, 'monitoreo', private.alert_level(a)) || ' minutos, pasa al administrador.' end;
     end if;
-  else
-    v_note := p_note;
   end if;
-  if v_to is null then
-    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
-    values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'),
-            'timeline', left(v_note, 600));
-  end if;
+  -- A nombre de quien avisó: si fue el guarda, a los demás les sale como mensaje nuevo (public.alert_unread) con su motivo.
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'),
+          'timeline', left(v_note, 600));
   begin
     perform private.alert_ring(a.id, p_title, p_body); -- hecho nuevo: suena a todos los del paso y borra los "Entendido"
   exception when others then
