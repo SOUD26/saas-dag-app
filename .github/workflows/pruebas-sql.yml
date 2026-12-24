@@ -1,11 +1,21 @@
 name: pruebas-sql
 
 # Pruebas de base de datos que no necesitan Supabase: corren en un Postgres vacío del propio chequeo.
+# Corren en TODO pull request (sin filtro de rutas) para poder ser chequeos obligatorios: un chequeo exigido que no corre
+# deja el PR esperando para siempre. Antes solo corrían si el PR tocaba supabase/ y no eran obligatorias (H-33): un PR
+# podía fusionarse con una prueba de base en rojo. La lista de obligatorios y quién la vigila: ci/chequeos-obligatorios.txt.
 on:
   pull_request:
     branches: [app-login, main]
-    paths: ['supabase/**', 'ci/sonda-staging*', 'ci/staging-relojes*', 'ci/fila-e2e*', '.github/workflows/pruebas-sql.yml']
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR.
+concurrency:
+  group: pruebas-sql-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   numeracion-casos:

@@ -1,7 +1,7 @@
 // Vincula un dispositivo de garita con el código QR (10 min, un solo uso).
 // Crea un usuario de auth SIN perfil (no entra por RLS; solo usa las funciones gate_*)
 // y devuelve su sesión. Se llama sin sesión (verify_jwt apagado): el código es la llave.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
