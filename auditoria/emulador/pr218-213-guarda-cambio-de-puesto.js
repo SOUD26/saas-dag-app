@@ -62,9 +62,72 @@ module.exports = async (aud) => {
   t.gps.en(GEO);
   const t0 = Date.now();
   try {
-    await paso('218-0 Dos guardas en turno: el del teléfono recibe Garita principal y el otro, Portón', [], async () => {
-      t.entrar(yo.email);
+    // ---------- PR 213 del lado del guarda ----------
+    const sinGuarda = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.post_id === garita && /Puesto sin guarda/.test(a.title) && !a.resolved_at);
+    const manda = (a, reemplaza = false) => admin.rpc('site_cover_open', { p_site: S.id, p_covered_by: a, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(20), p_post: garita, p_replace: reemplaza });
+    await paso('213-G1 El administrador manda al guarda del teléfono a cubrir Garita: en su Inicio sale "Va a cubrir PRUEBA Pendientes" con "No puedo llegar"', [], async () => {
+      t.entrar(yo.email); t.gps.en({ ...GEO, lat: GEO.lat + 0.1 });
+      // Garita queda sola: Guarda Tres la recibe y la administración le cierra el turno (roja al instante).
+      await gc.iniciar(S.id); await gc.puesto(garita); await dormir(5000);
+      { const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: gc.id }); await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' }); }
+      await esperar('hay roja en Garita', sinGuarda, { max: 600, cada: 6 }).catch(async (e) => { throw new Error(`${e.message} · puestos: ${JSON.stringify(await quien())} · alertas del sitio: ${JSON.stringify((await alertas(admin, S)).slice(0, 8).map((a) => `${a.severity}|${a.title}|${a.case_state}|${a.reviewed_at ? 'revisada' : ''}|${String(a.created_at).slice(11, 19)}`))}`); });
+      await manda(ga.id);
+      await reabrir();
+      t.ver('Va a cubrir PRUEBA Pendientes', 90); t.ver('No puedo llegar', 30); t.foto('213-g1-va-a-cubrir');
+    });
+    await paso('213-G2 "No puedo llegar" con señal: elige "Accidente o avería", dice "Avisado" y la alerta vuelve a rojo con el motivo', [], async () => {
       t.maestro(`
+- scrollUntilVisible: { element: "No puedo llegar", timeout: 20000 }
+- tapOn: "No puedo llegar"
+- extendedWaitUntil: { visible: "(?s).*Accidente o avería.*", timeout: 20000 }`);
+      t.foto('213-g2-motivos');
+      t.maestro('- tapOn: "(?s).*Accidente o avería.*"\n- tapOn: "Avisar que no llego"');
+      t.ver('(Avisado|Guardado, sin señal|no se registró)', 40); t.foto('213-g2-avisado');
+      const s = t.texto(); if (!/Avisado/.test(s)) throw mal('no dijo "Avisado"', s);
+      listo(); await respira();
+      const a = await esperar('vuelve a rojo', async () => { const x = await sinGuarda(); return x && x.severity === 'red' && x.cover_state !== 'en_camino' && x; }, { max: 60 });
+      if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) { await dormir(30e3); if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) throw mal('la tarjeta "Va a cubrir" sigue en el teléfono después de avisar', t.texto()); }
+      return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
+    });
+    await paso('213-G3 "No puedo llegar" sin señal: dice "Guardado, sin señal" y el aviso sale solo al volver la señal', [], async () => {
+      await manda(ga.id);
+      await reabrir();
+      t.ver('Va a cubrir PRUEBA Pendientes', 90);
+      await t.red.avion(false); await respira();
+      t.maestro(`
+- scrollUntilVisible: { element: "No puedo llegar", timeout: 20000 }
+- tapOn: "No puedo llegar"
+- extendedWaitUntil: { visible: "(?s).*Emergencia.*", timeout: 20000 }
+- tapOn: "(?s).*Emergencia.*"
+- tapOn: "Avisar que no llego"`);
+      t.ver('(Guardado, sin señal|Avisado|no se registró)', 60); t.foto('213-g3-sin-senal');
+      const s = t.texto(); if (!/Guardado, sin señal/.test(s)) throw mal('no dijo "Guardado, sin señal"', s);
+      listo(); await respira();
+      const antes = await sinGuarda();
+      if (!antes || antes.cover_state !== 'en_camino') throw new Error('sin señal, el servidor ya no lo tenía en camino');
+      await t.red.normal(); await respira();
+      const a = await esperar('el aviso sale solo', async () => { const x = await sinGuarda(); return x && x.cover_state !== 'en_camino' && x.severity === 'red' && x; }, { max: 240, cada: 5 });
+      return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
+    });
+    await paso('213-G4 Lo reemplazan: el administrador lo manda y luego cambia a Guarda Tres. Al del teléfono le sale el aviso "Ya no vaya" y se le quita "Va a cubrir"', [], async () => {
+      await manda(ga.id);
+      await reabrir();
+      t.ver('Va a cubrir PRUEBA Pendientes', 90); await respira();
+      await manda(gc.id, true);
+      const n = sql(`select count(*) from public.push_outbox where user_id = '${ga.id}' and title ~ 'Ya no vaya'`) * 1;
+      await dormir(75e3); await reabrir();
+      const s = t.texto(); t.foto('213-g4-reemplazado');
+      if (/Va a cubrir PRUEBA Pendientes/.test(s)) throw mal('al reemplazado le sigue saliendo "Va a cubrir"', s);
+      if (n < 1) throw new Error('no se le puso el aviso "Ya no vaya" en la cola');
+      return `avisos "Ya no vaya" en cola: ${n} (que suene con la pantalla bloqueada solo se ve en un teléfono real)`;
+    });
+    // Queda limpio para el cambio de puesto: nadie en camino y el teléfono otra vez en el sitio.
+    { const [p] = await gc.rpc('my_cover_pending', {}).catch(() => []); if (p) await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'Prueba de Claude: se libera' }).catch(() => {}); }
+    t.gps.en(GEO); await reabrir();
+
+    await paso('218-0 Dos guardas en turno: el del teléfono recibe Garita principal y el otro, Portón', [], async () => {
+      t.maestro(`
+- scrollUntilVisible: { element: "Iniciar turno", timeout: 30000 }
 - tapOn: "Iniciar turno"
 - repeat:
     while: { notVisible: "(?s).*En turno.*" }
@@ -181,62 +244,6 @@ module.exports = async (aud) => {
       return (s.match(/[^\n]*Ya no tiene el puesto[^\n]*(\n[^\n]*)?/) || [''])[0].replace(/\s+/g, ' ').slice(0, 200);
     });
 
-    // ---------- PR 213 del lado del guarda ----------
-    const sinGuarda = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.post_id === garita && /Puesto sin guarda/.test(a.title) && !a.resolved_at);
-    const manda = (a, reemplaza = false) => admin.rpc('site_cover_open', { p_site: S.id, p_covered_by: a, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(20), p_post: garita, p_replace: reemplaza });
-    await paso('213-G1 El administrador manda al guarda del teléfono a cubrir Garita: en su Inicio sale "Va a cubrir PRUEBA Pendientes" con "No puedo llegar"', [], async () => {
-      await t.red.normal(); await reabrir(); t.gps.en({ ...GEO, lat: GEO.lat + 0.1 });
-      await esperar('hay roja en Garita', sinGuarda, { max: 600, cada: 6 }).catch(async (e) => { throw new Error(`${e.message} · puestos: ${JSON.stringify(await quien())} · alertas del sitio: ${JSON.stringify((await alertas(admin, S)).slice(0, 8).map((a) => `${a.severity}|${a.title}|${a.case_state}|${a.reviewed_at ? 'revisada' : ''}|${String(a.created_at).slice(11, 19)}`))}`); });
-      await manda(ga.id);
-      await reabrir();
-      t.ver('Va a cubrir PRUEBA Pendientes', 90); t.ver('No puedo llegar', 30); t.foto('213-g1-va-a-cubrir');
-    });
-    await paso('213-G2 "No puedo llegar" con señal: elige "Accidente o avería", dice "Avisado" y la alerta vuelve a rojo con el motivo', [], async () => {
-      t.maestro(`
-- scrollUntilVisible: { element: "No puedo llegar", timeout: 20000 }
-- tapOn: "No puedo llegar"
-- extendedWaitUntil: { visible: "(?s).*Accidente o avería.*", timeout: 20000 }`);
-      t.foto('213-g2-motivos');
-      t.maestro('- tapOn: "(?s).*Accidente o avería.*"\n- tapOn: "Avisar que no llego"');
-      t.ver('Avisado|Guardado, sin señal|no se registró', 40); t.foto('213-g2-avisado');
-      const s = t.texto(); if (!/Avisado/.test(s)) throw mal('no dijo "Avisado"', s);
-      listo(); await respira();
-      const a = await esperar('vuelve a rojo', async () => { const x = await sinGuarda(); return x && x.severity === 'red' && x.cover_state !== 'en_camino' && x; }, { max: 60 });
-      if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) { await dormir(30e3); if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) throw mal('la tarjeta "Va a cubrir" sigue en el teléfono después de avisar', t.texto()); }
-      return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
-    });
-    await paso('213-G3 "No puedo llegar" sin señal: dice "Guardado, sin señal" y el aviso sale solo al volver la señal', [], async () => {
-      await manda(ga.id);
-      await reabrir();
-      t.ver('Va a cubrir PRUEBA Pendientes', 90);
-      await t.red.avion(false); await respira();
-      t.maestro(`
-- scrollUntilVisible: { element: "No puedo llegar", timeout: 20000 }
-- tapOn: "No puedo llegar"
-- extendedWaitUntil: { visible: "(?s).*Emergencia.*", timeout: 20000 }
-- tapOn: "(?s).*Emergencia.*"
-- tapOn: "Avisar que no llego"`);
-      t.ver('Guardado, sin señal|Avisado|no se registró', 60); t.foto('213-g3-sin-senal');
-      const s = t.texto(); if (!/Guardado, sin señal/.test(s)) throw mal('no dijo "Guardado, sin señal"', s);
-      listo(); await respira();
-      const antes = await sinGuarda();
-      if (!antes || antes.cover_state !== 'en_camino') throw new Error('sin señal, el servidor ya no lo tenía en camino');
-      await t.red.normal(); await respira();
-      const a = await esperar('el aviso sale solo', async () => { const x = await sinGuarda(); return x && x.cover_state !== 'en_camino' && x.severity === 'red' && x; }, { max: 240, cada: 5 });
-      return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
-    });
-    await paso('213-G4 Lo reemplazan: el administrador lo manda y luego cambia a Guarda Tres. Al del teléfono le sale el aviso "Ya no vaya" y se le quita "Va a cubrir"', [], async () => {
-      await manda(ga.id);
-      await reabrir();
-      t.ver('Va a cubrir PRUEBA Pendientes', 90); await respira();
-      await manda(gc.id, true);
-      const n = sql(`select count(*) from public.push_outbox where user_id = '${ga.id}' and title ~ 'Ya no vaya'`) * 1;
-      await dormir(75e3); await reabrir();
-      const s = t.texto(); t.foto('213-g4-reemplazado');
-      if (/Va a cubrir PRUEBA Pendientes/.test(s)) throw mal('al reemplazado le sigue saliendo "Va a cubrir"', s);
-      if (n < 1) throw new Error('no se le puso el aviso "Ya no vaya" en la cola');
-      return `avisos "Ya no vaya" en cola: ${n} (que suene con la pantalla bloqueada solo se ve en un teléfono real)`;
-    });
   } finally {
     await t.red.normal().catch(() => {});
     await limpiar(admin, S, [ga, gb, gc]).catch((e) => aud.anota(`  - limpieza: ${String(e.message).slice(0, 150)}`));
