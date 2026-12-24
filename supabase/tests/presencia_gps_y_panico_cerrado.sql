@@ -5,20 +5,21 @@ declare
   co uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); po uuid := gen_random_uuid();
-  pe uuid := gen_random_uuid(); pe2 uuid := gen_random_uuid();
+  otro uuid := gen_random_uuid(); pe uuid := gen_random_uuid(); pe2 uuid := gen_random_uuid();
   r text := ''; n int; uid uuid; x record; a record; nalerts int;
   ok_perms text := '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}';
   off_perms text := '{"location":"denied","gps_on":false,"notifications":true,"battery_ok":true}';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Presencia');
-  foreach uid in array array[adm, sup, g] loop
+  foreach uid in array array[adm, sup, g, otro] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, email, username) values
     (adm, co, 'company_admin', 'Admin P', adm || '@prueba.invalid', null),
     (sup, co, 'supervisor', 'Sup P', sup || '@prueba.invalid', null),
-    (g, co, 'guard', 'Guarda P', null, 'presencia1');
+    (g, co, 'guard', 'Guarda P', null, 'presencia1'),
+    (otro, co, 'guard', 'Guarda Otro P', null, 'presencia2');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   -- El supervisor tiene dónde oír: si no, la alerta sube al administrador al nacer y entonces solo la cierra una persona.
@@ -75,22 +76,27 @@ begin
        case when (select reviewed_at is not null and review_note is not null from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda sin ubicación')
             and (select no_gps_since is null from public.guard_presence where guard_id = g) then 'ok' else 'FALLA' end;
 
-  -- G5 fuera del perímetro (latido a 11 km): a los 11 min naranja, a los 21 roja
+  -- Otro guarda sigue en el puesto: aquí se prueba la alerta de este guarda. Si quedara vacío sería "Puesto sin guarda" (R19).
+  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = po;
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', otro, now() - interval '1 hour');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)
+  values (otro, co, s, now(), now(), 14.6, -90.5, 80, true, ok_perms::jsonb);
+  -- G5 fuera del perímetro (latido a 11 km): a los 7 min naranja, a los 11 roja
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.guard_beat(gen_random_uuid(), now() + interval '2 seconds', 14.7, -90.6, 10, 70, false, ok_perms::jsonb);
   reset role;
   n := private.presence_tick();
   r := r || ' | G5a recién salió: todavía sin alerta: ' || case when not exists (select 1 from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto') then 'ok' else 'FALLA' end;
-  update public.guard_presence set outside_since = now() - interval '11 minutes', last_beat_at = now() - interval '1 minute' where guard_id = g;
+  update public.guard_presence set outside_since = now() - interval '7 minutes', last_beat_at = now() - interval '1 minute' where guard_id = g;
   n := private.presence_tick();
-  r := r || ' | G5b 11 min afuera: naranja: ' || case when (select severity = 'orange' from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto') then 'ok' else 'FALLA' end;
-  update public.guard_presence set outside_since = now() - interval '21 minutes' where guard_id = g;
+  r := r || ' | G5b 7 min afuera: naranja: ' || case when (select severity = 'orange' from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto') then 'ok' else 'FALLA' end;
+  update public.guard_presence set outside_since = now() - interval '11 minutes' where guard_id = g;
   -- (el tiempo no avanza dentro de la prueba: se mueve el inicio y la llave de la misma alerta)
   update public.alerts set source_id = md5('presence|outside|' || g::text || '|' || extract(epoch from (select outside_since from public.guard_presence where guard_id = g))::bigint::text)::uuid where source = 'presence' and guard_id = g and title = 'Guarda fuera del puesto';
   n := private.presence_tick();
   select count(*) into nalerts from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto';
-  r := r || ' | G5c 21 min afuera: la misma sube a roja: ' || case when nalerts = 1 and (select severity = 'red' from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto') then 'ok' else 'FALLA' end;
+  r := r || ' | G5c 11 min afuera: la misma sube a roja: ' || case when nalerts = 1 and (select severity = 'red' from public.alerts where source = 'presence' and title = 'Guarda fuera del puesto') then 'ok' else 'FALLA' end;
 
   -- G6 regresa al sitio: se cierra
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);

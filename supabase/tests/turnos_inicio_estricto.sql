@@ -267,11 +267,11 @@ begin
   r := pg_temp.t(r, 'F5 repetir no duplica', (select count(*) from public.alerts where source = 'relief' and guard_id = g1) = 1);
   r := pg_temp.t(r, 'F6 ese caso se reconoce como "puesto_sin_guarda" (tiempos del contrato)',
     (select private.alert_kind(a) from public.alerts a where a.source = 'relief' and a.guard_id = g1) = 'puesto_sin_guarda');
-  -- Entregar cierra el caso.
+  -- Entregar un puesto que ya estaba solo no lo llena (R19): la roja sigue.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), c1, s1, post1, 'delivery', g1, now());
-  r := pg_temp.t(r, 'F7 entregar cierra el caso',
-    (select reviewed_at is not null from public.alerts where source = 'relief' and guard_id = g1));
+  r := pg_temp.t(r, 'F7 entregar un puesto que ya estaba solo no cierra la roja',
+    (select private.relief_case_open(a) and a.severity = 'red' from public.alerts a where a.source = 'relief' and a.guard_id = g1));
 
   -- Relevo que llega cierra el aviso: otro guarda (g2) recibió hace 8 h, su turno terminó hace 30 min, no entregó.
   delete from public.post_handovers where site_id = s1;

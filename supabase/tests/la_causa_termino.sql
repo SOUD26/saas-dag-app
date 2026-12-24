@@ -330,6 +330,12 @@ begin
     (select count(*) = 1 from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'public' and p.proname = 'guard_beat_ticket')
     and (select count(*) = 1 from pg_proc p join pg_namespace x on x.oid = p.pronamespace where x.nspname = 'private' and p.proname = 'guard_beat_store'));
 
+  -- Otro guarda sigue en el puesto: aquí se prueba la alerta de este guarda. Si quedara vacío sería "Puesto sin guarda" (R19).
+  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = po;
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g2, now() - interval '1 hour');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)
+  values (g2, co, s, now(), now(), 14.6, -90.5, 80, true, '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}')
+  on conflict (guard_id) do update set last_beat_at = now(), inside_site = true;
   -- ===== K. La causa que vuelve reactiva la alerta, aunque la tenga el administrador (las tres causas) =====
   insert into auth.sessions (id, user_id) select gen_random_uuid(), adm;
   foreach k in array array['silent', 'outside', 'gps'] loop

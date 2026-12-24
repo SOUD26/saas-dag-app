@@ -193,7 +193,11 @@ begin
   t1 := pg_temp.turno(co, x.s, x.garita, x.b, 40, -10, null);
   perform pg_temp.ticks();
   al := pg_temp.alerta(x.s);
-  r := pg_temp.t(r, 'N3a sale la roja de los 30 min', al.title like 'El puesto sigue sin guarda (30 min)%' and al.severity = 'red');
+  -- Desde el PR 216 el puesto con turno cargado que nadie recibió ya tiene su roja "Puesto sin guarda" a los 5 min
+  -- (R19): el aviso de los 30 min no abre otra, se suma a ese mismo caso. Vale cualquiera de las dos formas.
+  r := pg_temp.t(r, 'N3a sale la roja de los 30 min', al.severity = 'red' and (al.title like 'El puesto sigue sin guarda (30 min)%'
+    or al.title = 'Puesto sin guarda' and exists (select 1 from public.alert_merged m where m.case_alert = al.id
+      and m.source = 'late_start' and m.source_id = md5(t1::text || '|30')::uuid)));
   j := pg_temp.opciones(sup, x.s);
   r := pg_temp.t(r, 'N3b mientras el turno corre se ofrece el turno, y guarda', pg_temp.cuantos(j, 'shifts') = 1
     and pg_temp.ofrecidos_que_no_guardan(sup, x.s) is null and pg_temp.guardan_y_no_se_ofrecen(sup, x.s) is null);

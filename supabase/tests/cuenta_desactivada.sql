@@ -41,6 +41,9 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s, co, 'Casa', 14.6, -90.5, 100), (s2, co2, 'Sitio Ajeno', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  -- El supervisor tiene dónde oír: si no, la roja sube al administrador al nacer y entonces queda por decidir en vez de cerrarse sola.
+  insert into auth.sessions (id, user_id) values (sup, sup);
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup);
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (b, s, co), (c, s, co), (d, s, co), (x, s2, co2);
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values
     (garita, co, s, 'Garita principal', 1), (entrada, co, s, 'Entrada', 2);
