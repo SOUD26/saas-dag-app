@@ -270,6 +270,31 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 t "D10 el guarda enviado llega justo cuando el relevo recibe: queda como en orden y nunca los dos en el puesto, 12 veces ($cruces con el relevo antes)$det" $ok
 
+# ── D11: Sahir manda a Pedro; Pedro RECIBE el puesto (sin tocar "Llegué") justo cuando Sahir lo cambia por Juan. Recibir marca
+# su llegada sin pedir el candado del sitio (ya tiene la fila del puesto): nadie se queda esperando al otro y Pedro nunca
+# queda "en camino" con el puesto en la mano.
+ok=1; det=""
+antes="$(q -c "select count(*) from public.app_errors where message ilike '%deadlock%'")"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  sitio 1 0
+  q -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$PEDRO', '$S', '$CO') on conflict do nothing" >/dev/null
+  a="$(como "$SUP" 0 "select public.site_cover_open(p_site => '$S', p_covered_by => '$PEDRO', p_until => now() + interval '4 hours', p_note => 'Lo mando yo', p_eta => now() + interval '10 minutes', p_post => '$GARITA')")"
+  como "$PEDRO" "0.1$((RANDOM % 5))" "select count(*) from public.record_handover(p_client_id => gen_random_uuid(), p_post_id => '$GARITA', p_kind => 'reception', p_items => '[]'::jsonb)" > "$TMP/a" &
+  como "$SUP" "0.1$((RANDOM % 5))" "select public.site_cover_open(p_site => '$S', p_covered_by => '$JUAN', p_until => now() + interval '4 hours', p_note => 'Va Juan', p_eta => now() + interval '10 minutes', p_post => '$GARITA', p_replace => true)" > "$TMP/b"
+  wait; relojes
+  recibe="$(cat "$TMP/a")"; cambio="$(cat "$TMP/b")"
+  read -r tiene encamino <<<"$(q -F' ' -c "select (select count(*) from private.post_guards('$GARITA') g where g.guard_id = '$PEDRO' and g.counts),
+      (select count(*) from private.post_on_way('$S', '$GARITA') o where o.user_id = '$PEDRO')")"
+  mal=""
+  [ "$recibe" = "ok" ] || mal="la recepción no se guardó: $(echo "$recibe" | cut -c1-120)"
+  [ "$cambio" = "ok" ] || echo "$cambio" | grep -qE "^ERROR:  (CV0[0-9]*|22023|42501|P0001): " || mal="$mal; cambio: $(echo "$cambio" | cut -c1-120)"
+  [ "$tiene $encamino" = "1 0" ] || mal="$mal; Pedro tiene el puesto=$tiene y sale en camino=$encamino"
+  if [ -n "$mal" ] || [ "$a" != "ok" ] || grep -qi "deadlock" "$TMP/a" "$TMP/b"; then [ $ok = 1 ] && det=" (vuelta $i: $mal; mandar=$a; cambio=$(echo "$cambio" | cut -c1-80))"; ok=0; fi
+done
+despues="$(q -c "select count(*) from public.app_errors where message ilike '%deadlock%'")"
+[ "$antes" = "$despues" ] || { ok=0; det="$det (fallos 'deadlock' guardados: $((despues - antes)))"; }
+t "D11 el enviado recibe el puesto justo cuando lo cambian por otro: nadie espera al otro y no queda \"en camino\" con el puesto, 12 veces$det" $ok
+
 # ── D5: Sahir va a cubrir y el relevo RECIBE el puesto justo cuando corre el reloj. La recepción tarda en guardarse
 # (1 s) y el reloj arranca en medio. El puesto tiene guarda: la alerta no puede quedar roja "ya no va nadie".
 ok=1; det=""

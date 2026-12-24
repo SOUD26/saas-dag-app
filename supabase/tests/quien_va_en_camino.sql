@@ -1289,6 +1289,73 @@ begin
       and pg_temp.nuevos(x.pedro, '✋ Ya no vaya a %') = 1 and pg_temp.nuevos(x.juan, '✋%') = 0);
   end loop;
 
+  -- ===== C36: recibir el puesto ES llegar. A quien mandaron a cubrir y recibe el puesto sin tocar "Llegué" se le marca la
+  -- llegada ahí mismo: deja de salir "en camino" y nunca sale "no llegó a su hora". =====
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  insert into public.guard_sites (guard_id, site_id, company_id) values (x.pedro, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  perform pg_temp.marca();
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(x.pedro, x.garita), '');
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C36a Pedro recibe el puesto sin tocar "Llegué": su llegada queda marcada, ya no sale "en camino" y la alerta dice cubierto (' || v || ')',
+    v = '' and ev is not null and private.cover_open(ev)
+    and (select count(*) from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = ev) = 1
+    and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb
+    and al.cover_state is distinct from 'en_camino' and al.cover_state is distinct from 'tarde');
+  v := pg_temp.recibe(x.pedro, x.garita);
+  perform pg_temp.pasan(x.s, 45);
+  perform pg_temp.relojes();
+  select * into al from public.alerts where id = x.alerta;
+  r := pg_temp.t(r, 'C36b repite "Recibir" y pasan 45 min: una sola llegada, ninguna roja "no ha llegado" y la tarjeta no dice que va tarde (' || coalesce(v, 'ok') || ')',
+    v is null and (select count(*) from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = ev) = 1
+    and not exists (select 1 from public.alerts a where a.site_id = x.s and a.title = 'Dijo que cubría y no ha llegado')
+    and al.cover_state is distinct from 'tarde' and al.severity <> 'red'
+    and not exists (select 1 from private.post_on_way(x.s, x.garita)));
+
+  -- ===== C37 (Isaac, 23 dic 23:31Z: "si un puesto tiene 2 guardas, debe recibir 2"): la cuenta vale igual para el supervisor.
+  -- Puesto de dos al que le faltan dos; el supervisor va a cubrir. Recibe UN relevo: todavía falta uno, el supervisor sigue. =====
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  insert into public.guard_sites (guard_id, site_id, company_id) select sh.guard_id, x.s, co from public.shifts sh where sh.id in (t1, t2);
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = sup;
+  perform pg_temp.marca();
+  v := coalesce(v, '') || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita), '');
+  r := pg_temp.t(r, 'C37a puesto de dos, faltan dos, el supervisor va en camino y recibe UN relevo: el supervisor sigue yendo (' || v || ')',
+    v = '' and ev is not null and private.cover_open(ev)
+    and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Sahir'
+    and pg_temp.nuevos(sup, '✅%queda libre%') = 0
+    and not exists (select 1 from public.push_outbox o where o.id not in (select id from visto35) and o.user_id = sup and o.body like '%queda libre%'));
+  v := pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita);
+  r := pg_temp.t(r, 'C37b el mismo relevo repite "Recibir": el supervisor sigue yendo (' || coalesce(v, 'ok') || ')',
+    v is null and private.cover_open(ev));
+  v := pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t2), x.garita);
+  r := pg_temp.t(r, 'C37c recibe el segundo relevo: el puesto queda completo y el supervisor queda libre con su aviso (' || coalesce(v, 'ok') || ')',
+    v is null and not private.cover_open(ev) and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from visto35) and o.user_id = sup and o.body like '%Sahir queda libre.'));
+
+  -- C37d: lo mismo con el supervisor YA en el sitio cubriendo: con un relevo en un puesto de dos sigue cubriendo; con el segundo, libre.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  insert into public.guard_sites (guard_id, site_id, company_id) select sh.guard_id, x.s, co from public.shifts sh where sh.id in (t1, t2);
+  v := pg_temp.manda(sup, x.s, x.garita, null);
+  select o.event_id, o.shift_id into ev, c from private.post_on_way(x.s, x.garita) o where o.user_id = sup;
+  det := pg_temp.llega(sup, c);
+  v := coalesce(v, '') || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita), '');
+  ok := private.cover_open(ev);
+  v := v || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t2), x.garita), '');
+  r := pg_temp.t(r, 'C37d supervisor ya en el sitio cubriendo un puesto de dos: con un relevo sigue cubriendo (' || ok || '); con el segundo queda libre (' || v || ')',
+    v = '' and det like '%"ok": true%' and ok and not private.cover_open(ev));
+
   -- C34 (Isaac, 23 dic 19:09Z): cuando manda monitoreo o la administración, a los supervisores DEL SITIO les llega una
   -- notificación normal con quién mandó, a quién, a qué puesto y a qué hora llega. Si manda un supervisor, no.
   perform pg_temp.limpia(co);

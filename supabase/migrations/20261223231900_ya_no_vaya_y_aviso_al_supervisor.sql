@@ -8,8 +8,8 @@
 --    en el inicio de turno, el disparador se lo tragaba y la cobertura no terminaba.
 -- Capa: SQL. No cambia tablas ni permisos.
 
--- ¿Quiénes de los que mandaron a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y los
--- guardas enviados que ya llegaron y todavía no reciben el puesto. Quien ya recibió el puesto no es candidato: lo tiene él y se
+-- ¿Quiénes de los que cubren o vienen a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y
+-- los que ya llegaron a cubrir (supervisor, administración o guarda enviado que todavía no recibe el puesto). Quien ya recibió el puesto no es candidato: lo tiene él y se
 -- cuenta una sola vez, como presente. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
 -- private.cover_to_replace). Salen primero quien no llegó a su hora, después el último que mandaron y al final quien ya llegó.
 -- Mientras quede lugar, nadie.
@@ -22,7 +22,7 @@ language sql stable security definer set search_path = '' as $$
     union all
     select e.id, e.shift_id, e.covered_by, e.covered_by_name, a.happened_at, 100000 + row_number() over (order by a.happened_at desc, e.id)
       from public.shifts sh
-      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered' and e.cover_kind = 'guard'
+      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered'
       join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
       cross join lateral (select private.shift_post(sh.id) as post) sp
      where sh.site_id = p_site and sh.ends_at > now() - interval '12 hours' and private.cover_open(e.id)
@@ -72,6 +72,80 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function private.cover_relieved_by(uuid, uuid, uuid) from public, anon, authenticated;
 
+-- Recibir el puesto ES llegar: el guarda que mandaron a cubrir y recibe el puesto sin tocar "Llegué" quedaba "en camino" y,
+-- a su hora, "no llegó", con el puesto en la mano. La llegada la sigue marcando su única dueña; solo cambia que, llamada desde
+-- la recepción, no vuelve a pedir el candado del sitio (ver adentro).
+drop function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text);
+CREATE OR REPLACE FUNCTION private.cover_arrive_do(p_user uuid, p_shift uuid, p_event uuid, p_dist real, p_auto boolean, p_by_phone boolean, p_at timestamp with time zone DEFAULT now(), p_entry text DEFAULT NULL::text, p_holds_post boolean DEFAULT false)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  sh public.shifts%rowtype;
+  v_site public.sites%rowtype;
+  v_name text;
+  v_role text;
+  v_id uuid;
+  v_hm text;
+  -- Cómo se marcó, cuando no hay una ubicación que lo pruebe.
+  v_how text := case p_entry when 'qr' then 'con el QR de la entrada' when 'no_qr' then 'sin leer el QR de la entrada' when 'post' then 'al recibir el puesto' else 'con el botón, sin GPS' end;
+  r record;
+begin
+  -- (PR 213) El candado del sitio, antes que nada, y ya con él volver a mirar que esa cobertura siga en pie: mientras
+  -- esperaba, a esta persona la pudieron cambiar por otra o pudo avisar "No puedo llegar". Sin esto quedaba contada en
+  -- el puesto junto a la nueva en camino, y el caso se cerraba solo.
+  -- (PR 221) Quien recibe el puesto ya tiene tomada la fila de ese puesto: ese es su lugar en el mismo orden (todo el que
+  -- toma el candado del sitio pide después esa fila), así que no vuelve a pedir el candado; pedirlo ahí se interbloquea.
+  if not p_holds_post then perform private.cover_lock((select s.site_id from public.shifts s where s.id = p_shift)); end if;
+  if not private.cover_open(p_event) then
+    return false;
+  end if;
+  select * into sh from public.shifts where id = p_shift;
+  select * into v_site from public.sites where id = sh.site_id;
+  -- El teléfono reporta sin sesión: el rol sale de la persona (las mismas palabras de private.alert_actor_role).
+  select x.full_name, case x.role::text when 'supervisor' then 'supervisor' when 'guard' then 'guard' else 'admin' end
+    into v_name, v_role from public.profiles x where x.id = p_user;
+  if v_role <> 'guard' then
+    -- Una persona, un puesto: si seguía cubriendo otro, ese queda sin ella desde ahora.
+    perform private.cover_leave(p_user, c.post_id, 'Pasó a cubrir otro puesto.')
+      from (select distinct k.post_id from private.my_covers(p_user) k where k.post_id is distinct from private.shift_post(p_shift)) c;
+    -- Empieza otra cobertura: lo que se sabía de la anterior (y si la reportaba el teléfono) ya no vale.
+    delete from private.cover_presence where user_id = p_user;
+    perform private.cover_presence_set(p_user, sh.site_id, now(), true, p_dist, p_by_phone);
+  end if;
+
+  v_id := private.shift_apply(p_shift, 'cover_arrived', case when p_dist is not null then 'app' when p_entry = 'qr' then 'qr' else 'manual' end, p_at, p_user,
+    case when p_dist is null then 'Llegó al sitio (' || v_how || ').' else 'Llegó al sitio, a ' || round(p_dist) || ' m del punto' || case when p_auto then ' (lo marcó su teléfono al entrar)' else '' end || '.' end, null, p_event, null, null, v_name, v_role, null, p_event);
+  if v_id is null then
+    return false;
+  end if;
+  v_hm := private.hora(v_site.company_id, p_at);
+
+  for r in
+    update public.alerts a
+       set resolved_at = now(), resolved_by = null, resolved_name = 'Sistema',
+           resolved_note = coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm
+     where a.shift_id = p_shift and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null
+    returning a.id, a.company_id, a.site_id
+  loop
+    insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+    values (r.company_id, r.id, r.site_id, null, 'Sistema', 'system', 'resolved',
+            'Caso resuelto · ' || coalesce(v_name, 'Quien cubría') || ' llegó al sitio a las ' || v_hm);
+  end loop;
+
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_site.company_id, p_user, 'shift_cover_arrived', p_user,
+          v_site.name || ' · llegó a cubrir a las ' || v_hm || coalesce(' a ' || round(p_dist) || ' m', ' (' || v_how || ')'));
+  perform private.cover_notify(v_id, v_site.company_id, 'arrive',
+    '✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name,
+    'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
+    v_site.id, p_shift, p_user);
+  return true;
+end $function$;
+revoke all on function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text, boolean) from public, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
  LANGUAGE plpgsql
@@ -86,10 +160,10 @@ declare
   v_post_name text;
   v_gname text;
   -- La hora que se dice es la del hecho (la del toque), no la de cuando entró el aviso: una recepción sin señal entra tarde.
-  v_hm text := private.hora((select s.company_id from public.sites s where s.id = p_site),
-                            coalesce((select coalesce(h.happened_at, h.created_at) from public.post_handovers h where h.id = p_ref),
-                                     (select coalesce(v.happened_at, v.created_at) from public.shift_verifications v where v.id = p_ref),
-                                     now()));
+  v_at timestamptz := coalesce((select coalesce(h.happened_at, h.created_at) from public.post_handovers h where h.id = p_ref),
+                               (select coalesce(v.happened_at, v.created_at) from public.shift_verifications v where v.id = p_ref),
+                               now());
+  v_hm text := private.hora((select s.company_id from public.sites s where s.id = p_site), v_at);
   v_n int := 0;
   v_absent uuid;
   v_aname text;
@@ -108,6 +182,11 @@ begin
   -- Sin puestos no hay qué recibir: lo único que prueba que llegó es iniciar turno dentro del sitio. Con puesto, el hecho es que lo
   -- tiene; que falte la ubicación tiene su propio aviso y no deja de contar a nadie.
   if v_post is null and (not v_inside or exists (select 1 from public.site_posts sp where sp.site_id = p_site and sp.active)) then return 0; end if;
+  -- Lo mandaron a cubrir este puesto y lo recibe sin haber tocado "Llegué": recibirlo es su llegada, a la hora del toque.
+  if exists (select 1 from public.post_handovers h where h.id = p_ref and h.kind = 'reception') then
+    perform private.cover_arrive_do(p_guard, o.shift_id, o.event_id, null, false, false, greatest(v_at, e.happened_at), 'post', true)
+       from private.post_on_way(p_site, v_post) o join public.shift_events e on e.id = o.event_id where o.user_id = p_guard;
+  end if;
   for r in
     select e.id as ev, e.company_id, e.shift_id, e.covered_by, e.covered_by_name, e.cover_from, e.cover_kind,
            e.needs_arrival, sh.guard_id as shift_guard, sh.notes, st.name as site_name,
@@ -121,6 +200,9 @@ begin
        and (private.shift_post(e.shift_id) is null or private.shift_post(e.shift_id) = v_post)
        and private.cover_open(e.id)
        and private.cover_relieved_by(e.id, p_guard, v_post)
+       -- Un puesto de dos pide dos: mientras falte alguien, quien cubre o viene a cubrir sigue haciendo falta (Isaac, 23 dic).
+       -- En un sitio sin puestos no hay cupo que contar.
+       and (v_post is null or exists (select 1 from private.cover_excess(p_site, v_post) o where o.event_id = e.id))
   loop
     v_text := coalesce(r.covered_by_name, 'Quien cubría') || ' cubrió'
               || case when r.arrived_at is not null
