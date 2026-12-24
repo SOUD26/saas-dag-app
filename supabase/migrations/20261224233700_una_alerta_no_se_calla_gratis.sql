@@ -414,6 +414,7 @@ declare
   v_hm text;
   v_text text;
   v_guard text;
+  v_msg uuid;
 begin
   if p_kind not in ('ack', 'calling', 'help', 'on_way', 'text', 'call_ok') then
     raise exception 'respuesta inválida' using errcode = '22023';
@@ -441,9 +442,10 @@ begin
       raise exception 'Ya hay alguien atendiendo esta alerta.' using errcode = '22023';
     end if;
   end if;
-  -- La misma persona repite lo mismo: nada nuevo. Otra persona que también la vio sí queda anotada.
+  -- La misma persona repite un botón: nada nuevo. Otra persona que también la vio sí queda anotada, y un mensaje escrito
+  -- se guarda siempre, aunque diga lo mismo ("Ayuda", "Ayuda"; S10).
   if a.response_kind = p_kind and a.response_by is not distinct from v_uid
-     and a.response_note is not distinct from v_note and p_kind <> 'on_way' then return; end if;
+     and a.response_note is not distinct from v_note and p_kind not in ('on_way', 'text') then return; end if;
   select full_name into v_name from public.profiles where id = v_uid;
   v_label := case p_kind when 'on_way' then 'Voy en camino' when 'calling' then 'Lo llamo ahora'
                          when 'help' then 'Envío apoyo' when 'text' then 'Mensaje'
@@ -453,7 +455,8 @@ begin
          response_note = v_note, response_at = now()
    where id = a.id;
   insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
-  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, p_kind, coalesce(v_note, v_label));
+  values (a.company_id, a.id, a.site_id, v_uid, v_name, v_role, p_kind, coalesce(v_note, v_label))
+  returning id into v_msg;
   -- quien responde ya leyó la conversación
   insert into public.alert_staff_reads (alert_id, user_id, read_at) values (a.id, v_uid, now())
   on conflict (alert_id, user_id) do update set read_at = now();
@@ -468,7 +471,7 @@ begin
       a.guard_id, a.company_id, 'alert_response',
       v_who || ': ' || case when p_kind = 'text' then left(v_note, 80) else v_label end,
       coalesce(v_name || ' · ', '') || a.title || case when p_kind <> 'text' then coalesce(' · ' || v_note, '') else '' end,
-      'alert_resp:' || a.id::text || ':' || p_kind || ':' || md5(coalesce(v_note, '')),
+      'alert_resp:' || a.id::text || ':' || p_kind || ':' || case when p_kind = 'text' then v_msg::text else md5(coalesce(v_note, '')) end,
       jsonb_build_object('site_id', a.site_id, 'alert_id', a.id),
       interval '6 hours');
   end if;

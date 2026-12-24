@@ -1,4 +1,4 @@
--- Una alerta no se calla gratis (diseño del 24 dic, migración 20261224013700). Frases 2, 3 y 4 de la sección 9 del
+-- Una alerta no se calla gratis (diseño del 24 dic, migración 20261224233700). Frases 2, 3 y 4 de la sección 9 del
 -- diagnóstico "otros fallos lógicos": un texto no evita que suba; ningún toque sin compromiso con hora la calla en el
 -- teléfono de otro; una roja abierta sube aunque tenga más de 12 horas. Y la escalera: supervisor, monitoreo,
 -- administrador, con los dos tiempos de la empresa. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".

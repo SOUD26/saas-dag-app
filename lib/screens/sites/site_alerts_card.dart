@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_about.dart';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
@@ -164,8 +165,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (state == 'escalated') return _Part.pending;
     // La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
     if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
-    // Alerta de un guarda: solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
-    if (_aboutGuard(a)) return state == 'closed' ? _Part.done : _Part.pending;
+    // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
+    if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
     final kind = a['response_kind'];
     // Solo un compromiso con hora la saca de "por atender": un "Entendido" queda anotado y nada más.
     if (kind != 'on_way' && kind != 'call_ok') return _Part.pending;
@@ -174,8 +175,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
   }
 
-  /// Alerta sobre una persona (el guarda): se le responde. Sin guarda = condición del sitio.
-  static bool _aboutGuard(Map<String, dynamic> a) => a['guard_id'] != null;
+  /// Alerta sobre una persona: se conversa y la cierra alguien. Si no, es una condición del sitio.
+  static bool _aboutPerson(Map<String, dynamic> a) => alertAboutPerson(guardId: a['guard_id'], source: a['source']);
 
   bool _pending(Map<String, dynamic> a) => _part(a) == _Part.pending;
 
@@ -252,7 +253,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           params: {'p_alert_id': id, 'p_kind': kind, 'p_note': note});
       if (mounted)
         toast(context,
-            _aboutGuard(a) ? 'Se avisó al guarda' : 'Queda anotado. La alerta sigue abierta hasta que alguien se comprometa con hora.');
+            a['guard_id'] != null ? 'Se avisó al guarda' : 'Queda anotado. La alerta sigue abierta hasta que alguien se comprometa con hora.');
       await reload();
       widget.onChanged?.call();
     } catch (e) {
@@ -271,8 +272,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final site = (a['sites'] as Map?)?['name'] as String?;
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
-    final guard = _aboutGuard(a);
-    if (guard) {
+    final person = _aboutPerson(a);
+    if (person) {
       await openAlertChat(context, a['id'] as String, title: _title(a), site: site, onChanged: widget.onChanged);
       if (mounted) await reload();
       widget.onChanged?.call();
@@ -308,7 +309,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 Text(a['detail'] as String,
                     style: const TextStyle(fontSize: 15)),
               ],
-              if (!guard && resp != null) ...[
+              if (!person && resp != null) ...[
                 const SizedBox(height: 10),
                 Align(alignment: Alignment.centerLeft, child: _respPill(a)),
               ],
@@ -320,7 +321,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                         color: kOk, fontWeight: FontWeight.w600)),
               ],
               const SizedBox(height: 16),
-              if (guard) ...[
+              if (person) ...[
                 AlertChat(
                   alertId: a['id'] as String,
                   canAct: true,
@@ -518,7 +519,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                   : done
                                       ? '$sub · Cerrada'
                                       : (unread > 0
-                                          ? '$sub · El guarda respondió'
+                                          ? '$sub · ${a['guard_id'] != null ? 'El guarda respondió' : 'Mensaje nuevo'}'
                                           : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
