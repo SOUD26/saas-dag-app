@@ -20,15 +20,14 @@ language sql stable security definer set search_path = '' as $$
     select o.event_id, o.shift_id, o.user_id, o.name, null::timestamptz as arrived_at, row_number() over () as n
       from private.post_on_way(p_site, p_post) o
     union all
-    select e.id, e.shift_id, e.covered_by, e.covered_by_name, a.happened_at, 100000 + row_number() over (order by a.happened_at desc, e.id)
-      from public.shifts sh
-      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered'
-      join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
-      cross join lateral (select private.shift_post(sh.id) as post) sp
-     where sh.site_id = p_site and sh.ends_at > now() - interval '12 hours' and private.cover_open(e.id)
-       and (sp.post is not distinct from p_post
-            or (sp.post is null or p_post is null)
-               and (select count(*) from public.site_posts x where x.site_id = p_site and x.active) <= 1)
+    -- Ya llegó a cubrir y sigue contando en el puesto sin haberlo recibido. Quién sigue ahí no se decide aquí: lo dice
+    -- private.post_guards (su fila sin recepción sale de private.post_cover). Quien ya recibió el puesto, lo entregó, rotó a
+    -- otro o se fue del sitio no ocupa lugar: contarlo le quitaba el lugar a quien sí hace falta (revisión, 2.ª vuelta, N1).
+    select k.event_id, k.shift_id, k.user_id, e.covered_by_name, k.since, 100000 + row_number() over (order by k.since desc, k.event_id)
+      from private.post_cover(p_post) k
+      join public.shift_events e on e.id = k.event_id
+     where exists (select 1 from private.post_guards(p_post) g
+                    where g.guard_id = k.user_id and g.reception_id is null and g.counts)
   ), w as materialized (
     select c.*, row_number() over (order by c.n) as k
       from c
