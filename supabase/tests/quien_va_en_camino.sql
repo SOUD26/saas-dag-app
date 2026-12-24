@@ -198,6 +198,33 @@ begin
   execute 'reset role';
   return null;
 end $f$;
+-- Recibe el puesto SIN SEÑAL: el toque fue hace p_min minutos y el registro entra ahora.
+create function pg_temp.recibe_tarde(quien uuid, p_post uuid, p_min int) returns text language plpgsql as $f$
+begin
+  perform pg_temp.como(quien);
+  begin
+    perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => p_post, p_kind => 'reception', p_items => '[]'::jsonb,
+      p_happened_at => now() - make_interval(mins => p_min),
+      p_clock => jsonb_build_object('age_s', p_min * 60, 'sent', now()));
+  exception when others then
+    execute 'reset role';
+    return sqlstate || '|' || sqlerrm;
+  end;
+  execute 'reset role';
+  return null;
+end $f$;
+-- Avisos nuevos (desde pg_temp.marca) a esa persona con ese título. Con quien = null, a cualquiera.
+create function pg_temp.marca() returns void language plpgsql as $f$
+begin
+  create temp table if not exists visto35 (id uuid) on commit drop;
+  truncate visto35;
+  insert into visto35 select o.id from public.push_outbox o;
+end $f$;
+create function pg_temp.nuevos(quien uuid, p_titulo text) returns int language plpgsql as $f$
+begin
+  return (select count(*) from public.push_outbox o
+           where o.id not in (select id from visto35) and (quien is null or o.user_id = quien) and o.title like p_titulo);
+end $f$;
 -- La tarjeta de relevo del sitio, como la ve esa persona: la fila de ese puesto.
 create function pg_temp.tarjeta_dice(quien uuid, p_site uuid, p_post uuid) returns jsonb language plpgsql as $f$
 declare j jsonb;
@@ -1020,7 +1047,7 @@ begin
   r := pg_temp.t(r, 'C33a el relevo recibe antes de que llegue Pedro: Pedro deja de ir y su ida queda terminada (' || v || ')',
     v = '' and ev is not null and not private.cover_open(ev)
     and not exists (select 1 from private.post_on_way(x.s, x.garita))
-    and not exists (select 1 from private.my_covers(x.pedro)));
+    and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb);
   r := pg_temp.t(r, 'C33b a Pedro le llega "Ya no vaya" con el motivo, y solo a él',
     (select count(*) from public.push_outbox o where o.id not in (select id from c33) and o.title like '✋ Ya no vaya a %'
         and o.user_id = x.pedro and o.body like 'El puesto ya tiene guarda: Relevo C33 recibió Garita a las %. Usted queda libre.') = 1
@@ -1089,6 +1116,178 @@ begin
   r := pg_temp.t(r, 'C33i puesto de dos, faltan dos y va uno: recibe un relevo y Pedro sigue yendo, sin aviso (' || v || ')',
     v = '' and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro'
     and not exists (select 1 from public.push_outbox o where o.id not in (select id from c33i) and o.title like '✋ Ya no vaya%'));
+
+  -- ===== C35: lo que halló la revisión independiente del PR 221 (1.ª vuelta). Una sola pregunta para todos: ¿esta recepción
+  -- releva a esta cobertura? (private.cover_relieved_by), y quien ya recibió el puesto se cuenta una sola vez. =====
+  -- C35a: Ana terminó su turno hace 40 min y sigue en el puesto porque su relevo no llegó. Mandan a Pedro. Ana toca "Recibir"
+  -- otra vez (y otra): ella no es el relevo de nadie, Pedro sigue yendo y a nadie le llega "Ya no vaya".
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.shifts set ends_at = now() - interval '40 minutes' where site_id = x.s and guard_id = x.a;
+  update public.guard_presence set last_beat_at = now(), happened_at = now(), inside_site = true where guard_id = x.a and site_id = x.s;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Beto', 40, 680);
+  perform private.relief_tick(); perform private.start_tick();
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  perform pg_temp.marca();
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(x.a, x.garita), '') || coalesce(pg_temp.recibe(x.a, x.garita), '');
+  perform pg_temp.relojes();
+  r := pg_temp.t(r, 'C35a quien se quedó esperando a su relevo recibe otra vez (dos veces): Pedro sigue yendo, sin "Ya no vaya" y sin roja nueva (' || v || ')',
+    v = '' and ev is not null and private.cover_open(ev)
+    and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro'
+    and pg_temp.nuevos(x.pedro, '✋%') = 0
+    and not exists (select 1 from public.alerts a where a.cover_event = ev and a.cover_state = 'tarde'));
+  -- Y cuando recibe quien SÍ es el relevo (Beto), Pedro queda libre.
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.recibe(c, x.garita);
+  r := pg_temp.t(r, 'C35b después recibe el relevo de verdad: ahora sí Pedro queda libre con su aviso (' || coalesce(v, 'ok') || ')',
+    v is null and not private.cover_open(ev) and pg_temp.nuevos(x.pedro, '✋ Ya no vaya a %') = 1);
+
+  -- C35c: puesto de DOS al que le faltan dos; van Pedro y Juan. Pedro recibe el puesto SIN marcar "Llegué": Pedro se cuenta
+  -- una sola vez, queda un lugar y Juan sigue yendo.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  insert into public.guard_sites (guard_id, site_id, company_id) select sh.guard_id, x.s, co from public.shifts sh where sh.id in (t1, t2);
+  insert into public.guard_sites (guard_id, site_id, company_id) values (x.pedro, x.s, co), (x.juan, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup, x.s, x.garita, x.juan), '');
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = x.juan;
+  perform pg_temp.marca();
+  v := v || coalesce(pg_temp.recibe(x.pedro, x.garita), '');
+  r := pg_temp.t(r, 'C35c puesto de dos, van Pedro y Juan, Pedro recibe sin marcar "Llegué": queda un lugar y Juan sigue yendo (' || v || ')',
+    v = '' and ev is not null and private.cover_open(ev) and pg_temp.nuevos(null, '✋%') = 0);
+  v := pg_temp.recibe(x.pedro, x.garita);
+  r := pg_temp.t(r, 'C35d Pedro repite "Recibir": Juan sigue yendo (' || coalesce(v, 'ok') || ')',
+    v is null and private.cover_open(ev) and pg_temp.nuevos(null, '✋%') = 0);
+  v := pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita);
+  r := pg_temp.t(r, 'C35e recibe un relevo y el puesto queda completo (Pedro y él): ahora sí Juan queda libre (' || coalesce(v, 'ok') || ')',
+    v is null and not private.cover_open(ev) and pg_temp.nuevos(x.juan, '✋ Ya no vaya a %') = 1 and pg_temp.nuevos(x.pedro, '✋%') = 0);
+
+  -- C35f: puesto de TRES al que le faltan tres; van Pedro y Juan. Reciben dos relevos, uno tras otro: con el primero caben
+  -- todos; con el segundo sobra uno y sale el último que mandaron (Juan).
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 3, guards_required = 3 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  c := pg_temp.relevo(co, x.s, x.garita, 'Relevo Tres', 20, 400);
+  insert into public.guard_sites (guard_id, site_id, company_id) select sh.guard_id, x.s, co from public.shifts sh where sh.id in (t1, t2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup, x.s, x.garita, x.juan), '');
+  perform pg_temp.marca();
+  v := v || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t1), x.garita), '');
+  det := (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o);
+  v := v || coalesce(pg_temp.recibe((select sh.guard_id from public.shifts sh where sh.id = t2), x.garita), '');
+  r := pg_temp.t(r, 'C35f puesto de tres, van dos: con el primer relevo caben todos (' || coalesce(det, 'nadie') || '); con el segundo sale solo Juan (' || v || ')',
+    v = '' and det = 'Juan,Pedro' and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Pedro'
+    and pg_temp.nuevos(x.juan, '✋ Ya no vaya a %') = 1 and pg_temp.nuevos(x.pedro, '✋%') = 0);
+
+  -- C35g: el relevo recibió SIN SEÑAL hace 50 min y el registro entra ahora. La hora que leen Pedro y el caso es la del toque.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Sin Señal', 60, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id into ev from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  perform pg_temp.marca();
+  v := coalesce(v, '') || coalesce(pg_temp.recibe_tarde(c, x.garita, 50), '');
+  det := private.hora(co, now() - interval '50 minutes');
+  r := pg_temp.t(r, 'C35g recepción sin señal de hace 50 min: el aviso a Pedro y el caso dicen la hora del toque, ' || det || ' (' || v || ')',
+    v = '' and det <> private.hora(co, now())
+    and exists (select 1 from public.push_outbox o where o.id not in (select id from visto35) and o.user_id = x.pedro
+                 and o.body = 'El puesto ya tiene guarda: Relevo Sin Señal recibió Garita a las ' || det || '. Usted queda libre.')
+    and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
+                 where a.cover_event = ev and m.kind = 'timeline'
+                   and m.body like 'Pedro ya no va a cubrir Garita: Relevo Sin Señal recibió el puesto a las ' || det || ', antes de que llegara.%'));
+
+  -- C35h: Pedro YA LLEGÓ a cubrir y no ha recibido el puesto. Recibe el relevo: en un puesto de uno no pueden quedar dos
+  -- (Isaac, 23 dic 18:57Z). Pedro queda libre y se le avisa con un texto para quien ya está ahí.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C35', 20, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id, o.shift_id into ev, t2 from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  det := pg_temp.llega(x.pedro, t2);
+  perform pg_temp.marca();
+  v := coalesce(v, '') || coalesce(pg_temp.recibe(c, x.garita), '');
+  r := pg_temp.t(r, 'C35h Pedro ya había llegado y recibe el relevo: Pedro queda libre, su cobertura termina y deja de salirle (' || v || ' · llegada ' || coalesce(det, '') || ')',
+    v = '' and det like '%"ok": true%' and not private.cover_open(ev) and pg_temp.pendientes(x.pedro, x.s) = '[]'::jsonb
+    and not exists (select 1 from private.post_guards(x.garita) g where g.guard_id = x.pedro and g.counts));
+  r := pg_temp.t(r, 'C35i le llega "Garita ya tiene guarda" (no "Ya no vaya") y queda escrito en el caso',
+    (select count(*) from public.push_outbox o where o.id not in (select id from visto35) and o.user_id = x.pedro
+        and o.title = '✋ Garita ya tiene guarda'
+        and o.body like 'Relevo C35 recibió Garita a las %. Usted ya no cubre este puesto y queda libre.') = 1
+    and pg_temp.nuevos(null, '✋ Ya no vaya%') = 0
+    and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
+                 where a.cover_event = ev and m.kind = 'timeline'
+                   and m.body like 'Pedro ya no cubre Garita: Relevo C35 recibió el puesto a las %. Pedro había llegado a las % y no había recibido el puesto. Se le avisó que queda libre.'));
+  n := (select count(*) from public.push_outbox);
+  v := pg_temp.recibe(c, x.garita);
+  perform pg_temp.relojes();
+  r := pg_temp.t(r, 'C35j el relevo repite "Recibir" y pasan los relojes: ningún aviso más a Pedro ni roja por él',
+    v is null and pg_temp.nuevos(x.pedro, '✋%') = 1
+    and not exists (select 1 from public.alerts a where a.site_id = x.s and a.title = 'Dijo que cubría y no ha llegado' and a.resolved_at is null));
+
+  -- C35k: puesto de DOS al que le faltan dos. Pedro ya llegó y Juan va en camino. Recibe UN relevo: sale Juan (primero quien
+  -- todavía viene) y Pedro, que ya está ahí, sigue cubriendo.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+  t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Uno', 20, 400);
+  t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Dos', 20, 400);
+  select sh.guard_id into c from public.shifts sh where sh.id = t1;
+  insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.event_id, o.shift_id into ev, t2 from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+  det := pg_temp.llega(x.pedro, t2);
+  v := coalesce(v, '') || coalesce(pg_temp.manda(sup, x.s, x.garita, x.juan), '');
+  perform pg_temp.marca();
+  v := v || coalesce(pg_temp.recibe(c, x.garita), '');
+  r := pg_temp.t(r, 'C35k puesto de dos, Pedro ya llegó y Juan viene, recibe un relevo: sale Juan y Pedro sigue cubriendo (' || v || ')',
+    v = '' and det like '%"ok": true%' and private.cover_open(ev) and not exists (select 1 from private.post_on_way(x.s, x.garita))
+    and pg_temp.nuevos(x.juan, '✋ Ya no vaya a %') = 1 and pg_temp.nuevos(x.pedro, '✋%') = 0);
+
+  -- C35l (Isaac, 23 dic 23:19Z): faltan la Garita y el Parqueo; Pedro va a la Garita y Juan al Parqueo. Recibe el relevo de la
+  -- Garita: "Ya no vaya" solo a Pedro; Juan sigue para el Parqueo. En los dos órdenes de envío.
+  for modo in 1..2 loop
+    perform pg_temp.limpia(co);
+    x := pg_temp.vacio(co, sup, sup2);
+    t2 := gen_random_uuid(); c := gen_random_uuid();
+    insert into public.site_posts (id, company_id, site_id, name) values (t2, co, x.s, 'Parqueo');
+    perform pg_temp.persona(c, co, 'guard', 'Guarda Del Parqueo');
+    insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+    insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+    values (co, x.s, t2, c, now() - interval '500 minutes', now() - interval '20 minutes');
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+    values (co, x.s, t2, 'reception', c, now() - interval '470 minutes', now() - interval '470 minutes');
+    insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site)
+    values (c, x.s, co, now() - interval '21 minutes', now() - interval '21 minutes', true);
+    perform private.shift_rules_tick(); perform private.relief_tick(); perform private.start_tick();
+    t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo Garita', 20, 400);
+    select sh.guard_id into c from public.shifts sh where sh.id = t1;
+    insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
+    if modo = 1 then
+      v := concat(pg_temp.manda(sup, x.s, x.garita, x.pedro), pg_temp.manda(sup, x.s, t2, x.juan));
+    else
+      v := concat(pg_temp.manda(sup, x.s, t2, x.juan), pg_temp.manda(sup, x.s, x.garita, x.pedro));
+    end if;
+    select o.event_id into ev from private.post_on_way(x.s, t2) o where o.user_id = x.juan;
+    perform pg_temp.marca();
+    v := v || coalesce(pg_temp.recibe(c, x.garita), '');
+    perform pg_temp.relojes();
+    r := pg_temp.t(r, 'C35l.' || modo || ' dos puestos, uno enviado a cada uno, recibe el relevo de la Garita: solo Pedro deja de ir; Juan sigue para el Parqueo (' || v || ')',
+      v = '' and ev is not null and private.cover_open(ev)
+      and not exists (select 1 from private.post_on_way(x.s, x.garita))
+      and (select string_agg(o.name, ',') from private.post_on_way(x.s, t2) o) = 'Juan'
+      and pg_temp.nuevos(x.pedro, '✋ Ya no vaya a %') = 1 and pg_temp.nuevos(x.juan, '✋%') = 0);
+  end loop;
 
   -- C34 (Isaac, 23 dic 19:09Z): cuando manda monitoreo o la administración, a los supervisores DEL SITIO les llega una
   -- notificación normal con quién mandó, a quién, a qué puesto y a qué hora llega. Si manda un supervisor, no.

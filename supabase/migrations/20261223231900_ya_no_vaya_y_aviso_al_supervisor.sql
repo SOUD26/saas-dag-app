@@ -8,21 +8,69 @@
 --    en el inicio de turno, el disparador se lo tragaba y la cobertura no terminaba.
 -- Capa: SQL. No cambia tablas ni permisos.
 
--- ¿Quiénes de los que van en camino a este puesto ya no caben? Cuentan los que están en el puesto con su turno vigente
--- (la misma cuenta de private.cover_to_replace). Salen en el orden de private.post_on_way: primero quien ya no llegó a
--- su hora y después el último que mandaron. Mientras quede lugar, nadie.
+-- ¿Quiénes de los que mandaron a cubrir este puesto ya no caben? Candidatos: los que van en camino (private.post_on_way) y los
+-- guardas enviados que ya llegaron y todavía no reciben el puesto. Quien ya recibió el puesto no es candidato: lo tiene él y se
+-- cuenta una sola vez, como presente. Presentes: los de private.post_guards con su turno vigente (la misma cuenta de
+-- private.cover_to_replace). Salen primero quien no llegó a su hora, después el último que mandaron y al final quien ya llegó.
+-- Mientras quede lugar, nadie.
 create or replace function private.cover_excess(p_site uuid, p_post uuid)
-returns table (event_id uuid, shift_id uuid, user_id uuid, name text)
+returns table (event_id uuid, shift_id uuid, user_id uuid, name text, arrived_at timestamptz)
 language sql stable security definer set search_path = '' as $$
-  with w as materialized (select o.*, row_number() over () as n from private.post_on_way(p_site, p_post) o)
-  select w.event_id, w.shift_id, w.user_id, w.name
+  with c as materialized (
+    select o.event_id, o.shift_id, o.user_id, o.name, null::timestamptz as arrived_at, row_number() over () as n
+      from private.post_on_way(p_site, p_post) o
+    union all
+    select e.id, e.shift_id, e.covered_by, e.covered_by_name, a.happened_at, 100000 + row_number() over (order by a.happened_at desc, e.id)
+      from public.shifts sh
+      join public.shift_events e on e.shift_id = sh.id and e.event = 'covered' and e.cover_kind = 'guard'
+      join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
+      cross join lateral (select private.shift_post(sh.id) as post) sp
+     where sh.site_id = p_site and sh.ends_at > now() - interval '12 hours' and private.cover_open(e.id)
+       and (sp.post is not distinct from p_post
+            or (sp.post is null or p_post is null)
+               and (select count(*) from public.site_posts x where x.site_id = p_site and x.active) <= 1)
+  ), w as materialized (
+    select c.*, row_number() over (order by c.n) as k
+      from c
+     where not exists (select 1 from private.post_guards(p_post) g
+                        where g.guard_id = c.user_id and g.reception_id is not null and g.counts)
+  )
+  select w.event_id, w.shift_id, w.user_id, w.name, w.arrived_at
     from w
-   where w.n <= (select count(*) from w)
-                + (select count(*) from private.post_guards(p_post) g where g.counts and (g.ends_at is null or g.ends_at > now()))
+   where w.k <= (select count(*) from w)
+                + (select count(distinct g.guard_id) from private.post_guards(p_post) g
+                    where g.counts and (g.ends_at is null or g.ends_at > now())
+                      and not exists (select 1 from w x where x.user_id = g.guard_id))
                 - greatest(coalesce((select sp.guards_on_duty from public.site_posts sp where sp.id = p_post), 1), 1)
-   order by w.n
+   order by w.k
 $$;
 revoke all on function private.cover_excess(uuid, uuid) from public, anon, authenticated;
+
+-- ¿Que este guarda tenga el puesto (o haya iniciado turno, en un sitio sin puestos) releva a esta cobertura? Una sola respuesta
+-- para supervisor, administrador y guarda enviado. Antes estaba escrita dentro de private.cover_release solo para los dos
+-- primeros, y el aviso "Ya no vaya" al guarda no la preguntaba: quien seguía en el puesto esperando a su relevo y tocaba
+-- "Recibir" otra vez cancelaba al que venía a relevarlo.
+create or replace function private.cover_relieved_by(p_event uuid, p_guard uuid, p_post uuid)
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select (not coalesce(sh.cancelled, false) or ar.happened_at is not null)
+           -- Ya está en el sitio: lo releva quien llega al puesto después que él, a la hora que sea.
+           -- Va en camino: lo releva quien sirve de relevo para ese turno (private.is_relief_for), mientras no haya terminado.
+       and (ar.happened_at is not null and (p_post is null or private.post_held_since(p_guard, p_post) >= ar.happened_at)
+            or (ar.happened_at is not null or sh.ends_at > now())
+               and case when p_post is null then private.arrival_from(coalesce(e.cover_from, e.happened_at)) <= now()
+                        else private.is_relief_for(p_guard, p_post, coalesce(e.cover_from, e.happened_at), e.happened_at) end
+            -- Turno doble: el dueño del turno ya tenía el puesto y lo confirma DESPUÉS del aviso. Si ya lo había confirmado
+            -- antes, repetirlo no libera a nadie: cubren a alguien que ya estaba.
+            or sh.guard_id = p_guard and sh.starts_at <= now() and not exists (select 1 from public.shift_events a
+                 where a.event = 'arrival' and a.shift_id = e.shift_id and a.happened_at <= e.happened_at))
+      from public.shift_events e
+      join public.shifts sh on sh.id = e.shift_id
+      left join lateral (select a.happened_at from public.shift_events a where a.event = 'cover_arrived' and a.ref_id = e.id limit 1) ar on true
+     where e.id = p_event and e.event = 'covered'), false)
+$$;
+revoke all on function private.cover_relieved_by(uuid, uuid, uuid) from public, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
@@ -37,7 +85,11 @@ declare
   v_site_name text;
   v_post_name text;
   v_gname text;
-  v_hm text := private.hora((select s.company_id from public.sites s where s.id = p_site), now());
+  -- La hora que se dice es la del hecho (la del toque), no la de cuando entró el aviso: una recepción sin señal entra tarde.
+  v_hm text := private.hora((select s.company_id from public.sites s where s.id = p_site),
+                            coalesce((select coalesce(h.happened_at, h.created_at) from public.post_handovers h where h.id = p_ref),
+                                     (select coalesce(v.happened_at, v.created_at) from public.shift_verifications v where v.id = p_ref),
+                                     now()));
   v_n int := 0;
   v_absent uuid;
   v_aname text;
@@ -68,17 +120,7 @@ begin
        and e.covered_by is distinct from p_guard
        and (private.shift_post(e.shift_id) is null or private.shift_post(e.shift_id) = v_post)
        and private.cover_open(e.id)
-       -- Ya está en el sitio: lo releva quien llega al puesto después que él, a la hora que sea.
-       -- Va en camino: lo releva quien sirve de relevo para ese turno, mientras no haya terminado.
-       and (not coalesce(sh.cancelled, false) or ar.happened_at is not null)
-       and (ar.happened_at is not null and (v_post is null or private.post_held_since(p_guard, v_post) >= ar.happened_at)
-            or (ar.happened_at is not null or sh.ends_at > now())
-               and case when v_post is null then private.arrival_from(coalesce(e.cover_from, e.happened_at)) <= now()
-                        else private.is_relief_for(p_guard, v_post, coalesce(e.cover_from, e.happened_at), e.happened_at) end
-            -- Turno doble: el dueño del turno ya tenía el puesto y lo confirma DESPUÉS del aviso. Si ya lo había confirmado
-            -- antes, repetirlo no libera a nadie: cubren a alguien que ya estaba.
-            or sh.guard_id = p_guard and sh.starts_at <= now() and not exists (select 1 from public.shift_events a
-                 where a.event = 'arrival' and a.shift_id = e.shift_id and a.happened_at <= e.happened_at))
+       and private.cover_relieved_by(e.id, p_guard, v_post)
   loop
     v_text := coalesce(r.covered_by_name, 'Quien cubría') || ' cubrió'
               || case when r.arrived_at is not null
@@ -152,20 +194,26 @@ begin
       p_site, r.shift_id, p_guard, r.covered_by);
   end loop;
 
-  -- Guardas que mandaron a cubrir este puesto y todavía van en camino: si con esta recepción ya no caben (private.cover_excess),
-  -- se les avisa que ya no vayan y quedan libres. Antes solo se liberaba a supervisores y administradores: el guarda seguía
-  -- con "Va a cubrir", llegaba a un puesto que ya tenía guarda y su ida quedaba abierta (Isaac, 23 dic 2026).
+  -- Guardas que mandaron a cubrir este puesto: si esta recepción los releva (la misma pregunta que arriba) y ya no caben
+  -- (private.cover_excess), quedan libres y se les avisa. Al que va en camino, "Ya no vaya"; al que ya llegó y no había
+  -- recibido, "el puesto ya tiene guarda". Antes solo se liberaba a supervisores y administradores (Isaac, 23 dic 2026).
   if v_post is not null then
     select st.name, sp.name into v_site_name, v_post_name
       from public.site_posts sp join public.sites st on st.id = sp.site_id where sp.id = v_post;
     for x in
-      select o.event_id, o.shift_id, o.user_id, o.name, e.company_id
+      select o.event_id, o.shift_id, o.user_id, o.name, o.arrived_at, e.company_id
         from private.cover_excess(p_site, v_post) o
         join public.shift_events e on e.id = o.event_id
        where e.cover_kind = 'guard' and o.user_id is distinct from p_guard
+         and private.cover_relieved_by(o.event_id, p_guard, v_post)
     loop
-      v_text := coalesce(x.name, 'Quien iba') || ' ya no va a cubrir ' || coalesce(v_post_name, v_site_name) || ': '
-                || v_gname || ' recibió el puesto a las ' || v_hm || ', antes de que llegara. Se le avisó que ya no vaya y queda libre.';
+      v_text := case when x.arrived_at is null
+                  then coalesce(x.name, 'Quien iba') || ' ya no va a cubrir ' || coalesce(v_post_name, v_site_name) || ': '
+                       || v_gname || ' recibió el puesto a las ' || v_hm || ', antes de que llegara. Se le avisó que ya no vaya y queda libre.'
+                  else coalesce(x.name, 'Quien cubría') || ' ya no cubre ' || coalesce(v_post_name, v_site_name) || ': '
+                       || v_gname || ' recibió el puesto a las ' || v_hm || '. ' || coalesce(x.name, 'Quien cubría')
+                       || ' había llegado a las ' || private.hora(x.company_id, x.arrived_at)
+                       || ' y no había recibido el puesto. Se le avisó que queda libre.' end;
       continue when not private.cover_stand_down(x.event_id, v_text, 'app', clock_timestamp(), p_guard, v_gname, 'guard');
       v_n := v_n + 1;
       -- Quien lo mandó lo ve en el caso, esté abierto o ya cerrado.
@@ -187,8 +235,11 @@ begin
                 'Caso resuelto · ' || v_gname || ' recibió el puesto a las ' || v_hm);
       end loop;
       perform private.push_enqueue(x.user_id, x.company_id, 'alert',
-        '✋ Ya no vaya a ' || v_site_name,
-        'El puesto ya tiene guarda: ' || v_gname || ' recibió ' || coalesce(v_post_name, 'el puesto') || ' a las ' || v_hm || '. Usted queda libre.',
+        case when x.arrived_at is null then '✋ Ya no vaya a ' || v_site_name
+             else '✋ ' || coalesce(v_post_name, v_site_name) || ' ya tiene guarda' end,
+        case when x.arrived_at is null
+             then 'El puesto ya tiene guarda: ' || v_gname || ' recibió ' || coalesce(v_post_name, 'el puesto') || ' a las ' || v_hm || '. Usted queda libre.'
+             else v_gname || ' recibió ' || coalesce(v_post_name, 'el puesto') || ' a las ' || v_hm || '. Usted ya no cubre este puesto y queda libre.' end,
         'cover_off:' || x.event_id::text, jsonb_build_object('site_id', p_site, 'shift_id', x.shift_id), interval '12 hours');
     end loop;
   end if;

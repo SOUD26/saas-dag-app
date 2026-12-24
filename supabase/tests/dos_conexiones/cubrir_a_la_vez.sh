@@ -242,7 +242,7 @@ t "D9 iniciar turno a la vez que llega quien cubre (sitio sin puestos): nadie se
 
 # ── D10: Sahir manda a Pedro (guarda) a la Garita; Pedro marca "Llegué" justo cuando el relevo recibe el puesto.
 ok=1; det=""; cruces=0
-for i in 1 2 3 4 5 6; do
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sitio 1 1
   B="$(q -c "select guard_id from public.shifts where id = '$TURNO'")"
   q -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$B', '$S', '$CO') on conflict do nothing" >/dev/null
@@ -252,21 +252,23 @@ for i in 1 2 3 4 5 6; do
   como "$PEDRO" "0.1$((RANDOM % 5))" "select public.shift_cover_arrive('$T', 14.6, -90.5)" > "$TMP/b"
   wait; relojes
   recibe="$(cat "$TMP/a")"; llega="$(cat "$TMP/b")"
-  read -r sigue yanovaya marcada <<<"$(q -F' ' -c "select private.cover_open('$EV'),
+  read -r sigue yanovaya marcada libre <<<"$(q -F' ' -c "select private.cover_open('$EV'),
       (select count(*) from public.push_outbox o where o.user_id = '$PEDRO' and o.title like '%Ya no vaya%' and o.data ->> 'site_id' = '$S'),
-      (select count(*) from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = '$EV')")"
+      (select count(*) from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = '$EV'),
+      (select count(*) from public.push_outbox o where o.user_id = '$PEDRO' and o.title like '%ya tiene guarda%' and o.data ->> 'site_id' = '$S')")"
   mal=""
   [ "$recibe" = "ok" ] || mal="la recepción no se guardó: $(echo "$recibe" | cut -c1-120)"
   if [ "$llega" = "ok" ]; then
-    [ "$sigue $yanovaya $marcada" = "t 0 1" ] || mal="$mal; llegó, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada"
+    # Llegó antes: en un puesto de uno no quedan dos, así que el relevo que recibe lo deja libre con "ya tiene guarda".
+    [ "$sigue $yanovaya $marcada $libre" = "f 0 1 1" ] || mal="$mal; llegó antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'ya tiene guarda'=$libre"
   else
     cruces=$((cruces + 1))
     echo "$llega" | grep -q "42501: Usted no está cubriendo este turno" || mal="$mal; rechazo sin palabras: $(echo "$llega" | cut -c1-120)"
-    [ "$sigue $yanovaya $marcada" = "f 1 0" ] || mal="$mal; el relevo recibió antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada"
+    [ "$sigue $yanovaya $marcada $libre" = "f 1 0 0" ] || mal="$mal; el relevo recibió antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'ya tiene guarda'=$libre"
   fi
   if [ -n "$mal" ] || [ "$a" != "ok" ] || grep -qi "deadlock" "$TMP/a" "$TMP/b"; then [ $ok = 1 ] && det=" (vuelta $i: $mal; mandar=$a)"; ok=0; fi
 done
-t "D10 el guarda enviado llega justo cuando el relevo recibe: queda como en orden, 6 veces$det" $ok
+t "D10 el guarda enviado llega justo cuando el relevo recibe: queda como en orden y nunca los dos en el puesto, 12 veces ($cruces con el relevo antes)$det" $ok
 
 # ── D5: Sahir va a cubrir y el relevo RECIBE el puesto justo cuando corre el reloj. La recepción tarda en guardarse
 # (1 s) y el reloj arranca en medio. El puesto tiene guarda: la alerta no puede quedar roja "ya no va nadie".
