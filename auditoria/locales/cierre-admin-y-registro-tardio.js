@@ -3,6 +3,7 @@
 // (un cambio de puesto o una recepción) llega después. No puede devolverle el turno ni el puesto: el cierre manda.
 // Visto primero en el emulador (paso 218-6); aquí se repite por la misma puerta del servidor, sin teléfono.
 module.exports = async (aud) => {
+  aud.anota('**FALLA CONOCIDA (F1): Tardío-1 y Tardío-2 fallan hasta que entre el arreglo "manda el cierre del administrador" (decidido por Isaac el 23 dic). No es un chequeo obligatorio.**');
   const { uuid, dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');

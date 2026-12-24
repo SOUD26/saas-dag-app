@@ -3,6 +3,7 @@
 // administrador le cerró el turno). Visto en el emulador: el servidor contesta "Este turno ya no se puede cubrir
 // (estado: terminado)" porque el turno de cobertura recién creado toma la llegada y la salida de su turno anterior.
 module.exports = async (aud) => {
+  aud.anota('**FALLA CONOCIDA (F2): Cubrir-1 y Cubrir-2 fallan hasta que entre el arreglo de mandar a cubrir (PR 224). No es un chequeo obligatorio.**');
   const { dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, esperar, resultados } = require('../pendientes')(aud);
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
