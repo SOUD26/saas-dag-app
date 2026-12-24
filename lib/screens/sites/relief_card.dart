@@ -17,21 +17,27 @@ String _hm(String? iso) {
 
 /// Quiénes van en camino a un puesto, en una frase: "Pedro ya va en camino a cubrir." o "Sahir y Juan ya van en camino a
 /// cubrir.". Son TODOS los que van (`going` de `relief_status`), no solo a quien habría que cambiar: con un solo nombre
-/// en un puesto de dos parecía que faltaba mandar a otro (Isaac, 23 dic). De quien ya pasó su hora lo dice.
+/// en un puesto de dos parecía que faltaba mandar a otro (Isaac, 23 dic). Quien ya pasó su hora va en su propia frase
+/// ("Sahir dijo que iba y no llegó a su hora."): decir de él "ya va en camino" sonaba contradictorio.
 /// null = no va nadie. Con un servidor anterior (sin `going`) vale el nombre de `on_way`.
 String? coverGoingText(Map<String, dynamic> r) {
-  final names = <String>[
-    if (r['going'] is List)
-      for (final g in r['going'] as List)
-        if (g is Map) '${g['name'] ?? 'Alguien'}${g['late'] == true ? ' (no llegó a su hora)' : ''}',
-  ];
-  if (names.isEmpty) {
+  final onTime = <String>[];
+  final late = <String>[];
+  if (r['going'] is List) {
+    for (final g in r['going'] as List) {
+      if (g is Map) (g['late'] == true ? late : onTime).add('${g['name'] ?? 'Alguien'}');
+    }
+  }
+  if (onTime.isEmpty && late.isEmpty) {
     final onWay = coverOnWay(r);
     if (onWay == null) return null;
-    names.add((onWay['name'] as String?) ?? 'Alguien');
+    onTime.add((onWay['name'] as String?) ?? 'Alguien');
   }
-  if (names.length == 1) return '${names.first} ya va en camino a cubrir.';
-  return '${names.sublist(0, names.length - 1).join(', ')} y ${names.last} ya van en camino a cubrir.';
+  String names(List<String> l) => l.length == 1 ? l.first : '${l.sublist(0, l.length - 1).join(', ')} y ${l.last}';
+  return [
+    if (onTime.isNotEmpty) '${names(onTime)} ya ${onTime.length == 1 ? 'va' : 'van'} en camino a cubrir.',
+    if (late.isNotEmpty) '${names(late)} ${late.length == 1 ? 'dijo que iba y no llegó' : 'dijeron que iban y no llegaron'} a su hora.',
+  ].join(' ');
 }
 
 /// "El relevo no llegó": aparece en la ficha del sitio solo cuando hay un puesto esperando relevo
