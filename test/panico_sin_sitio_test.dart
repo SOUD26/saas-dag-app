@@ -1,0 +1,111 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/panic/panic_alarm_rows.dart';
+import 'package:saas_dag_app/panic/panic_route_view.dart';
+import 'package:saas_dag_app/panic/panic_sms.dart';
+import 'package:saas_dag_app/place.dart';
+
+/// El SOS de un guarda que no está de turno y no tiene sitio (docs/alertas-y-panico.md, reglas N4 a N8): se acepta, va
+/// por la persona y primero es de monitoreo. Aquí, lo que hace la app; lo que hace la base está en
+/// supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql.
+Map<String, dynamic> _sos({String role = 'guard', bool supervisors = false, bool escalated = false, bool pos = true}) => {
+      'id': 'p1',
+      'site_id': null,
+      'sites': null,
+      'sender_id': 'ana',
+      'sender_role': role,
+      'sender_name': 'Ana Lucía Pérez',
+      'closed_at': null,
+      'supervisors_at': supervisors ? '2026-12-24T05:02:00Z' : null,
+      'escalated_at': escalated ? '2026-12-24T05:02:00Z' : null,
+      'pos_lat': pos ? 14.61 : null,
+      'pos_lng': pos ? -90.51 : null,
+      'pos_at': pos ? '2026-12-24T02:00:00Z' : null,
+    };
+
+void main() {
+  group('qué dice la pantalla', () {
+    test('no dice PÁNICO de un sitio ni "SOS del supervisor": dice quién pidió ayuda y que no está de turno', () {
+      final v = PanicRouteView(_sos());
+      expect(v.offDuty, isTrue);
+      expect(v.heading, 'PIDIÓ AYUDA');
+      expect(v.place, 'No está de turno');
+      expect(v.arriveButton, 'LLEGUÉ');
+    });
+
+    test('lleva su última ubicación con su hora; sin ninguna, dice que lo llamen', () {
+      expect(PanicRouteView(_sos()).target, (lat: 14.61, lng: -90.51));
+      expect(PanicRouteView(_sos()).targetLabel, startsWith('Ubicación de Ana · '));
+      expect(PanicRouteView(_sos(pos: false)).targetLabel, 'Sin ubicación de Ana todavía: llámelo.');
+    });
+
+    test('el SOS en ruta del supervisor y el pánico de un sitio no cambian', () {
+      final ruta = PanicRouteView(_sos(role: 'supervisor'));
+      expect([ruta.offDuty, ruta.heading, ruta.place], [false, 'SOS DEL SUPERVISOR', 'En ruta']);
+      final sitio = PanicRouteView({'site_id': 's1', 'sites': {'name': 'Portal'}, 'sender_role': 'guard'});
+      expect([sitio.offDuty, sitio.heading, sitio.place], [false, 'PÁNICO', 'Portal']);
+    });
+  });
+
+  group('a quién le toca como alarma', () {
+    List<String> ids(List<Map<String, dynamic>> rows) => [for (final e in rows) e['id'] as String];
+
+    test('a monitoreo, desde el primer segundo', () {
+      expect(ids(panicAlarmRows([_sos()], me: 'mon', adminWave: false)), ['p1']);
+    });
+
+    test('al supervisor, solo cuando el servidor lo subió a los supervisores', () {
+      expect(panicAlarmRows([_sos()], me: 'sup', adminWave: false, supervisor: true), isEmpty);
+      expect(ids(panicAlarmRows([_sos(supervisors: true)], me: 'sup', adminWave: false, supervisor: true)), ['p1']);
+    });
+
+    test('a la administración, solo cuando subió a ella (igual que cualquier pánico)', () {
+      expect(panicAlarmRows([_sos(supervisors: true)], me: 'adm', adminWave: true), isEmpty);
+      expect(ids(panicAlarmRows([_sos(supervisors: true, escalated: true)], me: 'adm', adminWave: true)), ['p1']);
+    });
+
+    test('al supervisor le siguen tocando el pánico de un sitio y el SOS en ruta de otro supervisor', () {
+      final rows = [
+        {'id': 'sitio', 'site_id': 's1', 'sender_id': 'g', 'sender_role': 'guard', 'closed_at': null},
+        {..._sos(role: 'supervisor'), 'id': 'ruta'},
+      ];
+      expect(ids(panicAlarmRows(rows, me: 'sup', adminWave: false, supervisor: true)), ['sitio', 'ruta']);
+    });
+
+    // Armado: la pantalla de alarma necesita la base y no se monta aquí.
+    test('la pantalla de alarma le dice a esa regla si quien mira es supervisor', () {
+      final src = File('lib/panic/panic.dart').readAsStringSync();
+      expect(src, contains('supervisor: widget.profile.role == AppRole.supervisor'));
+    });
+  });
+
+  group('el SMS de respaldo del guarda', () {
+    final now = DateTime(2026, 12, 24, 23, 5);
+
+    test('sin ningún sitio dice que no está de turno, no "en su sitio"', () {
+      final place = panicGuardPlace(info: {'site_id': null, 'site_name': null, 'off_duty': true});
+      final t = panicSmsText(name: 'Ana Pérez', site: place, start: now, queued: false, pos: Place.none, now: now);
+      expect(t, 'PANICO: Ana Perez en ningun sitio (no esta de turno), 23:05. Sin atender. Ubic: sin GPS');
+      expect(t.length, lessThanOrEqualTo(160));
+    });
+
+    test('con sitio no cambia: el elegido, o el que el servidor le guardó al teléfono', () {
+      expect(panicGuardPlace(chosen: 'Portal', info: {'site_name': 'Bodega', 'off_duty': false}), 'Portal');
+      expect(panicGuardPlace(info: {'site_name': 'Bodega', 'off_duty': false}), 'Bodega');
+      // Un teléfono que todavía no ha hablado con el servidor nuevo no sabe si tiene sitio: dice lo de siempre.
+      expect(panicGuardPlace(info: const {}), 'su sitio');
+    });
+
+    test('la pantalla del guarda arma ese texto con la misma regla en sus dos caminos (carril y pantalla)', () {
+      final src = File('lib/screens/guard/guard_home.dart').readAsStringSync();
+      expect('panicGuardPlace('.allMatches(src).length, 2);
+      expect(src, isNot(contains("?? 'su sitio'")));
+    });
+
+    test('la pantalla "No tiene sitio asignado" dice que el pánico funciona ahí', () {
+      final src = File('lib/screens/guard/guard_home.dart').readAsStringSync();
+      expect(src, contains('Si es una emergencia, el pánico funciona aquí.'));
+    });
+  });
+}

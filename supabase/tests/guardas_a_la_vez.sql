@@ -69,6 +69,10 @@ begin
   update private.post_short set since = now() - interval '11 minutes' where post_id = p2;
   n := private.post_short_tick();
   ok := exists (select 1 from private.post_short where post_id = p2);
+  -- Con alguien en un puesto el sitio no se apaga (turnos R20, 24 dic): primero se cierran sus turnos.
+  perform private.duty_end(g.reception_id, 'admin_closed', adm, now(), 'Cierre de la prueba', 'se cerró su turno para apagar el sitio')
+     from public.site_posts sp cross join lateral private.post_guards(sp.id) g
+    where sp.site_id = s and g.reception_id is not null;
   update public.sites set active = false where id = s;
   n := private.post_short_tick();
   r := pg_temp.t(r, 'C2 sitio apagado: la cuenta se borra y no queda aviso abierto',

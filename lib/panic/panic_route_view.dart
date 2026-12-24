@@ -1,14 +1,22 @@
 import '../util/clock.dart';
 
-/// Lo que dice la pantalla de un pánico según vaya por un sitio (el del guarda) o por la persona (el SOS en ruta del
-/// supervisor y del administrador, `site_id` vacío). Una sola lectura de la fila de `panic_events` para la alarma,
-/// la franja roja y el caso: ninguna pantalla decide por su cuenta qué es "en ruta".
+/// Lo que dice la pantalla de un pánico según vaya por un sitio (el del guarda) o por la persona (`site_id` vacío: el
+/// SOS en ruta del supervisor y del administrador, y el del guarda que no está de turno y no tiene sitio). Una sola
+/// lectura de la fila de `panic_events` para la alarma, la franja roja y el caso: ninguna pantalla decide por su cuenta
+/// qué es "en ruta" ni qué es "no está de turno".
 class PanicRouteView {
   PanicRouteView(this.e);
   final Map<String, dynamic> e;
 
-  /// En ruta = sin sitio. El del guarda siempre lleva sitio.
+  /// Va por la persona = sin sitio.
   bool get route => e['site_id'] == null && e['sites'] is! Map;
+
+  /// El guarda que pidió ayuda sin estar de turno y sin sitio (en el servidor: `private.panic_off_duty`).
+  bool get offDuty => route && e['sender_role'] == 'guard';
+
+  /// A los supervisores ese SOS les suena solo desde que el servidor lo subió a ellos (`supervisors_at`): primero
+  /// es de monitoreo. Verlo en la lista lo ven desde que nace.
+  bool get waitsForSupervisors => offDuty && e['supervisors_at'] == null;
 
   String get name => e['sender_name'] as String? ?? 'Alguien';
   String get firstName => name.split(' ').first;
@@ -16,10 +24,16 @@ class PanicRouteView {
   /// Título grande de la alarma para quien la recibe.
   String get heading => !route
       ? 'PÁNICO'
-      : (e['sender_role'] == 'company_admin' ? 'SOS DEL ADMINISTRADOR' : 'SOS DEL SUPERVISOR');
+      : offDuty
+          ? 'PIDIÓ AYUDA'
+          : (e['sender_role'] == 'company_admin' ? 'SOS DEL ADMINISTRADOR' : 'SOS DEL SUPERVISOR');
 
-  /// Dónde: el nombre del sitio, o "En ruta".
-  String get place => route ? 'En ruta' : ((e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String? ?? 'Sitio');
+  /// Dónde: el nombre del sitio, "En ruta" o "No está de turno".
+  String get place => offDuty
+      ? 'No está de turno'
+      : route
+          ? 'En ruta'
+          : ((e['sites'] is Map ? (e['sites'] as Map)['name'] : null) as String? ?? 'Sitio');
 
   /// Botón de llegada: en ruta se llega junto a la persona, no a un sitio.
   String get arriveButton => route ? 'LLEGUÉ' : 'LLEGUÉ AL SITIO';

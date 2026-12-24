@@ -592,7 +592,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
       // la columna `closed_at`.
       setState(() => _open = panicAlarmRows(List<Map<String, dynamic>>.from(rows as List),
-          me: supabase.auth.currentUser?.id, adminWave: admin));
+          me: supabase.auth.currentUser?.id, adminWave: admin, supervisor: widget.profile.role == AppRole.supervisor));
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);
