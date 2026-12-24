@@ -5,7 +5,7 @@
 // desde SQL, por eso se hace aquí con la API de Storage. Qué borrar lo decide la base
 // (photo_cleanup_batch); al terminar se marca con photo_cleanup_done (queda en audit_log).
 // Pide el boleto de un solo uso de la base (x-push-ticket); sin él, 401. No recibe datos del llamador: cualquier llamada solo borra lo que ya venció.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

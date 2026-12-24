@@ -8,7 +8,7 @@
 // (PanicMessagingService → GuardNotice) aunque la app esté cerrada o la pantalla bloqueada.
 // Cada aviso se "reclama" antes de enviarse: dos llamadas a la vez no lo mandan dos veces.
 // Secreto: FCM_SERVICE_ACCOUNT (el mismo del pánico). Sin él, no hace nada.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

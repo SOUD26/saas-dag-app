@@ -45,3 +45,33 @@ export function filtra(r, prohibida, bIds) {
   if (prohibida) return "acepta un registro de B";
   return bIds.some((id) => r.text.includes(id)) ? "devuelve datos de B" : null;
 }
+
+// Puertas que se abren SIN sesión con un boleto de un solo uso que solo la base crea (uuid al azar, 5 minutos, atado a un
+// pánico). No es la llave del teléfono: quien llama es la propia base al confirmar el pánico (pg_net solo tiene la llave
+// pública). Sin boleto bueno contestan `false` y no hacen nada (prueba R5 de supabase/tests/panico_en_dos_tiempos.sql);
+// no leen ni devuelven ningún dato. Cualquier otra respuesta es una falla.
+export const BOLETO_DE_UN_USO = new Set(["panic_finish_call"]);
+
+/// Con qué se ataca una función que pide `p_ticket`: una llave inventada del tipo que la función espera (si no, la API la
+/// rechaza por el formato y la función ni se prueba) y, en las de boleto, apuntando a un pánico de verdad de B.
+export function llaveInventada(f, args, B, hex, uuid = () => crypto.randomUUID()) {
+  return Object.fromEntries(args.map((a) => {
+    if (a.name === "p_ticket") return [a.name, a.type === "uuid" ? uuid() : hex()];
+    if (a.name === "p_id") return [a.name, uuid()];
+    if (BOLETO_DE_UN_USO.has(f) && a.type === "uuid") return [a.name, B.panic];
+    return [a.name, null];
+  }));
+}
+
+/// ¿La función rechazó la llave inventada? Las de llave de teléfono: "no autorizado" (42501). Las de boleto: exactamente `false`.
+export function rechazaLlave(f, r) {
+  if (BOLETO_DE_UN_USO.has(f)) return r.ok === true && r.text.trim() === "false";
+  return r.json?.code === "42501";
+}
+
+/// ¿La llamada vacía de un anónimo llegó a una función que no debía? (404 = firma no encontrada, no concluyente.)
+export function abiertaSinPermiso(f, r, abiertasOk) {
+  if (BOLETO_DE_UN_USO.has(f)) return !rechazaLlave(f, r);
+  const llego = r.ok || (r.status >= 400 && ![401, 403, 404].includes(r.status) && r.json?.code !== "42501");
+  return llego && !abiertasOk.has(f);
+}
