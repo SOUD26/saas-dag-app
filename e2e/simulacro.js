@@ -185,6 +185,7 @@ async function escribir(p, textoNota) {
 
   // La alerta "no ha iniciado su turno" nace sola (tarea cada 5 min) mientras se compiló la web.
   console.log('Esperando que nazca el aviso del turno sin llegada…');
+  let conversacionSigueAbierta = false;
   const alerta = await esperarAPI('nace la alerta "Puesto sin guarda"', alertaAbierta, { timeout: 840000 });
   console.log(`  alerta #${alerta.case_no} (${alerta.severity}, ${alerta.source}: "${alerta.title}")`);
   // Motor nuevo (paso 3): un aviso nace SIN número de caso; lo recibe al pasar al administrador.
@@ -227,6 +228,8 @@ async function escribir(p, textoNota) {
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
     await ui.tap(sup, 'Guardar', { wait: 4000 });
     await ui.see(sup, /En camino/);
+    // ¿La conversación sigue abierta después de guardar? Se anota aquí y se exige en el paso 2b.
+    conversacionSigueAbierta = await ui.see(sup, /va en camino a cubrir el puesto · llega a las/, { timeout: 8000 }).then(() => true, () => false);
     await verConversacion(sup, /va en camino a cubrir el puesto · llega a las/);
     // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
     await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
@@ -236,6 +239,18 @@ async function escribir(p, textoNota) {
     const despues = await api.rpc('supervisor', 'my_alert_counts', {});
     if (!(despues.numero < antes.numero)) throw new Error(`El número del supervisor no bajó al tomar la alerta (${antes.numero} → ${despues.numero})`);
     if (!(despues.en_curso >= 1)) throw new Error('La alerta tomada no quedó contada como "en curso"');
+  });
+
+  // FALLA CONOCIDA de pantalla (24 dic, anotada en el tablero): si la alerta es "Puesto sin guarda" (relief) y se cubre
+  // un turno, al guardar "Voy a cubrir" la conversación se cierra y el supervisor vuelve a la lista; con la alerta del
+  // turno sin llegada (late_start) queda abierta. Debe quedar abierta en los dos caminos. Mientras no se arregle, el
+  // paso sale marcado como falla conocida; cuando se arregle, este paso FALLA para que se quite la marca y quede exigido.
+  await paso('2b. Tras guardar "Voy a cubrir", la conversación de la alerta sigue abierta', [sup], async () => {
+    if (alerta.source === 'relief') {
+      if (conversacionSigueAbierta) throw new Error('Ya funciona: la conversación sigue abierta por el camino relief. Quite la marca de falla conocida de este paso para que quede exigido.');
+      return { noProbado: 'FALLA CONOCIDA: por el camino relief la conversación se cierra al guardar "Voy a cubrir" (tablero, 24 dic)' };
+    }
+    if (!conversacionSigueAbierta) throw new Error('La conversación se cerró al guardar "Voy a cubrir" (por el camino late_start debe seguir abierta)');
   });
 
   await paso('3. Administrador y monitoreo ven quién va y a qué hora llega', [adm, mon], async () => {
