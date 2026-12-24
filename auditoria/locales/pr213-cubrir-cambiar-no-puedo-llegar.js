@@ -165,6 +165,7 @@ module.exports = async (aud) => {
       if (caso.severity !== 'red' || caso.cover_state !== 'tarde' || caso.case_state !== 'escalated') throw new Error(`la alerta quedó ${caso.severity}/${caso.cover_state}/${caso.case_state}`);
       const r2 = await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'averia' });
       if (!r2.already) throw new Error(`repetirlo no dice "ya": ${JSON.stringify(r2)}`);
+      const ms = Date.now() - t0;
       const sono = await admin.rpc('alert_rings', { p_alert: caso.id });
       for (const x of [sup, mon, adm]) {
         const t = await abrirCubrir(x, 'Garita principal');
@@ -172,7 +173,7 @@ module.exports = async (aud) => {
         if (!new RegExp(x === mon ? 'Mandar a alguien' : 'Voy a cubrir').test(t)) throw mal(`a ${x.role} no le vuelve el botón de cubrir`, t);
         await cerrarHoja(x);
       }
-      return `respuesta ${JSON.stringify(r)} en ${Date.now() - t0} ms; a quién se avisó: ${JSON.stringify(sono).slice(0, 500)}`;
+      return `respuesta ${JSON.stringify(r)} en ${ms} ms; a quién se avisó: ${sono.map((x) => `${x.name} (${x.role}) timbre ${x.ring} ${String(x.at).slice(11, 19)}`).join(' · ').slice(0, 700)}`;
     });
     await paso('213-8b Monitoreo mandó a alguien y ese avisa que no llega: a monitoreo también le llega (quien lo mandó se entera siempre)', [], async () => {
       await monitoreo.rpc('site_cover_open', { p_site: S.id, p_covered_by: gb.id, p_until: hasta(120), p_note: 'Prueba de Claude: otra vez', p_eta: hasta(10), p_post: garita, p_replace: false });

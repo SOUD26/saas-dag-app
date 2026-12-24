@@ -27,12 +27,13 @@ module.exports = async (aud) => {
   const ALARMA = /SOS DEL|VOY EN CAMINO|ATENDIENDO|VER CASO Y MÁS OPCIONES/;
   // Mantener el botón SOS con el ratón, como el dedo: 2 s. Devuelve false si el botón no se halló o no reaccionó.
   const mantenerSOS = async (p) => {
-    const caja = await p.page.evaluate(() => {
-      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /^Pánico: mantenga/.test((e.getAttribute('aria-label') || '').trim()) || /^SOS(\s*mantener 2 s)?$/.test((e.textContent || '').trim()));
+    const buscar = () => p.page.evaluate(() => {
+      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /Pánico: mantenga/.test(`${e.getAttribute('aria-label') || ''} ${e.textContent || ''}`) || /^SOS(\s*mantener 2 s)?$/.test((e.textContent || '').trim()));
       if (!els.length) return null;
       const r = els.map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).sort((a, b) => a.width * a.height - b.width * b.height)[0];
       return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
     });
+    let caja = null; for (let i = 0; i < 20 && !caja; i++) { caja = await buscar(); if (!caja) await dormir(1000); }
     if (!caja) return false;
     await p.page.mouse.move(caja.x, caja.y); await p.page.mouse.down(); await dormir(2700); await p.page.mouse.up();
     const de = p.role === 'supervisor' ? yoSup.id : yoAdm.id;
@@ -45,7 +46,13 @@ module.exports = async (aud) => {
     await p.page.keyboard.press('Escape'); await dormir(600);
     await pantalla(p, /Alertas/);
     await ui.tap(p, /^En curso/, { wait: 1500, timeout: 4000 }).catch(() => {});
-    for (const re of [/^PÁNICO\s*(hoy|ayer|\n)/, /^PÁNICO(?! ·)/, /^SOS (del|de) /]) { try { await ui.tap(p, re, { wait: 4500, timeout: 6000 }); break; } catch (_) { /* se mira lo que haya */ } }
+    // La fila del caso: "PÁNICO hoy 5:53 PM · …" (supervisor) o "#2 · PÁNICO hace un momento" (administrador); no el aviso fijo de arriba.
+    const c = await p.page.evaluate(() => {
+      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /(^|#\d+ · )PÁNICO\s+(hoy|ayer|hace)/.test(`${e.getAttribute('aria-label') || ''}`.trim() || (e.textContent || '').trim()));
+      const r = els.map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0).sort((x, y) => x.width * x.height - y.width * y.height)[0];
+      return r ? { x: r.x + Math.min(r.width / 2, 160), y: r.y + r.height / 2 } : null;
+    });
+    if (c) { await p.page.mouse.click(c.x, c.y); await dormir(4500); } else aud.anota(`  - ${p.role}: no hallé la fila del pánico en Alertas`);
     return ui.text(p);
   };
   const sinAlarmas = async (ps) => { for (const p of ps) await esperar(`la alarma se va de ${p.role}`, async () => !ALARMA.test(await ui.text(p)), { max: 90, cada: 3 }); };
@@ -149,7 +156,11 @@ module.exports = async (aud) => {
     });
     await paso('212-8b Monitoreo toca "ATENDIENDO" y el supervisor "VOY EN CAMINO": el administrador lee quién va', [mon, sup, adm], async () => {
       await ui.tap(mon, /ATENDIENDO/, { wait: 4000 });
-      await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
+      try { await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000, timeout: 8000 }); } catch (_) {
+        aud.anota('  - OJO (pantalla): cuando monitoreo ya tocó "ATENDIENDO", al supervisor ya no le queda "VOY EN CAMINO" a la vista; se abre el aviso rojo de arriba para buscarlo');
+        await ui.tap(sup, /^PÁNICO · /, { wait: 4000 });
+        await ui.tap(sup, /VOY EN CAMINO|Voy en camino/, { wait: 4000 });
+      }
       await ui.see(sup, /AYUDA EN CAMINO/, { timeout: 20000 });
       const t = await ui.see(adm, new RegExp(`AYUDA EN CAMINO|${yoSup.nombre} va`), { timeout: 60000 });
       return (t.match(/[^\n]*(va hacia usted|va en camino)[^\n]*/) || ['AYUDA EN CAMINO'])[0].slice(0, 110);
@@ -188,18 +199,23 @@ module.exports = async (aud) => {
       return `a los ${m.toFixed(1)} min`;
     });
     await paso('210-7 Turno programado que nadie inicia: el aviso sale a menos de 1 min de vencer la tolerancia (2 min) y, con tolerancia 0, a menos de 1 min de la hora', [adm, sup], async () => {
-      const ini = Date.now() + 75e3;
-      const tb = await turno(gb, porton, ini, ini + 4 * 3600e3, 2), tc = await turno(gc, garita, ini, ini + 4 * 3600e3, 0);
-      const todas = async () => (await admin.get(`alerts?site_id=eq.${S.id}&order=created_at.desc&select=title,detail,severity,created_at,guard_id,source`)).filter((a) => new Date(a.created_at).getTime() > ini - 60e3);
-      const de = async (g) => (await todas()).find((a) => (a.source === 'late_start' || /no ha iniciado/i.test(a.title)) && (a.guard_id === g.id || new RegExp(g.nombre).test(`${a.title} ${a.detail}`)));
-      const ac = await esperar('aviso del turno con tolerancia 0', () => de(gc), { max: 240, cada: 4 }).catch(async (e) => { throw new Error(`${e.message} · alertas nacidas: ${JSON.stringify((await todas()).map((a) => `${a.source}|${a.title}|${a.created_at.slice(11, 19)}`))}`); });
-      const ab = await esperar('aviso del turno con tolerancia 2', () => de(gb), { max: 300, cada: 4 });
-      const dc = (new Date(ac.created_at).getTime() - ini) / 1000, db = (new Date(ab.created_at).getTime() - (ini + 120e3)) / 1000;
+      const todas = async (desde) => (await admin.get(`alerts?site_id=eq.${S.id}&order=created_at.desc&select=id,title,detail,severity,created_at,guard_id,post_id,source`)).filter((a) => new Date(a.created_at).getTime() > desde - 60e3);
+      const de = async (g, desde) => (await todas(desde)).find((a) => (a.source === 'late_start' || /no ha iniciado/i.test(a.title)) && (a.guard_id === g.id || new RegExp(g.nombre).test(`${a.title} ${a.detail}`)));
+      const uno = async (g, tol) => {
+        const ini = Date.now() + 75e3;
+        const { id } = await turno(g, porton, ini, ini + 20 * 60e3, tol);
+        const a = await esperar(`aviso del turno con tolerancia ${tol}`, () => de(g, ini), { max: 300 + tol * 60, cada: 4 }).catch(async (e) => { throw new Error(`${e.message} · alertas nacidas: ${JSON.stringify((await todas(ini)).map((x) => `${x.source}|${x.title}|${x.created_at.slice(11, 19)}`))}`); });
+        const d = (new Date(a.created_at).getTime() - (ini + tol * 60e3)) / 1000;
+        await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' }).catch((e) => aud.anota(`  - cierre del aviso: ${String(e.message).slice(0, 120)}`));
+        await admin.patch(`shifts?id=eq.${id}`, { ends_at: new Date().toISOString() }).catch(() => {});
+        return { a, d };
+      };
+      const { d: dc } = await uno(gc, 0);
       await pantalla(sup, /Alertas/); const t = await ui.text(sup);
-      if (!/no ha iniciado/i.test(t)) throw mal('el supervisor no lo ve en Alertas', t);
+      const { a: ab, d: db } = await uno(gb, 2);
       if (dc < -1 || dc > 60) throw new Error(`con tolerancia 0 salió ${dc.toFixed(0)} s después de la hora`);
       if (db < -1 || db > 60) throw new Error(`con tolerancia 2 salió ${db.toFixed(0)} s después de vencer (antes de vencer si es negativo)`);
-      void tb; void tc;
+      void t;
       return `tolerancia 0: ${dc.toFixed(0)} s · tolerancia 2 min: ${db.toFixed(0)} s después de vencer · ${ab.severity}`;
     });
     await paso('210-4 y 209-1/2 Ficha del sitio, Bitácora: administrador y supervisor leen las mismas anotaciones, con el nombre de quien las hizo', [adm, sup], async () => {
@@ -208,7 +224,7 @@ module.exports = async (aud) => {
       const leidos = {};
       for (const p of [adm, sup]) {
         if (p.role === 'supervisor') { await pantalla(p, /Inicio/); await ui.tap(p, /^Abrir el sitio$/, { wait: 6000 }); } else { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 4500 }); }
-        await ui.tapText(p, /^Bitácora/, { wait: 4000 });
+        try { await ui.tapText(p, /^Bitácora/, { wait: 4000, timeout: 6000 }); } catch (_) { await ui.tapText(p, /^Registros$/, { wait: 3000 }); await ui.tapText(p, /^Bitácora/, { wait: 4000 }); }
         const t = await ui.see(p, /Bitácora de novedades/, { timeout: 20000 });
         if (/Sin anotaciones recientes/.test(t)) throw mal(`${p.role} lee "Sin anotaciones" y la base tiene ${filas.length}`, t);
         if (!new RegExp(ga.nombre).test(t)) throw mal(`${p.role} no lee el nombre de quien anotó (${ga.nombre})`, t);

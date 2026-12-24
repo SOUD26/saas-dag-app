@@ -26,7 +26,7 @@ module.exports = async (aud) => {
     }
     const ocup = await gc.rpc('post_occupancy', { p_site: S.id });
     aud.anota(`  - puesto de dos: ${JSON.stringify(ocup).slice(0, 300)}`);
-    const verSitio = async (p) => { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 5000 }); return ui.text(p); };
+    const verSitio = async (p) => { if (p.role === 'supervisor') { await pantalla(p, /Inicio/); await ui.tap(p, /^Abrir el sitio$/, { wait: 6000 }); } else { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 5000 }); } return ui.text(p); };
     let mandados = [];
     await paso('213-12a Turno de los dos terminado y nadie releva: se manda a Guarda Tres y el supervisor se manda él mismo; el servidor acepta a los dos', [adm], async () => {
       await dormir(Math.max(0, fin - Date.now()) + 60e3);
@@ -41,7 +41,8 @@ module.exports = async (aud) => {
       if (mandados.length < 2) throw new Error('no se pudo mandar a dos');
       for (const p of [adm, sup]) {
         const t = await esperar(`la tarjeta nombra a los dos (${p.role})`, async () => { const x = await verSitio(p); return /ya van en camino a cubrir/.test(x) && x; }, { max: 2100, cada: 45 })
-          .catch(async () => { throw mal(`${p.role} no lee "… ya van en camino a cubrir"`, await ui.text(p)); });
+          .catch(async () => { const rs = await (p === adm ? admin : supervisor).rpc('relief_status', { p_site: S.id }).then((x) => JSON.stringify(x).slice(0, 700), (e) => String(e.message).slice(0, 200)); aud.anota(`  - relief_status para ${p.role}: ${rs}`); throw mal(`${p.role} no lee "… ya van en camino a cubrir"`, await ui.text(p)); });
+        aud.anota(`  - ${p.role} lee: ${(t.match(/[^\n]*ya van en camino a cubrir[^\n]*/) || [''])[0].slice(0, 200)}`);
         const linea = (t.match(/[^\n]*ya van en camino a cubrir[^\n]*/) || [''])[0];
         for (const n of mandados) if (!linea.includes(n)) throw mal(`${p.role}: la tarjeta no nombra a ${n}: "${linea}"`, t);
       }
