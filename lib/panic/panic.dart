@@ -591,8 +591,18 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       // Cerrado, propio o todavía no subido a la administración: no es alarma para esta persona (panicAlarmRows).
       // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
       // la columna `closed_at`.
-      setState(() => _open = panicAlarmRows(List<Map<String, dynamic>>.from(rows as List),
-          me: supabase.auth.currentUser?.id, adminWave: admin, supervisor: widget.profile.role == AppRole.supervisor));
+      // El SOS de un guarda que no está de turno: al supervisor le toca cuando el servidor lo dice (cubre monitoreo, o
+      // ya subió a los supervisores). Si la pregunta falla, falla toda la carga y se reintenta con el sondeo.
+      // Solo se pregunta si hay alguno de esos en la lista: el pánico de un sitio no depende de esta llamada.
+      final list = List<Map<String, dynamic>>.from(rows as List);
+      final offDutyMine = widget.profile.role != AppRole.supervisor
+          ? null
+          : list.any((e) => PanicRouteView(e).offDuty)
+              ? {for (final id in await supabase.rpc('panic_off_duty_mine') as List) '$id'}
+              : <String>{};
+      if (!mounted) return;
+      setState(() => _open = panicAlarmRows(list,
+          me: supabase.auth.currentUser?.id, adminWave: admin, offDutyMine: offDutyMine));
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);

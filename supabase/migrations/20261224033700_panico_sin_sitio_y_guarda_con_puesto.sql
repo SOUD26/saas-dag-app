@@ -33,23 +33,47 @@ alter table public.panic_events drop constraint if exists panic_events_route_ck;
 alter table public.panic_events add constraint panic_events_route_ck
   check (site_id is not null or sender_role in ('supervisor', 'company_admin', 'guard'));
 
--- ───────────────────────── 1. ¿Qué puesto tiene este guarda en la mano? ─────────────────────────
+-- ───────────────────────── 1. ¿Qué puesto tiene esta persona en la mano? ─────────────────────────
 -- Por la PERSONA y sin mirar la asignación ni si el sitio está encendido (eso es justo lo que hay que poder comparar).
--- Quién tiene un puesto lo sigue diciendo private.post_guards; aquí solo se le pregunta por los puestos donde el guarda
--- recibió alguna vez. `stale` = recepción vencida (turno que ya pasó hace horas y nadie cerró).
+-- Quién cuenta en un puesto lo sigue diciendo private.post_guards, la misma que usa el tablero: con acta de recepción o
+-- cubriendo y ya llegó (el supervisor o administrador que cubre, y el guarda enviado que llegó y aún no recibe; R19).
+-- Aquí solo se elige a qué puestos preguntarle: los del sitio pedido o, sin sitio, los de los sitios donde la persona
+-- recibió, la mandaron a cubrir o está asignada. `stale` = recepción vencida (turno que ya pasó hace horas y nadie
+-- cerró); quien cubre nunca está vencido. `covering` = cuenta por cubrir, sin acta.
 create or replace function private.guard_post_held(p_guard uuid, p_site uuid default null)
-returns table (site_id uuid, post_id uuid, post_name text, since timestamptz, stale boolean)
+returns table (site_id uuid, post_id uuid, post_name text, since timestamptz, stale boolean, covering boolean)
 language sql stable security definer set search_path = ''
 as $$
-  select sp.site_id, sp.id, sp.name, g.since, g.stale
-    from (select distinct h.post_id from public.post_handovers h
-           where h.actor_id = p_guard and h.kind = 'reception' and (p_site is null or h.site_id = p_site)) c
-    join public.site_posts sp on sp.id = c.post_id and sp.active
+  with c as materialized (
+    select p_site as site_id where p_site is not null
+    union
+    select h.site_id from public.post_handovers h
+     where p_site is null and h.actor_id = p_guard and h.kind = 'reception'
+    union
+    select sh.site_id from public.shift_events e join public.shifts sh on sh.id = e.shift_id
+     where p_site is null and e.event = 'covered' and e.covered_by = p_guard and sh.ends_at > now() - interval '12 hours'
+    union
+    select gs.site_id from public.guard_sites gs where p_site is null and gs.guard_id = p_guard)
+  select sp.site_id, sp.id, sp.name, g.since, g.stale, g.reception_id is null
+    from c
+    join public.site_posts sp on sp.site_id = c.site_id and sp.active
     cross join lateral private.post_guards(sp.id) g
-   where g.guard_id = p_guard and g.reception_id is not null
+   where g.guard_id = p_guard
    order by g.stale, g.since desc
 $$;
 revoke all on function private.guard_post_held(uuid, uuid) from public, anon, authenticated;
+
+-- El candado común (prueba dos_conexiones/recibir_y_quitar_del_sitio.sh): recibir un puesto toma la fila del puesto
+-- (private.submit_handover_do, `for update`) ANTES de mirar la asignación y si el sitio está encendido. Quitar del sitio
+-- y apagar el sitio toman aquí las filas de los puestos de ese sitio, siempre en el mismo orden, ANTES de mirar quién
+-- tiene un puesto. Así, de dos toques a la vez, el segundo espera al primero y ve lo que dejó: nunca se aceptan los dos.
+create or replace function private.site_posts_lock(p_site uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.site_posts sp where sp.site_id = p_site order by sp.id for update;
+end $$;
+revoke all on function private.site_posts_lock(uuid) from public, anon, authenticated;
 
 -- ───────────────────────── 2. Con un puesto en la mano no se le quita el sitio ni se apaga el sitio ─────────────────────────
 -- Va en la tabla para que valga por todas las puertas: set_site_guards, set_guard_sites, save_site, el panel y cualquier
@@ -61,6 +85,7 @@ as $$
 declare
   v_post text;
   v_name text;
+  v_covering boolean;
 begin
   if tg_op = 'UPDATE' and not (old.active and (not new.active or new.guard_id <> old.guard_id or new.site_id <> old.site_id)) then
     return new;
@@ -68,9 +93,14 @@ begin
   if tg_op = 'DELETE' and not old.active then
     return old;
   end if;
-  select h.post_name into v_post from private.guard_post_held(old.guard_id, old.site_id) h limit 1;
+  perform private.site_posts_lock(old.site_id);
+  select h.post_name, h.covering into v_post, v_covering from private.guard_post_held(old.guard_id, old.site_id) h limit 1;
   if found then
     select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = old.guard_id;
+    if v_covering then
+      raise exception '% llegó a cubrir %. No se le puede quitar el sitio mientras cubre ese puesto.', coalesce(v_name, 'El guarda'), v_post
+        using errcode = '22023';
+    end if;
     raise exception '% está en %. Cámbielo de puesto o cierre su turno primero.', coalesce(v_name, 'El guarda'), v_post
       using errcode = '22023';
   end if;
@@ -88,16 +118,22 @@ as $$
 declare
   v_post text;
   v_name text;
+  v_covering boolean;
 begin
   if not (old.active and not new.active) then
     return new;
   end if;
-  select coalesce(pr.full_name, 'Un guarda'), sp.name into v_name, v_post
+  perform private.site_posts_lock(old.id);
+  -- Quien cuenta en un puesto de este sitio, con acta o cubriendo (lo mismo que ve el tablero).
+  select coalesce(pr.full_name, 'Alguien'), sp.name, g.reception_id is null into v_name, v_post, v_covering
     from public.site_posts sp
     cross join lateral private.post_guards(sp.id) g
     left join public.profiles pr on pr.id = g.guard_id
-   where sp.site_id = old.id and sp.active and g.reception_id is not null
+   where sp.site_id = old.id and sp.active
    order by g.stale, g.since desc limit 1;
+  if found and v_covering then
+    raise exception '% está cubriendo %. Debe terminar la cobertura antes de apagar el sitio.', v_name, v_post using errcode = '22023';
+  end if;
   if found then
     raise exception '% está en %. Cierre su turno antes de apagar el sitio.', v_name, v_post using errcode = '22023';
   end if;
@@ -122,11 +158,10 @@ as $$
       where gs.guard_id = p_guard and gs.site_id = p_site and gs.active),
     -- el del puesto que tiene recibido ahora
     (select (private.guard_duty_now(p_guard) ->> 'site_id')::uuid),
-    -- el del puesto que tiene recibido y vigente según las actas, aunque le hayan quitado el sitio
+    -- el del puesto donde cuenta ahora (con acta vigente o cubriendo y ya llegó), aunque le hayan quitado el sitio
     (select h.site_id from private.guard_post_held(p_guard) h where not h.stale order by h.since desc limit 1),
-    -- el de su turno en curso, aunque no tenga la asignación
+    -- el de su turno en curso, aunque no tenga la asignación o hayan apagado el sitio (N3)
     (select sh.site_id from public.shifts sh
-       join public.sites s on s.id = sh.site_id and s.active
       where sh.guard_id = p_guard and not coalesce(sh.cancelled, false)
         and private.arrival_from(sh.starts_at) <= now() and sh.ends_at > now()
       order by sh.starts_at desc limit 1),
@@ -662,3 +697,61 @@ begin
 end $$;
 revoke all on function public.panic_lane_info(uuid) from public, anon;
 grant execute on function public.panic_lane_info(uuid) to authenticated;
+
+-- ───────────────────────── 11. El permiso temporal del enviado a cubrir vence con la misma pregunta ─────────────────────────
+-- Misma función (20261224021700). Solo cambia a quién le pregunta si la persona sigue en un puesto de ese sitio: antes
+-- miraba las actas por su cuenta; ahora le pregunta a private.guard_post_held, la misma del candado de arriba. Así el
+-- reloj nunca intenta quitar una asignación que el candado va a rechazar (también espera a quien llegó a cubrir y no
+-- ha recibido).
+-- barrera: quita líneas de private.temp_assign_tick: deja de leer private.post_occupants por su cuenta; "sigue en un puesto de ese sitio" lo responde private.guard_post_held, que además cuenta a quien cubre y ya llegó
+create or replace function private.temp_assign_tick() returns integer
+language plpgsql security definer set search_path = '' as $$
+declare
+  t record;
+  v_n int := 0;
+begin
+  for t in select * from public.guard_temp_assignments a
+            where a.ended_at is null and a.valid_until <= now() and private.temp_assign_until(a.id) <= now()
+            order by a.guard_id, a.site_id, a.id
+  loop
+    -- Primero la fila y después mirar si hay otro envío: si lo están mandando otra vez justo ahora, esa fila está tomada y se
+    -- deja para el minuto siguiente (el reloj no espera por nadie).
+    perform 1 from public.guard_sites g where g.guard_id = t.guard_id and g.site_id = t.site_id for update skip locked;
+    if not found and exists (select 1 from public.guard_sites g where g.guard_id = t.guard_id and g.site_id = t.site_id) then
+      continue;
+    end if;
+    if exists (select 1 from private.guard_post_held(t.guard_id, t.site_id)) then
+      continue;  -- sigue en el puesto: no se le quita la asignación a media guardia
+    end if;
+    if not exists (select 1 from public.guard_temp_assignments o
+                    where o.guard_id = t.guard_id and o.site_id = t.site_id and o.id <> t.id and o.ended_at is null
+                      and private.temp_assign_until(o.id) > now()) then
+      perform set_config('app.temp_assign', 'on', true);
+      update public.guard_sites set active = false
+       where guard_id = t.guard_id and site_id = t.site_id and temp;
+      perform set_config('app.temp_assign', 'off', true);
+    end if;
+    update public.guard_temp_assignments set ended_at = now() where id = t.id;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+revoke all on function private.temp_assign_tick() from public, anon, authenticated;
+
+-- ───────────────────────── 12. ¿Cuáles SOS de "no está de turno" me tocan como alarma? ─────────────────────────
+-- La pantalla roja no vuelve a decidir a quién le toca: le pregunta al servidor, que responde con la misma audiencia
+-- del aviso (private.panic_audience, primer aviso de la cadena). Así el supervisor que cubre monitoreo la ve desde el
+-- primer segundo, y el supervisor a secas desde que el pánico subió a los supervisores.
+create or replace function public.panic_off_duty_mine() returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select pe.id
+    from public.panic_events pe
+   where pe.company_id = private.user_company()
+     and pe.closed_at is null and pe.attended_at is null
+     and pe.created_at > now() - interval '12 hours'
+     and private.panic_off_duty(pe)
+     and exists (select 1 from private.panic_audience(pe.id, 'first', 'cadena') a where a.user_id = (select auth.uid()))
+$$;
+revoke all on function public.panic_off_duty_mine() from public, anon;
+grant execute on function public.panic_off_duty_mine() to authenticated;

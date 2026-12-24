@@ -14,10 +14,6 @@ class PanicRouteView {
   /// El guarda que pidió ayuda sin estar de turno y sin sitio (en el servidor: `private.panic_off_duty`).
   bool get offDuty => route && e['sender_role'] == 'guard';
 
-  /// A los supervisores ese SOS les suena solo desde que el servidor lo subió a ellos (`supervisors_at`): primero
-  /// es de monitoreo. Verlo en la lista lo ven desde que nace.
-  bool get waitsForSupervisors => offDuty && e['supervisors_at'] == null;
-
   String get name => e['sender_name'] as String? ?? 'Alguien';
   String get firstName => name.split(' ').first;
 
@@ -53,14 +49,29 @@ class PanicRouteView {
     return lat == null || lng == null ? null : (lat: lat, lng: lng);
   }
 
-  /// Qué es esa ubicación, con su hora y precisión cuando va por la persona (una posición sin hora engaña).
-  String? get targetLabel {
+  /// Cuándo se tomó la posición que se muestra cuando va por la persona.
+  DateTime? get _posAt => DateTime.tryParse('${e['pos_at'] ?? e['happened_at'] ?? ''}')?.toLocal();
+
+  /// La posición es de ANTES de que pidiera ayuda (más de 10 minutos): es donde estuvo, no donde está. Le pasa al
+  /// guarda que no está de turno, cuyo teléfono dejó de reportar al cerrar el turno (puede ser de hace días).
+  bool get targetIsOld {
+    final at = _posAt;
+    if (!route || target == null || at == null) return false;
+    final asked = DateTime.tryParse('${e['happened_at'] ?? e['created_at'] ?? ''}')?.toLocal() ?? DateTime.now();
+    return asked.difference(at) > const Duration(minutes: 10);
+  }
+
+  /// Qué es esa ubicación, con su fecha y hora y su precisión cuando va por la persona (una posición sin fecha engaña:
+  /// la de hace 20 días se leería como de hoy). [now] es solo para las pruebas.
+  String? targetLabelAt({DateTime? now}) {
     if (target == null) return route ? 'Sin ubicación de $firstName todavía: llámelo.' : null;
     if (!route) return e['lat'] != null && e['lng'] != null ? 'Ubicación del guarda' : 'Ubicación del sitio';
-    final at = DateTime.tryParse('${e['pos_at'] ?? e['happened_at'] ?? ''}')?.toLocal();
+    final at = _posAt;
     final acc = (e['pos_accuracy_m'] as num?)?.round();
-    return 'Ubicación de $firstName'
-        '${at == null ? '' : ' · ${timeOf(at)}'}'
+    return '${targetIsOld ? 'ÚLTIMA ubicación de $firstName, NO es de ahora' : 'Ubicación de $firstName'}'
+        '${at == null ? '' : ' · ${fmtWhen(at, now: now)}'}'
         '${acc == null ? '' : ' · precisión $acc m'}';
   }
+
+  String? get targetLabel => targetLabelAt();
 }

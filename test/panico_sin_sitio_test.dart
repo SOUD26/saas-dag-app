@@ -5,6 +5,7 @@ import 'package:saas_dag_app/panic/panic_alarm_rows.dart';
 import 'package:saas_dag_app/panic/panic_route_view.dart';
 import 'package:saas_dag_app/panic/panic_sms.dart';
 import 'package:saas_dag_app/place.dart';
+import 'package:saas_dag_app/util/clock.dart';
 
 /// El SOS de un guarda que no está de turno y no tiene sitio (docs/alertas-y-panico.md, reglas N4 a N8): se acepta, va
 /// por la persona y primero es de monitoreo. Aquí, lo que hace la app; lo que hace la base está en
@@ -16,6 +17,7 @@ Map<String, dynamic> _sos({String role = 'guard', bool supervisors = false, bool
       'sender_id': 'ana',
       'sender_role': role,
       'sender_name': 'Ana Lucía Pérez',
+      'happened_at': '2026-12-24T02:01:00Z',
       'closed_at': null,
       'supervisors_at': supervisors ? '2026-12-24T05:02:00Z' : null,
       'escalated_at': escalated ? '2026-12-24T05:02:00Z' : null,
@@ -32,6 +34,28 @@ void main() {
       expect(v.heading, 'PIDIÓ AYUDA');
       expect(v.place, 'No está de turno');
       expect(v.arriveButton, 'LLEGUÉ');
+    });
+
+    test('una ubicación de hace 20 días sale con su fecha y dice que no es de ahora', () {
+      // Revisión del PR 225, falla 4: salía solo "2:49 AM" y se leía como de hoy.
+      final e = _sos()
+        ..['happened_at'] = '2026-12-24T05:00:00Z'
+        ..['pos_at'] = '2026-12-04T02:49:00Z';
+      final v = PanicRouteView(e);
+      final at = DateTime.parse('2026-12-04T02:49:00Z').toLocal();
+      expect(v.targetIsOld, isTrue);
+      expect(v.targetLabelAt(now: DateTime.parse('2026-12-24T05:01:00Z').toLocal()),
+          'ÚLTIMA ubicación de Ana, NO es de ahora · ${fmtDayTime(at)}');
+    });
+
+    test('la del momento en que apretó sale como siempre, con su hora', () {
+      final e = _sos()
+        ..['happened_at'] = '2026-12-24T05:00:00Z'
+        ..['pos_at'] = '2026-12-24T04:59:30Z';
+      final v = PanicRouteView(e);
+      final at = DateTime.parse('2026-12-24T04:59:30Z').toLocal();
+      expect(v.targetIsOld, isFalse);
+      expect(v.targetLabelAt(now: at), 'Ubicación de Ana · ${timeOf(at)}');
     });
 
     test('lleva su última ubicación con su hora; sin ninguna, dice que lo llamen', () {
@@ -55,9 +79,16 @@ void main() {
       expect(ids(panicAlarmRows([_sos()], me: 'mon', adminWave: false)), ['p1']);
     });
 
-    test('al supervisor, solo cuando el servidor lo subió a los supervisores', () {
-      expect(panicAlarmRows([_sos()], me: 'sup', adminWave: false, supervisor: true), isEmpty);
-      expect(ids(panicAlarmRows([_sos(supervisors: true)], me: 'sup', adminWave: false, supervisor: true)), ['p1']);
+    test('al supervisor, solo cuando el servidor dice que le toca (la app no lo decide por el rol)', () {
+      expect(panicAlarmRows([_sos()], me: 'sup', adminWave: false, offDutyMine: {}), isEmpty);
+      expect(ids(panicAlarmRows([_sos()], me: 'sup', adminWave: false, offDutyMine: {'p1'})), ['p1']);
+    });
+
+    test('al supervisor que cubre monitoreo le toca desde el primer segundo, aunque no haya subido a los supervisores', () {
+      // Revisión del PR 225, falla 3: era el único avisado y la app le escondía la pantalla roja.
+      final sos = _sos();
+      expect(sos['supervisors_at'], isNull);
+      expect(ids(panicAlarmRows([sos], me: 'sup', adminWave: false, offDutyMine: {'p1'})), ['p1']);
     });
 
     test('a la administración, solo cuando subió a ella (igual que cualquier pánico)', () {
@@ -70,13 +101,16 @@ void main() {
         {'id': 'sitio', 'site_id': 's1', 'sender_id': 'g', 'sender_role': 'guard', 'closed_at': null},
         {..._sos(role: 'supervisor'), 'id': 'ruta'},
       ];
-      expect(ids(panicAlarmRows(rows, me: 'sup', adminWave: false, supervisor: true)), ['sitio', 'ruta']);
+      expect(ids(panicAlarmRows(rows, me: 'sup', adminWave: false, offDutyMine: {})), ['sitio', 'ruta']);
     });
 
     // Armado: la pantalla de alarma necesita la base y no se monta aquí.
-    test('la pantalla de alarma le dice a esa regla si quien mira es supervisor', () {
+    test('la pantalla de alarma le pregunta al servidor cuando quien mira es supervisor, y no decide por la fila', () {
       final src = File('lib/panic/panic.dart').readAsStringSync();
-      expect(src, contains('supervisor: widget.profile.role == AppRole.supervisor'));
+      expect(src, contains("supabase.rpc('panic_off_duty_mine')"));
+      expect(src, contains('offDutyMine: offDutyMine'));
+      final regla = File('lib/panic/panic_alarm_rows.dart').readAsStringSync();
+      expect(regla.contains("e['supervisors_at']"), isFalse);
     });
   });
 
