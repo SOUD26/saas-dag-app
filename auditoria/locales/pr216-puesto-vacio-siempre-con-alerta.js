@@ -17,8 +17,8 @@ module.exports = async (aud) => {
   const t0 = Date.now();
   for (const x of await admin.get('sites?name=in.("PRUEBA Sitio A","PRUEBA Sitio B")&select=id')) { await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] }); await admin.patch(`sites?id=eq.${x.id}`, { active: false }).catch(() => {}); }
   const garita = S.puesto('Garita principal'), porton = S.puesto('Portón'), bodega = S.puesto('Bodega'), parqueo = S.puesto('Parqueo');
-  // Parqueo pide guarda las 24 horas y no tiene turno cargado: es el caso de "Puesto sin turno programado".
-  sql(`update public.site_posts set cover_from = '00:00', shift_hours = 24 where id = '${parqueo}'`);
+  // Parqueo pide guarda las 24 horas (así nace: de 06:00 a 06:00) y no tiene turno cargado: es el caso de "Puesto sin turno programado".
+  aud.anota(`  - Parqueo: ${sql(`select 'de ' || cover_from || ' a ' || cover_to || ', días ' || days::text || ', guardas ' || guards_required from public.site_posts where id = '${parqueo}'`)}`);
   const estado = sql(`select status from public.sites where id = '${S.id}'`);
   aud.anota(`  - el sitio de prueba está en estado "${estado}"`);
   const min = (a, desde) => ((new Date(a.created_at).getTime() - desde) / 60000).toFixed(1);
