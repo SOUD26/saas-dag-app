@@ -54,8 +54,9 @@ module.exports = async (aud) => {
       await dormir(8000);
       // Las que piden acción por esta salida: rojas o naranjas del puesto o del guarda. Una amarilla "por decidir" no cuenta
       // (si la naranja ya la tenía el administrador, queda por decidir sin sonar).
-      const ab = vivas(await alertas(admin, S)).filter((a) => ['red', 'orange'].includes(a.severity) && !a.review_pending && /fuera del puesto|sin guarda/i.test(a.title));
-      const otras = vivas(await alertas(admin, S)).filter((a) => !ab.includes(a));
+      const todas = vivas(await alertas(admin, S));
+      const ab = todas.filter((a) => ['red', 'orange'].includes(a.severity) && !a.review_pending && /fuera del puesto|sin guarda/i.test(a.title));
+      const otras = todas.filter((a) => !ab.includes(a));
       if (otras.length) aud.anota(`  - además quedan abiertas, sin pedir acción por esta salida: ${otras.map(corto).join(' | ')}`);
       const mn = min(nar, tSale), mr = min(r1, tSale);
       const nota = `naranja a los ${mn} min, roja a los ${mr} min · ${corto(r1)} · teléfono: ${telefono('216-e2-roja')}`;
