@@ -9,8 +9,9 @@ A QUÉ PR APLICA: a todos, salvo que TODO lo que toca sea pruebas o documentos (
 fuera y no qué entra, para que una carpeta nueva quede cubierta sola (el código nativo del pánico vive en `android/`).
 
 QUÉ EXIGE: tres secciones (títulos `##` o `###`):
-  1. "Reglas del contrato que toca y su prueba": cada renglón de lista o de tabla nombra una prueba que EXISTE en el
-     repositorio (su ruta), o la sección dice "No toca ninguna: motivo".
+  1. "Reglas del contrato que toca y su prueba": cada renglón de lista o de tabla nombra un ARCHIVO DE PRUEBA que
+     existe en el repositorio (su ruta; ver `PRUEBAS`), o la sección empieza por "No toca ninguna: motivo" y no trae
+     ninguna regla en lista o tabla.
   2. "Supuestos y decidido por Claude": solo una lista, sin texto suelto ni subtítulos. CADA punto, también cada
      subpunto, lleva UNA de dos marcas:
         `Isaac lo vio: <enlace>`  (a un mensaje del proyecto en claude.ai o a este repositorio en github.com)
@@ -39,6 +40,10 @@ import unicodedata
 # Lo único que NO obliga a traer las secciones: pruebas y documentos. Todo lo demás obliga.
 FUERA = ("docs/", "supabase/tests/", "test/", "e2e/", "auditoria/", "maestro/", "ci/matriz-roles/",
          "android/app/src/test/", "android/app/src/androidTest/", "integration_test/")
+# Qué cuenta como prueba al nombrarla en "Reglas del contrato": un archivo de estas carpetas, o un guion `…prueba.sh` del CI.
+PRUEBAS = tuple(c for c in FUERA if c != "docs/")
+PRUEBA_DE_CI = re.compile(r"^(?:ci|\.github)/(?:[\w.\-]+/)*[\w.\-]*prueba\.sh$")
+TITULO = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")  # como GitHub: sin espacio después de # no es un título (#216 …)
 MARCA_NO_CAMBIA = "no cambia quien puede, a quien le suena ni quien responde"
 VISTO = re.compile(r"isaac lo vio:\s*(?:\[[^\]]*\]\(\s*)?<?(\S+)")
 ENLACE_VALIDO = re.compile(r"^https://(?:claude\.ai/[\w\-./?=&%#:~+]+|github\.com/soud26/saas-dag-app/[\w\-./?=&%#:~+]+)$")
@@ -85,21 +90,24 @@ def leer_descripcion(ruta):
 
 
 def secciones(descripcion):
-    """Parte la descripción por títulos `##` o `###` (fuera de bloques de código y de comentarios)."""
+    """Parte la descripción por títulos `##` o `###` (fuera de bloques de código y de comentarios).
+
+    Una sección repetida se junta con la primera: lo que diga la segunda también se revisa."""
     texto = re.sub(r"<!--.*?-->", "", descripcion.replace("\r\n", "\n"), flags=re.S)
     halladas, actual, nivel, en_codigo = {}, None, 0, False
     for renglon in texto.split("\n"):
         if renglon.lstrip().startswith("```"):
             en_codigo = not en_codigo
-        titulo = None if en_codigo else re.match(r"^(#{1,6})\s*(.+?)\s*#*\s*$", renglon)
+        titulo = None if en_codigo else TITULO.match(renglon)
         if not titulo:
             if actual:
                 halladas[actual].append(renglon)
             continue
         n, t = len(titulo.group(1)), llano(titulo.group(2))
         clave = next((c for c, _, es in SECCIONES if es(t)), None) if n in (2, 3) else None
-        if clave and clave not in halladas:
-            halladas[clave], actual, nivel = [], clave, n
+        if clave:
+            halladas.setdefault(clave, [])
+            actual, nivel = clave, n
         elif actual and n > nivel:
             halladas[actual].append(renglon)  # subtítulo dentro de la sección: es parte de ella
         else:
@@ -117,7 +125,7 @@ def renglones_de_lista(renglones):
             abierto, hueco = True, False
         elif not r.strip():
             hueco = True
-        elif abierto and (r[:1] in (" ", "\t") or not hueco) and not r.lstrip().startswith("#"):
+        elif abierto and (r[:1] in (" ", "\t") or not hueco) and not TITULO.match(r.lstrip()):
             lista[-1] += " " + r.strip()  # continuación del mismo punto
         else:
             suelto.append(r.strip())
@@ -146,20 +154,31 @@ def sin_marca(punto):
     return re.sub(r"isaac lo vio:\s*\S*(?:\s*\(?<?https://\S+)?", " ", t)
 
 
+def es_prueba(ruta, raiz):
+    """True si la ruta es un archivo de prueba que existe: no vale una carpeta, un documento ni un archivo de la app."""
+    ruta = ruta.rstrip(".")
+    return (".." not in ruta and (ruta.startswith(PRUEBAS) or bool(PRUEBA_DE_CI.match(ruta)))
+            and os.path.isfile(os.path.join(raiz, ruta)))
+
+
 def revisar_contrato(renglones, raiz):
-    texto = llano(" ".join(renglones))
-    m = re.search(r"no toca ninguna\s*:?(.*)", texto)
-    if m:
-        return [] if palabras(m.group(1)) >= 3 else ['Reglas del contrato: "No toca ninguna" tiene que decir por qué (No toca ninguna: motivo).']
     filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
     lista, _ = renglones_de_lista([r for r in renglones if not FILA.match(r)])
-    def existe(renglon):
-        return any(os.path.exists(os.path.join(raiz, p.rstrip("."))) for p in RUTA.findall(renglon.replace("\\", "/")) if ".." not in p)
+    def nombra_prueba(renglon):
+        return any(es_prueba(p, raiz) for p in RUTA.findall(renglon.replace("\\", "/")))
+    # "No toca ninguna: motivo" solo vale como comienzo de la sección y sin ninguna regla en lista o tabla.
+    texto = llano(" ".join(renglones).replace("*", "").replace("`", ""))
+    ninguna = re.match(r"^(?:[-+]\s+)?no toca ninguna\s*:?(.*)", texto)
+    if ninguna and lista and llano(lista[0].replace("*", "").replace("`", "")).startswith("no toca ninguna"):
+        lista = lista[1:]
+    if ninguna and not filas and not lista:
+        return [] if palabras(ninguna.group(1)) >= 3 else ['Reglas del contrato: "No toca ninguna" tiene que decir por qué (No toca ninguna: motivo).']
+    que = "no nombra un archivo de prueba que exista en el repositorio (su ruta completa, p. ej. `supabase/tests/turnos.sql`)"
     if not filas and not lista:
-        return [] if existe(" ".join(renglones)) else [
-            'Reglas del contrato: tiene que nombrar la prueba de cada regla con su ruta en el repositorio (p. ej. `supabase/tests/turnos.sql`), o decir "No toca ninguna: motivo".']
-    return [f'Reglas del contrato, renglón {i} ("{muestra(r)}…"): no nombra una prueba que exista en el repositorio (su ruta).'
-            for i, r in enumerate(filas + lista, 1) if not existe(r)]
+        return [] if nombra_prueba(" ".join(renglones)) else [
+            f'Reglas del contrato: {que}. Si no toca ninguna regla, la sección empieza por "No toca ninguna: motivo".']
+    return [f'Reglas del contrato, renglón {i} ("{muestra(r)}…"): {que}.'
+            for i, r in enumerate(filas + lista, 1) if not nombra_prueba(r)]
 
 
 def revisar_decidido(renglones):

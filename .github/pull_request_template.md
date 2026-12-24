@@ -5,8 +5,9 @@
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
-     cubre, CON SU RUTA en el repositorio (p. ej. `supabase/tests/turnos.sql`). La ruta tiene que existir.
-     Si no toca ninguna: "No toca ninguna: motivo". -->
+     cubre, CON SU RUTA COMPLETA en el repositorio (p. ej. `supabase/tests/turnos.sql`). Tiene que ser un archivo de
+     prueba que exista (no una carpeta, un documento ni un archivo de la app).
+     Si no toca ninguna, la sección es solo: "No toca ninguna: motivo". -->
 
 ## Supuestos y decidido por Claude
 <!-- Todo lo que se asumió o se decidió sin que estuviera escrito en el contrato. SOLO una lista: sin párrafos ni

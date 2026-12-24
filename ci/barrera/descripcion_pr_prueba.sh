@@ -94,7 +94,7 @@ $1" "$S" "$O"; }
 for relleno in '-' 'N/A' '<br>' '- [ ]' "$(printf '\342\200\213')" '- R16'; do
   caso "reglas del contrato = «$(printf '%s' "$relleno" | tr -cd '[:print:]')»: frena" 1 "Reglas del contrato" <<<"$(con_r "$relleno")"
 done
-caso "regla con una prueba que no existe en el repositorio: frena" 1 "no nombra una prueba que exista" <<<"$(con_r '- R16: `supabase/tests/no_existe.sql`')"
+caso "regla con una prueba que no existe en el repositorio: frena" 1 "no nombra un archivo de prueba que exista" <<<"$(con_r '- R16: `supabase/tests/no_existe.sql`')"
 caso "dos reglas, la segunda sin prueba: frena y dice cuál" 1 "renglón 2" <<<"$(con_r '- R16: `supabase/tests/turnos.sql`
 - R17: se probó a mano')"
 caso "reglas en tabla, cada fila con su prueba: pasa" 0 <<<"$(con_r '| Regla | Prueba |
@@ -108,6 +108,20 @@ caso "tabla con una fila sin prueba: frena" 1 "renglón 2" <<<"$(con_r '| Regla 
 caso "«No toca ninguna» sin motivo: frena" 1 "tiene que decir por qué" <<<"$(con_r 'No toca ninguna.')"
 caso "«No toca ninguna: motivo»: pasa" 0 <<<"$(con_r 'No toca ninguna: solo cambia un texto de ayuda.')"
 caso "ruta que se sale del repositorio (../): frena" 1 "Reglas del contrato" <<<"$(con_r '- R1: `../../etc/passwd`')"
+
+# Quinta revisión, F12: "no toca ninguna" solo vale al comienzo de la sección y sin reglas en lista o tabla.
+caso "«no toca ninguna» en medio de un renglón no perdona la sección: frena" 1 "renglón 1" <<<"$(con_r '- R16: cambia la sirena; no toca ninguna pantalla del guarda en turno
+- R17: se probó a mano')"
+caso "«No toca ninguna: motivo» seguido de una regla en lista sin prueba: frena" 1 "Reglas del contrato" <<<"$(con_r 'No toca ninguna: solo cambia un texto de ayuda.
+- R17: se probó a mano')"
+# Quinta revisión, F13: la prueba nombrada tiene que ser un ARCHIVO de prueba.
+mkdir -p "$T/repo/lib" "$T/repo/docs" "$T/repo/ci/barrera"; : > "$T/repo/lib/main.dart"; : > "$T/repo/docs/alertas-y-panico.md"; : > "$T/repo/ci/barrera/obligatorios_prueba.sh"; : > "$T/repo/ci/publicar-funciones.sh"
+caso "la «prueba» es un archivo de la app (lib/main.dart): frena" 1 "renglón 1" <<<"$(con_r '- R16: lib/main.dart')"
+caso "la «prueba» es un documento: frena" 1 "renglón 1" <<<"$(con_r '- R16: ver docs/alertas-y-panico.md')"
+caso "la «prueba» es la carpeta de pruebas, no un archivo: frena" 1 "renglón 1" <<<"$(con_r '- R16: supabase/tests')"
+caso "la «prueba» es un guion de CI que no es prueba: frena" 1 "renglón 1" <<<"$(con_r '- R16: ci/publicar-funciones.sh')"
+caso "prueba de un guion de CI (ci/…prueba.sh): pasa" 0 <<<"$(con_r '- Chequeo obligatorio corre siempre: `ci/barrera/obligatorios_prueba.sh`')"
+caso "sin lista ni tabla, nombrando un documento: frena" 1 "Reglas del contrato" <<<"$(con_r 'R16 queda cubierta, ver docs/alertas-y-panico.md')"
 
 echo "--- Supuestos y decidido por Claude (F9.2, F9.3 y F11)"
 con_s() { printf '%s\n%s\n%s' "$R" "## Supuestos y decidido por Claude
@@ -144,6 +158,13 @@ caso "lista con un espacio delante y con casillas: pasa" 0 <<<"$(con_s " - [x] C
 caso "subpuntos, cada uno con su marca: pasa" 0 <<<"$(con_s "- Cambios de nombre: $NC.
   - En la pantalla del guarda: $NC.
   - El plazo nuevo. $VISTO")"
+# Quinta revisión, F14: un renglón que empieza por #216 no es un título, y una sección repetida también se revisa.
+caso "«#216 …» al comienzo de un renglón no corta la sección: la decisión sin marca frena" 1 "sirena" <<<"$(con_s "- Uno: $NC.
+#216 trae lo mismo
+- El supervisor ya no recibe la sirena de noche.")"
+caso "sección de supuestos repetida: la segunda también se revisa" 1 "sirena" <<<"$BUENA
+## Supuestos y decidido por Claude
+- El supervisor ya no recibe la sirena de noche."
 caso "«Ninguno» con su marca: pasa" 0 <<<"$(con_s "- Ninguno: $NC.")"
 
 echo "--- Otros arreglos (F9.4)"
@@ -153,6 +174,7 @@ for relleno in '-' 'N/A' '- [ ]' 'Ninguno.' 'Varios, ver arriba.'; do
   caso "otros arreglos = «$relleno»: frena" 1 "Otros arreglos" <<<"$(con_o "$relleno")"
 done
 caso "«Ninguno: motivo»: pasa" 0 <<<"$(con_o "Ninguno: es la primera falla de este tema.")"
+caso "«#216 y #218: …» al comienzo del renglón: pasa (no es un título)" 0 <<<"$(con_o "#216 y #218: misma causa de fondo")"
 caso "nombra un PR con #: pasa" 0 <<<"$(con_o "- #216, misma causa.")"
 
 echo "--- Texto ajeno"
