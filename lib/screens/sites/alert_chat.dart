@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../alerts/alert_about.dart';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
+import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
@@ -195,10 +197,11 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
-Widget alertStatusPill(Map<String, dynamic>? alert, List<Map<String, dynamic>> msgs, {AlertReturn? back}) {
+Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
-  final attended = msgs.any((m) => m['author_role'] != 'guard');
+  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
+  final attended = alert?['first_response_at'] != null;
   final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
@@ -289,6 +292,9 @@ Future<void> openAlertChat(BuildContext context, String alertId, {String? title,
   ));
 }
 
+/// Se conversa y la cierra una persona (guarda, o el SOS de quien sea): regla en `alert_about.dart`.
+bool _aboutPerson(Map<String, dynamic>? a) => a != null && alertAboutPerson(guardId: a['guard_id'], source: a['source']);
+
 /// Vista corta (solo lectura) de la conversación, para el historial y la hoja del administrador.
 /// Con [canAct] muestra el botón que abre la conversación completa para responder.
 class AlertChat extends StatefulWidget {
@@ -332,7 +338,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -369,7 +375,7 @@ class _AlertChatState extends State<AlertChat> {
           const Icon(Icons.forum_rounded, color: AppColors.navy, size: 20),
           const SizedBox(width: 6),
           const Expanded(child: Text('Conversación', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-          alertStatusPill(_alert, _msgs),
+          alertStatusPill(_alert),
         ]),
         const SizedBox(height: 8),
         alertCoverCard(_alert),
@@ -382,7 +388,7 @@ class _AlertChatState extends State<AlertChat> {
         for (var i = 0; i < _msgs.length; i++)
           alertChatBubble(context, _msgs[i],
               last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me, photo: _photo),
-        if (widget.canAct && _alert?['guard_id'] != null) ...[
+        if (widget.canAct && _aboutPerson(_alert)) ...[
           const SizedBox(height: 10),
           FilledButton.icon(
             style: FilledButton.styleFrom(
@@ -433,6 +439,8 @@ class _AlertChatPageState extends State<AlertChatPage> {
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
   bool _locAsked = false;
   final LoadState _locState = LoadState();
+  final LoadState _senderState = LoadState();
+  bool? _ownPanic; // ¿este pánico lo envió quien mira? null = todavía no se sabe (no se ofrecen respuestas rápidas)
   AlertReturn? _return; // la causa terminó sola: duración y respuesta (lo carga el expediente)
   List<Map<String, dynamic>> _msgs = [];
   final LoadState _state = LoadState();
@@ -492,7 +500,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               .maybeSingle());
       final aF = runOnce(supabase
           .from('alerts')
-          .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
           .eq('id', widget.alertId)
           .maybeSingle());
       final rowsF = runOnce(supabase
@@ -515,6 +523,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         _locAsked = true;
         unawaited(_loadGuardLocation());
       }
+      if (_ownPanic == null && a?['source'] == 'panic' && a?['guard_id'] == null) unawaited(_loadPanicSender(a!['source_id']));
       final grew = rows.length != _msgs.length;
       setState(() {
         _role = role;
@@ -537,7 +546,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
@@ -546,6 +555,28 @@ class _AlertChatPageState extends State<AlertChatPage> {
     } catch (_) {
       if (mounted) setState(_state.fail);
     }
+  }
+
+  /// Quien pide auxilio no es su propia ayuda: el servidor le rechaza "Entendido" y demás, así que no se le ofrecen.
+  Future<void> _loadPanicSender(Object? eventId) async {
+    if (eventId == null) return;
+    try {
+      final e = await supabase.from('panic_events').select('sender_id').eq('id', eventId).maybeSingle();
+      if (!mounted) return;
+      setState(() {
+        if (e != null) _ownPanic = panicIsOwn(e, supabase.auth.currentUser?.id);
+        _senderState.ok();
+      });
+    } catch (_) {
+      if (mounted) setState(_senderState.fail); // la próxima recarga vuelve a preguntar; escribir sí se puede
+    }
+  }
+
+  /// Respuestas rápidas que se ofrecen. El SOS sin guarda solo lleva "Entendido": las demás prometen algo que por aquí
+  /// no pasa (ir en camino se marca en la alarma, que es la que calla la sirena y le avisa a quien pidió ayuda).
+  Iterable<MapEntry<String, String>> _quickFor(Map<String, dynamic>? a) {
+    if (a?['guard_id'] != null) return _quick.entries;
+    return _ownPanic == false ? _quick.entries.where((e) => e.key == 'ack') : const [];
   }
 
   Future<void> _loadGuardLocation() async {
@@ -668,10 +699,14 @@ class _AlertChatPageState extends State<AlertChatPage> {
           Text(_return == null ? title : '$title · ${_return!.duration}',
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, height: 1.2)),
           const SizedBox(height: 6),
-          Align(alignment: Alignment.centerLeft, child: alertStatusPill(a, _msgs, back: _return)),
+          Align(alignment: Alignment.centerLeft, child: alertStatusPill(a, back: _return)),
           // Lo primero que se lee: si lo que dijo el guarda coincide con lo que registró el teléfono.
           if (_return != null) AlertReturnCard(info: _return!),
           const SizedBox(height: 12),
+          if (_senderState.failed) ...[
+            StaleStrip.card(since: _senderState.at, what: 'quién envió este SOS', onRetry: () => _loadPanicSender(a?['source_id'])),
+            const SizedBox(height: 8),
+          ],
           if (_locState.failed) ...[
             StaleStrip.card(since: _locState.at, what: 'teléfono y ubicación del guarda', onRetry: _loadGuardLocation),
             const SizedBox(height: 8),
@@ -748,13 +783,13 @@ class _AlertChatPageState extends State<AlertChatPage> {
         ],
       );
     }
-    final canWrite = _state.at != null && a?['guard_id'] != null && !resolved;
+    final canWrite = _state.at != null && _aboutPerson(a) && !resolved;
     // "Voy a cubrir" sale según la alerta, tenga o no guarda con quien conversar.
     final canCover = _state.at != null && alertOffersCover(a, _role);
     // Con alguien en camino no se ofrece cubrir: solo cambiar a quien va (pide confirmar con el nombre).
     final canReplace = _state.at != null && alertOffersReplace(a, _role);
     return Scaffold(
-      appBar: AppBar(title: Text(site ?? 'Conversación')),
+      appBar: AppBar(title: Text(site ?? (a?['source'] == 'panic' && a?['site_id'] == null ? 'En ruta' : 'Conversación'))),
       body: SafeArea(
         child: Column(children: [
           Expanded(child: LoadGate(load: _state, onRetry: _load, builder: body)),
@@ -799,7 +834,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                           onPressed: _busy ? null : _alertArrive,
                         ),
                       ),
-                    for (final e in _quick.entries)
+                    for (final e in _quickFor(a))
                       if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
@@ -821,12 +856,13 @@ class _AlertChatPageState extends State<AlertChatPage> {
                       buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
                       style: const TextStyle(fontSize: 17),
                       textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(hintText: 'Escribirle al guarda…'),
+                      decoration: InputDecoration(hintText: a?['guard_id'] == null ? 'Escribir en el caso…' : 'Escribirle al guarda…'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
                     style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                    tooltip: 'Enviar',
                     onPressed: _busy
                         ? null
                         : () {

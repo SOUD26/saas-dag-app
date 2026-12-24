@@ -28,6 +28,7 @@ import '../screens/sites/alert_chat.dart' show AlertChatPage;
 import '../screens/sites/case_panel.dart' show closeCaseFlow;
 import '../screens/sites/site_location.dart' show LocationButton;
 import '../supabase.dart';
+import '../theme.dart';
 import '../widgets/line_icons.dart';
 import '../util/clock.dart';
 
@@ -83,6 +84,8 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     });
   bool _busy = false;
   Offset _origin = Offset.zero;
+  bool _focused = false; // con el teclado (Tab): se dibuja un borde para saber que Enter va al SOS
+  PhysicalKeyboardKey? _heldKey; // la tecla que está haciendo de dedo
 
   // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
   // Se dibuja DETRÁS del contenido (PanicCurtainLayer), no encima, para no tapar las letras.
@@ -105,6 +108,7 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
 
   @override
   void dispose() {
+    _releaseKey();
     _removeCurtain();
     _hold.dispose();
     super.dispose();
@@ -119,6 +123,39 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
 
   void _up() {
     if (_hold.status != AnimationStatus.completed) _hold.reverse();
+  }
+
+  // Teclado (web y teclados conectados): mantener Enter o Espacio con el SOS elegido es el mismo gesto que el dedo.
+  static final _keys = {LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.space};
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent || !_keys.contains(e.logicalKey) || _heldKey != null) return KeyEventResult.ignored;
+    _heldKey = e.physicalKey;
+    FocusManager.instance.addEarlyKeyEventHandler(_whileHeld);
+    _down();
+    return KeyEventResult.handled;
+  }
+
+  /// Mientras la tecla siga abajo es del SOS, aunque ya se haya abierto la ventana de "fue un error": sin esto, el
+  /// repetir de la tecla podría apretar un botón de esa ventana sin que nadie lo decida.
+  KeyEventResult _whileHeld(KeyEvent e) {
+    if (e.physicalKey != _heldKey) return KeyEventResult.ignored;
+    if (e is KeyRepeatEvent) return KeyEventResult.handled;
+    _releaseKey();
+    _up();
+    return e is KeyUpEvent ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  void _releaseKey() {
+    if (_heldKey == null) return;
+    _heldKey = null;
+    FocusManager.instance.removeEarlyKeyEventHandler(_whileHeld);
+  }
+
+  void _onFocus(bool on) {
+    // Se cambió de ventana o de control a media presión: nadie avisará que la tecla se soltó, así que no cuenta.
+    if (!on && _heldKey != null) _up();
+    if (mounted) setState(() => _focused = on);
   }
 
   Future<void> _fired() async {
@@ -227,52 +264,73 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     return Tooltip(
       message: 'Pánico: mantenga presionado 2 segundos',
-      child: Listener(
-        onPointerDown: (_) => _down(),
-        onPointerUp: (_) => _up(),
-        onPointerCancel: (_) => _up(),
-        behavior: HitTestBehavior.opaque,
-        child: widget.asMenuItem
-            ? Padding(
-                // Posiciones de la maqueta: ícono a 17 px del borde de la barra, palabra a 46 y aviso a 62.
-                padding: const EdgeInsets.only(top: 17),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const LineIcon(LineIcons.sos, size: 25, color: _red),
-                    const SizedBox(height: 4),
-                    const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
-                    // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('mantener 2 s', maxLines: 1, style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
-                    ),
-                  ],
-                ),
-              )
-            : AnimatedBuilder(
-          animation: _hold,
-          builder: (context, _) => SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  width: widget.size - 8,
-                  height: widget.size - 8,
-                  decoration: BoxDecoration(
-                    color: _red,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
-                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
+      child: Focus(
+        onKeyEvent: _onKey,
+        onFocusChange: _onFocus,
+        child: Semantics(
+          button: true,
+          child: Container(
+            foregroundDecoration: _focused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+                ? BoxDecoration(
+                    border: Border.all(color: AppColors.navy, width: 3),
+                    borderRadius: BorderRadius.circular(widget.asMenuItem ? 16 : widget.size / 2),
+                  )
+                : null,
+            child: _touchArea(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _touchArea() {
+    return Listener(
+      onPointerDown: (_) => _down(),
+      onPointerUp: (_) => _up(),
+      onPointerCancel: (_) => _up(),
+      behavior: HitTestBehavior.opaque,
+      child: widget.asMenuItem
+          ? Padding(
+              // Posiciones de la maqueta: ícono a 17 px del borde de la barra, palabra a 46 y aviso a 62.
+              padding: const EdgeInsets.only(top: 17),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const LineIcon(LineIcons.sos, size: 25, color: _red),
+                  const SizedBox(height: 4),
+                  const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
+                  // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('mantener 2 s', maxLines: 1, style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
                   ),
-                  alignment: Alignment.center,
-                  child: const Text('SOS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                ],
+              ),
+            )
+          : AnimatedBuilder(
+        animation: _hold,
+        builder: (context, _) => SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: widget.size - 8,
+                height: widget.size - 8,
+                decoration: BoxDecoration(
+                  color: _red,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
                 ),
-                SizedBox(
-                  width: widget.size,
-                  height: widget.size,
+                alignment: Alignment.center,
+                child: const Text('SOS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+              SizedBox(
+                width: widget.size,
+                height: widget.size,
+                child: ExcludeSemantics( // si no, los lectores de pantalla lo anuncian como barra de progreso y no como botón
                   child: CircularProgressIndicator(
                     value: _hold.value,
                     strokeWidth: 4,
@@ -280,8 +338,8 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
                     backgroundColor: Colors.transparent,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
