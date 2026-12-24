@@ -1434,6 +1434,33 @@ begin
     end loop;
   end;
 
+  -- ===== C39 (Isaac, 24 dic 03:13Z): "Pedro ya está en…" le llega a monitoreo y a quien lo mandó. A la administración ya
+  -- no le suena el teléfono por eso, salvo que lo haya mandado ella.
+  declare
+    i int; sh2 uuid; pasos text; quien uuid;
+  begin
+    for i in 1..4 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      insert into public.guard_sites (guard_id, site_id, company_id) values (x.pedro, x.s, co) on conflict do nothing;
+      quien := case i when 1 then mon when 2 then sup when 3 then adm else sup end;
+      pasos := coalesce(pg_temp.manda(quien, x.s, x.garita, x.pedro), '');
+      select o.shift_id into sh2 from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
+      perform pg_temp.marca();
+      if i = 4 then pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), '');
+      else pasos := pasos || case when pg_temp.llega(x.pedro, sh2) like '%"ok": true%' then '' else 'no llegó' end; end if;
+      r := pg_temp.t(r, 'C39' || (array['a manda monitoreo y Pedro toca "Llegué": le llega a monitoreo; a la administración y a los supervisores, no',
+          'b manda el supervisor: le llega a él y a monitoreo; a la administración y al otro supervisor, no',
+          'c manda la administración: le llega a ella, porque lo mandó, y a monitoreo',
+          'd manda el supervisor y Pedro recibe el puesto sin tocar "Llegué": igual, a él y a monitoreo; a la administración, no'])[i]
+          || ' (' || pasos || ')',
+        pasos = '' and pg_temp.nuevos(mon, '✅ Pedro ya está en %') = 1
+        and pg_temp.nuevos(adm, '✅ Pedro ya está en %') = case when i = 3 then 1 else 0 end
+        and pg_temp.nuevos(sup, '✅ Pedro ya está en %') = case when i in (2, 4) then 1 else 0 end
+        and pg_temp.nuevos(sup2, '✅ Pedro ya está en %') = 0 and pg_temp.nuevos(x.pedro, '✅ Pedro ya está en %') = 0);
+    end loop;
+  end;
+
   -- C34 (Isaac, 23 dic 19:09Z): cuando manda monitoreo o la administración, a los supervisores DEL SITIO les llega una
   -- notificación normal con quién mandó, a quién, a qué puesto y a qué hora llega. Si manda un supervisor, no.
   perform pg_temp.limpia(co);

@@ -89,6 +89,7 @@ declare
   v_role text;
   v_id uuid;
   v_hm text;
+  u uuid;
   -- Cómo se marcó, cuando no hay una ubicación que lo pruebe.
   v_how text := case p_entry when 'qr' then 'con el QR de la entrada' when 'no_qr' then 'sin leer el QR de la entrada' when 'post' then 'al recibir el puesto' else 'con el botón, sin GPS' end;
   r record;
@@ -138,10 +139,19 @@ begin
   insert into public.audit_log (company_id, actor, action, target_user, detail)
   values (v_site.company_id, p_user, 'shift_cover_arrived', p_user,
           v_site.name || ' · llegó a cubrir a las ' || v_hm || coalesce(' a ' || round(p_dist) || ' m', ' (' || v_how || ')'));
-  perform private.cover_notify(v_id, v_site.company_id, 'arrive',
-    '✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name,
-    'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
-    v_site.id, p_shift, p_user);
+  -- "Ya está en…" le llega a monitoreo y a quien lo mandó, que son quienes esperan la noticia. A la administración ya no
+  -- (Isaac, 24 dic 2026: "de tantos avisos terminará silenciando el teléfono"); lo ve en su panel y en el caso.
+  for u in
+    select p.id from public.profiles p
+     where p.company_id = v_site.company_id and p.active and p.id is distinct from p_user
+       and (p.role::text = 'monitoreo' or p.id = (select e.actor_id from public.shift_events e where e.id = p_event))
+  loop
+    perform private.push_enqueue(u, v_site.company_id, 'alert',
+      left('✅ ' || coalesce(v_name, 'Quien cubría') || ' ya está en ' || v_site.name, 120),
+      'Llegó al sitio a las ' || v_hm || coalesce(' (a ' || round(p_dist) || ' m del punto)', ' (' || v_how || ')') || '. El puesto está cubierto.',
+      'cover_arrive:' || v_id::text || ':' || u::text,
+      jsonb_build_object('site_id', v_site.id, 'shift_id', p_shift), interval '12 hours');
+  end loop;
   return true;
 end $function$;
 revoke all on function private.cover_arrive_do(uuid, uuid, uuid, real, boolean, boolean, timestamptz, text, boolean) from public, anon, authenticated;
