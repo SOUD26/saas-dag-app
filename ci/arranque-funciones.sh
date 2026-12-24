@@ -14,7 +14,7 @@ REF="${1:?Falta el project-ref}"
 # En la base local del CI (matriz-local) se pasa la dirección completa en vez del project-ref.
 # Patrón estricto (solo equipo local y puerto): algo como http://127.0.0.1:1@otro-host no pasa por dirección local.
 if [[ "$REF" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]; then BASE="$REF"
-elif [[ "$REF" =~ ^[a-z0-9]+$ ]]; then BASE="https://${REF}.supabase.co"
+elif [[ "$REF" =~ ^[a-z0-9-]+$ ]]; then BASE="https://${REF}.supabase.co"
 else echo "::error::No es un project-ref ni la dirección de la base local: no se llama a nada."; exit 1; fi
 LLAVE="${2:?Falta la llave pública}"
 PAUSA="${PAUSA:-5}"
