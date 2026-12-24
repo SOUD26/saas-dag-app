@@ -213,7 +213,7 @@ begin
   if found then
     select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = old.guard_id;
     if v_covering then
-      raise exception '% llegó a cubrir %. No se le puede quitar el sitio mientras cubre ese puesto.', coalesce(v_name, 'El guarda'), v_post
+      raise exception '% llegó a cubrir %. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que el relevo lo reciba.', coalesce(v_name, 'El guarda'), v_post
         using errcode = '22023';
     end if;
     raise exception '% está en %. Cámbielo de puesto o cierre su turno primero.', coalesce(v_name, 'El guarda'), v_post
@@ -251,7 +251,7 @@ begin
    where sp.site_id = old.id and sp.active and (g.reception_id is not null or g.counts)
    order by g.stale, g.since desc limit 1;
   if found and v_covering then
-    raise exception '% está cubriendo %. Debe terminar la cobertura antes de apagar el sitio.', v_name, v_post using errcode = '22023';
+    raise exception '% está cubriendo %. Debe terminar la cobertura antes de apagar el sitio. Termina cuando el relevo recibe el puesto; si cubre un supervisor, también cuando toca "Me voy".', v_name, v_post using errcode = '22023';
   end if;
   if found then
     raise exception '% está en %. Cierre su turno antes de apagar el sitio.', v_name, v_post using errcode = '22023';
@@ -281,10 +281,14 @@ as $$
     (select (private.guard_duty_now(p_guard) ->> 'site_id')::uuid),
     -- el del puesto donde cuenta ahora (con acta vigente o cubriendo y ya llegó), aunque le hayan quitado el sitio
     (select h.site_id from private.guard_post_held(p_guard) h where not h.stale order by h.since desc limit 1),
-    -- el de su turno en curso, aunque no tenga la asignación o hayan apagado el sitio (N3)
+    -- el de su turno en curso, aunque no tenga la asignación o hayan apagado el sitio (N3). En curso = ya es su hora, o
+    -- llegó antes y ya inició. Tener un turno MÁS TARDE no cuenta: "cuenta similar al del supervisor con el GPS de Beto
+    -- en el momento" (Isaac, 24 dic), o sea por la persona.
     (select sh.site_id from public.shifts sh
-      where sh.guard_id = p_guard and not coalesce(sh.cancelled, false)
-        and private.arrival_from(sh.starts_at) <= now() and sh.ends_at > now()
+      where sh.guard_id = p_guard and not coalesce(sh.cancelled, false) and sh.ends_at > now()
+        and (sh.starts_at <= now()
+             or private.arrival_from(sh.starts_at) <= now()
+                and exists (select 1 from public.shift_events x where x.shift_id = sh.id and x.event = 'arrival'))
       order by sh.starts_at desc limit 1),
     -- el de su turno más reciente que ya empezó, en un sitio suyo
     (select sh.site_id from public.shifts sh
@@ -890,8 +894,13 @@ grant execute on function public.panic_off_duty_mine() to authenticated;
 -- "deadlock detected" (85 de 160 cruces). El orden es uno solo y es el de siempre: primero el sitio (cover_lock), después
 -- sus puestos, después las asignaciones y al final los turnos. Las cinco funciones que guardan asignaciones lo toman al
 -- entrar; los disparadores lo vuelven a pedir (ya lo tienen) para la escritura directa que no pase por ellas.
--- Queda UNA escritura directa sin ese orden: la app apaga un sitio con un update a public.sites (site_data.dart). No
--- cruza con mandar a cubrir: cambiar "active" no espera a quien da de alta un turno de ese sitio, ni al revés.
+-- 5.ª vuelta, falla 1. Antes que el candado del sitio va la FILA del sitio, para quien la cambia: la app apaga un sitio con
+-- un update directo a public.sites (site_data.dart, setSiteActive), que ya tiene la fila cuando su disparador pide
+-- cover_lock. save_site hacía lo contrario y los dos se esperaban (22 de 100 cruces). Ahora save_site toma primero la fila
+-- y la toma con "for no key update", que no frena a quien da de alta un turno o una alerta de ese sitio (llave foránea):
+-- con "for update" la frenaba, y mandar a cubrir (candado del sitio, después el alta) volvía a cruzarse con ella.
+-- El orden completo, con quién toma qué, está en el contrato de turnos ("Un solo orden de candados") y en
+-- docs/modulos-y-turnos.md; lo vigila supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh.
 create or replace function private.sites_lock(p_sites uuid[]) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -899,6 +908,7 @@ declare s uuid;
 begin
   for s in select distinct x from unnest(p_sites) x where x is not null order by 1 loop
     perform private.cover_lock(s);
+    perform private.site_posts_lock(s);
   end loop;
 end $$;
 revoke all on function private.sites_lock(uuid[]) from public, anon, authenticated;
@@ -981,7 +991,7 @@ begin
   values (v_company, (select auth.uid()), 'guard_sites_set', p_guard, cardinality(v_sites) || ' sitios');
 end $function$;
 
--- Igual que en 20261219153700, más el candado antes de tomar la fila del sitio.
+-- Igual que en 20261219153700, más el candado del sitio después de su fila, que ahora se toma "for no key update".
 CREATE OR REPLACE FUNCTION public.save_site(p_site_id uuid, p_payload jsonb, p_submit boolean DEFAULT false)
  RETURNS uuid
  LANGUAGE plpgsql
@@ -1052,13 +1062,13 @@ begin
       v_company := private.user_company();
     end if;
   else
-    -- Antes de tomar la fila del sitio: el orden único del sitio (el mismo de mandar a cubrir y de "Llegué"). Mandar a
-    -- cubrir da de alta un turno de este sitio con ese candado ya tomado; al revés, se esperarían entre sí.
-    perform private.sites_lock(array[p_site_id]);
-    select * into v_site from public.sites where id = p_site_id for update;
+    -- El orden único: primero la fila del sitio (sin frenar las altas que solo la mencionan), después el candado del
+    -- sitio. Es el mismo orden del apagado, que escribe la fila directo desde la app.
+    select * into v_site from public.sites where id = p_site_id for no key update;
     if not found then
       raise exception 'sitio no encontrado' using errcode = '42501';
     end if;
+    perform private.sites_lock(array[p_site_id]);
     v_company := v_site.company_id;
   end if;
 
@@ -1385,7 +1395,7 @@ begin
   -- Con el candado en la mano se vuelve a mirar el sitio: si lo apagaron mientras esta petición esperaba, ya no se manda a
   -- nadie (antes solo se miraba al entrar, y la persona quedaba en camino a un sitio apagado). Vale para todas las puertas.
   if not exists (select 1 from public.sites s where s.id = v_site.id and s.active) then
-    raise exception 'Ese sitio está apagado: ya no se manda a nadie a cubrirlo.' using errcode = '22023';
+    raise exception 'Ese sitio está apagado: ya no se manda a nadie a cubrirlo. Si necesita guarda ahí, encienda el sitio primero.' using errcode = '22023';
   end if;
   if v_sender = 'monitor' and (p_covered_by is null or p_covered_by = v_uid) then
     raise exception 'Monitoreo no cubre en persona: elija a un guarda.' using errcode = '22023';
@@ -1565,7 +1575,7 @@ begin
   select h.post_name into v_post from private.guard_post_held(old.supervisor_id, old.site_id) h limit 1;
   if found then
     select coalesce(full_name, 'El supervisor') into v_name from public.profiles where id = old.supervisor_id;
-    raise exception '% está cubriendo %. No se le puede quitar el sitio hasta que termine de cubrir ese puesto.', coalesce(v_name, 'El supervisor'), v_post
+    raise exception '% está cubriendo %. No se le puede quitar el sitio hasta que termine de cubrir ese puesto. Termina cuando toca "Me voy" o cuando el relevo recibe el puesto.', coalesce(v_name, 'El supervisor'), v_post
       using errcode = '22023';
   end if;
   perform private.cover_end_without_site(old.site_id, old.supervisor_id, 'la administración le quitó este sitio', false);
@@ -1672,4 +1682,59 @@ begin
             coalesce(v_name, 'Supervisor') || coalesce(' · agregó: ' || v_added, '') || coalesce(' · quitó: ' || v_removed, ''));
   end if;
   return (select count(*) from public.supervisor_sites where supervisor_id = p_supervisor)::int;
+end $function$;
+
+-- ───────────────────────── 16. Dos funciones que cambian varios sitios de una vez, en el mismo orden ─────────────────────────
+-- Las halló el mapa de candados de la 5.ª vuelta: dos administradores ordenando la lista de sitios a la vez se cruzaban
+-- (cada una tomaba las filas en el orden de su lista). Iguales a las vigentes, más tomar las filas por id al entrar.
+CREATE OR REPLACE FUNCTION public.set_client_sites(p_client uuid, p_sites uuid[])
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_company uuid;
+  v_name text;
+begin
+  select company_id, name into v_company, v_name from public.clients where id = p_client;
+  if v_company is null or not private.is_admin_of(v_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if exists (select 1 from unnest(coalesce(p_sites, '{}')) s(id)
+              where not exists (select 1 from public.sites st where st.id = s.id and st.company_id = v_company)) then
+    raise exception 'Hay un sitio que no es de esta empresa.' using errcode = '22023';
+  end if;
+  -- Varias filas de sitios se toman siempre en el mismo orden (id): dos pantallas guardando a la vez no se cruzan.
+  perform 1 from public.sites s where s.company_id = v_company and (s.client_id = p_client or s.id = any (coalesce(p_sites, '{}')))
+    order by s.id for no key update;
+  update public.sites set client_id = null
+   where client_id = p_client and not (id = any (coalesce(p_sites, '{}')));
+  update public.sites set client_id = p_client, proposed_client_name = null
+   where id = any (coalesce(p_sites, '{}')) and client_id is distinct from p_client;
+  insert into public.audit_log (company_id, actor, action, detail)
+  values (v_company, (select auth.uid()), 'client_sites_set', v_name || ': ' || coalesce(cardinality(p_sites), 0) || ' sitios');
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.set_sites_order(p_company uuid, p_sites uuid[])
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  if p_company is null or not private.is_admin_of(p_company) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if exists (select 1 from unnest(coalesce(p_sites, '{}')) x(id)
+              where not exists (select 1 from public.sites s where s.id = x.id and s.company_id = p_company)) then
+    raise exception 'hay sitios de otra empresa' using errcode = '42501';
+  end if;
+  -- Varias filas de sitios se toman siempre en el mismo orden (id): dos pantallas guardando a la vez no se cruzan.
+  perform 1 from public.sites s where s.company_id = p_company order by s.id for no key update;
+  update public.sites s set list_order = o.pos
+    from unnest(p_sites) with ordinality o(id, pos)
+   where s.id = o.id and s.company_id = p_company;
+  update public.sites s set list_order = null
+   where s.company_id = p_company and s.list_order is not null and not (s.id = any (coalesce(p_sites, '{}')));
 end $function$;

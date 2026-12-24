@@ -112,7 +112,7 @@ begin
     exists (select 1 from private.post_guards(porton) g where g.guard_id = sup1 and g.reception_id is null));
   v := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', bodega));
   r := pg_temp.t(r, 'G1 apagar el sitio con el supervisor cubriendo adentro: no deja, y dice quién y dónde  [' || v || ']',
-    v = '22023: Sahir está cubriendo Porton. Debe terminar la cobertura antes de apagar el sitio.'
+    v = '22023: Sahir está cubriendo Porton. Debe terminar la cobertura antes de apagar el sitio. Termina cuando el relevo recibe el puesto; si cubre un supervisor, también cuando toca "Me voy".'
     and (select active from public.sites where id = bodega));
 
   -- A Beto lo mandan a cubrir Garita; llega y todavía no toca "Recibir".
@@ -123,11 +123,11 @@ begin
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', portal,
          jsonb_build_array(jsonb_build_object('guard_id', viejo, 'post_id', null))));
   r := pg_temp.t(r, 'G3 quitar del sitio a Beto, que llegó a cubrir y no ha recibido: no deja  [' || v || ']',
-    v = '22023: Beto llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto.'
+    v = '22023: Beto llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que el relevo lo reciba.'
     and exists (select 1 from public.guard_sites gs where gs.guard_id = beto and gs.site_id = portal and gs.active));
   v := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', portal));
   r := pg_temp.t(r, 'G4 apagar el sitio con Beto cubriendo adentro: no deja  [' || v || ']',
-    v = '22023: Beto está cubriendo Garita. Debe terminar la cobertura antes de apagar el sitio.'
+    v = '22023: Beto está cubriendo Garita. Debe terminar la cobertura antes de apagar el sitio. Termina cuando el relevo recibe el puesto; si cubre un supervisor, también cuando toca "Me voy".'
     and (select active from public.sites where id = portal));
   -- Datos anteriores al candado: Beto quedó sin asignación mientras cubría.
   set local session_replication_role = replica;

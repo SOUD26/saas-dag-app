@@ -62,6 +62,8 @@ declare
   fito uuid := gen_random_uuid();   -- otro sin sitio
   gil uuid := gen_random_uuid();    -- otro sin sitio
   hugo uuid := gen_random_uuid();   -- otro sin sitio
+  ivan uuid := gen_random_uuid();   -- sin sitio, con un turno que empieza más tarde
+  sh_ivan uuid := gen_random_uuid();
   baja uuid := gen_random_uuid();   -- cuenta desactivada
   tk_beto text := 'llave-prueba-beto'; tk_ana text := 'llave-prueba-ana'; tk_carlos text := 'llave-prueba-carlos';
   tk_eva text := 'llave-prueba-eva';
@@ -70,7 +72,7 @@ declare
   rec uuid; uid uuid; r text := ''; v text; j jsonb; e public.panic_events%rowtype; n int; ok boolean;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Sin Sitio');
-  foreach uid in array array[adm, sup1, sup2, mon, beto, ana, carlos, dani, eva, fito, gil, hugo, baja] loop
+  foreach uid in array array[adm, sup1, sup2, mon, beto, ana, carlos, dani, eva, fito, gil, hugo, ivan, baja] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
@@ -87,6 +89,7 @@ begin
     (fito, co, 'guard', 'Fito', 'ssfito', null, null),
     (gil, co, 'guard', 'Gil', 'ssgil', null, null),
     (hugo, co, 'guard', 'Hugo', 'sshugo', null, null),
+    (ivan, co, 'guard', 'Ivan', 'ssivan', null, null),
     (baja, co, 'guard', 'Baja', 'ssbaja', null, null);
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (portal, co, 'Portal', 14.6, -90.5, 100), (bodega, co, 'Bodega', 14.7, -90.6, 100), (resid, co, 'Residencial', 14.8, -90.7, 100);
@@ -206,6 +209,21 @@ begin
   v := pg_temp.dice_como(dani, format('select public.trigger_panic(%L, null)', p));
   r := pg_temp.t(r, 'B6 NO cambia: Dani, fuera de turno pero con Portal asignado, sigue saliendo como pánico de Portal  [' || v || ']',
     v = 'sin error' and (select site_id from public.panic_events where id = p) = portal and pg_temp.sono(p, sup1));
+
+  -- Un turno MÁS TARDE no es estar de turno (Isaac, 24 dic): por la persona, con su GPS del momento.
+  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
+  values (sh_ivan, co, bodega, ivan, now() + interval '1 hour 50 minutes', now() + interval '10 hours');
+  p := gen_random_uuid();
+  v := pg_temp.dice_como(ivan, format('select public.trigger_panic(%L, null, null, 14.9, -90.9)', p));
+  select * into e from public.panic_events where id = p;
+  r := pg_temp.t(r, 'B7 Ivan, sin sitio y con un turno en Bodega que empieza en 1 h 50 min: va por la persona, con su GPS, y suena a monitoreo, no al supervisor de Bodega  [' || v || ']',
+    v = 'sin error' and e.id is not null and e.site_id is null and e.lat = 14.9 and e.lng = -90.9
+    and pg_temp.sono(p, mon) and not pg_temp.sono(p, sup1));
+  perform private.shift_apply(sh_ivan, 'arrival', 'app', now(), ivan);
+  p := gen_random_uuid();
+  v := pg_temp.dice_como(ivan, format('select public.trigger_panic(%L, null)', p));
+  r := pg_temp.t(r, 'B8 Ivan llegó antes y ya inició ese turno: ahora sí es el pánico normal de Bodega  [' || v || ']',
+    v = 'sin error' and (select site_id from public.panic_events where id = p) = bodega and pg_temp.sono(p, sup1));
 
   -- ══════════ C. Sin sitio y sin estar trabajando: se acepta y no suena a todos (N4 a N8) ══════════
   -- Ana trabajó ayer en Portal: su teléfono dejó una última ubicación.
