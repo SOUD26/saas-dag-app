@@ -4,27 +4,44 @@
 --    un turno CARGADO, que tiene hora desde antes: se puede llegar temprano. Una cobertura no tiene hora previa: nace cuando
 --    mandan a alguien. Con la misma regla nacía con la llegada y la salida del turno anterior de esa persona, quedaba
 --    "terminada" antes de empezar y private.shift_cover_refusal rechazaba el envío.
---    Ahora la pregunta tiene una dueña, private.shift_since(turno), y la usan las dos que reparten los hechos:
+--    Ahora la pregunta tiene una dueña, private.shift_since(turno) con su corte private.shift_cut, y la usan las dos que reparten los hechos:
 --    private.shift_for (al guardar) y private.shift_facts (al leer).
+--    Los turnos cargados tenían la misma falla: quien estuvo en el sitio dentro de esas 2 h y se fue ya "había llegado", el turno
+--    quedaba "terminado" antes de empezar y, si no volvía, no sonaba nada. Una estadía que terminó antes de la hora de entrada
+--    no es la llegada de ese turno (private.shift_cut).
 -- Causa 2. El permiso del enviado en el sitio (R12) dependía del interruptor "inicio estricto", que es de otra cosa (GPS y
 --    teléfono al iniciar), y si fallaba el error se perdía. Ahora se da siempre y, si no se puede dar, no se manda a nadie.
 --    Además vencía con la hora del PRIMER envío: ahora lo dice private.temp_assign_until, y uno vencido no se lleva al vigente.
 -- Capa: SQL. No cambia tablas, columnas ni permisos de lectura.
 
--- ¿Desde cuándo son de este turno los hechos de su guarda (llegar, salir)?
---   Turno cargado: private.arrival_from (2 h antes de empezar).
---   Cobertura: desde que mandaron a ESA persona. Si iba otro y lo cambiaron, desde el cambio.
+-- El corte de un turno: lo que su guarda hizo ANTES de esta hora es de otra estadía, aunque haya quedado anotado en él.
+--   Turno cargado: justo después de su última salida del sitio antes de la hora de entrada. Si llegó, se fue y no volvió, no
+--     ha llegado; si volvió, cuenta desde que volvió. Quien llegó antes y sigue ahí no tiene salida: null, no hay corte.
+--     Cambiar de puesto dentro del sitio no es salir (no deja hecho 'delivered').
+--   Cobertura: cuando mandaron a ESA persona. Si iba otro y lo cambiaron, desde el cambio.
 -- (created_at es la hora en que empezó la petición que la mandó; happened_at, la de cuando le tocó pasar por el candado.)
-create or replace function private.shift_since(p_shift uuid) returns timestamptz
+create or replace function private.shift_cut(p_shift uuid) returns timestamptz
 language sql stable set search_path = '' as $$
   select case when coalesce(sh.notes, '') like 'Cobertura:%'
               then coalesce((select min(least(e.happened_at, e.created_at)) from public.shift_events e
                               where e.shift_id = sh.id and e.event = 'covered' and e.covered_by = sh.guard_id), sh.starts_at)
-              else private.arrival_from(sh.starts_at) end
+              else (select max(e.happened_at) + interval '1 microsecond' from public.shift_events e
+                     where e.guard_id = sh.guard_id and e.site_id = sh.site_id and e.event = 'delivered' and e.happened_at < sh.starts_at) end
+    from public.shifts sh where sh.id = p_shift
+$$;
+revoke all on function private.shift_cut(uuid) from public, anon;
+grant execute on function private.shift_cut(uuid) to authenticated;  -- como private.shift_facts, que la llama
+
+-- ¿Desde cuándo puede ser de este turno algo que hace su guarda (llegar, salir)? Un turno cargado admite llegar hasta 2 h antes
+-- (private.arrival_from), pero nunca antes de su corte. Una cobertura no tiene hora previa: desde su corte.
+create or replace function private.shift_since(p_shift uuid) returns timestamptz
+language sql stable set search_path = '' as $$
+  select case when coalesce(sh.notes, '') like 'Cobertura:%' then private.shift_cut(sh.id)
+              else greatest(private.arrival_from(sh.starts_at), private.shift_cut(sh.id)) end
     from public.shifts sh where sh.id = p_shift
 $$;
 revoke all on function private.shift_since(uuid) from public, anon;
-grant execute on function private.shift_since(uuid) to authenticated;  -- como private.shift_facts, que la llama
+grant execute on function private.shift_since(uuid) to authenticated;
 
 create or replace function private.shift_facts(p_shift uuid)
  RETURNS jsonb
@@ -51,13 +68,15 @@ AS $function$
     'cover_event', cov.id, 'cover_at', cov.happened_at, 'cover_arrived_at', cva.happened_at,
     'cover_arrival_note', cva.reason, 'cover_no_gps', coalesce(cva.via in ('manual', 'qr'), false), 'cover_needs_arrival', coalesce(cov.needs_arrival, false))
   from public.shifts sh
-  -- Desde cuándo lo que hace su guarda es de este turno. En una cobertura vale también para lo ya anotado en ella: si
-  -- cambiaron a quien iba, lo del anterior no es de quien va ahora.
-  cross join lateral (select private.shift_since(sh.id) as t, coalesce(sh.notes, '') like 'Cobertura:%' as cover offset 0) own
+  -- [t]: desde cuándo lo que hace su guarda puede ser de este turno. [cut]: lo de antes no cuenta ni aunque ya esté anotado en
+  -- él (al llegar todavía no se sabía que se iba a ir). En una cobertura, además, si cambiaron a quien iba, lo del anterior no
+  -- es de quien va ahora.
+  cross join lateral (select private.shift_since(sh.id) as t, private.shift_cut(sh.id) as cut,
+                             coalesce(sh.notes, '') like 'Cobertura:%' as cover offset 0) own
   left join lateral (
     select e.* from public.shift_events e
      where e.event = 'arrival'
-       and (e.shift_id = sh.id and (not own.cover or e.guard_id = sh.guard_id and e.happened_at >= own.t)
+       and (e.shift_id = sh.id and (own.cut is null or e.happened_at >= own.cut) and (not own.cover or e.guard_id = sh.guard_id)
             or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
                                    and e.happened_at between own.t and sh.ends_at))
      order by case e.via when 'app' then 1 when 'handover' then 2 else 3 end, e.happened_at
@@ -86,7 +105,7 @@ AS $function$
   left join lateral (
     select e.* from public.shift_events e
      where e.event = 'delivered'
-       and (e.shift_id = sh.id and (not own.cover or e.guard_id = sh.guard_id and e.happened_at >= own.t)
+       and (e.shift_id = sh.id and (own.cut is null or e.happened_at >= own.cut) and (not own.cover or e.guard_id = sh.guard_id)
             or (e.shift_id is null and e.guard_id = sh.guard_id and e.site_id = sh.site_id
                                    and e.happened_at between own.t and sh.ends_at + interval '4 hours'))
        and (arr.happened_at is null or e.happened_at >= arr.happened_at)
@@ -105,6 +124,8 @@ AS $function$
      and p_at between private.arrival_from(sh.starts_at) and sh.ends_at + p_after
      -- La línea de arriba solo descarta barato los turnos lejanos; quien decide es la dueña.
      and p_at >= private.shift_since(sh.id)
+     -- [p_after] solo lo traen las salidas. Nadie sale de un turno cargado que no ha empezado: esa salida es de lo anterior.
+     and (p_after = interval '0' or p_at >= sh.starts_at or coalesce(sh.notes, '') like 'Cobertura:%')
      and not (sh.starts_at > p_at and exists (
            select 1 from public.shifts x
             where x.guard_id = p_guard and x.site_id = p_site and not coalesce(x.cancelled, false)
@@ -215,6 +236,7 @@ begin
                             'falta_guarda', v_short, 'liberados', v_rel, 'sin_turno', v_noshift);
 end $function$;
 
--- La foto guardada de las coberturas ya hechas (la lista de turnos la lee) se calcula otra vez con la regla nueva. Ningún
--- hecho se borra ni se cambia: solo deja de contarse en la cobertura lo que esa persona hizo antes de que la mandaran.
-select count(*) from (select private.shift_snapshot_refresh(sh.id) from public.shifts sh where sh.notes like 'Cobertura:%' order by sh.id) x;
+-- La foto guardada (la lista de turnos la lee) se calcula otra vez con la regla nueva, solo donde puede cambiar: las coberturas y
+-- los turnos cargados con una salida poco antes de su hora. Ningún hecho se borra ni se cambia.
+select count(*) from (select private.shift_snapshot_refresh(sh.id) from public.shifts sh
+  where sh.notes like 'Cobertura:%' or private.shift_cut(sh.id) >= private.arrival_from(sh.starts_at) order by sh.id) x;
