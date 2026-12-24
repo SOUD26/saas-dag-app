@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_about.dart';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
@@ -786,7 +787,7 @@ class _AlertSheetState extends State<_AlertSheet> {
                 coverState: a.coverState,
                 alertId: a.id, title: title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
           ],
-          if (a.guardId != null) ...[
+          if (alertAboutPerson(guardId: a.guardId, source: a.source)) ...[
             const SizedBox(height: 14),
             Builder(builder: (ctx) {
               final unread = AlertLive.instance.unreadOf(a.id);
@@ -794,9 +795,13 @@ class _AlertSheetState extends State<_AlertSheet> {
               final who = d.guardName(a.guardId);
               final label = unread > 0
                   ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'
-                  : (leaving ? 'Conversación con el guarda que entregó ($who)' : 'Abrir la conversación con el guarda');
+                  : (leaving
+                      ? 'Conversación con el guarda que entregó ($who)'
+                      : a.guardId == null
+                          ? 'Abrir la conversación del caso'
+                          : 'Abrir la conversación con el guarda');
               void open() => openAlertChat(ctx, a.id,
-                  title: title, site: d.siteName(a.siteId), onChanged: () => widget.reload());
+                  title: title, site: a.siteId == null ? null : d.siteName(a.siteId), onChanged: () => widget.reload());
               final danger = unread > 0 ? AppColors.danger : null;
               // Si el guarda ya entregó y se fue, la conversación con él es secundaria.
               return leaving
