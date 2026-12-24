@@ -636,9 +636,10 @@ begin
   select * into al from public.alerts where id = x.alerta;
   r := pg_temp.t(r, 'C17a van dos y avisa el que NO está anotado en la alerta: suena y queda en el caso (' || j::text || ')',
     v = '' and j ->> 'error' is null and pg_temp.suena(x.alerta, sup2) = n + 1
-    -- (24 dic) Juan sigue yendo a tiempo: hay un compromiso vigente, así que no sube a monitoreo ni al administrador
+    -- (24 dic) Juan sigue yendo a tiempo: hay un compromiso vigente, así que no sube a monitoreo ni al administrador.
+    -- Pero la caída de Sahir sí queda contada: si Juan tampoco llega, es la segunda (C17c)
     and pg_temp.suena(x.alerta, adm) = 0 and pg_temp.suena(x.alerta, mon) = 0
-    and (select a.case_state = 'open' and a.monitor_at is null and a.hold_fails = 0 from public.alerts a where a.id = x.alerta)
+    and (select a.case_state = 'open' and a.monitor_at is null and a.hold_fails = 1 from public.alerts a where a.id = x.alerta)
     and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Sahir avisó%no puede llegar%choqué%Sigue en camino Juan%'));
   r := pg_temp.t(r, 'C17b la alerta sigue amarilla con quien sigue en camino (' || al.severity || ' ' || al.cover_state || ' ' || al.cover_name || ')',
     al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Juan'
@@ -649,6 +650,8 @@ begin
   r := pg_temp.t(r, 'C17c avisa también el otro: ya no va nadie, vuelve a rojo y suena (' || al.severity || ' ' || al.cover_state || ')',
     al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.suena(x.alerta, sup2) = n + 2
     and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
+  r := pg_temp.t(r, 'C17d es la segunda caída de la misma alerta: le suena al administrador de una vez (caídas: ' || al.hold_fails || ')',
+    al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
 
   -- C18: van dos, el anotado en la alerta es el que avisa: la alerta pasa a mostrar al que sigue en camino.
   perform pg_temp.limpia(co);
@@ -1020,6 +1023,34 @@ begin
     v is null and (select string_agg(o.name, ',' order by o.name) from private.post_on_way(x.s, x.garita) o) = 'Juan,Mario'
     and exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.pedro and o.title like '%Ya no vaya%')
     and not exists (select 1 from public.push_outbox o where o.id not in (select id from c32) and o.user_id = x.juan and o.title like '%Ya no vaya%'));
+
+  -- C33 (24 dic): Pedro va, el puesto cierra y Pedro deja de ir. Al volver a pedir guarda sigue vacío: esa vuelta a rojo la
+  -- hace private.post_empty_check, y es un compromiso caído como los demás: la primera vez a supervisores y monitoreo, no
+  -- al administrador; si el siguiente tampoco llega, al administrador de una vez.
+  perform pg_temp.limpia(co);
+  x := pg_temp.vacio(co, sup, sup2);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  create temp table c33 on commit drop as select sp.cover_from, sp.cover_to from public.site_posts sp where sp.id = x.garita;
+  update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
+                               cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
+  update public.shifts set cancelled = true where site_id = x.s and guard_id = x.pedro;
+  perform pg_temp.relojes(); perform private.relief_tick();
+  select * into al from public.alerts a where a.id = x.alerta;
+  r := pg_temp.t(r, 'C33a con el puesto cerrado queda abierta, callada y sin contar caída (' || al.severity || ')',
+    v is null and private.case_left_alone(al) and al.hold_fails = 0 and pg_temp.suena(x.alerta, mon) = 0);
+  n := pg_temp.suena(x.alerta, sup2);
+  update public.site_posts sp set cover_from = z.cover_from, cover_to = z.cover_to from c33 z where sp.id = x.garita;
+  perform private.relief_tick(); perform private.relief_tick();
+  select * into al from public.alerts a where a.id = x.alerta;
+  r := pg_temp.t(r, 'C33b el puesto vuelve a pedir guarda y sigue vacío: roja a supervisores y monitoreo, todavía no al administrador ('
+                    || al.severity || ' ' || al.case_state || ', caídas ' || al.hold_fails || ')',
+    al.severity = 'red' and al.case_state = 'open' and al.monitor_at is not null and al.hold_fails = 1
+    and pg_temp.suena(x.alerta, sup2) = n + 1 and pg_temp.suena(x.alerta, mon) = 1 and pg_temp.suena(x.alerta, adm) = 0);
+  v := pg_temp.manda(sup, x.s, x.garita, x.juan);
+  j := pg_temp.no_llego(x.juan, (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid, 'averia');
+  select * into al from public.alerts a where a.id = x.alerta;
+  r := pg_temp.t(r, 'C33c mandan a Juan y tampoco puede: segunda caída, al administrador de una vez (caídas ' || al.hold_fails || ')',
+    v is null and j ->> 'error' is null and al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
 
   -- C11: guardar una cobertura no queda abierto a cualquiera (al cambiarle la firma había perdido el cierre de permisos).
   r := pg_temp.t(r, 'C11 private.shift_cover_do no la puede llamar un usuario directamente',

@@ -114,11 +114,14 @@ language sql immutable set search_path to '' as $$
     when private.alert_cause_over(a) then 'volvio_sola'
     when a.cover_state = 'cubierto' or a.attend_state = 'en_sitio' then 'en_sitio'
     when a.cover_state = 'tarde' or a.attend_state = 'tarde' then 'tomada_vencida'
-    when a.cover_state = 'en_camino' or a.attend_state in ('en_camino', 'a_distancia', 'tomada') then 'tomada'
+    when a.cover_state = 'en_camino' or private.attend_alive(a) then 'tomada' -- qué atención sigue viva lo dice su única dueña (PR 216)
     when private.alert_level(a) = 'yellow' then 'cuando_se_pueda'
     else 'nueva'
   end
 $$;
+
+-- La lee cualquiera que pueda leer una alerta (alert_status ya estaba abierta así): solo mira la fila que le pasan.
+grant execute on function private.attend_alive(public.alerts) to authenticated;
 
 -- ¿Algo frena la subida? ÚNICA dueña (N1). Solo frena lo que el estado único llama tomada (compromiso vigente con
 -- nombre y hora: alguien va en camino), en el sitio, volvió sola, por decidir, resuelta o cerrada. Un "Entendido", un
@@ -585,7 +588,7 @@ update public.alerts a
 -- La segunda vez en la misma alerta sube al administrador de una vez (sin ese tope, alguien diría "voy" toda la noche).
 create or replace function private.alert_hold_failed(p_alert uuid, p_note text, p_title text, p_body text,
                                                      p_actor uuid default null, p_actor_name text default null,
-                                                     p_actor_role text default null)
+                                                     p_actor_role text default null, p_held boolean default false)
 returns text language plpgsql security definer set search_path = '' as $$
 declare
   a public.alerts%rowtype;
@@ -595,6 +598,9 @@ begin
   select * into a from public.alerts x where x.id = p_alert for update;
   if a.id is null or a.case_state = 'closed' or a.resolved_at is not null then return null; end if;
   update public.alerts x set hold_fails = x.hold_fails + 1 where x.id = a.id;
+  -- Uno avisó que no llega y otro sigue yendo a tiempo: ese compromiso la sostiene, no sube. Pero la caída ya cuenta: si
+  -- el otro también falla, es la segunda en la misma alerta (Isaac, 24 dic).
+  if p_held then return private.alert_step(a); end if;
   if a.case_state = 'open' and private.alert_climbs(a) and not private.alert_cause_over(a) then
     if a.hold_fails >= 1 then
       v_to := private.alert_climb(a.id, 'admin',
@@ -624,7 +630,7 @@ begin
   end;
   return coalesce(v_to, private.alert_step(a));
 end $$;
-revoke all on function private.alert_hold_failed(uuid, text, text, text, uuid, text, text) from public, anon, authenticated;
+revoke all on function private.alert_hold_failed(uuid, text, text, text, uuid, text, text, boolean) from public, anon, authenticated;
 
 -- El reloj de los compromisos (tarea 'attend-tick'): a su hora vencida, la alerta vuelve a rojo y pasa por la dueña.
 -- Sin ventana de horas (N6).
@@ -763,6 +769,10 @@ begin
       v_n := v_n + 1;
       continue;
     end if;
+    -- p_note solo llega con un "No puedo llegar": si otro sigue yendo a tiempo, cuenta la caída y no sube.
+    if not v_red and p_note is not null then
+      perform private.alert_hold_failed(a.id, null, null, null, p_held => true);
+    end if;
     insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
     values (a.company_id, a.id, a.site_id, p_actor, coalesce(p_actor_name, 'Sistema'), coalesce(p_actor_role, 'system'),
             'timeline', left(v_text, 600));
@@ -865,6 +875,117 @@ begin
   return v_n;
 end $$;
 
+-- ─────────────────────────── 7. El puesto vacío (PR 216) ───────────────────────────
+-- Igual que en 20261223234500, salvo su único punto de subida (F7): pasa por la dueña de "compromiso caído".
+create or replace function private.post_empty_check(p_post uuid) returns boolean
+language plpgsql security definer set search_path to '' as $$
+declare
+  e record;
+  c public.alerts%rowtype;
+  v_prev public.alerts%rowtype;
+  v_just public.alerts%rowtype;
+  v_when timestamptz;
+  v_rel uuid;
+  v_key uuid;
+  v_new boolean;
+  v_quiet boolean := false;
+  v_coming boolean;
+  p record;
+begin
+  select * into e from private.post_empty(p_post);
+  c := private.post_empty_case(p_post);
+  if e.reason is null then
+    if c.id is not null then perform private.post_guard_back(p_post, c); end if;
+    return false;
+  end if;
+  if c.id is not null then
+    perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
+       from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
+    -- Ya está en rojo: suena. O dice "en camino": si quien iba ya no va, o no llegó a su hora, vuelve a rojo, suena y sube por su
+    -- dueña (private.cover_alert_sync, R17), en el reloj de las llegadas. Aquí no se toca.
+    -- Amarillo porque alguien lo atiende: tiene su plazo y su reloj (private.attend_tick). Tampoco se toca.
+    if not private.case_left_alone(c) then return false; end if;
+    -- Abierto y sin dueño: quien iba dejó de ir cuando el puesto ya no pedía guarda, y ahora el puesto pide guarda otra vez y
+    -- sigue vacío. Un caso abierto que nadie lleva no tapa la roja (R19): se decide abajo, como si no sonara.
+    v_quiet := true;
+  end if;
+  if e.reason = 'gone' then v_just := private.outside_justified(e.guard_id, p_post, e.since); end if;
+  if e.alert_at > now()
+     -- El supervisor justificó esta misma salida ("hace una ronda por la calle"): vale el plazo del sitio, igual que si cerrara la roja.
+     or e.reason = 'gone' and v_just.closed_at + make_interval(mins => private.closed_alert_minutes(v_just.site_id)) > now() then
+    return false;
+  end if;
+
+  -- El candado de submit_handover y duty_end. Si alguien está recibiendo ahora mismo, se mira en la próxima vuelta.
+  select sp.id, sp.site_id, st.company_id into p from public.site_posts sp join public.sites st on st.id = sp.site_id
+   where sp.id = p_post for update of sp skip locked;
+  if not found then return false; end if;
+  select * into e from private.post_empty(p_post);
+  if e.reason is null then return false; end if;
+
+  -- ¿Alguien va en camino a este puesto, y a tiempo (R17)? Quién va lo dice solo private.post_on_way, no lo que diga una alerta.
+  -- Si no llega a su hora, deja de contar aquí.
+  v_coming := exists (select 1 from private.post_on_way(p.site_id, p_post) o where not o.late);
+
+  -- Va a tiempo y otro aviso abierto de este puesto ya lo dice ("en camino"): no suena otra. Si no llega, ese aviso vuelve a rojo
+  -- por su dueña (private.cover_alert_sync) y aquí deja de contar.
+  if v_coming and exists (select 1 from public.alerts a where a.post_id = p_post and a.source in ('relief', 'late_start')
+                             and a.case_state <> 'closed' and a.reviewed_at is null and a.resolved_at is null and a.cover_state = 'en_camino') then
+    return false;
+  end if;
+
+  if v_quiet then
+    select a.* into c from public.alerts a where a.id = c.id for update;
+    if v_coming or not private.relief_case_open(c) or not private.case_left_alone(c) then return false; end if;
+    update public.alerts set severity = 'red', detail = e.detail where id = c.id;
+    -- Compromiso caído: lo decide su única dueña (primera vez, supervisores y monitoreo; segunda, administrador). Ella
+    -- deja la nota y suena.
+    perform private.alert_hold_failed(c.id,
+      left('Vuelve a rojo: el puesto sigue sin guarda y ya nadie va en camino. Antes decía: ' || coalesce(c.detail, c.title) || '.', 400),
+      '🔴 Puesto sin guarda', e.detail);
+    return true;
+  end if;
+
+  select a.* into v_prev from public.alerts a
+   where a.site_id = p.site_id and a.post_id = p_post and a.source in ('relief', 'late_start') and a.created_at > now() - interval '30 days'
+     and private.case_post_empty(a)
+   order by a.created_at desc, a.id desc limit 1;
+  v_when := coalesce(v_prev.closed_at, v_prev.reviewed_at, v_prev.resolved_at);
+  -- Una persona la cerró con el puesto vacío y nadie ha estado desde entonces: su cierre vale el plazo del sitio, no para siempre.
+  if v_prev.id is not null and private.closed_by_person(v_prev) and v_prev.cover_state is distinct from 'cubierto'
+     and not private.post_manned_since(p_post, e.guard_id, v_when) then
+    if now() < v_when + make_interval(mins => private.closed_alert_minutes(p.site_id)) then return false; end if;
+    -- Este mismo puesto vacío ya tuvo su roja, una persona la cerró y alguien va en camino a tiempo: no suena otra (R19). Distinto es
+    -- el puesto que queda vacío sin haber tenido alerta (el guarda se fue antes de que llegara quien iba a cubrirlo): ese hecho es
+    -- nuevo y suena, porque quien va cuenta al llegar, no al decir que va (R17).
+    if v_coming then return false; end if;
+    if v_when > now() - interval '12 hours' then v_rel := v_prev.id; end if;
+  end if;
+  v_rel := coalesce(v_rel, v_just.id);
+  -- La misma ausencia ya tuvo su alerta y esa terminó, o el guarda volvió y se fue otra vez con el caso abierto: la siguiente lleva otra
+  -- llave, una por cada vez. Con el caso abierto, alert_one_case la suma a él, lo pone en rojo y suena.
+  v_key := e.key;
+  loop
+    c := private.relief_case(v_key);
+    exit when c.id is null;
+    v_key := md5(v_key::text || '|' || c.id::text || '|' || coalesce(extract(epoch from coalesce(c.closed_at, c.reviewed_at, c.resolved_at))::bigint::text, ''))::uuid;
+  end loop;
+
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, related_alert_id)
+  values (p.company_id, p.site_id, p_post, case when e.reason <> 'cover' then e.guard_id end, 'relief', v_key, 'red', 'Puesto sin guarda',
+          coalesce(private.closed_alert_note(v_rel), '') || e.detail, v_rel)
+  on conflict (source, source_id) do nothing;
+  v_new := found;
+  c := private.relief_case(v_key);  -- la nueva, o el caso abierto del puesto al que se sumó (alert_one_case)
+  if c.id is null then return false; end if;
+  if not v_new and v_rel is not null then
+    update public.alerts set related_alert_id = v_rel where id = c.id and id <> v_rel and related_alert_id is null;
+  end if;
+  perform private.outside_to_case(g.guard_id, c.site_id, c.id, 'Su puesto quedó sin guarda: sigue en el caso "Puesto sin guarda".')
+     from private.post_guards(p_post) g where g.reception_id is not null and not g.counts;
+  return true;
+end $$;
+
 -- ───────────────────────── Lo que se quitó a propósito al reescribir (barrera de fusión) ─────────────────────────
 -- barrera: quita líneas de private.alert_status: ya no exige response_kind = 'on_way' para "tomada"; un "Entendido" posterior no deshace el compromiso de otro (N1).
 -- barrera: quita líneas de private.alert_ring_audience: monitoreo y administración ya no entran juntos al escalar; entra cada uno en su paso (private.alert_step, N3).
@@ -878,3 +999,4 @@ end $$;
 -- barrera: quita líneas de private.attend_tick: se va la ventana de 48 horas (N6) y la subida directa con aviso al administrador y a monitoreo; el compromiso caído pasa por private.alert_hold_failed (N5).
 -- barrera: quita líneas de private.cover_alert_sync: ya no pasa al administrador por su cuenta; el compromiso caído pasa por private.alert_hold_failed (N5).
 -- barrera: quita líneas de private.cover_arrival_tick: ya no escala ni avisa al administrador y a monitoreo (cover_notify 'late') por su cuenta; la primera caída suena a supervisores y monitoreo por private.alert_hold_failed (N5).
+-- barrera: quita líneas de private.post_empty_check: su nota, su sonido y su subida directa al administrador (F7) pasan a private.alert_hold_failed (N5).

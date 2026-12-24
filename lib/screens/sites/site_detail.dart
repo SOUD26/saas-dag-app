@@ -1283,7 +1283,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         _hubRow(
           icon: Icons.timer_outlined,
           title: 'Tiempos de alertas',
-          small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
+          small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales, alerta cerrada' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
         ),
