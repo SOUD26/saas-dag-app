@@ -4,6 +4,11 @@
 <!-- Se escribe ANTES de corregir: cuál es la causa, qué otras fallas salen de ella, en qué capa nace (pantalla, cola/Edge,
      SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
 
+## Diseño aprobado
+<!-- Si el PR cambia una regla de la base, alertas, pánico o turnos: la ruta del diseño (docs/disenos/<tema>.md) y el enlace a
+     cada comentario del revisor que lo aprobó ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9.
+     Si no cambia ninguna regla: "No aplica: motivo". -->
+
 ## Función dueña de la regla
 <!-- SOLO una lista o tabla, una regla por renglón, con lo ÚNICO que la decide: la función (`private.x` o `public.x`), la
      restricción, política o disparador de la base (su nombre), o el archivo de la app o del servidor (ruta completa).
@@ -47,4 +52,5 @@
 <!-- El chequeo `barrera` lee esta descripción en todo PR que toque algo más que pruebas o documentos: frena si falta una
      de las tres secciones (reglas del contrato, supuestos y decidido, otros arreglos), si está vacía, si la prueba
      nombrada no existe o si un supuesto no trae su marca. Si el PR toca la base, el servidor o la app, exige también la
-     causa, la función dueña (o restricción, política, disparador o archivo; que exista) y qué se borró. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
+     causa, la función dueña (o restricción, política, disparador o archivo; que exista) y qué se borró. Si cambia una
+     regla, exige además el diseño aprobado antes de programar. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
