@@ -24,6 +24,11 @@
 - Línea `PENDIENTE (ref)` = falla real ya conocida (`pg_temp.pend`): no rompe el chequeo y se cuenta en el resumen de `correr_todo.sh`. El PR que la arregla verá esa línea pasar a `FALLA: ya funciona…` y debe cambiar `pend(...)` por `t(...)`, para que quede vigilada.
 - Si un PR cambia quién ve qué, agrega aquí su caso con datos "viejos" (no en una empresa limpia).
 
+## Réplica de pruebas: limpieza y tope (2026-12-24)
+- `supabase/tests/replica/correr_todo.sh` deja la base migrada como molde (`replica_molde`, sin limpieza automática en sus tablas) y corre **cada prueba en una copia nueva** del molde (0,1 s). Causa medida: las pruebas se deshacen solas pero dejan filas muertas, y la limpieza automática de Postgres pasaba en medio de la prueba siguiente, anotaba "0 filas en N páginas" y el planificador creía vacías esas tablas: todo lo que seguía iba lento (el chequeo pasó de 17 min a 2 h 16 min; `turno_doble_y_supervisor_cubre.sql` de 3 min a 19, y fallaba por lenta). Un `vacuum` entre pruebas no sirve: también anota "0 filas". El guion termina con una línea que falla si la limpieza automática tocó alguna copia.
+- Tope: cada prueba tiene `TOPE_PRUEBA_S` segundos (1200 por defecto). Si lo pasa se corta y cuenta como `FALLA` (chequeo en rojo). El chequeo entero tiene 60 min. Cada `PASA` dice cuántos segundos tardó: una prueba que se acerca al tope se parte o se corrige, no se le sube el tope sin decir por qué.
+- Para repetir una prueba en local, hacerlo en una copia nueva del molde: una réplica usada muchas veces queda en ese mismo estado lento.
+
 ## Pruebas que escriben datos: SOLO en el staging (Isaac, 2026-12-19)
 - Motivo: dos simulacros a la vez saturaron la base real; un pánico real en ese momento habría recibido error.
 - `simulacro`, `maestro-guarda`, `rondas-zona` y `matriz-roles` corren contra el staging (`vculwfdymwjfekrhwiwj`). `e2e/api.js` se niega a arrancar si la dirección es la de la real. La web del simulacro y el APK de Maestro se compilan con `--dart-define=SUPABASE_URL/SUPABASE_KEY` del staging; `rondas-zona` usa https://saas-dag-staging.pages.dev.

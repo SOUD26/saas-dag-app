@@ -37,7 +37,10 @@ jobs:
   todas-las-pruebas:
     # Réplica de la base con TODAS las migraciones y todas las pruebas SQL que corren con datos propios.
     # Ya no hay pruebas omitidas: todas crean sus propios datos (omitidas.txt queda vacío por si hace falta).
+    # Tope: cada prueba tiene el suyo en correr_todo.sh (sale FALLA, en rojo). Este es el del chequeo entero, por si el
+    # guion mismo se queda pegado: GitHub lo corta y el chequeo NO queda en verde.
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16

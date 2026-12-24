@@ -212,14 +212,34 @@ begin
   return null;
 end $f$;
 -- Pasan p_min minutos para todo lo del sitio: actas, latidos y coberturas. Después corren los relojes.
+-- Un acta se guarda con el reloj real y la prueba mide con la hora en que empezó (now() no avanza en una transacción): primero
+-- se pone cada acta recién guardada en esa hora, para que "hace 8 minutos" sean 8 tarde lo que tarde la corrida.
 create function pg_temp.atras(p_site uuid, p_min int) returns void language plpgsql as $f$
 begin
+  update public.post_handovers set created_at = now(), happened_at = least(happened_at, now()) where site_id = p_site and created_at > now();
   update public.post_handovers set created_at = created_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min)
    where site_id = p_site;
-  update public.guard_presence set last_beat_at = last_beat_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min)
+  update public.guard_presence set last_beat_at = last_beat_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min),
+         outside_since = outside_since - make_interval(mins => p_min)
+   where site_id = p_site;
+  update private.cover_presence set last_fix_at = last_fix_at - make_interval(mins => p_min), outside_since = outside_since - make_interval(mins => p_min)
    where site_id = p_site;
   perform pg_temp.pasan(p_site, p_min);
   perform private.shift_rules_tick(); perform private.relief_tick(); perform private.start_tick(); perform pg_temp.relojes();
+end $f$;
+-- Lo que dice el teléfono de quien cubre: lleva p_fuera minutos fuera del sitio (null = está dentro) y p_calla sin reportar.
+create function pg_temp.telefono(u uuid, p_site uuid, co uuid, p_sup boolean, p_fuera int, p_calla int) returns void language plpgsql as $f$
+begin
+  if p_sup then
+    update private.cover_presence set last_fix_at = now() - make_interval(mins => p_calla), by_phone = true,
+           outside_since = case when p_fuera is not null then now() - make_interval(mins => p_fuera) end
+     where user_id = u;
+  else
+    delete from public.guard_presence where guard_id = u;
+    insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site, outside_since)
+    values (u, p_site, co, now() - make_interval(mins => p_calla), now() - make_interval(mins => p_calla), p_fuera is null,
+            case when p_fuera is not null then now() - make_interval(mins => p_fuera) end);
+  end if;
 end $f$;
 -- Recibe el puesto SIN SEÑAL: el toque fue hace p_min minutos y el registro entra ahora.
 create function pg_temp.recibe_tarde(quien uuid, p_post uuid, p_min int) returns text language plpgsql as $f$
@@ -1458,6 +1478,84 @@ begin
         and pg_temp.nuevos(adm, '✅ Pedro ya está en %') = case when i = 3 then 1 else 0 end
         and pg_temp.nuevos(sup, '✅ Pedro ya está en %') = case when i in (2, 4) then 1 else 0 end
         and pg_temp.nuevos(sup2, '✅ Pedro ya está en %') = 0 and pg_temp.nuevos(x.pedro, '✅ Pedro ya está en %') = 0);
+    end loop;
+  end;
+
+  -- ===== C40 (revisión, 3.ª vuelta, V1): quien llegó a cubrir y en ese momento no está (salió un rato o su teléfono calló)
+  -- no ocupa lugar, PERO cuando el relevo recibe y el puesto queda completo su cobertura termina (R17: "si un guarda recibe ESE
+  -- puesto después de él"). Si no, al volver contaba como segundo guarda en un puesto de uno, y cuando el relevo se iba la roja
+  -- "Puesto sin guarda" no sonaba. Se sigue hasta que suena la roja, con supervisor y con guarda.
+  declare
+    i int; b1 uuid; sh2 uuid; pasos text; q uuid; es_sup boolean; libre boolean; avisado boolean; cuentan int; n int; roja boolean;
+  begin
+    for i in 1..6 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      es_sup := i in (2, 4, 6);
+      q := case when es_sup then sup else x.pedro end;
+      t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C40', 20, 400);
+      select sh.guard_id into b1 from public.shifts sh where sh.id = t1;
+      insert into public.guard_sites (guard_id, site_id, company_id) values (b1, x.s, co), (x.pedro, x.s, co) on conflict do nothing;
+      pasos := coalesce(pg_temp.manda(sup, x.s, x.garita, case when es_sup then null else x.pedro end), '');
+      select o.event_id, o.shift_id into ev, sh2 from private.post_on_way(x.s, x.garita) o;
+      pasos := pasos || case when pg_temp.llega(q, sh2) like '%"ok": true%' then '' else 'no llegó' end;
+      perform pg_temp.atras(x.s, 70);
+      perform pg_temp.telefono(q, x.s, co, es_sup, case when i not in (3, 4) then 7 end, case when i in (3, 4) then 32 else 0 end);
+      -- e, f: salió y VOLVIÓ antes de que el relevo reciba: vuelve a contar y queda libre como cualquiera que ya está ahí.
+      if i > 4 then perform pg_temp.telefono(q, x.s, co, es_sup, null, 0); end if;
+      perform pg_temp.marca();
+      pasos := pasos || coalesce(pg_temp.recibe(b1, x.garita), '');
+      libre := not private.cover_open(ev);
+      avisado := pg_temp.nuevos(q, '%') >= 1;
+      -- Quien cubría vuelve al sitio; el relevo trabaja 10 minutos, entrega y se va.
+      perform pg_temp.telefono(q, x.s, co, es_sup, null, 0);
+      perform pg_temp.atras(x.s, 10);
+      perform pg_temp.telefono(q, x.s, co, es_sup, null, 0);
+      select count(distinct g.guard_id) into cuentan from private.post_guards(x.garita) g where g.counts;
+      pasos := pasos || coalesce(pg_temp.entrega(b1, x.garita), '');
+      for n in 1..4 loop
+        perform pg_temp.telefono(q, x.s, co, es_sup, null, 0);
+        delete from public.guard_presence where guard_id = b1;
+        perform pg_temp.atras(x.s, 3);
+      end loop;
+      roja := exists (select 1 from public.alerts a where a.site_id = x.s and a.title like 'Puesto sin guarda%' and a.resolved_at is null and a.severity = 'red');
+      r := pg_temp.t(r, 'C40' || (array['a puesto de uno: Pedro llegó a cubrir y salió del sitio hace 7 min', 'b puesto de uno: el supervisor llegó a cubrir y salió del sitio hace 7 min',
+          'c puesto de uno: Pedro llegó a cubrir y su teléfono lleva 32 min callado', 'd puesto de uno: el supervisor llegó a cubrir y su teléfono lleva 32 min callado',
+          'e puesto de uno: Pedro llegó a cubrir, salió 7 min y ya volvió', 'f puesto de uno: el supervisor llegó a cubrir, salió 7 min y ya volvió'])[i]
+          || '. Recibe el relevo: quien cubría queda libre (' || libre || ') y avisado (' || avisado || '); al volver cuenta uno solo en el puesto (' || cuentan
+          || '); el relevo entrega y se va: suena la roja "Puesto sin guarda" a los 12 min (' || roja || ') (' || pasos || ')',
+        pasos = '' and libre and avisado and cuentan = 1 and roja);
+    end loop;
+  end;
+
+  -- C40g, h: puesto de DOS. Quien llegó a cubrir salió un rato. Recibe UN relevo: todavía falta uno, así que su cobertura sigue
+  -- abierta (puede volver y hace falta). Recibe el SEGUNDO: el puesto quedó completo sin él y su cobertura termina.
+  declare
+    i int; b1 uuid; b2 uuid; t2 uuid; sh2 uuid; pasos text; q uuid; es_sup boolean; sigue boolean; libre boolean;
+  begin
+    for i in 1..2 loop
+      perform pg_temp.limpia(co);
+      x := pg_temp.vacio(co, sup, sup2);
+      update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
+      es_sup := i = 2;
+      q := case when es_sup then sup else x.pedro end;
+      t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C40 uno', 20, 400);
+      t2 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C40 dos', 20, 400);
+      select sh.guard_id into b1 from public.shifts sh where sh.id = t1;
+      select sh.guard_id into b2 from public.shifts sh where sh.id = t2;
+      insert into public.guard_sites (guard_id, site_id, company_id) values (b1, x.s, co), (b2, x.s, co), (x.pedro, x.s, co) on conflict do nothing;
+      pasos := coalesce(pg_temp.manda(sup, x.s, x.garita, case when es_sup then null else x.pedro end), '');
+      select o.event_id, o.shift_id into ev, sh2 from private.post_on_way(x.s, x.garita) o;
+      pasos := pasos || case when pg_temp.llega(q, sh2) like '%"ok": true%' then '' else 'no llegó' end;
+      perform pg_temp.atras(x.s, 70);
+      perform pg_temp.telefono(q, x.s, co, es_sup, 7, 0);
+      pasos := pasos || coalesce(pg_temp.recibe(b1, x.garita), '');
+      sigue := private.cover_open(ev);
+      pasos := pasos || coalesce(pg_temp.recibe(b2, x.garita), '');
+      libre := not private.cover_open(ev);
+      r := pg_temp.t(r, 'C40' || (array['g puesto de dos: Pedro llegó a cubrir y salió del sitio hace 7 min', 'h puesto de dos: el supervisor llegó a cubrir y salió del sitio hace 7 min'])[i]
+          || '. Recibe un relevo y falta otro: su cobertura sigue abierta (' || sigue || '); recibe el segundo: termina (' || libre || ') (' || pasos || ')',
+        pasos = '' and sigue and libre);
     end loop;
   end;
 
