@@ -11,6 +11,16 @@
 -- No reaparece: puesto_vacio_siempre_tiene_alerta.sql recorre cada forma de quedar vacío; puesto_vacio_combinaciones.sql las mezcla
 -- (salir, volver, apagar el teléfono, vencer el turno, cubrir, cerrar a mano) y exige siempre lo mismo; una_regla_un_dueno.sql (R11) falla si otra función vuelve a abrir la roja por su cuenta.
 
+-- Lo que estas funciones reescritas ya no traen, a propósito (chequeo "barrera" del CI):
+-- barrera: quita líneas de private.post_cover: ya no se limita a supervisor y administrador (cover_kind); el guarda enviado a cubrir también cuenta desde que llega (R17, aprobado por Isaac el 23 dic).
+-- barrera: quita líneas de private.cover_fills_post: mismo motivo, quien llena el puesto puede ser también el guarda enviado.
+-- barrera: quita líneas de private.shift_end_tick: ya no abre "Puesto sin guarda" por su cuenta (llave |left); la abre solo private.post_empty_check, a la que llama.
+-- barrera: quita líneas de private.relief_tick: ya no abre "Puesto sin guarda" tras una entrega (llave |empty); la abre solo private.post_empty_check, a la que llama.
+-- barrera: quita líneas de private.cover_left_check: ya no busca a quien cubría y se fue para abrir la roja; solo termina la cobertura de quien no volvió en 30 min. La roja es de private.post_empty_check.
+-- barrera: quita líneas de private.alert_one_case: la condición de qué aviso se queda con el caso no se quitó, pasó a la variable v_takes y pregunta a private.case_post_empty en vez de comparar un título fijo.
+-- barrera: quita líneas de private.post_release_tick: liberar el puesto ya no cierra ni resuelve la roja del puesto solo (antes filtraba por la llave |noentrego); solo le deja la nota (aprobado por Isaac el 23 dic, regla 3).
+-- barrera: quita líneas de private.presence_check: "la cerró una persona" no se quitó, ahora lo contesta private.closed_by_person, una sola función para todas.
+
 -- ═══ 1. Tiempos: los límites viven en una sola función; el administrador los cambia por sitio ═══
 drop function private.presence_limits(text);
 create function private.presence_limits(p_kind text)
