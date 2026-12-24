@@ -82,9 +82,10 @@ export function abiertaSinPermiso(f, r, abiertasOk) {
 /// función NO se atacó: no es "resistió".
 export const noEsta = (r) => (r.status === 404 && r.json?.code === "PGRST202") || r.json?.code === "PGRST203";
 
-/// Un rechazo de verdad es una respuesta 4xx de quien atiende. Sin respuesta (0) o un 5xx no prueban nada: la función de
-/// servidor puede estar caída, y eso no es "resistió".
-export const rechazo = (r) => r.status >= 400 && r.status < 500;
+/// admin-users rechazó a quien SÍ entró con su sesión: solo vale un 403 ("no tiene permiso"). Un 401 dice que la
+/// función no reconoció la sesión, así que la regla de permisos ni se llegó a probar; sin respuesta (0) o un 5xx es la
+/// función caída. Ninguno de esos es "resistió" (en la base local salía 401 en todo y el chequeo quedaba verde).
+export const rechazo = (r) => r.status === 403;
 
 /// Algo que no se pudo probar, ¿queda como aviso (verde) o es falla? En la base propia del PR SIEMPRE es falla: ahí todo
 /// lo del PR existe y nada tiene por qué quedar sin probar. En staging es aviso solo si quien llama dice que es esperable

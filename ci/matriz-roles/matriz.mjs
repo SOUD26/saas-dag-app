@@ -327,18 +327,20 @@ async function jwtOf(u) { // la sesión puede vencer: renovar
 
 // ---------- 6. admin-users ----------
 {
+  // Qué contestó la función (su propio texto de error, corto): sin esto un 401 y un 403 se leen igual en el informe.
+  const dijo = (r) => `(${String(r.json?.error ?? r.json?.message ?? r.json?.msg ?? "").replace(/[^\p{L}\p{N} .,:]/gu, "").slice(0, 60)})`;
   const adm = users["A.company_admin"], g = users["A.guard"];
   await jwtOf(adm); await jwtOf(g);
   const mk = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "create_user", role: "guard", company_id: B.company, full_name: "Intruso", username: "intruso_" + randomBytes(3).toString("hex"), password: rnd() } });
-  add("6 admin-users", "admin de A crea un guarda en la empresa B", rechazo(mk), `respuesta ${mk.status}`);
+  add("6 admin-users", "admin de A crea un guarda en la empresa B", rechazo(mk), `respuesta ${mk.status} ${dijo(mk)}`);
   const rp = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: adm.jwt, body: { action: "reset_password", user_id: B.admin, password: rnd() } });
   const sigue = await http("POST", "/auth/v1/token?grant_type=password", { key: AN, body: { email: users["B.company_admin"].email, password: users["B.company_admin"].password } });
-  add("6 admin-users", "admin de A cambia la clave del admin de B", rechazo(rp) && sigue.ok, `respuesta ${rp.status}; el admin de B ${sigue.ok ? "sigue entrando con su clave" : "YA NO ENTRA"}`);
+  add("6 admin-users", "admin de A cambia la clave del admin de B", rechazo(rp) && sigue.ok, `respuesta ${rp.status} ${dijo(rp)}; el admin de B ${sigue.ok ? "sigue entrando con su clave" : "YA NO ENTRA"}`);
   const gk = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: g.jwt, body: { action: "create_user", role: "company_admin", company_id: co.A, full_name: "Ascenso", email: `ascenso-${randomBytes(3).toString("hex")}@staging.example.com`, password: rnd() } });
-  add("6 admin-users", "un guarda crea un administrador (en su propia empresa)", rechazo(gk), `respuesta ${gk.status}`);
+  add("6 admin-users", "un guarda crea un administrador (en su propia empresa)", rechazo(gk), `respuesta ${gk.status} ${dijo(gk)}`);
   const gr = await http("POST", "/functions/v1/admin-users", { key: AN, jwt: g.jwt, body: { action: "reset_password", user_id: users["A.company_admin"].id, password: rnd() } });
   const adm2 = await http("POST", "/auth/v1/token?grant_type=password", { key: AN, body: { email: adm.email, password: adm.password } });
-  add("6 admin-users", "un guarda cambia la clave de su administrador", rechazo(gr) && adm2.ok, `respuesta ${gr.status}`);
+  add("6 admin-users", "un guarda cambia la clave de su administrador", rechazo(gr) && adm2.ok, `respuesta ${gr.status} ${dijo(gr)}`);
 }
 
 // ---------- 7. freno de intentos (solo tras publicar las funciones nuevas) ----------

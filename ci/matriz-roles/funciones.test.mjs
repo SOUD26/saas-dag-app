@@ -74,8 +74,7 @@ test("en staging, sin comprobar es aviso solo si era esperable", () => {
   assert.equal(soloAviso(false, true), true);
   assert.equal(soloAviso(false, false), false);
 });
-test("una función de servidor caída o que no contesta no cuenta como rechazo", () => {
-  for (const status of [0, 500, 502, 503]) assert.equal(rechazo({ status }), false);
-  for (const status of [400, 401, 403]) assert.equal(rechazo({ status }), true);
-  assert.equal(rechazo({ status: 200 }), false);
+test("admin-users: solo un 403 cuenta como rechazo; caída o sesión no reconocida, no", () => {
+  for (const status of [0, 401, 400, 500, 502, 503, 200]) assert.equal(rechazo({ status }), false);
+  assert.equal(rechazo({ status: 403 }), true);
 });
