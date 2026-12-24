@@ -568,6 +568,7 @@ declare
   v_key uuid;
   v_new boolean;
   v_quiet boolean := false;
+  v_coming boolean;
   p record;
 begin
   select * into e from private.post_empty(p_post);
@@ -589,10 +590,7 @@ begin
   if e.reason = 'gone' then v_just := private.outside_justified(e.guard_id, p_post, e.since); end if;
   if e.alert_at > now()
      -- El supervisor justificó esta misma salida ("hace una ronda por la calle"): vale el plazo del sitio, igual que si cerrara la roja.
-     or e.reason = 'gone' and v_just.closed_at + make_interval(mins => private.closed_alert_minutes(v_just.site_id)) > now()
-     -- Alguien va en camino a este puesto y a tiempo (R17): no suena otra, aunque una persona haya cerrado el caso por el que iba.
-     -- Quién va lo dice solo private.post_on_way, no lo que diga una alerta. Si no llega a su hora, deja de contar aquí.
-     or exists (select 1 from public.site_posts sp cross join lateral private.post_on_way(sp.site_id, sp.id) o where sp.id = p_post and not o.late) then
+     or e.reason = 'gone' and v_just.closed_at + make_interval(mins => private.closed_alert_minutes(v_just.site_id)) > now() then
     return false;
   end if;
 
@@ -603,9 +601,20 @@ begin
   select * into e from private.post_empty(p_post);
   if e.reason is null then return false; end if;
 
+  -- ¿Alguien va en camino a este puesto, y a tiempo (R17)? Quién va lo dice solo private.post_on_way, no lo que diga una alerta.
+  -- Si no llega a su hora, deja de contar aquí.
+  v_coming := exists (select 1 from private.post_on_way(p.site_id, p_post) o where not o.late);
+
+  -- Va a tiempo y otro aviso abierto de este puesto ya lo dice ("en camino"): no suena otra. Si no llega, ese aviso vuelve a rojo
+  -- por su dueña (private.cover_alert_sync) y aquí deja de contar.
+  if v_coming and exists (select 1 from public.alerts a where a.post_id = p_post and a.source in ('relief', 'late_start')
+                             and a.case_state <> 'closed' and a.reviewed_at is null and a.resolved_at is null and a.cover_state = 'en_camino') then
+    return false;
+  end if;
+
   if v_quiet then
     select a.* into c from public.alerts a where a.id = c.id for update;
-    if not private.relief_case_open(c) or c.severity = 'red' or c.cover_state is not distinct from 'en_camino' then return false; end if;
+    if v_coming or not private.relief_case_open(c) or c.severity = 'red' or c.cover_state is not distinct from 'en_camino' then return false; end if;
     update public.alerts set severity = 'red', detail = e.detail where id = c.id;
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline',
@@ -627,6 +636,10 @@ begin
   if v_prev.id is not null and private.closed_by_person(v_prev) and v_prev.cover_state is distinct from 'cubierto'
      and not private.post_manned_since(p_post, e.guard_id, v_when) then
     if now() < v_when + make_interval(mins => private.closed_alert_minutes(p.site_id)) then return false; end if;
+    -- Este mismo puesto vacío ya tuvo su roja, una persona la cerró y alguien va en camino a tiempo: no suena otra (R19). Distinto es
+    -- el puesto que queda vacío sin haber tenido alerta (el guarda se fue antes de que llegara quien iba a cubrirlo): ese hecho es
+    -- nuevo y suena, porque quien va cuenta al llegar, no al decir que va (R17).
+    if v_coming then return false; end if;
     if v_when > now() - interval '12 hours' then v_rel := v_prev.id; end if;
   end if;
   v_rel := coalesce(v_rel, v_just.id);
