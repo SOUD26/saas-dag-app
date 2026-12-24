@@ -174,6 +174,17 @@ begin
   n := private.alarm_repeat_tick();
   r := pg_temp.t(r, 'D6 ya arriba, la repetición le suena a los tres pasos',
     pg_temp.who(e, $q$o.dedupe_key like 'alert_ring:%'$q$) = 'Admin,Monitoreo,Sahir,Supervisor 2');
+  -- El reloj pasa cada minuto: si cada paso contara desde que lo vio, al administrador le sonaría a los 20 y no a los 18.
+  f := pg_temp.al(co, s, 'red', 'Roja vista medio minuto tarde');
+  update public.alerts set created_at = now() - interval '8 minutes 30 seconds', step_at = null where id = f;
+  n := private.case_escalate_tick();
+  r := pg_temp.t(r, 'D10 el paso de monitoreo corre desde que tocaba (minuto 8), no desde que lo vio el reloj: al administrador, 18 desde que nació',
+    (select monitor_at is not null and step_at = created_at + interval '8 minutes' from public.alerts where id = f));
+  f := pg_temp.al(co, s, 'red', 'Roja vista una hora tarde');
+  update public.alerts set created_at = now() - interval '1 hour', step_at = null where id = f;
+  n := private.case_escalate_tick();
+  r := pg_temp.t(r, 'D11 si el reloj estuvo parado, monitoreo tiene su tiempo: no se le descuenta más de un minuto',
+    (select monitor_at is not null and case_state = 'open' and step_at = now() - interval '1 minute' from public.alerts where id = f));
   f := pg_temp.al(co, s, 'orange', 'Naranja que nadie atiende');
   perform pg_temp.hace(f, 15);
   n := private.case_escalate_tick();

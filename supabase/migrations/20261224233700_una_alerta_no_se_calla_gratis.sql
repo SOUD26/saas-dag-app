@@ -207,7 +207,14 @@ begin
                    else 'Sin supervisor asignado a este sitio. Pasó a monitoreo.' end;
     v_title := '⏱ Supervisor sin responder (' || v_min || ' min): ';
     v_body := case when v_has_sup then 'El supervisor no se ha comprometido. Atiéndala usted.' else 'Sitio sin supervisor. Atiéndala usted.' end;
-    update public.alerts x set monitor_at = now(), step_at = now() where x.id = a.id;
+    -- Por reloj, el paso nuevo corre desde que tocaba subir y no desde que el reloj lo vio (pasa cada minuto): así los atrasos no
+    -- se suman y la hora que promete la pantalla se cumple. A lo más un minuto: si el reloj estuvo parado, monitoreo tiene su tiempo.
+    update public.alerts x
+       set monitor_at = now(),
+           step_at = case when p_quiet then now()
+                          else least(now(), greatest(now() - interval '1 minute',
+                                                     coalesce(a.step_at, a.created_at) + make_interval(mins => v_min))) end
+     where x.id = a.id;
   else
     v_note := case when v_from = 'monitoreo' then 'Monitoreo sin responder: nadie se comprometió con hora en ' || v_min || ' minutos. Pasó al administrador.'
                    when v_skip and v_has_sup then 'Supervisor sin responder: nadie se comprometió con hora en ' || v_min
