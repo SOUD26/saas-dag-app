@@ -3,8 +3,8 @@
 # levanta: la usan simulacro-local y matriz-local. Nunca toca staging ni la real.
 #
 # Uso: JWT_EXP=<segundos> [CON_FUNCIONES=1] ci/supabase-local.sh
-#   CON_FUNCIONES=1  también sirve las funciones de servidor del PR (supabase/functions), con la misma bandera de
-#                    verificación de JWT con que se publican (la dice ci/publicar-funciones.sh, no se repite aquí).
+#   CON_FUNCIONES=1  también sirve las funciones de servidor del PR (supabase/functions), sin la verificación de JWT de
+#                    la puerta de entrada (abajo dice por qué).
 # Deja las direcciones y llaves de ESTA base en /tmp/sb.env (API_URL, DB_URL, ANON_KEY, SERVICE_ROLE_KEY).
 set -euo pipefail
 JWT_EXP="${JWT_EXP:-3600}"
@@ -15,9 +15,14 @@ sed -i "s/^jwt_expiry = .*/jwt_expiry = ${JWT_EXP}/; s/^major_version = .*/major
 grep -nE "jwt_expiry|major_version" supabase/config.toml
 fuera="studio,imgproxy,logflare,vector,mailpit,postgres-meta,supavisor"
 if [ "${CON_FUNCIONES:-}" = 1 ]; then
-  SOLO_LISTAR=1 bash ci/publicar-funciones.sh local | awk '/--no-verify-jwt/ {print $4}' | while read -r n; do
-    printf '\n[functions.%s]\nverify_jwt = false\n' "$n" >> supabase/config.toml
-    echo "Sin verificación de JWT (como al publicarla): $n"
+  # La puerta de entrada local no sabe verificar las sesiones que emite el Auth local: a una sesión buena le contesta
+  # 401 "Invalid JWT" antes de llegar a la función (visto en matriz-local, 2026-12-24). Con eso ninguna regla de permisos
+  # de la función se probaba. Aquí se apaga para todas: cada función valida la sesión por sí misma (admin-users con
+  # auth.getUser), y eso es lo que se ataca. Lo que NO se prueba aquí es esa puerta de la nube; la bandera con que se
+  # publica cada función la sigue diciendo ci/publicar-funciones.sh.
+  for d in supabase/functions/*/; do
+    [ -f "${d}index.ts" ] || continue
+    printf '\n[functions.%s]\nverify_jwt = false\n' "$(basename "$d")" >> supabase/config.toml
   done
 else
   fuera="$fuera,edge-runtime"
