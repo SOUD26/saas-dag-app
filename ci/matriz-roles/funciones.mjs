@@ -91,3 +91,33 @@ export const rechazo = (r) => r.status === 403;
 /// lo del PR existe y nada tiene por qué quedar sin probar. En staging es aviso solo si quien llama dice que es esperable
 /// (`esperable`: p. ej. la función es de un PR que aún no llegó al staging).
 export const soloAviso = (local, esperable) => esperable && !local;
+
+// ---------- catálogo leído del texto de las migraciones (modo staging) ----------
+/// Las funciones de `public` que quedan después de todas las migraciones: { nombre: [{ name, type }] }, con los parámetros
+/// de la última definición. Una función que una migración posterior borra (`drop function`) no queda: la API contesta
+/// "no existe" y eso se leería como una función que falta en el staging (pasó con unregister_device_token, borrada el
+/// 2026-12-21). En la base local no hace falta: el catálogo sale de la base (catalogo.sql).
+export function funcionesDelTexto(sql) {
+  const funcs = {};
+  const pasos = [
+    ...[...sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)\s*\(/gi)].map((m) => ({ m, crea: true })),
+    ...[...sql.matchAll(/drop\s+function\s+(?:if\s+exists\s+)?public\.(\w+)/gi)].map((m) => ({ m, crea: false })),
+  ].sort((a, b) => a.m.index - b.m.index);
+  for (const { m, crea } of pasos) {
+    if (!crea) { delete funcs[m[1]]; continue; }
+    let i = m.index + m[0].length, d = 1, j = i;
+    while (d && j < sql.length) { d += (sql[j] === "(") - (sql[j] === ")"); j++; }
+    const parts = []; let cur = "", dd = 0;
+    for (const c of sql.slice(i, j - 1)) {
+      if (c === "(") dd++; if (c === ")") dd--;
+      if (c === "," && dd === 0) { parts.push(cur); cur = ""; } else cur += c;
+    }
+    parts.push(cur);
+    funcs[m[1]] = parts.map((p) => p.trim()).filter(Boolean).map((p) => {
+      let w = p.split(/\s+/); if (/^(in|out|inout|variadic)$/i.test(w[0])) w = w.slice(1);
+      const t = (w[1] || "text").toLowerCase();
+      return { name: w[0].replace(/"/g, ""), type: t + (/\[\]/.test(p) && !t.endsWith("[]") ? "[]" : "") };
+    });
+  }
+  return funcs;
+}

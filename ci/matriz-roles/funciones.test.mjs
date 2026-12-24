@@ -1,7 +1,7 @@
 // node --test ci/matriz-roles/   (sin staging ni claves)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BOLETO_DE_UN_USO, ID_DEL_TELEFONO, abiertaSinPermiso, filtra, llamadas, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
+import { BOLETO_DE_UN_USO, ID_DEL_TELEFONO, abiertaSinPermiso, filtra, llamadas, funcionesDelTexto, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
 
 const B = { company: "b-empresa", site: "b-sitio", guard: "b-guarda", panic: "b-panico" };
 const bIds = Object.values(B);
@@ -77,4 +77,19 @@ test("en staging, sin comprobar es aviso solo si era esperable", () => {
 test("admin-users: solo un 403 cuenta como rechazo; caída o sesión no reconocida, no", () => {
   for (const status of [0, 401, 400, 500, 502, 503, 200]) assert.equal(rechazo({ status }), false);
   assert.equal(rechazo({ status: 403 }), true);
+});
+
+// ---------- catálogo del texto (modo staging) ----------
+test("una función que una migración posterior borra no queda en el catálogo", () => {
+  const sql = `create or replace function public.vieja(p_token text) returns void language sql as $$ select 1 $$;
+    create function public.queda(p_id uuid, p_notas text[]) returns void language sql as $$ select 1 $$;
+    drop function public.vieja(text);`;
+  assert.deepEqual(Object.keys(funcionesDelTexto(sql)), ["queda"]);
+  assert.deepEqual(funcionesDelTexto(sql).queda, [{ name: "p_id", type: "uuid" }, { name: "p_notas", type: "text[]" }]);
+});
+test("si se borra y se vuelve a crear con otros parámetros, queda la nueva", () => {
+  const sql = `create function public.f(p_a text) returns void language sql as $$ select 1 $$;
+    drop function if exists public.f(text);
+    create function public.f(p_b uuid) returns void language sql as $$ select 1 $$;`;
+  assert.deepEqual(funcionesDelTexto(sql).f, [{ name: "p_b", type: "uuid" }]);
 });

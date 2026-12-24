@@ -18,7 +18,7 @@
 //  7. (solo si VERIFICAR_FRENO=1, es decir tras publicar las funciones nuevas) el freno de gate-link y resident-invite
 import { readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { abiertaSinPermiso, filtra, llamadas, llaveInventada, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
+import { abiertaSinPermiso, filtra, llamadas, llaveInventada, funcionesDelTexto, noEsta, rechazaLlave, rechazo, soloAviso } from "./funciones.mjs";
 
 const URL_ = (process.env.STG_URL || "").replace(/\/$/, "");
 const SR = process.env.STG_SERVICE_KEY || "";
@@ -61,21 +61,7 @@ const rest = (m, p, o = {}) => http(m, "/rest/v1/" + p, o);
 const sql = readdirSync(MIG).filter((f) => f.endsWith(".sql")).sort().map((f) => readFileSync(`${MIG}/${f}`, "utf8")).join("\n");
 const tables = [...new Set([...sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)(?!\.)\s*\(/gi)].map((m) => m[1]))]
   .filter((t) => !["private"].includes(t));
-const funcs = {};
-for (const m of sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)\s*\(/gi)) {
-  let i = m.index + m[0].length, d = 1, j = i;
-  while (d && j < sql.length) { d += (sql[j] === "(") - (sql[j] === ")"); j++; }
-  const parts = []; let cur = "", dd = 0;
-  for (const c of sql.slice(i, j - 1)) {
-    if (c === "(") dd++; if (c === ")") dd--;
-    if (c === "," && dd === 0) { parts.push(cur); cur = ""; } else cur += c;
-  }
-  parts.push(cur);
-  funcs[m[1]] = parts.map((p) => p.trim()).filter(Boolean).map((p) => {
-    let w = p.split(/\s+/); if (/^(in|out|inout|variadic)$/i.test(w[0])) w = w.slice(1);
-    return { name: w[0].replace(/"/g, ""), type: (w[1] || "text").toLowerCase() + (/\[\]/.test(p) ? "[]" : "") };
-  });
-}
+const funcs = funcionesDelTexto(sql);
 
 // La lista que se ataca: [{ f, args }]. En local sale de la base (cada variante por separado); en staging, del texto.
 const catalogo = process.env.CATALOGO ? JSON.parse(readFileSync(process.env.CATALOGO, "utf8")) : null;
