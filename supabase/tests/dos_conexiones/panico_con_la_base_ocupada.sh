@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
-# Prueba con VARIAS CONEXIONES A LA VEZ: el pánico queda guardado aunque la base esté ocupada (PR 6 del plan, falla H-06).
+# Prueba con CONEXIONES SEPARADAS: el pánico queda guardado aunque la base esté ocupada (PR 6 del plan, falla H-06).
 # Uso: panico_con_la_base_ocupada.sh <url de la base de pruebas>   (la llama supabase/tests/replica/correr_todo.sh al final).
-# Escribe datos de verdad (dos conexiones solo se ven entre sí lo ya guardado): SOLO en la réplica local de pruebas.
-# La base se "ocupa" a propósito de las dos formas que tumbaban un pánico, y la llamada del teléfono corre con el plazo
-# de verdad de una llamada sin sesión (3 s):
-#   O1-O7  Otra tarea tiene tomado el candado de la numeración de casos durante 6 s (un reloj lento). El pánico no
-#          espera: queda guardado, suena a la cadena y a los compañeros, y la alerta nace sin número. Al soltarse el
-#          candado, el reloj propio le pone el número. Una sola alerta, nadie suena dos veces.
-#   P1-P6  El plazo de la llamada se acaba DURANTE el segundo tiempo (el aviso a un compañero se queda esperando a otra
-#          tarea). El primer tiempo no se deshace: pánico, alerta con número y aviso a supervisor y monitoreo quedan
-#          guardados; el compañero suena después, una vez.
-#   C1-C3  La llamada se corta desde fuera en pleno segundo tiempo (lo que hace la API cuando el teléfono cuelga):
-#          igual queda guardado.
-#   K1-K2  El teléfono se va (el cliente muere) en pleno segundo tiempo: igual queda guardado y completo.
-#   L1-L2  Lo mismo que O por la puerta del guarda (la llave del teléfono, sin sesión).
+# Escribe datos de verdad (una conexión solo ve lo que otra ya CONFIRMÓ): SOLO en la réplica local de pruebas.
+# Cada medida se toma desde otra conexión: lo que cuenta es cuándo queda confirmado y cuándo lo VE otro, no el final.
+# El primer tiempo es la llamada del teléfono, con el plazo de verdad de una llamada sin sesión (3 s). El segundo tiempo
+# es OTRA transacción: en la base real la dispara pg_net al confirmar; aquí pg_net es un anotador (net.llamadas) y
+# "segundo" hace esa llamada en su propia conexión, sin sesión y con su boleto, como la haría pg_net.
+#   T1-T6  Día normal: la llamada contesta y, al instante, otra conexión ya ve el pánico, la alerta con número y la
+#          sirena de supervisor y monitoreo. El compañero suena cuando corre el segundo tiempo, una vez.
+#   B1-B8  El segundo tiempo se queda trabado (el aviso a un compañero espera a otra tarea). El primero ya está
+#          confirmado y sonando; el reintento del teléfono contesta al instante (el teléfono corta a los 6 s); numerar
+#          un caso de OTRA empresa y atender otro pánico no esperan; el segundo tiempo suelta a los 2 s y el reloj lo
+#          termina al destrabarse: el compañero suena una vez.
+#   P1-P3  Al segundo tiempo se le acaba el plazo: no deshace nada del primero y lo termina el reloj.
+#   C1-C2  Al segundo tiempo lo cancelan desde fuera: igual.
+#   K1-K2  Al segundo tiempo le matan la conexión (pg_terminate_backend): igual.
+#   A1-A2  Alguien atiende el pánico mientras el segundo tiempo calcula a quién le suena: atender no espera y la
+#          sirena del compañero, que saldría después de atendido, no sale.
+#   O1-O7  Otra tarea tiene tomado el candado de la numeración 6 s (un reloj lento). El pánico no espera: contesta,
+#          queda confirmado y sonando, con la alerta sin número. El segundo tiempo hace sonar al compañero sin esperar
+#          el número; al soltarse el candado, el reloj se lo pone. Una sola alerta, nadie suena dos veces.
 #   V1     Un pánico que lleva más de un minuto a medias aparece en la lista de fallos del servidor.
-# Con el código anterior (una sola operación) O, P, C y L fallan: el pánico no queda guardado. (K ya pasaba: sin plazo y
-# sin corte, la base termina sola; se deja para que siga pasando.)
+#   R1-R3  El reloj con varios a medias no retiene la numeración mientras calcula avisos.
+#   L1-L3  Lo mismo que O por la puerta del guarda (la llave del teléfono, sin sesión).
+# Con el código anterior (una sola operación) O y L fallan: el pánico no queda guardado.
 set -u
 DB="${1:?falta la url de la base}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -90,74 +97,162 @@ guardado() { uno "exists (select 1 from public.panic_events where id = '$1')"; }
 alertas() { q -c "select count(*) from public.alerts where source = 'panic' and source_id = '$1'"; }
 numero() { uno "exists (select 1 from public.alerts where source = 'panic' and source_id = '$1' and case_no is not null)"; }
 pendiente() { uno "exists (select 1 from private.panic_todo where event_id = '$1')"; }
+disparos() { q -c "select count(*) from net.llamadas where url like '%/rest/v1/rpc/panic_finish_call' and body ->> 'p_event' = '$1'"; }
+# El segundo tiempo de ese pánico, como lo haría pg_net: otra conexión, sin sesión, con el boleto del último disparo.
+# $2 = plazo (la API aplica el que la función declara, 8 s). Sale t, f o el error.
+segundo() {
+  local tk; tk="$(q -c "select body ->> 'p_ticket' from net.llamadas where url like '%/rest/v1/rpc/panic_finish_call' and body ->> 'p_event' = '$1' order by id desc limit 1")"
+  psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|FATAL|^[tf]$|server closed" | head -1
+select set_config('request.jwt.claims', json_build_object('role', 'anon')::text, false);
+set role anon;
+set statement_timeout = '${2:-8s}';
+select public.panic_finish_call('$tk', '$1') /* segundo $1 */;
+SQL
+}
+pid_segundo() { q -c "select pid from pg_stat_activity where datname = current_database() and query like '%/* segundo $1 */%' and pid <> pg_backend_pid() limit 1"; }
+nuevo() { q -c "select gen_random_uuid()"; }
+
+# ── T. Día normal ──
+P="$(nuevo)"
+t0=$(ahora); out="$(panico "$P" 3s)"; t1=$(ahora)
+t "T1 la llamada contesta enseguida  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+t "T2 al contestar, otra conexión ya ve el pánico, una alerta con número y la sirena de supervisor y monitoreo" "$([ "$(guardado "$P")" = 1 ] && [ "$(alertas "$P")" = 1 ] && [ "$(numero "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && echo 1 || echo 0)"
+t "T3 ... el compañero es del segundo tiempo: anotado y disparado una vez" "$([ "$(sirenas "$P" "$B")" = 0 ] && [ "$(pendiente "$P")" = 1 ] && [ "$(disparos "$P")" = 1 ] && echo 1 || echo 0)"
+t0=$(ahora); out="$(segundo "$P")"; t1=$(ahora)
+t "T4 el segundo tiempo hace sonar al compañero, una vez, y no deja nada pendiente  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = t ] && [ "$(sirenas "$P" "$B")" = 1 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
+t "T5 ... sin tocar lo del primero: una alerta y una sirena por persona" "$([ "$(alertas "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && echo 1 || echo 0)"
+t0=$(ahora); out="$(panico "$P" 3s)"; t1=$(ahora)
+t "T6 el reintento de un pánico completo contesta enseguida y no dispara nada  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && [ "$(disparos "$P")" = 1 ] && menos "$(seg "$t0" "$t1")" 1)"
+P0="$P"
+
+# ── B. El segundo tiempo se queda trabado ──
+OTRO="$(nuevo)"; panico "$OTRO" 3s >/dev/null   # otro pánico abierto, para atenderlo mientras tanto
+P="$(nuevo)"
+estorbo "$P" 6; ES=$!; sleep 0.7
+t0=$(ahora); out="$(panico "$P" 3s)"; t1=$(ahora)
+segundo "$P" > "$TMP/b.out" & SG=$!
+sleep 1
+t "B1 con el segundo tiempo trabado, la llamada contestó enseguida  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+t "B2 ... y otra conexión ya ve el pánico, la alerta con número y la sirena de supervisor y monitoreo (no espera al segundo)" "$([ "$(guardado "$P")" = 1 ] && [ "$(numero "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && [ "$(sirenas "$P" "$B")" = 0 ] && echo 1 || echo 0)"
+t "B3 ... el segundo tiempo de verdad está trabado en este momento" "$([ -n "$(pid_segundo "$P")" ] && echo 1 || echo 0)"
+t0=$(ahora); out="$(panico "$P" 3s)"; t1=$(ahora)
+t "B4 el reintento del teléfono contesta enseguida aunque el segundo tiempo siga trabado  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+t0=$(ahora); out="$(q -c "begin; set local statement_timeout = '3s'; select private.next_case_no('$CO2') is not null; rollback;" | tail -1)"; t1=$(ahora)
+t "B5 numerar un caso de OTRA empresa no espera a este pánico  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = t ] && menos "$(seg "$t0" "$t1")" 1)"
+t0=$(ahora); out="$(psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
+select set_config('request.jwt.claims', json_build_object('sub', '$SUP', 'role', 'authenticated')::text, false);
+set role authenticated;
+set statement_timeout = '3s';
+select 'ok' from public.attend_panic('$OTRO');
+SQL
+)"; t1=$(ahora)
+t "B6 atender OTRO pánico tampoco espera  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+wait $SG; out="$(cat "$TMP/b.out")"
+t "B7 el segundo tiempo no se queda esperando: a los 2 s suelta, sin deshacer nada, y lo deja anotado  [$out]" "$([ "$out" = f ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && [ "$(pendiente "$P")" = 1 ] && echo 1 || echo 0)"
+wait $ES
+q -c "select private.panic_finish_tick()" >/dev/null
+t "B8 al destrabarse, el reloj lo termina: el compañero suena una vez y no queda nada pendiente" "$([ "$(sirenas "$P" "$B")" = 1 ] && [ "$(sirenas "$P" "$SUP")" = 1 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
+
+# ── P. Al segundo tiempo se le acaba el plazo ──
+P="$(nuevo)"
+estorbo "$P" 5; ES=$!; sleep 0.7
+panico "$P" 3s >/dev/null
+out="$(segundo "$P" 1s)"
+t "P1 al segundo tiempo se le acabó el plazo  [$out]" "$(echo "$out" | grep -q "statement timeout" && echo 1 || echo 0)"
+t "P2 ... el primero sigue entero: pánico, alerta con número y sirena de supervisor y monitoreo; el compañero queda anotado" "$([ "$(guardado "$P")" = 1 ] && [ "$(numero "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && [ "$(sirenas "$P" "$B")" = 0 ] && [ "$(pendiente "$P")" = 1 ] && echo 1 || echo 0)"
+wait $ES
+q -c "select private.panic_finish_tick()" >/dev/null
+t "P3 el reloj lo termina: el compañero suena una vez y no queda nada pendiente" "$([ "$(sirenas "$P" "$B")" = 1 ] && [ "$(sirenas "$P" "$SUP")" = 1 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
+
+# ── C. Al segundo tiempo lo cancelan desde fuera ──
+P="$(nuevo)"
+estorbo "$P" 5; ES=$!; sleep 0.7
+panico "$P" 3s >/dev/null
+segundo "$P" > "$TMP/c.out" & SG=$!
+sleep 0.8; n="$(q -c "select pg_cancel_backend($(pid_segundo "$P"))")"
+wait $SG; wait $ES
+t "C1 segundo tiempo cancelado desde fuera: el primero sigue entero  [$(cat "$TMP/c.out"), cancelado: $n]" "$([ "$n" = t ] && [ "$(guardado "$P")" = 1 ] && [ "$(numero "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && [ "$(pendiente "$P")" = 1 ] && echo 1 || echo 0)"
+q -c "select private.panic_finish_tick()" >/dev/null
+t "C2 ... y el reloj lo termina" "$([ "$(sirenas "$P" "$B")" = 1 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
+
+# ── K. Al segundo tiempo le matan la conexión ──
+P="$(nuevo)"
+estorbo "$P" 5; ES=$!; sleep 0.7
+panico "$P" 3s >/dev/null
+segundo "$P" > "$TMP/k.out" & SG=$!
+sleep 0.8; n="$(q -c "select pg_terminate_backend($(pid_segundo "$P"))")"
+wait $SG; wait $ES
+t "K1 conexión del segundo tiempo terminada por el servidor: el primero sigue entero  [terminada: $n]" "$([ "$n" = t ] && [ "$(guardado "$P")" = 1 ] && [ "$(numero "$P")" = 1 ] && [ "$(sirenas "$P" "$SUP")$(sirenas "$P" "$MON")" = 11 ] && [ "$(pendiente "$P")" = 1 ] && echo 1 || echo 0)"
+q -c "select private.panic_finish_tick()" >/dev/null
+t "K2 ... y el reloj lo termina" "$([ "$(sirenas "$P" "$B")" = 1 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
+
+# ── A. Alguien lo atiende mientras el segundo tiempo calcula a quién le suena ──
+P="$(nuevo)"
+estorbo "$P" 2.5; ES=$!; sleep 0.7
+panico "$P" 3s >/dev/null
+q -c "select private.panic_finish_tick()" >/dev/null & TK=$!
+sleep 0.8
+t0=$(ahora); out="$(psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
+select set_config('request.jwt.claims', json_build_object('sub', '$SUP', 'role', 'authenticated')::text, false);
+set role authenticated;
+set statement_timeout = '3s';
+select 'ok' from public.attend_panic('$P');
+SQL
+)"; t1=$(ahora)
+t "A1 atender un pánico cuyo segundo tiempo está en marcha no espera  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+wait $ES; wait $TK
+t "A2 ... y la sirena del compañero, que iba a salir después de atendido, no sale; no queda nada pendiente" "$([ "$(sirenas "$P" "$B")" = 0 ] && [ "$(pendiente "$P")" = 0 ] && echo 1 || echo 0)"
 
 # ── O. El candado de la numeración está tomado ──
-P1="$(q -c "select gen_random_uuid()")"
+P1="$(nuevo)"
 reloj_lento 6; RL=$!; sleep 0.7
 t0=$(ahora); out="$(panico "$P1" 3s)"; t1=$(ahora)
-t "O1 con la numeración ocupada 6 s el pánico contesta sin esperar  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 2)"
-t "O2 ... queda guardado" "$(guardado "$P1")"
-t "O3 ... sonó al supervisor, a monitoreo y al compañero, una vez cada uno" "$([ "$(sirenas "$P1" "$SUP")$(sirenas "$P1" "$MON")$(sirenas "$P1" "$B")" = 111 ] && echo 1 || echo 0)"
+t "O1 con la numeración ocupada 6 s el pánico contesta sin esperar  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+t "O2 ... otra conexión ya lo ve guardado y con la sirena de supervisor y monitoreo" "$([ "$(guardado "$P1")" = 1 ] && [ "$(sirenas "$P1" "$SUP")$(sirenas "$P1" "$MON")" = 11 ] && echo 1 || echo 0)"
 t "O4 ... la alerta existe, una sola, todavía sin número, y quedó anotado lo que falta" "$([ "$(alertas "$P1")" = 1 ] && [ "$(numero "$P1")" = 0 ] && [ "$(pendiente "$P1")" = 1 ] && echo 1 || echo 0)"
+t0=$(ahora); out="$(segundo "$P1")"; t1=$(ahora)
+t "O3 el segundo tiempo hace sonar al compañero sin esperar por el número  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = f ] && [ "$(sirenas "$P1" "$B")" = 1 ] && [ "$(numero "$P1")" = 0 ] && [ "$(pendiente "$P1")" = 1 ] && menos "$(seg "$t0" "$t1")" 1)"
 # Un minuto a medias: aparece en la lista de fallos (se adelanta el reloj de esa fila; el candado sigue tomado).
 q -c "update private.panic_todo set created_at = now() - interval '2 minutes' where event_id = '$P1'" >/dev/null
-q -c "select private.panic_finish('$P1', false)" >/dev/null
-t "V1 a medias más de un minuto: aparece en la lista de fallos del servidor" "$(uno "exists (select 1 from public.app_errors where area = 'panico_a_medias' and created_at > now() - interval '1 minute')")"
+q -c "select private.panic_finish('$P1', 'todo', false)" >/dev/null
+t "V1 a medias más de un minuto: aparece en la lista de fallos del servidor" "$(uno "exists (select 1 from public.app_errors where area = 'panico_a_medias' and created_at > now() - interval '1 hour')")"
 wait $RL
 out="$(q -c "select private.panic_finish_tick()")"
-t "O5 al soltarse el candado, el reloj propio le pone el número  [$out]" "$([ "$(numero "$P1")" = 1 ] && [ "$(pendiente "$P1")" = 0 ] && echo 1 || echo 0)"
+t "O5 al soltarse el candado, el reloj le pone el número  [$out]" "$([ "$(numero "$P1")" = 1 ] && [ "$(pendiente "$P1")" = 0 ] && echo 1 || echo 0)"
 t "O6 ... sigue siendo una sola alerta y nadie sonó dos veces" "$([ "$(alertas "$P1")" = 1 ] && [ "$(sirenas "$P1" "$SUP")$(sirenas "$P1" "$MON")$(sirenas "$P1" "$B")" = 111 ] && echo 1 || echo 0)"
 out="$(panico "$P1" 3s)"
 t "O7 el reintento del teléfono contesta \"ya estaba\" y no duplica nada  [$out]" "$([ "$out" = ok ] && [ "$(alertas "$P1")" = 1 ] && [ "$(sirenas "$P1" "$SUP")" = 1 ] && echo 1 || echo 0)"
 
-# ── P. El plazo se acaba durante el segundo tiempo ──
-P2="$(q -c "select gen_random_uuid()")"
-estorbo "$P2" 6; ES=$!; sleep 0.7
-t0=$(ahora); out="$(panico "$P2" 3s)"; t1=$(ahora)
-t "P1 el plazo de 3 s se acaba en el segundo tiempo y la llamada NO da error  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && echo 1 || echo 0)"
-t "P2 ... de verdad esperó hasta el plazo (la prueba cortó en el segundo tiempo)" "$(menos 2.5 "$(seg "$t0" "$t1")")"
-t "P3 ... el pánico quedó guardado, con su alerta y su número" "$([ "$(guardado "$P2")" = 1 ] && [ "$(alertas "$P2")" = 1 ] && [ "$(numero "$P2")" = 1 ] && echo 1 || echo 0)"
-t "P4 ... y el aviso a supervisor y monitoreo también quedó" "$([ "$(sirenas "$P2" "$SUP")$(sirenas "$P2" "$MON")" = 11 ] && echo 1 || echo 0)"
-t "P5 ... el compañero todavía no, y quedó anotado" "$([ "$(sirenas "$P2" "$B")" = 0 ] && [ "$(pendiente "$P2")" = 1 ] && echo 1 || echo 0)"
-wait $ES
-q -c "select private.panic_finish_tick()" >/dev/null
-t "P6 el reloj propio hace sonar al compañero, una vez, y no queda nada pendiente" "$([ "$(sirenas "$P2" "$B")" = 1 ] && [ "$(sirenas "$P2" "$SUP")" = 1 ] && [ "$(pendiente "$P2")" = 0 ] && echo 1 || echo 0)"
-
-# ── C. La llamada se corta desde fuera en pleno segundo tiempo ──
-P3="$(q -c "select gen_random_uuid()")"
-estorbo "$P3" 6; ES=$!; sleep 0.7
-panico "$P3" "" > "$TMP/c.out" & PC=$!
-sleep 1.5
-n="$(q -c "select count(*) from (select pg_cancel_backend(pid) from pg_stat_activity where datname = current_database() and query like '%trigger_panic(''$P3''%' and pid <> pg_backend_pid()) c")"
-wait $PC; out="$(cat "$TMP/c.out")"
-t "C1 la llamada cortada en el segundo tiempo no da error  [$out, cortadas: $n]" "$([ "$out" = ok ] && [ "$n" = 1 ] && echo 1 || echo 0)"
-t "C2 ... el pánico, su alerta y el aviso a supervisor y monitoreo quedaron guardados" "$([ "$(guardado "$P3")" = 1 ] && [ "$(alertas "$P3")" = 1 ] && [ "$(sirenas "$P3" "$SUP")$(sirenas "$P3" "$MON")" = 11 ] && echo 1 || echo 0)"
-wait $ES
-q -c "select private.panic_finish_tick()" >/dev/null
-t "C3 ... y el reloj propio termina lo que faltaba" "$([ "$(sirenas "$P3" "$B")" = 1 ] && [ "$(pendiente "$P3")" = 0 ] && echo 1 || echo 0)"
-
-# ── K. El teléfono se va en pleno segundo tiempo ──
-P4="$(q -c "select gen_random_uuid()")"
-estorbo "$P4" 4; ES=$!; sleep 0.7
-( psql "$DB" -qAt >/dev/null 2>&1 <<SQL
-select set_config('request.jwt.claims', json_build_object('sub', '$A', 'role', 'authenticated')::text, false);
+# ── R. El reloj con varios a medias no retiene la numeración mientras calcula avisos ──
+PA="$(nuevo)"; PB="$(nuevo)"
+estorbo "$PB" 4; ES=$!; sleep 0.7
+panico "$PA" 3s >/dev/null; panico "$PB" 3s >/dev/null
+q -c "update public.alerts set case_no = null where source = 'panic' and source_id in ('$PA', '$PB')" >/dev/null
+q -c "select private.panic_finish_tick()" > "$TMP/r.out" & TK=$!
+sleep 1.2
+t0=$(ahora); out="$(q -c "begin; set local statement_timeout = '3s'; select private.next_case_no('$CO2') is not null; rollback;" | tail -1)"; t1=$(ahora)
+t "R1 con el reloj trabado en un aviso, numerar un caso de OTRA empresa no espera  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = t ] && menos "$(seg "$t0" "$t1")" 1)"
+t0=$(ahora); out="$(psql "$DB" -qAt -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -E "ERROR|^ok" | head -1
+select set_config('request.jwt.claims', json_build_object('sub', '$SUP', 'role', 'authenticated')::text, false);
 set role authenticated;
-select public.trigger_panic('$P4', '$S');
+set statement_timeout = '3s';
+select 'ok' from public.attend_panic('$PA');
 SQL
-) & PK=$!
-sleep 1.5; pkill -9 -P $PK psql 2>/dev/null; kill -9 $PK 2>/dev/null; wait $PK 2>/dev/null
-wait $ES; sleep 1
-t "K1 el teléfono se fue en pleno segundo tiempo: el pánico quedó guardado con su alerta y su aviso" "$([ "$(guardado "$P4")" = 1 ] && [ "$(alertas "$P4")" = 1 ] && [ "$(sirenas "$P4" "$SUP")$(sirenas "$P4" "$MON")" = 11 ] && echo 1 || echo 0)"
+)"; t1=$(ahora)
+t "R2 ... y atender el otro pánico a medias tampoco  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && menos "$(seg "$t0" "$t1")" 1)"
+wait $ES; wait $TK
 q -c "select private.panic_finish_tick()" >/dev/null
-t "K2 ... y completo: el compañero sonó una vez y no queda nada pendiente" "$([ "$(sirenas "$P4" "$B")" = 1 ] && [ "$(pendiente "$P4")" = 0 ] && echo 1 || echo 0)"
+t "R3 al final los dos quedan con número distinto y sin nada pendiente  [$(cat "$TMP/r.out")]" "$([ "$(q -c "select count(distinct case_no) from public.alerts where source = 'panic' and source_id in ('$PA', '$PB')")" = 2 ] && [ "$(pendiente "$PA")$(pendiente "$PB")" = 00 ] && echo 1 || echo 0)"
 
 # ── L. Por la puerta del guarda (la llave del teléfono, sin sesión) ──
-P5="$(q -c "select gen_random_uuid()")"
+P5="$(nuevo)"
 reloj_lento 5; RL=$!; sleep 0.7
 t0=$(ahora); out="$(panico_llave "$P5" 3s)"; t1=$(ahora)
-t "L1 con la llave y la numeración ocupada: contesta sin esperar y queda guardado  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && [ "$(guardado "$P5")" = 1 ] && [ "$(sirenas "$P5" "$SUP")$(sirenas "$P5" "$B")" = 11 ] && menos "$(seg "$t0" "$t1")" 2)"
+t "L1 con la llave y la numeración ocupada: contesta sin esperar; otra conexión lo ve guardado y sonando a la cadena  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && [ "$(guardado "$P5")" = 1 ] && [ "$(sirenas "$P5" "$SUP")$(sirenas "$P5" "$MON")" = 11 ] && menos "$(seg "$t0" "$t1")" 1)"
+t0=$(ahora); out="$(panico_llave "$P5" 3s)"; t1=$(ahora)
+t "L2 ... el reintento con la llave contesta enseguida, sin trabajar  [$out, $(seg "$t0" "$t1") s]" "$([ "$out" = ok ] && [ "$(numero "$P5")" = 0 ] && menos "$(seg "$t0" "$t1")" 1)"
 wait $RL
-out="$(panico_llave "$P5" 3s)"
-t "L2 ... y el reintento del teléfono le pone el número  [$out]" "$([ "$out" = ok ] && [ "$(numero "$P5")" = 1 ] && [ "$(alertas "$P5")" = 1 ] && [ "$(pendiente "$P5")" = 0 ] && echo 1 || echo 0)"
+segundo "$P5" >/dev/null
+t "L3 ... y el segundo tiempo lo completa: compañero, número, una sola alerta, nada pendiente" "$([ "$(sirenas "$P5" "$B")" = 1 ] && [ "$(numero "$P5")" = 1 ] && [ "$(alertas "$P5")" = 1 ] && [ "$(pendiente "$P5")" = 0 ] && echo 1 || echo 0)"
 
 echo "INFORME$r"

@@ -8,13 +8,13 @@
 -- las empresas, que un reloj lento retiene hasta terminar: el pánico esperaba detrás. (3) El camino del guarda (la llave
 -- del teléfono, sin sesión) tiene 3 s de plazo; con sesión, 8 s. En la base real un pánico tarda 0,3 s en promedio y
 -- el más largo llegó a 6,4 s.
--- Corrección: el pánico se parte por lo que cuesta y por lo que puede esperar.
---   Primer tiempo (no puede faltar; poco trabajo y sin esperar a nadie): guardar el pánico, sonar a la cadena
---   (supervisores, monitoreo y, si toca, administración), crear la alerta y anotar la bitácora.
---   Segundo tiempo (lo pesado o lo que depende de otros): sonar a los compañeros del sitio y, si el candado de la
---   numeración estaba ocupado, ponerle el número de caso. Va en la misma llamada, así que en condiciones normales nadie
---   suena más tarde que antes; si se atrasa o falla NO deshace el primero, y lo terminan el reintento del teléfono y
---   un reloj propio.
+-- Corrección: el pánico se parte por lo que cuesta y por lo que puede esperar, en DOS TRANSACCIONES.
+--   Primer tiempo (la llamada del teléfono; poco trabajo y sin esperar a nadie): guardar el pánico, sonar a la cadena
+--   (supervisores, monitoreo y, si toca, administración), anotar la bitácora y crear la alerta. Se confirma y contesta.
+--   Segundo tiempo (otra transacción, disparada al confirmar por la misma vía que ya manda los avisos: pg_net):
+--   sonar a los compañeros del sitio y, si la numeración estaba ocupada, poner el número de caso. Nada de lo que le
+--   pase puede deshacer ni atrasar el primero. Si el disparo no llega, lo terminan el reloj panic-finish y el
+--   reintento del teléfono (que solo vuelve a disparar; nunca trabaja).
 -- No cambia la firma de ninguna función que usan las apps instaladas.
 
 -- ───────────────────────── 1. Lo que le falta a un pánico ─────────────────────────
@@ -50,7 +50,8 @@ begin
 end $$;
 revoke all on function private.next_case_no(uuid, boolean) from public, anon, authenticated;
 
--- Igual que antes, salvo que la alerta de un pánico no espera por su número (lo recibe en el segundo tiempo).
+-- Igual que antes, salvo que la alerta de un pánico no espera por su número: si la numeración está ocupada nace sin
+-- él y lo recibe en el segundo tiempo.
 create or replace function private.alert_assign_case_no() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -241,10 +242,16 @@ end $$;
 revoke all on function private.panic_ring(uuid, text) from public, anon, authenticated;
 
 -- ───────────────────────── 4. El segundo tiempo ─────────────────────────
--- Única que termina un pánico a medias. Cada paso es seguro de repetir y uno que falla no deshace a los otros:
---   la primera ola que nunca salió (lo que ya reintentaba panic_admin_tick), los compañeros del sitio y el número
---   de caso. Devuelve true si ya no le falta nada. p_wait = false: no espera por el número (la llamada del teléfono).
-create or replace function private.panic_finish(p_id uuid, p_wait boolean)
+-- Corre SIEMPRE en otra transacción que la que guardó el pánico: la dispara private.panic_finish_kick al confirmar
+-- (misma vía que ya manda los avisos después de confirmar) y, de respaldo, el reloj panic-finish.
+-- Única que termina un pánico a medias. Cada paso es seguro de repetir y uno que falla no deshace a los otros.
+--   p_step 'avisos': la primera ola si nunca salió (lo que ya reintentaba panic_admin_tick) y los compañeros del sitio.
+--   p_step 'numero': el número de caso, si la alerta nació sin él. Va de último para retener la numeración lo mínimo.
+--   p_step 'todo'  : los dos, en ese orden.
+--   p_wait = false : no espera ni por la alerta ni por la numeración (el disparo: así los compañeros no suenan más
+--                    tarde por culpa de un candado; el número se lo pone el reloj, que sí espera).
+-- Devuelve true si ya no le falta nada.
+create or replace function private.panic_finish(p_id uuid, p_step text default 'todo', p_wait boolean default true)
 returns boolean
 language plpgsql security definer set search_path = ''
 as $$
@@ -254,6 +261,7 @@ declare
   a public.alerts%rowtype;
   v_no integer;
   v_err text;
+  v_numbered boolean;
 begin
   -- Si otra llamada lo está terminando en este momento, no se hace dos veces.
   select * into t from private.panic_todo where event_id = p_id for update skip locked;
@@ -262,37 +270,48 @@ begin
   end if;
   select * into e from public.panic_events where id = p_id;
 
-  -- Atendido o cerrado: ya no hay a quién hacerle sonar la primera ola.
-  if e.closed_at is null and e.attended_at is null then
-    if e.push_sent_at is null then
-      -- La cadena nunca sonó (falló al guardar). También lo reintenta panic_admin_tick: se toma la fila del pánico
-      -- y se vuelve a mirar, para que no suene dos veces si los dos relojes coinciden.
-      begin
-        select * into e from public.panic_events where id = p_id for update;
-        if e.push_sent_at is null and e.closed_at is null and e.attended_at is null then
-          perform private.panic_ring(p_id, 'first');
-        end if;
-      exception when others then
-        v_err := 'aviso a la cadena: ' || sqlerrm;
-      end;
+  if p_step in ('todo', 'avisos') then
+    -- Atendido o cerrado: ya no hay a quién hacerle sonar la primera ola.
+    if e.closed_at is null and e.attended_at is null then
+      if e.push_sent_at is null then
+        -- La cadena nunca sonó (falló al guardar). También lo reintenta panic_admin_tick: se toma la fila del pánico
+        -- y se vuelve a mirar, para que no suene dos veces si los dos relojes coinciden.
+        begin
+          select * into e from public.panic_events where id = p_id for update;
+          if e.push_sent_at is null and e.closed_at is null and e.attended_at is null then
+            perform private.panic_ring(p_id, 'first');
+          end if;
+        exception when others then
+          v_err := 'aviso a la cadena: ' || sqlerrm;
+        end;
+      end if;
+      if t.peers_at is null and v_err is null then
+        begin
+          perform private.panic_ring(p_id, 'peers');
+          -- Calcular a quién le suena tarda. Si mientras tanto alguien lo atendió o lo cerró, esa sirena llegaría
+          -- después del aviso de "ya lo atienden": se deshace solo este paso y se da por hecho.
+          if exists (select 1 from public.panic_events x
+                      where x.id = p_id and (x.attended_at is not null or x.closed_at is not null)) then
+            raise exception 'ya atendido' using errcode = 'PA001';
+          end if;
+          t.peers_at := now();
+        exception
+          when sqlstate 'PA001' then
+            t.peers_at := now();
+          when others then
+            v_err := 'aviso a los compañeros: ' || sqlerrm;
+        end;
+      end if;
+    else
+      t.peers_at := coalesce(t.peers_at, now());
     end if;
-    if t.peers_at is null and v_err is null then
-      begin
-        perform private.panic_ring(p_id, 'peers');
-        t.peers_at := now();
-      exception when others then
-        v_err := 'aviso a los compañeros: ' || sqlerrm;
-      end;
-    end if;
-  else
-    t.peers_at := coalesce(t.peers_at, now());
   end if;
 
-  begin
-    select * into a from public.alerts where source = 'panic' and source_id = p_id;
-    if found and a.case_no is null and private.alert_born_case(a) then
+  select * into a from public.alerts where source = 'panic' and source_id = p_id;
+  v_numbered := not found or a.case_no is not null or not private.alert_born_case(a);
+  if p_step in ('todo', 'numero') and not v_numbered then
+    begin
       -- Se toma la alerta antes de pedir el número, para no gastar uno si otro camino se lo puso mientras tanto.
-      -- La llamada del teléfono no espera ni por la alerta ni por la numeración.
       if p_wait then
         select * into a from public.alerts where id = a.id for update;
       else
@@ -300,22 +319,30 @@ begin
       end if;
       if not found then
         v_err := coalesce(v_err, 'número de caso: la alerta está ocupada');
-      elsif a.case_no is null then
+      elsif a.case_no is not null then
+        v_numbered := true;
+      else
         v_no := private.next_case_no(a.company_id, p_wait);
         if v_no is null then
           v_err := coalesce(v_err, 'número de caso: la numeración está ocupada');
         else
           update public.alerts set case_no = v_no where id = a.id;
+          v_numbered := true;
         end if;
       end if;
-    end if;
-  exception when others then
-    v_err := coalesce(v_err, 'número de caso: ' || sqlerrm);
-  end;
+    exception when others then
+      v_err := coalesce(v_err, 'número de caso: ' || sqlerrm);
+    end;
+  end if;
 
-  if v_err is null then
+  if t.peers_at is not null and v_numbered and v_err is null then
     delete from private.panic_todo where event_id = p_id;
     return true;
+  end if;
+  if v_err is null then
+    -- Solo se pidió una parte y salió bien: se anota y la otra parte queda para su turno.
+    update private.panic_todo set peers_at = t.peers_at where event_id = p_id;
+    return false;
   end if;
   update private.panic_todo
      set peers_at = t.peers_at, tries = tries + 1, last_try_at = now(), last_error = left(v_err, 300)
@@ -326,40 +353,80 @@ begin
   end if;
   return false;
 end $$;
-revoke all on function private.panic_finish(uuid, boolean) from public, anon, authenticated;
+revoke all on function private.panic_finish(uuid, text, boolean) from public, anon, authenticated;
 
--- El segundo tiempo dentro de la llamada del teléfono. Nada de lo que pase aquí puede deshacer el primer tiempo:
--- ni un error ni que se acabe el plazo de la llamada (57014, que "when others" no atrapa y por eso se nombra). Si el
--- plazo se acaba aquí, lo hecho en este bloque se deshace, el pánico queda guardado y lo que falta lo hace el reloj.
-create or replace function private.panic_finish_now(p_id uuid)
+-- Dispara el segundo tiempo en OTRA transacción: pg_net solo hace la llamada cuando esta transacción ya se confirmó,
+-- así que el primer tiempo ni lo espera ni se deshace por él. Misma vía y mismo candado de boleto de un solo uso que
+-- los avisos (private.push_call). p_retry: lo pide un reintento del teléfono; solo vuelve a disparar si al pánico le
+-- falta algo desde hace más de 5 s (no lee con candado: el reintento contesta al instante).
+create or replace function private.panic_finish_kick(p_id uuid, p_retry boolean default false)
 returns void
 language plpgsql security definer set search_path = ''
 as $$
+declare
+  v_auth text := 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRramdhdnFtaXlpbmhudnZja3ZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0MjQwODcsImV4cCI6MjExMDAwMDA4N30.5p8nu_MUkd73CyRmQYFqUs8PJTcznzICPehpo8PIAf0';
 begin
-  perform private.panic_finish(p_id, false);
-exception
-  when query_canceled then
-    null;
-  when others then
-    perform private.server_error('panic_finish_now', sqlerrm);
+  if p_retry and not exists (select 1 from private.panic_todo
+                              where event_id = p_id and created_at < now() - interval '5 seconds') then
+    return;
+  end if;
+  perform net.http_post(
+    url := 'https://tkjgavqmiyinhnvvckvo.supabase.co/rest/v1/rpc/panic_finish_call',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', v_auth,
+                                  'apikey', substr(v_auth, 8)),
+    body := jsonb_build_object('p_ticket', private.push_ticket('panic-finish', p_id, 'one'), 'p_event', p_id),
+    timeout_milliseconds := 8000);
+exception when others then
+  null;  -- lo que falta queda anotado en panic_todo y lo termina el reloj panic-finish
 end $$;
-revoke all on function private.panic_finish_now(uuid) from public, anon, authenticated;
+revoke all on function private.panic_finish_kick(uuid, boolean) from public, anon, authenticated;
 
--- El reloj propio: termina lo que quedó a medias (el teléfono también lo empuja en cada reintento). Aquí sí se espera
--- por el número de caso, hasta 3 s y solo una vez por vuelta: si la numeración sigue ocupada, los demás pánicos de la
--- vuelta no esperan cada uno lo mismo. Empieza por los que llevan más sin intentarse. Con la tabla vacía no hace nada.
+-- La puerta que recibe ese disparo. Sin sesión: la protege el boleto de un solo uso, que solo la base puede crear.
+-- Con el boleto malo no hace nada. Tiene su propio plazo y no espera por la numeración ni por la alerta.
+create or replace function public.panic_finish_call(p_ticket uuid, p_event uuid)
+returns boolean
+language plpgsql security definer set search_path = '' set statement_timeout = '8s' set lock_timeout = '2s'
+as $$
+begin
+  if p_ticket is null or p_event is null
+     or not public.push_ticket_use(p_ticket, 'panic-finish', p_event, 'one') then
+    return false;
+  end if;
+  return private.panic_finish(p_event, 'todo', false);
+exception when others then
+  perform private.server_error('panic_finish_call', sqlerrm);
+  return false;
+end $$;
+revoke all on function public.panic_finish_call(uuid, uuid) from public, authenticated;
+grant execute on function public.panic_finish_call(uuid, uuid) to anon;
+
+-- El reloj de respaldo: termina lo que el disparo no terminó. Dos pasadas, para que ningún pánico retenga la
+-- numeración (candado único de todas las empresas) ni una alerta mientras se calcula a quién le suena otro:
+-- primero los avisos de todos; al final, los números, que son instantáneos. Empieza por los que llevan más sin
+-- intentarse. Con la tabla vacía no hace nada.
 create or replace function private.panic_finish_tick()
 returns integer
 language plpgsql security definer set search_path = '' set lock_timeout = '3s'
 as $$
 declare
-  r record;
-  n integer := 0;
+  v_ids uuid[];
+  v_id uuid;
   v_wait boolean := true;
+  n integer := 0;
 begin
-  for r in select event_id from private.panic_todo order by last_try_at nulls first, created_at limit 50 loop
+  select coalesce(array_agg(event_id), '{}') into v_ids
+    from (select event_id from private.panic_todo order by last_try_at nulls first, created_at limit 20) q;
+  foreach v_id in array v_ids loop
     begin
-      if private.panic_finish(r.event_id, v_wait) then
+      perform private.panic_finish(v_id, 'avisos');
+    exception when others then
+      perform private.server_error('panic_finish_tick', sqlerrm);
+    end;
+  end loop;
+  foreach v_id in array v_ids loop
+    begin
+      -- Se espera por la numeración (hasta 3 s) una sola vez por vuelta: si sigue ocupada, los demás no esperan.
+      if private.panic_finish(v_id, 'numero', v_wait) then
         n := n + 1;
       else
         v_wait := false;
@@ -374,7 +441,8 @@ revoke all on function private.panic_finish_tick() from public, anon, authentica
 
 -- ───────────────────────── 5. Crear el pánico ─────────────────────────
 -- Sigue siendo la única que inserta en panic_events. Idéntica a la vigente (20261223064300) salvo: anota lo que falta
--- (panic_todo), la alerta ya no espera por su número y, al final, corre el segundo tiempo sin que pueda deshacer nada.
+-- (panic_todo), dispara el segundo tiempo (que corre aparte, cuando esto se confirme) y crea la alerta de última, sin
+-- esperar por su número. Aquí no se calcula ni se hace sonar a los compañeros: eso es del segundo tiempo.
 -- El aviso a la cadena sale al guardar (disparador trg_panic_push → panic_ring 'first'), como siempre.
 create or replace function private.panic_create(p_uid uuid, p_role public.app_role, p_site public.sites, p_post_id uuid,
   p_id uuid, p_lat double precision, p_lng double precision, p_happened_at timestamptz, p_late_reason text,
@@ -434,8 +502,8 @@ begin
   returning id into v_new;
   if v_new is null then
     if exists (select 1 from public.panic_events where id = p_id and sender_id = p_uid) then
-      -- Un reintento también empuja lo que le haya quedado a medias.
-      perform private.panic_finish_now(p_id);
+      -- Un reintento contesta al instante; si le falta algo, vuelve a disparar el segundo tiempo (aparte).
+      perform private.panic_finish_kick(p_id, true);
       return p_id;
     end if;
     raise exception 'no autorizado' using errcode = '42501';
@@ -443,6 +511,17 @@ begin
   insert into private.panic_todo (event_id) values (p_id) on conflict (event_id) do nothing;
   select * into e from public.panic_events where id = p_id;
 
+  insert into public.audit_log (company_id, actor, action, target_user, detail)
+  values (v_company, p_uid, 'panic_triggered', p_uid,
+          p_id::text || case when p_late_reason = 'sesion_cerrada' then ' (llave de pánico, sin sesión)'
+                             when p_via = 'llave' then ' (carril propio del teléfono)'
+                             when v_route then ' (en ruta)' else '' end);
+
+  -- El segundo tiempo (compañeros y, si hace falta, el número) va en otra transacción, cuando esta se confirme.
+  perform private.panic_finish_kick(p_id);
+
+  -- La alerta va de última: su número toma el candado de la numeración (sin esperar; si está ocupado, nace sin
+  -- número y se lo pone el segundo tiempo) y así lo retiene solo hasta confirmar, que es enseguida.
   insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
   values (v_company, v_site, p_post_id, case when p_role = 'guard' then p_uid end,
           'panic', p_id, 'red', 'PÁNICO',
@@ -451,23 +530,15 @@ begin
                     || case when v_has_pos then '' else ' Sin ubicación al apretar.' end
                else v_name || ' presionó el botón de pánico en ' || v_site_name end
           || case when p_late_reason = 'sesion_cerrada' then '. Llegó sin sesión: su teléfono tenía la sesión cerrada.' else '' end);
-
-  insert into public.audit_log (company_id, actor, action, target_user, detail)
-  values (v_company, p_uid, 'panic_triggered', p_uid,
-          p_id::text || case when p_late_reason = 'sesion_cerrada' then ' (llave de pánico, sin sesión)'
-                             when p_via = 'llave' then ' (carril propio del teléfono)'
-                             when v_route then ' (en ruta)' else '' end);
-
-  -- ── Segundo tiempo ──
-  perform private.panic_finish_now(p_id);
   return p_id;
 end $$;
 revoke all on function private.panic_create(uuid, public.app_role, public.sites, uuid, uuid, double precision,
   double precision, timestamptz, text, text, real, timestamptz) from public, anon, authenticated;
 
--- ───────────────────────── 6. Las puertas: un reintento empuja lo que quedó a medias ─────────────────────────
+-- ───────────────────────── 6. Las puertas: un reintento contesta al instante ─────────────────────────
 -- Las tres son idénticas a las vigentes (20261223064300 y 20261221224300) salvo una línea: cuando el pánico ya
--- estaba (reintento del teléfono), antes de contestar "ya estaba" corren su segundo tiempo si le falta.
+-- estaba (reintento del teléfono) contestan "ya estaba" sin trabajar; si a ese pánico le falta algo desde hace más
+-- de 5 s, vuelven a disparar su segundo tiempo (aparte). El teléfono corta la lectura a los 6 s: aquí no se espera nada.
 create or replace function public.trigger_panic(p_id uuid, p_site_id uuid, p_post_id uuid default null,
   p_lat double precision default null, p_lng double precision default null, p_happened_at timestamptz default null)
 returns uuid
@@ -487,7 +558,7 @@ begin
     if v_old.sender_id is distinct from v_uid then
       raise exception 'no autorizado' using errcode = '42501';
     end if;
-    perform private.panic_finish_now(p_id);
+    perform private.panic_finish_kick(p_id, true);
     return p_id;
   end if;
   if v_role = 'guard' then
@@ -530,7 +601,7 @@ begin
     perform private.panic_create(v_uid, v_role, null::public.sites, null, p_id, p_lat, p_lng, p_happened_at, null,
                                  'sesion', p_accuracy_m, p_pos_at);
   else
-    perform private.panic_finish_now(p_id);
+    perform private.panic_finish_kick(p_id, true);
   end if;
   if length(coalesce(p_track_key, '')) >= 16 then
     insert into private.panic_track_keys (event_id, key_hash)
@@ -564,7 +635,7 @@ begin
     if v_old.sender_id is distinct from t.guard_id then
       raise exception 'no autorizado' using errcode = '42501';
     end if;
-    perform private.panic_finish_now(p_id);
+    perform private.panic_finish_kick(p_id, true);
     return p_id;
   end if;
   select p.* into g from public.profiles p join public.companies c on c.id = p.company_id and c.active
@@ -598,7 +669,7 @@ alter function public.trigger_panic_ticket(text, uuid, uuid, uuid, double precis
   set statement_timeout = '8s';
 
 -- ───────────────────────── 8. El reloj ─────────────────────────
--- Cada 20 s (no coincide con los de 30 ni con los de 51 a 59 s). Con la tabla vacía es una lectura.
+-- Respaldo del disparo. Cada 20 s (no coincide con los de 30 ni con los de 51 a 59 s). Con la tabla vacía es una lectura.
 do $mig$
 begin
   if exists (select 1 from cron.job where jobname = 'panic-finish') then

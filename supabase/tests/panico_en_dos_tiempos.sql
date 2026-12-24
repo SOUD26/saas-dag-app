@@ -1,8 +1,10 @@
 -- Prueba: el pánico en dos tiempos (PR 6 del plan de arreglos, falla H-06, 2026-12-23).
 -- Antes: private.panic_create hacía todo en una operación; el aviso a los compañeros (lo caro) y el número de caso (un
 -- candado compartido) iban dentro de ella y cualquier espera deshacía el pánico entero.
--- Ahora: primer tiempo = pánico + aviso a la cadena + alerta + bitácora; segundo tiempo = compañeros + número de caso si
--- faltó, repetible y sin poder deshacer el primero. Lo que necesita dos conexiones (candado ocupado, plazo agotado,
+-- Ahora: primer tiempo = pánico + aviso a la cadena + alerta + bitácora, y se confirma solo. Segundo tiempo = compañeros
+-- + número de caso si faltó, en OTRA transacción: la dispara private.panic_finish_kick (pg_net → public.panic_finish_call)
+-- y, de respaldo, el reloj. Aquí pg_net es un anotador (net.llamadas): pg_temp.segundo hace la llamada que pg_net haría.
+-- Lo que necesita conexiones separadas (cuándo se confirma y cuándo ve otra conexión cada aviso, candado ocupado,
 -- llamada cortada) está en dos_conexiones/panico_con_la_base_ocupada.sh.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -23,6 +25,20 @@ exception when others then return sqlstate; end $f$;
 -- Cuántas sirenas de este pánico tiene esa persona en la cola.
 create function pg_temp.sirenas(ev uuid, u uuid) returns int language sql as $f$
   select count(*)::int from public.push_outbox o where o.subject_id = ev and o.kind = 'panic' and o.user_id = u $f$;
+-- Cuántas veces se disparó el segundo tiempo de este pánico.
+create function pg_temp.disparos(ev uuid) returns int language sql as $f$
+  select count(*)::int from net.llamadas l where l.url like '%/rest/v1/rpc/panic_finish_call' and l.body ->> 'p_event' = ev::text $f$;
+-- Hace la llamada que pg_net haría con el último disparo: sin sesión (anon) y con su boleto.
+create function pg_temp.segundo(ev uuid) returns boolean language plpgsql as $f$
+declare v_t uuid; v_ok boolean;
+begin
+  select (l.body ->> 'p_ticket')::uuid into v_t from net.llamadas l
+   where l.url like '%/rest/v1/rpc/panic_finish_call' and l.body ->> 'p_event' = ev::text order by l.id desc limit 1;
+  perform pg_temp.anon();
+  v_ok := public.panic_finish_call(v_t, ev);
+  reset role;
+  return v_ok;
+end $f$;
 
 do $$
 declare
@@ -32,7 +48,7 @@ declare
   co2 uuid := gen_random_uuid(); otro uuid := gen_random_uuid();
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid();
   p5 uuid := gen_random_uuid(); p6 uuid := gen_random_uuid(); p7 uuid := gen_random_uuid(); p8 uuid := gen_random_uuid();
-  uid uuid; r text := ''; v text; n int; n2 int; al public.alerts%rowtype; ok boolean;
+  uid uuid; r text := ''; v text; n int; n2 int; al public.alerts%rowtype; ok boolean; p9 uuid := gen_random_uuid(); p10 uuid := gen_random_uuid();
   tk_a text := 'llave-dos-tiempos-a';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Dos Tiempos'), (co2, 'Otra Empresa');
@@ -65,27 +81,38 @@ begin
   insert into public.company_alert_engine (company_id, new_engine) values (co, true)
   on conflict (company_id) do update set new_engine = true;
 
-  -- ===== 1. En condiciones normales todo queda hecho en la misma llamada =====
+  -- ===== 1. En condiciones normales: el primer tiempo deja lo esencial y dispara el segundo =====
   perform pg_temp.como(a);
   v := pg_temp.code(format('select public.trigger_panic(%L, %L)', p1, s));
   reset role;
   select * into al from public.alerts where source = 'panic' and source_id = p1;
   r := pg_temp.t(r, 'N1 el pánico queda guardado  [' || v || ']', exists (select 1 from public.panic_events where id = p1));
-  r := pg_temp.t(r, 'N2 una sola alerta, roja y con número de caso',
+  r := pg_temp.t(r, 'N2 una sola alerta, roja y con número de caso desde el primer tiempo',
     (select count(*) from public.alerts where source = 'panic' and source_id = p1) = 1 and al.severity = 'red' and al.case_no is not null);
   r := pg_temp.t(r, 'N3 sonó a la cadena: supervisor del sitio y monitoreo, una sirena cada uno',
     pg_temp.sirenas(p1, sup) = 1 and pg_temp.sirenas(p1, mon) = 1);
-  r := pg_temp.t(r, 'N4 sonó al compañero en la misma llamada, una sola sirena y con los datos de compañero',
-    pg_temp.sirenas(p1, b) = 1
+  r := pg_temp.t(r, 'N3b el primer tiempo no calcula ni hace sonar a los compañeros: lo deja anotado y dispara el segundo, una vez',
+    pg_temp.sirenas(p1, b) = 0 and exists (select 1 from private.panic_todo where event_id = p1 and peers_at is null)
+    and pg_temp.disparos(p1) = 1);
+  r := pg_temp.t(r, 'N7 quedó en la bitácora de cambios y en la del sitio, una vez',
+    (select count(*) from public.audit_log where action = 'panic_triggered' and detail like p1::text || '%') = 1
+    and (select count(*) from public.site_log where site_id = s and category = 'panico') = 1);
+  ok := pg_temp.segundo(p1);
+  r := pg_temp.t(r, 'N4 el segundo tiempo (la llamada del disparo) hace sonar al compañero, una sola sirena y con los datos de compañero',
+    ok and pg_temp.sirenas(p1, b) = 1
     and (select o.data ->> 'peer' from public.push_outbox o where o.subject_id = p1 and o.user_id = b) = '1');
   r := pg_temp.t(r, 'N5 cadena y compañeros son la MISMA vez (una sola en "A quién se avisó")',
     (select g.ring_count from private.alarm_rings g where g.subject_id = p1) = 1
     and (select count(distinct o.data ->> 'ring') from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic') = 1);
   r := pg_temp.t(r, 'N6 no le quedó nada pendiente', not exists (select 1 from private.panic_todo where event_id = p1));
-  r := pg_temp.t(r, 'N7 quedó en la bitácora de cambios y en la del sitio, una vez',
-    (select count(*) from public.audit_log where action = 'panic_triggered' and detail like p1::text || '%') = 1
-    and (select count(*) from public.site_log where site_id = s and category = 'panico') = 1);
   r := pg_temp.t(r, 'N8 a quien lo envió no le suena', pg_temp.sirenas(p1, a) = 0);
+  -- El reintento de un pánico ya completo contesta y no trabaja ni dispara nada.
+  select count(*) into n from public.push_outbox where subject_id = p1;
+  perform pg_temp.como(a);
+  v := pg_temp.code(format('select public.trigger_panic(%L, %L)', p1, s));
+  reset role;
+  r := pg_temp.t(r, 'N9 reintento de un pánico completo: contesta, sin avisos nuevos y sin disparo nuevo  [' || v || ']',
+    v = 'sin error' and (select count(*) from public.push_outbox where subject_id = p1) = n and pg_temp.disparos(p1) = 1);
 
   -- ===== 2. A quién le suena, por partes: la suma es la de siempre =====
   r := pg_temp.t(r, 'A1 la cadena no trae compañeros y los compañeros no traen a la cadena',
@@ -99,68 +126,76 @@ begin
   r := pg_temp.t(r, 'A3 sin el tercer dato, la respuesta es la de antes (quien llamaba con dos datos no cambia)',
     (select count(*) from private.panic_audience(p1, 'reopen')) = (select count(*) from private.panic_audience(p1, 'reopen', 'todos')));
 
-  -- ===== 3. El segundo tiempo quedó a medias: se termina después, sin repetir nada =====
-  -- (a) Los compañeros no alcanzaron a sonar.
+  -- ===== 3. El disparo no llegó: lo termina el respaldo, sin repetir nada =====
+  -- (a) Los compañeros no sonaron: el reloj.
   perform pg_temp.como(a);
   perform public.trigger_panic(p2, s);
   reset role;
-  delete from public.push_outbox o where o.subject_id = p2 and o.user_id = b;
-  insert into private.panic_todo (event_id) values (p2);
   select count(*) into n from public.push_outbox where subject_id = p2;
-  ok := private.panic_finish(p2, true);
-  r := pg_temp.t(r, 'M1 compañeros a medias: el reloj les hace sonar', ok and pg_temp.sirenas(p2, b) = 1);
+  n2 := private.panic_finish_tick();
+  r := pg_temp.t(r, 'M1 el disparo no llegó: el reloj hace sonar al compañero', n2 = 1 and pg_temp.sirenas(p2, b) = 1);
   r := pg_temp.t(r, 'M2 ... con el mismo número de vez, sin volver a sonar a la cadena',
     (select count(*) from public.push_outbox where subject_id = p2) = n + 1
     and (select g.ring_count from private.alarm_rings g where g.subject_id = p2) = 1
     and pg_temp.sirenas(p2, sup) = 1 and pg_temp.sirenas(p2, mon) = 1);
   r := pg_temp.t(r, 'M3 ... y ya no le queda nada pendiente', not exists (select 1 from private.panic_todo where event_id = p2));
   select count(*) into n from public.push_outbox where subject_id = p2;
-  ok := private.panic_finish(p2, true);
-  r := pg_temp.t(r, 'M4 terminarlo otra vez no hace nada', ok and (select count(*) from public.push_outbox where subject_id = p2) = n);
+  ok := private.panic_finish(p2) and not pg_temp.segundo(p2);
+  r := pg_temp.t(r, 'M4 terminarlo otra vez no hace nada, y el disparo que llega tarde tampoco',
+    ok is not null and (select count(*) from public.push_outbox where subject_id = p2) = n);
 
-  -- (b) La alerta nació sin número (la numeración estaba ocupada).
+  -- (b) La alerta nació sin número (la numeración estaba ocupada) y el disparo no llegó.
   perform pg_temp.como(a);
   perform public.trigger_panic(p3, s);
   reset role;
   update public.alerts set case_no = null where source = 'panic' and source_id = p3;
-  insert into private.panic_todo (event_id, peers_at) values (p3, now());
   select count(*) into n from public.push_outbox where subject_id = p3;
-  -- Lo empuja el reintento del teléfono, con la sesión de quien lo envió (nadie es juez de su propio pánico: poner el
-  -- número no es decidir el caso).
+  -- Reintento del teléfono a los pocos segundos: contesta y no trabaja (no pone número ni avisa ni dispara de nuevo).
   perform pg_temp.como(a);
   v := pg_temp.code(format('select public.trigger_panic(%L, %L)', p3, s));
   reset role;
+  r := pg_temp.t(r, 'M5 reintento con el segundo tiempo recién disparado: contesta sin trabajar y sin disparar otra vez  [' || v || ']',
+    v = 'sin error' and pg_temp.disparos(p3) = 1 and pg_temp.sirenas(p3, b) = 0
+    and (select case_no from public.alerts where source = 'panic' and source_id = p3) is null);
+  -- Reintento cuando ya lleva más de 5 s a medias: contesta igual de rápido y vuelve a disparar el segundo tiempo.
+  update private.panic_todo set created_at = now() - interval '10 seconds' where event_id = p3;
+  perform pg_temp.como(a);
+  v := pg_temp.code(format('select public.trigger_panic(%L, %L)', p3, s));
+  reset role;
+  r := pg_temp.t(r, 'M5b reintento con más de 5 s a medias: contesta sin trabajar y dispara el segundo tiempo de nuevo  [' || v || ']',
+    v = 'sin error' and pg_temp.disparos(p3) = 2 and pg_temp.sirenas(p3, b) = 0);
+  ok := pg_temp.segundo(p3);
   select * into al from public.alerts where source = 'panic' and source_id = p3;
-  r := pg_temp.t(r, 'M5 sin número: el reintento del teléfono se lo pone  [' || v || ']', al.case_no is not null);
-  r := pg_temp.t(r, 'M6 ... sigue siendo una sola alerta y no sonó de nuevo a nadie',
-    (select count(*) from public.alerts where source = 'panic' and source_id = p3) = 1
-    and (select count(*) from public.push_outbox where subject_id = p3) = n);
+  r := pg_temp.t(r, 'M6 ese disparo le pone el número y hace sonar al compañero; sigue siendo una sola alerta',
+    ok and al.case_no is not null and pg_temp.sirenas(p3, b) = 1
+    and (select count(*) from public.alerts where source = 'panic' and source_id = p3) = 1
+    and (select count(*) from public.push_outbox where subject_id = p3) = n + 1);
   r := pg_temp.t(r, 'M7 ... el número no se repite en la empresa',
     (select count(*) from public.alerts x where x.company_id = co and x.case_no = al.case_no) = 1);
   r := pg_temp.t(r, 'M8 ... y ya no le queda nada pendiente', not exists (select 1 from private.panic_todo where event_id = p3));
 
-  -- (c) Con la llave del teléfono (el camino del guarda): el reintento también lo empuja.
+  -- (c) Con la llave del teléfono (el camino del guarda): igual.
   perform pg_temp.anon();
   perform public.panic_lane(tk_a, p4);
   reset role;
-  delete from public.push_outbox o where o.subject_id = p4 and o.user_id = b;
-  insert into private.panic_todo (event_id) values (p4);
+  update private.panic_todo set created_at = now() - interval '10 seconds' where event_id = p4;
   perform pg_temp.anon();
   v := pg_temp.code(format('select public.panic_lane(%L, %L)', tk_a, p4));
   reset role;
-  r := pg_temp.t(r, 'M9 con la llave: el reintento hace sonar al compañero que faltaba  [' || v || ']',
-    pg_temp.sirenas(p4, b) = 1 and not exists (select 1 from private.panic_todo where event_id = p4));
+  r := pg_temp.t(r, 'M9 con la llave: guardado y con la cadena sonando; el reintento contesta y vuelve a disparar  [' || v || ']',
+    v = 'sin error' and pg_temp.sirenas(p4, sup) = 1 and pg_temp.sirenas(p4, b) = 0 and pg_temp.disparos(p4) = 2);
+  ok := pg_temp.segundo(p4);
+  r := pg_temp.t(r, 'M9b ... y ese disparo hace sonar al compañero, una vez',
+    ok and pg_temp.sirenas(p4, b) = 1 and not exists (select 1 from private.panic_todo where event_id = p4));
 
   -- (d) Alguien ya lo atiende cuando llega el segundo tiempo: a los compañeros ya no se les enciende una sirena.
   perform pg_temp.como(a);
   perform public.trigger_panic(p5, s);
   reset role;
-  delete from public.push_outbox o where o.subject_id = p5 and o.user_id = b;
-  insert into private.panic_todo (event_id) values (p5);
   perform pg_temp.como(sup);
   v := pg_temp.code(format('select public.attend_panic(%L)', p5));
   reset role;
-  ok := private.panic_finish(p5, true);
+  ok := pg_temp.segundo(p5);
   r := pg_temp.t(r, 'M10 atender un pánico a medias funciona y queda en su alerta  [' || v || ']',
     (select attended_by from public.panic_events where id = p5) = sup
     and (select attend_state from public.alerts where source = 'panic' and source_id = p5) is not null);
@@ -174,12 +209,27 @@ begin
   delete from public.push_outbox o where o.subject_id = p8;
   delete from private.alarm_rings g where g.subject_id = p8;
   update public.panic_events set push_sent_at = null where id = p8;
-  insert into private.panic_todo (event_id) values (p8);
-  ok := private.panic_finish(p8, true);
-  r := pg_temp.t(r, 'M12 la cadena nunca sonó: el reloj hace sonar a supervisor, monitoreo y compañero, una vez y en la misma vez',
+  ok := private.panic_finish(p8);
+  r := pg_temp.t(r, 'M12 la cadena nunca sonó: el segundo tiempo hace sonar a supervisor, monitoreo y compañero, una vez y en la misma vez',
     ok and pg_temp.sirenas(p8, sup) = 1 and pg_temp.sirenas(p8, mon) = 1 and pg_temp.sirenas(p8, b) = 1
     and (select g.ring_count from private.alarm_rings g where g.subject_id = p8) = 1
     and (select push_sent_at from public.panic_events where id = p8) is not null);
+
+  -- (f) El reloj con varios a medias: primero los avisos de todos y al final los números.
+  perform pg_temp.como(a);
+  perform public.trigger_panic(p9, s);
+  perform public.trigger_panic(p10, s);
+  reset role;
+  update public.alerts set case_no = null where source = 'panic' and source_id in (p9, p10);
+  n2 := private.panic_finish_tick();
+  r := pg_temp.t(r, 'M13 el reloj termina dos a medias en una vuelta: compañero y número a cada uno, números distintos',
+    n2 = 2 and pg_temp.sirenas(p9, b) = 1 and pg_temp.sirenas(p10, b) = 1
+    and (select count(distinct case_no) from public.alerts where source = 'panic' and source_id in (p9, p10)) = 2
+    and not exists (select 1 from private.panic_todo where event_id in (p9, p10)));
+  -- Solo una parte: los avisos no ponen número y el número no avisa.
+  r := pg_temp.t(r, 'M14 el reloj pide el número de último: la función que termina lo tiene después de los avisos',
+    (select position('panic_ring' in p.prosrc) < position('next_case_no' in p.prosrc) from pg_proc p
+      where p.pronamespace = 'private'::regnamespace and p.proname = 'panic_finish'));
 
   -- ===== 4. Los rechazos de siempre =====
   update public.profiles set active = false where id = baja;
@@ -195,19 +245,43 @@ begin
   reset role;
   r := pg_temp.t(r, 'R2 otra persona no puede "reintentar" un pánico ajeno  [' || v || ']', v = '42501');
   perform pg_temp.como(a);
-  v := pg_temp.code(format('select private.panic_finish(%L, true)', p1))
+  v := pg_temp.code(format('select private.panic_finish(%L)', p1))
        || '/' || pg_temp.code('select private.panic_finish_tick()')
        || '/' || pg_temp.code('select count(*) from private.panic_todo');
   reset role;
   r := pg_temp.t(r, 'R3 nadie con sesión toca el segundo tiempo ni su lista  [' || v || ']', v = '42501/42501/42501');
+  perform pg_temp.como(a);
+  v := pg_temp.code(format('select public.panic_finish_call(%L, %L)', gen_random_uuid(), p1))
+       || '/' || pg_temp.code(format('select private.panic_finish_kick(%L)', p1));
+  reset role;
+  r := pg_temp.t(r, 'R4 la puerta del disparo y el disparo no son para una sesión  [' || v || ']', v = '42501/42501');
+  -- Sin sesión y con un boleto inventado no hace nada; el boleto bueno sirve una sola vez y solo para su pánico.
+  perform pg_temp.como(a);
+  perform public.trigger_panic(p6, s);
+  reset role;
+  select (l.body ->> 'p_ticket')::uuid into uid from net.llamadas l where l.body ->> 'p_event' = p6::text order by l.id desc limit 1;
+  perform pg_temp.anon();
+  ok := not public.panic_finish_call(gen_random_uuid(), p6) and not public.panic_finish_call(uid, p1);
+  reset role;
+  r := pg_temp.t(r, 'R5 boleto inventado o de otro pánico: no hace nada',
+    ok and pg_temp.sirenas(p6, b) = 0 and exists (select 1 from private.panic_todo where event_id = p6));
+  perform pg_temp.anon();
+  ok := public.panic_finish_call(uid, p6);
+  n := case when public.panic_finish_call(uid, p6) then 1 else 0 end;
+  reset role;
+  r := pg_temp.t(r, 'R6 el boleto bueno termina su pánico y no sirve dos veces', ok and n = 0 and pg_temp.sirenas(p6, b) = 1);
 
   -- ===== 5. SOS en ruta (supervisor): mismo corte =====
   perform pg_temp.como(sup);
   v := pg_temp.code(format('select public.panic_route(%L)', p7));
   reset role;
   select * into al from public.alerts where source = 'panic' and source_id = p7;
-  r := pg_temp.t(r, 'S1 SOS en ruta: guardado, alerta con número, suena a monitoreo y administración, nada pendiente  [' || v || ']',
-    al.case_no is not null and al.site_id is null and pg_temp.sirenas(p7, mon) = 1 and pg_temp.sirenas(p7, adm) = 1
+  r := pg_temp.t(r, 'S1 SOS en ruta: en el primer tiempo queda guardado, con alerta numerada y sonando a monitoreo y administración  [' || v || ']',
+    al.case_no is not null and al.site_id is null and pg_temp.sirenas(p7, mon) = 1 and pg_temp.sirenas(p7, adm) = 1);
+  n := (select count(*) from public.push_outbox where subject_id = p7);
+  ok := pg_temp.segundo(p7);
+  r := pg_temp.t(r, 'S2 ... su segundo tiempo no tiene compañeros a quien sonar y no deja nada pendiente',
+    ok and (select count(*) from public.push_outbox where subject_id = p7) = n
     and not exists (select 1 from private.panic_todo where event_id = p7));
 
   -- ===== 6. Reloj, plazo y dueñas =====
@@ -227,6 +301,13 @@ begin
    where n.nspname in ('public', 'private') and p.prosrc ~* 'numeracion_casos|company_case_counter'
      and n.nspname || '.' || p.proname <> 'private.next_case_no';
   r := pg_temp.t(r, 'D4 el candado y el contador de la numeración siguen teniendo una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'D6 el primer tiempo no llama al segundo: panic_create y las puertas solo lo disparan',
+    not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                 where n.nspname in ('public', 'private') and p.prosrc ~ 'panic_finish\s*\('
+                   and p.proname not in ('panic_finish', 'panic_finish_call', 'panic_finish_tick')));
+  r := pg_temp.t(r, 'D7 la puerta del disparo tiene plazo propio (8 s) y no espera más de 2 s por un candado',
+    (select p.proconfig @> array['statement_timeout=8s', 'lock_timeout=2s'] from pg_proc p
+      where p.pronamespace = 'public'::regnamespace and p.proname = 'panic_finish_call'));
   r := pg_temp.t(r, 'D5 una alerta que no es pánico sigue naciendo con número (espera como siempre)',
     (select count(*) from pg_proc p where p.proname = 'alert_assign_case_no' and p.prosrc ~ 'new\.source <> ''panic''') = 1);
 
