@@ -399,8 +399,9 @@ Tres migraciones seguidas en el mismo PR (`docs/contrato-y-revision.md` §10). C
 - **Lo que no hace:** no hace sonar, no elige a nadie, no acepta ni rechaza una hora, no toca un pánico ni una alerta cerrada, y deja igual lo que escribe la escalera. `private.alert_commit` y `private.alert_climb` siguen siendo las dueñas.
 - **Cuánto vive:** hasta la tercera. C32 corre con las tres puestas y no lo tiene en su lista: si quedara, sale roja.
 
-**La mezcla: que no suene dos veces ni a gente de las dos reglas.** Una función vieja que llama a las nuevas podría avisar con su lista y además hacer sonar el paso. Solo pasa en dos, y en las dos la función a la que llaman lo evita hasta la tercera:
+**La mezcla: que no suene dos veces ni a gente de las dos reglas.** Una función vieja que llama a las nuevas podría avisar con su lista y además hacer sonar el paso. Lo evita, hasta la tercera, la función a la que le preguntan o le piden el aviso:
 
+- **La lista vieja de a quién le suena** (`private.alert_recipients`, que usan las rondas, los incidentes, las fotos y los avisos del relevo) contesta solo el supervisor del sitio, que es el primer paso, y deja fuera a quien esa misma acción ya le avisó. Monitoreo y administración no salen de ahí: les suena cuando la alerta llega a su paso.
 - **La foto que no se pudo tomar.** El texto viejo cambia el hecho, y eso ya hace sonar el paso, y después le avisa a quien la pidió. `private.push_enqueue` no guarda ese segundo aviso si a esa persona ya le sonó esa alerta en esa misma acción. Solo mira los avisos de foto; todo lo demás, el pánico incluido, pasa igual.
 - **Mandar a cubrir.** El texto viejo les cuenta a administración y monitoreo quién va. `private.cover_notify` ya no se lo manda a ellos, y a quien va le dice lo de ahora: a dónde y hasta qué hora lo esperan.
 
