@@ -10,6 +10,7 @@ import '../../widgets/time_field.dart';
 import '../admin/admin_data.dart' show AGuard;
 import '../admin/admin_ui.dart' show FormCard, Pill, toast;
 import '../admin/staff_file.dart' show fmtDate, parseDmy, todayDate;
+import 'shift_hours.dart';
 import 'site_data.dart';
 import 'site_region.dart';
 
@@ -56,7 +57,6 @@ class SiteFormPage extends StatefulWidget {
 const _kNone = '__none__';
 const _kNew = '__new__';
 const _kCustom = -1;
-final _timeRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 const _roundOptions = [30, 60, 90, 120, 180, 240, 360];
 const _guatemala = LatLng(14.6349, -90.5069);
 
@@ -81,6 +81,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
   bool _newClient = false;
   final _map = MapController();
   final _ctls = <String, TextEditingController>{};
+  final _schedule = <EditPost, int>{}; // horario elegido en cada puesto: uno de la lista o Personalizado
 
   bool get _isNew => widget.siteId == null;
 
@@ -155,14 +156,11 @@ class _SiteFormPageState extends State<SiteFormPage> {
     if (_s.posts.isEmpty) return 'El sitio necesita al menos un puesto.';
     for (final p in _s.posts) {
       if (p.name.trim().isEmpty) return 'Cada puesto necesita un nombre.';
-      if (!_timeRe.hasMatch(p.coverFrom) || !_timeRe.hasMatch(p.coverTo)) {
+      if (!validPostTime(p.coverFrom) || !validPostTime(p.coverTo)) {
         return 'Revisa el horario de "${p.name}": usa el formato 07:00.';
       }
-      if (p.shiftHours < 1 || p.shiftHours > 24) return 'El turno de "${p.name}" debe durar de 1 a 24 horas.';
+      if (!validShiftHours(p.shiftHours)) return 'El turno de "${p.name}" debe durar de 1 a 24 horas.';
       if (p.days.isEmpty) return 'Elige los días del puesto "${p.name}".';
-      if (p.guardsRequired > 0 && p.guardsOnDuty > p.guardsRequired) {
-        return 'En "${p.name}" la plantilla no alcanza: pide ${p.guardsOnDuty} guardas a la vez y tiene ${p.guardsRequired}.';
-      }
       for (final i in p.implements) {
         if (i.quantity < 1) return 'Revisa las cantidades del puesto "${p.name}".';
       }
@@ -612,6 +610,10 @@ class _SiteFormPageState extends State<SiteFormPage> {
             label: const Text('Agregar puesto'),
           ),
         ),
+        const Text(
+          '¿Necesita dos guardas al mismo tiempo? Agregue dos puestos, por ejemplo Garita 1 y Garita 2.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+        ),
       ],
     );
   }
@@ -631,7 +633,8 @@ class _SiteFormPageState extends State<SiteFormPage> {
   }
 
   Widget _postEditor(EditPost p) {
-    final preset = presetIndexOf(p) ?? _kCustom;
+    final preset = _schedule.putIfAbsent(p, () => presetIndexOf(p) ?? _kCustom);
+    final hoursWarning = shiftHoursWarning(p.coverFrom, p.coverTo, p.shiftHours);
     final guards = _activeGuards;
     return _box(
       key: ObjectKey(p),
@@ -666,15 +669,13 @@ class _SiteFormPageState extends State<SiteFormPage> {
             const DropdownMenuItem(value: _kCustom, child: Text('Personalizado')),
           ],
           onChanged: (v) => setState(() {
-            if (v == null || v == _kCustom) {
-              // Personalizado: se edita abajo; si coincidía con uno, se mueve un poco para que no lo tome.
-              if (presetIndexOf(p) != null) p.coverTo = p.coverTo == '06:00' ? '05:00' : '06:00';
-            } else {
-              final s = schedulePresets[v];
-              p.coverFrom = s.from;
-              p.coverTo = s.to;
-              p.shiftHours = s.hours;
-            }
+            if (v == null) return;
+            _schedule[p] = v;
+            if (v == _kCustom) return; // se edita abajo, con las mismas horas
+            final s = schedulePresets[v];
+            p.coverFrom = s.from;
+            p.coverTo = s.to;
+            p.shiftHours = s.hours;
             _ctl(p, 'from', p.coverFrom).text = p.coverFrom;
             _ctl(p, 'to', p.coverTo).text = p.coverTo;
             _ctl(p, 'hours', '${p.shiftHours}').text = '${p.shiftHours}';
@@ -705,7 +706,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
                   controller: _ctl(p, 'hours', '${p.shiftHours}'),
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'Horas/turno'),
-                  onChanged: (v) => p.shiftHours = int.tryParse(v.trim()) ?? 0,
+                  onChanged: (v) => setState(() => p.shiftHours = int.tryParse(v.trim()) ?? 0),
                 ),
               ),
             ],
@@ -713,6 +714,10 @@ class _SiteFormPageState extends State<SiteFormPage> {
           const SizedBox(height: 4),
           const Text('Si "Desde" y "Hasta" son iguales, el puesto cubre 24 horas.',
               style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          if (hoursWarning != null) ...[
+            const SizedBox(height: 6),
+            Text(hoursWarning, style: const TextStyle(color: kOrange, fontSize: 13, fontWeight: FontWeight.w600)),
+          ],
         ],
         const SizedBox(height: 12),
         const Text('Días', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -733,28 +738,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         Row(
           children: [
             const Expanded(
-              child: Text('Guardas a la vez\n(los que deben estar en el puesto)',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-            ),
-            IconButton(
-              onPressed: p.guardsOnDuty > 1 ? () => setState(() => p.guardsOnDuty--) : null,
-              icon: const Icon(Icons.remove_circle_outline_rounded),
-            ),
-            Text('${p.guardsOnDuty}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            IconButton(
-              onPressed: p.guardsOnDuty < 50 ? () => setState(() => p.guardsOnDuty++) : null,
-              icon: const Icon(Icons.add_circle_outline_rounded),
-            ),
-          ],
-        ),
-        const Text('Si hay menos, sale la alerta "Falta un guarda en el puesto".',
-            style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Plantilla del puesto\n(asignados, incluye al descansero)',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
+              child: Text('Guardas que se turnan este puesto', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             IconButton(
               onPressed: p.guardsRequired > 0 ? () => setState(() => p.guardsRequired--) : null,
@@ -766,6 +750,13 @@ class _SiteFormPageState extends State<SiteFormPage> {
               icon: const Icon(Icons.add_circle_outline_rounded),
             ),
           ],
+        ),
+        Text(
+          p.guardsRequired > 0
+              ? 'Está uno a la vez. Cuente también al descansero.'
+              : 'Con 0, este puesto no pide guarda por su horario: si queda vacío y no hay un turno cargado, '
+                  'no suena «Puesto sin guarda». Si necesita un guarda, ponga 1 o más.',
+          style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
         ),
         if (widget.asAdmin) ...[
           const SizedBox(height: 8),
