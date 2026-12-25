@@ -19,8 +19,17 @@ CRUCES="${CRUCES:-6}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 
-# Las puertas. Una puerta nueva que escriba sitios, puestos, asignaciones o turnos se agrega aquí y en cruces.hace.
-PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo"
+# Las puertas. Una puerta nueva que tome el sitio o un puesto se agrega aquí, en cruces.hace y en CUBRE. Si falta, la prueba lo
+# dice sola: saca de la propia base todas las que llegan a private.cover_lock o private.posts_lock y las compara con CUBRE.
+# Las cinco últimas (del caso) no toman ni el sitio ni el puesto: solo escriben sobre él. Están para vigilar que siga así.
+PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso reabre_caso visto latido_cubre reloj_fuera libera desactiva_dos recibe_otro"
+# Qué función de la base (o qué tabla que la app escribe directo) prueba cada puerta. Dos nombres en una puerta = entran por la misma.
+CUBRE="ficha=public.save_site apagar=tabla:sites desactiva=tabla:profiles guardas=public.set_site_guards supervisores=public.set_site_supervisors
+guarda_sitios=public.set_guard_sites supervisor_sitios=public.set_supervisor_sites manda=public.shift_cover abre=public.site_cover_open
+llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
+cierra_turno=public.duty_close_by_admin se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
+latido=public.guard_beat latido=public.guard_beat_ticket relevo=public.relief_decide relojes=private.cover_arrival_tick relojes=private.relief_tick
+relojes=private.shift_rules_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota"
 
@@ -76,8 +85,8 @@ begin
     end if;
     perform cruces.soy(c.sup);
     -- "Me voy" y pasar a otro sitio son de quien ya cubre Garita: ahí llegó Sahir, y no va Beto.
-    perform public.shift_cover(c.sh, case when p_pareja ~ '(se_va|cambia_sitio|cruza)' then c.sup else c.beto end, null, 'voy', now() + interval '10 minutes');
-    if p_pareja ~ '(se_va|cambia_sitio|cruza)' then perform public.shift_cover_arrive(c.sh, 14.6, -90.5); end if;
+    perform public.shift_cover(c.sh, case when p_pareja ~ '(se_va|cambia_sitio|cruza|latido_cubre|reloj_fuera)' then c.sup else c.beto end, null, 'voy', now() + interval '10 minutes');
+    if p_pareja ~ '(se_va|cambia_sitio|cruza|latido_cubre|reloj_fuera)' then perform public.shift_cover_arrive(c.sh, 14.6, -90.5); end if;
     -- cambia_sitio: Sahir cubre Garita y va para Norte. cruza: Sonia cubre Norte y va para Garita de este sitio.
     if p_pareja ~ '(cambia_sitio|cruza)' then
       c.s2 := gen_random_uuid(); c.sh2 := gen_random_uuid(); v_q := gen_random_uuid();
@@ -106,7 +115,7 @@ begin
       values (v_co, c.s, c.p1, c.sh_ana, c.ana, 'stayed', c.titular, c.sh, now());
     end if;
     -- Con Ana en Fase 1 no se puede apagar el sitio: para "apagar" el puesto queda solo, salvo que el otro lado sea ella.
-    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(entrega|rota|cierra_turno|desactiva)' then
+    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|libera|entrega|rota|cierra_turno|desactiva)' then
       perform cruces.soy(c.ana);
       perform public.record_handover(gen_random_uuid(), c.p2, 'reception', '[]'::jsonb);
     end if;
@@ -118,9 +127,42 @@ begin
       update public.sites set status = 'pending', active = false where id = c.s;
       perform set_config('session_replication_role', 'origin', true);
     end if;
+    if p_pareja ~ 'reabre_caso' then
+      perform set_config('session_replication_role', 'replica', true);
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, case_state, case_outcome, case_note, closed_at, resolved_at)
+      values (v_co, c.s, c.p2, c.ana, 'relief', gen_random_uuid(), 'orange', 'Caso cerrado', 'prueba', 'closed', 'justified', 'prueba', now(), now());
+      perform set_config('session_replication_role', 'origin', true);
+    end if;
     if p_pareja ~ '^estricto:.*relojes' then  -- el permiso de Beto ya venció: el reloj se lo quita en el cruce
       perform set_config('session_replication_role', 'replica', true);
       update public.guard_temp_assignments set valid_until = now() - interval '1 minute' where site_id = c.s and ended_at is null;
+      perform set_config('session_replication_role', 'origin', true);
+    end if;
+    if p_pareja ~ 'reloj_fuera' then  -- quien cubre Garita salió hace 40 minutos y no volvió
+      update private.cover_presence set inside_site = false, outside_since = now() - interval '40 minutes', last_fix_at = now(), happened_at = now() - interval '1 hour' where user_id = c.sup;
+    end if;
+    if p_pareja ~ '(desactiva_dos|recibe_otro)' then  -- Ana tiene además un puesto en otro sitio, con los puestos en orden contrario al de los sitios
+      c.s2 := gen_random_uuid(); v_q := (case when c.s2 < c.s then 'ffffffff' else '00000000' end || substr(gen_random_uuid()::text, 9))::uuid;
+      insert into public.sites (id, company_id, name, lat, lng, radius_m) values (c.s2, v_co, 'Norte ' || k, 14.6, -90.5, 100);
+      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Caseta', 1);
+      insert into public.guard_sites (guard_id, site_id, company_id) values (c.ana, c.s2, v_co), (c.nuevo, c.s2, v_co);
+      perform cruces.soy(c.ana);
+      perform public.record_handover(gen_random_uuid(), v_q, 'reception', '[]'::jsonb);
+    end if;
+    if p_pareja ~ '(visto|libera)' then
+      perform set_config('session_replication_role', 'replica', true);
+      if p_pareja ~ 'libera' then  -- Ana se fue hace horas sin entregar: el reloj le libera el puesto
+        update public.shifts set starts_at = now() - interval '40 hours', ends_at = now() - interval '30 hours' where id = c.sh_ana;
+        update public.post_handovers set created_at = now() - interval '40 hours', happened_at = now() - interval '40 hours' where actor_id = c.ana;
+        insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m, outside_since)
+        values (c.ana, v_co, c.s, now() - interval '3 hours', now() - interval '3 hours', 14.6, -90.5, false, 400, now() - interval '5 hours')
+        on conflict (guard_id) do update set site_id = excluded.site_id, last_beat_at = excluded.last_beat_at, outside_since = excluded.outside_since, inside_site = false;
+      else  -- el turno de Ana terminó hace 20 minutos y su relevo no llega
+        update public.shifts set starts_at = now() - interval '8 hours', ends_at = now() - interval '20 minutes' where id = c.sh_ana;
+        update public.post_handovers set created_at = now() - interval '7 hours', happened_at = now() - interval '7 hours' where actor_id = c.ana;
+        insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+        values (v_co, c.s, c.p2, c.nuevo, now() - interval '20 minutes', now() + interval '8 hours');
+      end if;
       perform set_config('session_replication_role', 'origin', true);
     end if;
     insert into cruces.caso select c.*;
@@ -128,9 +170,13 @@ begin
 end $$;
 -- Quién toca cada puerta (nulo = un reloj del servidor).
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
-  select case when p in ('manda', 'abre', 'relevo', 'cruza') then c.sup2 when p in ('llega', 'no_llega', 'latido', 'panico_suelto') then c.beto
-              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('inicia', 'panico') then c.titular when p = 'recibe' then c.nuevo
-              when p in ('entrega', 'rota') then c.ana when p = 'relojes' then null else c.adm end $$;
+  select case when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso') then c.sup2 when p in ('llega', 'no_llega', 'latido', 'panico_suelto') then c.beto
+              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro') then c.nuevo
+              when p in ('entrega', 'rota') then c.ana when p in ('relojes', 'reloj_fuera', 'libera') then null else c.adm end $$;
+-- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
+create function cruces.caso_abierto(c cruces.caso, p_cerrado boolean default false) returns uuid language sql security definer as $$
+  select a.id from public.alerts a where a.site_id = c.s and a.post_id = case when p_cerrado then c.p2 else c.p1 end
+     and a.title = case when p_cerrado then 'Caso cerrado' else 'Puesto sin guarda' end order by a.created_at limit 1 $$;
 create function cruces.hace(c cruces.caso, p text) returns void language plpgsql as $$
 begin
   case p
@@ -158,12 +204,18 @@ begin
     when 'cierra_turno' then perform public.duty_close_by_admin((select h.id from public.post_handovers h where h.post_id = c.p2 and h.actor_id = c.ana and h.kind = 'reception' limit 1), 'prueba de cruces');
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-        values (c.co, c.s, c.p1, c.nuevo, now() + interval '1 day', now() + interval '32 hours');
+        values (c.co, c.s, c.p1, case when pg_backend_pid() % 2 = 0 then c.nuevo else c.ana end, now() + interval '1 day', now() + interval '32 hours');
     when 'cambia_turno' then update public.shifts set guard_id = c.nuevo, ends_at = ends_at + interval '1 hour' where id = c.sh;
     when 'se_va' then perform public.shift_cover_leave(c.sh);
     when 'cambia_sitio' then perform public.shift_cover_arrive(c.sh2, 14.7, -90.6);
     when 'cruza' then perform public.shift_cover_arrive(c.sh_ana, 14.6, -90.5);
     when 'inicia' then perform public.record_verification(gen_random_uuid(), c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now());
+    when 'visto' then perform public.relief_ack(c.p2);
+    when 'latido_cubre' then perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 5, 80, false, '{}'::jsonb, false, null);
+    when 'reloj_fuera' then perform private.cover_left_check(sp.id) from public.site_posts sp where sp.site_id = c.s;
+    when 'libera' then perform private.post_release_tick();
+    when 'desactiva_dos' then update public.profiles set active = false where id = c.ana;
+    when 'recibe_otro' then perform public.record_handover(gen_random_uuid(), (select sp.id from public.site_posts sp where sp.site_id = c.s2), 'reception', '[]'::jsonb);
     when 'latido' then perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 5, 80, false, '{}'::jsonb, false, null);
     when 'relevo' then perform public.relief_decide(c.p1, 'supervisor', 'El relevo no llegó', true);
     when 'panico' then perform public.trigger_panic(gen_random_uuid(), c.s, null, 14.6, -90.5);
@@ -172,6 +224,11 @@ begin
     when 'qr' then perform public.site_entry_qr_new(c.s);
     when 'encuesta' then perform public.save_site_survey(c.s, '{}'::jsonb);
     when 'modo' then perform public.set_site_entry_mode(c.s, 'vehicles');
+    when 'cierra_caso' then perform public.case_close(cruces.caso_abierto(c), 'justified', null, 'prueba de cruces');
+    when 'responde' then perform public.alert_respond(cruces.caso_abierto(c), 'ack', null);
+    when 'escribe_caso' then perform public.alert_reply(cruces.caso_abierto(c), 'prueba de cruces');
+    when 'sube_caso' then perform public.case_escalate(cruces.caso_abierto(c), 'prueba de cruces');
+    when 'reabre_caso' then perform public.case_reopen(cruces.caso_abierto(c, true), 'prueba de cruces');
     when 'relojes' then
       perform private.temp_assign_tick(); perform private.cover_alert_tick(); perform private.cover_arrival_tick();
       perform private.relief_tick(); perform private.shift_end_tick();
@@ -188,7 +245,7 @@ lado() {  # pareja, puerta, cruces, inicio
   { echo "set deadlock_timeout = '100ms';"
     for ((i = 1; i <= $3; i++)); do
       echo "begin;"
-      if [ "$2" != relojes ]; then
+      if [[ "$2" != reloj* && "$2" != libera ]]; then
         echo "select cruces.soy(cruces.quien(c, '$2')) from cruces.caso c where pareja = '$1' and i = $i;"
         echo "set local role authenticated;"
       fi
@@ -201,12 +258,82 @@ lado() {  # pareja, puerta, cruces, inicio
 choques() { q -c "select pg_stat_force_next_flush()" -c "select deadlocks from pg_stat_database where datname = current_database()" | tail -1; }
 
 r=""; malas=0; hechas=0; cruces_total=0
+# ── ¿Falta alguna puerta en la lista? Se le pregunta a la base ──
+# Sigue las llamadas entre funciones y los disparadores que despierta cada escritura, y dice qué puertas llegan a
+# private.cover_lock o private.posts_lock: lo que la app puede llamar, los relojes (funciones que nadie más llama) y las tablas
+# que la app escribe directo. Un disparador de "quitar" solo cuenta para quien quita: escribir active = true no lo despierta.
+cat > "$TMP/puertas.sql" <<'SQL'
+create temp table fn as
+  select n.nspname || '.' || p.proname f, n.nspname ns, p.proname nm, p.prorettype = 'trigger'::regtype trg,
+         has_function_privilege('authenticated', p.oid, 'execute') app, lower(regexp_replace(p.prosrc, '--[^\n]*', '', 'g')) s
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind = 'f';
+create temp table escribe as
+  select f, m[2] tab, case left(m[1], 3) when 'ins' then 4 when 'del' then 8 else 16 end op, m[3] txt
+    from fn, lateral regexp_matches(s, '(insert into|update|delete from)\s+(?:only\s+)?((?:public|private)\.\w+)([^;]*)', 'g') m
+  union all  -- "insert … on conflict do update" también es un cambio
+  select f, m[1], 16, m[2] from fn, lateral regexp_matches(s, 'insert into\s+((?:public|private)\.\w+)[^;]*?on conflict[^;]*?do update([^;]*)', 'g') m;
+create temp table disp as
+  select t.tgrelid::regclass::oid rel, cn.nspname || '.' || c.relname tab, pn.nspname || '.' || p.proname f, t.tgtype::int tipo,
+         array(select a.attname::text from unnest(t.tgattr::int2[]) k join pg_attribute a on a.attrelid = t.tgrelid and a.attnum = k) cols
+    from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace cn on cn.oid = c.relnamespace
+    join pg_proc p on p.oid = t.tgfoid join pg_namespace pn on pn.oid = p.pronamespace
+   where not t.tgisinternal and t.tgenabled <> 'D' and cn.nspname in ('public', 'private');
+-- Los que solo actúan cuando algo se apaga o se quita: su código empieza saliendo si no es eso.
+create temp table apaga as select f from fn where trg and s ~ 'not \(old\.active and (not new\.active|\(not new\.active)' or f = 'private.trg_supervisor_site_keep_post';
+create temp table arista as
+  select distinct a.f, b.f g from fn a join (select distinct f, ns, nm from fn where not trg) b on a.f <> b.f and a.s ~ ('\m' || b.ns || '\.' || b.nm || '\s*\(')
+  union
+  select e.f, d.f from escribe e join disp d on d.tab = e.tab and d.tipo & e.op > 0
+   where not (e.op = 16 and cardinality(d.cols) > 0 and not exists (select 1 from unnest(d.cols) c where e.txt ~ ('\m' || c || '\s*=')))
+     and not (d.f in (select f from apaga) and (e.op = 4 or e.op = 16 and (e.txt !~ '\mactive\s*=' or e.txt ~ '\mactive\s*=\s*true')));
+create temp table llega as
+  with recursive r(f, g) as (select distinct f, f from fn union select r.f, x.g from r join arista x on x.f = r.g)
+  select distinct f from r where g in ('private.cover_lock', 'private.posts_lock');
+select f from (
+  select distinct f from fn where f in (select f from llega) and not trg and f not in ('private.cover_lock', 'private.posts_lock')
+     and (ns = 'public' and app or not exists (select 1 from arista x where x.g = fn.f))
+  union select 'tabla:' || replace(d.tab, 'public.', '') from disp d where d.f in (select f from llega)
+     and (d.tipo & 4 > 0 and has_any_column_privilege('authenticated', d.rel, 'insert')
+          or d.tipo & 16 > 0 and has_any_column_privilege('authenticated', d.rel, 'update')
+          or d.tipo & 8 > 0 and has_table_privilege('authenticated', d.rel, 'delete'))) x order by 1;
+SQL
+puertas_que_faltan() {  # lo que la base dice que toma el candado y CUBRE no nombra
+  q -f "$TMP/puertas.sql" > "$TMP/llegan" || { echo "no se pudo leer la base: $(head -c 200 "$TMP/llegan")"; return; }
+  [ "$(wc -l < "$TMP/llegan")" -ge 20 ] || { echo "la lista salió corta: $(tr '\n' ' ' < "$TMP/llegan")"; return; }
+  tr ' ' '\n' <<<"$CUBRE" | sed 's/^[^=]*=//' | sort -u > "$TMP/cubre"
+  sort -u "$TMP/llegan" | comm -23 - "$TMP/cubre" | while read -r x; do
+    # Una tabla que el permiso deja escribir directo, pero que ni la app ni las funciones de servidor escriben (guardan con su
+    # función), no es una puerta. Se mira en el código, no se da por sabido: el día que alguien la escriba, sale aquí.
+    if [[ "$x" == tabla:* ]] && ! la_app_escribe "${x#tabla:}"; then continue; fi
+    printf '%s ' "$x"
+  done
+}
+RAIZ="$(cd "$(dirname "$0")/../../.." && pwd)"
+la_app_escribe() { [ -d "$RAIZ/lib" ] || return 0
+  find "$RAIZ/lib" "$RAIZ/supabase/functions" \( -name '*.dart' -o -name '*.ts' \) -print0 | xargs -0 perl -0ne "\$n++ while /from\(\s*['\"]$1['\"]\s*\)\s*\.(insert|update|upsert|delete)\b/g; END { exit(\$n ? 0 : 1) }"
+}
+if [ -z "${YA_PREPARADA:-}" ]; then
+  for x in $CUBRE; do case " $PUERTAS " in *" ${x%%=*} "*) ;; *) r="$r"$'\n'"CUBRE nombra ${x%%=*}, que no está en PUERTAS: FALLA"; malas=$((malas+1));; esac; done
+  f="$(puertas_que_faltan)"
+  if [ -z "$f" ]; then r="$r"$'\n'"todas las puertas que toman el sitio o un puesto están en la lista ($(sort -u "$TMP/llegan" | wc -l)): ok"
+  else r="$r"$'\n'"toman el sitio o un puesto y nadie las cruza (agréguelas a PUERTAS y CUBRE): $f: FALLA"; malas=$((malas+1)); fi
+  if la_app_escribe sites && la_app_escribe profiles; then r="$r"$'\n'"la búsqueda en el código de la app ve las tablas que sí escribe directo: ok"
+  else r="$r"$'\n'"la búsqueda en el código de la app ve las tablas que sí escribe directo: FALLA"; malas=$((malas+1)); fi
+  # Y la búsqueda de verdad encuentra: una puerta nueva, directa o por un disparador, sale en la lista.
+  q -c "create function public.zz_directa(p uuid) returns void language plpgsql as \$\$ begin perform private.cover_lock(p); end \$\$" \
+    -c "create function public.zz_por_disparador(p uuid) returns void language plpgsql as \$\$ begin update public.guard_sites set active = false where guard_id = p; end \$\$" >/dev/null
+  f="$(puertas_que_faltan)"
+  q -c "drop function public.zz_directa(uuid)" -c "drop function public.zz_por_disparador(uuid)" >/dev/null
+  if [[ "$f" == *public.zz_directa* && "$f" == *public.zz_por_disparador* ]]; then r="$r"$'\n'"una puerta nueva que falte en la lista se descubre sola: ok"
+  else r="$r"$'\n'"una puerta nueva que falte en la lista se descubre sola [$f]: FALLA"; malas=$((malas+1)); fi
+  [ -n "${SOLO_LISTA:-}" ] && { echo "INFORME:$r"; cat "$TMP/llegan"; exit "$malas"; }
+fi
 pareja() {  # a, b, cruces, estricto (vacío = apagado)
   local p="${4:+estricto:}$1:$2" n="$3" antes desp ini d s
   q -c "select cruces.montar('$p', $n)" >/dev/null || { r="$r"$'\n'"$p: FALLA no se pudo montar"; malas=$((malas+1)); return; }
   antes="$(choques)"; ini="$(q -c "select extract(epoch from clock_timestamp()) + 0.35")"
   lado "$p" "$1" "$n" "$ini" > "$TMP/a" & lado "$p" "$2" "$n" "$ini" > "$TMP/b"; wait
-  sleep 0.1; desp="$(choques)"; d=$((desp - antes)); s="$(cat "$TMP/a" "$TMP/b" | grep -cE "deadlock|lock timeout|permission denied|could not serialize")"
+  sleep 0.1; desp="$(choques)"; d=$((desp - antes)); s="$(cat "$TMP/a" "$TMP/b" | grep -cE "deadlock|lock timeout|permission denied|could not serialize|duplicate key|violates")"
   hechas=$((hechas+1)); cruces_total=$((cruces_total+n))
   [ -n "${DETALLE:-}" ] && { echo "-- $p: choques $d"; sort "$TMP/a" | uniq -c | sed "s/^/   $1: /"; sort "$TMP/b" | uniq -c | sed "s/^/   $2: /"; }
   if [ "$d" != 0 ] || [ "$s" != 0 ]; then malas=$((malas+1)); r="$r"$'\n'"$p: FALLA $d choques en $n cruces ($s los recibió una persona)"; fi

@@ -262,15 +262,35 @@ begin
     and (select count(*) from public.alerts where source = 'panic' and source_id = p_ana) = 1
     and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic') = 1);
 
-  -- A los 2 minutos sin atender sube a los supervisores; a la administración, a los 5 (Isaac, 24 dic). Una vez a cada quien.
-  update public.panic_events set created_at = now() - interval '3 minutes', happened_at = now() - interval '3 minutes' where id = p_ana;
+  -- C143. Ana no tiene supervisor asignado: suena a monitoreo y, a los 5 minutos sin atender, a la administración. No hay paso a los
+  -- supervisores por tiempo (Isaac, 25 dic).
+  update public.panic_events set created_at = now() - interval '4 minutes', happened_at = now() - interval '4 minutes' where id = p_ana;
   perform private.panic_admin_tick();
   perform private.panic_admin_tick();
   select * into e from public.panic_events where id = p_ana;
-  r := pg_temp.t(r, 'C8 a los 3 minutos sin atender ya suena a los supervisores de la empresa y todavía no a la administración',
-    e.escalated_at is null and (to_jsonb(e) ->> 'supervisors_at') is not null
-    and pg_temp.sono(p_ana, sup1) and pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
-    and (select o.body from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = sup1) = 'Nadie lo atendió en 2 minutos. Abra la app.');
+  r := pg_temp.t(r, 'C8 a los 4 minutos sin atender, con monitoreo conectado, no le ha sonado ni a los supervisores ni a la administración (C143)',
+    e.escalated_at is null and (to_jsonb(e) ->> 'supervisors_at') is null
+    and not pg_temp.sono(p_ana, sup1) and not pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
+    and pg_temp.veces(p_ana, mon) = 1);
+  -- C144. Monitoreo se desconecta con el SOS abierto: los supervisores entran en la siguiente pasada del reloj, y leen por qué.
+  begin
+    delete from public.device_tokens where user_id = mon;
+    perform private.panic_admin_tick();
+    perform private.panic_admin_tick();
+    ok := pg_temp.veces(p_ana, sup1) = 1 and pg_temp.veces(p_ana, sup2) = 1 and not pg_temp.sono(p_ana, adm)
+      and (select o.body from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = sup1)
+          = 'Nadie lo ha atendido y no hay nadie de monitoreo conectado. Abra la app.';
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C8c si monitoreo se desconecta con el SOS abierto, suena a los supervisores una vez y les dice por qué; a la administración todavía no (C144)', ok);
+  begin
+    delete from public.device_tokens where user_id in (mon, sup1, sup2);
+    perform private.panic_admin_tick();
+    perform private.panic_admin_tick();
+    ok := pg_temp.veces(p_ana, adm) = 1 and (select x.escalated_at is not null from public.panic_events x where x.id = p_ana);
+    raise exception 'deshacer' using errcode = 'P0099';
+  exception when sqlstate 'P0099' then null; end;
+  r := pg_temp.t(r, 'C8d y si tampoco queda ningún supervisor conectado, a la administración le suena de una vez, sin esperar los 5 minutos (C144)', ok);
   update public.panic_events set created_at = now() - interval '6 minutes', happened_at = now() - interval '6 minutes' where id = p_ana;
   begin
     -- La repetición de los 5 minutos cae en la misma pasada: un solo aviso para la administración.
@@ -289,7 +309,7 @@ begin
     e.escalated_at is not null
     and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = adm) = 1
     and (select o.body from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = adm) = 'Nadie lo atendió en 5 minutos. Abra la app.'
-    and (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic' and o.user_id = sup1) = 1);
+    and not pg_temp.sono(p_ana, sup1) and not pg_temp.sono(p_ana, sup2));
   -- Monitoreo lo atiende: deja de sonar.
   v := pg_temp.dice_como(mon, format('select public.attend_panic(%L)', p_ana));
   n := (select count(*) from public.push_outbox o where o.subject_id = p_ana and o.kind = 'panic');
@@ -364,13 +384,13 @@ begin
     and pg_temp.sono(e.id, mon) and not pg_temp.sono(e.id, sup1));
   begin
     perform private.panic_admin_tick();
-    ok := pg_temp.sono(e.id, sup1) and not pg_temp.sono(e.id, adm);
-    v := (select o.body from public.push_outbox o where o.subject_id = e.id and o.kind = 'panic' and o.user_id = sup1);
+    ok := not pg_temp.sono(e.id, sup1) and not pg_temp.sono(e.id, adm);
+    update public.panic_events set created_at = now() - interval '6 minutes' where id = e.id;
+    perform private.panic_admin_tick();
+    ok := ok and pg_temp.veces(e.id, adm) = 1;
     raise exception 'deshacer' using errcode = 'P0099';
   exception when sqlstate 'P0099' then null; end;
   r := pg_temp.t(r, 'C10b si llegó tarde por falta de señal, los 5 minutos de la administración corren desde que llegó', ok);
-  r := pg_temp.t(r, 'C10c y a los supervisores no les dice "en 2 minutos", porque acaba de llegar  [' || coalesce(v, 'nada') || ']',
-    v ~ '^Lo apretó a las .+ y llegó hasta ahora\. Abra la app\.$');
 
   -- "No hay monitoreo": nadie de monitoreo tiene dónde sonar → supervisores de una vez; administración todavía no.
   delete from public.device_tokens where user_id = mon;

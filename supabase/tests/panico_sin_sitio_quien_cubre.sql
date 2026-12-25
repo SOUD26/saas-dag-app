@@ -221,9 +221,12 @@ begin
   r := pg_temp.t(r, 'J2 al otro supervisor todavía no le toca (no ha subido a los supervisores)  [' || coalesce(v, 'error') || ']', v = '[]');
   v := (pg_temp.datos_como(adm, 'select to_jsonb(array(select public.panic_off_duty_mine()))'))::text;
   r := pg_temp.t(r, 'J3 al administrador tampoco  [' || coalesce(v, 'error') || ']', v = '[]');
+  -- Marta deja de tener dónde oír: ya no hay monitoreo y el SOS pasa a los supervisores (con monitoreo conectado no pasa por tiempo).
+  delete from public.device_tokens where user_id in (select m.user_id from public.panic_monitor_ids(co) m);
+  delete from public.web_listeners where user_id in (select m.user_id from public.panic_monitor_ids(co) m);
   perform private.panic_ring(p, 'escalate');
   v := (pg_temp.datos_como(sup1, 'select to_jsonb(array(select public.panic_off_duty_mine()))'))::text;
-  r := pg_temp.t(r, 'J4 a los 2 minutos sin atender sube: al otro supervisor ya le toca  [' || coalesce(v, 'error') || ']',
+  r := pg_temp.t(r, 'J4 sin monitoreo que pueda oír sube: al otro supervisor ya le toca  [' || coalesce(v, 'error') || ']',
     v is not null and v::jsonb ? p::text);
   perform pg_temp.anon();
   v := pg_temp.dice('select public.panic_off_duty_mine()');
