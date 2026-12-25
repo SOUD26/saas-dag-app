@@ -72,8 +72,8 @@ begin
   if fijo is not null then insert into public.guard_sites (guard_id, site_id, company_id) values (fijo, s, co); end if;
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (sh, co, s, p, titular, now() - interval '1 hour', now() + interval '7 hours');
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, p, titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, p, titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
 end $f$;
 -- ¿Sigue abierta la cobertura de esta persona en este turno?
 create function pg_temp.cubre(sh uuid, u uuid) returns boolean language sql as $f$

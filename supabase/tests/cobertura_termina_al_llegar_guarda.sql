@@ -27,8 +27,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s2, co);
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at)
-  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', now() - interval '20 minutes');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
+  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', now() - interval '20 minutes', 'puesto_sin_guarda');
 
   -- 1 el supervisor cubre y llega con GPS
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
@@ -90,7 +90,7 @@ begin
   r := r || ' | 4 no se cierra dos veces: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
 
   -- 5 sitio sin turnos: el supervisor abre cobertura y llega; luego llega el guarda del sitio
-  insert into public.alerts (company_id, site_id, source, severity, title, detail) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió');
+  insert into public.alerts (company_id, site_id, source, severity, title, detail, kind) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', 'puesto_sin_guarda');
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   sh2 := public.site_cover_open(s2, null, now() + interval '4 hours', 'Nadie llegó al puesto', now() + interval '5 minutes');

@@ -37,8 +37,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct)
   values (u_guard, co, s, now(), now(), 14.61, -90.51, 77);
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba') returning id into al;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba', 'sin_senales') returning id into al;
 
   r := pg_temp.t(r, 'S1 sin señales salta a los 6 min (por defecto) y es roja a los 30',
        (select orange_s = 360 and red_s = 1800 from private.presence_rule('silent')));

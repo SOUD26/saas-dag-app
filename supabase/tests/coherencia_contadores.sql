@@ -21,12 +21,12 @@ begin
 end $f$;
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text) returns uuid
+create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_kind text) returns uuid
 language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title)
-  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title);
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, p_kind);
   return v;
 end $f$;
 
@@ -66,15 +66,15 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s1, co);
 
   -- Un caso de cada tipo que hoy se cuenta distinto según la pantalla:
-  c1 := pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda');               -- nueva, del guarda
-  c2 := pg_temp.al(co, s1, null, 'other', 'orange', 'Sitio sin números de emergencia');   -- del sitio, con "Entendido"
-  c3 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                     -- cerrada sin "revisada" (#1922)
-  c4 := pg_temp.al(co, s1, null, 'other', 'orange', 'Supervisor sin actividad: x');       -- pasada al admin
-  c5 := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto');              -- abierta hace 10 días
-  c6 := pg_temp.al(co, s1, null, 'works', 'yellow', 'Permiso de obra por aprobar');       -- cuando se pueda
-  c7 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno'); -- por decidir falta
-  c8 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                     -- "Voy en camino" con hora
-  c9 := pg_temp.al(co, s1, g, 'panic', 'red', 'PÁNICO');                                  -- pánico con ayuda en camino
+  c1 := pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda', p_kind => 'sin_senales');               -- nueva, del guarda
+  c2 := pg_temp.al(co, s1, null, 'other', 'orange', 'Sitio sin números de emergencia', p_kind => 'sitio_sin_emergencia');   -- del sitio, con "Entendido"
+  c3 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                     -- cerrada sin "revisada" (#1922)
+  c4 := pg_temp.al(co, s1, null, 'other', 'orange', 'Supervisor sin actividad: x', p_kind => 'supervisor_sin_actividad');       -- pasada al admin
+  c5 := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');              -- abierta hace 10 días
+  c6 := pg_temp.al(co, s1, null, 'works', 'yellow', 'Permiso de obra por aprobar', p_kind => 'permiso_obra');       -- cuando se pueda
+  c7 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno', p_kind => 'no_inicio_turno'); -- por decidir falta
+  c8 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                     -- "Voy en camino" con hora
+  c9 := pg_temp.al(co, s1, g, 'panic', 'red', 'PÁNICO', p_kind => 'panic');                                  -- pánico con ayuda en camino
   update public.alerts set case_state = 'closed', closed_at = now() where id = c3;
   update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true where id = c4;
   update public.alerts set created_at = now() - interval '10 days' where id = c5;

@@ -304,7 +304,7 @@ void main() {
 
     testWidgets('una condición del sitio sigue diciendo que se cierra sola', (t) async {
       size(t, const Size(360, 900));
-      final fila = sos({'source': 'other', 'title': 'Sitio sin números de emergencia', 'severity': 'orange', 'site_id': 's1'});
+      final fila = sos({'source': 'other', 'title': 'Sitio sin números de emergencia', 'severity': 'orange', 'site_id': 's1', 'alert_card': {'needs_cover': false}});
       await t.pumpWidget(app(Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [fila])))));
       await t.pump();
       await t.tap(find.text('Sitio sin números de emergencia'));

@@ -28,8 +28,8 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) select adm2, s3, co2 where false;
 
   -- E1 puesto solo en sitio completo: recién nacida -> supervisor, paso 1
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s1, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s1, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x', 'puesto_sin_guarda') returning id into a;
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E1 recién nacida: suena al supervisor: ' || case when p.step = 1 and p.audience = 'supervisor' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
@@ -44,8 +44,8 @@ begin
   r := r || ' | E3 a los 26 min pasa a administración: ' || case when p.step = 3 and p.audience = 'admin' and p.due_at is null then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
   -- E4 sitio sin supervisor: empieza en monitoreo
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s2, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s2, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x', 'puesto_sin_guarda') returning id into a;
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E4 sin supervisor empieza en monitoreo: ' || case when p.audience = 'monitoreo' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
   update public.alerts set created_at = now() - interval '11 minutes' where id = a;
@@ -53,21 +53,21 @@ begin
   r := r || ' | E5 sin supervisor, a los 11 min pasa a administración: ' || case when p.audience = 'admin' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
   -- E6 empresa sin monitoreo ni supervisor: directo a administración
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co2, s3, g2, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co2, s3, g2, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x', 'puesto_sin_guarda') returning id into a;
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E6 sin supervisor ni monitoreo va a administración: ' || case when p.audience = 'admin' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
   -- E7 tiempos propios del sitio: supervisor 5 min en vez de 15
   insert into public.site_alert_timing (site_id, kind, step, minutes) values (s4, 'puesto_sin_guarda', 1, 5);
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s4, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x', now() - interval '6 minutes') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s4, g, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'x', now() - interval '6 minutes', 'puesto_sin_guarda') returning id into a;
   select * into p from private.alert_alarm_plan(a);
   r := r || ' | E7 tiempo propio del sitio (5 min): ' || case when p.audience = 'monitoreo' then 'ok' else 'FALLA ' || coalesce(p.audience, 'nada') end;
 
   -- E8 pánico (tiempos reales desde 2026-12-17): supervisor y monitoreo al instante, administración a los 2 min
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s1, g, 'panic', gen_random_uuid(), 'red', 'Pánico', 'x', now() - interval '1 minute') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s1, g, 'panic', gen_random_uuid(), 'red', 'Pánico', 'x', now() - interval '1 minute', 'panic') returning id into a;
   select string_agg(x.audience, ',' order by x.step) into sev_before from private.alert_alarm_plan(a) x;
   r := r || ' | E8 pánico al minuto: supervisor y monitoreo a la vez: ' || case when sev_before = 'supervisor,monitoreo' then 'ok' else 'FALLA ' || coalesce(sev_before, 'nada') end;
   update public.alerts set created_at = now() - interval '5 minutes' where id = a;

@@ -32,8 +32,8 @@ begin
   values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours');
 end $f$;
 create function pg_temp.falta(p_site uuid, p_post uuid, p_guard uuid default null) returns void language sql as $f$
-  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail)
-  select s.company_id, s.id, p_post, 'relief', 'red', 'Puesto sin guarda', 'Prueba' from public.sites s
+  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail, kind)
+  select s.company_id, s.id, p_post, 'relief', 'red', 'Puesto sin guarda', 'Prueba', 'puesto_sin_guarda' from public.sites s
    where s.id = p_site and not private.cover_allowed(p_site, p_post, p_guard) $f$;
 create function pg_temp.cubre(quien uuid, p_shift uuid) returns void language plpgsql as $f$
 begin

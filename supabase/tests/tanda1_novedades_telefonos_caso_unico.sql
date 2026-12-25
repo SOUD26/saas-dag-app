@@ -190,8 +190,8 @@ begin
   -- ═════ 3) Un solo número de caso ═════
   insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
   values (pe, c1, s1, u_guard, 'guard', 'Guarda T1', now());
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title)
-  values (c1, s1, u_guard, 'panic', pe, 'orange', 'PÁNICO') returning id into al;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (c1, s1, u_guard, 'panic', pe, 'orange', 'PÁNICO', 'panic') returning id into al;
   perform pg_temp.as_user(u_guard);
   -- El guarda manda su informe SIN indicar el pánico (como pasa en la vida real).
   perform public.submit_incident_report(ir, s1, null, '{"what":"Entró un desconocido por el portón","injured":true}', now());

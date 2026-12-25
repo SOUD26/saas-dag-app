@@ -50,7 +50,7 @@ dos_sitios() {
     -c "insert into public.site_posts (id, company_id, site_id, name, guards_required) values ('$P1', '$CO', '$S1', 'Garita', 1), ('$P2', '$CO', '$S2', 'Porton', 1)" \
     -c "insert into public.supervisor_sites (supervisor_id, site_id, company_id) values ('$SUP', '$S1', '$CO'), ('$SUP2', '$S2', '$CO')" \
     -c "insert into public.guard_sites (guard_id, site_id, company_id) select g, s, '$CO' from unnest(array['$G', '$G2', '$G3']::uuid[]) g, unnest(array['$S1', '$S2']::uuid[]) s" \
-    -c "insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail) values ('$CO', '$S1', '$P1', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba'), ('$CO', '$S2', '$P2', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba')" >/dev/null
+    -c "insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail, kind) values ('$CO', '$S1', '$P1', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda'), ('$CO', '$S2', '$P2', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda')" >/dev/null
 }
 # Una orden como esa persona ("-" = sin sesión, como el servidor), en su propia conexión y transacción, tras una espera
 # corta. Sale "ok" o el error.
