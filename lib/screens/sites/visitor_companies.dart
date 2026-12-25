@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 
@@ -37,8 +38,7 @@ class _VisitorCompaniesPageState extends State<VisitorCompaniesPage> {
           .from('visitor_companies')
           .select('id, name, active, sort_order')
           .eq('company_id', widget.companyId)
-          .order('sort_order')
-          .order('name').limit(kMaxRows);
+          .ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
       if (!mounted) return;
       setState(() {
         _rows = rows;

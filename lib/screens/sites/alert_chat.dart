@@ -11,6 +11,7 @@ import '../../alerts/alert_live.dart';
 import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
@@ -345,7 +346,7 @@ class _AlertChatState extends State<AlertChat> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows);
       if (!mounted) return;
       setState(() {
@@ -507,7 +508,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
       final roleF = currentCaseRole();
       await Future.wait<Object?>([if (readF != null) readF, aF, rowsF, roleF]);

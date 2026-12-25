@@ -8,6 +8,7 @@ import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
@@ -209,7 +210,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
           : q.or(attendOrFilter).gte('created_at', since);
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
-      final rows = await q.order('created_at', ascending: false).limit(80);
+      final rows = await q.primeroLoMasNuevo('created_at').limit(80);
       final role = await currentCaseRole();
       final cut = DateTime.now().subtract(const Duration(hours: 48));
       final list = <Map<String, dynamic>>[

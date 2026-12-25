@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../supabase.dart';
+import '../../util/orden.dart';
 import 'files.dart';
 import 'guard_log_detail.dart';
 import 'guard_session.dart';
@@ -63,7 +64,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
           .from('site_log')
           .select('id, category, body, happened_at, author_name, author_label')
           .eq('site_id', id)
-          .order('happened_at', ascending: false)
+          .primeroLoMasNuevo('happened_at')
           .limit(15);
       if (mounted) setState(() => _recent = rows);
     } catch (_) {
