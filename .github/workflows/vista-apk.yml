@@ -9,6 +9,8 @@ on:
       - 'ci/vista-apk.sh'
       - 'e2e/vista-apk.js'
       - 'e2e/vista-servidor.js'
+      - 'e2e/vista-falsos.js'
+      - 'e2e/vista-modelos.js'
       - 'lib/vista/vista_atras*.dart'
       - '.github/workflows/vista-apk.yml'
   workflow_dispatch:

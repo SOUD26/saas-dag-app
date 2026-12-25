@@ -8,11 +8,12 @@ import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
 import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
+import 'vista_modelo.dart';
 import 'vista_piezas.dart';
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
 const kLoQueNoGuarda =
-    'La base todavía no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta. '
+    'Este sitio todavía no tiene su modelo 3D: faltan sus entradas, sus cámaras y el lugar de cada puesto, y sus guardas se dibujan en fila, junto a la maqueta. '
     'Esta vista tampoco lee los ingresos ni las fotos de los incidentes.';
 
 String cuantosSitios(int n) => '$n sitio${n == 1 ? '' : 's'}';
@@ -54,21 +55,21 @@ class ListaSitios extends StatelessWidget {
           for (final (i, s) in e.sitios.indexed)
             _Fila(key: ValueKey('sitio-${s.id}'), estado: e, sitio: s, primera: i == 0, alTocar: () => e.elegir(s.id)),
           if (cambios.isNotEmpty)
-            Parte(e.esEjemplo ? 'Cambios de turno de hoy' : 'Próximos cambios de turno', [
-              for (final c in cambios) RenglonHora(fmtWhen(c.hora), _guardas(c.total), c.sitios),
+            Parte(tituloCambios(cambios.map((c) => c.hora)), [
+              for (final c in cambios) RenglonCambio(c.hora, _guardas(c.total), c.sitios),
             ]),
         ],
       ),
     );
   }
 
-  /// A qué hora entra el relevo, y en qué sitios.
+  /// A qué hora entra el relevo, y en qué sitios, de aquí a un día.
   static List<({DateTime hora, int total, String sitios})> _cambios(VistaEstado e) {
     final por = <DateTime, Map<String, int>>{};
     for (final s in e.sitios) {
       for (final g in s.guardas) {
         final h = g.relevoEmpieza;
-        if (h != null) (por[h] ??= {}).update(e.corto(s), (n) => n + 1, ifAbsent: () => 1);
+        if (h != null && h.difference(e.ahora()) < const Duration(days: 1)) (por[h] ??= {}).update(s.nombre, (n) => n + 1, ifAbsent: () => 1);
       }
     }
     return [
@@ -110,7 +111,8 @@ class _Fila extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = sitio, m = estado.muestra?.sitios[s.id], llama = atencion(s.nivel);
+    final s = sitio, llama = atencion(s.nivel), falta = s.cubiertos < s.puestos;
+    final [cuenta, ...aclara] = s.letrero.split(' (');
     return Linea(
       alto: 58,
       raya: !primera,
@@ -120,7 +122,7 @@ class _Fila extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s.nombre, style: kFuerte.copyWith(height: 1.45)),
             if (s.guardas.isNotEmpty) Text(s.guardas.map((g) => g.nombre).join(', '), style: kChico.copyWith(height: 1.65)),
-            if (m == null && s.nivel != SiteLevel.ok) Text(s.detalle, style: kChico.copyWith(color: kTinta)),
+            if (s.nivelReal != SiteLevel.ok) Text(s.detalleReal, style: kChico.copyWith(color: kTinta)),
           ]),
         ),
         const SizedBox(width: 12),
@@ -129,16 +131,24 @@ class _Fila extends StatelessWidget {
             margin: const EdgeInsets.only(right: 10),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(color: llama.$1, borderRadius: BorderRadius.circular(8)),
-            child: Text(s.letrero, style: TextStyle(color: llama.$2, fontSize: 14, height: 1.3, fontWeight: FontWeight.w700)),
+            // "(de muestra)" va en otro renglón, más chico: así el nombre del sitio cabe entero.
+            child: Text.rich(
+              TextSpan(text: cuenta, children: [
+                if (aclara.isNotEmpty) TextSpan(text: '\n(${aclara.first}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+              ]),
+              textAlign: TextAlign.center,
+              semanticsLabel: s.letrero,
+              style: TextStyle(color: llama.$2, fontSize: 14, height: 1.3, fontWeight: FontWeight.w700),
+            ),
           ),
-        // Con staging los nombres ya dicen cuántos hay, y cuántos hacen falta no lo manda el servidor.
-        if (m != null) ...[Text(m.cuantos, style: kFuerte), const SizedBox(width: 8)],
+        Text(s.cuantos, style: kFuerte),
+        const SizedBox(width: 8),
         Container(
           width: 12,
           height: 12,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: m != null ? (m.cubiertos < m.puestos ? kMal : kBien) : (s.nivel == SiteLevel.ok ? kBien : s.color),
+            color: s.nivel == SiteLevel.ok ? kBien : llama != null && falta ? kMal : s.color,
           ),
         ),
       ]),
@@ -146,7 +156,7 @@ class _Fila extends StatelessWidget {
   }
 }
 
-/// Ficha de un sitio. Lo que la base guarda sale igual para el ejemplo y para staging; lo que todavía no, solo en el ejemplo.
+/// Ficha de un sitio. Lo que sale de su modelo, solo si lo tiene; lo de muestra, solo en la empresa Demo y dicho al final.
 class FichaSitio extends StatelessWidget {
   const FichaSitio({super.key, required this.estado, this.orilla = 18});
   final VistaEstado estado;
@@ -154,17 +164,17 @@ class FichaSitio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final e = estado, s = e.sitio, m = e.muestraSitio;
+    final e = estado, s = e.sitio, m = s?.muestra, modelo = s?.modelo;
     if (s == null) return const SizedBox.shrink();
     final relevos = [for (final g in s.guardas) if (g.relevoEmpieza != null) g];
     final primero = relevos.isEmpty ? null : relevos.map((g) => g.relevoEmpieza!).reduce((a, b) => a.isBefore(b) ? a : b);
     final cuantos = relevos.where((g) => g.relevoEmpieza == primero).length;
     final proximo = primero != null
-        ? 'Próximo cambio de turno: ${fmtWhen(primero)}, ${_guardas(cuantos)}'
+        ? 'Próximo cambio de turno: ${cuando(primero)}${s.guardas.length > 1 ? ', ${_guardas(cuantos)}' : ''}'
         : s.proximo == null
             ? null
-            : 'Próximo turno: ${s.proximo}${s.proximoEmpieza == null ? '' : ', ${fmtWhen(s.proximoEmpieza!)}'}';
-    final llama = atencion(s.nivel);
+            : 'Próximo turno: ${s.proximo}${s.proximoEmpieza == null ? '' : ', ${cuando(s.proximoEmpieza!)}'}';
+    final llama = atencion(s.nivelReal);
     return ListView(
       key: ValueKey('ficha-${s.id}'),
       physics: const ClampingScrollPhysics(),
@@ -177,28 +187,29 @@ class FichaSitio extends StatelessWidget {
         const SizedBox(height: 4),
         if (s.direccion != null) Text(s.direccion!, style: kApagadoEstilo),
         const SizedBox(height: 8),
-        Text(m == null ? s.cuantos : '${m.cuantos} puestos con guarda', style: kFuerte.copyWith(height: 1.45)),
+        Text(s.puestos == 0 && s.guardas.isEmpty ? 'Sin puestos' : '${s.cuantos} puestos con guarda', style: kFuerte.copyWith(height: 1.45)),
         if (proximo != null) Text(proximo, style: kApagadoEstilo),
-        if (m != null) ...[
-          for (final g in s.guardas)
-            if (e.persona(g.id)?.aviso case final a?)
-              BarraAviso(g.nombre, a.corto, colores: llama ?? atencion(SiteLevel.orange)!, alTocar: () => e.elegirGuarda(g.id)),
-        ] else if (llama != null)
-          BarraAviso(s.avisos, s.detalle, colores: llama)
-        else if (s.nivel != SiteLevel.ok)
-          Text(s.detalle, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45)),
+        for (final g in s.guardas)
+          if (s.muestraDe(g)?.aviso case final a?)
+            BarraAviso(g.nombre, a.corto, colores: atencion(SiteLevel.orange)!, alTocar: () => e.elegirGuarda(g.id)),
+        if (llama != null)
+          BarraAviso(s.avisosReales, s.detalleReal, colores: llama)
+        else if (s.nivelReal != SiteLevel.ok)
+          Text(s.detalleReal, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45)),
         if (!s.enMapa) Text(sinLugar(e), style: kChico),
         if (e.notaMapa.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(e.notaMapa, style: kChico)),
+        if (s.falla case final f?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(f.texto, style: kChico)),
         FranjaFicha(e),
         const SizedBox(height: 14),
         for (final g in s.guardas)
           Renglon(
             antes: RetratoDe(e, g),
             nombre: g.nombre,
-            detalle: '${g.puesto}, ${horario(g, fmtWhen) ?? (g.desde == null ? 'de turno' : 'desde ${fmtWhen(g.desde!)}')}'
+            detalle: '${g.puesto}, ${horario(g) ?? (g.desde == null ? 'de turno' : 'desde ${fmtWhen(g.desde!)}')}'
                 '${g.cubriendo ? '. ${g.cubreA == null ? 'Cubre el puesto' : 'Cubre a ${g.cubreA}'}' : ''}',
             alTocar: () => e.elegirGuarda(g.id),
           ),
+        for (final nota in _dondeSeDibujan(e, s)) Padding(padding: const EdgeInsets.only(top: 6), child: Text(nota, style: kChico)),
         if (s.cubre != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -216,40 +227,76 @@ class FichaSitio extends StatelessWidget {
               ),
           ]),
         if (relevos.isNotEmpty)
-          Parte(e.esEjemplo ? 'Cambios de turno de hoy' : 'Próximos cambios de turno', [
-            for (final g in relevos) RenglonHora(fmtWhen(g.relevoEmpieza!), '${g.nombre} entrega a ${g.relevo ?? 'su relevo'}', g.puesto),
+          Parte(tituloCambios(relevos.map((g) => g.relevoEmpieza!)), [
+            for (final g in relevos) RenglonCambio(g.relevoEmpieza!, '${g.nombre} entrega a ${g.relevo ?? 'su relevo'}', g.puesto),
           ]),
-        if (m != null) ..._delEjemplo(e, s) else ..._deVerdad(e, s),
+        if (modelo != null) ..._conModelo(e, s, modelo) else ..._sinModelo(e, s),
+        if (m != null)
+          SonDeMuestra([if (m.supervisor != null) 'supervisor', if (m.ingresos != null) 'ingresos', if (s.alertas > s.alertasReales) 'el aviso']),
       ],
     );
   }
 
-  List<Widget> _delEjemplo(VistaEstado e, SitioVista s) {
-    final m = e.muestraSitio!, incidentes = [for (final g in s.guardas) ...?e.persona(g.id)?.incidentes];
-    final (cam, ronda, ciego) = m.vigila;
+  /// En qué lugar de la escena está cada guarda, y por qué.
+  static List<String> _dondeSeDibujan(VistaEstado e, SitioVista s) {
+    final m = s.modelo;
+    if (m == null || s.guardas.isEmpty) return const [];
+    return [
+      'Cada guarda se dibuja en su puesto: no es dónde está su teléfono.',
+      for (final g in s.guardas)
+        if (e.estaFuera(g))
+          '${g.nombre}: su teléfono reportó fuera del sitio, se dibuja afuera.'
+        else if (!m.puestos.contains(g.puesto))
+          'El puesto ${g.puesto} no está marcado en este plano: su guarda se dibuja afuera.',
+    ];
+  }
+
+  static String _rondas(VistaEstado e) {
+    if (e.quien?.esMonitoreo ?? false) return 'No se le muestran a monitoreo';
+    final n = e.ficha.leidas.length, ultima = e.ficha.leidas.firstOrNull?.leido;
+    if (n == 0) return e.ficha.puntos.isEmpty ? 'Sin rondas' : 'Ningún punto en 24 horas';
+    return '$n punto${n == 1 ? '' : 's'} en 24 horas${ultima == null ? '' : ', último ${fmtWhen(ultima)}'}';
+  }
+
+  List<Widget> _conModelo(VistaEstado e, SitioVista s, ModeloSitio modelo) {
+    final m = s.muestra;
     return [
       Parte('Hoy', [
-        Dato('Supervisor', e.muestra!.supervisor),
-        Dato('Alertas', m.alertas),
-        Dato('Rondas', m.rondas),
-        Dato('Ingresos', m.ingresos),
+        if (m?.supervisor case final x?) Dato('Supervisor', x),
+        Dato('Alertas', s.abiertas),
+        if (e.confirmada(ParteFicha.ronda) || e.ficha.leidas.isNotEmpty) Dato('Rondas', _rondas(e)),
+        if (m?.ingresos case final x?) Dato('Ingresos', x),
       ]),
-      Parte('Incidentes', [
-        for (final i in incidentes)
-          RenglonHora(i.hora, i.texto, i.cliente ? 'Lo ve el cliente' : 'Solo la empresa', apagado: true, fuerte: false),
-        if (incidentes.isEmpty) const NoneText('Ninguno hoy.', style: kApagadoEstilo),
-      ]),
+      Incidentes(e, key: ValueKey('incidentes-${s.id}')),
       Parte('Entradas y cámaras', etiqueta: 'nuevo', [
-        for (final (i, c) in m.marcas.indexed)
+        for (final (i, c) in modelo.marcas.indexed)
           Renglon(
             antes: FichaMarca(c.tipo),
             nombre: c.nombre,
-            detalle: c.tipo.name == 'camara' ? 'Ve: ${c.ve}' : c.tipo.nombre,
+            detalle: c.tipo == TipoMarca.camara ? 'Ve: ${c.ve.isEmpty ? 'ningún puesto' : c.ve.join(', ')}' : c.tipo.nombre,
             alTocar: () => e.elegirMarca(i),
           ),
-        if (m.sinCamara != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Sin cámara: ${m.sinCamara}.', style: kNota)),
+        if (!modelo.conCamaras)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(modelo.sinCamaras ? 'Este sitio no tiene cámaras.' : 'Las cámaras de este sitio no están marcadas.', style: kNota),
+          ),
       ]),
-      Parte('Qué tanto se vigila de las calles', etiqueta: 'nuevo', [
+      if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && modelo.conCamaras)
+        _vigila(e, cam, ronda, ciego),
+      if (modelo.medidas.isNotEmpty || modelo.nota != null)
+        Parte('Medidas del sitio', [
+          for (final (nombre, valor) in modelo.medidas) Dato(nombre, valor),
+          if (modelo.nota case final x?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(x, style: kNota)),
+        ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: Text('${modelo.fuente == null ? '' : '${modelo.fuente} '}Las alertas se leen y se atienden en la app de siempre.', style: kNota),
+      ),
+    ];
+  }
+
+  Widget _vigila(VistaEstado e, int cam, int ronda, int ciego) => Parte('Qué tanto se vigila de las calles', etiqueta: 'nuevo', [
         Semantics(
           label: 'Con cámara $cam %, solo ronda $ronda %, punto ciego $ciego %',
           image: true,
@@ -264,23 +311,11 @@ class FichaSitio extends StatelessWidget {
             ]),
           ),
         ),
-        for (final (i, (nombre, parte, color)) in [('Con cámara', cam, _conCamara), ('Solo con ronda', ronda, _conRonda), ('Punto ciego', ciego, _ciego)].indexed)
-          Linea(
-            alto: 0,
-            raya: i > 0,
-            child: Row(children: [
-              Container(width: 12, height: 12, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4))),
-              const SizedBox(width: 8),
-              Expanded(child: Text(nombre, style: const TextStyle(color: kApagado, fontSize: 15, height: 1.45))),
-              Text('$parte %', style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45, fontWeight: FontWeight.w600)),
-            ]),
-          ),
+        for (final (nombre, parte) in [('Con cámara', cam), ('Solo con ronda', ronda), ('Punto ciego', ciego)]) Dato(nombre, '$parte %'),
         Interruptor('Ver puntos ciegos', 'Oscurece la calle sin cámara ni ronda', valor: e.ciegos, alCambiar: e.ponerCiegos),
-      ]),
-    ];
-  }
+      ]);
 
-  List<Widget> _deVerdad(VistaEstado e, SitioVista s) => [
+  List<Widget> _sinModelo(VistaEstado e, SitioVista s) => [
         Incidentes(e, key: ValueKey('incidentes-${s.id}')),
         Parte('Ronda', [
           if (e.quien?.esMonitoreo ?? false)

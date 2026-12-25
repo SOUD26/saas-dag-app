@@ -22,6 +22,7 @@ CRUCE = "replica/cruce_a_la_vez.sh"
 # puesta en una carpeta que nadie mira no se pierde en silencio.
 NO_SON_PRUEBAS = {
     "replica/stubs.sql", "replica/correr_todo.sh", "replica/repartir_prueba.sh",
+    "replica/demo-viva-2026-12-25.sql",  # de dónde parte demo_viva.sql
     "numeracion_casos_sin_bloqueo.sh",  # corre en su propio chequeo, numeracion-casos
 }
 AYUDAS = "dos_conexiones/comun/"

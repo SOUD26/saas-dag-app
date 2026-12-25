@@ -12,6 +12,7 @@ extension type _Modulo._(JSObject _) implements JSObject {
 
 @JS()
 extension type _Mapa._(JSObject _) implements JSObject {
+  external void modelo(String sitio, String? json);
   external void datos(String json);
   external void quitar();
 }
@@ -20,8 +21,11 @@ int _n = 0;
 
 /// Caja donde vive el mapa (`vista_web/mapa.js`). Recibe datos y devuelve toques; no sabe nada más.
 class MapaPlataforma extends StatefulWidget {
-  const MapaPlataforma({super.key, required this.datos, required this.avisar, required this.alFallar});
+  const MapaPlataforma({super.key, required this.modelos, required this.datos, required this.avisar, required this.alFallar});
   final String datos;
+
+  /// El modelo 3D de cada sitio que lo tiene, ya aceptado por `ModeloSitio.leer`.
+  final Map<String, String> modelos;
 
   /// Qué se tocó y su valor (`avisar`, en `vista_web/mapa.js`).
   final void Function(String que, Object? valor) avisar;
@@ -57,16 +61,30 @@ class _MapaPlataformaState extends State<MapaPlataforma> {
           if (mounted) widget.alFallar();
         }).toJS,
       );
-      _mapa!.datos(widget.datos);
+      _mandar();
     } catch (_) {
       if (mounted) widget.alFallar(); // se le dice a la persona: "no pudo abrir el mapa"
     }
   }
 
+  final Map<String, String> _modelos = {};
+  String? _datos;
+
+  /// Primero los modelos que cambiaron, y después los datos que hablan de ellos.
+  void _mandar() {
+    for (final id in {..._modelos.keys, ...widget.modelos.keys}) {
+      final m = widget.modelos[id];
+      if (m == _modelos[id]) continue;
+      _mapa!.modelo(id, m);
+      m == null ? _modelos.remove(id) : _modelos[id] = m;
+    }
+    if (_datos != widget.datos) _mapa!.datos(_datos = widget.datos);
+  }
+
   @override
   void didUpdateWidget(MapaPlataforma old) {
     super.didUpdateWidget(old);
-    if (old.datos != widget.datos) _mapa?.datos(widget.datos);
+    if (_mapa != null) _mandar();
   }
 
   @override
