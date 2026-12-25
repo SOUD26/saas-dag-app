@@ -11,4 +11,6 @@ jobs:
     steps:
       - run: |
           date --version | head -1; bash --version | head -1
-          for i in $(seq 12); do echo "nano $(date +'%N 3N=%3N')  EPOCH $EPOCHREALTIME"; sleep 0.13; done
+          for i in $(seq 14); do echo "nano $(date +%s%3N) $(date +%s.%N) $(date +%s%N) $(date '+%s %3N') bash $EPOCHREALTIME"; sleep 0.13; done
+          for i in $(seq 6); do a=$(date +%s%3N); x=$EPOCHREALTIME; sleep 2; b=$(date +%s%3N); y=$EPOCHREALTIME; echo "nano dos segundos: date $((b-a)) bash $x $y"; done
+          type -a date sleep
