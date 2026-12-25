@@ -48,6 +48,16 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     if (base) await baseFalsa(ctx, base);
     await ctx.addInitScript((sinWebgl) => {
       window.dibujos = 0;
+      // Los cuadros que la página pidió: `faltan`, los que aún no dibuja, y `pedidos`, cuántos van.
+      const faltan = new Set(), pide = window.requestAnimationFrame.bind(window), suelta = window.cancelAnimationFrame.bind(window);
+      window.cuadros = { faltan, pedidos: 0 };
+      window.requestAnimationFrame = (f) => {
+        window.cuadros.pedidos++;
+        const n = pide((t) => { faltan.delete(n); f(t); });
+        faltan.add(n);
+        return n;
+      };
+      window.cancelAnimationFrame = (n) => { faltan.delete(n); suelta(n); };
       for (const q of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
         const era = WebGL2RenderingContext.prototype[q];
         WebGL2RenderingContext.prototype[q] = function (...a) { if (this.canvas.closest?.('.vm')) window.dibujos++; return era.apply(this, a); };
@@ -104,16 +114,22 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   };
   const lugares = (p) => p.locator('.vm-letreros > *').evaluateAll((l) =>
     Object.fromEntries(l.filter((x) => x.style.visibility !== 'hidden').map((x) => { const r = x.getBoundingClientRect(); return [x.dataset.k, [r.x, r.y, r.width, r.height]]; })));
-  /** La escena dejó de moverse: dónde quedó cada letrero. */
+  /**
+   * La escena dejó de moverse: dónde quedó cada letrero. Termina cuando la escena ya dibujó y la página pasa un cuarto de
+   * segundo sin pedir ni deber un cuadro. Comparar solo los letreros no basta: en una máquina lenta un cuadro tarda más que la espera, y a medio vuelo parecen quietos.
+   */
   const quieto = async (p) => {
-    let antes;
-    for (let i = 0; i < 60; i++) {
-      const ahora = await lugares(p);
-      if (antes && JSON.stringify(ahora) === JSON.stringify(antes)) return ahora;
-      antes = ahora;
-      await p.waitForTimeout(250);
-    }
-    throw new Error('la escena nunca se quedó quieta');
+    const llego = await p.evaluate(async () => {
+      const { cuadros } = window, tope = performance.now() + 60000;
+      while (performance.now() < tope) {
+        const van = cuadros.pedidos;
+        await new Promise((r) => { setTimeout(r, 250); });
+        if (window.dibujos > 0 && cuadros.pedidos === van && cuadros.faltan.size === 0) return true;
+      }
+      return false;
+    });
+    exigir(llego, 'la escena nunca se quedó quieta');
+    return lugares(p);
   };
   /** Lo último que la escena sola pidió decir en la ficha. */
   const nota = (p) => p.evaluate(() => window.avisos.filter(([q]) => q === 'nota').at(-1)?.[1] ?? '');
@@ -271,6 +287,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir((await dice()) === guardaLista, 'fichas de guarda distintas');
     exigir((await p.locator('.vm-punto').count()) === 6, 'no salió su recorrido');
     await atras('Los Pinos');
+    await p.getByText('Carretera a El Salvador').waitFor();
     await quieto(p);
     exigir((await p.locator('.vm-punto').count()) === 0 && (await p.locator('.vm-guarda').count()) === 3, 'el recorrido se quedó dibujado');
     await p.locator('.vm-camara').first().click();
