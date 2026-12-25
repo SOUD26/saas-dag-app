@@ -55,50 +55,30 @@ Cubre la migración `20261224193700_panico_sin_sitio_y_guarda_con_puesto.sql`. L
 | **K7.** La fila de un sitio se toma en el mismo modo suave, `for no key update`, y por `id` | `private.site_rows_lock(sitios)`, nueva. Nadie más la toma |
 | **K8.** Quien cambia quién tiene un puesto o quién lo cubre lo hace con el candado en la mano: el del sitio para una cobertura, el del puesto para una recepción o un cierre | `private.cover_lock` y `private.posts_lock`; quién cumple y cómo, en "Lista completa" |
 | **K9.** El tramo de quien se quedó porque no llegó su relevo se abre en un solo lugar, una sola vez | `private.relief_stay_open(puesto, esperar)`, nueva |
-| **K10.** La numeración de casos va después de todo lo demás: con ella tomada nadie se queda esperando un sitio, un puesto ni un turno. **Excepción que sigue abierta:** otra alerta. Ver "Lo que todavía puede chocar", primera excepción | `private.next_case_no`, la única que la toma; las demás piden todo lo suyo antes |
+| **K10.** La numeración de casos va después de todo lo demás: con ella tomada nadie se queda esperando un sitio, un puesto ni un turno. Ni siquiera otra alerta: se toma al final de la acción (`docs/disenos/numero-de-caso.md`) | `private.next_case_no`, la única que la toma; las demás piden todo lo suyo antes |
 | **K11.** Quien le pone número a una alerta la toma antes de pedir el número, y quien llega segundo recibe el número verdadero | `public.alert_case_open`, nueva, para el botón. `public.alert_open_case` queda como nombre viejo que la llama, para el APK y la web anteriores, y devuelve solo el número |
 
 ## Orden, acciones y vigilantes
 
-**Orden completo.** 1) fila del sitio, solo si se cambia · 2) candado del sitio · 3) filas de sus puestos · 4) turno para escribir turnos (`private.shift_write_lock`) · 5) fila de la alerta · 6) numeración de casos. Se puede saltar un paso. Volver atrás, nunca, **con dos excepciones que ya existen hoy y este PR no arregla: el número de caso, y "Marcar llegada"**. Se explican enseguida. Con varios sitios, los pasos 2 y 3 se hacen completos para el primero y después para el siguiente.
+**Orden completo.** 1) fila del sitio, solo si se cambia · 2) candado del sitio · 3) filas de sus puestos · 4) turno para escribir turnos (`private.shift_write_lock`) · 5) fila de la alerta · 6) numeración de casos, que la acción pide sola, al final, justo antes de guardarse. Se puede saltar un paso. Volver atrás, nunca, sin excepciones. Las dos que quedaron abiertas en el PR 225, el número de caso y "Marcar llegada", las cierra el PR del número de caso (`docs/disenos/numero-de-caso.md`). Lo que era y cómo quedó está enseguida. Con varios sitios, los pasos 2 y 3 se hacen completos para el primero y después para el siguiente.
 
 **Las asignaciones ya no son un paso** (`guard_sites`, `supervisor_sites`; eran el 4 de la versión anterior). Solo se escriben con el candado de su sitio en la mano, así que dos personas nunca compiten por la misma fila: el candado ya las puso en fila. No es una suposición: el guion falla si alguna función las escribe sin él.
 
 **La numeración** es una sola para todas las empresas y se retiene hasta guardar: por eso va al final. El SOS no la espera nunca: si está ocupada, nace sin número y se lo pone el segundo tiempo.
 
-### Lo que todavía puede chocar
-Son dos excepciones. Las dos ya pasan en la versión publicada, ninguna la crea este PR y ninguna se arregla aquí: van juntas en el PR del número de caso, que sale después del 237. Mientras tanto quedan medidas en la matriz (C141) y vigiladas por el guion (C126).
+### Lo que podía chocar y cómo quedó
+Medido con dos conexiones, 40 veces cada pareja, en las 13 parejas donde salió algún choque:
 
-#### Excepción 1: el número de caso
-**El orden único no vale aún para el número de caso.** Hoy el número se pide a mitad de la operación en cuatro lugares, y después la operación puede escribir en **otra** alerta. Eso es volver atrás, del paso 6 al 5. Son 46 funciones. Hace falta que el mismo puesto tenga **dos alertas abiertas** y que dos personas toquen en el mismo instante.
-
-**Esto sí puede dejar algo a medias.** Ejemplo: Garita tiene dos alertas abiertas y Sonia, supervisora, dijo "Voy a cubrir". Luis llega y toca "Recibir" en el mismo segundo en que la administración toca "Subir" en una de las alertas. La recepción de Luis se guarda y Garita queda con guarda. Pero la cobertura de Sonia no termina y **a Sonia no le llega el aviso de que ya no hace falta que vaya**. Nadie ve un error: solo queda en la lista de fallos del servidor. Ningún reloj lo repara después. Sonia se entera al llegar, o cuando alguien se lo dice.
-
-| Qué toques a la vez | Choques (dos conexiones) | Qué queda |
-|---|---|---|
-| "Recibir", con una **supervisora** en camino, contra "Subir", "Cerrar caso" con falta o "Abrir caso" | "Subir": 2 de 100 y 2 de 40. "Cerrar": 0 de 140 en mis tandas; 2 a 4 de 60 en las del revisor. "Abrir caso": 1 de 40. En la versión publicada, "Cerrar" llegó a 32 de 60 | La recepción se guarda. La cobertura de la supervisora puede no terminar y ella se queda sin su aviso. **No se repara sola** |
-| Iniciar turno, con una supervisora en camino a un sitio sin puestos, contra las mismas tres | "Subir": 1 de 100 y 1 de 40. "Abrir caso": 1 de 100 y 0 de 40. "Cerrar": 0 | Igual: el turno se inicia y la cobertura puede no terminar. **No se repara sola** |
-| "Llegué" contra "Subir" o "Cerrar caso" con falta | 7 de 40 y 5 de 40 | Quien ve el error técnico no guardó nada y tiene que tocar otra vez. Si nadie lo ve, la llegada quedó guardada y la alerta sigue "en camino" hasta el reloj siguiente, menos de un minuto |
-| La llegada que marca sola el teléfono contra las mismas dos | 2 a 6 de 40 y 2 a 3 de 40 | Igual que la fila anterior. El latido queda guardado |
-
-La cantidad cambia de una tanda a otra: sirve para saber que pasa, no cada cuánto. Contra las demás acciones de la matriz no salió ningún choque, pero **eso no prueba que no pueda pasar**: leyendo el código, cualquiera de las 46 puede.
-
-**¿Frena un SOS?** No. Con la numeración ocupada 3 segundos, el SOS entró en 0,02 s y sonó. El aviso repetido de "la ayuda no marcó llegada" puede salir 30 segundos más tarde. **¿Se pierde un latido?** No: queda guardado, y si el servidor lo rechaza entero, el teléfono lo repite; esto último está leído en el código de la app, no medido en un teléfono.
-
-**Cómo se cierra:** una sola función pone el número al final de la operación. Hasta entonces, quien recibe o inicia turno no pierde nada; lo que se puede perder es el aviso a la supervisora que iba en camino.
-
-#### Excepción 2: "Marcar llegada"
-Cuando un guarda llegó tarde y su supervisor toca "Marcar llegada" (`public.mark_arrival`), la función anota la llegada en el turno y después cierra la alerta "El guarda no ha iniciado su turno". Las demás hacen lo contrario: primero la alerta y después el turno. El choque es entre el candado del **resumen de ese turno** y la alerta. Se midió contra las otras 45 acciones y choca solo con tres, sobre el mismo guarda:
-
-| Contra | Con este diseño | Versión publicada | Qué queda |
+| Qué era | Antes | Cómo se cerró | Ahora |
 |---|---|---|---|
-| "Recibir" de ese mismo guarda | 14 de 40 | 25 de 30 | La recepción se guarda siempre y el turno siempre queda con una llegada. El supervisor ve un error técnico, o se pierde una de las dos anotaciones: la hora que marcó el supervisor o el cierre de la falta |
-| "Cerrar caso" de esa alerta | 4 de 40 | 10 de 100 | Uno de los dos ve el error técnico y toca otra vez, o falta una de esas dos anotaciones |
-| Iniciar turno de ese mismo guarda | 3 de 40 | 7 de 100 | Igual que "Recibir" |
+| El número de caso se pedía a mitad de la acción, y después la acción podía necesitar **otra** alerta del mismo puesto. Luis recibía Garita mientras la administración tocaba "Subir", y a Sonia, la supervisora que iba en camino, no le llegaba el aviso de que ya no hacía falta | hasta 8 de 40 en una misma tanda, en diez parejas | El número se pide al final (`trg_alert_number`), con todo lo demás hecho | 0 |
+| "Marcar llegada" (`public.mark_arrival`) anotaba la llegada en el turno y después cerraba la alerta; las demás lo hacen al revés | 15, 9 y 5 de 40, en tres parejas | Cierra la alerta antes de anotar | 0 |
 
-No deja un puesto sin guarda ni calla una alarma. **Cómo se cierra:** que "Marcar llegada" cierre la alerta antes de anotar, igual que las demás.
+El detalle de cada pareja está en `docs/disenos/numero-de-caso.md`. Un choque en cualquiera de ellas pone la prueba en rojo, como en las demás.
 
-**Un reloj que recorre varios puestos** sí llega al segundo con la numeración del primero tomada. No choca porque pide el sitio y el puesto sin esperar (K5).
+**Lo que sigue sin orden escrito: dos alertas en la misma acción.** Una acción que cierra o cambia dos alertas del mismo puesto las toma en el orden en que las encuentra. Son 47 funciones, el guion las nombra una por una y no deja entrar otra sin mirarla. Las que tienen el puesto tomado pasan de una en una; las que no, podrían cruzarse. En la matriz no salió ningún choque por esto, pero eso no prueba que no pueda pasar. Se ordena en el PR de la dueña única de abrir, juntar, subir y cerrar.
+
+**Un reloj que recorre varios puestos** pide el sitio y el puesto sin esperar (K5), y los números de todos juntos al final.
 
 **Por qué `cover_lock` usa el mismo modo y no `for share`.** `for share` también espera a quien recibe. Con el mismo modo hay uno solo en todo el sistema, nadie tiene que subir de un modo a otro con la fila ya tomada, y sobran las dos funciones que existían para "además tomar los puestos".
 
@@ -117,7 +97,7 @@ No deja un puesto sin guarda ni calla una alarma. **Cómo se cierra:** que "Marc
 1. **El guion del orden** (C126): entra por cada puerta (lo que la app puede llamar, los relojes y lo que la app escribe directo), sigue **toda** la cadena de llamadas y de disparadores, y lleva la cuenta de qué está tomado en cada punto. Cada sentencia tiene que ser una de las formas de "Formas aceptadas". Si sobra una sola palabra que no entiende, sale en rojo con el nombre de la función, aunque quizá estuviera bien.
 2. **El espía** (C133): lo que el código no deja saber leyendo, se mide al ejecutar.
 3. **Las filas tienen dueña** (C119): solo `private.posts_lock` toma puestos y solo `private.site_rows_lock` toma sitios, y ninguna función toma con `for update` un sitio, un puesto, una persona o una empresa, que es lo que frena al SOS.
-4. **La matriz** (C117, C118): saca sola las acciones que llegan a un candado y falla si no cruza alguna. Corrida con este diseño en una base local: 45 acciones, 1.240 parejas, 9.140 cruces. Entre las 1.227 que no son excepción, ningún choque de candados. Las otras 13 son las de las dos excepciones (520 cruces): dice cuántas veces chocó cada una (C141). Un choque en cualquier otra pareja es rojo.
+4. **La matriz** (C117, C118): saca sola las acciones que llegan a un candado y falla si no cruza alguna. Corrida con este diseño en una base local: 45 acciones, 1.240 parejas, 9.140 cruces. Ningún choque de candados, tampoco en las 13 parejas que chocaban antes del PR del número de caso (C141). Un choque en cualquier pareja es rojo.
 5. **El SOS contra todas** (C129): cada acción de la matriz y cada reloj programado, con el SOS encima. Si espera, rojo.
 
 #### Formas aceptadas
@@ -127,30 +107,33 @@ Ninguna función de hoy necesitó una excepción de forma: las 764 caben.
 |---|---|
 | Pedir un candado y esperar | La dueña sola en su renglón: `perform private.cover_lock(sitio)`. En medio de una consulta, guardada en una variable o devuelta: rojo |
 | Pedirlo sin esperar (relojes) | También a través de otra función: si la que lo pide puede volver sin él, quien la llama tiene que salir. `if not private.cover_lock(sitio, false) then` y lo siguiente es salir siempre, o `continue when not …` / `exit when not …`. Mirarlo y seguir, o guardarlo en una variable: rojo |
-| Pedir el número de caso | Guardarlo en una variable, o ponerlo en la misma alerta que se está escribiendo |
+| Pedir el número de caso | Guardarlo en una variable, o ponerlo en la misma alerta que se está escribiendo. Después de pedirlo, tocar otra alerta, un puesto o un turno: rojo |
 | Pedir un candado dentro de un bloque que atrapa errores | Rojo si es lo último del bloque: el candado se suelta y la función sigue sin él |
 | Candado a mano (`pg_advisory…`) | Solo dentro de su dueña. Hay cinco de otros temas, cada uno con una sola dueña: `public.door_attempt`, `public.admin_action_attempt`, `public.report_phone_setup`, `private.panic_by_ticket` y `private.shift_snapshot_refresh` |
 | Escribir | `insert`, `update` o `delete` sobre una tabla con su esquema escrito. Vistas, `merge`, `truncate`, `lock table` o tabla sin esquema: rojo. Borrar algo que arrastra una tabla vigilada: rojo |
 | Tablas de otros esquemas | Solo dos: `auth.sessions` (cerrar la sesión de una cuenta) y `cron.job_run_details` (limpiar el historial de los relojes) |
 | Consultas armadas en texto, cursores, bloques `do`, procedimientos, otros lenguajes | Rojo siempre |
 | Llamar a otra función | Por su nombre completo y que exista. Un disparador o una función de otro esquema que toque los nuestros: rojo |
-| Disparadores que esperan al final, reglas de reescritura, y permisos, valores por defecto o vistas que pidan un candado | Rojo |
+| Disparadores que esperan al final | Uno solo: `trg_alert_number`, en `public.alerts`, con la función `private.alert_number_last`. El guion lo tiene escrito con su nombre, su tabla y su función, y lo recorre donde corre de verdad: después de todo lo que hizo la acción y con todo lo que ella ya tomó. Ahí solo puede pedir la numeración y escribir en esa misma alerta. Otro nombre, otra tabla, otra función, o tomar algo más después del número: rojo |
+| Cambiar cuándo corren (`set constraints` dentro de una función) | Rojo |
+| Reglas de reescritura, y permisos, valores por defecto o vistas que pidan un candado | Rojo |
 | Relojes | El comando programado es `select private.funcion()` y nada más. Esa función cuenta como una puerta, aunque también la llame otra: si se programa una que hereda el candado de quien la llama, rojo |
 | Código de la app | La tabla escrita con su nombre. Un nombre en una variable: rojo |
 
-**La lista exacta.** El guion compara lo que encuentra con una lista guardada junto a él. Rojo si aparece algo que no está, y también si algo de la lista desaparece y nadie la actualizó. Tiene cuatro partes: las 46 funciones de la excepción 1; las 6 acciones que juntan el resumen de un turno con una alerta (excepción 2); los 61 caminos que solo se saben al ejecutar; y la huella de las seis dueñas de candado, sacada de la definición completa (el texto y también los valores de fábrica de sus datos), porque cambiar una dueña es cambiar este diseño.
+**La lista exacta.** El guion compara lo que encuentra con una lista guardada junto a él. Rojo si aparece algo que no está, y también si algo de la lista desaparece y nadie la actualizó. Tiene cuatro partes: las 47 funciones que toman una segunda alerta en la misma acción; las 6 acciones que juntan el resumen de un turno con una alerta; los 61 caminos que solo se saben al ejecutar; y la huella de las seis dueñas de candado, sacada de la definición completa (el texto y también los valores de fábrica de sus datos), porque cambiar una dueña es cambiar este diseño.
 
 **Qué se comprueba leyendo y qué al ejecutar.** Corrido sobre las 764 funciones de la base con este diseño puesto:
 
 | | Cómo | Resultado |
 |---|---|---|
 | Algo que no es una forma aceptada | Leyendo | 0 |
-| Volver a un paso anterior; pedir dos veces el mismo paso fuera de su dueña | Leyendo | 0, fuera de las dos excepciones |
+| Volver a un paso anterior; pedir dos veces el mismo paso fuera de su dueña | Leyendo | 0 |
 | Escribir un puesto, una cobertura o una asignación antes de tener su candado | Leyendo | 0 |
 | Numerar una alerta sin haberla tomado | Leyendo | 0 |
 | Pedir un candado que **quizá** ya se tiene: depende de qué fila es (por ejemplo, si el segundo sitio es el mismo que el primero) o de una condición con datos | Al ejecutar: el guion lista esos caminos y el espía tiene que haber recorrido todos | 61 caminos, 61 recorridos, 0 hacia atrás, 0 sin candado |
-| Tocar otra alerta después de numerar | Leyendo; es la excepción 1 | 46 funciones |
-| Juntar el resumen de un turno con una alerta, sin tener el puesto | Leyendo; es la excepción 2. Solo `public.mark_arrival` lo hace al revés | 6 acciones |
+| Tocar otra alerta después de numerar | Leyendo | 0 |
+| Tomar una segunda alerta en la misma acción | Leyendo | 47 funciones |
+| Juntar el resumen de un turno con una alerta, sin tener el puesto | Leyendo. Las seis toman primero la alerta | 6 acciones |
 
 **Con qué se probó el guion.** 67 cambios falsos, todos en rojo: los 26 de la tercera revisión, 39 más y los de la cuarta revisión. Esa revisión encontró tres huecos, ya cerrados, cada uno con su cambio falso: un reloj que pide el candado a través de otra función, no lo consigue y sigue; un reloj programado sobre una función interna; y un valor de fábrica cambiado en una dueña. De los 39, 28 son de familias que nadie había probado: `if` que mira el candado y sigue de todos modos, una segunda función con el nombre de una dueña, una dueña vaciada, un disparador que espera al final, una regla de reescritura, un permiso que pide el candado, un reloj con dos órdenes, un texto con comillas escapadas que esconde una orden, y otras. Tres de ellos salen en rojo solo porque abren un camino que nadie ha medido, no porque el guion sepa que están mal: ahí decide el espía. El código de hoy no da ningún rojo. No es prueba de que ya no exista una forma de engañarlo: es la razón de que lo desconocido salga en rojo.
 
@@ -315,7 +298,7 @@ Lo decide solo `private.panic_ring`; el reloj `private.panic_admin_tick` le preg
 **El SMS de respaldo queda igual.** Si el teléfono de Ana ve que a los 2 minutos nadie atendió, manda el SMS a supervisores y monitoreo (`private.panic_sms_chain`). No es un paso de la escalera: es un respaldo por si la alarma no le llegó a nadie. Lo que Isaac quitó es la alarma.
 
 **Fuera de este PR, anotado aparte:**
-- **El número de caso al final, y "Marcar llegada".** Las dos excepciones de "Lo que todavía puede chocar". Van en su propio PR, junto con el del informe del guarda sin número, porque es la misma regla: quién da el número y cuándo. Una versión anterior de este documento decía que con acciones reales no salía: era falso. La prueba no lo veía porque las alertas del montaje ya nacían con número.
+- **El número de caso al final, y "Marcar llegada".** Tienen su propio diseño: `docs/disenos/numero-de-caso.md`.
 - **Desactivar a alguien en el mismo segundo en que recibe un puesto.** Ejemplo: Ana tiene Garita en Portal. La administración la desactiva y, en ese mismo segundo, Ana recibe Caseta en Norte. Su cuenta queda desactivada y ella sigue contando en Caseta: el sistema cree que hay alguien ahí. Ya pasa en la versión publicada y no da error técnico. Se corrige cerrándole el puesto desde Norte.
 - **Escritura directa de `guard_sites` y `supervisor_sites`.** La base se la permite al administrador; la app no la usa. Ya está anotado en el PR con su prueba.
 
@@ -403,7 +386,7 @@ Cada prueba de dos conexiones mira **tres cosas**: que no haya error técnico de
 | C123 | SOS que entra con 2, 20 y 45 segundos de atraso y nadie atiende: lee "Lo apretó a las … y nadie lo ha atendido. Abra la app.". Con 2 minutos o más, "… y llegó hasta ahora. Abra la app."; sin atraso, "Nadie lo atendió en 2 minutos. Abra la app." | `supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql` |
 | C124 | Guarda sin sitio y sin turno aprieta el SOS: se acepta y suena a quien toca | `supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql` |
 | C125 | Quitar el sitio o apagarlo con alguien en camino a cubrir: se acepta, la cobertura termina y se le avisa, igual que antes de este rediseño | `supabase/tests/sin_sitio_no_hay_cobertura.sql` |
-| C126 | El guion del orden lee todas las funciones y no encuentra nada hacia atrás, sin candado, sin mirar si lo consiguió, numerado sin tomar la alerta ni imposible de leer. Aprueba solo las "Formas aceptadas": lo que no reconoce sale en rojo con el nombre de la función. Los 67 cambios falsos salen en rojo. La lista exacta (46 funciones, 6 acciones, 61 caminos y la huella de las seis dueñas) la saca el guion: rojo si entra algo y rojo si algo sale y nadie actualizó la lista | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
+| C126 | El guion del orden lee todas las funciones y no encuentra nada hacia atrás, sin candado, sin mirar si lo consiguió, numerado sin tomar la alerta ni imposible de leer. Aprueba solo las "Formas aceptadas": lo que no reconoce sale en rojo con el nombre de la función. Los 67 cambios falsos salen en rojo. Entre los cambios falsos: otro disparador que corre al final, el mismo nombre en otra tabla, y uno que después del número toca otra alerta. La lista exacta (47 funciones, 6 acciones, 61 caminos y la huella de las seis dueñas) la saca el guion: rojo si entra algo y rojo si algo sale y nadie actualizó la lista | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
 | C127 | Desactivan a una guarda con puestos en dos sitios mientras otro recibe en el primero o en el segundo, con los puestos en orden contrario al de los sitios: ningún error, la guarda queda sin los dos puestos y el otro queda con el suyo | `supabase/tests/dos_conexiones/candado_del_puesto.sh` |
 | C128 | Quien cubría salió hace más de 30 minutos y toca "Me voy", o el relevo recibe, a la vez que el reloj, en los dos órdenes: ningún error, la cobertura termina una sola vez y el reloj no espera | `supabase/tests/dos_conexiones/candado_del_puesto.sh` |
 | C129 | SOS de cuatro personas (guarda en su puesto, guarda sin recibir, guarda sin sitio y supervisor) mientras se guarda cada una de las acciones de la matriz y cada reloj programado: se acepta y **no espera**. Las acciones y los relojes salen de la base, así que uno nuevo entra solo o la prueba falla | `supabase/tests/dos_conexiones/sos_nunca_espera.sh` |
@@ -418,7 +401,7 @@ Cada prueba de dos conexiones mira **tres cosas**: que no haya error técnico de
 | C138 | Guardar un sitio nuevo con sus puestos y guardas: queda completo. Al guardar dos sitios nuevos a la vez, ninguno espera al otro | `supabase/tests/dos_conexiones/candado_del_puesto.sh` |
 | C139 | A quien nunca mandaron a cubrir un turno, "Llegué" le contesta sin esperar aunque alguien esté recibiendo ese puesto | `supabase/tests/dos_conexiones/candado_del_puesto.sh` |
 | C140 | SOS con la numeración de casos ocupada 3 segundos: entra en menos de 300 ms, suena, y el número llega con el reloj. Latido con la misma ocupación: queda guardado | `supabase/tests/dos_conexiones/sos_nunca_espera.sh` |
-| C141 | Las 13 parejas de las dos excepciones, 40 cruces cada una: un guarda en camino y dos alertas abiertas; una **supervisora** en camino y dos alertas abiertas, contra "Recibir" e iniciar turno; y "Marcar llegada" con el guarda tarde. Dice cuántas chocaron, cuántas vio una persona y en cuántas la cobertura no terminó. No pone la prueba en rojo porque ya pasa hoy; cualquier pareja fuera de estas 13 sí. El PR del número de caso borra la lista de excepciones y desde ahí también son rojo | `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` |
+| C141 | Las 13 parejas que chocaban antes del PR del número de caso, 40 cruces cada una: un guarda en camino y dos alertas abiertas; una **supervisora** en camino y dos alertas abiertas, contra "Recibir" e iniciar turno; y "Marcar llegada" con el guarda tarde. Ningún choque, y ninguna cobertura sin terminar | `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` |
 | C142 | El supervisor toca "Visto" cuando a quien estaba le alargaron el turno: lee que esa persona está en el puesto, y no que "ya recibió" | `supabase/tests/mensajes_de_rechazo.sql` |
 | C143 | Ana, sin sitio ni turno, aprieta el SOS con monitoreo conectado: suena a monitoreo. A los 4 minutos sin atender no le ha sonado a nadie más; a los 5, a la administración, que lee "Nadie lo atendió en 5 minutos. Abra la app." | `supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql` |
 | C144 | Monitoreo se desconecta con ese SOS abierto: suena a los supervisores en la siguiente pasada, una vez, y leen "Nadie lo ha atendido y no hay nadie de monitoreo conectado. Abra la app." Si tampoco hay supervisores conectados, a la administración de una vez | `supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql` |
