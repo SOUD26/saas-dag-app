@@ -86,7 +86,8 @@ module.exports = async (aud) => {
       for (const p of [sup, mon]) await ui.see(p, /PÁNICO|SOS DEL/, { timeout: 20000 });
       const visto = Math.round((Date.now() - t0) / 1000);
       const a = await deOrigen(id); await aud.captura(sup, '249-4-alarma');
-      await ui.see(adm, /PÁNICO|SOS DEL/, { timeout: 170000 }); const visAdm = Math.round((Date.now() - t0) / 1000);
+      // El administrador ve la franja "PÁNICO · SIN ATENDER" desde el principio; la alarma grande le suena a los 2 min sin atender.
+      await ui.see(adm, /VOY EN CAMINO/, { timeout: 200000 }); const visAdm = Math.round((Date.now() - t0) / 1000);
       const quien = { [yoSup.id]: 'supervisor', [yoMon.id]: 'monitoreo', [idAdm]: 'administrador', [gb.id]: 'compañero', [ga.id]: 'quien lo envió' };
       const a_quien = [...new Set(sql(`select user_id from public.push_outbox where data->>'event_id' = '${id}'`).split('\n').filter(Boolean).map((u) => quien[u] || 'otra persona'))];
       for (const q of ['supervisor', 'monitoreo', 'administrador']) if (!a_quien.includes(q)) throw new Error(`no hay aviso para ${q}: ${a_quien.join(', ')}`);
