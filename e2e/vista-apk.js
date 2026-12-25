@@ -112,13 +112,23 @@ const conInternet = async () => {
 };
 /**
  * Termina de preparar el teléfono. El emulador a veces se queda "en preparación", y Android le deja los datos apagados toda la prueba:
- * nadie lo notaba hasta A7, el único caso que sale a internet.
+ * nadie lo notaba hasta A7, el único caso que sale a internet. Un teléfono ya preparado, en cambio, pone su pantalla de bloqueo:
+ * se le quita, y no se empieza mientras siga a la vista.
  */
 const preparar = async () => {
+  sh('locksettings', 'set-disabled', 'true');
+  sh('svc', 'power', 'stayon', 'true');
   sh('settings', 'put', 'global', 'device_provisioned', '1');
   sh('settings', 'put', 'secure', 'user_setup_complete', '1');
   sh('svc', 'data', 'enable');
   await conInternet();
+  const fin = Date.now() + 60000;
+  do {
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+    sh('wm', 'dismiss-keyguard');
+    await espera(1000);
+  } while (/KeyguardShowing=true/.test(sh('dumpsys', 'activity', 'activities')) && Date.now() < fin);
+  exigir(!/KeyguardShowing=true/.test(sh('dumpsys', 'activity', 'activities')), 'el emulador no quitó su pantalla de bloqueo en un minuto. La app no se probó.');
 };
 
 (async () => {
