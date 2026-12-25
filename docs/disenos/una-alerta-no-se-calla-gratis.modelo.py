@@ -3,7 +3,8 @@ Correr: python3 docs/disenos/una-alerta-no-se-calla-gratis.modelo.py   (segundos
 
 Recorre todas las jugadas, minuto a minuto, de quienes quieren tener la alerta callada, y calcula lo más que puede tardar
 la administración en oírla. Si encuentra un círculo (volver al mismo punto sin subir), se podría callar para siempre.
-Cuántas personas sean no importa: la alerta guarda una sola hora, sea de quien sea.
+Cuántas personas sean no importa: la alerta guarda una sola hora, sea de quien sea. Por eso cambiar a quien va por alguien que llega más
+tarde es la misma jugada que correr la hora, y la trampa `correrla_siempre_gratis` es también la de turnarse entre dos personas.
 Las trampas quitan una regla cada vez y comprueban que entonces el círculo sí aparece: así se sabe que el modelo lo ve.
 """
 import sys
@@ -50,7 +51,7 @@ def peor(fila, oyen=(True, True, True), puesto_vacio=False, correrla_siempre_gra
         paso, espera, hora, llego, cerrada, corrida = e
         if cerrada:                 # nadie puede tocar una cerrada: vuelve sola
             return
-        yield (paso, espera, REABRE, llego, True, corrida)       # la cierran con el problema vivo
+        yield (paso, espera, max(REABRE, hora), llego, True, corrida)   # la cierran con el problema vivo: vuelve a los 30 o a la hora prometida, lo más tarde
         for h in promesas:
             if hora == 0 or h < hora:
                 yield (paso, espera, h, llego, False, corrida)      # se compromete, o adelanta la hora
@@ -118,7 +119,7 @@ def silencio_en_administracion(mas_tiempo_callado=False):
                 sigue += [(h, llego, False, corrida) for h in promesas if h < hora or mas_tiempo_callado]
                 if not llego and not corrida:       # la primera vez se corre callada; la segunda suena: corta el silencio
                     sigue += [(h, llego, False, True) for h in VOY if h > hora]
-                sigue += [(REABRE, llego, True, corrida)] + ([] if llego else [(RESOLVER, True, False, corrida)])
+                sigue += [(max(REABRE, hora), llego, True, corrida)] + ([] if llego else [(RESOLVER, True, False, corrida)])
             hecho[e] = max(1 + busca((h - 1, l, c, k)) for h, l, c, k in sigue)
             abierto.discard(e)
         return hecho[e]
