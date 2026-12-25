@@ -379,6 +379,18 @@ class VistaEstado extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Lo que cierra el botón atrás del teléfono o del navegador, de adentro hacia afuera. Nulo: no queda nada, y se sale de la vista.
+  /// La sesión de una cuenta no se cierra así: para eso está "Salir".
+  VoidCallback? get atras => switch (this) {
+        _ when const {PasoVista.entrar, PasoVista.rechazo, PasoVista.sinRespuesta}.contains(paso) => portada,
+        _ when paso != PasoVista.tablero => null,
+        _ when conDetalle => () => elegirGuarda(null),
+        _ when mapaCompleto => () => ponerMapaCompleto(false),
+        _ when elegido != null => () => elegir(null),
+        _ when esEjemplo => salir,
+        _ => null,
+      };
+
   // ─────────── Cada cuánto ───────────
 
   /// La página se tapó o volvió: tapada no pide nada; al volver, se actualiza.

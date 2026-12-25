@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'vista_atras.dart';
 import 'vista_entrada.dart';
 import 'vista_estado.dart';
 import 'vista_hoja.dart';
@@ -26,6 +27,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    atenderAtras(_cerrarAlgo);
   }
 
   @override
@@ -38,6 +40,13 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState s) =>
       widget.estado.visible(s == AppLifecycleState.resumed || s == AppLifecycleState.inactive);
 
+  /// El botón atrás, venga del navegador o de la app de Android: cierra una cosa y dice si había algo que cerrar.
+  bool _cerrarAlgo() {
+    final atras = widget.estado.atras;
+    atras?.call();
+    return atras != null;
+  }
+
   void _mapaFallo() {
     setState(() => _sinMapa = true);
     widget.estado.ponerMapaCompleto(false);
@@ -48,16 +57,22 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         listenable: widget.estado,
         builder: (context, _) {
           final e = widget.estado;
-          return Scaffold(
-            body: SafeArea(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (e.paso != PasoVista.termino) const _Franja(Icons.visibility_outlined, kFranjaPrueba, oscura: true),
-                if (e.esEjemplo)
-                  _Franja(Icons.auto_awesome_mosaic_outlined, kFranjaEjemplo, salir: ('Salir del ejemplo', e.salir))
-                else if (e.paso == PasoVista.tablero)
-                  _Franja(Icons.apartment_rounded, (e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? '', salir: ('Salir', e.salir)),
-                Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
-              ]),
+          return PopScope(
+            canPop: false, // salir lo hace `salirDeLaPagina`: si lo hace Flutter, el botón queda muerto cuando no hay a dónde volver
+            onPopInvokedWithResult: (_, __) {
+              if (!_cerrarAlgo()) salirDeLaPagina();
+            },
+            child: Scaffold(
+              body: SafeArea(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (e.paso != PasoVista.termino) const _Franja(Icons.visibility_outlined, kFranjaPrueba, oscura: true),
+                  if (e.esEjemplo)
+                    _Franja(Icons.auto_awesome_mosaic_outlined, kFranjaEjemplo, salir: ('Salir del ejemplo', e.salir))
+                  else if (e.paso == PasoVista.tablero)
+                    _Franja(Icons.apartment_rounded, (e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? '', salir: ('Salir', e.salir)),
+                  Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
+                ]),
+              ),
             ),
           );
         },
