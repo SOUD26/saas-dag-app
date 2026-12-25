@@ -2,7 +2,7 @@
 
 PR 224. Contrato de turnos, reglas P1 (la mitad "una persona, un puesto"), P4, P5 y P8, y lo que ya dicen R17 y R19. Una sola función contesta **quién tiene un puesto y si está ahí**, y "¿está vacío?" es esa misma respuesta sin nadie. Otra contesta **qué le toca hacer ahora a quien dejó un puesto o ya no va a uno**.
 
-No entra aquí, va en la etapa 2 con su propio diseño: a quién le toca el puesto, quién puede recibirlo, el turno "Cobertura" y los registros que entran tarde. Esta etapa no cambia quién puede recibir, entregar, mandar ni cubrir. Lo único que deja de poderse es quitar un puesto al que alguien va en camino (renglón 15). Sí cambia **a quién le suena** en los casos de la tabla "Qué cambia para cada persona"; por eso se le muestra a Isaac antes de fusionar.
+No entra aquí, va en la etapa 2 con su propio diseño: a quién le toca el puesto, quién puede recibirlo, el turno "Cobertura" y los registros que entran tarde. Esta etapa no cambia quién puede recibir, entregar, mandar ni cubrir. Dejan de poderse dos cosas: quitar un puesto al que alguien va en camino (renglón 15), y mandar a alguien a un sitio de varios puestos sin decir a cuál (renglón 18). Sí cambia **a quién le suena** en los casos de la tabla "Qué cambia para cada persona"; por eso se le muestra a Isaac antes de fusionar.
 
 Personas de los ejemplos: Ana cuida Garita de 12:00 a 14:00 y Beto de 14:00 a 16:00; Eva, Portón de 12:00 a 14:00. Juan es un guarda sin turno, al que mandan a cubrir. Sahir es el supervisor. La Administración manda y cierra.
 
@@ -26,14 +26,18 @@ De esa misma causa salen estas fallas. Los casos C201 a C234 se corrieron con la
 6. Al guarda enviado que ya llegó no le vibra el SOS de su compañero, no se le puede pedir una foto, y el servidor le contesta a su teléfono que no está en un puesto (C208, C229).
 7. La administración cambia el turno que Sahir está cubriendo, o el puesto fijo del guarda cubierto, o crea otro puesto en el sitio, y Garita queda sin nadie en la tarjeta con Sahir ahí. El puesto de una cobertura no se guardaba: se volvía a calcular con el plan de ese momento (C258).
 8. Al que deja de cubrir, cada aviso le dice una cosa escrita aparte. A Eva, que tenía Portón, nadie le dice que vuelva, o se lo dice aunque Juan ya esté ahí (C260, C267).
-9. A las 10 PM, un sitio con puestos de 7 AM a 7 PM sale en naranja "Sin guarda de turno". La alarma no suena, porque pregunta si el puesto pide guarda a esa hora; la tarjeta y la ficha del sitio lo deciden solas en la pantalla, sin preguntarlo (C266).
+9. En un sitio de dos puestos mandan a Juan a cubrir un turno que no dice cuál. Llega, nadie sabe a qué puesto, y no cuenta en ninguno (C278).
+10. Eva tiene su turno en el Sitio 1 y la mandan a cubrir el Sitio 2. Llega, y todo lo que reporta su teléfono se le apunta al Sitio 1: a los 30 min suena "Puesto sin guarda" en el Sitio 2 con ella ahí. Pasa hoy en producción; lo encontró la tabla de situaciones, no una persona (C279).
+11. A las 10 PM, un sitio con puestos de 7 AM a 7 PM sale en naranja "Sin guarda de turno". La alarma no suena, porque pregunta si el puesto pide guarda a esa hora; la tarjeta y la ficha del sitio lo deciden solas en la pantalla, sin preguntarlo (C266).
 
 Las vueltas de revisión de los PR 218 y 221 y las primeras de este salieron de lo mismo: se corregía una función y las otras seguían contestando distinto.
 
-**Qué se rediseñó en esta tercera versión.** La base (la estancia, una sola dueña, dos puertas, los candados) quedó aprobada en la segunda vuelta y no cambia. Las dos piezas que fallaron dos veces se quitaron y se hicieron de nuevo:
-- *El turno que alguien cubre.* La versión anterior movía a la persona cuando cambiaba el papel. Estaba al revés: R17 dice que la cobertura empieza y termina por lo que pasa en el puesto. Se borró esa pieza entera (`post_cover_follow`, sus disparadores, su motivo, su roja y sus cinco mensajes).
-- *El mensaje a quien dejó su puesto.* Estaba repartido en cinco avisos y dos pantallas. Ahora lo contesta una sola función, con lo que la persona tiene pendiente en ese momento.
-- Y *la hora del teléfono* se corrige con la dueña que ya existía (`private.entry_at`).
+**Qué se rediseñó en esta cuarta versión.** La base (la estancia, una sola dueña, dos puertas, los candados, la hora del teléfono) quedó aprobada y no cambia. Las tres fallas de la tercera revisión tenían la misma causa: **se decidía por el camino que siguió la persona y no por cómo están las cosas ahora.** Se rehízo esa parte, no los tres casos:
+- *Qué le toca hacer ahora.* `private.guard_next` ya no pregunta si la persona "cumplió" su turno. Mira cuatro cosas de este momento: qué puesto tiene, a cuál va, si su turno corre y quién está en su puesto. Se borró la lista de motivos que daban un turno por cumplido.
+- *Qué le hace un cambio de la administración a quien cubre.* Lo decidían por separado el aviso de antes de guardar y los disparadores que aplican el cambio. Ahora lo decide una sola función, `private.site_change_effect`, y le preguntan los dos: lo que se avisa es lo que pasa.
+- *A qué puesto va quien mandan.* Nadie viaja ni llega a un puesto desconocido: se elige al mandar.
+
+Y se probó al revés: no con una lista de casos escrita a mano, sino con **tres tablas que un guion genera con todas las combinaciones y recorre haciendo cada acción con la función real de la app** (ver "Las tres tablas"). Las tres fallas del revisor salen solas en ellas con la versión anterior, y además salieron otras dos que nadie había visto: la 10 de arriba, y la alerta de un turno sin puesto, que se ponía roja con alguien en camino.
 
 ## Función dueña de la regla
 
@@ -48,6 +52,8 @@ Las vueltas de revisión de los PR 218 y 221 y las primeras de este salieron de 
 | Una cobertura, una sola persona en un solo puesto | el índice único `post_stays_one_cover` |
 | Qué puestos toma quien se mueve, y en qué orden | `private.post_move_lock`, que llama a `private.posts_lock` (PR 225) |
 | **Qué le pasó a esta persona y qué le toca hacer ahora** | `private.guard_next` |
+| **Qué le hace un cambio de la administración a quien está en un puesto o va a cubrirlo**: sigue, termina, o no se deja guardar | `private.site_change_effect` |
+| A qué puesto se puede mandar a alguien en ese sitio | `private.site_post_pick` y, si no se elige, el que ya dice el turno (`private.shift_post`) |
 | A quién se le dice que llame ("su supervisor" o "la administración") | `private.cover_off_who`, **del PR 226**. Aquí solo se le pregunta |
 | A qué puesto se mandó a alguien, y hasta qué hora | Se escribe con el envío (`shift_events.cover_post_id`, `cover_ends_at`) y se lee con `private.cover_post` |
 | A qué hora se hizo de verdad algo que manda el teléfono | `private.entry_at`, que ya la decide para "Recibir", "Llegué" y "No puedo llegar" |
@@ -106,35 +112,60 @@ Si Ana sale a comprar, la tarjeta dice 0 y suena la roja. Pero su ronda sigue si
 |---|---|---|
 | Recibió | Sigue | La administración cierra su turno. Quitarle el sitio, quitar el puesto o apagar el sitio **se rechaza** y dice qué hacer primero, como hoy |
 | Llegó a cubrir | Sigue, también si cancelan el turno que cubre, como hoy | Lo mismo: se rechaza mientras cuente en el puesto. Si ya se fue y no cuenta, su cobertura termina y se le avisa, como hoy |
-| Va en camino | Sigue hacia el mismo puesto | Cancelar ese turno, mandar a otra persona, quitarle el sitio o apagar el sitio: deja de ir y se le avisa. Quitar **ese puesto** se rechaza y dice qué hacer primero (hoy se guarda y la persona llega a un puesto que ya no existe) |
+| Va en camino | Sigue hacia el mismo puesto | Cancelar el turno que va a cubrir, mandar a otra persona, quitarle el sitio o apagar el sitio: deja de ir y se le avisa. Quitar **ese puesto** se rechaza y dice qué hacer primero (hoy se guarda y la persona llega a un puesto que ya no existe) |
 
 Se probaron **21 acciones de administración por 5 situaciones** (Juan o Sahir ya llegó, Juan o Sahir va en camino, Juan ya recibió) y por las dos formas en que un turno sabe su puesto: 210 corridas. Las acciones son todas las de `admin_shifts.dart` (guarda, sitio, hora de inicio, hora de fin, cancelar, turno nuevo), las de `guard_assign.dart` (ficha del guarda y "Guardas del sitio") y las de la ficha del sitio (agregar puesto, quitar puesto, apagar).
 - Ya llegó o ya recibió: **126 de 126 siguen en Garita y sin roja falsa.** Con las funciones de hoy, en 22 de esas 126 la tarjeta pierde a la persona o suena una roja falsa.
 - Va en camino: en 70 llega y cuenta en Garita; en 12 es un cierre expreso y su aviso le llega; en 2 la base rechaza el cambio.
 
-Antes de guardar, esas tres pantallas dicen a quién no mueve el cambio. El texto lo da una sola función, `public.site_covers`.
+**Antes de guardar, la pantalla dice qué le va a pasar a cada persona con ese cambio.** Le manda a `public.site_covers` qué cambio es (editar, cancelar un turno, quitarle el sitio a alguien, quitar un puesto, apagar el sitio) y recibe a cada persona con su efecto y su frase:
 
-**Qué le toca hacer ahora.** `private.guard_next` contesta tres cosas de una persona, siempre juntas: qué pasó (con quién y a qué hora), qué le toca, y qué puesto dejó. **La usan su pantalla y todos los avisos** que le dicen que dejó un puesto o que ya no va a uno. Lo que le toca sale de lo que tiene pendiente en ese momento, y manda la primera que se cumpla:
+| Efecto | Qué significa | Ejemplo |
+|---|---|---|
+| Sigue | El cambio no la toca | Sahir está cubriendo Garita y sigue ahí hasta que otro guarda reciba el puesto o se vaya. Este cambio no lo mueve. |
+| Termina | Si se guarda, deja de ir o de cubrir y le llega el aviso | Juan va en camino a cubrir Garita. Si guarda, ya no irá: el sistema le avisa que no vaya y el puesto queda sin nadie en camino. |
+| No se puede | No se guarda, y dice qué hacer primero | Juan llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que otro guarda reciba el puesto, o a que lo reciba él y cierre su turno. |
+
+De quien se fue o calló no dice que "sigue ahí", dice desde cuándo no consta: *"Juan llegó a cubrir Garita, pero no consta ahí desde las 2:15 PM"*. Los disparadores que rechazan o aplican el cambio (`private.trg_site_post_deactivate`, `private.trg_guard_site_keep_post`, `private.trg_supervisor_site_keep_post`, `private.trg_site_off_keep_post` y `private.cover_end_without_site`) preguntan a la misma función y muestran el mismo texto.
+
+**A qué puesto va quien mandan.** El envío siempre dice a cuál:
+- El sitio tiene un puesto, o el turno ya dice cuál, o se manda desde la alerta de un puesto: es ese, y no se pregunta nada. Es casi siempre.
+- El sitio tiene varios y el turno no dice cuál: la pantalla pide elegirlo antes de mandar. Si no llega elegido, la base no lo acepta y contesta con los nombres. La alerta de ese turno queda con el puesto que se eligió.
+- El sitio no tiene puestos: se cubre el sitio, como hoy.
+- Si quien va llega y su viaje no tenía puesto (se crearon puestos mientras iba, o lo mandaron antes de publicar esto), "Llegué" le pide elegir en cuál está. Hasta que elige, su pantalla se lo recuerda.
+
+**Qué le toca hacer ahora.** `private.guard_next` contesta tres cosas de una persona, siempre juntas: qué pasó (con quién y a qué hora), qué le toca, y qué puesto dejó. **La usan su pantalla y todos los avisos** que le dicen que dejó un puesto o que ya no va a uno. Sale de cómo están las cosas en ese momento, y manda la primera que se cumpla:
 
 | Si en este momento | Se le dice |
 |---|---|
 | Tiene un puesto a cargo | Siga en Portón: ese puesto está a su cargo |
 | Está cubriendo y no ha recibido | Ahora reciba Garita (al supervisor: usted sigue cubriendo Garita) |
 | Va en camino a otro | Siga hacia Garita, Sitio: va en camino a cubrirlo |
-| Su propio turno corre y su puesto está libre | Su turno en Portón sigue hasta las 6:00 PM: vuelva y reciba ese puesto |
-| Lo mismo, pero otro está ahí | …pero Juan está en ese puesto desde las 2:20 PM. Llame a su supervisor antes de volver |
-| Su turno empieza en los minutos en que ya puede recibir | Su turno en Portón empieza a las 3:00 PM: reciba ese puesto a esa hora |
-| Su turno corre y no dice qué puesto | …Llame a su supervisor para saber qué puesto le toca |
-| Nada pendiente, y ya no tiene que ir (otro recibió, mandaron a otro, o su aviso entró tarde) | Llame a su supervisor para nuevas instrucciones, **con el botón para llamar**. A un supervisor: usted queda libre |
-| Nada pendiente, y ya había llegado cuando otro recibió | Usted queda libre |
-| Nada pendiente, y se lo quitaron (sitio, turno cancelado, hora cumplida) | Llame a su supervisor para nuevas instrucciones |
-| Nada pendiente, y otro recibió su puesto | Reciba otro puesto o llame a su supervisor |
+| Llegó a un sitio con puestos y falta decir a cuál | Llegó a cubrir (sitio) y falta decir en qué puesto está: toque «Llegué» y elija su puesto |
+| **Su propio turno corre** y… | |
+| · le quitaron ese sitio, o está apagado | Su turno en Portón sigue hasta las 6:00 PM, pero usted no tiene asignado ese sitio. Llame a su supervisor para nuevas instrucciones |
+| · el turno no dice qué puesto | …Llame a su supervisor para saber qué puesto le toca |
+| · su puesto lo tiene otro | …pero Juan está en ese puesto desde las 2:20 PM. Llame a su supervisor antes de volver |
+| · acaba de dejar ese mismo puesto y ya entró su relevo | Su relevo ya está en el puesto. Su turno termina a las 6:00 PM |
+| · acaba de dejar ese mismo puesto y lo tiene otro | …Reciba otro puesto o llame a su supervisor |
+| · entregó ese mismo puesto y nadie lo ha recibido | …y nadie ha recibido Portón: usted responde por el puesto y sus implementos hasta que otro guarda lo reciba. Si necesita irse, llame a su supervisor |
+| · la administración le cerró ese mismo puesto, o le acaba de decir que no vaya a él | …Llame a su supervisor para saber qué puesto le toca |
+| · su puesto está libre | Su turno en Portón sigue hasta las 6:00 PM: vuelva y reciba ese puesto |
+| Su turno está por empezar y ya puede recibir | Su turno en Portón empieza a las 3:00 PM: reciba ese puesto a esa hora |
+| **Su turno no corre** y… | |
+| · entregó, y nadie ha recibido un puesto que pide guarda a esta hora | Nadie ha recibido Garita todavía: usted responde por el puesto y sus implementos hasta que otro guarda lo reciba. Si necesita irse, llame a su supervisor |
+| · ya no tiene que ir (otro recibió, mandaron a otro, o su aviso entró tarde) | Llame a su supervisor para nuevas instrucciones, **con el botón para llamar**. A un supervisor: usted queda libre |
+| · ya había llegado cuando otro recibió, o su turno terminó y la relevaron, o entregó y ya hay otro | Usted queda libre |
+| · se lo quitaron (sitio, turno cancelado, hora cumplida) | Llame a su supervisor para nuevas instrucciones |
+| · recibió sin turno y otro se lo recibió | Reciba otro puesto o llame a su supervisor |
 
-"Su propio turno" no cuenta si ya lo cumplió: lo entregó, lo relevaron o la administración se lo cerró con ese turno corriendo. Tampoco cuenta si es en el mismo puesto al que se le acaba de decir "Ya no vaya": las dos frases juntas se contradicen, así que se le dice que llame.
+**"Usted queda libre" nunca sale con su turno corriendo.** Es la regla que rompía Eva tres veces, y ahora no depende de recordar cómo salió: la primera tabla lo comprueba en cada mirada.
+
+Mientras tiene algo pendiente, "Llegué" a un puesto que ya no cubre le contesta con ese mismo texto.
 
 **"Ya no vaya" y su botón los hace el PR 226**, que se publica antes: la tarjeta en la pantalla del guarda, el botón "Llamar a mi supervisor", a quién llamar (`private.cover_off_who`) y cerrar la tarjeta. Esta etapa no los escribe otra vez. Lo único que cambia es de dónde sale el texto: `public.my_cover_off` pasa a preguntarle a `private.guard_next`, porque a quien ya no va a Garita pero tiene Portón a cargo no le toca llamar, le toca seguir en Portón. El botón sale solo cuando el texto dice "llame a su supervisor". Si el sitio no tiene un supervisor con teléfono, el texto dice "la administración" y no hay botón. A un administrador que cubría se le dice que queda libre.
 
-**Todas las formas de terminar una cobertura, y qué lee la persona.** Garita es el puesto al que la mandaron. Eva tiene además turno en Portón hasta las 6:00 PM. El texto del aviso y el de la pantalla es el mismo: se comparó en 58 corridas (Juan, Eva y Sahir), 30 avisos, 0 distintos, 0 vacíos.
+**Todas las formas de terminar una cobertura, y qué lee la persona.** Garita es el puesto al que la mandaron. Eva tiene además turno en Portón hasta las 6:00 PM, y Portón está libre. El texto del aviso y el de la pantalla es el mismo.
 
 | Cómo termina | Qué pasó | Juan, sin turno propio | Eva, con turno en Portón |
 |---|---|---|---|
@@ -148,7 +179,7 @@ Antes de guardar, esas tres pantallas dicen a quién no mueve el cambio. El text
 | Pasa la hora y no llegó | El turno que iba a cubrir terminó antes de que marcara su llegada. | Llame a su supervisor… | Siga en Portón… |
 | Ya había alguien (llegada sin señal que entró tarde) | (Nombre) ya estaba en Garita y su aviso entró tarde por falta de señal. | Llame a su supervisor para nuevas instrucciones. | Siga en Portón… |
 | *Ya había llegado, sin recibir* | | | |
-| Beto recibe | Beto recibió Garita a las 2:20 PM. Usted ya no cubre este puesto. | Usted queda libre. | Su turno en Portón sigue hasta las 6:00 PM: vuelva y reciba ese puesto. |
+| Beto recibe | Beto recibió Garita a las 2:20 PM. | Usted queda libre. | Su turno en Portón sigue hasta las 6:00 PM: vuelva y reciba ese puesto. |
 | El supervisor toca "Me voy" | Dejó de cubrir Garita a las 2:20 PM. | (sin aviso: lo hizo él) | (un guarda no tiene ese botón: recibe y entrega) |
 | Recibe Garita | Sigue ahí, ahora a cargo | (sin aviso) | (sin aviso) |
 | Recibe otro puesto | Pasa a ese puesto | (sin aviso) | (sin aviso) |
@@ -156,13 +187,21 @@ Antes de guardar, esas tres pantallas dicen a quién no mueve el cambio. El text
 | Calla 12 h | Llegó a cubrir Garita, no lo recibió y su teléfono dejó de reportar. | Si es un error, llame a su supervisor. (en pantalla) | Lo mismo |
 | *Ya había recibido* | | | |
 | Beto la releva | Beto recibió Garita a las 2:20 PM. | Usted queda libre. | Su turno en Portón sigue…: vuelva y reciba ese puesto. |
-| Entrega | Entregó Garita a las 2:20 PM. | (sin aviso: lo hizo él) | En pantalla: Su turno en Portón sigue…: vuelva y reciba ese puesto. |
+| Entrega | Entregó Garita a las 2:20 PM. | (sin aviso: lo hizo él) En pantalla: Nadie ha recibido Garita todavía: usted responde por el puesto y sus implementos hasta que otro guarda lo reciba. Si necesita irse, llame a su supervisor. | En pantalla: Su turno en Portón sigue…: vuelva y reciba ese puesto. |
 | La administración lo cierra | Su turno en Garita se cerró a las 2:20 PM. | Si es un error, llame a su supervisor. | Su turno en Portón sigue…: vuelva y reciba ese puesto. |
 | El sistema lo libera | No entregó Garita y su teléfono dejó de reportar. Se cerró a las … | Si es un error, llame a su supervisor. (en pantalla) | Lo mismo |
 
-En cada una, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan está en ese puesto… Llame a su supervisor antes de volver". Donde Juan llama a su supervisor, un supervisor llama a la administración; y si iba en camino y otro recibió o mandaron a otro, el supervisor lee "Usted queda libre", porque él sigue su ruta. En un sitio sin puestos creados dice lo mismo con el nombre del sitio. La hora en que otro recibió es la del momento en que lo tocó en su teléfono, no la de cuando entró el registro: si recibió sin señal a las 2:20 y entró a las 2:50, todos leen 2:20.
+**Las tres tablas.** Se generan con un guion y entran como pruebas (C274 a C276). Lo que la persona debe leer sale de los hechos simulados, no de la función que se prueba. Lo que la app o la base no dejan hacer no se cuenta como situación. Para saber que sirven, se corrieron también contra la versión anterior y contra una falla puesta a propósito: las dos caen.
 
-**Candados.** Quien se mueve toca dos estancias: la suya en el puesto que deja y la de quien releva. En el prototipo, dos guardas que se cambiaban de puesto a la vez daban "deadlock detected" en 13 de 25 vueltas. Con la regla "nadie toca una estancia sin tener su puesto", tomando de una vez el puesto al que va y el puesto donde está, en el orden del PR 225: 0 errores en 200 vueltas de 8 cruces distintos. Editar un turno ya no toca ninguna estancia, así que no necesita candado nuevo (C240 a C242 y C259).
+| Tabla | Qué combina | Miradas | Fallas | La versión anterior |
+|---|---|---|---|---|
+| 1. Qué lee la persona | Su turno (8 formas) × cómo dejó su puesto (5) × quién está ahora ahí (4) × la cobertura y cómo terminó (18: también con el registro del relevo entrando tarde, y con dos envíos al mismo puesto), y otra vez después de que su puesto cambia de manos | 3.556 | 0 | 1.671 fallas en 3.516 |
+| 2. Lo que se avisa contra lo que pasa | Cada cambio de la administración × cómo está quien cubre (7 formas) × guarda o supervisor × con otra persona en camino o no. Pide el aviso, hace el cambio y compara persona por persona | 256 | 0 | No distinguía el cambio |
+| 3. A qué puesto va | 0, 1 o 2 puestos × el turno dice cuál o no × qué se elige × guarda o supervisor × teléfono de antes × qué elige al llegar × se crean puestos en el camino. Mira en qué puesto cuenta y de qué color está la alerta | 94 | 0 | Quien llegaba no contaba en ninguno |
+
+En la tabla de formas de terminar, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan está en ese puesto… Llame a su supervisor antes de volver". Donde Juan llama a su supervisor, un supervisor llama a la administración; y si iba en camino y otro recibió o mandaron a otro, el supervisor lee "Usted queda libre", porque él sigue su ruta. En un sitio sin puestos creados dice lo mismo con el nombre del sitio. La hora en que otro recibió es la del momento en que lo tocó en su teléfono, no la de cuando entró el registro: si recibió sin señal a las 2:20 y entró a las 2:50, todos leen 2:20.
+
+**Candados.** Quien se mueve toca dos estancias: la suya en el puesto que deja y la de quien releva. En el prototipo, dos guardas que se cambiaban de puesto a la vez daban "deadlock detected" en 13 de 25 vueltas. Con la regla "nadie toca una estancia sin tener su puesto", tomando de una vez el puesto al que va y el puesto donde está, en el orden del PR 225: 0 errores en 200 vueltas de 8 cruces distintos. La prueba que ya existe y cruza todas las puertas entre sí (`supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh`, 694 parejas) también da 0 choques con el prototipo. Editar un turno ya no toca ninguna estancia, así que no necesita candado nuevo (C240 a C242 y C259).
 
 **Lo que cuesta.** Los relojes que corren cada minuto, con 150 sitios a la vez y puestos cubiertos, en la misma máquina: hoy 10,9 segundos en total; con esta etapa, 7,6. Bajan `private.relief_tick` (de 5,1 a 3,2) y `private.shift_end_tick` (de 4,1 a 1,9). Suben `private.cover_alert_tick` y `private.cover_arrival_tick` (de 0,25 a 0,57 cada uno) y `private.post_release_tick` (de 1,0 a 1,3).
 
@@ -177,6 +216,8 @@ En cada una, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan 
 - Dentro de `private.shift_double`: la lectura propia de los cierres.
 - Dentro de `private.post_guard_back`: la frase buscada en el texto.
 - El texto escrito a mano en `private.cover_release`, `private.cover_end_without_site`, `private.handover_displace`, `private.shift_cover_do`, `private.cover_alert_tick`, `private.cover_keep` y `public.duty_close_by_admin` para la persona que deja el puesto: lo da `private.guard_next`.
+- Dentro de `private.guard_next`: la lista de motivos que daban el turno por cumplido.
+- El texto y la condición escritos en `private.trg_site_post_deactivate`, `private.trg_guard_site_keep_post`, `private.trg_supervisor_site_keep_post`, `private.trg_site_off_keep_post` y `private.cover_end_without_site`: los da `private.site_change_effect`.
 - El cálculo del puesto y de la hora de una cobertura desde el turno, en las funciones de cobertura de la tabla de abajo: leen lo que se escribió con el envío.
 - La condición repetida "no hay otro envío después" de `private.guard_covering`, `private.cover_arrival_tick` y `private.shift_cover_do`: la contesta `private.cover_open`.
 - En la app, la frase propia de la franja "Ya no tiene el puesto" (`lib/screens/guard/guard_ui.dart`, `shift_rules.dart`): pinta lo que manda el servidor.
@@ -195,7 +236,8 @@ En cada una, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan 
 - Nada para "a quién llamar" ni para la tarjeta de "Ya no vaya": son del PR 226.
 - `private.cover_post` y las columnas `cover_post_id` y `cover_ends_at` de `shift_events`, con sus dos índices. La migración las llena para lo que ya existe.
 - `private.beat_at` y la columna `guard_presence.seen_at`.
-- `public.site_covers`: quién cubre o va a cubrir en un sitio, con la frase para quien va a editar. Solo súper admin, administrador y supervisor que ven ese sitio.
+- `private.site_change_effect` y `public.site_covers`: qué le hace un cambio a cada persona que cubre o va a cubrir en un sitio, con su frase. La segunda es la puerta para la app. Solo súper admin, administrador y supervisor que ven ese sitio.
+- `private.site_post_pick` (el puesto elegido vale si es de ese sitio y está activo) y `private.cover_unplaced` (quien llegó a un sitio con puestos y falta decir a cuál).
 - `private.post_uncovered`: ¿le falta guarda ahora? La usa `public.supervisor_overview`.
 - `private.beats_cut`: desde cuándo reporta un teléfono sin cortes. Sale de dentro de `private.beats_steady`.
 - `private.reception_limit`: las 14 horas, que estaban escritas en un solo lugar pero sin nombre.
@@ -232,12 +274,17 @@ En cada una, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan 
 | `private.my_covers`, `private.post_on_way`, `private.cover_on_way`, `private.guard_covering`, `private.cover_arrive_lock`, `private.cover_arrive_do`, `private.cover_fills_post`, `private.cover_link`, `private.cover_stand_down`, `private.cover_was_first`, `private.cover_relieved_by`, `private.cover_arrival_due`, `private.cover_arrival_tick`, `private.guard_turn_site`, `public.cover_cant_arrive`, `public.shift_cover_leave`, `public.shift_cover_arrive` | El sitio, el puesto y la hora de fin son los del envío, no los del turno de ahora |
 | `private.cover_open` | Un envío posterior lo reemplaza si es **al mismo puesto**. Si el turno pasó a otro puesto y mandan a alguien ahí, son dos idas distintas |
 | `private.shift_cover_do`, `public.site_cover_open` | La hora "hasta" se guarda antes de anotar el envío, para que el envío la lleve. Mismo resultado |
-| `private.trg_site_post_deactivate` | Rechaza quitar un puesto si alguien va en camino a él, y dice qué hacer |
+| `private.trg_site_post_deactivate`, `private.trg_guard_site_keep_post`, `private.trg_supervisor_site_keep_post`, `private.trg_site_off_keep_post`, `private.cover_end_without_site` | Qué se rechaza, qué termina y con qué texto lo contesta `private.site_change_effect`. Rechazan lo mismo que hoy, más quitar un puesto si alguien va en camino a él |
+| `private.shift_cover_do`, `public.shift_cover` | Reciben `p_post`, opcional: a qué puesto va. En un sitio de varios puestos, si el turno no dice cuál y no se eligió, no se manda y se contesta con los nombres. `public.site_cover_open` ya lo recibía |
+| `public.shift_cover_arrive`, `private.cover_arrive_do` | Reciben `p_post`, opcional: en qué puesto está, solo si el viaje no lo decía. Nadie llega a un puesto desconocido: la llegada automática por GPS tampoco |
+| `private.cover_link` | La alerta de un turno que no decía su puesto queda con el que se eligió al mandar |
+| `private.guard_turn_site` | Lo que reporta el teléfono es del sitio donde la persona **está**. Hoy, de quien cubre otro sitio durante su propio turno, es del sitio de su turno |
 | `public.guard_beat`, `public.guard_beat_ticket`, `private.guard_beat_store`, `private.cover_beat_store`, `private.power_clean` | Reciben `p_clock` y piden la hora a `private.beat_at`. El parámetro es opcional: el APK de antes sigue entrando |
 
 **La app** (`lib/update/update_gate.dart` por la versión mínima, `lib/screens/guard/`, `lib/screens/admin/admin_shifts.dart`, `lib/screens/sites/guard_assign.dart`, `lib/screens/sites/site_form.dart`, `lib/screens/supervisor/site_board.dart`, `lib/screens/sites/site_detail.dart`, `lib/screens/supervisor/cover_beat.dart`, `lib/screens/guard/guard_store.dart` y `BeatSender.kt`):
 - La pantalla del guarda pinta `next` (título, qué pasó y qué le toca) en la misma tarjeta que trae el PR 226, no en otra. Si tiene un puesto a cargo no muestra la franja. `next.lost` le dice al teléfono qué puesto debe soltar de lo que tenía guardado.
-- Las tres pantallas de administración muestran lo que contesta `public.site_covers` antes de guardar.
+- Las tres pantallas de administración le dicen a `public.site_covers` qué cambio van a guardar y muestran lo que contesta.
+- Al mandar a alguien (`lib/screens/supervisor/shift_cover.dart`), si el sitio tiene varios puestos y el turno no dice cuál, sale "¿A qué puesto va?" con la lista. Al tocar "Llegué", si falta, sale "¿En qué puesto está?".
 - La tarjeta y la ficha pintan `uncovered` en vez de deducirlo.
 - Los tres caminos que mandan reportes (servicio de Android, app abierta y cobertura) mandan `p_clock`. Un reporte guardado conserva el contador del momento en que se tomó y calcula cuánto pasó cada vez que se intenta enviar.
 - El teléfono sigue reportando si el servidor dice que está cubriendo. Por eso esta etapa **lleva APK nuevo**.
@@ -246,13 +293,13 @@ En cada una, si Portón ya tiene a otro, en vez de "vuelva y reciba" dice "Juan 
 
 ### A quién le toca cada función que lee estos hechos
 
-Esta lista sale de un guion sobre la base, que sigue toda la cadena de llamadas; no está hecha a mano. Encontró **74 funciones** que leen actas, cierres, llegadas, reportes o la estancia, y **212** que las usan directa o indirectamente. Falla si una no tiene destino, y así entra en `supabase/tests/una_regla_un_dueno.sql` (C245).
+Esta lista sale de un guion sobre la base, que sigue toda la cadena de llamadas; no está hecha a mano. Encontró **76 funciones** que leen actas, cierres, llegadas, reportes o la estancia, y **215** que las usan directa o indirectamente. Falla si una no tiene destino, y así entra en `supabase/tests/una_regla_un_dueno.sql` (C245).
 
 | Qué pregunta | Funciones |
 |---|---|
 | DUEÑA y puertas | `post_guards`, `post_enter`, `post_leave`, `post_move_lock`, `post_stay_write` |
 | DUEÑA de qué le toca ahora | `guard_next`, `guard_last_exit` |
-| Pregunta si lo TIENE (estancia abierta) | `guard_post_held`, `guard_duty_posts`, `guard_on_post`, `post_held_since`, `post_held_at`, `shift_double`, `duty_end`, `close_duty_on_deactivation`, `cover_arrive_lock`, `post_release_tick` |
+| Pregunta si lo TIENE, o dónde está (estancia) | `guard_turn_site`, `cover_unplaced`, `guard_post_held`, `guard_duty_posts`, `guard_on_post`, `post_held_since`, `post_held_at`, `shift_double`, `duty_end`, `close_duty_on_deactivation`, `cover_arrive_lock`, `post_release_tick` |
 | Pregunta cuándo se fue el último, o si alguna vez hubo alguien | `post_empty`, `post_no_shift`, `post_manned_since` |
 | Historia: qué pasó, no quién está | `case_admin_closed`, `duty_fault_case`, `guard_duty_lost`, `public.guard_duty_ended`, `shift_end_close`, `cover_was_first`, `handover_displace`, `patrol_tick`, `submit_handover_do`, `public.record_handover`, `public.rotate_post`, `public.duty_close_by_admin`, `public.guard_context`, `cover_release` |
 | Compromiso de cubrir: a quién mandaron y si va, llegó o terminó (etapa 2) | `cover_alert_sync`, `cover_alert_tick`, `cover_arrival_due`, `cover_arrival_tick`, `cover_arrive_do`, `cover_arrived_alerts`, `cover_arrived_apply`, `cover_end_without_site`, `cover_keep`, `cover_leave`, `cover_not_yours`, `cover_on_way`, `cover_open`, `cover_relieved_by`, `cover_stand_down`, `guard_covering`, `my_covers`, `post_on_way`, `shift_cover_do`, `shift_facts`, `shift_state_name`, `site_punctuality`, `public.alert_contacts`, `public.cover_cant_arrive`, `public.shift_cover_arrive` |
@@ -264,7 +311,7 @@ Solo las cuatro primeras filas pueden leer `public.post_stays`. Ninguna de las d
 
 ## Qué cambia para cada persona
 
-Sale de correr **119 casos con las funciones de hoy y con las nuevas, minuto a minuto, con todos los relojes**, y comparar lo que ve cada rol en sus pantallas, a quién le vibra, y las alertas, avisos, rondas, fotos, turnos y errores que quedan. Un guion le pone nombre a cada diferencia y falla si queda una suelta: **2.257 diferencias, ninguna sin nombre**. Los renglones 8, 14 y 15 salen además de las 210 corridas de administración, el 16 de las de reloj, y el 17 de su propia corrida.
+Sale de correr **119 casos con las funciones de hoy y con las nuevas, minuto a minuto, con todos los relojes**, y comparar lo que ve cada rol en sus pantallas, a quién le vibra, y las alertas, avisos, rondas, fotos, turnos y errores que quedan. Un guion le pone nombre a cada diferencia y falla si queda una suelta: **2.312 diferencias, ninguna sin nombre**. Los renglones 8, 14 y 15 salen además de las 210 corridas de administración, el 18 y el 19 de las tres tablas, el 16 de las de reloj, y el 17 de su propia corrida.
 
 | # | Quién lo nota | Ejemplo | Hoy | Con esta etapa |
 |---|---|---|---|---|
@@ -285,6 +332,8 @@ Sale de correr **119 casos con las funciones de hoy y con las nuevas, minuto a m
 | 15 | Administración | Juan va en camino a Garita y quitan ese puesto de la ficha del sitio | Se guarda, y Juan llega a un puesto que ya no existe | No se guarda: "Juan va en camino a cubrir «Garita». Cancele ese turno (se le avisa que ya no vaya) o espere a que llegue otro guarda, y después quite el puesto." |
 | 16 | Supervisor, monitoreo y administración | Sahir cubre Garita y su teléfono está 35 min atrasado | A los 30 min suena roja con él ahí | No suena. Un teléfono con la hora mal, atrasada o adelantada, no quita ni pone a nadie |
 | 17 | Pedro, un guarda que iba y lo cambiaron por Juan | Mandan a Juan en lugar de Pedro. Juan ya recibió Garita, y Pedro llega y toca "Llegué" | "Ahora Garita le toca a Juan: usted ya no tiene que ir. Llame a su supervisor…" | "Garita ya tiene guarda: Juan. Llame a su supervisor…". Si Garita sigue vacía, puede recibirla, como hoy, y a Juan le sale "Ya no vaya a Garita… Llame a su supervisor" |
+| 18 | Supervisor, monitoreo y administración, al mandar a alguien. **Decidido por Claude, Isaac lo ve antes de fusionar** | Un sitio con Garita y Portón. El turno de Beto no dice qué puesto, y mandan a Juan a cubrirlo | Se manda. Al llegar, Juan no cuenta en ningún puesto y sigue sonando la roja, hasta que alguien le pone a Beto un puesto fijo | La pantalla pregunta "¿A qué puesto va?" y no lo manda sin contestar. Juan llega y cuenta en ese puesto. Un paso más, solo en ese caso. No cambia quién puede mandar ni a quién le suena |
+| 19 | Supervisor, monitoreo y administración | Eva tiene turno en el Sitio 1 y la mandan a cubrir Garita en el Sitio 2. Llega y sigue ahí | A los 30 min suena "Puesto sin guarda" en el Sitio 2 con ella ahí | No suena |
 
 **Lo que no cambia, comprobado en los mismos casos:** a quien está en turno sin señal le vibra el SOS; a quien salió del sitio le siguen llegando el SOS, su ronda y su foto; "Ronda no hecha" y "Ronda incompleta"; los tiempos de todas las alertas; quién puede recibir, entregar, mandar y cubrir.
 
@@ -295,8 +344,15 @@ Sale de correr **119 casos con las funciones de hoy y con las nuevas, minuto a m
 | Eva, en su pantalla | Llegó a cubrir Garita teniendo Portón | **Ya no tiene Portón.** Llegó a cubrir Garita a las 2:10 PM. Una persona solo puede tener un puesto, así que Portón ya no está a su cargo y su supervisor ya lo sabe. Ahora reciba Garita. |
 | Quien deja un puesto o ya no va a uno, en su pantalla y en el aviso | Todas las formas de la tabla "Todas las formas de terminar una cobertura" | El texto de esa tabla: qué pasó, y qué le toca ahora. Título: **Ya no vaya a Garita**, **Garita ya tiene guarda**, **Ya no tiene Garita**, **Usted ya no cubre Garita**, **Su ida a cubrir Garita ya no cuenta** o **La administración cerró su turno** |
 | Quien ya no va, y toca "Llegué" | El puesto ya tiene a alguien ahí | Usted no está cubriendo este turno. **Garita, (sitio) ya tiene guarda: Juan.** Llame a su supervisor para recibir nuevas instrucciones. |
-| Administración y supervisor, antes de guardar un turno, la lista de guardas o la ficha del sitio | Alguien cubre ahí | **Sahir está cubriendo Garita** y sigue ahí hasta que otro guarda reciba el puesto o se vaya. Este cambio no lo mueve. |
-| Los mismos | Alguien va en camino | **Juan va en camino a cubrir Garita** y sigue hacia allá. Este cambio no lo mueve; para que ya no vaya, cancele ese turno o mande a otra persona. |
+| Administración y supervisor, antes de guardar un turno, la lista de guardas o la ficha del sitio | El cambio no toca a quien cubre | **Sahir está cubriendo Garita** y sigue ahí hasta que otro guarda reciba el puesto o se vaya. Este cambio no lo mueve. · **Juan va en camino a cubrir Garita** y sigue hacia allá. Este cambio no lo detiene; para que ya no vaya, cancele el turno que cubre o mande a otra persona. |
+| Los mismos | El cambio la termina | **Juan va en camino a cubrir Garita.** Si guarda, ya no irá: el sistema le avisa que no vaya y el puesto queda sin nadie en camino. |
+| Los mismos | Llegó, pero se fue o calló | **Juan llegó a cubrir Garita, pero no consta ahí desde las 2:15 PM.** Si guarda, su cobertura termina y el sistema le avisa. · Si el cambio no la toca: Este cambio no toca su cobertura. |
+| Los mismos | Quitarle el sitio a quien cubre ahí | Juan llegó a cubrir Garita. No se le puede quitar el sitio mientras cubre ese puesto. Espere a que otro guarda reciba el puesto, o a que lo reciba él y cierre su turno. |
+| Los mismos | Quitarle el sitio, o apagarlo, con quien lo recibió | Beto recibió Garita y no consta ahí desde las 2:15 PM. Cámbielo de puesto o cierre su turno primero. (al apagar: Cierre su turno antes de apagar el sitio.) |
+| Supervisor, monitoreo y administración, al mandar a alguien | El sitio tiene varios puestos y el turno no dice cuál | El sitio (nombre) tiene varios puestos y este turno no dice cuál. Elija a qué puesto va: Garita, Portón. |
+| Los mismos | Eligen un puesto que no es el del turno | Este turno es de Garita. Para mandar a alguien a otro puesto, hágalo desde la alerta de ese puesto. |
+| Quien llega a cubrir | Su viaje no decía el puesto | Este sitio tiene varios puestos. Elija en cuál está: Garita, Portón. |
+| Quien ya llegó y no lo ha dicho, en su pantalla | Lo mismo | Llegó a cubrir (sitio) y falta decir en qué puesto está: toque «Llegué» y elija su puesto. |
 | Administración, al guardar la ficha del sitio | Quitan el puesto al que alguien va | Juan va en camino a cubrir «Garita». Cancele ese turno (se le avisa que ya no vaya) o espere a que llegue otro guarda, y después quite el puesto. |
 | Supervisor, monitoreo y administración (roja) | Eva se fue a cubrir otro puesto | Portón: Eva fue a cubrir otro puesto a las 2:10 PM y no entregó este. Nadie tiene el puesto. |
 | Los mismos (roja) | 14 horas sin turno cargado | Garita: Juan recibió el puesto (15/10 12:00 PM) y no tiene un turno cargado. Después de 14 horas el sistema ya no cuenta su teléfono, y puede que siga ahí. Llámelo: si sigue, cárguele el turno y pídale que reciba otra vez; si no, mande a alguien. |
@@ -316,7 +372,7 @@ Ningún error técnico llega a la pantalla: lo que la base rechaza en estos cami
 - **En un sitio sin GPS**, si el teléfono de quien se fue sin entregar vuelve a reportar en vivo, cuenta, como hoy (C234): sin ubicación no hay cómo saber desde dónde reporta. Quien entregó o fue relevado no vuelve a contar nunca (C218).
 - **Reloj del teléfono:** con el APK de antes todo queda como hoy, incluida la roja falsa de un supervisor atrasado más de 30 min. La hora que escriben la bitácora, las rondas, las fotos y los incidentes no pasa por aquí: va en otro PR.
 - **Un turno editado mientras alguien lo cubre** sigue diciendo "Cubierto por Sahir" en la lista de turnos, aunque ahora sea de otro puesto. La alarma no usa eso: el puesto nuevo suena y se cubre por su cuenta.
-- **Mandar a alguien a un turno que no dice qué puesto**, en un sitio de varios puestos: al llegar no queda en ningún puesto hasta que se sepa cuál, como hoy. Desde la alerta siempre se manda a un puesto.
+- **Con el APK o la web de antes no se puede elegir el puesto.** Quien manda a un turno sin puesto en un sitio de varios lee cuáles son y no lo puede mandar desde ese turno; desde la alerta de cada puesto sí. Lo resuelve la versión mínima, que sube en este mismo PR.
 - **Quien recibió, le quitaron o le acortaron el turno, y se fue callado:** cuenta hasta 5 min después de su último reporte, como quien terminó su turno (R19). Mientras siga reportando adentro, cuenta.
 - **Un puesto que se quitó con turnos cargados** sigue sonando y se puede mandar a alguien a ese turno, como hoy. Sale de "a quién le toca" y se arregla en la etapa 2.
 - **Con el APK de antes**, la pantalla de quien deja un puesto sigue mostrando la frase vieja; el aviso ya llega con el texto nuevo.
@@ -399,12 +455,18 @@ Hoy, con el prototipo en una base local: el modelo cumple 34 de 34 y las funcion
 | C271 | El aviso antes de guardar | — | Sahir cubre Garita y Juan va a Portón: site_covers devuelve a los dos con su frase al administrador y al supervisor del sitio. A un guarda y a otra empresa los rechaza | `supabase/tests/quien_esta_en_el_puesto.sql` |
 | C272 | Pedro, cambiado por Juan | — | Mandan a Juan en lugar de Pedro. Juan ya recibió, o ya llegó, y Pedro toca Llegué: se rechaza y lee "Garita, (sitio) ya tiene guarda: Juan. Llame a su supervisor…". Juan todavía viene y Pedro recibe Garita vacía: entra, y a Juan le llega "Ya no vaya a Garita" con a quién llamar | `supabase/tests/quien_va_en_camino.sql` |
 | C273 | A quién llamar | — | Un guarda en un sitio con supervisor con teléfono, sin supervisor, y con supervisor sin teléfono; un supervisor; un administrador: el texto nombra a su supervisor o a la administración, y al administrador le dice que queda libre. Ningún mensaje sale vacío | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C274 | Tabla 1: qué lee cada quien | — | Las 3.556 miradas de la primera tabla. Falla si alguien lee "queda libre" con su turno corriendo, "vuelva y reciba" con el puesto ocupado, o un texto que no corresponde a cómo están las cosas | `supabase/tests/quien_esta_tablas.sql` |
+| C275 | Tabla 2: lo que se avisa es lo que pasa | — | Los 256 casos de la segunda: se pide el aviso, se hace el cambio, y cada persona termina como se dijo. Si la base lo rechaza, el motivo es el mismo texto | `supabase/tests/quien_esta_tablas.sql` |
+| C276 | Tabla 3: a qué puesto va | — | Los 94 casos de la tercera: quien llega cuenta en el puesto elegido y en ninguno más, la alerta va de "en camino" a "cubierto", y no hay roja falsa ni con el puesto fijo cambiado después | `supabase/tests/quien_esta_tablas.sql` |
+| C277 | Eva, por las tres formas | — | Eva deja Portón entregando, porque Juan se lo recibe, o porque la administración lo cierra, cubre Garita y Beto la releva: nunca lee "queda libre" con su turno corriendo | `supabase/tests/quien_esta_tablas.sql` |
+| C278 | El turno sin puesto | — | Garita y Portón, y el turno de Beto no dice cuál. Mandar a Juan sin elegir se rechaza con los nombres. Eligiendo Garita, llega, cuenta en Garita y no suena, aunque después le pongan a Beto Portón | `supabase/tests/quien_esta_tablas.sql` |
+| C279 | Cubrir otro sitio durante su turno | — | Eva tiene turno en el Sitio 1 y cubre Garita en el Sitio 2 más de 30 min reportando: cuenta ahí todo el tiempo y no suena | `supabase/tests/quien_esta_tablas.sql` |
 
 Sin horas ("—"): dos conexiones a la vez, cómo queda la base, o lo que hace una función que usa la respuesta. Los números empiezan en C201 para no confundirse con los que ya usan otras pruebas.
 
 ## Pruebas existentes que cambian
 
-Se corrieron las 123 pruebas existentes de base contra el prototipo: **110 pasan sin tocarlas y 13 cambian**. Las que cambian se miraron una por una. Las pruebas ya corregidas están en `/mnt/project-files/planes/regla-del-puesto/etapa-1/pruebas-corregidas/`.
+Se corrieron las 123 pruebas existentes de base contra el prototipo: **109 pasan sin tocarlas y 14 cambian**. Las que cambian se miraron una por una. Las pruebas ya corregidas están en `/mnt/project-files/planes/regla-del-puesto/etapa-1/pruebas-corregidas/`.
 
 | Prueba | Qué cambia |
 |---|---|
@@ -415,7 +477,9 @@ Se corrieron las 123 pruebas existentes de base contra el prototipo: **110 pasan
 | `supabase/tests/rondas_contrato.sql` | Ponía a un mismo guarda en dos sitios en el mismo instante, que ya no puede pasar. Con la hora en que pasa de un sitio al otro, pasa |
 | `supabase/tests/una_regla_quien_tiene_el_puesto.sql` | Simulaba un teléfono callado cambiando solo la hora en que entró el reporte. Tiene que cambiar también la hora en que se hizo. Así pasa |
 | `supabase/tests/la_causa_termino.sql` | Borraba a mano un acta de entrega, cosa que la app no puede hacer. Si el guarda vuelve a recibir, como en la vida real, pasa |
-| `supabase/tests/cubrir_por_puesto.sql` | K4m guardaba a mano el cierre de un acta que ya no era la vigente. Se reescribe con los hechos en orden |
+| `supabase/tests/cubrir_por_puesto.sql` | **Cambia lo que se espera** (renglón 18): con dos puestos solos y sin decir a cuál, K2b y K2e esperaban que se mandara a la persona sin apagar ninguna roja; ahora no se manda y se dice entre cuáles elegir. Y K4m guardaba a mano el cierre de un acta que ya no era la vigente: se reescribe con los hechos en orden |
+| `supabase/tests/turno_doble_y_supervisor_cubre.sql` | Además de lo de arriba, S17 (el turno no dice puesto y el sitio tiene varios) esperaba una franja que avisara que esa cobertura no cuenta en ninguno. **Cambia**: se rechaza, y eligiendo el puesto cuenta en ese y en ninguno más |
+| `supabase/tests/panico_sin_sitio_y_guarda_con_puesto.sql` | **Cambia el texto**: al querer quitarle el sitio a quien recibió hace 30 horas y no reporta, decía "Beto está en Garita". Ahora dice "Beto recibió Garita y no consta ahí desde el…". Se rechaza igual |
 
 En `sin_sitio_no_hay_cobertura.sql`, `quien_va_en_camino.sql` y `turno_doble_y_supervisor_cubre.sql`, además, se atrasaban las horas de un solo sitio, y una misma persona quedaba llegando a un sitio antes de salir del anterior. Con las horas en orden, pasan.
 
