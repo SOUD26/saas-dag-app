@@ -61,7 +61,7 @@ A monitoreo no se le pide la foto al servidor: pediría algo que siempre vuelve 
 - **La copia del navegador.** La vista no guarda la foto, pero el navegador sí puede: medido en staging, llega con `private, max-age` igual a lo que le queda al permiso de entrada (5 minutos en staging). En ese rato la copia puede seguir en ese teléfono aunque la persona salga. Se acepta: es de quien ya podía verla, y la app de siempre la pide por el mismo servicio.
 - Los nombres de campos nuevos quedan solo en `lib/vista/vista_datos.dart`.
 - Si el guarda sale de turno con su ficha abierta, su foto y sus incidentes se sueltan con lo demás.
-- El ejemplo no cambia: retratos dibujados y ninguna consulta.
+- _El ejemplo se quitó (`vista-sitios-modelados.md`)._ En la empresa Demo, un guarda sin foto lleva el retrato dibujado, y su ficha no pide que la suba.
 
 ## Datos personales
 Foto y nombre ya están registrados y solo los recibe quien hoy los ve en la app. La copia anónima de staging no trae los archivos de fotos. En la empresa Demo va un **retrato dibujado**, nunca la foto de una persona.

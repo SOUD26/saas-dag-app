@@ -1,32 +1,92 @@
 -- SOLO STAGING (nunca va en supabase/migrations, no se aplica a la base real). Corre después de supabase/staging/demo.sql.
--- Que la empresa Demo se vea trabajando: ocho guardas inventados, turnos de 7 a 7 de día y de noche, y sus reportes y rondas.
+-- Que la empresa Demo se vea trabajando: diez guardas inventados, sus turnos, reportes, rondas e incidentes.
 -- Nada vence: el reloj `demo-viva` (cada 3 min, como el latido del teléfono) hace lo que ya debería haber pasado a esta hora.
---   Residencial Demo: dos guardas a tiempo y rondas leídas (en orden).
---   Bodegas Demo: un guarda a tiempo; le falta el teléfono de los bomberos (amarillo).
---   Oficinas Demo: su guarda llega 18 min tarde en cada turno (naranja). Con los relojes de alertas prendidos, de los 10 a los 18 min
---     sale además "El guarda no ha iniciado su turno", y se cierra sola al llegar.
--- Ninguno en rojo a propósito: "rojo" es actuar ya, y nadie va a actuar en una empresa de ejemplo.
--- Los ocho no pueden entrar a la app: no tienen clave y su cuenta está cerrada.
--- Lo cambiado a mano manda: un puesto que tiene otra persona no se toca, un turno cancelado o cambiado queda así, y un sitio o
--- puesto apagado se deja en paz. Lo que se prepara una sola vez (los guardas, el horario de 24 h y el número que falta) no se repite.
+--   Primer sitio: Garita y Fase 1 a 3, un guarda de día y otro de noche en cada puesto, todos a tiempo.
+--   Segundo sitio: Portón, con dos guardas que se alternan en estadías de 7 días.
+--   Tercer sitio: apagado.
+-- Los diez no pueden entrar a la app: no tienen clave y su cuenta está cerrada.
+-- Lo cambiado a mano manda: un puesto que tiene otra persona no se toca, un turno cancelado o cambiado queda así, un sitio o puesto
+-- apagado se deja en paz, y cada guarda está en el puesto que diga `guard_sites`. Lo que se prepara una sola vez queda anotado en
+-- `demo.pasos` y no se repite.
 -- Vive en su propio esquema: la API no lo ve y comparar-esquemas no lo mira. Prueba: supabase/tests/demo_viva.sql.
+-- Diseño: docs/disenos/vista-sitios-modelados.md.
 create schema if not exists demo;
 revoke all on schema demo from public;
+create table if not exists demo.pasos (nombre text primary key, hecho timestamptz not null default now());
 
-create or replace function demo.guardas() returns table (id uuid, nombre text, post_id uuid, site_id uuid, de_noche boolean, llega interval)
-language sql immutable set search_path = '' as $$
-  select ('de300000-0000-4000-8000-0000000000' || g.n)::uuid, g.nombre, ('de300000-0000-4000-8000-0000000000' || g.puesto)::uuid,
-         ('de300000-0000-4000-8000-0000000000' || g.sitio)::uuid, g.de_noche, g.llega
+-- Quiénes son y cómo trabajan. Dónde está cada uno lo dice su asignación: es lo que se cambia a mano.
+drop function if exists demo.guardas();
+create function demo.guardas() returns table (id uuid, post_id uuid, site_id uuid, de_noche boolean, estadia boolean, llega interval)
+language sql stable set search_path = '' as $$
+  select distinct on (gs.guard_id) gs.guard_id, gs.post_id, gs.site_id, g.de_noche, g.estadia, g.llega
     from (values
-      ('51', 'Ana López',      '21', '11', false, interval '-6 minutes'),
-      ('52', 'Luis Pérez',     '22', '11', false, interval '-4 minutes'),
-      ('53', 'Rosa Morales',   '23', '12', false, interval '-9 minutes'),
-      ('54', 'Carlos Ruiz',    '24', '13', false, interval '18 minutes'),
-      ('55', 'Marta Gómez',    '21', '11', true,  interval '-5 minutes'),
-      ('56', 'Hugo Castillo',  '22', '11', true,  interval '-7 minutes'),
-      ('57', 'Elena Ramos',    '23', '12', true,  interval '-3 minutes'),
-      ('58', 'Walter Díaz',    '24', '13', true,  interval '18 minutes')) g(n, nombre, puesto, sitio, de_noche, llega)
+      ('51', false, false, interval '-6 minutes'), ('55', true, false, interval '-5 minutes'),
+      ('52', false, false, interval '-4 minutes'), ('56', true, false, interval '-7 minutes'),
+      ('54', false, false, interval '-2 minutes'), ('58', true, false, interval '-3 minutes'),
+      ('59', false, false, interval '-8 minutes'), ('60', true, false, interval '-6 minutes'),
+      ('53', false, true,  interval '-9 minutes'), ('57', false, true, interval '-3 minutes')) g(n, de_noche, estadia, llega)
+    join public.guard_sites gs on gs.guard_id = ('de300000-0000-4000-8000-0000000000' || g.n)::uuid and gs.active and gs.post_id is not null
+   order by gs.guard_id, gs.site_id
 $$;
+
+-- Las estadías: el que está se queda 7 días seguidos y entonces entra el otro. Van en turnos de 24 h, que es el tope de la base.
+-- Sigue el patrón que encuentra: el turno siguiente empieza donde termina el último, así que el día y la hora del cambio salen de los
+-- turnos que haya. Con 9 días por delante siempre existe el primer turno de quien releva, y la app da sola la fecha del cambio.
+create or replace function demo.estadias(p_ahora timestamptz) returns void
+language plpgsql set search_path = '' as $$
+declare
+  puesto record;
+  ultimo record;
+  turno record;
+  quienes uuid[];
+  quien uuid;
+  desde timestamptz; -- cuándo empezó la estadía de `quien`
+  sigue timestamptz;
+begin
+  for puesto in
+    select g.post_id, g.site_id, sp.company_id, array_agg(g.id order by g.id) as guardas
+      from demo.guardas() g
+      join public.site_posts sp on sp.id = g.post_id and sp.active
+      join public.sites s on s.id = g.site_id and s.active
+      join public.profiles p on p.id = g.id and p.active
+     where g.estadia group by g.post_id, g.site_id, sp.company_id
+  loop
+    quienes := puesto.guardas;
+    ultimo := null; desde := null;
+    -- Hacia atrás, mientras sea el mismo guarda sin un hueco de más de 18 h (lo mismo que `private.guard_duty` llama una estadía).
+    -- Uno de 24 h cancelado a mano cuenta: ahí queda su hueco.
+    for turno in
+      select sh.guard_id, sh.starts_at, sh.ends_at from public.shifts sh
+       where sh.post_id = puesto.post_id and (not sh.cancelled or sh.ends_at - sh.starts_at = interval '24 hours')
+       order by sh.starts_at desc
+    loop
+      if ultimo is null then ultimo := turno;
+      elsif turno.guard_id <> ultimo.guard_id or turno.ends_at < desde - interval '18 hours' then exit;
+      end if;
+      desde := turno.starts_at;
+    end loop;
+    if ultimo is null then
+      quien := quienes[1];
+      sigue := ((p_ahora at time zone 'America/Guatemala')::date - 1 + time '07:00') at time zone 'America/Guatemala';
+      desde := sigue;
+    else
+      quien := ultimo.guard_id;
+      sigue := ultimo.ends_at;
+    end if;
+    while sigue < p_ahora + interval '9 days' loop
+      if sigue + interval '24 hours' - desde > interval '7 days' or quien <> all (quienes) then
+        quien := coalesce((select x from unnest(quienes) x where x <> quien order by x limit 1), quien);
+        desde := sigue;
+      end if;
+      if sigue + interval '48 hours' > p_ahora then -- si el reloj estuvo parado, no se inventa el pasado
+        insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
+        values (md5('demo-estadia|' || puesto.post_id || '|' || sigue)::uuid, puesto.company_id, puesto.site_id, quien, puesto.post_id, sigue, sigue + interval '24 hours')
+        on conflict do nothing;
+      end if;
+      sigue := sigue + interval '24 hours';
+    end loop;
+  end loop;
+end $$;
 
 -- `p_ahora` solo lo usa la prueba, para recorrer días enteros: quién tiene el puesto y el reporte del teléfono son siempre los de este momento.
 create or replace function demo.poner_al_dia(p_ahora timestamptz default now()) returns void
@@ -48,18 +108,26 @@ begin
     join public.profiles p on p.id = g.id and p.active
    cross join lateral (select ((p_ahora at time zone zona)::date + n) as dia from generate_series(-1, 2) n) d
    cross join lateral (select d.dia + case when g.de_noche then time '19:00' else time '07:00' end as empieza) h
+   where not g.estadia
   on conflict do nothing;
+  perform demo.estadias(p_ahora);
 
   -- El relevo. Manda quién tiene el puesto ahora, no lo que ya se anotó: a cada puesto le toca el inventado del último turno que ya
   -- llegó. Si lo tiene, nada. Si está vacío o lo tiene el inventado anterior, lo recibe. Si lo tiene una persona, es de ella.
   for t in
     select distinct on (sh.post_id) g.id as guarda, sh.id as turno, sh.starts_at, sh.site_id, sh.post_id,
-           -- Si una persona tuvo el puesto y ya lo entregó, entra dos minutos después de ella.
-           greatest(sh.starts_at + g.llega, (select max(x.created_at) + interval '2 minutes' from public.post_handovers x where x.post_id = sh.post_id)) as llego
+           -- Dos minutos después de lo último que pasó en el puesto (una persona lo tuvo y lo entregó) o de lo último que hizo él.
+           greatest(sh.starts_at + e.llega, (select max(x.created_at) + interval '2 minutes' from public.post_handovers x
+                                              where x.post_id = sh.post_id or x.actor_id = g.id)) as llego
       from demo.guardas() g
       join public.shifts sh on sh.guard_id = g.id and sh.post_id = g.post_id and not sh.cancelled
-       -- El que sale responde hasta que llega el que entra, que puede venir tarde.
-       and sh.starts_at + g.llega <= p_ahora and sh.ends_at + interval '30 minutes' > p_ahora
+       and sh.ends_at + interval '30 minutes' > p_ahora -- el que sale responde hasta que llega el que entra
+      -- En una estadía, quien sigue al día siguiente recibe otra vez el puesto al empezar cada turno. Esa entrega diaria no es de la vida
+      -- real: hoy la base busca la llegada por turno, no por estadía, y sin ella abre "El guarda no ha iniciado su turno" desde el segundo
+      -- día. SE QUITA con el arreglo de turnos que lo corrige. Es a la hora del turno: antes, la base se lo cuenta al que termina.
+      join lateral (select case when g.estadia and exists (select 1 from public.shifts x where x.guard_id = g.id and x.post_id = sh.post_id
+                                                              and not x.cancelled and x.ends_at = sh.starts_at)
+                                then interval '1 minute' else g.llega end as llega) e on sh.starts_at + e.llega <= p_ahora
       join public.site_posts sp on sp.id = sh.post_id and sp.active
       join public.sites s on s.id = sh.site_id and s.active
       join public.profiles p on p.id = g.id and p.active
@@ -88,7 +156,7 @@ begin
   -- El teléfono de quien está de turno reporta desde adentro del sitio; la batería baja con las horas.
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, accuracy_m, inside_site, distance_m, battery_pct, charging)
   select g.id, cid, s.id, now(), now(), s.lat + .00012, s.lng + .0001, 9, true, 17,
-         greatest(20, 97 - (extract(epoch from now() - h.since) / 3600 * 5)::int), false
+         least(97, greatest(20, 97 - (extract(epoch from p_ahora - h.since) / 3600 * 5)::int)), false
     from demo.guardas() g
     join public.sites s on s.id = g.site_id and s.active
     join lateral private.post_holders(s.id) h on h.guard_id = g.id and h.post_id = g.post_id
@@ -97,43 +165,119 @@ begin
         accuracy_m = excluded.accuracy_m, inside_site = true, distance_m = excluded.distance_m, battery_pct = excluded.battery_pct,
         charging = false, no_gps_since = null, outside_since = null;
 
-  -- La ronda de quien tiene Recorrido: a la hora de haber entrado y cada tres horas, un punto cada 4 minutos.
+  -- La ronda de cada puesto que tenga puntos: a la hora de haber entrado y cada tres horas, un punto cada 4 minutos.
   insert into public.patrol_scans (id, company_id, site_id, point_id, guard_id, scanned_at, lat, lng, distance_m, created_at)
   select md5('demo-ronda|' || h.guard_id || '|' || h.since || '|' || v.n || '|' || pp.id)::uuid, cid, pp.site_id, pp.id, h.guard_id, c.leido, pp.lat, pp.lng, 3, c.leido
     from demo.guardas() g
     join lateral private.post_holders(g.site_id) h on h.guard_id = g.id and h.post_id = g.post_id
-    join public.patrol_points pp on pp.site_id = g.site_id and pp.active and pp.lat is not null
-   cross join generate_series(0, 3) v(n)
-   cross join lateral (select h.since + interval '1 hour' + v.n * interval '3 hours' + pp.sort_order * interval '4 minutes' as leido) c
-   where g.post_id = 'de300000-0000-4000-8000-000000000022' and c.leido <= p_ahora
+    join lateral (select x.*, row_number() over (order by x.sort_order, x.id) - 1 as orden
+                    from public.patrol_points x where x.post_id = g.post_id and x.active and x.lat is not null) pp on true
+   cross join generate_series(0, 7) v(n)
+   cross join lateral (select h.since + interval '1 hour' + v.n * interval '3 hours' + pp.orden * interval '4 minutes' as leido) c
+   where c.leido <= p_ahora
   on conflict do nothing;
+
+  -- Tres incidentes al día en la bitácora, a nombre de quien tenía el turno a esa hora.
+  insert into public.site_log (id, company_id, site_id, post_id, author_id, category, body, happened_at, created_at, client_visible)
+  select md5('demo-incidente|' || i.puesto || '|' || d.dia)::uuid, cid, sh.site_id, sh.post_id, sh.guard_id, 'incidente', i.texto, c.hora, c.hora, true
+    from (values
+      ('21', time '14:10', 'Visita sin documento, no se le dio paso'),
+      ('22', time '11:35', 'Portón de una casa abierto, se avisó al dueño'),
+      ('25', time '13:20', 'Lámpara apagada en la calle alta')) i(puesto, hora, texto)
+   cross join lateral (select ((p_ahora at time zone zona)::date - n) as dia from generate_series(0, 1) n) d
+   cross join lateral (select (d.dia + i.hora) at time zone zona as hora) c
+    join public.shifts sh on sh.post_id = ('de300000-0000-4000-8000-0000000000' || i.puesto)::uuid and not sh.cancelled
+     and sh.starts_at <= c.hora and sh.ends_at > c.hora
+    join demo.guardas() g on g.id = sh.guard_id
+    join public.sites s on s.id = sh.site_id and s.active
+   where c.hora <= p_ahora
+  on conflict do nothing;
+end $$;
+
+-- De la Demo que haya (recién creada, o la de los ocho guardas y tres sitios) a la de dos sitios, una sola vez. Corre a cualquier hora:
+-- quien está de turno sigue con su mismo turno. Cada renglón toca solo lo que sigue como lo creó la Demo. `p_ahora`, solo para la prueba.
+create or replace function demo.paso_dos_sitios(p_ahora timestamptz default now()) returns void
+language plpgsql set search_path = '' as $$
+declare
+  cid constant uuid := 'de300000-0000-4000-8000-000000000001';
+  id0 constant text := 'de300000-0000-4000-8000-0000000000';
+  nueva constant boolean := not exists (select 1 from public.profiles where id = (id0 || '51')::uuid);
+  muda boolean; -- el tercer sitio sigue como nació y nadie de verdad está ahí: sus dos guardas pasan al primero
+begin
+  create temp table inventados on commit drop as
+  select (id0 || t.n)::uuid as id, t.n, t.antes, t.nombre, (id0 || t.puesto)::uuid as post_id, (id0 || t.sitio)::uuid as site_id
+    from (values
+      ('51', 'Ana López',     'Iván',    '21', '11'), ('55', 'Marta Gómez',   'Byron',   '21', '11'),
+      ('52', 'Luis Pérez',    'Sofía',   '22', '11'), ('56', 'Hugo Castillo', 'Karla',   '22', '11'),
+      ('54', 'Carlos Ruiz',   'Marvin',  '25', '11'), ('58', 'Walter Díaz',   'Rudy',    '25', '11'),
+      ('59', null,            'Delmy',   '26', '11'), ('60', null,            'Aníbal',  '26', '11'),
+      ('53', 'Rosa Morales',  'Abel',    '23', '12'), ('57', 'Elena Ramos',   'Rolando', '23', '12')) t(n, antes, nombre, puesto, sitio);
+
+  muda := exists (select 1 from public.sites where id = (id0 || '13')::uuid and name = 'Oficinas Demo' and active)
+    and not exists (select 1 from private.post_holders((id0 || '13')::uuid) h where h.guard_id not in (select id from inventados))
+    and (nueva or 2 = (select count(*) from public.guard_sites where guard_id in ((id0 || '54')::uuid, (id0 || '58')::uuid) and post_id = (id0 || '24')::uuid));
+  if not muda then
+    update inventados set post_id = (id0 || '24')::uuid, site_id = (id0 || '13')::uuid where n in ('54', '58');
+  end if;
+
+  -- Los puestos.
+  update public.site_posts p set name = t.nuevo
+    from (values ('21', 'Garita principal', 'Garita'), ('22', 'Recorrido', 'Fase 1')) t(n, antes, nuevo)
+   where p.id = (id0 || t.n)::uuid and p.name = t.antes;
+  insert into public.site_posts (id, company_id, site_id, name, cover_from, cover_to, shift_hours, sort_order)
+  select (id0 || t.n)::uuid, cid, (id0 || '11')::uuid, t.nombre, '07:00', '07:00', 12, t.orden
+    from (values ('25', 'Fase 2', 2), ('26', 'Fase 3', 3)) t(n, nombre, orden)
+   where t.n = '26' or muda
+  on conflict (id) do nothing;
+  if nueva then -- nace de 7 a 19: pasa a día y noche
+    update public.site_posts set cover_to = '07:00' where company_id = cid and cover_from = '07:00' and cover_to = '19:00';
+  end if;
+  update public.site_posts set shift_hours = 24 where id = (id0 || '23')::uuid and shift_hours = 12 and cover_from = cover_to;
+  update public.site_emergency_numbers set active = true
+   where company_id = cid and site_id = (id0 || '12')::uuid and kind = 'fire' and phone = '122' and not active;
+  update public.patrol_points p set active = false
+    from (values ('31', 'Entrada'), ('32', 'Parqueo'), ('33', 'Muro del fondo'), ('34', 'Área verde')) t(n, nombre)
+   where p.id = (id0 || t.n)::uuid and p.name = t.nombre and p.post_id is null;
+
+  -- Los guardas.
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change_token_new, email_change, banned_until)
+  select '00000000-0000-0000-0000-000000000000', i.id, 'authenticated', 'authenticated', 'inventado-' || i.n || '@demo.guardas.invalid', '',
+         '{}', '{}', now(), now(), '', '', '', '', '2999-01-01'
+    from inventados i on conflict (id) do nothing;
+  update public.profiles p set full_name = i.nombre from inventados i where p.id = i.id and p.full_name = i.antes;
+  with nuevos as (
+    insert into public.profiles (id, company_id, role, full_name, username)
+    select i.id, cid, 'guard', i.nombre, 'inventado' || i.n from inventados i on conflict (id) do nothing returning id)
+  insert into public.guard_sites (guard_id, site_id, company_id, post_id)
+  select i.id, i.site_id, cid, i.post_id from inventados i join nuevos using (id);
+
+  -- El tercer sitio: quien lo tiene lo entrega, sus turnos sin terminar se mudan con el mismo id, y se apaga sin dejar un puesto vacío.
+  if muda then
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+    select cid, (id0 || '13')::uuid, h.post_id, 'delivery', h.guard_id, p_ahora, p_ahora from private.post_holders((id0 || '13')::uuid) h;
+    update public.guard_sites g set site_id = i.site_id, post_id = i.post_id
+      from inventados i where g.guard_id = i.id and i.n in ('54', '58') and g.post_id = (id0 || '24')::uuid;
+    update public.shifts sh set site_id = i.site_id, post_id = i.post_id
+      from inventados i where sh.guard_id = i.id and i.n in ('54', '58') and sh.post_id = (id0 || '24')::uuid and sh.ends_at > p_ahora;
+    update public.sites set active = false where id = (id0 || '13')::uuid;
+  end if;
+
+  -- El segundo sitio: el turno en curso termina a su hora; los de 12 h que no habían empezado los reemplazan los de 24.
+  update public.shifts set cancelled = true
+   where post_id = (id0 || '23')::uuid and not cancelled and starts_at > p_ahora and ends_at - starts_at = interval '12 hours'
+     and (guard_id, (starts_at at time zone 'America/Guatemala')::time) in (((id0 || '53')::uuid, '07:00'), ((id0 || '57')::uuid, '19:00'));
 end $$;
 revoke all on all functions in schema demo from public;
 
 do $$
-declare
-  cid constant uuid := 'de300000-0000-4000-8000-000000000001';
 begin
-  if not exists (select 1 from public.companies where id = cid) then raise exception 'La empresa Demo no existe: primero va demo.sql'; end if;
-  if not exists (select 1 from public.profiles p join demo.guardas() g on g.id = p.id) then
-    insert into auth.users (instance_id, id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
-      confirmation_token, recovery_token, email_change_token_new, email_change, banned_until)
-    select '00000000-0000-0000-0000-000000000000', g.id, 'authenticated', 'authenticated', 'inventado-' || right(g.id::text, 2) || '@demo.guardas.invalid', '',
-           '{}', '{}', now(), now(), '', '', '', '', '2999-01-01'
-      from demo.guardas() g on conflict (id) do nothing;
-    insert into public.profiles (id, company_id, role, full_name, username)
-    select g.id, cid, 'guard', g.nombre, 'inventado' || right(g.id::text, 2) from demo.guardas() g;
-    insert into public.guard_sites (guard_id, site_id, company_id, post_id)
-    select g.id, g.site_id, cid, g.post_id from demo.guardas() g
-      join public.site_posts sp on sp.id = g.post_id and sp.site_id = g.site_id;
-    -- El horario con que nació la Demo, de 7 a 19, pasa a día y noche; si ya se cambió a mano, se queda.
-    update public.site_posts set cover_to = '07:00'
-     where company_id = cid and id in (select post_id from demo.guardas()) and cover_from = '07:00' and cover_to = '19:00';
-    update public.site_emergency_numbers set active = false
-     where company_id = cid and site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire' and phone = '122';
-    -- Con su aviso ya dado: la falta se ve en amarillo, pero private.emergency_gap_tick no le abre una alerta que nadie va a atender.
-    insert into private.site_emergency_gap (site_id) values ('de300000-0000-4000-8000-000000000012') on conflict do nothing;
+  if not exists (select 1 from public.companies where id = 'de300000-0000-4000-8000-000000000001') then
+    raise exception 'La empresa Demo no existe: primero va demo.sql';
   end if;
+  perform pg_advisory_xact_lock(hashtext('demo-viva')); -- que el reloj no corra a mitad del paso
+  insert into demo.pasos (nombre) values ('dos-sitios') on conflict do nothing;
+  if found then perform demo.paso_dos_sitios(); end if;
   perform demo.poner_al_dia();
   if not exists (select 1 from cron.job where jobname = 'demo-viva') then
     perform cron.schedule('demo-viva', '*/3 * * * *', 'select demo.poner_al_dia()');

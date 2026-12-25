@@ -2,13 +2,16 @@
 // Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
 // la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
-//   El de prueba abre la página de este mismo código, servida aquí; el otro abre la publicada.
+//   El de prueba abre la página de este mismo código, servida aquí, y a la base y al mapa los contesta `vista-falsos.js` desde el
+//   depurador de la página: lo que se publica no lleva nada de esto. El otro abre la publicada.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { _android } = require('playwright');
 const { servir } = require('./vista-servidor');
+const { mapaFalso, baseFalsa } = require('./vista-falsos');
+const { demoFalsa } = require('./vista-modelos');
 
 const [DE_PRUEBA, DE_VERDAD, REAL, CAPTURAS = 'capturas-vista-apk'] = process.argv.slice(2);
 const PUERTO = 8787;
@@ -16,7 +19,8 @@ const NUESTRA = 'com.saasdag.vista', SUYA = 'com.saasdag.saas_dag_app';
 const GOOGLE = 'com.google.android.gms';
 const SUENA = 'Vista de prueba: solo para mirar y no suena.';
 const PUBLICADA = 'saas-dag-vista.pages.dev';
-const FALLO = 'No se pudo abrir la vista';
+const FALLO = 'No se pudo abrir la vista', ABRIENDO = 'Abriendo la vista…';
+const SITIO = 'Villas del Encino', GUARDA = 'Óscar';
 
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 1 << 26 });
 const sh = (...a) => adb('shell', ...a);
@@ -72,6 +76,55 @@ const titulo = (p, name) => p.getByRole('heading', { name, exact: true });
 const atras = () => sh('input', 'keyevent', 'BACK');
 const alFrente = () => /topResumedActivity=.*?([\w.]+)\//.exec(sh('dumpsys', 'activity', 'activities'))?.[1];
 const abrir = () => { sh('am', 'force-stop', NUESTRA); sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`); };
+/** La página con su base simulada. Se pone con la página detenida, para que ni la primera petición salga a la base de verdad. */
+async function conBase() {
+  const p = await pagina();
+  await mapaFalso(p.context());
+  await baseFalsa(p.context(), demoFalsa());
+  ponerRed('sirve');
+  return p;
+}
+async function abrirCon(comoAbre = abrir) {
+  ponerRed('calla');
+  comoAbre();
+  await ver(ABRIENDO);
+  return conBase();
+}
+/** Escribe con el teclado de Android en el campo que tiene el cursor, hasta que quede escrito. */
+async function escribir(p, tipo, texto) {
+  const campo = p.locator(`input${tipo}:focus`);
+  for (let i = 0; i < 10; i++) {
+    await campo.waitFor();
+    sh('input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_A');
+    sh('input', 'text', texto);
+    await espera(500);
+    if ((await campo.count()) && (await campo.inputValue()) === texto) return;
+  }
+  throw new Error('no se pudo escribir en el campo');
+}
+async function entrar(p) {
+  await tocarEn(p, p.locator('input').first());
+  await escribir(p, ':not([type=password])', 'persona@prueba.local');
+  sh('input', 'keyevent', 'TAB');
+  await escribir(p, '[type=password]', 'x');
+  sh('input', 'keyevent', 'ENTER');
+  await titulo(p, '2 sitios').waitFor();
+}
+/** La app abierta en la entrada, sin ninguna sesión guardada. */
+const enEntrada = async () => {
+  sh('pm', 'clear', NUESTRA);
+  const p = await abrirCon();
+  await ver(SUENA, 90);
+  return p;
+};
+/** La app abierta en los sitios: con la sesión que tenga, o entrando. */
+const enSitios = async () => {
+  const p = await abrirCon(), campo = p.locator('input').nth(1);
+  await titulo(p, '2 sitios').or(campo).first().waitFor();
+  if (await campo.count()) await entrar(p);
+  await espera(2500);
+  return p;
+};
 /** Un solo atrás, y sale. */
 const salir = async () => {
   atras();
@@ -175,23 +228,21 @@ const preparar = async () => {
   });
 
   let p;
-  await caso('A2 abre, dice que no suena, y el 3D dibuja', async () => {
-    abrir();
-    await ver(SUENA, 90);
-    p = await pagina();
-    foto('1-portada');
-    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
-    await titulo(p, '6 sitios').waitFor();
+  await caso('A2 y M15 abre, dice que no suena, se entra con correo y contraseña, y el 3D dibuja los sitios, uno y un guarda', async () => {
+    p = await enEntrada();
+    foto('1-entrada');
+    exigir(!(await p.getByText(/ejemplo/i).count()), 'todavía ofrece datos de ejemplo');
+    await entrar(p);
     exigir(!(await p.getByText('no pudo abrir el mapa').count()), 'el 3D no abrió');
     await p.evaluate(() => document.fonts.ready.then(() => true));
     await espera(2500);
     foto('2-sitios');
-    await tocarEn(p, letrero(p, 'Los Pinos'));
-    await titulo(p, 'Residencial Los Pinos').waitFor();
+    await tocarEn(p, letrero(p, SITIO));
+    await titulo(p, SITIO).waitFor();
     await espera(2500);
     foto('3-un-sitio');
-    await tocarEn(p, letrero(p, 'Mario'));
-    await titulo(p, 'Mario').waitFor();
+    await tocarEn(p, letrero(p, GUARDA));
+    await titulo(p, GUARDA).waitFor();
     await espera(1500);
     foto('4-un-guarda');
   });
@@ -202,18 +253,16 @@ const preparar = async () => {
     for (const cambio of [() => barra('threebutton'), () => barra('gestural'), () => sh('settings', 'put', 'system', 'user_rotation', '1'), () => sh('settings', 'put', 'system', 'user_rotation', '0')]) {
       cambio();
       await espera(3000);
-      exigir(await titulo(p, 'Mario').count(), `perdió lo que estaba abierto tras ${cambio}`);
+      exigir(await titulo(p, GUARDA).count(), `perdió lo que estaba abierto tras ${cambio}`);
     }
   });
 
   await caso('A3 el botón atrás cierra lo abierto, de adentro hacia afuera, y al final un solo toque sale', async () => {
     atras();
-    await titulo(p, 'Residencial Los Pinos').waitFor();
+    await titulo(p, SITIO).waitFor();
     atras();
-    await titulo(p, '6 sitios').waitFor();
+    await titulo(p, '2 sitios').waitFor();
     exigir(alFrente() === NUESTRA, 'se salió antes de tiempo');
-    atras();
-    await boton(p, 'Ver con datos de ejemplo').waitFor();
     await salir();
   });
 
@@ -231,15 +280,17 @@ const preparar = async () => {
       await ver(FALLO, 20);
       exigir(sh('pidof', NUESTRA).trim() === viva, `la app se cayó en el toque ${i}`);
     }
-    ponerRed('sirve');
+    ponerRed('calla');
     await tocar('Reintentar');
-    await ver(SUENA, 90);
-    p = await pagina();
-    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    await ver(ABRIENDO);
+    p = await conBase();
+    await titulo(p, '2 sitios').waitFor(); // con la sesión guardada abre en los sitios
   });
 
-  await caso('A5 el teclado no tapa la entrada', async () => {
-    await tocarEn(p, boton(p, 'Entrar a la base de pruebas'));
+  await caso('A5 Salir vuelve a la entrada, y el teclado no la tapa', async () => {
+    p = await enSitios();
+    await tocarEn(p, boton(p, 'Salir'));
+    await ver(SUENA);
     const clave = p.locator('input').nth(1);
     const alto = await p.evaluate(() => innerHeight);
     await tocarEn(p, clave);
@@ -254,8 +305,6 @@ const preparar = async () => {
   await caso('A6 al salir no queda nada corriendo, y su único permiso es internet', async () => {
     atras(); // el teclado
     await espera(1000);
-    atras(); // la entrada
-    await boton(p, 'Ver con datos de ejemplo').waitFor();
     await salir();
     const d = sh('dumpsys', 'package', NUESTRA);
     const pide = d.match(/requested permissions:\s*((?:\s+[\w.]+\s*\n)+)/)?.[1].trim().split(/\s+/) ?? [];
@@ -267,40 +316,34 @@ const preparar = async () => {
     exigir(!sh('dumpsys', 'alarm').includes(NUESTRA), 'dejó una alarma programada');
   });
 
-  await caso('A9 atrás en la portada sale al primer toque, y al volver a abrirla el botón sirve igual', async () => {
-    abrir();
-    await ver(SUENA, 90);
+  await caso('A9 atrás en la entrada sale al primer toque, y al volver a abrirla se entra y el botón sirve igual', async () => {
+    await enEntrada();
     await salir();
-    sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`);
+    p = await abrirCon(() => sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`));
     await ver(SUENA, 90);
-    p = await pagina();
-    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
-    await titulo(p, '6 sitios').waitFor();
+    await entrar(p);
     await espera(2500);
-    await tocarEn(p, letrero(p, 'Los Pinos'));
-    await titulo(p, 'Residencial Los Pinos').waitFor();
+    await tocarEn(p, letrero(p, SITIO));
+    await titulo(p, SITIO).waitFor();
     atras();
-    await titulo(p, '6 sitios').waitFor();
-    atras();
-    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    await titulo(p, '2 sitios').waitFor();
     exigir(alFrente() === NUESTRA, 'se salió antes de tiempo');
     await salir();
   });
 
   await caso('A14 con la página ocupada, atrás espera y no cierra la app', async () => {
-    abrir();
-    await ver(SUENA, 90);
-    p = await pagina();
-    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
-    await titulo(p, '6 sitios').waitFor();
+    p = await enSitios();
+    await tocarEn(p, letrero(p, SITIO));
+    await titulo(p, SITIO).waitFor();
     await espera(2500);
     await p.evaluate(() => { setTimeout(() => { const fin = Date.now() + 3000; while (Date.now() < fin); }, 0); });
     atras();
-    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    await titulo(p, '2 sitios').waitFor();
     exigir(alFrente() === NUESTRA, 'un atrás con la página ocupada cerró la app');
     await salir();
   });
 
+  sh('pm', 'clear', NUESTRA); // lo que sigue abre sin sesión: a la base de verdad no le pide nada
   await caso('A10 si la página se cae, lo dice, y Reintentar la abre', async () => {
     abrir();
     await ver(SUENA, 90);
@@ -321,12 +364,12 @@ const preparar = async () => {
     ponerRed('calla');
     const desde = Date.now();
     abrir();
-    await ver('Abriendo la vista…');
+    await ver(ABRIENDO);
     await ver(FALLO, 45);
     exigir(Date.now() - desde > 20000, 'avisó antes de tiempo');
     await ver('Revise su internet y toque Reintentar');
     await tocar('Reintentar');
-    await ver('Abriendo la vista…', 15);
+    await ver(ABRIENDO, 15);
     await ver(FALLO, 45);
     ponerRed('sirve');
     await ver(SUENA, 90);
@@ -336,7 +379,7 @@ const preparar = async () => {
   await caso('A12 con la página sin contestar, atrás sale', async () => {
     ponerRed('calla');
     abrir();
-    await ver('Abriendo la vista…');
+    await ver(ABRIENDO);
     await salir();
     ponerRed('sirve');
   });

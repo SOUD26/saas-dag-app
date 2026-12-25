@@ -65,6 +65,14 @@ void main() {
     await corta('POST', '$kVistaServidor/graphql/v1');
   });
 
+  test('M5c de `survey` solo sale el modelo, con su renglón exacto y solo de los sitios', () async {
+    await pasa('GET', '$rest/sites?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}&id=in.(s)');
+    for (final s in ['survey', 'id,survey', 'id,updated_at,modelo:survey', 'id,survey->modelo', 'id,updated_at,modelo:survey->contactos', '$kColumnasDelModelo,survey', '$kColumnasDelModelo,name']) {
+      await corta('GET', '$rest/sites?select=${Uri.encodeQueryComponent(s)}');
+    }
+    await corta('GET', '$rest/patrol_points?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}');
+  });
+
   test('C3 ni otra tabla colgada de una permitida, ni todas las columnas, ni el código del QR', () async {
     for (final s in [
       'id,alerts(title)',

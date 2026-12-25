@@ -12,6 +12,7 @@ import 'package:saas_dag_app/vista/vista_sitios.dart';
 
 import '../support/layout_check.dart';
 import 'apoyo.dart';
+import 'modelos.dart';
 
 /// Lo que se lee en la vista de prueba.
 void main() {
@@ -39,14 +40,6 @@ void main() {
     await bajar(t, alertasDespues);
     expect(find.text(alertasDespues), findsOneWidget);
     expect(Nube.pedidas.where((p) => p.contains('alert')), isEmpty);
-
-    unawaited(e.verEjemplo());
-    await asentar(t);
-    unawaited(e.elegir('pinos'));
-    await asentar(t);
-    await asentar(t);
-    await bajar(t, '1, resuelta'); // el ejemplo dice las suyas, inventadas, como el diseño
-    expect(find.text(alertasDespues), findsNothing);
     await cerrarVista(t, e);
   });
 
@@ -121,7 +114,7 @@ void main() {
   }
 
   testWidgets('C21 sin ficha, desactivada, empresa desactivada y supervisor sin sitios', (t) async {
-    const inactiva = 'Esta cuenta no está activa en la base de pruebas. Entre con otra o mire los datos de ejemplo.';
+    const inactiva = 'Esta cuenta no está activa en la base de pruebas. Entre con otra.';
     contestar();
     Nube.respuestas['profiles'] = [];
     final e = await entrarVista(t);
@@ -248,7 +241,7 @@ void main() {
       var todo = loEscrito(t);
       for (final frase in [
         'Garita, $bien a $bien',
-        'Próximo cambio de turno: $bien, 1 guarda',
+        'Próximo cambio de turno: $bien',
         'Ana entrega a Beto',
         'Cubre Ana desde $bien',
         'Llega $bien',
@@ -260,7 +253,7 @@ void main() {
       e.elegirGuarda('a');
       await asentar(t);
       todo = loEscrito(t);
-      for (final frase in ['De turno desde $bien', '$bien a $bien', 'Beto, $bien', 'Último reporte $bien: dentro', 'Portón']) {
+      for (final frase in ['En su puesto desde $bien', '$bien a $bien', 'Beto, $bien', 'Dentro del sitio', 'Portón']) {
         expect(todo, contains(frase));
       }
       expect(todo, isNot(contains(mal)));
@@ -308,10 +301,18 @@ void main() {
       contestar();
       await escribirClave(t);
       bien('ningún sitio');
-      unawaited(e.verEjemplo());
-    await asentar(t);
+      unawaited(e.salir());
       await asentar(t);
-      bien('ejemplo');
+      contestar(empresa: Respuesta.empresa(kEmpresaDemo, 'Demo'), sitios: [
+        Respuesta.sitio('m', largo, direccion: '$largo, $largo', puestos: 2, deTurno: [
+          Respuesta.guarda('ga', 'Persona de Nombre y Apellidos Muy Largos', 'Garita', tres, turno: (tres, tres), relevo: ('Persona de Relevo', tres)),
+          Respuesta.guarda('gb', 'Otra Persona de Nombre y Apellidos Largos', 'Ronda', tres, turno: (tres, tres)),
+        ]),
+      ], lugares: [
+        Respuesta.lugar('m', kEmpresaDemo, 14.6, -90.5),
+      ], modelos: {'m': modeloInventado()});
+      await escribirClave(t);
+      bien('sitio con modelo');
       for (final s in [...e.sitios]) {
         unawaited(e.elegir(s.id));
         e.ponerHoja(2);
@@ -322,7 +323,7 @@ void main() {
           await asentar(t);
           bien('${s.nombre}, ${g.nombre}');
         }
-        for (var i = 0; i < e.muestraSitio!.marcas.length; i++) {
+        for (var i = 0; i < s.modelo!.marcas.length; i++) {
           e.elegirMarca(i);
           await asentar(t);
           bien('${s.nombre}, marca $i');
@@ -341,7 +342,7 @@ void main() {
     await cerrarVista(t, e);
   });
 
-  testWidgets('C45 con staging la ficha dice lo que la base no guarda y lo que falta del guarda; en el ejemplo no hace falta', (t) async {
+  testWidgets('C45 y M6 sin modelo la ficha dice lo que la base no guarda y lo que falta del guarda, y no inventa nada', (t) async {
     contestar(sitios: [
       Respuesta.sitio('s', 'Sitio', deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres)]),
     ]);
@@ -360,18 +361,61 @@ void main() {
     unawaited(e.cargar());
     await asentar(t);
     expect(find.text('Ya no está de turno en este sitio.'), findsOneWidget);
-    unawaited(e.verEjemplo());
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('M6, M7, M8 y M11 con modelo: en Demo lo de muestra se dice, lo de la base manda; en otra empresa nada es inventado', (t) async {
+    final sitios = [
+      Respuesta.sitio('s', 'Sitio', puestos: 2, deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres), Respuesta.guarda('b', 'Beto', 'Ronda', tres)]),
+    ];
+    Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('b', DateTime.now(), dentro: true, bateria: 37)];
+    contestar(empresa: Respuesta.empresa(kEmpresaDemo, 'Demo'), sitios: sitios, lugares: [
+      Respuesta.lugar('s', kEmpresaDemo, 14.6, -90.5),
+    ], modelos: {'s': modeloInventado()});
+    final e = await entrarVista(t, tamano: const Size(1280, 2600));
+    expect(loEscrito(t), contains('Beto: Fuera del puesto, 7 min (de muestra)'), reason: 'en la lista también se dice');
+    unawaited(e.elegir('s'));
     await asentar(t);
-    unawaited(e.elegir('pinos'));
+    var todo = loEscrito(t);
+    for (final frase in ['Entradas y cámaras', 'Cámara patio', 'Medidas inventadas.', 'Rosa', '12 visitas, 3 adentro', 'Fuera del puesto, 7 min (de muestra)',
+      'Son de muestra: supervisor, ingresos y el aviso.', 'Cada guarda se dibuja en su puesto: no es dónde está su teléfono.']) {
+      expect(todo, contains(frase));
+    }
+    expect(todo, isNot(contains(kLoQueNoGuarda)));
+    e.elegirGuarda('b');
     await asentar(t);
-    expect(loEscrito(t), allOf(isNot(contains(kLoQueNoGuarda)), contains('Entradas y cámaras')));
+    todo = loEscrito(t);
+    for (final frase in ['Fuera del puesto (de muestra)', 'A 60 m de su puesto (de muestra)', '37 %', 'Son de muestra: faltas, documentos y aviso.']) {
+      expect(todo, contains(frase));
+    }
+    unawaited(e.salir());
+    await asentar(t);
+
+    contestar(sitios: sitios, modelos: {'s': modeloInventado()..remove('marcas')});
+    await escribirClave(t);
+    unawaited(e.elegir('s'));
+    await asentar(t);
+    todo = loEscrito(t);
+    expect(todo, contains('Las cámaras de este sitio no están marcadas.'));
+    for (final inventado in ['muestra', 'Rosa', 'Ingresos', 'Fuera del puesto']) {
+      expect(todo, isNot(contains(inventado)));
+    }
+    contestar(sitios: sitios, lugares: [
+      Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-02'),
+    ], modelos: {
+      's': modeloInventado()
+        ..remove('marcas')
+        ..['camaras'] = 'no tiene',
+    });
+    unawaited(e.cargar());
+    await asentar(t);
+    expect(loEscrito(t), contains('Este sitio no tiene cámaras.'));
     await cerrarVista(t, e);
   });
 
   testWidgets('C50 a 360 px la ficha sube y baja con su botón y con el dedo, y la lista de adentro se mueve sola', (t) async {
-    final e = await abrirVista(t, tamano: const Size(360, 800));
-    unawaited(e.verEjemplo());
-    await asentar(t);
+    contestar(sitios: [for (var i = 0; i < 6; i++) Respuesta.sitio('s$i', 'Sitio $i')]);
+    final e = await entrarVista(t, tamano: const Size(360, 800));
     double borde() => t.getTopLeft(find.text('6 sitios')).dy;
     Future<void> quieta() async => t.pump(const Duration(seconds: 1));
     await quieta();
@@ -399,37 +443,38 @@ void main() {
   });
 
   testWidgets('C65 el botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión', (t) async {
-    contestar(sitios: [Respuesta.sitio('s', 'Sitio')]);
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres)])]);
     final e = await abrirVista(t, tamano: const Size(360, 800));
+    unawaited(e.abrir());
+    await asentar(t);
+    expect((e.paso, e.atras), (PasoVista.entrar, null), reason: 'en la entrada no queda nada que cerrar: se sale');
+    await escribirClave(t);
     Future<bool> atras() async {
       final cerro = await t.binding.handlePopRoute();
       await asentar(t);
       return cerro;
     }
 
-    unawaited(e.verEjemplo());
-    await asentar(t);
-    unawaited(e.elegir(e.sitios.first.id));
+    unawaited(e.elegir('s'));
     await asentar(t);
     e.ponerMapaCompleto(true);
-    e.elegirGuarda(e.sitio!.guardas.first.id);
+    e.elegirGuarda('a');
     await asentar(t);
     expect((await atras(), e.guardaElegido, e.mapaCompleto), (true, null, true));
     expect((await atras(), e.mapaCompleto, e.elegido != null), (true, false, true));
     expect((await atras(), e.elegido, e.paso), (true, null, PasoVista.tablero));
-    expect((await atras(), e.paso), (true, PasoVista.portada));
-    expect(e.atras, isNull, reason: 'en la portada no queda nada que cerrar: se sale');
+    expect(e.atras, isNull, reason: 'con una cuenta, atrás no cierra la sesión');
+    await cerrarVista(t, e);
+  });
 
-    unawaited(e.verStaging());
+  testWidgets('M1 una sola entrada: correo y contraseña, y ningún ejemplo', (t) async {
+    final e = await abrirVista(t, tamano: const Size(360, 800));
+    unawaited(e.abrir());
     await asentar(t);
-    expect(e.paso, PasoVista.entrar);
-    expect((await atras(), e.paso), (true, PasoVista.portada));
-
-    unawaited(e.verStaging());
-    await asentar(t);
-    unawaited(e.entrar('persona@prueba.local', 'x'));
-    await asentar(t);
-    expect((e.paso, e.elegido, e.atras), (PasoVista.tablero, null, null), reason: 'con una cuenta, atrás no cierra la sesión');
+    expect(find.text('Entrar a la base de pruebas'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(loEscrito(t).toLowerCase(), isNot(contains('ejemplo')));
     await cerrarVista(t, e);
   });
 
@@ -452,9 +497,7 @@ void main() {
     final otra = await abrirVista(t, ahora: () => ahora);
     expect(find.text(fin), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
-    unawaited(otra.verStaging());
-    await asentar(t);
-    unawaited(otra.verEjemplo());
+    unawaited(otra.abrir());
     await asentar(t);
     expect(otra.paso, PasoVista.termino);
     expect(Nube.pedidas, isEmpty);

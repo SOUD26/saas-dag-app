@@ -16,6 +16,9 @@ class SalidaCortada implements Exception {
   String toString() => 'La vista de prueba es solo para mirar y no puede pedir: $que';
 }
 
+/// Lo único que la vista pide del levantamiento de un sitio (`sites.survey`): su modelo 3D. Sale así, exacto, o no sale.
+const kColumnasDelModelo = 'id,updated_at,modelo:survey->modelo';
+
 /// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 ///
 /// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale.
@@ -27,7 +30,7 @@ class SoloMirar extends http.BaseClient {
   /// Tope para la sesión y las fotos: `TimedClient` solo cubre las consultas (`/rest/v1/`).
   final Duration tope;
 
-  /// Cerrada mientras se ven los datos de ejemplo o la portada: ni la renovación automática de la sesión sale.
+  /// Cerrada hasta que la vista abre, y cuando termina su plazo: ni la renovación automática de la sesión sale.
   bool abierta = false;
 
   static const _tablas = {
@@ -70,7 +73,8 @@ class SoloMirar extends http.BaseClient {
   /// escribir `sites?select=id,alerts(title)`, y eso sería leer una tabla que no está en la lista.
   static bool _columnasPorNombre(Uri u) {
     final pide = _unico(u, 'select');
-    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\bcode\b').hasMatch(pide)) return false;
+    if (u.path == '/rest/v1/sites' && pide == kColumnasDelModelo) return true;
+    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\b(code|survey)\b').hasMatch(pide)) return false;
     return pide.split('(').length - 1 == RegExp(r'\bcompanies\(').allMatches(pide).length && !pide.contains(RegExp('[!:.>]'));
   }
 

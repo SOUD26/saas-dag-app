@@ -12,14 +12,13 @@ import 'vista_mapa_stub.dart' if (dart.library.js_interop) 'vista_mapa_web.dart'
 import 'vista_piezas.dart' show atencion;
 
 /// Lo que la escena necesita saber, en palabras propias: el JavaScript (`vista_web/mapa.js`) no conoce los campos del servidor
-/// ni decide colores o palabras. Las maquetas con entradas, cámaras, puestos y recorridos solo existen en el ejemplo: con
-/// staging no se manda nada de eso. [fondo]: alto que tendría la escena con la ficha a la mitad (0 en la computadora).
+/// ni decide colores o palabras. El modelo de un sitio va aparte ([modelosDelMapa]): pesa, y casi nunca cambia. [fondo]: alto que tendría la escena con la ficha a la mitad (0 en la computadora).
 Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo = 0}) {
   final nombres = {for (final g in e.sitio?.guardas ?? const <GuardaVista>[]) g.id: g.nombre};
-  final uno = e.sitio, m = e.muestra;
+  final uno = e.sitio, m = uno?.modelo;
   return {
-    // Otra fuente u otra empresa: la escena se vacía y se vuelve a encuadrar.
-    'encuadre': '${e.esEjemplo}/${e.quien?.nombre}/${e.empresa?.id}',
+    // Otra cuenta u otra empresa: la escena se vacía y se vuelve a encuadrar.
+    'encuadre': '${e.quien?.nombre}/${e.empresa?.id}',
     'carga': e.cargas,
     'elegido': e.elegido,
     'guarda': e.guarda?.id,
@@ -28,24 +27,26 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
     'ciegos': e.ciegos,
     'pc': pc,
     'fondo': fondo,
-    'titulo': uno == null ? 'Sitios' : e.corto(uno),
+    'titulo': uno == null ? 'Sitios' : uno.nombre,
     'subtitulo': uno == null
         ? 'Toque un sitio'
         : m != null
-            ? 'Toque un guarda, una cámara o una entrada'
+            ? m.toque ?? 'Toque un guarda${m.conCamaras ? ', una cámara' : ''} o una entrada'
             : uno.guardas.isEmpty
                 ? 'Nadie de turno'
                 : 'Toque un guarda',
-    'textoFila': 'Los guardas van en fila, afuera: no se sabe en qué punto están.',
+    // Con modelo, afuera solo queda quien no está en su plano; por qué, lo dice la ficha.
+    'textoFila': m == null ? 'Los guardas van en fila, afuera: no se sabe en qué punto están.' : 'Afuera del sitio, o en un puesto sin marcar.',
+    'rondas': !(e.quien?.esMonitoreo ?? false),
     'sitios': [
       for (final x in e.sitios)
         {
           'id': x.id,
-          'nombre': e.corto(x),
-          'estado': m == null || x.avisos != null ? x.letrero : m.sitios[x.id]!.cuantos,
+          'nombre': x.nombre,
+          'estado': x.letrero,
           'tono': _css(atencion(x.nivel)?.$1 ?? x.color),
           'tinta': switch (atencion(x.nivel)) { final a? => _css(a.$2), _ => null },
-          if (m != null) 'maqueta': x.id,
+          'modelo': x.modelo != null,
           if (x.enMapa) ...{'lat': x.lat, 'lng': x.lng, 'radio': x.radio, 'alcance': alcance(x)},
           'guardas': [
             for (final g in x.guardas)
@@ -54,14 +55,15 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
                 'nombre': g.nombre,
                 'puesto': g.puesto,
                 'color': _css(e.colorDe(g.id)),
-                if (e.persona(g.id)?.aviso case final a?)
-                  'aviso': {'texto': a.corto, 'tono': _css(atencion(SiteLevel.orange)!.$1), 'tinta': _css(atencion(SiteLevel.orange)!.$2)},
+                if (x.id == e.elegido && e.estaFuera(g)) 'fuera': true,
+                if (x.muestraDe(g)?.aviso case final a?)
+                  'aviso': {'en': [a.en.$1, a.en.$2], 'texto': a.corto, 'tono': _css(atencion(SiteLevel.orange)!.$1), 'tinta': _css(atencion(SiteLevel.orange)!.$2)},
               },
           ],
         },
     ],
     'puntos': [
-      for (final p in e.ficha.puntos) {'nombre': p.nombre, 'en': _en(uno, p)},
+      for (final p in e.ficha.puntos) {'nombre': p.nombre, 'en': _en(uno, p), 'puesto': _puestoDe(uno, p)},
     ],
     'lecturas': [
       for (final p in e.ficha.lecturas)
@@ -74,6 +76,12 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
     ],
   };
 }
+
+/// El modelo ya aceptado de cada sitio que lo tiene.
+Map<String, String> modelosDelMapa(VistaEstado e) => {for (final s in e.sitios) if (s.modelo case final m?) s.id: m.escena};
+
+String? _puestoDe(SitioVista? s, PuntoVista p) =>
+    p.puestoId == null ? null : s?.guardas.where((g) => g.puestoId == p.puestoId).firstOrNull?.puesto;
 
 List<double>? _en(SitioVista? s, PuntoVista p) => switch (s == null ? null : enMaqueta(s, p)) { (final x, final z) => [x, z], _ => null };
 
@@ -122,6 +130,7 @@ class _MapaVistaState extends State<MapaVista> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: widget.estado,
         builder: (context, _) => MapaPlataforma(
+          modelos: modelosDelMapa(widget.estado),
           datos: jsonEncode(datosDelMapa(widget.estado, pc: widget.pc, fondo: widget.fondo)),
           avisar: widget.estado.tocado,
           alFallar: widget.alFallar,

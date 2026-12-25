@@ -91,8 +91,9 @@ class _HojaQueSubeState extends State<HojaQueSube> {
             Positioned.fill(
               top: 22,
               // Abajo del todo se arrastra desde cualquier parte: ahí la lista no corre.
+              // En los otros topes la lista acepta el dedo aunque quepa entera: con dos sitios también se baja la hoja desde ella.
               child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(physics: abajo ? const NeverScrollableScrollPhysics() : null),
+                behavior: ScrollConfiguration.of(context).copyWith(physics: abajo ? const NeverScrollableScrollPhysics() : const AlwaysScrollableScrollPhysics()),
                 child: abajo ? arrastrable(cuerpo) : cuerpo,
               ),
             ),
