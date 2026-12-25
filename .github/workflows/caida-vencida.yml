@@ -1,0 +1,71 @@
+name: caida-vencida
+on:
+  push:
+    branches: [prueba/partes-caidas]
+permissions:
+  contents: read
+jobs:
+  pruebas-en-partes:
+    # Réplica de la base con TODAS las migraciones y todas las pruebas SQL que corren con datos propios, en tres partes a la
+    # vez: de corrido tardaban 54 minutos de los 60 de tope (25 dic 2026). Cada parte arma su propia base, en su propia
+    # máquina. Qué corre cada una lo reparte supabase/tests/replica/repartir.py; una prueba nueva entra sola.
+    # Para usar otro número de partes se cambian los dos `3` de abajo y la lista `parte`; si no cuadran, el trabajo final
+    # queda en rojo.
+    # Tope: cada prueba tiene el suyo en correr_todo.sh (sale FALLA, en rojo). Este es el de la parte entera, por si el
+    # guion mismo se queda pegado: GitHub la corta y todas-las-pruebas queda en rojo.
+    name: pruebas SQL, parte ${{ matrix.parte }} de 3
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.parte == 2 && 1 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3]
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: prueba }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migraciones y pruebas SQL en la réplica
+        env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+          PARTE: ${{ matrix.parte }}/3
+          ANOTAR: ${{ runner.temp }}/parte-${{ matrix.parte }}.txt
+        run: if [ "${{ matrix.parte }}" = 2 ]; then sleep 600; fi; PARTE=$PARTE bash supabase/tests/replica/correr_todo.sh
+      - name: Entregar qué corrió esta parte
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pruebas-sql-parte-${{ matrix.parte }}
+          path: ${{ runner.temp }}/parte-${{ matrix.parte }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  todas-las-pruebas:
+    # El chequeo obligatorio. Corre SIEMPRE, también si una parte falla, se cancela o se salta: un chequeo saltado cuenta
+    # como aprobado para GitHub. Solo queda en verde si todas las partes pasaron y cada prueba corrió una sola vez.
+    needs: [pruebas-en-partes]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Todas las partes pasaron
+        env:
+          PARTES: ${{ needs.pruebas-en-partes.result }}
+        run: |
+          [ "$PARTES" = success ] || { echo "::error::Alguna parte de las pruebas de la base falló, se canceló o no corrió (resultado: $PARTES). La falla está en el trabajo de esa parte."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: El reparto se prueba a sí mismo
+        run: bash supabase/tests/replica/repartir_prueba.sh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pruebas-sql-parte-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/partes
+      - name: Cada prueba corrió una sola vez
+        run: python3 supabase/tests/replica/repartir.py revisar "$RUNNER_TEMP/partes" 3
+
