@@ -153,3 +153,12 @@ Todo lo que hace el guarda se guarda primero en el teléfono (`guard_store.dart`
 | Lector del QR de la entrada | `entry_qr/entry_scan.dart` (cámara: `widgets/qr_scan_page.dart`, la misma de las rondas) | Quien llega a cubrir o inicia turno en un sitio así: escanea; "No puedo leer el QR" pide foto de la entrada. Sin internet espera en el teléfono (`entry_qr/entry_outbox.dart` al cubrir; la cola del guarda al iniciar turno) | `my_entry_qr`, `shift_cover_arrive`, `record_verification`; bucket `incident_photos` |
 | Teléfonos personales | `sites/site_phones_card.dart` | Política por sitio: heredar / permitir / solo registrados | `site_phones_policy`, `set_site_phones_policy` |
 
+## Vista de prueba (aparte de la app)
+
+Otra entrada, `lib/main_vista.dart`, en su propia dirección (https://saas-dag-vista.pages.dev). Solo para mirar y solo sobre staging; no suena, no está en el APK y termina el 28 feb 2027. Diseño: `docs/disenos/vista-de-prueba.md`.
+
+| Pantalla | Archivo | Qué hace | Datos |
+|---|---|---|---|
+| Entrada | `vista/vista_entrada.dart` | Ver con datos de ejemplo (sin cuenta) o entrar con correo y contraseña de staging. Guarda, cliente y residente no pasan | Supabase Auth, tabla `profiles` |
+| Tablero | `vista/vista_pantalla.dart`, `vista/vista_sitios.dart` | Mapa 3D con los sitios y su color, lista y ficha: quién está, quién cubre, quién va, próximo turno y ronda. La lista de alertas llega después | RPC `supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`; tablas `companies` (súper admin), `sites`, `patrol_points`, `patrol_scans`. Todo en `vista/vista_datos.dart`; qué puede salir, en `vista/solo_mirar.dart` |
+| Mapa | `vista/vista_mapa.dart`, `vista_web/mapa.js` | MapLibre con calles y edificios de OpenFreeMap | Lo que ya cargó el tablero |
