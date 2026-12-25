@@ -53,10 +53,11 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 - La franja se ve en todas las pantallas: lista, ficha y mapa completo.
 - Pasar de ejemplo a staging, o al revés, borra lo anterior. Nunca se mezclan.
 
-**10. Carga de staging.** Al abrir y cada 60 s, solo con la página a la vista. La presencia y quién va se piden solo del sitio abierto. Cada consulta se corta a los 25 s con el mismo `TimedClient` de la app, y no se pide otra vuelta mientras la anterior siga.
+**10. Carga de staging.** Al abrir y cada 60 s, solo con la página a la vista. La presencia y quién va se piden solo del sitio abierto. Cada consulta se corta a los 25 s con el mismo `TimedClient` de la app. Ese tope no alcanza a entrar y renovar (`/auth/v1/`), así que `solo_mirar.dart` les pone el suyo, también de 25 s, sin tocar `TimedClient`. Una renovación cortada cuenta como falta de señal. No se pide otra vuelta mientras la anterior siga.
 
 ## Quién entra
-Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de staging. Qué ve cada uno lo limita la base, igual que hoy: administrador y supervisor por `private.sees_site`; monitoreo, y el supervisor que lo cubre, por `private.monitor_company`. Monitoreo no ve los puntos de ronda porque la base no se los da; la ficha lo dice.
+Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de staging. Qué ve cada uno lo limita la base, igual que hoy: administrador y supervisor por `private.sees_site`; monitoreo por `private.monitor_company`. La lista de sitios sale **solo** de `supervisor_overview`; la tabla `sites` solo agrega coordenada y empresa a los que vinieron ahí, y nunca suma uno. Monitoreo no ve los puntos de ronda porque la base no se los da; la ficha lo dice.
+- **Supervisor que cubre monitoreo:** `supervisor_overview` le da solo los sitios que supervisa, aunque la tabla `sites` le deje leer todos. La vista enseña esos y lo dice; no lo arregla por su cuenta.
 - **Súper admin:** elige una empresa. Sitios y formato de hora son de esa empresa; al cambiar se borra todo lo anterior y se pregunta de nuevo.
 - **Al salir** o entrar con otra cuenta se borra todo lo cargado. La vista no usa lo que la app guarda en memoria sobre el rol (`currentCaseRole`), porque sobrevive al cambio de cuenta.
 - **Isaac:** para el ejemplo no necesita cuenta. Para staging usa las cuentas de la copia anonimizada; la contraseña es la que él mismo guardó en los secretos de GitHub (`STAGING_TEST_PASSWORD`). Si ya no la tiene, pone otra ahí y se vuelve a correr la carga de staging. No se escribe en el PR ni en el chat.
@@ -95,6 +96,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | Con datos de ejemplo, en todas las pantallas | "Datos de ejemplo: ni los sitios ni las personas existen." |
 | Entra un guarda, cliente o residente | "Esta vista es para administrador, supervisor y monitoreo. Use la app de siempre." |
 | Cuenta sin ficha, o cuenta o empresa desactivada | "Esta cuenta no está activa en la base de pruebas. Entre con otra o mire los datos de ejemplo." |
+| Entra un supervisor, sobre la lista | "Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás se ven en la app de siempre." |
 | Supervisor sin sitios | "No tiene sitios asignados en la base de pruebas." |
 | Correo o contraseña mal | "El correo o la contraseña no coinciden. Aquí van los de la base de pruebas, no los de siempre." |
 | Staging caído o lento al entrar | "La base de pruebas no responde. No es su contraseña: intente en unos minutos o mire los datos de ejemplo." |
@@ -131,12 +133,12 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | C19 | Lista vacía por carga buena y por fallo: se leen distinto | `test/vista/vista_pantalla_test.dart` |
 | C20 | Entra un guarda, un cliente o un residente: mensaje y ninguna consulta de sitios | `test/vista/vista_pantalla_test.dart` |
 | C21 | Cuenta sin ficha, cuenta desactivada, empresa desactivada y supervisor sin sitios: cada uno su mensaje | `test/vista/vista_pantalla_test.dart` |
-| C22 | Supervisor que cubre monitoreo: ve los sitios de la empresa que le da la base, no solo los suyos | `test/vista/vista_datos_test.dart` |
+| C22 | Supervisor que cubre monitoreo: `sites` trae todos los de la empresa y `supervisor_overview` solo los suyos; la lista y el mapa enseñan solo los suyos, y la pantalla lo dice | `test/vista/vista_datos_test.dart` |
 | C23 | Súper admin cambia de empresa: sitios y formato de hora se piden de nuevo y no queda nada de la anterior, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
 | C24 | Sale y entra otra cuenta: no queda nada de la primera, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
 | C25 | Consulta que no contesta: se corta a los 25 s, y mientras siga no sale otra vuelta | `test/vista/vista_datos_test.dart` |
-| C26 | Staging caído al entrar: no dice que la contraseña está mal | `test/vista/vista_pantalla_test.dart` |
-| C27 | Página quieta más de lo que dura el permiso: se renueva sola y sigue. Si la sesión se cerró, vuelve a la entrada y lo dice. Sin señal no saca a nadie | `test/vista/vista_pantalla_test.dart` |
+| C26 | Staging caído al entrar, y staging que no contesta (se corta a los 25 s): no dice que la contraseña está mal | `test/vista/vista_pantalla_test.dart` |
+| C27 | Página quieta más de lo que dura el permiso: se renueva sola y sigue. Si la sesión se cerró, vuelve a la entrada y lo dice. Sin señal, o con una renovación que no contesta y se corta a los 25 s, no saca a nadie | `test/vista/vista_pantalla_test.dart` |
 | C28 | Con la página oculta no se pide nada; al volver, se actualiza | `test/vista/vista_pantalla_test.dart` |
 | C29 | Empresa en 12 h y en 24 h: todas las horas salen en su formato | `test/vista/vista_pantalla_test.dart` |
 | C30 | A 360 y 1280 px, con nombres largos, muchos sitios y ninguno: nada se corta ni se sale | `test/vista/vista_pantalla_test.dart` |
