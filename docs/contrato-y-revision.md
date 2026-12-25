@@ -74,3 +74,18 @@ Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, por
 - Código de la app o del servidor agregado después de ampliar el diseño: solo se compara con la primera aprobación.
 
 Los PR 224, 225 y 226 ya estaban programados: necesitan el diseño aprobado igual, pero no se les mira el orden. Esa lista no crece.
+
+## 10. Publicar lo que toca alertas o pánico, con gente adentro (2026-12-25)
+Motivo: publicar no detiene el sistema. **Una función que ya empezó sigue con su texto viejo hasta el final**, aunque la migración la cambie mientras espera. En el PR 237, un pánico que entraba en el medio segundo en que la tabla estaba tomada daba error y se guardaba 10 segundos después, y otras acciones dejaban datos desparejos sin ningún error. El mismo hueco salió en el diseño del PR 249.
+
+**La regla.** Una migración que toca alertas o pánico tiene que servirle a la vez al texto viejo y al nuevo. Si no puede, va en dos, seguidas y en el mismo PR:
+1. **La primera solo agrega.** Lo nuevo existe y las funciones ya lo escriben, pero nada lo exige y todas siguen decidiendo con lo de antes. No se borra ni se exige nada que use el texto viejo: ni una función, ni un disparador, ni una columna obligatoria.
+2. **La segunda exige y borra.** Empieza esperando, sin ocupar ninguna tabla, a que termine lo que ya había empezado (el primer bloque de `20261224213900_que_hecho_es_una_alerta.sql`, que se copia tal cual). Después llena o corrige lo guardado, exige lo nuevo, pasa a decidir con ello y borra lo viejo.
+
+Entre una y otra el sistema tiene que funcionar completo: si la segunda no entra, así se queda hasta volver a publicar.
+
+**Tomar la tabla de alertas:** al final, lo menos posible, esperando 2 segundos como mucho y soltándola para volver a intentar (el bloque de esas mismas migraciones). Nunca formarse sin límite: detrás de esa fila se forma también el pánico.
+
+**La prueba:** `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh`. Toma sola las migraciones nuevas que nombran alertas o pánico, las publica mientras un guarda pide auxilio y otros mandan avisos, y compara con lo mismo hecho en calma. No hay que anotar la migración en ninguna parte. Si el PR cambia otra acción que puede quedar a medias (el latido, por ejemplo), la suma en "acciones" y muestra que falla sin su arreglo.
+
+**El diseño lo dice:** la sección de publicación explica qué pasa con lo que ya empezó. Si no lo dice, el revisor responde NO PASA.

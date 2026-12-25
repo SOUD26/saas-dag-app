@@ -99,7 +99,7 @@ Todo lo que estaba en este archivo sigue existiendo, movido tal cual a `docs/`. 
 - `docs/modulos-y-turnos.md` — léelo cuando toques módulos por empresa, estado del turno, cubrir o el reloj.
 - `docs/estabilidad.md` — léelo cuando toques la cola sin señal, tareas programadas, versión mínima o límites de consultas.
 - `docs/ci-y-entorno.md` — léelo cuando necesites instalar Flutter, leer logs del CI, consultar Supabase, datos demo o desplegar funciones.
-- `docs/contrato-y-revision.md` — léelo cuando toques base, alertas o turnos, o vayas a pedir revisión de un PR.
+- `docs/contrato-y-revision.md` — léelo cuando toques base, alertas o turnos, o vayas a pedir revisión de un PR (§10: cómo se publica una migración de alertas o pánico).
 - `docs/estado-y-pendientes.md` — léelo cuando vayas a planear qué falta antes del lanzamiento (histórico).
 - `docs/mapa-de-pantallas.md` — léelo cuando cambies una pantalla (actualiza su fila: qué hace y qué datos usa).
 

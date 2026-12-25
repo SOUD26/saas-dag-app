@@ -28,7 +28,7 @@ Este PR quita la causa. **No corrige las fallas 1 y 2**: darles número de caso 
 
 ## Qué más cambia
 
-- `alerts.kind` (columna nueva de la tabla `alerts`): obligatorio, sin valor de fábrica y atado a la tabla. Si alguien crea una alerta sin decir qué hecho es, la base la rechaza, y las pruebas lo ven antes de publicar.
+- `alerts.kind` (columna nueva de la tabla `alerts`): al terminar de publicar es obligatorio, sin valor de fábrica y atado a la tabla. Si alguien crea una alerta sin decir qué hecho es, la base la rechaza, y las pruebas lo ven antes de publicar.
 - `private.alert_open` recibe el hecho y lo mismo que hoy lleva cada alta. Crea la alerta o no hace nada: nunca toca una que ya existe. Devuelve la alerta creada, o nada si el aviso ya existía o se juntó a otro caso. Las funciones que preguntan hoy "¿entró?" justo después de insertar pasan a mirar esa respuesta. Las 9 altas cuyo `insert` falla si el aviso se repite siguen fallando igual.
 - **Quién suma al detalle si la alerta ya existía.** La función que avisa, no la dueña: sabe qué línea falta. Hoy lo hacen dos dentro del mismo `insert` (`on conflict do update`): `private.phone_sleep_check` y `private.patrol_record`. Cuando `private.alert_open` no les devuelve nada, cambian solo `detail` de la alerta con esa llave, con la misma condición que hoy tiene ese `insert`, movida sin cambiarla.
 - Si dos de esos envíos llegan a la vez, el segundo espera a que el primero termine de guardar y después cambia el detalle sobre lo que quedó escrito: no se pierde ninguna línea, igual que hoy.
@@ -217,13 +217,40 @@ Ya corrí esa comparación en la base local con cada título y cada procedencia,
 
 No se detiene solo por no reconocer un título, y es a propósito: en la copia de pruebas los títulos están reemplazados por "texto de prueba" para no llevar datos personales, y la migración pasa primero por ahí. Se detendría siempre.
 
-Mientras corre la migración, la tabla queda ocupada: un pánico que entre en ese momento espera, y si tarda, el teléfono reintenta como hace hoy. Por eso todo lo pesado va antes de tomar la tabla, y la migración espera como mucho 2 segundos para tomarla. Si no puede, la suelta, deja pasar 3 segundos para que entre lo que hacía fila y vuelve a intentar, hasta 10 veces; si tampoco, falla entera sin cambiar nada. El teléfono corta a los 8 segundos, así que un pánico nunca pierde su intento por esta espera. Se mide cuánto la tiene ocupada con una copia del tamaño de la real antes de pedir la revisión.
+Se llenan y se comparan **todas**, también las que ya traen su hecho desde el paso 1 (ver "Se publica en dos pasos"): si algo que venía de antes les cambió solo el título, quedan con el hecho de ese título.
 
 ## Publicación y encaje
 
+### Se publica en dos pasos
+
+Una función que ya empezó sigue con su texto viejo hasta el final, aunque la migración la cambie mientras espera. La primera versión de este PR publicaba todo en un paso, y con la tabla ya tomada pasaban dos cosas: un pánico daba error por no decir su hecho y entraba 10 segundos después, cuando el teléfono reintenta; y una función que cambia el título lo dejaba con el hecho de antes, sin ningún error. Por eso van dos migraciones, en el mismo PR y seguidas:
+
+1. **`20261224213700_el_hecho_se_escribe.sql`: se escribe.** Crea la tabla de hechos, `private.alert_open`, `private.alert_fact` y la columna, **vacía y que puede quedar vacía**. Las funciones que crean o cambian alertas ya escriben el hecho y el título juntos. Todas siguen decidiendo por el título, que siempre está. Lo que venía en marcha con el texto viejo entra igual que siempre, sin hecho.
+2. **`20261224213900_que_hecho_es_una_alerta.sql`: se lee.** Primero espera, sin ocupar ninguna tabla, a que termine todo lo que ya había empezado cuando llegó; así no queda nadie con el texto de antes del paso 1. Después toma la tabla, llena y compara todas las alertas, deja la columna obligatoria y atada, y pasa al dato las funciones que deciden.
+
+Lo que empieza con el texto del paso 1 y termina después del 2 escribe el hecho y mira el título: las dos cosas valen antes y después. No hay valor de fábrica ni disparador que adivine el hecho.
+
+Once funciones escriben y también miran: `private.duty_end`, `private.emergency_gap_tick`, `private.hand_cut_after_close`, `private.post_no_shift_tick`, `private.post_short_tick`, `private.presence_check`, `private.presence_just_track`, `private.supervisor_idle_tick`, `public.report_phone_setup`, `private.alert_one_case` y `private.entry_scan_add`. Salen en las dos migraciones: en la primera escriben el hecho y miran el título; en la segunda miran el hecho. En la primera, `private.alert_one_case` cambia la alerta que junta sin pasar por `private.alert_fact`, porque el aviso que recibe puede venir de antes y no traer hecho; en la segunda ya pasa por ella. La `private.entry_alert_open` de hoy, sin el hecho, la borra la segunda, cuando ya nadie la llama.
+
+**Entre un paso y otro** el sistema funciona como hoy. Si el segundo no puede entrar, se queda así, sin nada a medias, hasta que se vuelva a publicar. La web y el APK salen después de los dos.
+
+**La espera por lo que venía de antes** dura como mucho un minuto; si algo no termina, no se cambia nada y se vuelve a publicar.
+
+**La tabla tomada.** Los dos pasos esperan como mucho 2 segundos para tomarla. Si no pueden, la sueltan, dejan pasar 3 segundos para que entre lo que hacía fila y vuelven a intentar, hasta 10 veces; si tampoco, el paso falla entero sin cambiar nada. Todo lo pesado va antes de tomarla. Un pánico que empieza con la tabla tomada espera a que se suelte y entra en ese mismo intento: el teléfono corta a los 8 segundos y la tabla queda tomada menos de medio segundo.
+
+**Medido en una base local**, con un modelo de las dos migraciones:
+- La base que queda es idéntica a la de publicar en un solo paso: las 768 funciones, sus permisos, las tablas y los disparadores. Por eso vale todo lo que ya se probó con ella.
+- Con solo el paso 1 puesto, los 408 casos de la comparación dan lo mismo que hoy.
+- Con la tabla ya tomada en cada paso, un pánico y tres avisos entran al primer intento y queda lo mismo que en calma: hechos, colores, números y a quién se le avisó. Publicando en un paso, esa misma prueba falla en los dos puntos de arriba.
+- Quitando la espera del paso 2, una acción que venía de antes hace fallar la prueba: la espera hace falta.
+
+La forma de publicar queda como regla para todos los PR que tocan alertas o pánico en `docs/contrato-y-revision.md` §10, con su prueba, `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh`.
+
+### Encaje
+
 - Orden: 225, este, 226, 224. La lista ya se sacó con el 225 puesto, `private.cover_end_without_site` incluida. Al entrar a `app-login` se repiten los dos caminos por si cambió.
 - **Justo antes de fusionar se corre la comparación en la base real, solo lectura.** Staging no prueba que se reconozcan los títulos, porque allá todos dicen "texto de prueba": solo prueba la salida por procedencia, el tiempo y la espera de la tabla. Los títulos se prueban en la base local (cada uno con cada procedencia) y en la real con esa lectura. Si sale una diferencia fuera de los seis cruces, no se fusiona. El resultado, con cuántas quedaron sin reconocer y de qué procedencia, va en el PR.
-- Fecha de la migración: `20261224213700`, después de la del 225 (`20261224193700`) y antes de las del 226 (`20261224233700`) y el 224 (`20261224235100`). Ninguno de los otros tiene que cambiar la suya.
+- Fechas de las migraciones: `20261224213700` y `20261224213900`, después de la del 225 (`20261224193700`) y antes de las del 226 (`20261224233700`) y el 224 (`20261224235100`). Ninguno de los otros tiene que cambiar la suya.
 - Para el 226, porque ese código solo existe allá: `lib/screens/sites/call_confirm.dart`, `private.alert_climb` y `private.alert_climbs` pasan al dato en ese PR.
 - Los PR 226 y 224 crean y cambian alertas solo por las dos dueñas. Si traen un `insert` viejo, la prueba los frena.
 - Primero la base y después la web y el APK, como siempre. La app anterior funciona con la base nueva. No hay función de servidor.
@@ -279,6 +306,9 @@ Ninguno nuevo y ninguno cambia. Administrador, supervisor, monitoreo y guarda le
 | C38 | App ya instalada | El guarda con la app anterior manda lo que tenía guardado sin señal: entra igual, porque ninguna función cambia de nombre ni de datos | `supabase/tests/hecho_antes_y_despues.sql` |
 | C39 | Permisos | Administrador, supervisor, monitoreo y guarda, cada uno con su sesión y no como dueño de la base, abren sus alertas: la tarjeta carga con el dato y ninguna contesta "permiso denegado" | `supabase/tests/hecho_de_la_alerta.sql` |
 | C40 | Ya guardadas | Una alerta guardada, abierta o cerrada, contestaría distinto con el dato nuevo fuera de los seis cruces: la migración se detiene entera y dice cuál y en qué pregunta; no queda nada a medias | `supabase/tests/hecho_de_la_alerta.sql` |
-| C41 | Ya guardadas | La tabla está ocupada al publicar: la migración la suelta y vuelve a intentar; un pánico que entra entre un intento y otro se guarda sin esperar | `supabase/tests/dos_conexiones/hecho_con_la_tabla_ocupada.sh` |
+| C41 | Al publicar | La tabla está ocupada cuando llega cualquiera de los dos pasos: suelta la fila y vuelve a intentar; un pánico que entra entre un intento y otro, o mientras el paso 2 espera a lo que venía de antes, se guarda sin esperar | `supabase/tests/dos_conexiones/hecho_con_la_tabla_ocupada.sh` |
 | C42 | Copia de pruebas | La copia sin datos personales conserva el hecho de cada alerta y no se detiene por una columna sin clasificar | `supabase/tests/una_regla_un_dueno.sql` |
 | C43 | Permisos | Nadie con sesión puede crear una alerta directo ni cambiarle el hecho; una empresa no ve el de otra | `supabase/tests/hecho_de_la_alerta.sql` |
+| C44 | Al publicar | Un guarda pide auxilio cuando un paso ya tiene tomada la tabla: el pánico espera, entra al primer intento, con su número y para los mismos | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
+| C45 | Al publicar | En ese mismo momento, un registro del guarda deja de reintentarse, un guarda dice que no puede tomar una foto y otro teléfono avisa que le falta un permiso: cada alerta queda con el título y el hecho de lo que pasó | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
+| C46 | Al publicar | Una acción empezó antes del paso 1 y se quedó esperando otra cosa: el paso 2 la espera, termina bien y su alerta queda con su hecho | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
