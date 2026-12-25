@@ -112,6 +112,7 @@ class _Fila extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = sitio, llama = atencion(s.nivel), falta = s.cubiertos < s.puestos;
+    final [cuenta, ...aclara] = s.letrero.split(' (');
     return Linea(
       alto: 58,
       raya: !primera,
@@ -122,8 +123,6 @@ class _Fila extends StatelessWidget {
             Text(s.nombre, style: kFuerte.copyWith(height: 1.45)),
             if (s.guardas.isNotEmpty) Text(s.guardas.map((g) => g.nombre).join(', '), style: kChico.copyWith(height: 1.65)),
             if (s.nivelReal != SiteLevel.ok) Text(s.detalleReal, style: kChico.copyWith(color: kTinta)),
-            for (final g in s.guardas)
-              if (s.muestraDe(g)?.aviso case final a?) Text('${g.nombre}: ${a.corto}', style: kChico.copyWith(color: kTinta)),
           ]),
         ),
         const SizedBox(width: 12),
@@ -132,7 +131,15 @@ class _Fila extends StatelessWidget {
             margin: const EdgeInsets.only(right: 10),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(color: llama.$1, borderRadius: BorderRadius.circular(8)),
-            child: Text(s.avisos ?? s.letrero, style: TextStyle(color: llama.$2, fontSize: 14, height: 1.3, fontWeight: FontWeight.w700)),
+            // "(de muestra)" va en otro renglón, más chico: así el nombre del sitio cabe entero.
+            child: Text.rich(
+              TextSpan(text: cuenta, children: [
+                if (aclara.isNotEmpty) TextSpan(text: '\n(${aclara.first}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+              ]),
+              textAlign: TextAlign.center,
+              semanticsLabel: s.letrero,
+              style: TextStyle(color: llama.$2, fontSize: 14, height: 1.3, fontWeight: FontWeight.w700),
+            ),
           ),
         Text(s.cuantos, style: kFuerte),
         const SizedBox(width: 8),
@@ -256,7 +263,7 @@ class FichaSitio extends StatelessWidget {
     return [
       Parte('Hoy', [
         if (m?.supervisor case final x?) Dato('Supervisor', x),
-        Dato('Alertas', s.alertas == 0 ? 'Ninguna' : '${s.alertas} abierta${s.alertas == 1 ? '' : 's'}'),
+        Dato('Alertas', s.abiertas),
         if (e.confirmada(ParteFicha.ronda) || e.ficha.leidas.isNotEmpty) Dato('Rondas', _rondas(e)),
         if (m?.ingresos case final x?) Dato('Ingresos', x),
       ]),

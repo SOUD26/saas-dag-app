@@ -868,7 +868,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     const p = await abre(PC);
     await entrar(p);
     await quieto(p);
-    exigir(/1 alerta \(de muestra\)/.test(await enEscena(p, 'Villas del Encino').innerText()) && (await leido(p)).includes(`Óscar: ${AVISO}`), 'en la lista no se dice que es de muestra');
+    exigir(/1 alerta \(de muestra\)/.test(await enEscena(p, 'Villas del Encino').innerText()) && (await leido(p)).includes('1 alerta (de muestra)'), 'en la lista no se dice que es de muestra');
     await p.locator('.vm-sitio[data-k=ss1]').click();
     await quieto(p);
     exigir((await enEscena(p, 'Óscar').innerText()).includes(AVISO), 'el letrero no lo dice');

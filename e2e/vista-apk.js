@@ -76,7 +76,10 @@ const titulo = (p, name) => p.getByRole('heading', { name, exact: true });
 const atras = () => sh('input', 'keyevent', 'BACK');
 const alFrente = () => /topResumedActivity=.*?([\w.]+)\//.exec(sh('dumpsys', 'activity', 'activities'))?.[1];
 const abrir = () => { sh('am', 'force-stop', NUESTRA); sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`); };
-/** La página con su base simulada. Se pone con la página detenida, para que ni la primera petición salga a la base de verdad. */
+/**
+ * La página con su base simulada. Se pone con la página a la vista pero sin su programa, para que ni la primera petición salga a la base de
+ * verdad. Tiene que haber llegado la página: el depurador no la entrega mientras no llegue, y con todo callado se esperan uno al otro.
+ */
 async function conBase() {
   const p = await pagina();
   await mapaFalso(p.context());
@@ -85,7 +88,7 @@ async function conBase() {
   return p;
 }
 async function abrirCon(comoAbre = abrir) {
-  ponerRed('calla');
+  ponerRed('sin programa');
   comoAbre();
   await ver(ABRIENDO);
   return conBase();
@@ -132,15 +135,17 @@ const salir = async () => {
   exigir(alFrente() !== NUESTRA, 'un toque de atrás no salió de la app');
 };
 /**
- * La red de la app de prueba, entre ella y la página: `sirve`, `calla` (acepta y no contesta; lo guardado se entrega al volver a servir)
- * o `corta`. Se cambia aquí y no con `adb reverse`, que con conexiones abiertas a veces tumba al propio adb.
+ * La red de la app de prueba, entre ella y la página: `sirve`, `calla` (acepta y no contesta; lo guardado se entrega al volver a servir),
+ * `sin programa` (llega la página y calla todo lo que ella pide) o `corta`. Se cambia aquí y no con `adb reverse`, que con conexiones abiertas a veces tumba al propio adb.
  */
 const red = { modo: 'sirve', guardados: [], detras: '' };
 const pasar = (q, r) => http.get(red.detras + q.url.slice(1), (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); }).on('error', () => r.destroy());
 const ponerRed = (modo) => { red.modo = modo; if (modo === 'sirve') red.guardados.splice(0).forEach((g) => pasar(...g)); };
 const abrirRed = (detras) => new Promise((listo) => {
   red.detras = detras;
-  http.createServer((q, r) => ({ sirve: pasar, calla: (...g) => red.guardados.push(g), corta: () => q.socket.destroy() })[red.modo](q, r)).listen(PUERTO, '127.0.0.1', listo);
+  const callar = (...g) => red.guardados.push(g);
+  const modos = { sirve: pasar, calla: callar, 'sin programa': (q, r) => (q.url === '/' ? pasar : callar)(q, r), corta: (q) => q.socket.destroy() };
+  http.createServer((q, r) => modos[red.modo](q, r)).listen(PUERTO, '127.0.0.1', listo);
 });
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 /** Quita o devuelve el internet del teléfono con su cortafuegos. No con el modo avión: la radio del emulador a veces no vuelve a conectar. */
@@ -202,8 +207,10 @@ const preparar = async () => {
   sh('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME');
   let mal = 0;
   const caso = async (nombre, hacer) => {
+    let reloj, trabado = false;
     try {
-      await hacer();
+      // Ningún caso espera sin fin: si algo se traba, se dice en cuál y con su captura, en vez de agotar el tiempo del chequeo en silencio.
+      await Promise.race([hacer(), new Promise((_, no) => { reloj = setTimeout(() => { trabado = true; no(new Error('lleva 5 minutos sin terminar')); }, 300000); })]);
       console.log(`bien  ${nombre}`);
     } catch (e) {
       mal++;
@@ -215,6 +222,9 @@ const preparar = async () => {
       fs.writeFileSync(path.join(CAPTURAS, `falla-${nombre.split(' ')[0]}.log`), registro);
       console.log(registro.split('\n').filter((l) => l.includes(NUESTRA) && /am_|wm_(finish|relaunch|restart)|Killing|FATAL/.test(l)).slice(-25).join('\n'));
       console.log(sh('dumpsys', 'activity', 'exit-info', NUESTRA).split('\n').slice(0, 30).join('\n'));
+      if (trabado) process.exit(1); // sigue a medias: los demás casos ya no dirían nada cierto
+    } finally {
+      clearTimeout(reloj);
     }
   };
 
@@ -280,7 +290,7 @@ const preparar = async () => {
       await ver(FALLO, 20);
       exigir(sh('pidof', NUESTRA).trim() === viva, `la app se cayó en el toque ${i}`);
     }
-    ponerRed('calla');
+    ponerRed('sin programa');
     await tocar('Reintentar');
     await ver(ABRIENDO);
     p = await conBase();

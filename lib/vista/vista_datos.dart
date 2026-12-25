@@ -109,7 +109,7 @@ class SitioVista {
   /// Con [muestra], el sitio suma los avisos inventados de quienes están en esos puestos: aquí, una vez, para que la lista, el letrero
   /// y las fichas digan lo mismo. El color y el orden los sigue decidiendo `SiteLevels`.
   factory SitioVista(Fila f, {Fila? lugar, ModeloDe modelo = const ModeloDe()}) {
-    final muestra = lugar?['company_id'] == kEmpresaDemo ? modelo.modelo?.muestra : null;
+    final muestra = modelo.modelo?.muestra;
     final avisos = [
       for (final g in _filas(f['on_duty']))
         if (muestra?.puestos[g['post']]?.aviso case final a?) a,
@@ -152,13 +152,14 @@ class SitioVista {
 
   /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos puestos tienen
   /// guarda. Un sitio sin confirmar dice eso y nada más.
-  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos == null ? (nivel != SiteLevel.ok ? palabra : cuantos) : '$avisos$_cuantasDeMuestra';
+  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel != SiteLevel.ok ? palabra : cuantos);
 
-  /// Un aviso inventado nunca se lee como verdadero, tampoco en el mapa.
+  /// Un aviso inventado nunca se cuenta como verdadero: esto va pegado a la cuenta en todo lugar que la dice.
   String get _cuantasDeMuestra => switch (alertas - alertasReales) { 0 => '', final n when alertasReales == 0 && n > 0 => ' (de muestra)', final n => ' ($n de muestra)' };
 
   int get alertas => (_f['pending_alerts'] as num?)?.toInt() ?? 0;
-  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}';
+  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
+  String get abiertas => alertas == 0 ? 'Ninguna' : '$alertas abierta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
 
   /// En cuántos puestos hay alguien. Uno que está fuera del suyo no cuenta.
   int get cubiertos => {for (final g in guardas) if (muestraDe(g)?.aviso == null) g.puestoId ?? g.puesto}.length;
@@ -377,13 +378,13 @@ class VistaDatos {
     final filas = {for (final f in r.or(const [])) '${f['id']}': f};
     return {
       ...antes,
-      for (final id in pedir) id: r.ok ? _leerModelo(filas[id], cambio(id), antes[id]) : ModeloDe(modelo: antes[id]?.modelo, falla: FallaModelo.noCargo),
+      for (final id in pedir) id: r.ok ? _leerModelo(filas[id], cambio(id), antes[id], demo: lugares[id]?['company_id'] == kEmpresaDemo) : ModeloDe(modelo: antes[id]?.modelo, falla: FallaModelo.noCargo),
     };
   }
 
-  static ModeloDe _leerModelo(Fila? f, String? cambio, ModeloDe? antes) {
+  static ModeloDe _leerModelo(Fila? f, String? cambio, ModeloDe? antes, {required bool demo}) {
     try {
-      final m = ModeloSitio.leer(f?['modelo']);
+      final m = ModeloSitio.leer(f?['modelo'], demo: demo);
       final tenia = antes?.modelo != null || antes?.falla == FallaModelo.borrado;
       return ModeloDe(cambio: cambio, modelo: m, falla: m == null && tenia ? FallaModelo.borrado : null);
     } on ModeloMalo catch (e) {

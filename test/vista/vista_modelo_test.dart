@@ -9,17 +9,17 @@ import 'modelos.dart';
 void main() {
   FallaModelo? falla(Object? crudo) {
     try {
-      ModeloSitio.leer(crudo);
+      ModeloSitio.leer(crudo, demo: true);
       return null;
     } on ModeloMalo catch (e) {
       return e.falla;
     }
   }
 
-  test('M4 un sitio sin modelo no es una falla', () => expect(ModeloSitio.leer(null), isNull));
+  test('M4 un sitio sin modelo no es una falla', () => expect(ModeloSitio.leer(null, demo: true), isNull));
 
   test('M4 un modelo entero se lee igual después de pasar por la base, y a la escena no le llega lo de muestra', () {
-    final m = ModeloSitio.leer(jsonDecode(jsonEncode(modeloInventado())))!;
+    final m = ModeloSitio.leer(jsonDecode(jsonEncode(modeloInventado())), demo: true)!;
     expect(m.puestos, {'Garita', 'Ronda'});
     expect([for (final x in m.marcas) (x.tipo, x.nombre)], [(TipoMarca.ambas, 'Portón'), (TipoMarca.camara, 'Cámara patio')]);
     expect((m.camaraDe('Garita'), m.camaraDe('Ronda')), ('Cámara patio', null));

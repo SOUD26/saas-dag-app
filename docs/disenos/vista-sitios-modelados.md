@@ -36,11 +36,11 @@ En metros, `x` al este y `z` al sur, con giro. **La ubicación la da el sitio:**
 **El guarda se dibuja en su puesto.** La base solo dice dentro o fuera y a cuántos metros del centro, así que la ficha dice: "Cada guarda se dibuja en su puesto: no es dónde está su teléfono." Si su último reporte es de fuera del sitio, o su puesto no está en el modelo, va en la fila de afuera, como hoy. Dos en el mismo puesto se dibujan uno al lado del otro.
 
 ## Lo verdadero manda, y lo de muestra se dice
-**Cambia una regla de `vista-de-prueba.md`:** decía que nada inventado aparece junto a datos de staging. Ahora sí, solo en la empresa Demo (donde todo es inventado), porque Isaac pidió la copia exacta. En cualquier otra empresa `muestra` se ignora, aunque venga en el modelo.
+**Cambia una regla de `vista-de-prueba.md`:** decía que nada inventado aparece junto a datos de staging. Ahora sí, solo en la empresa Demo (donde todo es inventado), porque Isaac pidió la copia exacta. En cualquier otra empresa `muestra` se ignora, aunque venga en el modelo: ni se lee, así que uno mal escrito tampoco le quita el modelo al sitio.
 
 - **Salen de la base, siempre:** nombre y dirección del sitio, quién está de turno, horario, relevo, desde cuándo, última señal, batería (`site_guard_presence` ya la da), rondas, alertas e incidentes. Para que se parezcan al artefacto se cambian los datos de Demo, no la pantalla.
 - **Son de muestra, porque la vista no los lee:** faltas, documentos, ingresos, supervisor y un aviso de "Fuera del puesto". Cada ficha que los use termina con "Son de muestra: …", y nombra cuáles.
-- **El aviso de muestra dice "de muestra" en su propio texto** en la lista, el letrero, la ficha del sitio y la del guarda, y al tocar al guarda en el mapa. Se suma en un solo lugar (`VistaDatos`), así todos dicen lo mismo. No crea ninguna alerta en la base: no suena.
+- **El aviso de muestra dice "de muestra" en su propio texto** en la lista, el letrero, la ficha del sitio y la del guarda, y al tocar al guarda en el mapa. Se suma en un solo lugar (`VistaDatos`), así todos dicen lo mismo. Donde se cuentan alertas la cuenta también lo dice, y también sale de ahí: "1 alerta (de muestra)" en la fila de la lista y en el letrero, "1 abierta (de muestra)" en la ficha. No crea ninguna alerta en la base: no suena.
 - La hora de lo de muestra se calcula: nunca enseña algo que todavía no pasó.
 - Cuánto se vigila lo calcula la escena con la geometría. Deja de estar escrito a mano.
 
@@ -58,13 +58,17 @@ En metros, `x` al este y `z` al sur, con giro. **La ubicación la da el sitio:**
 | 54 y 58 | En el tercer sitio, 18 min tarde | Pasan al puesto 25. Sus turnos que no han terminado, también el que está en curso, se mudan con ellos con el mismo id |
 | 59 y 60 | No existen | Se crean para el puesto 26, también sin clave y con la cuenta cerrada |
 | Segundo sitio | 53 de día, 57 de noche; falta el número de bomberos | 53 y 57 se alternan en estadías de 7 días, en turnos seguidos de 24 h, que es el tope de la base. El número vuelve |
-| Tercer sitio | Activo | Sus guardas entregan el puesto y el sitio se apaga (`active = false`) en el mismo paso, para que no quede un puesto vacío que abra una alerta |
+| Tercer sitio | Activo | Sus guardas entregan el puesto, reciben el 25 y el sitio se apaga (`active = false`), todo en el mismo paso, para que no quede un puesto vacío que abra una alerta |
 | Puntos de ronda 31 a 34 | En el primer sitio | Se apagan. Los nuevos los guarda la carga con `save_patrol_points`, cada uno con su puesto, y los ubica con `patrol_point_locate`. El reloj lee los que haya en el puesto de cada guarda: ya no nombra un puesto fijo |
 | Incidentes | Ninguno | Tres inventados al día en la bitácora, con id calculado: no se repiten |
 
 - **Estadías de 7 días.** El reloj sigue el patrón que encuentra: el siguiente turno empieza donde termina el último del puesto, y lo lleva el mismo guarda hasta completar 7 días seguidos; después, el otro. Los crea con 9 días de anticipación, así siempre existe el primer turno del que releva y `duty` da solo la fecha del cambio y quién llega. El día y la hora no están escritos aquí: salen de los turnos que haya.
-- **El paso corre a cualquier hora, y los turnos en curso no se pierden.** Quien está de turno en el tercer sitio lo entrega en ese momento, y en la vuelta siguiente (3 minutos) recibe el puesto 25 con su mismo turno. En el segundo sitio el turno en curso termina a su hora y quien lo lleva empieza ahí su estadía; los de 12 horas que no habían empezado se cancelan, porque los reemplazan los de 24. El puesto 26 lo recibe en la primera vuelta quien toque a esa hora.
+- **El paso corre a cualquier hora, y los turnos en curso no se pierden.** Quien está de turno en el tercer sitio lo entrega en ese momento y ahí mismo recibe el puesto 25 con su mismo turno: si lo recibiera la vuelta siguiente del reloj, la base vería tres minutos de Fase 2 sin guarda y abriría "Puesto sin guarda". En el segundo sitio el turno en curso termina a su hora y quien lo lleva empieza ahí su estadía; los de 12 horas que no habían empezado se cancelan, porque los reemplazan los de 24. El puesto 26 lo recibe en la primera vuelta quien toque a esa hora.
 - **Una entrega al día que no es de verdad.** Quien lleva una estadía de varios días vuelve a recibir su puesto un minuto después de empezar cada turno de 24 h. En la vida real lo recibe una sola vez; hoy la base busca la llegada por turno y no por estadía, y al segundo día abriría "El guarda no ha iniciado su turno". Se quita con el arreglo de turnos, que va en su propio PR.
+- **Los turnos de 12 h se crean 12 horas antes de empezar, y no con dos días.** La base (`private.guard_duty`) junta los turnos de un guarda separados por menos de 18 h y los llama una estadía. Entre el de hoy y el de mañana hay 12, así que con el de mañana ya creado "Lo releva" daba la fecha de pasado mañana. Le pasa a cualquier empresa con turnos de 12 h diarios y se corrige en el arreglo de turnos, en su propio PR. **Se retira con ese arreglo:** entonces se vuelve a crear con dos días.
+  - Los que ya están creados en staging con más de 12 h de anticipación, si siguen a su hora, el paso los cancela con la nota "Demo: se crea 12 horas antes de empezar", y el reloj crea el suyo cuando toca. Uno que canceló una persona sigue cancelado; uno movido a mano no se toca.
+  - Ningún reloj de la base avisa por eso: M16 corre los 23 después del paso, a cada hora.
+- **No se crea un turno cuyo relevo ya llegó:** nadie lo recibiría y la base diría "El guarda no ha iniciado su turno". Pasaría con el puesto 26 si el paso corre poco antes de las 7.
 - **La hora de actividad del Supervisor Demo se mantiene al día**, porque nadie usa esa cuenta y saldría "Supervisor sin actividad".
 - **Cada guarda inventado está en el puesto que diga su asignación (`guard_sites`).** Es lo que se cambia a mano; no hay otra lista que la contradiga.
 - **Lo cambiado a mano manda.** Cada renglón se aplica solo si lo que toca sigue como lo creó la Demo: un nombre, un puesto o un sitio que alguien cambió se queda igual, y un turno movido o cancelado también. Nada se borra.
@@ -85,7 +89,7 @@ En metros, `x` al este y `z` al sur, con giro. **La ubicación la da el sitio:**
 | Un sitio con modelo | "Cada guarda se dibuja en su puesto: no es dónde está su teléfono." |
 | Un puesto que el modelo no tiene | "El puesto Caseta norte no está marcado en este plano: su guarda se dibuja afuera." |
 | Su último reporte es de fuera | "Ana: su teléfono reportó fuera del sitio, se dibuja afuera." |
-| Aviso de muestra | "Fuera del puesto, 7 min (de muestra)"; en el letrero del sitio, "1 alerta (de muestra)", y si también hay una verdadera, "2 alertas (1 de muestra)" |
+| Aviso de muestra | "Fuera del puesto, 7 min (de muestra)"; en la lista y en el letrero del sitio, "1 alerta (de muestra)", y si también hay una verdadera, "2 alertas (1 de muestra)"; en la ficha del sitio, "1 abierta (de muestra)" o "2 abiertas (1 de muestra)" |
 | El sitio no tiene cámaras | "Este sitio no tiene cámaras." |
 | Hay datos de muestra | "Son de muestra: faltas, documentos e ingresos. La vista todavía no los lee de la base." |
 
@@ -105,9 +109,9 @@ Las pruebas entran por la pantalla de entrada contra una base simulada (`e2e/vis
 | M5 El modelo se pide una vez; otra solo si cambia `updated_at`; si falla, se dice y se vuelve a pedir | `test/vista/vista_datos_test.dart` |
 | M5b Lo borran desde Levantamiento con la vista abierta: lo suelta y lo dice | `test/vista/vista_datos_test.dart`; que `save_site_survey` cambia `updated_at`, `supabase/tests/demo_viva.sql` |
 | M5c Sale el renglón exacto del modelo; no sale `survey`, otra clave suya ni ese renglón con algo más | `test/vista/solo_mirar_test.dart` |
-| M6 Un sitio con modelo pero sin `muestra` no enseña ningún dato inventado; con `muestra` pero fuera de la empresa Demo, tampoco | `test/vista/vista_pantalla_test.dart` |
+| M6 Un sitio con modelo pero sin `muestra` no enseña ningún dato inventado; con `muestra` pero fuera de la empresa Demo, tampoco, y ahí una mal escrita no le quita el modelo | `test/vista/vista_pantalla_test.dart`, `test/vista/vista_datos_test.dart` |
 | M7 Lo verdadero gana: con batería, señal, turno, rondas o alertas en la base, sale lo de la base | `test/vista/vista_datos_test.dart` |
-| M8 Un aviso de muestra dice "de muestra" y se ve igual en lista, letrero, ficha del sitio y del guarda, y desaparece si nadie está en ese puesto | `test/vista/vista_datos_test.dart`, `e2e/vista.js` |
+| M8 Un aviso de muestra dice "de muestra" y se ve en lista, letrero, ficha del sitio y del guarda, también donde se cuentan alertas; no enciende la barra de alertas de la base; y desaparece si nadie está en ese puesto | `test/vista/vista_datos_test.dart`, `test/vista/vista_pantalla_test.dart`, `e2e/vista.js` |
 | M9 Nada de muestra tiene una hora que no ha llegado: solo hace cuántos minutos | `test/vista/vista_modelo_test.dart` |
 | M10 Un puesto con otro nombre que el del modelo: su guarda va a la fila de afuera, y se dice qué puesto falta | `e2e/vista.js` |
 | M10b Reporte de fuera del sitio: se dibuja afuera y se dice | `test/vista/vista_datos_test.dart`, `e2e/vista.js` |
@@ -119,12 +123,13 @@ Las pruebas entran por la pantalla de entrada contra una base simulada (`e2e/vis
 | M14 El súper admin ve modelos de la empresa elegida, nunca de otra | `test/vista/vista_datos_test.dart` |
 | M14b Administrador, supervisor y monitoreo abren un sitio con modelo; a monitoreo no le salen rondas ni quién va en camino, como hoy | `test/vista/vista_datos_test.dart`, y con las tres cuentas Demo al publicar |
 | M15 El APK: abrir, entrar, tocar sitio y guarda, y atrás, con la base simulada (abajo) | `e2e/vista-apk.js` |
-| M16 **Partiendo de la Demo de hoy** (la crea la prueba con el `demo-viva.sql` de antes, guardado como fixture) y también de una vacía: las dos llegan a lo mismo; cuatro puestos con guarda de día y de noche; los incidentes una vez al día. El paso se corre a las 03:00, 06:50, 07:10, 12:00, 18:50 y 19:10: después de cada una, los cinco puestos tienen guarda en la vuelta siguiente y no hay ninguna alerta abierta con los relojes de verdad | `supabase/tests/demo_viva.sql` |
+| M16 **Partiendo de la Demo de hoy** (la crea la prueba con el `demo-viva.sql` de antes, guardado como fixture) y también de una vacía: las dos llegan a lo mismo; cuatro puestos con guarda de día y de noche; los incidentes una vez al día. El paso se corre a las 03:00, 06:50, 06:56, 07:10, 12:00, 18:50, 18:58, 19:10 y 23:59. En cada una los relojes de verdad corren antes del paso, justo antes de la vuelta siguiente y después de ella: siempre hay un guarda en cada uno de los cinco puestos y no se abre ninguna alerta. Los relojes solo saben la hora de este momento, así que la prueba no mueve la hora: mueve la zona de la Demo | `supabase/tests/demo_viva.sql` |
 | M16c La estadía: en cualquiera de sus días "Lo releva" da el otro guarda y la fecha correcta, y el cambio ocurre | `supabase/tests/demo_viva.sql` |
+| M16d A quien trabaja 12 h lo releva el otro ese mismo día, recién dado el paso y dos días después | `supabase/tests/demo_viva.sql` |
 | M16b Lo cambiado a mano antes del paso se respeta, y el paso no corre dos veces | `supabase/tests/demo_viva.sql` |
 | M17 En el repositorio no hay nombres ni coordenadas fuera de la lista de inventados | `test/vista/ejemplo_test.dart`, que pasa a mirar los modelos de prueba |
 
-**M15, la base simulada dentro del APK.** Lo que se publica no cambia: sigue aceptando solo la dirección fija de staging, en la lista cerrada y en la política de la página. La prueba contesta desde afuera, por el depurador de la ventana web, con las mismas respuestas que `e2e/vista.js`; solo el APK de prueba es depurable. Para que ninguna petición se adelante, la prueba retiene la página hasta tener puestas esas respuestas. El caso que abre la página publicada sigue llegando solo a la pantalla de entrada.
+**M15, la base simulada dentro del APK.** Lo que se publica no cambia: sigue aceptando solo la dirección fija de staging, en la lista cerrada y en la política de la página. La prueba contesta desde afuera, por el depurador de la ventana web, con las mismas respuestas que `e2e/vista.js`; solo el APK de prueba es depurable. Para que ninguna petición se adelante, la prueba deja llegar la página y retiene su programa hasta tener puestas esas respuestas; si retuviera también la página, el depurador no la entregaría y los dos se esperarían sin fin. El caso que abre la página publicada sigue llegando solo a la pantalla de entrada.
 
 **Lo que ninguna prueba automática ve:** el parecido con el artefacto. Se compara a mano, publicado y con sesión iniciada, a 392 px y en PC, pantalla por pantalla, y se le entrega a Isaac la lista de diferencias.
 
@@ -139,6 +144,7 @@ Ninguno cambia quién puede, a quién le suena ni quién responde.
 - En la empresa Demo se mezclan datos de muestra con los de la base, siempre dichos.
 - El aviso inventado lleva "de muestra" aunque en el artefacto no lo diga.
 - El tercer sitio de Demo se apaga, y ya nadie llega tarde a propósito.
+- Los turnos de 12 h de Demo se crean 12 horas antes de empezar, hasta el arreglo de turnos.
 - Tres incidentes inventados al día en la bitácora de Demo.
 - El guarda se dibuja en su puesto, y se dice que no es dónde está su teléfono.
 - Si el modelo falla, se ven los edificios del mapa público y se dice por qué.

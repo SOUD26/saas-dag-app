@@ -1,5 +1,5 @@
 -- La empresa Demo del staging trabajando sola (supabase/staging/demo-viva.sql): guardas, turnos, relevos, rondas e incidentes inventados.
---   M16 a M16c: el paso a dos sitios, desde la Demo de los tres (replica/demo-viva-2026-12-25.sql) y desde una vacía, a varias horas.
+--   M16 a M16d: el paso a dos sitios, desde la Demo de los tres (replica/demo-viva-2026-12-25.sql) y desde una vacía, a varias horas.
 --   V1 a V3: los guardas inventados no pueden entrar, y correr dos veces no repite nada.
 --   V4 y V5: a cualquier hora de dos días cada puesto lo tiene un solo guarda, y los dos sitios se ven en orden.
 --   V6 a V9: lo que una persona hace o cambia a mano manda sobre el reloj.
@@ -30,6 +30,14 @@ create temp view puestos_ahora as -- quién tiene cada puesto, y si es un invent
     left join lateral (select x.guard_id from private.post_holders(sp.site_id) x where x.post_id = sp.id) h on true
     left join public.profiles p on p.id = h.guard_id
    where sp.company_id = 'de300000-0000-4000-8000-000000000001' and sp.active group by sp.id;
+create temp view relevos_mal as -- a quien trabaja 12 h lo releva el otro cuando termina su turno, no días después
+  select sp.name || ': ' || coalesce(d.v -> 'relief' ->> 'starts_at', 'nadie') || ', debía ser ' || (d.v -> 'shift' ->> 'ends_at') as que
+    from public.sites s cross join lateral private.post_holders(s.id) h join public.site_posts sp on sp.id = h.post_id and sp.shift_hours = 12
+    join public.profiles p on p.id = h.guard_id and p.username like 'inventado%'
+    cross join lateral (select private.guard_duty(s.id, h.guard_id, h.since) as v) d
+   where s.company_id = 'de300000-0000-4000-8000-000000000001' and s.active
+     and (d.v -> 'shift' ->> 'starts_at')::timestamptz <= now() -- quien llegó antes de su hora: el turno de su relevo nace al empezar el suyo
+     and (d.v -> 'relief' ->> 'starts_at')::timestamptz is distinct from (d.v -> 'shift' ->> 'ends_at')::timestamptz;
 create temp table informe (n int generated always as identity, linea text);
 
 -- Desde una Demo vacía.
@@ -59,30 +67,57 @@ drop function demo.guardas();
 create table demo.pasos (nombre text primary key, hecho timestamptz not null default now());
 :funciones ;
 
+-- Los relojes de alertas de verdad, una vuelta: cuántos corrieron, y qué hay abierto en la Demo.
+create function pg_temp.relojes() returns int language plpgsql as $$
+declare reloj text; n int := 0;
+begin
+  for reloj in select j.command from cron.job j where j.command ~ '^select private\.\w+_tick\(\)$' order by j.jobname loop
+    execute reloj;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+create function pg_temp.abiertas(p_desde uuid[] default '{}') returns text language sql as $$
+  select string_agg(s.name || ': ' || a.title, ', ') from public.alerts a left join public.sites s on s.id = a.site_id
+   where a.company_id = 'de300000-0000-4000-8000-000000000001' and a.id <> all (p_desde) $$;
+
 do $$
 declare
   demo constant uuid := 'de300000-0000-4000-8000-000000000001';
   id0 constant text := 'de300000-0000-4000-8000-0000000000';
   oficinas constant uuid := (id0 || '13')::uuid;
   h text; t timestamptz; i int; n bigint; mal text := ''; esta text; que text; r text := '';
-  v jsonb; antes uuid; alertas bigint;
+  antes uuid; alertas uuid[]; f record; zona text;
 begin
-  -- La Demo de hoy puesta a cada hora de anteayer, el paso, y la vuelta siguiente del reloj.
+  -- La Demo de hoy, el paso, y la vuelta siguiente del reloj, a cada hora del día. Los relojes de alertas solo saben la hora de este
+  -- momento, así que no se mueve la hora: se mueve la zona de la Demo, para que ahora mismo ahí sea `h`. El paso es de hace 3 minutos, y
+  -- los relojes corren antes de él, justo antes de la vuelta siguiente (lo más que un puesto puede esperar) y después de ella.
   foreach h in array array['03:00', '06:50', '06:56', '07:10', '12:00', '18:50', '18:58', '19:10', '23:59'] loop
     begin
       delete from public.post_handovers where company_id = demo;
       delete from public.shifts where company_id = demo;
-      t := ((now() at time zone 'America/Guatemala')::date - 2 + h::time) at time zone 'America/Guatemala';
+      zona := '<DEMO>' || case when h::time > date_trunc('second', now() at time zone 'utc')::time then '-' else '+' end || to_char(greatest(h::time, date_trunc('second', now() at time zone 'utc')::time) - least(h::time, date_trunc('second', now() at time zone 'utc')::time), 'HH24:MI:SS');
+      for f in select replace(pg_get_functiondef(p.oid), 'America/Guatemala', zona) as sql from pg_proc p
+                where p.pronamespace = 'demo'::regnamespace and p.prosrc like '%America/Guatemala%' loop execute f.sql; end loop;
+      t := now() - interval '3 minutes';
+      que := '';
+      if to_char(now() at time zone zona, 'HH24:MI') <> h then que := que || ' no son las ' || h; end if;
       perform demo.poner_al_dia_antes(t - interval '12 hours'), demo.poner_al_dia_antes(t);
-      select count(*) into alertas from public.alerts where company_id = demo;
+      if pg_temp.relojes() < 10 then que := que || ' faltan relojes'; end if;
+      select coalesce(array_agg(id), '{}') into alertas from public.alerts where company_id = demo;
       select sh.id into antes from public.shifts sh where sh.site_id = oficinas and not sh.cancelled and sh.starts_at <= t and sh.ends_at > t;
-      perform demo.paso_dos_sitios(t), demo.poner_al_dia(t), demo.poner_al_dia(t + interval '3 minutes');
+      perform demo.paso_dos_sitios(t), demo.poner_al_dia(t);
       select string_agg(p.post_id::text || '=' || p.guardas, ' ') into esta from puestos_ahora p where p.guardas <> 1 or not p.inventados;
-      que := coalesce(' ' || esta, '');
+      que := que || coalesce(' recién dado el paso ' || esta, '');
+      perform pg_temp.relojes();
+      que := que || coalesce(' antes de la vuelta siguiente abrió ' || pg_temp.abiertas(alertas), '');
+      perform demo.poner_al_dia(now()), pg_temp.relojes();
+      select string_agg(p.post_id::text || '=' || p.guardas, ' ') into esta from puestos_ahora p where p.guardas <> 1 or not p.inventados;
+      que := que || coalesce(' ' || esta, '');
       if (select count(*) from puestos_ahora) <> 5 then que := que || ' no son cinco puestos'; end if;
       if exists (select 1 from private.post_holders(oficinas)) or (select active from public.sites where id = oficinas) then que := que || ' el tercer sitio sigue'; end if;
       if not exists (select 1 from public.shifts sh where sh.id = antes and sh.post_id = (id0 || '25')::uuid and not sh.cancelled) then que := que || ' el turno en curso no se mudó'; end if;
-      if (select count(*) from public.alerts where company_id = demo) > alertas then que := que || ' abrió una alerta'; end if;
+      que := que || coalesce(' abrió ' || pg_temp.abiertas(alertas), '');
       -- Y sigue: un día entero.
       for i in 1..12 loop
         perform demo.poner_al_dia(t + i * interval '2 hours');
@@ -94,7 +129,7 @@ begin
       if que <> '' then mal := mal || ' ' || h || ':' || que; end if;
     end;
   end loop;
-  insert into informe (linea) values ('M16 el paso a cualquier hora: en la vuelta siguiente hay un guarda en cada puesto, el turno en curso sigue y no se abre nada: ' || case when mal = '' then 'ok' else 'FALLA' || mal end);
+  insert into informe (linea) values ('M16 el paso a cualquier hora: siempre hay un guarda en cada puesto, el turno en curso sigue y los relojes no abren nada: ' || case when mal = '' then 'ok' else 'FALLA' || mal end);
 
   -- Lo cambiado a mano antes del paso.
   mal := '';
@@ -130,7 +165,8 @@ create temp view conteo as
 create temp table primera as select * from conteo;
 -- Tal como nace: al reloj de los números de emergencia no le queda nada que avisar.
 select private.emergency_gap_tick() \g /dev/null
-create temp table al_nacer as select count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
+create temp table al_nacer as select (select string_agg(que, '; ') from relevos_mal) as relevos,
+  (select count(*) from public.shifts where notes = demo.despues()) as guardados, count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
 -- Entre una publicación y otra, a mano: un nombre, un horario, el tercer sitio prendido otra vez y dado de baja el guarda inventado de la
 -- Fase 3 que ahora no está de turno: dar de baja al que sí está deja el puesto vacío, y la app abre su alerta con razón.
 create temp table de_baja as
@@ -158,7 +194,6 @@ declare
   x jsonb;
   t timestamptz;
   inicio timestamptz;
-  reloj text;
   relojes int := 0;
   abiertas text;
   r text := '';
@@ -201,6 +236,10 @@ begin
     from jsonb_array_elements(public.supervisor_overview()) o where (o ->> 'active')::boolean;
   r := r || E'\nV5 los dos sitios, y solo ellos, en orden: ' || case when x = '{"Residencial Demo": {"guardas": 4, "llegada": "on_time", "falta": null, "alertas": 0},
     "Bodegas Demo": {"guardas": 1, "llegada": "on_time", "falta": null, "alertas": 0}}' then 'ok' else 'FALLA ' || x::text end;
+
+  r := r || E'\nM16d a quien trabaja 12 h lo releva el otro ese mismo día, recién dado el paso y dos días después: ' ||
+    case when (select relevos from al_nacer) is null and not exists (select 1 from relevos_mal) and (select guardados from al_nacer) > 0
+         then 'ok' else 'FALLA ' || left(concat_ws(' / ', (select guardados from al_nacer), (select relevos from al_nacer), (select string_agg(que, '; ') from relevos_mal)), 400) end;
 
   -- Cada punto lo lee quien está en su puesto, siete veces por vuelta y en su orden; los de los otros puestos, nadie.
   select count(*) filter (where v.leidos <> 7 or not v.en_orden or v.nombre <> case v.post_id when 'de300000-0000-4000-8000-000000000022' then 'Uno' else 'Dos' end), count(*) into n, relojes
@@ -279,12 +318,7 @@ begin
   r := r || E'\nV7 cuando la persona lo entrega, el inventado vuelve a los 2 minutos, una sola vez: ' || case when mal = '' then 'ok' else 'FALLA' || mal end;
 
   -- Los relojes de alertas de verdad, dos veces, con la Demo como queda después de todo lo anterior.
-  for i in 1..2 loop
-    for reloj in select j.command from cron.job j where j.command ~ '^select private\.\w+_tick\(\)$' order by j.jobname loop
-      execute reloj;
-      relojes := relojes + 1;
-    end loop;
-  end loop;
+  relojes := pg_temp.relojes() + pg_temp.relojes();
   select count(*), string_agg(s.name || ': ' || a.title, ', ') into n, abiertas from public.alerts a join public.sites s on s.id = a.site_id
    where a.company_id = demo
      -- La persona recibió la Garita sin que el de turno se la entregara: la app avisa, como con cualquier guarda.

@@ -88,6 +88,9 @@ begin
   end loop;
 end $$;
 
+-- La nota del turno que el paso canceló solo porque se creó con demasiada anticipación: se crea otra vez cuando le toca.
+create or replace function demo.despues() returns text language sql immutable set search_path = '' as $$ select 'Demo: se crea 12 horas antes de empezar' $$;
+
 -- `p_ahora` solo lo usa la prueba, para recorrer días enteros: quién tiene el puesto y el reporte del teléfono son siempre los de este momento.
 create or replace function demo.poner_al_dia(p_ahora timestamptz default now()) returns void
 language plpgsql set search_path = '' as $$
@@ -99,16 +102,24 @@ declare
 begin
   perform pg_advisory_xact_lock(hashtext('demo-viva')); -- una vuelta a la vez: la del reloj y la de una publicación pueden coincidir
 
-  -- Los turnos de ayer a pasado mañana. Uno que ya existe no se toca: ni el cancelado ni el que se movió a mano.
+  -- Los turnos de 12 h, desde los de ayer. Uno que ya existe no se toca: ni el cancelado ni el que se movió a mano.
+  -- Cada uno se crea 12 h antes de empezar, y no con días de anticipación: la base junta los turnos de un guarda separados por menos de
+  -- 18 h y los llama una estadía (`private.guard_duty`), así que con el de mañana ya creado el relevo de hoy sale con la fecha de pasado
+  -- mañana. Se puede volver a dar más días con el arreglo de turnos que lo corrige.
+  -- No se inventa el pasado: tampoco uno cuyo relevo ya llegó, porque nadie lo recibiría y la base diría que ese guarda faltó.
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
-  select md5('demo|' || g.id || '|' || d.dia)::uuid, cid, g.site_id, g.id, g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona
+  select md5('demo-12h|' || g.id || '|' || d.dia)::uuid, cid, g.site_id, g.id, g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona
     from demo.guardas() g
     join public.site_posts sp on sp.id = g.post_id and sp.active
     join public.sites s on s.id = g.site_id and s.active
     join public.profiles p on p.id = g.id and p.active
-   cross join lateral (select ((p_ahora at time zone zona)::date + n) as dia from generate_series(-1, 2) n) d
+   cross join lateral (select ((p_ahora at time zone zona)::date + n) as dia from generate_series(-1, 1) n) d
    cross join lateral (select d.dia + case when g.de_noche then time '19:00' else time '07:00' end as empieza) h
-   where not g.estadia
+   where not g.estadia and h.empieza at time zone zona <= p_ahora + interval '12 hours'
+     and not exists (select 1 from demo.guardas() o where o.post_id = g.post_id and o.id <> g.id and not o.estadia
+                        and (h.empieza + interval '12 hours') at time zone zona + o.llega <= p_ahora)
+     -- Uno de antes del paso que canceló una persona sigue cancelado.
+     and not exists (select 1 from public.shifts x where x.id = md5('demo|' || g.id || '|' || d.dia)::uuid and x.cancelled and x.notes is distinct from demo.despues())
   on conflict do nothing;
   perform demo.estadias(p_ahora);
 
@@ -252,16 +263,32 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id, post_id)
   select i.id, i.site_id, cid, i.post_id from inventados i join nuevos using (id);
 
-  -- El tercer sitio: quien lo tiene lo entrega, sus turnos sin terminar se mudan con el mismo id, y se apaga sin dejar un puesto vacío.
+  -- El tercer sitio: sus turnos sin terminar se mudan con el mismo id, y quien lo tiene lo entrega y recibe enseguida su puesto nuevo. Las
+  -- dos cosas van aquí: si lo recibiera la vuelta siguiente del reloj, en ese hueco la base vería la Fase 2 sin guarda y lo avisaría. Se
+  -- apaga al final, cuando ya no hay nadie.
   if muda then
+    create temp table mudados on commit drop as select h.guard_id, h.post_id from private.post_holders((id0 || '13')::uuid) h;
     insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
-    select cid, (id0 || '13')::uuid, h.post_id, 'delivery', h.guard_id, p_ahora, p_ahora from private.post_holders((id0 || '13')::uuid) h;
+    select cid, (id0 || '13')::uuid, m.post_id, 'delivery', m.guard_id, p_ahora - interval '1 second', p_ahora - interval '1 second' from mudados m;
     update public.guard_sites g set site_id = i.site_id, post_id = i.post_id
       from inventados i where g.guard_id = i.id and i.n in ('54', '58') and g.post_id = (id0 || '24')::uuid;
     update public.shifts sh set site_id = i.site_id, post_id = i.post_id
       from inventados i where sh.guard_id = i.id and i.n in ('54', '58') and sh.post_id = (id0 || '24')::uuid and sh.ends_at > p_ahora;
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, shift_id, created_at, happened_at)
+    select cid, i.site_id, i.post_id, 'reception', i.id, t.id, p_ahora, p_ahora
+      from mudados m join inventados i on i.id = m.guard_id and i.n in ('54', '58')
+      -- Su turno: el que está en curso, o el que empieza ya si llegó unos minutos antes.
+      left join lateral (select sh.id from public.shifts sh where sh.guard_id = i.id and sh.post_id = i.post_id and not sh.cancelled
+                            and sh.ends_at > p_ahora and sh.starts_at < p_ahora + interval '1 hour' order by sh.starts_at limit 1) t on true;
     update public.sites set active = false where id = (id0 || '13')::uuid;
   end if;
+
+  -- Los de 12 h creados con más anticipación de la que hoy se usa, si siguen a su hora.
+  update public.shifts sh set cancelled = true, notes = demo.despues()
+    from inventados i
+   where sh.guard_id = i.id and i.site_id <> (id0 || '12')::uuid and not sh.cancelled and sh.starts_at > p_ahora + interval '12 hours'
+     and sh.ends_at - sh.starts_at = interval '12 hours' and (sh.starts_at at time zone 'America/Guatemala')::time in ('07:00', '19:00')
+     and sh.id = md5('demo|' || sh.guard_id || '|' || (sh.starts_at at time zone 'America/Guatemala')::date)::uuid;
 
   -- El segundo sitio: el turno en curso termina a su hora; los de 12 h que no habían empezado los reemplazan los de 24.
   update public.shifts set cancelled = true

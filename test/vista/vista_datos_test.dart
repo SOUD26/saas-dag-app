@@ -336,11 +336,14 @@ void main() {
     var e = await entrar();
     expect((e.sitios.single.muestra, deLaEscena(e)['estado']), (null, '2 de 2'), reason: 'otra empresa no enseña nada inventado');
     expect('${datosDelMapa(e)}', isNot(contains('muestra')));
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()..['muestra'] = 'mal escrito'}, lugares: [Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-03')]);
+    await e.cargar();
+    expect((e.sitios.single.falla, modelosDelMapa(e).keys.single), (null, 's'), reason: 'y ahí tampoco le quita el modelo');
     await e.salir();
 
     contestar(empresa: deDemo, sitios: conGente(), lugares: [lugarDemo], modelos: {'s': modeloInventado()});
     e = await entrar();
-    expect((deLaEscena(e)['estado'], e.sitios.single.cuantos), ('1 alerta (de muestra)', '1 de 2'));
+    expect((deLaEscena(e)['estado'], e.sitios.single.cuantos, e.sitios.single.abiertas), ('1 alerta (de muestra)', '1 de 2', '1 abierta (de muestra)'));
     await e.elegir('s');
     final beto = (deLaEscena(e)['guardas'] as List).cast<Map>().singleWhere((g) => g['id'] == 'b');
     expect('$beto', contains('Fuera del puesto, 7 min (de muestra)'));
@@ -353,13 +356,19 @@ void main() {
     expect((deLaEscena(e)['estado'], '${datosDelMapa(e)}'.contains('de muestra')), ('1 de 2', false));
   });
 
+  test('M1 un sitio apagado no sale en la lista ni en la escena', () async {
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio'), Respuesta.sitio('x', 'Apagado')..['active'] = false]);
+    final e = await entrar();
+    expect((e.sitios.single.id, '${datosDelMapa(e)}'.contains('Apagado')), ('s', false));
+  });
+
   test('M7 lo verdadero gana: una alerta de la base se suma a la de muestra y manda su color', () async {
     contestar(empresa: deDemo, sitios: [
       Respuesta.sitio('s', 'Sitio', puestos: 2, alertas: 1, rojas: 1, deTurno: [guarda('b', 'Beto', 'Ronda')]),
     ], lugares: [lugarDemo], modelos: {'s': modeloInventado()});
     final e = await entrar();
     expect((deLaEscena(e)['estado'], deLaEscena(e)['tono']), ('2 alertas (1 de muestra)', '#e0222d'));
-    expect(e.sitios.single.avisosReales, '1 alerta');
+    expect((e.sitios.single.abiertas, e.sitios.single.avisosReales), ('2 abiertas (1 de muestra)', '1 alerta'));
   });
 
   test('M10b un reporte de fuera del sitio: se dibuja afuera, y en su puesto si no lo es', () async {

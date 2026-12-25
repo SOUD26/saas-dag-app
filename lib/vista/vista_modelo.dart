@@ -119,7 +119,7 @@ class ModeloSitio {
   final String? fuente; // de quién son las calles y las casas
   final String? toque; // qué se puede tocar
 
-  /// Solo se enseña en la empresa Demo: eso lo decide `VistaDatos`.
+  /// Nulo fuera de la empresa Demo.
   final MuestraSitio? muestra;
 
   bool get conCamaras => marcas.any((m) => m.tipo == TipoMarca.camara);
@@ -130,11 +130,13 @@ class ModeloSitio {
     return n.isEmpty ? null : n.join(', ');
   }
 
+  /// Lo de `muestra` solo se lee si el sitio es de la empresa Demo ([demo]); en otra ni se mira, aunque venga y esté mal escrito.
+  ///
   /// Nulo si el sitio no tiene modelo. Lanza [ModeloMalo] si tiene uno que no se puede dibujar entero: a medias engañaría.
-  static ModeloSitio? leer(Object? crudo) {
+  static ModeloSitio? leer(Object? crudo, {required bool demo}) {
     if (crudo == null) return null;
     if (utf8.encode(jsonEncode(crudo)).length > kTopeBytes) throw const ModeloMalo(FallaModelo.grande, 'pesa de más');
-    return _Lector(crudo).leer();
+    return _Lector(crudo, demo).leer();
   }
 }
 
@@ -144,8 +146,9 @@ const _materiales = {
 };
 
 class _Lector {
-  _Lector(this.crudo);
+  _Lector(this.crudo, this.demo);
   final Object crudo;
+  final bool demo;
   double _ox = 0, _oz = 0;
   int _piezas = 0;
 
@@ -317,7 +320,7 @@ class _Lector {
       nota: _siHay(medidas['nota'], 'medidas', kTopeNota),
       fuente: _siHay(m['fuente'], 'fuente', kTopeNota),
       toque: _siHay(m['toque'], 'toque'),
-      muestra: m['muestra'] == null ? null : _muestra(_mapa(m['muestra'], 'muestra')),
+      muestra: !demo || m['muestra'] == null ? null : _muestra(_mapa(m['muestra'], 'muestra')),
     );
   }
 

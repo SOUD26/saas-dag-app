@@ -6,6 +6,7 @@ import 'package:saas_dag_app/screens/supervisor/site_board.dart' show SiteLevel,
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
+import 'package:saas_dag_app/vista/vista_piezas.dart';
 import 'package:saas_dag_app/vista/vista_pantalla.dart';
 import 'package:saas_dag_app/vista/vista_persona.dart';
 import 'package:saas_dag_app/vista/vista_sitios.dart';
@@ -373,11 +374,13 @@ void main() {
       Respuesta.lugar('s', kEmpresaDemo, 14.6, -90.5),
     ], modelos: {'s': modeloInventado()});
     final e = await entrarVista(t, tamano: const Size(1280, 2600));
-    expect(loEscrito(t), contains('Beto: Fuera del puesto, 7 min (de muestra)'), reason: 'en la lista también se dice');
+    int etiquetas(String x) => find.descendant(of: find.byKey(const ValueKey('sitio-s')), matching: find.text(x)).evaluate().length;
+    expect(etiquetas('1 alerta\n(de muestra)'), 1, reason: 'en la lista también se dice');
     unawaited(e.elegir('s'));
     await asentar(t);
     var todo = loEscrito(t);
-    for (final frase in ['Entradas y cámaras', 'Cámara patio', 'Medidas inventadas.', 'Rosa', '12 visitas, 3 adentro', 'Fuera del puesto, 7 min (de muestra)',
+    expect(find.byType(BarraAviso), findsOneWidget, reason: 'la del guarda; la de alertas de la base no sale por un aviso inventado');
+    for (final frase in ['1 abierta (de muestra)', 'Entradas y cámaras', 'Cámara patio', 'Medidas inventadas.', 'Rosa', '12 visitas, 3 adentro', 'Fuera del puesto, 7 min (de muestra)',
       'Son de muestra: supervisor, ingresos y el aviso.', 'Cada guarda se dibuja en su puesto: no es dónde está su teléfono.']) {
       expect(todo, contains(frase));
     }
@@ -411,6 +414,17 @@ void main() {
     await asentar(t);
     expect(loEscrito(t), contains('Este sitio no tiene cámaras.'));
     await cerrarVista(t, e);
+  });
+
+  test('M16c "hasta el…" dice cuándo se va quien está varios días seguidos, no cuándo acaba el turno de hoy; con 12 h diarias, su horario', () {
+    final ahora = DateTime.now(), hoy = DateTime(ahora.year, ahora.month, ahora.day, 12);
+    String? dice(DateTime termina, {(DateTime, int)? estadia}) =>
+        horario(GuardaVista(Respuesta.guarda('a', 'Ana', 'Portón', hoy, turno: (hoy.subtract(const Duration(hours: 24)), termina), estadia: estadia)));
+    final sale = DateTime(hoy.year, hoy.month, hoy.day + 3, 12);
+    const dias = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    expect(dice(hoy, estadia: (sale, 7)), '24 horas, hasta el ${dias[sale.weekday - 1]} al mediodía');
+    expect(dice(hoy, estadia: (hoy, 7)), '24 horas, hasta hoy al mediodía');
+    expect(dice(hoy.subtract(const Duration(hours: 12))), '12:00 PM a 12:00 AM');
   });
 
   testWidgets('C50 a 360 px la ficha sube y baja con su botón y con el dedo, y la lista de adentro se mueve sola', (t) async {
