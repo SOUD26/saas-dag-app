@@ -89,6 +89,10 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
 
+      - name: La medición de consultas en espera cuenta bien
+        working-directory: e2e
+        run: node --test en-vuelo.test.js
+
       # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
       - name: Dejar lista la empresa de prueba
         run: bash ci/sembrar-e2e-local.sh

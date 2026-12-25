@@ -6,6 +6,7 @@ const path = require('path');
 const api = require('./api');
 const ui = require('./ui');
 const setup = require('./setup');
+const enVuelo = require('./en-vuelo');
 
 const SITE_GEO = { lat: 14.6407, lng: -90.5133 }; // PRUEBA Sitio B (radio 100 m)
 const resultados = [];
@@ -877,6 +878,9 @@ async function escribir(p, textoNota) {
       : `**Todo se vio como debía: ${resultados.length} pasos.**`,
     '',
     ...resultados.map((r) => `- ${r.noProbado ? '⚠️ NO PROBADO:' : r.ok ? '✅' : '❌'} ${r.nombre}${r.noProbado ? `\n  - ${r.noProbado}` : ''}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
+    '',
+    'Consultas esperando respuesta en cada página (abandonada = más de 25 s, la app ya no la espera):',
+    ...enVuelo.resumen().map((x) => `- ${x}`),
     '',
     'Las capturas de cada paso están en el archivo "simulacro-capturas" de esta corrida (se borra en 1 día).',
   ];

@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const enVuelo = require('./en-vuelo');
 const { password, EMAILS } = require('./api');
 const candado = require('./candado-auditoria');
 
@@ -42,6 +43,7 @@ async function personOnce(role, { geo, email } = {}) {
   const p = { role, ctx, page, log: [], net: [] };
   page.on('pageerror', (e) => p.log.push('pageerror: ' + e.message.slice(0, 200)));
   vigilarRed(p);
+  enVuelo.vigilar(p);
   await page.goto(BASE);
   await page.waitForSelector('flt-glass-pane', { state: 'attached', timeout: 90000 });
   await page.waitForSelector('flt-semantics-placeholder', { state: 'attached', timeout: 60000 }).catch(() => {});
