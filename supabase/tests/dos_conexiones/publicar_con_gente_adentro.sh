@@ -66,9 +66,9 @@ ocupada() {  # migración, tabla, número de copia
     or has_table_privilege('authenticated', '$2', 'insert, update, delete') then 'row exclusive' else 'row share' end")"
   ocupa() { b -c "begin" -c "lock table $2 in $modo mode" -c "select pg_sleep($1)" -c "commit" > "$3"; }
   ocupa 5 "$2" "$TMP/uno$3" & sleep 0.3; ( b -1 -f "$1" > "$TMP/publica$3"; echo $? > "$TMP/rc$3" ) & sleep 0.7; ocupa 8 "$2" "$TMP/dos$3" &
-  for i in $(seq 300); do [ -e "$TMP/rc$3" ] && break; sleep 0.2; t0=$(date +%s%3N)
+  for i in $(seq 300); do [ -e "$TMP/rc$3" ] && break; sleep 0.2; t0=$(ms)
     haz "g1: select public.trigger_panic(prueba.n(''sos$i''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())"
-    tardo=$(( $(date +%s%3N) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; done; wait
+    tardo=$(( $(ms) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; done; wait
   echo "$2 ($modo)|$espera|$(cat "$TMP/rc$3")|$(errores) $(grep -hm1 ERROR "$TMP/publica$3" "$TMP/uno$3" "$TMP/dos$3")" | sed 's/| *$/|/'; rm -f "$TMP/rc$3"
 }
 
@@ -97,7 +97,7 @@ copia_de $N ${N}_antes
 ( b -c "begin" -c "select pg_advisory_xact_lock(hashtext('dnd:' || prueba.u('g2')::text))" -c "select pg_sleep(4)" -c "commit" >/dev/null ) &
 for i in $(seq 100); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and granted")" -ge 1 ] && break; sleep 0.02; done
 telefono & for i in $(seq 100); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and not granted")" = 1 ] && break; sleep 0.02; done
-t0=$(date +%s%3N); cayo=""; for x in $SIGUEN; do b -1 -f "$x" > "$TMP/publica" || cayo="$cayo $(basename "$x"): $(grep -m1 ERROR "$TMP/publica")"; done; tardo=$(( $(date +%s%3N) - t0 ))
+t0=$(ms); cayo=""; for x in $SIGUEN; do b -1 -f "$x" > "$TMP/publica" || cayo="$cayo $(basename "$x"): $(grep -m1 ERROR "$TMP/publica")"; done; tardo=$(( $(ms) - t0 ))
 wait; panico; haz "${RECHAZO/REINTENTA/false}"; haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'')"; haz "$CORTE"; quedo > "$TMP/quedo"
 t "C46 una acción que empezó antes de publicar termina bien y deja lo mismo que en calma (publicar tardó $tardo ms)$cayo $(errores) $(distinto)" \
   "$([ -z "$cayo$(errores)" ] && cmp -s "$TMP/calma" "$TMP/quedo" && echo 1)"

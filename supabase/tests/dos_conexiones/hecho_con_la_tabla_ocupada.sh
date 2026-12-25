@@ -13,7 +13,6 @@ DB="${1:?falta la url de la base}"
 cd "$RAIZ"
 N=hecho_ocupada; COPIAS="$COPIAS $N"; B="${DB%/*}/$N"
 b() { psql "$B" -qAtX -v ON_ERROR_STOP=1 "$@" 2>&1; }
-ms() { date +%s%3N; }
 panico() {  # nombre: el pánico del guarda, con su sesión. Deja cuánto tardó y si dio error.
   local t0; t0=$(ms); b -c "select prueba.haz('g1: select public.trigger_panic(prueba.n(''$1''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())')" \
     -c "select coalesce(contesta, 'nada') from prueba.pasos order by n desc limit 1" > "$TMP/$1"; echo $(( $(ms) - t0 )) > "$TMP/$1.ms"
