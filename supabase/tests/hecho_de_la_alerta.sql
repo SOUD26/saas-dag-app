@@ -16,7 +16,7 @@ select set_config('prueba.llenado', :'llenado', false);
 select set_config('prueba.antes', :'antes', false);
 -- Cada título que existe, con su procedencia y su hecho (la misma lista que usan las pruebas de la app).
 \set lista `cat test/fixtures/hecho_de_la_alerta_hechos.tsv`
-create table prueba.titulos as
+create table prueba.titulos with (autovacuum_enabled = false) as
 select x[1] as source, x[2] as title, x[3] as kind, x[4]::boolean as cover, x[5]::boolean as cover_nosite, x[6]::boolean as phone, n::int as n
   from (select string_to_array(l, E'\t') as x, n from regexp_split_to_table(:'lista', E'\n') with ordinality t(l, n) where n > 1 and l <> '') y;
 

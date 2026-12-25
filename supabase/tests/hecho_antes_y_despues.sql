@@ -10,6 +10,8 @@ set client_min_messages = info; set track_functions = 'all';
 --     que quiere probar. La única escritura directa sobre una alerta es "sistema": el mismo cierre que hacen los relojes.
 --   · Para que pase el tiempo se corren hacia atrás TODAS las horas guardadas, igual en las dos bases.
 --   · Códigos al azar y horas salen como su orden y como minutos desde ahora.
+--   · Los textos se ordenan con collate "C": la base de los chequeos y la de una máquina ordenan distinto los corchetes.
+--   · Las tablas de la prueba van sin limpieza automática, como todas las de la réplica (replica/correr_todo.sh lo vigila).
 --   · Cada caso se deshace solo; las bases de esta prueba son copias que se borran.
 -- >>> SITIO DE PRUEBA (supabase/tests/hecho_de_la_alerta.sql usa este mismo pedazo, hasta "<<< SITIO DE PRUEBA")
 set client_min_messages = error;
@@ -18,7 +20,7 @@ create schema prueba;
 grant usage on schema prueba to authenticated;
 
 create function prueba.u(p text) returns uuid language sql immutable as $f$ select md5('antes y despues|' || p)::uuid $f$;
-create table prueba.nombres (id uuid primary key, nombre text not null);
+create table prueba.nombres (id uuid primary key, nombre text not null) with (autovacuum_enabled = false);
 create function prueba.n(p text) returns uuid language plpgsql security definer as $f$
 begin
   insert into prueba.nombres values (prueba.u(p), p) on conflict do nothing;
@@ -26,8 +28,8 @@ begin
 end $f$;
 
 -- Quién intentó crear cada alerta, antes de que la base decida si nace, se junta o no pasa nada. Sale del rastro de llamadas.
-create table prueba.intentos (paso int, funcion text, titulo text, fuente text, llave uuid);
-create table prueba.pasos (n int, orden text, contesta text);
+create table prueba.intentos (paso int, funcion text, titulo text, fuente text, llave uuid) with (autovacuum_enabled = false);
+create table prueba.pasos (n int, orden text, contesta text) with (autovacuum_enabled = false);
 create function prueba.intento() returns trigger language plpgsql security definer set search_path = '' as $f$
 declare v text; m text[];
 begin
@@ -44,7 +46,7 @@ end $f$;
 create trigger aaa_prueba_intento before insert on public.alerts for each row execute function prueba.intento();
 
 -- Pasan p_min minutos: todas las horas guardadas se corren hacia atrás.
-create table prueba.horas as
+create table prueba.horas with (autovacuum_enabled = false) as
 select format('update %I.%I set %s', c.table_schema, c.table_name,
               string_agg(format('%1$I = %1$I - $1', c.column_name), ', ')) as q, format('%I.%I', c.table_schema, c.table_name) as t
   from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
@@ -105,7 +107,7 @@ begin
   perform set_config('request.jwt.claims', case when p is null then '{}' else
     json_build_object('sub', prueba.u(p), 'role', 'authenticated', 'session_id', prueba.u(p))::text end, true);
 end $f$;
-create table prueba.llaves (quien text primary key, llave text);
+create table prueba.llaves (quien text primary key, llave text) with (autovacuum_enabled = false);
 create function prueba.llave(p text) returns text language sql stable security definer as $f$ select llave from prueba.llaves where quien = p $f$;
 
 -- Hace una orden: "quién: consulta" (con su sesión y sus permisos), "reloj: consulta" (como la base), "pasa: minutos",
@@ -126,7 +128,7 @@ begin
       insert into prueba.llaves values (o, v) on conflict (quien) do update set llave = excluded.llave; return;
     end if;
     if q <> 'reloj' then perform prueba.como(q); execute 'set local role authenticated'; end if;
-    execute 'select jsonb_agg(to_jsonb(x) order by regexp_replace(to_jsonb(x)::text, ''[0-9a-f]{8}-[0-9a-f-]{27}'', ''#'', ''g'')) from (' || o || ') x' into j;
+    execute 'select jsonb_agg(to_jsonb(x) order by regexp_replace(to_jsonb(x)::text, ''[0-9a-f]{8}-[0-9a-f-]{27}'', ''#'', ''g'') collate "C") from (' || o || ') x' into j;
     v := jsonb_strip_nulls(j)::text;
   exception when others then
     get stacked diagnostics e1 = returned_sqlstate, e2 = message_text;
@@ -178,7 +180,7 @@ begin
 end $f$;
 
 -- En qué orden se mandaron los avisos (el pánico cuida quién va primero).
-create table prueba.orden (n int generated always as identity, clase text, para uuid);
+create table prueba.orden (n int generated always as identity, clase text, para uuid) with (autovacuum_enabled = false);
 create function prueba.anota_aviso() returns trigger language plpgsql security definer set search_path = '' as $f$
 begin insert into prueba.orden (clase, para) values (new.kind, new.user_id); return null; end $f$;
 create trigger zzz_prueba_orden after insert on public.push_outbox for each row execute function prueba.anota_aviso();
@@ -186,20 +188,20 @@ create trigger zzz_prueba_orden after insert on public.push_outbox for each row 
 -- La foto completa de lo que quedó. Fuera de la comparación, por nombre: la columna nueva public.alerts.kind y public.alert_ladder_shadow.
 -- Lo vacío no se escribe. Los avisos iguales a varias personas salen en un solo renglón con todos los nombres.
 create function prueba.corto(j jsonb) returns text language sql as $f$
-  select coalesce(string_agg(key || '=' || (value #>> '{}'), ' | ' order by key), '') from jsonb_each(j)
+  select coalesce(string_agg(key || '=' || (value #>> '{}'), ' | ' order by key collate "C"), '') from jsonb_each(j)
    where value not in ('null', 'false', '0', '{}', '[]', '""') $f$;
 create function prueba.foto() returns text language plpgsql as $f$
 declare t text; m text; i int := 0; r record; nom jsonb := '{}'; k text; v text;
 begin
   -- Cada alerta se llama por su título y su orden, no por su código al azar.
   for r in select a.id::text as id, a.source_id::text as llave, prueba.limpia(a.title) as titulo from public.alerts a
-            order by a.created_at, a.title, a.site_id, a.guard_id, a.related_guard_id, regexp_replace(a.detail, '[0-9a-f-]{36}', '#', 'g'), a.closed_at, a.reviewed_at, a.severity loop
+            order by a.created_at, a.title collate "C", a.site_id, a.guard_id, a.related_guard_id, regexp_replace(a.detail, '[0-9a-f-]{36}', '#', 'g') collate "C", a.closed_at, a.reviewed_at, a.severity loop
     i := i + 1; nom := nom || jsonb_build_object(r.id, 'A' || i, coalesce(r.llave, r.id || 'x'), 'llave A' || i);
   end loop;
   create temp table renglones on commit drop as
     select 0 as g, s.n as o, 'paso ' || lpad(s.n::text, 2, '0') || ' ' || s.contesta as x from prueba.pasos s
      where s.contesta is not null and s.orden not like 'lee %' and not (s.orden like 'reloj:%' and s.contesta !~ '[1-9]' and s.contesta !~ 'ERROR|true')
-    union all select 0, 99, 'lee ' || le.que || ' ' || string_agg('[' || le.quien || ']', ' ' order by le.quien) || ' ' || le.contesta from (
+    union all select 0, 99, 'lee ' || le.que || ' ' || string_agg('[' || le.quien || ']', ' ' order by le.quien collate "C") || ' ' || le.contesta from (
         select split_part(substr(s.orden, 5), ':', 1) as quien, coalesce(substring(s.orden from 'from (public\.\w+)'), '') as que, prueba.nombra(coalesce(s.contesta, 'nada')) as contesta
           from prueba.pasos s where s.orden like 'lee %') le group by le.que, le.contesta
     union all select 1, 0, 'alerta ' || a.id || ' · ' || prueba.corto(to_jsonb(a) - 'kind' - 'id' - 'company_id') from public.alerts a
@@ -208,7 +210,7 @@ begin
     union all select 3, 0, 'caso ' || e.alert_id || ' · ' || prueba.corto(to_jsonb(e) - 'id' - 'alert_id' - 'company_id' - 'site_id') from public.alert_case_events e
     union all select 4, 0, 'sumada · ' || prueba.corto(to_jsonb(s) - 'company_id') from public.alert_merged s
     union all select 5, 0, 'sonó ' || k1.subject_id || ' · ' || prueba.corto(to_jsonb(k1) - 'subject_id') from private.alarm_rings k1
-    union all select 6, 0, 'aviso a ' || string_agg(q.para, ', ' order by q.para) || ' · ' || q.x from (
+    union all select 6, 0, 'aviso a ' || string_agg(q.para, ', ' order by q.para collate "C") || ' · ' || q.x from (
         select '[' || coalesce(n.nombre, p.user_id::text) || ']' as para, prueba.corto((to_jsonb(p) - 'id' - 'user_id' - 'company_id') || jsonb_build_object('dedupe_key', replace(p.dedupe_key, p.user_id::text, 'quien'))) as x
           from public.push_outbox p left join prueba.nombres n on n.id = p.user_id) q group by q.x
     union all select 7, 0, 'falla anotada · ' || e.area || ' · ' || e.message from public.app_errors e
@@ -315,18 +317,18 @@ create function prueba.qr() returns text language sql stable security definer as
 -- Un inicio de turno que el teléfono guardó sin señal hace p_min minutos.
 create function prueba.tarde(quien text, sitio text, id text, p_min int) returns text language sql as $f$
   select format('select * from public.record_verification(prueba.n(%L), prueba.u(%L), null, ''shift_start'', ''face'', 0.9, prueba.u(%L), 14.6, -90.5, null, null, now() - interval ''%s minutes'', null, 10)', id, sitio, quien, p_min) $f$;
-create function prueba.cubierta() returns uuid language sql stable security definer as $f$ select id from public.alerts where cover_state = 'en_camino' order by created_at desc, title limit 1 $f$;
+create function prueba.cubierta() returns uuid language sql stable security definer as $f$ select id from public.alerts where cover_state = 'en_camino' order by created_at desc, title collate "C" limit 1 $f$;
 
 -- <<< SITIO DE PRUEBA
 -- Cada forma de crear una alerta, con los pasos para que pase (prep y pasa), el mismo aviso otra vez (repite), un hecho nuevo del
 -- mismo tipo (otra) y lo que se repite cuando ya pasó el plazo que usa la función (espera, en minutos; 0 = no usa ninguno).
 create table prueba.altas (n int primary key, alta text not null, funcion text not null, titulo text not null default '%', prep text[] not null default '{}',
-  pasa text[] not null, repite text[], otra text[] not null default '{}', espera int not null default 0, tras_espera text[], llega text not null);
+  pasa text[] not null, repite text[], otra text[] not null default '{}', espera int not null default 0, tras_espera text[], llega text not null) with (autovacuum_enabled = false);
 -- llega: la función que se cuenta para saber que el aviso repetido llegó hasta la base (casi siempre la que crea).
-create table prueba.resultados (caso text primary key, grupo text not null, alta int, texto text not null, llego boolean not null, crearon text[] not null);
-create table prueba.imposibles (caso text primary key, porque text not null);
-create table prueba.elegida (funcion text, titulo text);
-create table prueba.sueltos (caso text primary key, pasos text[] not null);
+create table prueba.resultados (caso text primary key, grupo text not null, alta int, texto text not null, llego boolean not null, crearon text[] not null) with (autovacuum_enabled = false);
+create table prueba.imposibles (caso text primary key, porque text not null) with (autovacuum_enabled = false);
+create table prueba.elegida (funcion text, titulo text) with (autovacuum_enabled = false);
+create table prueba.sueltos (caso text primary key, pasos text[] not null) with (autovacuum_enabled = false);
 
 create function prueba.al(p_titulo text default '%') returns uuid language sql stable security definer as $f$
   select id from public.alerts where title like p_titulo order by created_at desc, id limit 1 $f$;
@@ -338,7 +340,7 @@ create function prueba.la() returns uuid language sql stable security definer as
   select coalesce(a.id, m.case_alert) from prueba.elegida e join prueba.intentos i on i.funcion = e.funcion and i.titulo like e.titulo
     left join public.alerts a on a.source = i.fuente and a.source_id = i.llave
     left join public.alert_merged m on m.source = i.fuente and m.source_id = i.llave
-   where coalesce(a.id, m.case_alert) is not null order by i.paso desc, i.titulo limit 1 $f$;
+   where coalesce(a.id, m.case_alert) is not null order by i.paso desc, i.titulo collate "C" limit 1 $f$;
 create function prueba.abierta() returns boolean language sql stable as $f$
   select reviewed_at is null and case_state <> 'closed' from public.alerts where id = prueba.la() $f$;
 
@@ -350,7 +352,7 @@ create function prueba.lecturas() returns setof text language sql as $f$
     unnest(array['alert_unread()', 'case_files()', 'alert_contacts(prueba.la())', 'alert_return_info(prueba.la())', 'phone_grant_info(prueba.la())', 'supervisor_overview()',
                  'site_cover_options(prueba.u(''garita-sitio''))', 'site_cover_options(prueba.u(''porton-sitio''))', 'alert_guard_location(prueba.la())']) f
   -- Dos vueltas de sirena a la misma hora no tienen orden fijo entre sí: el número de vuelta las desempata.
-  union all select 'lee ' || q || ': select jsonb_agg(r order by r ->> ''at'', r ->> ''name'', (r ->> ''ring'')::int) as alert_rings from public.alert_rings(prueba.la()) t, jsonb_array_elements(t) r'
+  union all select 'lee ' || q || ': select jsonb_agg(r order by r ->> ''at'', (r ->> ''name'') collate "C", (r ->> ''ring'')::int) as alert_rings from public.alert_rings(prueba.la()) t, jsonb_array_elements(t) r'
     from unnest(array['adm', 'sup', 'mon']) q
   union all select 'lee g1: select * from public.' || f from unnest(array['guard_alert_threads()', 'guard_return_pending()']) f $f$;
 
@@ -400,7 +402,7 @@ begin
       for x in select prueba.relojes() loop perform prueba.haz(x); end loop;
     end if;
     v_foto := prueba.foto();
-    raise exception using errcode = 'P0F01', message = v_foto, detail = v_llego || '|' || coalesce((select string_agg(distinct funcion, ',') from prueba.intentos), '');
+    raise exception using errcode = 'P0F01', message = v_foto, detail = v_llego || '|' || coalesce((select string_agg(distinct funcion collate "C", ',') from prueba.intentos), '');
   exception when sqlstate 'P0F01' then
     get stacked diagnostics v_foto = message_text, v_det = pg_exception_detail;
   end;
@@ -1476,8 +1478,8 @@ select format('select pg_sleep(case when s > 54 then 60 + d - s when s < d then 
 create view prueba.renglones as
   select r.caso, l as renglon, count(*) as veces from prueba.resultados r, regexp_split_to_table(r.texto, E'\n') l group by 1, 2;
 create view prueba.numeros as select caso, row_number() over (order by caso collate "C") as n from prueba.resultados;
-create table prueba.hoy_casos (n int primary key, caso text not null);
-create table prueba.hoy_renglones (renglon text not null, casos text not null);
+create table prueba.hoy_casos (n int primary key, caso text not null) with (autovacuum_enabled = false);
+create table prueba.hoy_renglones (renglon text not null, casos text not null) with (autovacuum_enabled = false);
 create view prueba.hoy as
   select c.caso, r.renglon, coalesce(nullif(split_part(x, 'x', 2), ''), '1')::bigint as veces
     from prueba.hoy_renglones r, regexp_split_to_table(r.casos, ' ') x join prueba.hoy_casos c on c.n = split_part(x, 'x', 1)::int;
