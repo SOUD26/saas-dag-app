@@ -2,6 +2,16 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+/// El servidor contestó que ese archivo no está.
+class FotoNoEsta implements Exception {
+  FotoNoEsta(this.ruta);
+  final String ruta;
+  @override
+  String toString() => 'FotoNoEsta: $ruta';
+}
+
 /// En qué quedó la foto de una persona.
 enum EstadoFoto {
   llego,
@@ -35,14 +45,14 @@ class FotosVista {
   final Map<String, FotoVista> _fotos = {};
   final Map<String, String> _quiero = {}; // persona → archivo que falta pedir
   final Map<String, String> _pidiendo = {};
-  Future<Uint8List?> Function(String ruta)? _pedir;
+  Future<Uint8List> Function(String ruta)? _pedir;
   int _vuelta = 0;
 
   FotoVista? de(String persona) => _fotos[persona];
   bool sinRespuesta(String persona) => _fotos[persona]?.estado == EstadoFoto.sinRespuesta;
 
   /// Pide lo que falte de [rutas] (persona → archivo; nulo si no tiene). Lo que quedaba por pedir de antes se olvida.
-  void traer(Map<String, String?> rutas, Future<Uint8List?> Function(String ruta) pedir) {
+  void traer(Map<String, String?> rutas, Future<Uint8List> Function(String ruta) pedir) {
     _pedir = pedir;
     _quiero.clear();
     for (final MapEntry(key: persona, value: ruta) in rutas.entries) {
@@ -100,14 +110,20 @@ class FotosVista {
     _seguir();
   }
 
-  static Future<(EstadoFoto, ui.Image?)> _leer(Future<Uint8List?> Function(String) pedir, String ruta) async {
-    final Uint8List? bytes;
+  /// Cuántas se están abriendo. Lo hace el motor fuera del reloj de las pruebas: así saben cuándo terminó.
+  @visibleForTesting
+  static int abriendo = 0;
+
+  static Future<(EstadoFoto, ui.Image?)> _leer(Future<Uint8List> Function(String) pedir, String ruta) async {
+    final Uint8List bytes;
     try {
       bytes = await pedir(ruta);
+    } on FotoNoEsta {
+      return (EstadoFoto.noEsta, null);
     } catch (_) {
       return (EstadoFoto.sinRespuesta, null); // se le dice a la persona, con Reintentar
     }
-    if (bytes == null) return (EstadoFoto.noEsta, null);
+    abriendo++;
     try {
       final codec = await ui.instantiateImageCodecWithSize(await ui.ImmutableBuffer.fromUint8List(bytes),
           getTargetSize: (ancho, alto) => ancho <= _lado || alto <= _lado
@@ -122,6 +138,8 @@ class FotosVista {
       }
     } catch (_) {
       return (EstadoFoto.danada, null); // el archivo no es una imagen: también se le dice
+    } finally {
+      abriendo--;
     }
   }
 }

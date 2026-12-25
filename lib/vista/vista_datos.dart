@@ -14,6 +14,7 @@ import '../util/run_once.dart';
 import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'muestra.dart';
 import 'solo_mirar.dart';
+import 'vista_fotos.dart' show FotoNoEsta;
 
 // Lo único de la vista de prueba que habla con el servidor o conoce los nombres de sus campos. Si una respuesta cambia, se
 // corrige aquí y en ningún otro archivo de `lib/vista/` (docs/disenos/vista-de-prueba.md, punto 3).
@@ -275,8 +276,9 @@ abstract class FuenteVista {
   Future<List<Fila>> incidentes(String sitio);
   Future<List<Fila>> personas(Set<String> ids);
 
-  /// La foto que dice [PersonaVista.foto]. Nulo: el servidor contestó que ese archivo no está. Sin respuesta, lanza.
-  Future<Uint8List?> foto(String ruta);
+  /// La foto que dice [PersonaVista.foto]. Lanza [FotoNoEsta] si el servidor contestó que ese archivo no está, y otro error si no
+  /// contestó.
+  Future<Uint8List> foto(String ruta);
 
   /// Lo que la base todavía no guarda. Solo el ejemplo lo trae.
   MuestraVista? get muestra;
@@ -517,11 +519,11 @@ class ServidorVista implements FuenteVista {
       supabase.from('profiles').select('id, full_name, avatar_path').inFilter('id', [...ids]).limit(kMaxRows);
 
   @override
-  Future<Uint8List?> foto(String ruta) async {
+  Future<Uint8List> foto(String ruta) async {
     try {
       return await supabase.storage.from('avatars').download(ruta);
     } on StorageException catch (e) {
-      if (_noEsta(e)) return null;
+      if (_noEsta(e)) throw FotoNoEsta(ruta);
       rethrow;
     }
   }

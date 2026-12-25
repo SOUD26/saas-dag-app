@@ -8,6 +8,7 @@ import 'package:saas_dag_app/main_vista.dart';
 import 'package:saas_dag_app/vista/solo_mirar.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
+import 'package:saas_dag_app/vista/vista_fotos.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
@@ -139,9 +140,9 @@ Future<VistaEstado> abrirVista(WidgetTester tester,
 }
 
 /// Deja correr lo que ya contestó, sin mover el reloj de los 60 s. La sesión de Supabase se abrió fuera del reloj de la prueba:
-/// sus respuestas llegan con el verdadero.
+/// sus respuestas llegan con el verdadero. Una foto la abre el motor, que en una máquina ocupada tarda más: se espera a que termine.
 Future<void> asentar(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < 12; i = FotosVista.abriendo > 0 ? 0 : i + 1) {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 10));
   }

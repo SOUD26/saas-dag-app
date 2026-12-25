@@ -3,6 +3,7 @@ import 'dart:ui' show Color;
 
 import 'muestra.dart';
 import 'vista_datos.dart';
+import 'vista_fotos.dart' show FotoNoEsta;
 
 // Datos de ejemplo: respuestas inventadas, con la misma forma que las de staging, y lo que la base todavía no guarda
 // ([EjemploVista.muestra]). No tocan la red. Son los sitios y las personas del diseño que aprobó Isaac.
@@ -117,7 +118,7 @@ class EjemploVista implements FuenteVista {
   @override
   Future<List<Fila>> personas(Set<String> ids) async => const [];
   @override
-  Future<Uint8List?> foto(String ruta) async => null;
+  Future<Uint8List> foto(String ruta) async => throw FotoNoEsta(ruta);
 
   @override
   MuestraVista? get muestra => _muestra;
