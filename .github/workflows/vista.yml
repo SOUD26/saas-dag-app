@@ -7,18 +7,17 @@ name: vista
 on:
   pull_request:
     paths:
-      - 'lib/**'
+      # Solo la vista: un rojo aquí no puede frenar un arreglo de pánico o turnos que toque el resto de lib/.
+      - 'lib/vista/**'
+      - 'lib/main_vista.dart'
       - 'vista_web/**'
       - 'test/vista/**'
       - 'e2e/vista*.js'
-      - 'e2e/package*.json'
-      - 'assets/**'
-      - 'pubspec.yaml'
       - 'ci/vista.sh'
       - '.github/workflows/vista.yml'
   push:
     branches: [app-login]
-    paths: # las mismas de arriba
+    paths: # aquí sí todo lo que entra en la página: se vuelve a publicar con lo que cambió
       - 'lib/**'
       - 'vista_web/**'
       - 'test/vista/**'

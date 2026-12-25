@@ -163,6 +163,7 @@ void main() {
     final tarde = Completer<Object?>();
     Nube.respuestas['rpc/supervisor_overview'] = (_) => tarde.future;
     final vieja = e.cargar();
+    await pumpEventQueue(); // que la petición vieja salga antes de cambiar la respuesta
     contestar(rol: 'super_admin', sitios: [Respuesta.sitio('s2', 'De Dos')]);
     Nube.respuestas['sites'] = lugares;
     final antes = Nube.veces('rpc/supervisor_overview');
@@ -183,6 +184,7 @@ void main() {
     final tarde = Completer<Object?>();
     Nube.respuestas['rpc/supervisor_overview'] = (_) => tarde.future;
     final vieja = e.cargar();
+    await pumpEventQueue(); // que la petición vieja salga antes de cambiar la respuesta
     await e.salir();
     expect((e.paso, e.mensaje, e.sitios.length, e.quien, e.elegido), (PasoVista.entrar, null, 0, null, null));
     contestar(rol: 'supervisor', sitios: [Respuesta.sitio('s2', 'Segunda')]);
@@ -236,7 +238,7 @@ void main() {
     final tarde = Completer<Object?>();
     Nube.respuestas['rpc/supervisor_overview'] = (_) => tarde.future;
     final vieja = e.cargar();
-    await pumpEventQueue();
+    await pumpEventQueue(); // que la petición vieja salga antes de cambiar la respuesta
     Nube.pedidas.clear();
     await e.verEjemplo();
     await e.elegir('s1');
