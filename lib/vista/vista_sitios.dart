@@ -6,7 +6,7 @@ import '../util/clock.dart';
 import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
-import 'vista_mapa.dart' show sinLugar;
+import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
 import 'vista_piezas.dart';
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
@@ -291,12 +291,11 @@ class FichaSitio extends StatelessWidget {
             if (e.ficha.puntos.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Text('${e.ficha.puntos.length} punto${e.ficha.puntos.length == 1 ? '' : 's'} con ubicación, con su número en la maqueta.',
-                    style: kChico),
+                child: Text(textoPuntos(s, e.ficha.puntos), style: kChico),
               ),
             for (final l in e.ficha.lecturas)
               RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!),
-                  '${s.guardas.where((g) => g.id == l.guardaId).firstOrNull?.nombre ?? 'Un guarda'} leyó ${l.nombre}', null,
+                  '${s.guardas.where((g) => g.id == l.guardaId).firstOrNull?.nombre ?? 'Un guarda'} leyó ${l.nombre}${enMaqueta(s, l) == null ? ' (no sale en la maqueta)' : ''}', null,
                   apagado: true, fuerte: false),
           ],
         ]),

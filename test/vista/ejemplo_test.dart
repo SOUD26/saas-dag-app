@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/vista/ejemplo.dart';
@@ -31,6 +32,17 @@ void main() {
     for (final l in await v.lugares(null)) {
       expect((l['lat'], l['lng']), (kCentroEjemplo.lat, kCentroEjemplo.lng));
     }
+    // Los puntos de recorrido llevan la suya escrita: todas a menos de 5 km del centro inventado.
+    final escritas = [
+      for (final x in v.muestra!.personas.values) for (final (_, detalle) in x.puntos) ...RegExp(r'^(-?\d+\.\d+), (-?\d+\.\d+)$').allMatches(detalle),
+    ];
+    expect(escritas.length, greaterThan(20));
+    for (final c in escritas) {
+      final norte = (double.parse(c[1]!) - kCentroEjemplo.lat) * 110.54, este = (double.parse(c[2]!) - kCentroEjemplo.lng) * 107.7;
+      expect(math.sqrt(norte * norte + este * este), lessThan(5), reason: c[0]);
+    }
+    final enElCodigo = RegExp(r'\b\d{1,2}\.\d{4,}, -?\d{2,3}\.\d{4,}').allMatches(File('lib/vista/ejemplo.dart').readAsStringSync());
+    expect(enElCodigo.length, escritas.length, reason: 'una coordenada del ejemplo que esta prueba no mira');
     final coordenada = RegExp(r'\b1[3-7]\.\d{3,}|-(8|9)\d\.\d{3,}');
     expect(coordenada.hasMatch(File('vista_web/maquetas.js').readAsStringSync()), isFalse);
   });

@@ -60,6 +60,9 @@ class VistaEstado extends ChangeNotifier {
   bool conLugares = true;
   List<SitioVista> sitios = const [];
 
+  /// Cuántas veces terminó de actualizarse, bien o mal: la escena vuelve a pedir ahí los edificios que no le llegaron.
+  int cargas = 0;
+
   String? elegido;
   LoadState cargaFicha = LoadState();
   List<String> falloFicha = const [];
@@ -296,6 +299,7 @@ class VistaEstado extends ChangeNotifier {
       datos.sinConfirmar(sitios);
       carga.fail();
     }
+    cargas++;
     notifyListeners();
     await _cargarFicha();
     if (v == _vuelta) _enCurso = null;

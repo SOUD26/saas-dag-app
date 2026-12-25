@@ -185,8 +185,9 @@ export async function plano({ lat, lng, u, m }) {
       }
     };
     poligonos('building', (p, d) => {
-      const alto = Number(d.render_height), desde = Number(d.render_min_height);
-      if (sale.edificios.length < TOPE_EDIFICIOS) sale.edificios.push({ p, alto: alto > 0 && alto < 400 ? alto : 5, desde: desde > 0 && desde < alto ? desde : 0 });
+      const dice = Number(d.render_height), alto = dice > 0 && dice < 400 ? dice : 5, desde = Number(d.render_min_height);
+      // A la escala del suelo. En un sitio enorme, lo justo para que se distinga de una calle.
+      if (sale.edificios.length < TOPE_EDIFICIOS) sale.edificios.push({ p, y0: desde > 0 && desde < alto ? desde * u : 0, y1: Math.max(alto * u, .12) });
     });
     poligonos('landcover', (p, d) => { if (['wood', 'grass'].includes(d.class)) sale.verdes.push(p); });
     poligonos('park', (p) => sale.verdes.push(p));

@@ -26,12 +26,14 @@ const CUADRO = Buffer.from([
   ...capa('transportation', 'class', campo(1, letras('minor')), [forma(2, [[1500, 2150], [2600, 2150]])]),
 ]);
 
-/** `mapa`: 'bien', 'caído', 'basura', 'enorme', 'vacío', o una función que contesta el cuadro. */
+/** `mapa`: 'bien', 'caído', 'basura', 'enorme', 'vacío', o una función que contesta cada cuadro con sus bytes o con uno de esos nombres. */
 async function mapaFalso(ctx, mapa = 'bien') {
   await ctx.route('https://tiles.openfreemap.org/**', async (r) => {
     if (mapa === 'caído') return r.abort();
     if (r.request().url().endsWith('/planet')) return r.fulfill({ json: { tiles: ['https://tiles.openfreemap.org/planet/prueba/{z}/{x}/{y}.pbf'] }, headers: COORS });
-    const body = typeof mapa === 'function' ? await mapa() : { bien: CUADRO, basura: Buffer.from('esto no es un cuadro'), enorme: Buffer.alloc(7e6), vacío: Buffer.alloc(0) }[mapa];
+    const dice = typeof mapa === 'function' ? await mapa() : mapa;
+    if (dice === 'caído') return r.abort();
+    const body = { bien: CUADRO, basura: Buffer.from('esto no es un cuadro'), enorme: Buffer.alloc(7e6), vacío: Buffer.alloc(0) }[dice] ?? dice;
     return r.fulfill({ body, contentType: 'application/x-protobuf', headers: COORS });
   });
 }

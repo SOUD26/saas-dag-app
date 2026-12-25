@@ -303,10 +303,40 @@ void main() {
     final e = await entrar();
     await e.elegir('s');
     final m = datosDelMapa(e), s = (m['sitios'] as List).cast<Map>().single;
-    expect(s.keys.toSet(), {'id', 'nombre', 'estado', 'tono', 'tinta', 'lat', 'lng', 'radio', 'guardas'});
+    expect(s.keys.toSet(), {'id', 'nombre', 'estado', 'tono', 'tinta', 'lat', 'lng', 'radio', 'alcance', 'guardas'});
     expect((s['guardas'] as List).cast<Map>().single.keys.toSet(), {'id', 'nombre', 'puesto', 'color'});
     expect(m['textoFila'], 'Los guardas van en fila, afuera: no se sabe en qué punto están.');
     expect((m['lecturas'] as List).cast<Map>().single['texto'], 'Ana leyó Portón, 3:05 PM');
+  });
+
+  test('C62 un punto o una lectura que cae fuera de la maqueta no se manda a dibujar, y la ficha dice cuál', () async {
+    // El sitio mide 100 m de radio y su base alcanza 113.6 m a cada lado: 0.001 grados al norte son 110.5 m, 0.0011 son 121.6 m.
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
+    Nube.respuestas['patrol_points'] = [
+      Respuesta.punto('p', 'Portón', 14.6, -90.5),
+      Respuesta.punto('n', 'Norte', 14.601, -90.5),
+      Respuesta.punto('q', 'Quebrada', 14.6011, -90.5),
+    ];
+    Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'q', tres, 14.6011, -90.5)];
+    final e = await entrar();
+    await e.elegir('s');
+    final m = datosDelMapa(e), s = e.sitio!;
+    final en = [for (final p in (m['puntos'] as List).cast<Map>()) p['en']];
+    expect(en.first, [0, 0]);
+    expect((en[1] as List).cast<double>(), [closeTo(0, .01), closeTo(-110.54, .01)]);
+    expect([en.last, (m['lecturas'] as List).cast<Map>().single['en']], [isNull, isNull]);
+
+    final puntos = e.ficha.puntos, lejos = puntos.last;
+    expect(textoPuntos(s, puntos.take(2).toList()), '2 puntos con ubicación, con su número en la maqueta.');
+    expect(textoPuntos(s, puntos), '3 puntos con ubicación. 1 no sale en la maqueta porque queda lejos del centro del sitio: Quebrada.');
+    expect(textoPuntos(s, [lejos]), '1 punto con ubicación. Ninguno sale en la maqueta porque queda lejos del centro del sitio: Quebrada.');
+    expect(textoPuntos(s, [puntos.first, for (var i = 0; i < 5; i++) lejos]),
+        '6 puntos con ubicación. 5 no salen en la maqueta porque quedan lejos del centro del sitio: Quebrada, Quebrada, Quebrada y 2 más.');
+    Nube.respuestas['sites'] = [Respuesta.lugar('s', 'e1', null, null)];
+    await e.cargar();
+    expect(e.sitio!.enMapa, isFalse);
+    expect(textoPuntos(e.sitio!, puntos), '3 puntos con ubicación. Sin la ubicación del sitio no se pueden poner en la maqueta.');
+    expect((datosDelMapa(e)['puntos'] as List).cast<Map>().map((p) => p['en']), everyElement(isNull));
   });
 
   test('C57 un color por persona: distinto en su sitio, igual al actualizar, y ninguno es de estado ni de entrada', () async {

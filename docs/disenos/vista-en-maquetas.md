@@ -25,9 +25,13 @@ Ninguna: cambia el dibujo; quién está, qué urge, su color y su palabra los si
 | De staging, con ubicación | Edificios, calles y áreas verdes del mapa público alrededor de su centro, y el círculo de su radio | No: la base no las guarda, y la ficha lo dice | En fila, fuera de la maqueta; la escena dice que no se sabe en qué punto están |
 | De staging, sin ubicación, o si el mapa público falla | Base vacía, con el círculo si hay radio, y el aviso de por qué | No | Igual, en fila |
 
-Cada guarda se dibuja **una sola vez**, y ninguno entre los edificios de un sitio de staging: una figura ahí se lee como "está en ese lugar". Una lectura de QR marca el punto leído y su hora; no dibuja otra figura. Quien va en camino no se dibuja; quien cubre se nombra en la ficha.
+Cada guarda se dibuja **una sola vez**, y ninguno entre los edificios de un sitio de staging: una figura ahí se lee como "está en ese lugar". Una lectura de QR marca el punto leído y su hora; no dibuja otra figura. Quien va en camino no se dibuja; quien cubre se nombra en la ficha. El nombre de un guarda de la fila nunca queda encima de la maqueta ni de la figura de otro; si no cabe, queda su figura, y su nombre sale al tocarla y está siempre en la ficha del sitio.
 
-Del mapa público no se adorna nada: ni árboles, ni ventanas, ni puertas. Un edificio sin altura en el mapa sale liso, de 5 m, y el aviso dice "alturas aproximadas".
+**Lo que no cabe en la maqueta se dice.** La base alcanza un poco más que el radio del sitio. Un punto de ronda o una lectura de QR más lejos no se dibuja, y la ficha dice cuál. Qué cae dentro lo decide solo `enMaqueta` (`lib/vista/vista_mapa.dart`), que usan la ficha y la escena.
+
+Del mapa público no se adorna nada: ni árboles, ni ventanas, ni puertas. Los edificios se levantan a la misma escala que el suelo. Uno sin altura en el mapa sale liso, de 5 m, y el aviso dice "alturas aproximadas". En un sitio enorme llevan un alto mínimo, el justo para distinguirse de una calle.
+
+**Si el mapa público falla** se vuelve a pedir solo, con cada actualización de los datos (60 s) y al abrir el sitio. Viendo todos los sitios se piden los edificios de los primeros 40; los demás, al abrir cada uno. Las dos cosas se dicen.
 
 **4. Escala.** Los guardas del sitio grande van a escala, con un mínimo para verse. En staging la fila está fuera del mapa y no lleva su escala: tiene un solo tamaño. La zona de toque es siempre mayor que la figura.
 
@@ -83,7 +87,13 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 | Edificios del mapa público | Escena | "Edificios del mapa público, con alturas aproximadas. Algunos sitios de prueba están corridos de lugar: pueden no ser los suyos." | "En la base de pruebas los sitios están corridos de lugar a propósito." Los de Demo no lo están |
 | Sitio sin ubicación | Escena y ficha | "Este sitio no tiene ubicación guardada, por eso su maqueta está vacía." | "Este sitio no tiene ubicación guardada, por eso no sale en el mapa." |
 | No se pudo leer la ubicación | Escena y ficha | "No se pudo leer la ubicación de este sitio." | Nada |
-| El mapa público no contesta o contesta mal | Escena | "No se pudieron cargar los edificios de este sitio." | Nada |
+| El mapa público no contesta o contesta mal | Escena, un sitio | "No se pudieron cargar los edificios de este sitio. Se vuelven a pedir solos cada minuto." | Nada |
+| Lo mismo, viendo todos los sitios | Escena | "No se pudieron cargar los edificios de 2 de 5 sitios. Se vuelven a pedir solos cada minuto." | Nada |
+| Más de 40 sitios a la vista | Escena | "Los edificios de los demás sitios (3) salen al abrir cada uno." | Nada |
+| Todos los puntos de ronda caben | Ficha de un sitio | "3 puntos con ubicación, con su número en la maqueta." | Nada |
+| Alguno no cabe | Ficha de un sitio | "3 puntos con ubicación. 1 no sale en la maqueta porque queda lejos del centro del sitio: Quebrada." | Nada |
+| Hay puntos y el sitio no tiene ubicación | Ficha de un sitio | "3 puntos con ubicación. Sin la ubicación del sitio no se pueden poner en la maqueta." | Nada |
+| Una lectura de QR no cabe | Ficha de un sitio | "Ana leyó Quebrada (no sale en la maqueta)" | Nada |
 | El mapa público no trae edificios ahí | Escena | "El mapa público no tiene edificios dibujados en este lugar." | Nada |
 | Sitio de staging con guardas | Escena | "Los guardas van en fila, afuera: no se sabe en qué punto están." | Nada |
 | Ficha de un sitio de staging | Ficha | "La base todavía no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta." | Nada |
@@ -114,8 +124,12 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 | C58 | El guarda abierto sale de turno: su ficha lo dice y suelta sus datos | `test/vista/vista_datos_test.dart` |
 | C59 | Una empresa como la Demo (tres sitios, nadie de turno) con administrador, supervisor y monitoreo: los tres letreros se leen, no se inventa a nadie y no queda ningún mensaje viejo | `e2e/vista.js` |
 | C60 | El punto ciego que dice la ficha del ejemplo es el que dibuja la escena | `e2e/vista.js` |
+| C61 | Con 1, 5 y 9 guardas en un sitio de staging, a 360 px y en PC, en 3D y en plano: todas las figuras y todos los nombres que se leen quedan fuera de la maqueta, y a todos se les puede tocar | `e2e/vista.js` |
+| C62 | Un punto de ronda o una lectura más allá de la base no se manda a dibujar, y la ficha dice cuál; sin ubicación del sitio, también | `test/vista/vista_datos_test.dart` |
+| C63 | El mapa público falla y vuelve: se dice en un sitio y viendo todos, se pide otra vez al actualizar o al abrir el sitio y no con cada toque, los edificios salen y el aviso se va; con más de 40 sitios se dice cuántos faltan | `e2e/vista.js` |
+| C64 | Un edificio se levanta a la misma escala que el suelo | `e2e/vista.js` |
 
-De `docs/disenos/vista-de-prueba.md` cambia C32: los nombres del ejemplo son los inventados del boceto y ya no llevan la palabra "Ejemplo"; la prueba fija la lista completa y que ni el ejemplo ni las maquetas lleven coordenadas de un lugar verdadero.
+De `docs/disenos/vista-de-prueba.md` cambia C32: los nombres del ejemplo son los inventados del boceto y ya no llevan la palabra "Ejemplo"; la prueba fija la lista completa y que ni el ejemplo ni las maquetas lleven coordenadas de un lugar verdadero: todas las de sus recorridos quedan a menos de 5 km del centro inventado.
 
 ## Decidido por Claude
 Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde. Se le muestran a Isaac antes de fusionar.
@@ -124,4 +138,6 @@ Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde. Se
 - Los edificios de los sitios verdaderos salen del mapa público, sin dibujarlos a mano.
 - En staging la ficha del guarda no trae foto ni incidentes, y lo dice.
 - El ejemplo está detenido a las 4:12 PM, la hora del boceto.
+- Un punto de ronda lejos del sitio no se dibuja; la ficha dice cuál.
+- Los edificios de los primeros 40 sitios, y los demás al abrirlos.
 - Solo modo claro, como la app.

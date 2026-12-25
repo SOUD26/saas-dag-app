@@ -12,6 +12,7 @@ const FILA = 13.1; // delante de la base: ahí se forman los guardas de los que 
 const GUARDA_M = 3, GUARDA_PX = 14; // alto de un guarda: en metros (una persona y su casco no se verían a 1.75) y lo menos que se ve
 const DEDOS_GIRO = .14; // radianes: menos que esto es un temblor, no un giro
 const GRUESO = 2.6; // de los terrenos del sitio grande, en sus propias unidades
+const JUNTOS = 40; // de cuántos sitios se piden los edificios al verlos todos; los demás, al abrirlos
 const PANEL = 350; // en PC, lo que ocupa la ficha a la derecha: el encuadre cuenta con ella
 const VISTA = .4618; // alto que se ve, por cada unidad de distancia
 
@@ -27,7 +28,8 @@ const FONDO = '#d3d9de', FONDO_PLANO = '#e6ebf0';
 const CREDITO = '© OpenStreetMap, OpenFreeMap';
 const NOTA_PUBLICO = 'Edificios del mapa público, con alturas aproximadas. Algunos sitios de prueba están corridos de lugar: pueden no ser los suyos.';
 const NOTA_VACIO = 'El mapa público no tiene edificios dibujados en este lugar.';
-const NOTA_CAIDO = 'No se pudieron cargar los edificios de este sitio.';
+const CAIDO = 'No se pudieron cargar los edificios', OTRA_VEZ = 'Se vuelven a pedir solos cada minuto.';
+const NOTA_CAIDO = `${CAIDO} de este sitio. ${OTRA_VEZ}`;
 
 const el = (tipo, clase, texto) => {
   const e = document.createElement(tipo);
@@ -55,14 +57,8 @@ const icono = (cual) => {
   return s;
 };
 
-/** Unidades de la maqueta por metro: el radio del sitio ocupa casi toda la base. */
-const porMetro = (s) => (MEDIA - 1.2) / Math.min(Math.max(s.radio || 45, 40), 1500);
-/** Dónde cae una coordenada en la maqueta de su sitio, o nulo si cae fuera de la base. */
-function enBase(s, p) {
-  if (s.lat == null || p.lat == null) return null;
-  const u = porMetro(s), x = (p.lng - s.lng) * 111320 * Math.cos((s.lat * Math.PI) / 180) * u, z = (s.lat - p.lat) * 110540 * u;
-  return Math.abs(x) <= MEDIA && Math.abs(z) <= MEDIA ? [x, z] : null;
-}
+/** Unidades de la maqueta por metro. Cuántos metros alcanza una base, y qué cae dentro, lo decide `vista_mapa.dart`. */
+const porMetro = (s) => MEDIA / s.alcance;
 
 /** Lo que tapa la vista de una cámara: casas y edificios, no el muro ni los árboles. */
 const tapan = (m) => m.tapan ??= m.cajas.filter(([, , , , alto, material, y = 0]) => (m.grande ? material === 'casa' : alto >= 1.5 && y < 1 && ['casa', 'pared', 'casa2'].includes(material)));
@@ -275,17 +271,19 @@ export function crear(caja, avisar, alFallar) {
   }
 
   function circulo(g, s) {
-    const r = (s.radio ? Math.min(Math.max(s.radio, 40), 1500) : 40) * porMetro(s);
+    const r = Math.min(s.radio, s.alcance) * porMetro(s);
     const a = new X.Mesh(suya(new X.RingGeometry(r - .22, r, 72).rotateX(-Math.PI / 2)), liso(s.tono, { transparent: true, opacity: .7 }));
     a.position.y = SUELO + .16;
     a.name = 'radio';
     g.add(a);
   }
 
-  async function dePublico(b, s) {
-    if (b.publico) return;
-    b.publico = 'pidiendo';
-    const mia = tanda;
+  /** Lo del mapa público se pide una vez por sitio. Si falló, otra vez al actualizarse los datos (`carga`) o al abrir el sitio. */
+  async function dePublico(b, s, otraVez) {
+    if (b.pidiendo || (b.publico && !(b.publico === 'caido' && (otraVez || b.carga !== datos.carga)))) return;
+    b.pidiendo = true;
+    b.carga = datos.carga;
+    const mia = tanda, g = new X.Group();
     let p;
     try {
       p = await plano({ lat: s.lat, lng: s.lng, u: porMetro(s), m: MEDIA });
@@ -293,9 +291,10 @@ export function crear(caja, avisar, alFallar) {
       console.warn('Sin edificios:', e);
     }
     if (quitado || mia !== tanda || base.get(s.id) !== b) return; // otra empresa, o el sitio ya no está
+    b.pidiendo = false;
     try {
       if (p) {
-        const u = porMetro(s), g = b.grupo, poner = (formas, material, sombra = false) => {
+        const poner = (formas, material, sombra = false) => {
           if (!formas.length) return;
           const m = new X.Mesh(suya(levantar(formas)), material);
           m.receiveShadow = true;
@@ -309,16 +308,21 @@ export function crear(caja, avisar, alFallar) {
           const dx = z[0] - a[0], dz = z[1] - a[1], l = Math.hypot(dx, dz) || 1, w = Math.max(ancho, .22) / 2, nx = (-dz / l) * w, nz = (dx / l) * w;
           return { p: [[a[0] + nx, a[1] + nz], [z[0] + nx, z[1] + nz], [z[0] - nx, z[1] - nz], [a[0] - nx, a[1] - nz]], y0: SUELO, y1: SUELO + .08 };
         }), M.viaPublica);
-        poner(p.edificios.map((e) => ({ p: e.p, y0: SUELO + e.desde * u, y1: SUELO + Math.max(e.alto * u * 1.5, .3) })), M.publico, true);
+        poner(p.edificios.map((e) => ({ p: e.p, y0: SUELO + e.y0, y1: SUELO + e.y1 })), M.publico, true);
+        b.grupo.add(g);
       }
       b.publico = !p ? 'caido' : p.edificios.length ? 'listo' : 'vacio';
     } catch (e) {
       console.warn('Edificios rotos:', e);
+      vaciar(g); // a medias no queda nada: el próximo intento empieza limpio
       b.publico = 'caido';
     }
     notas();
     sombra();
   }
+
+  /** Sus edificios salen del mapa público: no es del ejemplo y se sabe dónde está. */
+  const delMapa = (s) => !s.maqueta && s.lat != null;
 
   function levantarMaqueta(s) {
     const grupo = new X.Group(), quietos = new X.Group(), gente = new X.Group(), m = MAQUETAS[s.maqueta];
@@ -524,7 +528,8 @@ export function crear(caja, avisar, alFallar) {
       const a = (pc ? w - 80 : w) / h;
       return va(p[0], p[1], Math.max(arriba ? p[3] + 46 : p[3] * .62 + 34, (p[2] + (pc ? 34 : 64)) / a) / VISTA);
     }
-    if (arriba) { const n = pc ? (m ? 24 : 27) : 29; return { x: o.x, z: o.z - (pc ? 1 : 0), alto: 0, d: Math.max(n, n / Math.min(1, ((pc ? w + PANEL : w) / h) * (pc ? .62 : 1))) / VISTA }; }
+    if (arriba) { const n = m ? (pc ? 24 : 29) : pc ? 36 : 34; return { x: o.x, z: o.z + (m ? (pc ? -1 : 0) : pc ? 4 : 1), // sin maqueta: con la fila de guardas y sus nombres
+      alto: 0, d: Math.max(n, n / Math.min(1, ((pc ? w + PANEL : w) / h) * (pc ? .62 : 1))) / VISTA }; }
     const i = s.guardas.findIndex((g) => g.id === datos.guarda), g = s.guardas[i], q = g && m ? lugares(s)[i] : null;
     if (q && !m.rondas?.[g.puesto]) return { x: o.x + q[0], z: o.z + q[1], alto: 1.5, d: 34 * ajuste() ** .8 };
     if (!m) return { x: o.x, z: o.z + 1, alto: 1.5 + deNota() / 40, d: 70 * ajuste() }; // con la fila de guardas
@@ -624,6 +629,8 @@ export function crear(caja, avisar, alFallar) {
   }
 
   // ---------- letreros ----------
+  /** De metros desde el centro a la maqueta. Nulo: queda fuera de ella, y la ficha lo dice. */
+  const enBase = (s, en) => en && en.map((v) => v * porMetro(s));
   let rotulos = []; // { e, x, y, z, como, evita, sube }
   const altura = (s) => Math.max(3, ...(MAQUETAS[s.maqueta]?.cajas ?? []).map(([, , , , h, , y = 0]) => h + y));
   function rotular() {
@@ -656,7 +663,7 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `g${g.id}`, 'letrero', p.x + b.lugares[i][0], g3(m ? (g.aviso ? 2.6 : 1.9) : SUELO), p.z + b.lugares[i][1], { evita: !m, de: m ? null : uno, sube: m?.grande ? 10 : 0 });
       });
       datos.lecturas.forEach((l, i) => {
-        const q = enBase(uno, l);
+        const q = enBase(uno, l.en);
         if (!q) return;
         const e = el('div', 'vm-lectura', l.hora);
         e.style.setProperty('--color', l.color);
@@ -666,7 +673,7 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `l${i}`, 'lado', p.x + q[0], SUELO + .2, p.z + q[1], { evita: true });
       });
       // Los puntos del recorrido: los del guarda elegido en el ejemplo; en un sitio de verdad, los que la base tiene del sitio.
-      const puntos = r ? r.puntos.map(([nombre, x, z]) => ({ nombre, c: [x, z] })) : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q) }));
+      const puntos = r ? r.puntos.map(([nombre, x, z]) => ({ nombre, c: [x, z] })) : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
       puntos.forEach(({ nombre, c }, i) => {
         if (!c) return;
         const e = boton('vm-punto', `${i + 1}`, () => { abierta = abierta === `p${i}` ? null : `p${i}`; rotular(); });
@@ -697,6 +704,21 @@ export function crear(caja, avisar, alFallar) {
     pintar();
   }
 
+  /** Dice si un letrero pisaría la base de un sitio, tal como se ve ahora en la pantalla. */
+  function enLosa(s) {
+    const { x, z } = base.get(s.id).todo.position, m = MEDIA * 1.06;
+    const l = [0, SUELO].flatMap((y) => [[-m, -m], [m, -m], [m, m], [-m, m]].map(([a, b]) => enPantalla(x + a, y, z + b)));
+    // Dos figuras sin huecos no se tocan si algún lado las separa: los del letrero o los de la base.
+    const lados = [[1, 0], [0, 1], ...[1, 3].map((i) => [l[i][1] - l[0][1], l[0][0] - l[i][0]])].map(([a, b]) => {
+      const v = l.map((q) => q[0] * a + q[1] * b);
+      return [a, b, Math.min(...v), Math.max(...v)];
+    });
+    return (x, y, w, h) => lados.every(([a, b, min, max]) => {
+      const v = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map((q) => q[0] * a + q[1] * b);
+      return Math.min(...v) < max && Math.max(...v) > min;
+    });
+  }
+
   /** Pone cada letrero sobre lo suyo. En un sitio de verdad nadie sabe cuántos se encimarán: queda el que va primero. */
   function acomodar() {
     const W = ancho(), H = alto(), puestos = [], medidas = rotulos.map((r) => [r.e.offsetWidth, r.e.offsetHeight]), pc = datos.pc, chico = H < 130;
@@ -704,9 +726,12 @@ export function crear(caja, avisar, alFallar) {
     raiz.classList.toggle('vm-chico', chico);
     if (chico) return;
     const conRonda = !!ronda(elegido()), numeros = conRonda ? rotulos.filter((r) => r.como === 'centro' && r.e.className === 'vm-punto').map((r) => enPantalla(r.x, r.y, r.z)) : [];
-    if (rotulos.some((r) => r.evita)) for (const q of ['.vm-mandos', '.vm-abajo', '.vm-cabeza']) { const c = raiz.querySelector(q); if (c) puestos.push([c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]); }
-    const firmes = [...puestos]; // lo que nunca se tapa
-    const orden = rotulos.map((_, i) => i).sort((a, b) => !!rotulos[a].evita - !!rotulos[b].evita);
+    if (rotulos.some((r) => r.evita)) for (const q of ['.vm-mandos', '.vm-abajo', '.vm-cabeza', '.vm-credito']) { const c = raiz.querySelector(q); if (c) puestos.push([c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]); }
+    const maqueta = rotulos.some((r) => r.de) && enLosa(elegido());
+    // En la fila ningún nombre tapa la figura de otro, y el del guarda elegido va primero.
+    const deFila = rotulos.filter((r) => r.de), pies = deFila.map((r) => { const [x, y] = enPantalla(r.x, SUELO + altoGuarda(r.de) / 2, r.z); return [x - 11, y - 11, 22, 22]; });
+    const turnoDe = (r) => (!r.evita ? 0 : r.e.getAttribute('aria-pressed') === 'true' ? 1 : 2);
+    const orden = rotulos.map((_, i) => i).sort((a, b) => turnoDe(rotulos[a]) - turnoDe(rotulos[b]));
     for (const i of orden) {
       const r = rotulos[i], [w, h] = medidas[i], [px, y0] = enPantalla(r.x, r.y + (r.de && !arriba ? altoGuarda(r.de) * 1.15 : 0), r.z), py = y0 - (r.sube ?? 0);
       const fuera = px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity);
@@ -724,24 +749,30 @@ export function crear(caja, avisar, alFallar) {
           if (!numeros.some((q) => Math.abs(q[0] - px) < w / 2 + 15 && q[1] > y - 15 && q[1] < y + h + 15)) break;
         }
         sitios = [[px - w / 2, y]];
-        if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], [px - w / 2, py + 34], [px - w / 2, py - 2 * h - 6], [px - w / 2, py + 40 + h]);
+        if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], ...[0, 1, 2].map((n) => [px - w / 2, py + 34 + n * (h + 6)]));
         if (r.pie) { const [qx, qy] = enPantalla(...r.pie); sitios.push([qx - w / 2, qy - h / 2], [qx - w / 2, qy - h - 12]); }
         sitios = sitios.map(ajusta);
+        // El nombre de la fila nunca va encima del mapa del sitio: se leería como su lugar. Si no cabe, queda su figura y la lista.
+        if (r.de) sitios = sitios.filter((q) => !maqueta(...q, w, h) && !choca(q, pies));
       }
-      // Si no hay hueco del todo libre, un nombre puede tapar un número, pero nunca otro nombre.
-      const donde = !r.evita ? sitios[0] : sitios.find((p) => !choca(p, puestos)) ?? (r.de ? sitios.find((p) => !choca(p, firmes)) : null);
-      const [x, y] = donde ?? sitios[0];
+      const donde = r.evita ? sitios.find((p) => !choca(p, puestos)) : sitios[0];
+      const [x, y] = donde ?? [px, py];
       r.e.style.visibility = fuera || !donde ? 'hidden' : 'visible';
       r.e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      if (!fuera && donde) { puestos.push([x, y, w, h]); if (r.evita) firmes.push([x, y, w, h]); }
+      if (!fuera && donde) puestos.push([x, y, w, h]);
     }
   }
 
   function notas() {
-    const s = elegido(), b = s && base.get(s.id);
-    const publicos = vistos().some((q) => ['listo', 'vacio'].includes(base.get(q.id).publico));
+    const s = elegido(), b = s && base.get(s.id), deCalle = vistos().filter(delMapa), van = (cual) => deCalle.filter((q) => base.get(q.id).publico === cual).length;
+    const caidos = van('caido'), publicos = van('listo') + van('vacio') > 0;
     credito.hidden = !publicos;
-    nota.textContent = { listo: NOTA_PUBLICO, vacio: NOTA_VACIO, caido: NOTA_CAIDO }[b?.publico] ?? s?.nota ?? (!s && publicos ? NOTA_PUBLICO : '');
+    const deTodos = () => [
+      publicos && NOTA_PUBLICO,
+      caidos && `${CAIDO} de ${caidos} de ${deCalle.length} ${deCalle.length === 1 ? 'sitio' : 'sitios'}. ${OTRA_VEZ}`,
+      deCalle.length > JUNTOS && `Los edificios de los demás sitios (${deCalle.length - JUNTOS}) salen al abrir cada uno.`,
+    ].filter(Boolean).join(' ');
+    nota.textContent = s ? { listo: NOTA_PUBLICO, vacio: NOTA_VACIO, caido: NOTA_CAIDO }[b.publico] ?? s.nota ?? '' : deTodos();
     if (b?.fila) nota.textContent = `${nota.textContent} ${datos.textoFila}`.trim();
     nota.hidden = !nota.textContent;
   }
@@ -928,9 +959,7 @@ export function crear(caja, avisar, alFallar) {
       b.todo.visible = !uno || uno === s;
     }
     aplanar();
-    // Primero el que se mira; los demás, hasta 40.
-    const verdaderos = datos.sitios.filter((s) => !s.maqueta && s.lat != null);
-    for (const s of uno ? verdaderos.filter((q) => q === uno) : verdaderos.slice(0, 40)) dePublico(base.get(s.id), s);
+    for (const s of vistos().filter(delMapa).slice(0, JUNTOS)) dePublico(base.get(s.id), s, uno && !foco?.startsWith(`${uno.id}|`));
     titulo.firstChild.textContent = datos.titulo;
     titulo.lastChild.textContent = datos.subtitulo;
     raiz.classList.toggle('vm-completo', datos.completo);
