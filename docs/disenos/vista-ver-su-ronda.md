@@ -10,7 +10,7 @@ De ahí salen otras tres cosas:
 - **Demo no tiene rondas.** Su reloj inserta lecturas a mano, sin ronda.
 - **Una ronda cerrada cambia después de cerrada.** `private.patrol_round_point_ids` contesta con los puntos de hoy. De una ronda de 3 con 2 leídos, si después quitan el que faltó o lo pasan a otro puesto, dice 2 puntos, los 2 leídos. Nadie lo ha visto porque hoy ninguna pantalla dice qué puntos faltaron en una ronda cerrada: esta sería la primera, y diría que no faltó ninguno.
 
-**Qué guarda la base y qué no.** Guarda cada punto leído, con su hora y el lugar del teléfono en ese momento. No guarda por dónde caminó: `guard_presence` conserva solo la última posición y `guard_beats` no trae coordenadas. Por eso la línea une los puntos leídos y la pantalla lo dice.
+**Qué guarda la base y qué no.** Guarda cada punto leído, con su hora y el lugar del teléfono en ese momento. Desde que los recorridos se editan en el mapa, también dónde estaba cada punto al cerrarse la ronda; en una cerrada antes, el punto sale en su lugar de hoy y la pantalla lo dice (`vista-editar-recorridos.md`). No guarda por dónde caminó: `guard_presence` conserva solo la última posición y `guard_beats` no trae coordenadas. Por eso la línea une los puntos leídos y la pantalla lo dice.
 
 ## Función dueña de la regla
 - Quién puede ver las rondas de un sitio: `private.can_see_rounds`
@@ -79,7 +79,7 @@ Son iguales para administrador, supervisor, monitoreo y súper admin, salvo dond
 | La lleva otro (dos guardas en un puesto, o una sola ronda por sitio) | "La ronda de Garita la lleva Pedro." o "La ronda de todo el sitio la lleva Pedro."; si ya terminó, "la llevó". Con el botón |
 | Ninguna ronda suya, y ni su puesto ni el sitio tienen puntos | Por puesto: "Este puesto no tiene recorrido." Una sola por sitio: "Este sitio no tiene puntos de ronda." Sin botón |
 | Hay puntos y ninguna ronda suya en 24 horas | "No tiene rondas en las últimas 24 horas." Sin botón |
-| Las rondas del sitio están apagadas | "Las rondas de este sitio están apagadas." A quien puede encenderlas (administrador, súper admin, supervisor de ese sitio): "Se encienden en Rondas, en la ficha del sitio de la app." A monitoreo y a quien lo cubre: "Pídale al administrador que las encienda." Si hizo alguna antes de apagarlas, el botón sigue |
+| Las rondas del sitio están apagadas | "Las rondas de este sitio están apagadas." A quien puede encenderlas (administrador, súper admin, supervisor de ese sitio): "Se encienden en Editar recorridos, en la ficha del sitio." A monitoreo y a quien lo cubre: "Pídale al administrador que las encienda." Si hizo alguna antes de apagarlas, el botón sigue |
 | La empresa no tiene el módulo | "Esta empresa no tiene el módulo Rondas." Al súper admin: "Se enciende en Súper admin, en los módulos de la empresa." Al administrador: "Pídalo a SaaS-DAG." A los demás: "Pídaselo al administrador." Sin botón |
 | "no autorizado" con la vista abierta (terminó la cobertura, le quitaron el sitio o apagaron Monitoreo) | "Ya no tiene permiso para ver las rondas de este sitio. Si debe verlas, pídaselo al administrador." Sin Reintentar, y lo que había en pantalla se quita |
 | No contestó la base | "No se pudo actualizar: la ronda.", con Reintentar. Nunca "no tiene" |

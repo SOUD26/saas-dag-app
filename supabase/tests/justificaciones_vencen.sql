@@ -1,5 +1,6 @@
 -- Prueba: la justificación de una alerta de presencia vence a los 30 min, reaparece, queda registrada,
 -- avisa al admin al pasar de 3 y el admin la confirma/rectifica. Se corre DESPUÉS de aplicar 20261212160000. Todo se deshace.
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();

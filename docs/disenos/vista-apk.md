@@ -32,8 +32,8 @@ Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su ro
 | Cuándo | Qué se lee |
 |---|---|
 | Mientras abre | "Abriendo la vista…" |
-| Sin internet, o la página no aparece en 25 segundos | "No se pudo abrir la vista. Revise su internet y toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
-| La página se cayó, por una falla o porque el teléfono la cerró | "No se pudo abrir la vista. Se cerró de repente. Toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
+| Sin internet, o la página no aparece en 25 segundos | "No se pudo abrir la vista. Revise su internet y toque Reintentar. Esta app es de prueba y no suena. Si hay una emergencia, use la app de siempre." |
+| La página se cayó, por una falla o porque el teléfono la cerró | "No se pudo abrir la vista. Se cerró de repente. Toque Reintentar. Esta app es de prueba y no suena. Si hay una emergencia, use la app de siempre." |
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |

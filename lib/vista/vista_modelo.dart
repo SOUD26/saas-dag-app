@@ -48,18 +48,39 @@ class MarcaSitio {
   final List<String> ve;
 }
 
-/// El camino entre los puntos de ronda de un puesto.
-class RecorridoSitio {
-  const RecorridoSitio(this.puntos, this.metros);
-  final List<String> puntos;
-  final double metros;
+/// Un lugar del sitio en metros: al este y al sur.
+typedef Lugar = (double, double);
 
-  /// "7 puntos, 660 m, unos 10 min caminando", a 4 km/h.
-  String get texto {
-    final n = puntos.length;
-    final cuanto = metros < 995 ? '${(metros / 10).round() * 10} m' : '${(metros / 1000).toStringAsFixed(1)} km';
-    return '$n punto${n == 1 ? '' : 's'}, $cuanto, unos ${math.max(1, (metros * 60 / 4000).ceil())} min caminando';
+/// Una casa o una nave vista desde arriba: su centro, su ancho, su fondo y su giro.
+typedef Planta = ({Lugar centro, double ancho, double fondo, double giro});
+
+/// El sitio visto desde arriba, en metros del modelo: por dónde se camina, qué estorba y hasta dónde llega el terreno.
+class PlanoSitio {
+  const PlanoSitio({required this.origen, required this.giro, required this.calles, required this.edificios, required this.caja});
+
+  /// Dónde está el pin del sitio, y cuánto está girado el modelo respecto al norte.
+  final Lugar origen;
+  final double giro;
+
+  /// Las calles de adentro y el puente.
+  final List<List<Lugar>> calles;
+  final List<Planta> edificios;
+  final ({double x0, double x1, double z0, double z1}) caja;
+
+  /// De metros al este y al sur del pin, al modelo. La escena hace la misma cuenta para dibujar (`desdePin`, en `vista_web/modelo.js`).
+  Lugar dePin(Lugar p) {
+    final s = math.sin(giro), c = math.cos(giro);
+    return (origen.$1 + p.$1 * c + p.$2 * s, origen.$2 + p.$2 * c - p.$1 * s);
   }
+
+  /// Y de vuelta.
+  Lugar aPin(Lugar m) {
+    final s = math.sin(giro), c = math.cos(giro), a = m.$1 - origen.$1, b = m.$2 - origen.$2;
+    return (a * c - b * s, a * s + b * c);
+  }
+
+  /// Cae sobre el terreno dibujado.
+  bool adentro(Lugar m) => m.$1 >= caja.x0 && m.$1 <= caja.x1 && m.$2 >= caja.z0 && m.$2 <= caja.z1;
 }
 
 /// Un aviso inventado, para enseñar cómo se vería. Siempre dice que es de muestra.
@@ -99,7 +120,7 @@ class ModeloSitio {
     required this.sinCamaras,
     required this.puestos,
     required this.zonas,
-    required this.recorridos,
+    required this.plano,
     required this.medidas,
     required this.nota,
     required this.fuente,
@@ -117,7 +138,7 @@ class ModeloSitio {
 
   /// Los nombres de sus zonas, en el orden en que se recorren.
   final Set<String> zonas;
-  final Map<String, RecorridoSitio> recorridos;
+  final PlanoSitio plano;
   final List<(String, String)> medidas;
   final String? nota;
   final String? fuente; // de quién son las calles y las casas
@@ -226,9 +247,10 @@ class _Lector {
           return _en(l[0], l[1], 'puestos');
         }(),
     };
-    final recorridos = {
-      for (final r in _mapa(m['recorridos'] ?? const {}, 'recorridos').entries) _texto(r.key, 'recorridos'): _recorrido(_mapa(r.value, 'recorridos')),
-    };
+    final rutas = [
+      for (final r in _mapa(m['recorridos'] ?? const {}, 'recorridos').values)
+        if (_ruta(_mapa(r, 'recorridos')) case final ruta?) ruta,
+    ];
     final medidas = _mapa(m['medidas'] ?? const {}, 'medidas');
     final puente = m['puente'] == null ? null : _mapa(m['puente'], 'puente');
     final sinCamaras = switch (m['camaras']) { null => false, 'no tiene' => true, _ => _mal('camaras') };
@@ -237,7 +259,7 @@ class _Lector {
       final l = _lista(p, 'zonas', son: 5);
       return [_texto(l[0], 'zonas'), ..._en(l[1], l[2], 'zonas'), _medida(l[3], 'zonas'), _medida(l[4], 'zonas')];
     });
-    final escena = {
+    final escena = <String, Object?>{
       'origen': {'x': _ox, 'z': _oz, 'giro': _giro(o['giro'], 'origen')},
       'centro': _en(centro[0], centro[1], 'centro'),
       'vista': _vista(_mapa(m['vista'], 'vista')),
@@ -304,7 +326,7 @@ class _Lector {
       'marcas': [for (final x in marcas) x.$2],
       'sinCamaras': sinCamaras,
       'puestos': puestos,
-      'recorridos': {for (final r in recorridos.entries) r.key: r.value.$2},
+      'rutas': rutas,
       'credito': _siHay(m['credito'], 'credito'),
       'zonas': zonas,
     };
@@ -314,7 +336,7 @@ class _Lector {
       sinCamaras: sinCamaras,
       puestos: {...puestos.keys},
       zonas: {for (final z in zonas) z.first as String},
-      recorridos: {for (final r in recorridos.entries) r.key: r.value.$1},
+      plano: _plano(escena),
       medidas: [
         for (final d in _lista(medidas['datos'], 'medidas'))
           () {
@@ -346,20 +368,31 @@ class _Lector {
     );
   }
 
-  (RecorridoSitio, Map<String, Object?>) _recorrido(Map r) {
-    final puntos = _cada(r['puntos'], 'recorridos', (p) {
-      final l = _lista(p, 'recorridos', son: 3);
-      return [_texto(l[0], 'recorridos'), ..._en(l[1], l[2], 'recorridos')];
-    });
-    if (puntos.isEmpty) _mal('recorridos');
-    final camino = _camino(r['camino'], 'recorridos');
-    var metros = 0.0;
-    for (var i = 1; i < camino.length; i++) {
-      metros += math.sqrt(math.pow(camino[i][0] - camino[i - 1][0], 2) + math.pow(camino[i][1] - camino[i - 1][1], 2));
-    }
-    return (
-      RecorridoSitio([for (final p in puntos) p[0] as String], metros),
-      {'puntos': puntos, 'camino': camino, 'ruta': r['ruta'] == null ? camino : _camino(r['ruta'], 'recorridos')},
+  /// Por dónde pasa la ronda, solo para saber qué calles quedan sin cámara ni ronda. Los puntos del recorrido son los de la base, y su línea
+  /// la calcula `Caminos`: un modelo cargado antes trae los suyos, y ya no se leen.
+  List<List<double>>? _ruta(Map r) => switch (r['ruta'] ?? r['camino']) { null => null, final v => _camino(v, 'recorridos') };
+
+  /// Lo mismo que se le manda a la escena, para caminar por él.
+  PlanoSitio _plano(Map<String, Object?> e) {
+    Lugar en(Object? p) => ((p! as List)[0] as double, (p as List)[1] as double);
+    List<Lugar> camino(Object? l) => [for (final p in l! as List) en(p)];
+    final orillas = [for (final s in e['suelo']! as List) ...camino((s as Map)['borde'])];
+    final xs = [for (final p in orillas) p.$1], zs = [for (final p in orillas) p.$2];
+    return PlanoSitio(
+      origen: (_ox, _oz),
+      giro: (e['origen']! as Map)['giro'] as double,
+      calles: [
+        for (final c in e['calles']! as List) camino((c as List)[1]),
+        if (e['puente'] case final Map p) camino(p['camino']),
+      ],
+      edificios: [
+        for (final c in e['casas']! as List)
+          if (c case [final double x, final double z, final double w, final double d, final double g]) (centro: (x, z), ancho: w, fondo: d, giro: g),
+        for (final n in e['naves']! as List)
+          if (n case {'x': final double x, 'z': final double z, 'ancho': final double w, 'largo': final double d, 'giro': final double g})
+            (centro: (x, z), ancho: w, fondo: d, giro: g),
+      ],
+      caja: (x0: xs.reduce(math.min), x1: xs.reduce(math.max), z0: zs.reduce(math.min), z1: zs.reduce(math.max)),
     );
   }
 

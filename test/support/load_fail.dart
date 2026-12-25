@@ -45,7 +45,7 @@ Map<String, Object?> healthy() => {
       },
       'sites': [site],
       'site_posts': [
-        {'id': 'p1', 'name': 'Garita', 'guards_required': 1, 'guards_on_duty': 1, 'days': [1, 2, 3, 4, 5, 6, 7]},
+        {'id': 'p1', 'name': 'Garita', 'guards_required': 1, 'days': [1, 2, 3, 4, 5, 6, 7]},
       ],
       'supervisor_sites': [
         {'supervisor_id': 'u2', 'site_id': 's1'},

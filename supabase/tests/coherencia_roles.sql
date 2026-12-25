@@ -10,6 +10,7 @@
 --   "PENDIENTE"  = falla REAL ya conocida, con su referencia. No rompe el chequeo. Cuando un PR la arregle, la línea pasa
 --                  a "FALLA: ya funciona..." a propósito: ese PR debe cambiar pend(...) por t(...) para que quede vigilada.
 -- Datos propios; se deshace sola (termina con el INFORME).
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_client uuid default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();

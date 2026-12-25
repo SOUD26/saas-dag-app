@@ -75,6 +75,20 @@ void main() {
     }
   });
 
+  test('C124 editar recorridos: salen las tres suyas, y ninguna otra que escriba', () async {
+    for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings']) {
+      await pasa('POST', '$rest/rpc/$f');
+      await corta('GET', '$rest/rpc/$f');
+    }
+    for (final f in ['patrol_point_locate', 'patrol_regenerate_code', 'patrol_record', 'save_site_survey', 'save_patrol_points_todos']) {
+      await corta('POST', '$rest/rpc/$f');
+    }
+    for (final m in ['POST', 'PATCH', 'PUT', 'DELETE']) {
+      await corta(m, '$rest/patrol_points?id=eq.1');
+      await corta(m, '$rest/patrol_settings?site_id=eq.1');
+    }
+  });
+
   test('M5c de `survey` solo sale el modelo, con su renglón exacto y solo de los sitios', () async {
     await pasa('GET', '$rest/sites?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}&id=in.(s)');
     for (final s in ['survey', 'id,survey', 'id,updated_at,modelo:survey', 'id,survey->modelo', 'id,updated_at,modelo:survey->contactos', '$kColumnasDelModelo,survey', '$kColumnasDelModelo,name']) {

@@ -1,4 +1,4 @@
-// Vista de prueba, solo para mirar: lo que solo se puede ver en un navegador de verdad (docs/disenos/vista-de-prueba.md y
+// Vista de prueba: lo que solo se puede ver en un navegador de verdad (docs/disenos/vista-de-prueba.md y
 // docs/disenos/vista-en-maquetas.md). Corre sobre build/vista (ci/vista.sh) con las mismas cabeceras con que se publica.
 // No usa ninguna cuenta ni toca ninguna base: internet lo contesta `vista-falsos.js`, con los sitios inventados de `vista-modelos.js`.
 // Uso: node e2e/vista.js [carpeta de capturas] [solo los casos que contengan esto]
@@ -7,13 +7,13 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { servir } = require('./vista-servidor');
 const { LUGAR, CUADRO, mapaFalso, baseFalsa, guarda, sitio, en } = require('./vista-falsos');
-const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, lejos } = require('./vista-modelos');
+const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, lejos } = require('./vista-modelos');
 
 const RAIZ = path.resolve(__dirname, '../build/vista');
 const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
 const SOLO = process.argv[3];
 const A_LA_VEZ = 3;
-const SUENA = 'Vista de prueba: solo para mirar y no suena.';
+const SUENA = 'Vista de prueba: no suena.';
 const DEMO = 'Vista de prueba, Demo', CORTA = 'No suena. Emergencias: la app de siempre.';
 const SIN_MAPA = 'Este equipo no pudo abrir el mapa. La lista de sitios sigue completa.';
 const PUBLICO = 'Edificios del mapa público, con alturas aproximadas.';
@@ -35,9 +35,9 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   const caso = (nombre, hacer) => casos.push([nombre, hacer]);
 
   /** Una página nueva con todo lo que pidió anotado, y cuántas veces dibujó. */
-  async function abrir(ctxs, tamano, { mapa, base = demoFalsa(), sinWebgl } = {}) {
+  async function abrir(ctxs, tamano, { mapa, base = demoFalsa(), sinWebgl, agente } = {}) {
     const tel = tamano.width < 700;
-    const ctx = await navegador.newContext({ viewport: tamano, hasTouch: tel, isMobile: tel, deviceScaleFactor: 1, colorScheme: 'dark' }); // la vista sale en claro igual
+    const ctx = await navegador.newContext({ viewport: tamano, hasTouch: tel, isMobile: tel, deviceScaleFactor: 1, colorScheme: 'dark', ...(agente && { userAgent: agente }) }); // la vista sale en claro igual
     ctxs.push(ctx);
     const p = await ctx.newPage();
     p.pedidas = [];
@@ -1022,6 +1022,172 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       }
     });
   }
+
+  /** Lo que dice un QR, leído como lo leería un teléfono: el de la pantalla, tal cual se ve; el de la hoja, con la nitidez del papel. */
+  const leerQr = async (p, donde) => {
+    const imagen = (await donde.evaluate((e) => e.tagName)) === 'svg'
+      ? await donde.evaluate((e) => {
+        const c = e.cloneNode(true);
+        c.setAttribute('width', 600);
+        c.setAttribute('height', 600);
+        return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(c))}`;
+      })
+      : `data:image/png;base64,${(await donde.screenshot()).toString('base64')}`;
+    await p.addScriptTag({ path: require.resolve('jsqr') }).catch(() => p.evaluate(fs.readFileSync(require.resolve('jsqr'), 'utf8')));
+    return p.evaluate(async (de) => {
+      const i = new Image();
+      i.src = de;
+      await i.decode();
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      [c.width, c.height] = [i.width + 80, i.height + 80];
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(i, 40, 40);
+      return window.jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data ?? null;
+    }, imagen);
+  };
+  /** Con el sitio grande abierto, entra a editar el recorrido de ese guarda. */
+  const editarDe = async (p, nombre, tel) => {
+    await p.locator('.vm-sitio[data-k=ss1]').click();
+    await quieto(p);
+    await enEscena(p, nombre).click();
+    await p.getByRole('heading', { name: nombre, exact: true }).waitFor();
+    await quieto(p);
+    if (tel) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+    const boton = p.getByRole('button', { name: /^(Cambiar el|Crear su) recorrido$/ });
+    await bajarA(p, boton);
+    await boton.click();
+    await p.getByRole('heading', { name: 'Recorridos' }).or(p.getByText('Toque en el mapa el primer punto.')).first().waitFor();
+    await quieto(p);
+  };
+  const centro = async (que) => { const c = await que.boundingBox(); return [c.x + c.width / 2, c.y + c.height / 2]; };
+
+  for (const [equipo, tamano] of [['telefono', { width: 392, height: 800 }], ['pc', { width: 1280, height: 800 }]]) {
+    const tel = tamano.width < 700;
+    caso(`C136 ${equipo}: poner tres puntos tocando el mapa, arrastrar uno y guardar; lo guardado cae donde se tocó`, async (abre) => {
+      const base = demoEditable(), p = await abre(tamano, { base }), cuantos = () => p.locator('.vm-punto').count();
+      await entrar(p);
+      await editarDe(p, 'Hugo', tel); // Garita no tiene recorrido: empieza poniendo puntos
+      const toca = tel ? (x, y) => p.touchscreen.tap(x, y) : (x, y) => p.mouse.click(x, y);
+      exigir((await cuantos()) === 0, 'hay puntos de otro puesto en el mapa');
+      const caja = await p.locator('.vm').first().boundingBox(), alto = tel ? 330 : 500;
+      // Mover y acercar el mapa no pone puntos.
+      if (tel) {
+        await dedos(p, [[100, 300]], [[160, 340]]);
+        await dedos(p, [[120, 300], [220, 300]], [[100, 300], [240, 300]]);
+      } else {
+        await p.mouse.move(400, 400);
+        await p.mouse.down();
+        await p.mouse.move(460, 430, { steps: 6 });
+        await p.mouse.up();
+        await p.mouse.wheel(0, -100);
+      }
+      await quieto(p);
+      exigir((await cuantos()) === 0, 'mover o acercar el mapa puso un punto');
+      const medio = [caja.x + (tel ? caja.width : caja.width * .55) / 2, tel ? 260 : alto - 120];
+      const tocados = [[-70, -40], [60, -10], [-10, 70]].map(([x, y]) => [medio[0] + x, medio[1] + y]);
+      for (const [i, [x, y]] of tocados.entries()) {
+        await toca(x, y);
+        await p.waitForFunction((n) => document.querySelectorAll('.vm-punto').length === n, i + 1);
+        await p.waitForTimeout(350); // dos toques seguidos serían otra cosa
+      }
+      await quieto(p);
+      await foto(p, `${equipo}-11-poniendo`);
+      await p.getByRole('button', { name: 'Terminar de poner puntos' }).click();
+      await quieto(p);
+      const uno = p.locator('.vm-punto').nth(1);
+      for (const [i, q] of tocados.entries()) {
+        const [x, y] = await centro(p.locator('.vm-punto').nth(i));
+        // En el teléfono la ficha sube y el mapa se acomoda: ahí se compara entre ellos.
+        if (!tel) exigir(cerca(x, q[0], 6) && cerca(y, q[1], 6), `el punto ${i + 1} quedó en ${x}, ${y} y se tocó en ${q}`);
+      }
+      const [x, y] = await centro(uno), a = [x - 40, y + 30];
+      if (tel) await dedos(p, [[x, y]], [a]);
+      else { await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(...a, { steps: 8 }); await p.mouse.up(); }
+      await quieto(p);
+      const [x2, y2] = await centro(uno);
+      exigir(cerca(x2, a[0], 6) && cerca(y2, a[1], 6), `se soltó en ${a} y quedó en ${x2}, ${y2}`);
+      await p.getByRole('textbox', { name: /Nombre del punto/ }).or(p.locator('input')).first().waitFor();
+      await foto(p, `${equipo}-11-punto-abierto`);
+      const antes = await lugares(p);
+      await p.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await p.locator('flt-semantics').getByText('Guardado. 3 puntos en Garita.').first().waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-11-guardado`);
+      const van = base.guardados.at(-1).filter((q) => q.post_id === 'p1');
+      exigir(base.guardados.length === 1 && van.length === 3 && van.every((q) => Math.abs(q.map_lat - LUGAR.lat) < .01), 'no se mandaron los tres con su coordenada');
+      exigir(base.guardados[0].filter((q) => 'map_lat' in q).length === 3, 'se mandó el lugar de un punto que nadie movió');
+      // Lo que volvió de la base se dibuja en el mismo lugar que se dejó.
+      const despues = await lugares(p);
+      for (const k of ['p0', 'p1', 'p2']) exigir(cerca(antes[k][0], despues[k][0], 3) && cerca(antes[k][1], despues[k][1], 3), `${k} se corrió al guardar`);
+      exigir(p.errores.length === 0, `errores: ${p.errores.join('; ')}`);
+    });
+
+    caso(`C137 ${equipo}: cada QR en pantalla y en la hoja da el código de su punto, con el aviso de que son de prueba`, async (abre) => {
+      const p = await abre(tamano, { base: demoEditable() }), codigos = [0, 1, 2, 3, 4, 5, 6].map((n) => `DAG1:codigo-r0-${n}`);
+      await p.context().addInitScript(() => { window.print = () => { window.impreso = true; }; });
+      await entrar(p);
+      await editarDe(p, 'Noemí', tel);
+      if (tel) await p.getByRole('button', { name: 'Subir la ficha' }).click().catch(() => {});
+      const ver = p.getByRole('button', { name: 'Ver los QR para imprimir' });
+      await bajarA(p, ver);
+      await ver.click();
+      await p.getByText('Son de prueba. No los pegue en un sitio real: ahí no sirven.').waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-12-qr`);
+      const qr = p.getByRole('img', { name: /^QR de / }).first();
+      await bajarA(p, qr);
+      exigir((await leerQr(p, qr)) === codigos[0], 'el QR de la pantalla no se lee o es de otro punto');
+      const imprimir = p.getByRole('button', { name: 'Imprimir', exact: true });
+      await p.mouse.wheel(0, -3000);
+      await quieto(p);
+      const [hoja] = await Promise.all([p.waitForEvent('popup'), imprimir.click()]);
+      await hoja.locator('h1').waitFor();
+      exigir(await hoja.evaluate(() => window.impreso === true), 'la hoja no se mandó a imprimir');
+      const dibujos = hoja.locator('svg');
+      exigir((await dibujos.count()) === 7, 'en la hoja no salen los siete');
+      exigir((await hoja.getByText('Son de prueba. No los pegue en un sitio real: ahí no sirven.').count()) === 8, 'falta el aviso en la hoja o en algún QR');
+      await hoja.screenshot({ path: path.join(CAPTURAS, `${equipo}-12-hoja.png`), fullPage: true });
+      for (const i of codigos.keys()) exigir((await leerQr(p, dibujos.nth(i))) === codigos[i], `el QR ${i + 1} de la hoja no se lee o es de otro punto`);
+    });
+  }
+
+  caso('C137 en el APK no sale Imprimir: dice dónde hacerlo', async (abre) => {
+    const p = await abre({ width: 392, height: 800 }, { base: demoEditable(), agente: 'Mozilla/5.0 (Linux; Android 14; Redmi; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130 Mobile Safari/537.36' });
+    await entrar(p);
+    await editarDe(p, 'Noemí', true);
+    const ver = p.getByRole('button', { name: 'Ver los QR para imprimir' });
+    await bajarA(p, ver);
+    await ver.click();
+    await p.getByText('Para imprimirlos, abra la vista en una computadora.').waitFor();
+    exigir((await p.getByRole('button', { name: 'Imprimir', exact: true }).count()) === 0, 'sale un botón que ahí no sirve');
+  });
+
+  caso('C138 atrás con cambios sin guardar pregunta; sin cambios, sale', async (abre) => {
+    const base = demoEditable(), p = await abre(PC, { base });
+    await entrar(p);
+    await editarDe(p, 'Noemí', false);
+    await p.evaluate(() => vistaAtras());
+    await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
+    const boton = p.getByRole('button', { name: 'Cambiar el recorrido' });
+    await bajarA(p, boton);
+    await boton.click();
+    await quieto(p);
+    await p.locator('.vm-punto').nth(2).click();
+    await p.getByRole('button', { name: 'Pasa antes' }).click();
+    await p.evaluate(() => vistaAtras()); // cierra el punto
+    await p.evaluate(() => vistaAtras());
+    await p.getByText('Tiene cambios sin guardar.').waitFor();
+    await foto(p, 'pc-13-sin-guardar');
+    await p.getByRole('button', { name: 'Seguir editando' }).click();
+    await p.getByRole('button', { name: 'Guardar', exact: true }).waitFor();
+    await p.evaluate(() => vistaAtras());
+    // Hasta que se vea la pregunta, "Salir sin guardar" es el botón de abajo, y en su lugar aparece "Seguir editando".
+    await p.getByRole('button', { name: 'Seguir editando' }).waitFor();
+    await p.getByRole('button', { name: 'Salir sin guardar' }).click();
+    await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
+    exigir(base.guardados.length === 0, 'se guardó algo que se descartó');
+  });
 
   // De a tres: cada caso tiene sus propias páginas y no comparte nada.
   const fila = casos.filter(([n]) => !SOLO || n.includes(SOLO));

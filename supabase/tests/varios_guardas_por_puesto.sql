@@ -1,6 +1,7 @@
 -- Prueba: varios guardas por puesto (cupo), reemplazo visible y "Cambiar de puesto".
 -- Reproduce el caso real (2026-12-12): un segundo guarda recibió "Garita principal" y borró en silencio al primero.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$
