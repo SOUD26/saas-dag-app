@@ -35,6 +35,8 @@ module.exports = async (aud) => {
   await paso('254-5a El supervisor entra en el APK y abre su sitio: los números de emergencia, en el orden de la empresa', [], async () => {
     t.entrar(yoSup.email); t.ver('PRUEBA Pendientes', 60);
     t.maestro('- scrollUntilVisible: { element: "(?s).*Abrir el sitio.*", timeout: 60000 }\n- tapOn: "(?s).*Abrir el sitio.*"'); await dormir(5000);
+    // Las pestañas de la ficha se deslizan de lado: "Configuración" es la última y puede no caber.
+    t.maestro('- scrollUntilVisible: { element: "(?s)Configuración.*", direction: RIGHT, timeout: 30000 }\n- tapOn: "(?s)Configuración.*"'); await dormir(2000);
     t.maestro('- scrollUntilVisible: { element: "(?s).*Números de emergencia.*", timeout: 60000 }\n- tapOn: "(?s).*Números de emergencia.*"'); await dormir(4000);
     t.foto('254-5a-ficha-del-sitio');
     return enOrden('Ficha del sitio');

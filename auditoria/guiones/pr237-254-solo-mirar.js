@@ -1,0 +1,40 @@
+// PR 237 y 254 en la copia de Seguridad Guatemala, SOLO LECTURA: lo que ya existía de antes. El administrador ve la lista de
+// alertas, los contadores por color son los de la base, un caso viejo de "Puesto sin guarda" conserva su historial, y el
+// personal y los clientes salen de la A a la Z. Lo que escribe se prueba aparte, en una base nueva (auditoria/locales).
+module.exports = async (aud) => {
+  const { ui } = aud; let mal = 0;
+  const paso = async (n, p, f) => { try { const r = await f(); aud.anota(`- ✅ ${n}${r ? ` — ${r}` : ''}`); } catch (e) { mal++; aud.anota(`- ❌ ${n}: ${String(e.message).slice(0, 400)}`); } await aud.captura(p, n.slice(0, 40).replace(/[^\wáéíóúñ-]+/gi, '-')); };
+  const yo = await aud.comoPersona('company_admin', 'sg');
+  const adm = await aud.entrar('company_admin', 'sg');
+  await adm.page.setViewportSize({ width: 1280, height: 1800 });
+  await ui.tap(adm, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
+  await paso('1 Alertas: lista y contadores por color', adm, async () => {
+    await ui.tap(adm, /^Alertas/, { wait: 6000 });
+    const t = await ui.see(adm, /Rojas \(\d+\)/, { timeout: 30000 });
+    const ve = Object.fromEntries([...t.matchAll(/(Rojas|Naranjas|Amarillas) \((\d+)\)/g)].map((m) => [m[1], Number(m[2])]));
+    const abiertas = await yo.get(`alerts?company_id=eq.${yo.company_id}&case_state=neq.closed&reviewed_at=is.null&select=severity,kind`);
+    const n = (s) => abiertas.filter((a) => a.severity === s).length;
+    return `pantalla ${JSON.stringify(ve)} · base sin cerrar ni revisar: rojas ${n('red')}, naranjas ${n('orange')}, amarillas ${n('yellow')}`;
+  });
+  await paso('2 Caso viejo de Puesto sin guarda con su historial', adm, async () => {
+    const viejas = await yo.get(`alerts?company_id=eq.${yo.company_id}&title=ilike.*sin guarda*&order=created_at.asc&limit=5&select=id,title,kind,created_at,case_state`);
+    if (!viejas.length) throw new Error('la copia no tiene ninguna alerta vieja de ese tipo');
+    await ui.tap(adm, /^Expedientes/, { wait: 6000 });
+    await ui.tapText(adm, /[Ss]in guarda/, { wait: 5000 });
+    return `${viejas.length} viejas en la base, la primera ${viejas[0].created_at.slice(0, 10)} · se ve: ${(await ui.text(adm)).replace(/\s+/g, ' ').slice(0, 300)}`;
+  });
+  for (const [n, tab, consulta, col] of [
+    ['3 Personal de la A a la Z', /^Personal/, `profiles?company_id=eq.${yo.company_id}&role=eq.guard&active=is.true&select=full_name`, 'full_name'],
+    ['4 Clientes de la A a la Z', /^Clientes/, `clients?company_id=eq.${yo.company_id}&select=name`, 'name'],
+  ]) await paso(n, adm, async () => {
+    await adm.page.reload(); await ui.see(adm, /Sitios/, { timeout: 60000 }); await ui.tap(adm, tab, { wait: 6000 });
+    const nombres = [...new Set((await yo.get(consulta)).map((x) => x[col]))]; const t = await ui.text(adm);
+    const vistos = nombres.filter((x) => t.includes(x)).sort((a, b) => t.indexOf(a) - t.indexOf(b));
+    const orden = [...vistos].sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+    if (vistos.length < 2) return `solo ${vistos.length} a la vista: no alcanza para ver un orden`;
+    if (vistos.join('|') !== orden.join('|')) throw new Error(`${vistos.length} a la vista y no van de la A a la Z`);
+    return `${vistos.length} nombres, en orden`;
+  });
+  aud.anota(`\n**${4 - mal} bien, ${mal} mal.**`);
+  if (mal) process.exitCode = 1;
+};
