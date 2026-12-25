@@ -7,12 +7,17 @@
 349 quien_va_en_camino.sql
 278 puesto_vacio_siempre_tiene_alerta.sql
 186 dos_conexiones/dos_envios_misma_persona.sh
+152 hecho_antes_y_despues.sql
 124 dos_conexiones/abrir_caso_a_la_vez.sh
 118 dos_conexiones/orden_de_candados.sh
 117 turno_doble_y_supervisor_cubre.sql
 112 dos_conexiones/recibir_y_quitar_del_sitio.sh
+75 dos_conexiones/publicar_con_gente_adentro.sh
 60 dos_conexiones/candado_del_puesto.sh
 54 dos_conexiones/panico_con_la_base_ocupada.sh
 54 dos_conexiones/sos_nunca_espera.sh
+34 dos_conexiones/mismo_aviso_a_la_vez.sh
+33 dos_conexiones/numero_ocupado.sh
 28 llegada_con_qr.sql
+26 dos_conexiones/hecho_con_la_tabla_ocupada.sh
 25 cubrir_al_azar.sql
