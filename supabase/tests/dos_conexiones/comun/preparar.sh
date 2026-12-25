@@ -17,3 +17,6 @@ copia() {  # nombre, archivos
   done
 }
 r=""; t() { if [ "$2" = "1" ]; then r="$r"$'\n'"$1: ok"; else r="$r"$'\n'"$1: FALLA"; fi; }
+# La hora en milisegundos, para medir cuánto tarda algo. No con "date +%3N": en las máquinas de GitHub (Ubuntu 26.04) esas tres cifras no son
+# los milisegundos, y una espera de 2 segundos salía medida entre 1,2 y 2,9.
+ms() { local t="${EPOCHREALTIME/[^0-9]/}"; echo "${t%???}"; }

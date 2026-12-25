@@ -33,7 +33,6 @@ haz() { b -v s="$1" <<< "select prueba.haz(:'s');" > /dev/null; }
 dijo() { b -c "select contesta from prueba.pasos order by n desc limit 1"; }
 uno() { [ "$(b -c "select ($1)::int")" = 1 ] && echo 1; }
 hay() { b -c "select string_agg(kind || ' ' || coalesce('#' || case_no, 'sin número') || ' ' || case_state, ', ' order by created_at, title collate \"C\") from public.alerts"; }
-ms() { date +%s%3N; }
 # Hace la orden y dice cuánto tardó, medido afuera (tardo) y por la propia base (base). Si la espera no dura lo que debe, el renglón dice además
 # con qué error se quedó sin número: private.alert_number atrapa cualquiera, y sin ese dato no se sabe si fue la espera u otra falla.
 mide() {

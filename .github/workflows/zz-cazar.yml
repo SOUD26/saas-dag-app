@@ -1,5 +1,5 @@
 name: zz-cazar
-# TEMPORAL: repite C29 y C30 para ver con qué error dejan de esperar. Se borra antes de fusionar.
+# TEMPORAL: qué dice "date +%3N" en esta máquina. Se borra antes de fusionar.
 on:
   pull_request:
     branches: [app-login]
@@ -8,21 +8,7 @@ permissions:
 jobs:
   cazar:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8] }
-    services:
-      postgres:
-        image: postgres:16
-        env: { POSTGRES_PASSWORD: prueba }
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
     steps:
-      - uses: actions/checkout@v4
-      - env:
-          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
-        run: bash cazar.sh
-      - if: always()
-        run: docker logs $(docker ps -q | head -1) 2>&1 | grep -iE "still waiting|deadlock|lock timeout|clock|canceling" | tail -150
+      - run: |
+          date --version | head -1; bash --version | head -1
+          for i in $(seq 12); do echo "nano $(date +'%N 3N=%3N')  EPOCH $EPOCHREALTIME"; sleep 0.13; done
