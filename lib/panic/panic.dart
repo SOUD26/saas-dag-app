@@ -650,7 +650,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
       // la columna `closed_at`.
       // El SOS de un guarda que no está de turno: al supervisor le toca cuando el servidor lo dice (cubre monitoreo, o
-      // ya subió a los supervisores). Solo se pregunta si hay alguno de esos en la lista.
+      // no hay nadie de monitoreo conectado). Solo se pregunta si hay alguno de esos en la lista.
       final list = List<Map<String, dynamic>>.from(rows as List);
       Set<String>? offDutyMine;
       if (widget.profile.role == AppRole.supervisor) {

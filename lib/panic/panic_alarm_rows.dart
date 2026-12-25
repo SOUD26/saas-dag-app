@@ -13,7 +13,7 @@ bool panicIsOwn(Map<String, dynamic> e, String? me) => me != null && e['sender_i
 /// - [adminWave]: a la administración solo le toca cuando el servidor lo subió (`escalated_at`).
 /// - [offDutyMine]: el SOS de un guarda que no está de turno le toca al supervisor solo si el servidor dice que le
 ///   toca (`public.panic_off_duty_mine`: la misma audiencia del aviso). La app no vuelve a decidirlo por el rol: el
-///   supervisor que cubre monitoreo lo recibe desde el primer segundo; los demás, cuando sube a los supervisores.
+///   supervisor que cubre monitoreo lo recibe desde el primer segundo; los demás, cuando no hay nadie de monitoreo conectado.
 ///   `null` = no se pregunta (monitoreo y administración, que siguen con sus reglas de arriba).
 List<Map<String, dynamic>> panicAlarmRows(
   Iterable<Map<String, dynamic>> rows, {

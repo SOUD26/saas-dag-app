@@ -577,13 +577,13 @@ async function escribir(p, textoNota) {
       await sup.page.waitForTimeout(45000);
       const pantalla = await ui.text(sup);
       if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
-        const e = new Error('Al supervisor le salió la alarma del SOS de un guarda fuera de turno antes de que subiera a los supervisores');
+        const e = new Error('Al supervisor le salió la alarma del SOS de un guarda fuera de turno habiendo alguien de monitoreo conectado');
         e.screen = pantalla;
         throw e;
       }
       await ui.screenshot(sup, '10e-pidio-ayuda-supervisor-solo-franja');
       const [ahora] = await api.rest('admin', `panic_events?id=eq.${p5}&select=supervisors_at,escalated_at`);
-      if (ahora.supervisors_at || ahora.escalated_at) throw new Error('Con monitoreo mirando, el SOS subió antes de los 2 minutos: ' + JSON.stringify(ahora));
+      if (ahora.supervisors_at || ahora.escalated_at) throw new Error('Con monitoreo mirando, el SOS les sonó a los supervisores o a la administración antes de los 5 minutos: ' + JSON.stringify(ahora));
       // Monitoreo lo atiende y la administración cierra el caso.
       await api.rpc('monitoreo', 'attend_panic', { p_id: p5 });
       const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p5}&select=id,detail`);

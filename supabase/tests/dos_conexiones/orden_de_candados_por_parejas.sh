@@ -5,6 +5,8 @@
 # NUNCA se esperen entre sí. Un "deadlock detected" le sale a una persona como error técnico y su cambio se pierde.
 # Cuenta dos cosas: lo que recibió cada persona y el contador de la propia base (pg_stat_database.deadlocks), que ve
 # también los choques que un disparador atrapa y solo anota.
+# Casos de docs/disenos/candado-del-puesto.md: C117 (la matriz), C118 (una puerta nueva que falte), C132 y C137 (el latido que marca una
+# llegada, con su resultado) y C141 (las parejas de las dos excepciones).
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
 #   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto;
@@ -149,12 +151,21 @@ pareja() {  # a, b, cruces, estricto (vacío = apagado)
   hechas=$((hechas+1)); cruces_total=$((cruces_total+n))
   if [[ " ${EXCEPCION//$'\n'/ } " =~ \ $1:$2:[0-9]+:${4:-}\  && -n "${4:-}" ]]; then
     local v; v="$(q -c "select count(*) from public.shift_events e join cruces.caso c on c.s = e.site_id and c.pareja = '$p' and c.sup2 = e.covered_by where e.event = 'covered' and private.cover_open(e.id)")"
-    r="$r"$'\n'"$p: EXCEPCIÓN escrita en el diseño, $d choques en $n cruces ($s los recibió una persona)"
+    r="$r"$'\n'"C141 $p: EXCEPCIÓN escrita en el diseño, $d choques en $n cruces ($s los recibió una persona)"
     [ "$4" = numera_sup ] && r="$r; en $v la cobertura no terminó"
     d=0; s=0
   fi
   [ -n "${DETALLE:-}" ] && { echo "-- $p: choques $d"; sort "$TMP/a" | uniq -c | sed "s/^/   $1: /"; sort "$TMP/b" | uniq -c | sed "s/^/   $2: /"; }
   if [ "$d" != 0 ] || [ "$s" != 0 ]; then malas=$((malas+1)); r="$r"$'\n'"$p: FALLA $d choques en $n cruces ($s los recibió una persona)"; fi
+  # C132 y C137: además de no chocar, el resultado. Quien reporta su ubicación queda en un solo puesto o en ninguno, y el latido se guardó.
+  local caso=""; case "$1:$2:${4:-}" in cambia_sitio:latido_cubre:|se_va:latido_cubre:) caso=C132;; recibe:latido:|manda:latido:|apagar:latido:) caso=C137;; esac
+  if [ -n "$caso" ]; then
+    local dobles sin=0
+    dobles="$(q -c "select count(*) from (select c.i, g.guard_id from cruces.caso c join public.site_posts sp on sp.site_id in (c.s, c.s2) cross join lateral private.post_guards(sp.id) g where c.pareja = '$p' and g.counts and g.guard_id in (c.sup, c.beto) group by 1, 2 having count(*) > 1) x")"
+    [ $caso = C137 ] && sin="$(q -c "select count(*) from cruces.caso c where c.pareja = '$p' and not exists (select 1 from public.guard_presence g where g.guard_id = c.beto and g.last_beat_at > now() - interval '5 minutes')")"
+    if [ "$dobles$sin" = 00 ]; then r="$r"$'\n'"$caso $p: nadie queda en dos puestos$([ $caso = C137 ] && echo " y los $n latidos quedan guardados"): ok"
+    else malas=$((malas+1)); r="$r"$'\n'"$caso $p: en dos puestos $dobles, latidos perdidos $sin: FALLA"; fi
+  fi
   # Los casos usados se apagan, para que los relojes de la pareja siguiente no los recorran.
   q -c "set session_replication_role = replica" -c "update public.sites set active = false where company_id in (select co from cruces.caso where pareja = '$p')" \
     -c "update public.shifts set cancelled = true where company_id in (select co from cruces.caso where pareja = '$p')" \
@@ -183,7 +194,7 @@ else
   wait "${pids[@]}"
   for j in 0 1 2 3 4 5 6 7 8 9; do
     psql "$ADM" -qAt -c "drop database if exists cruces_$j with (force)" >/dev/null 2>&1
-    r="$r$(grep -E ": FALLA|: EXCEPC|^-- |^   " "$TMP/parte$j" | sed '1s/^/\n/')"
+    r="$r$(grep -E ": FALLA|: EXCEPC|^C1[0-9]+ |^-- |^   " "$TMP/parte$j" | sed '1s/^/\n/')"
     read -r h c m <<<"$(sed -n 's/^HECHAS //p' "$TMP/parte$j")"
     # Una parte que no llegó a su final cuenta como falla: nunca un verde por parejas que no se cruzaron.
     [ -n "${m:-}" ] || { r="$r"$'\n'"parte $j: FALLA no terminó"; h=0; c=0; m=1; }
