@@ -2,9 +2,9 @@ import 'package:saas_dag_app/screens/admin/admin_data.dart';
 
 /// Una fila de `shift_log`, como la manda la base.
 Map<String, Object?> shiftRow(String id, DateTime from, DateTime to,
-        {String guard = 'g1', String site = 's1', bool cancelled = false, DateTime? arrived, String? status}) =>
+        {String guard = 'g1', String site = 's1', String company = 'c1', bool cancelled = false, DateTime? arrived, String? status}) =>
     {
-      'shift_id': id, 'company_id': 'c1', 'site_id': site, 'guard_id': guard,
+      'shift_id': id, 'company_id': company, 'site_id': site, 'guard_id': guard,
       'starts_at': from.toIso8601String(), 'ends_at': to.toIso8601String(),
       'grace_minutes': 10, 'cancelled': cancelled, 'arrived_at': arrived?.toIso8601String(),
       'status': status ?? (cancelled ? 'cancelado' : arrived != null ? 'a_tiempo' : 'programado'),
@@ -12,9 +12,13 @@ Map<String, Object?> shiftRow(String id, DateTime from, DateTime to,
 
 AShift shiftOf(Map<String, Object?> row) => AShift.fromRow(row);
 
-/// Lo que hace la base con la consulta: aplica sus filtros de hora, su orden y su tope (Supabase no entrega más de 1.000).
+/// Lo que hace la base con la consulta: aplica sus filtros de empresa, guarda y hora, su orden y su tope (Supabase no entrega más de 1.000).
 List<Map<String, Object?>> answerShifts(Uri u, List<Map<String, Object?>> rows) {
   bool passes(Map<String, Object?> r) {
+    for (final col in const ['company_id', 'guard_id']) {
+      final f = u.queryParameters[col];
+      if (f != null && f != 'eq.${r[col]}') return false;
+    }
     for (final col in const ['starts_at', 'ends_at']) {
       final v = DateTime.parse(r[col]! as String);
       for (final f in u.queryParametersAll[col] ?? const <String>[]) {

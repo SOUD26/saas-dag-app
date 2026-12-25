@@ -392,6 +392,16 @@ enum AdminPart {
   final String label;
 }
 
+/// Lo que le falta a un sitio: sale contado en el Panel y, al tocar la tarjeta, Sitios muestra solo esos.
+enum SiteGap {
+  guards('sin guardas'),
+  supervisor('sin supervisor'),
+  check('ningún guarda verificó en turnos de hoy');
+
+  const SiteGap(this.label);
+  final String label;
+}
+
 class AdminData {
   AdminData({
     required this.companyId,
@@ -583,7 +593,22 @@ class AdminData {
     return sites.where((s) => s.active && s.approved && !covered.contains(s.id)).toList();
   }
 
-  List<ASite> get sitesWithoutCheckToday => sitesWithoutCheck(ShiftDay.today());
+  /// Sitios activos con un faltante, y si se sabe con certeza. Única respuesta para el Panel y para la lista de Sitios.
+  /// Lo que se alcanzó a ver se cuenta; una lista vacía solo quiere decir "ninguno" cuando [known] es verdadero.
+  ({List<ASite> sites, bool known}) sitesMissing(SiteGap gap) {
+    final live = sites.where((s) => s.active && s.approved);
+    switch (gap) {
+      case SiteGap.guards:
+        return (sites: live.where((s) => guardsAt(s.id).isEmpty).toList(), known: true);
+      case SiteGap.supervisor:
+        final covered = {for (final v in supAssign.values) ...v};
+        final seen = partAt(AdminPart.supervisors) != null;
+        final out = seen ? live.where((s) => !covered.contains(s.id)).toList() : const <ASite>[];
+        return (sites: out, known: out.isNotEmpty || fresh(AdminPart.supervisors));
+      case SiteGap.check:
+        return (sites: checksKnown ? sitesWithoutCheck(ShiftDay.today()) : const [], known: checksKnown);
+    }
+  }
 
   /// Sin los turnos no se sabe quién sigue desde anoche: "nadie verificó" sería falso.
   bool get checksKnown => fresh(AdminPart.shifts);
