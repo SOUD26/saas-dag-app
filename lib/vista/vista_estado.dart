@@ -6,16 +6,16 @@ import 'package:flutter/material.dart' show Color;
 import '../theme.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
-import 'ejemplo.dart';
-import 'muestra.dart';
 import 'vista_datos.dart';
+import 'vista_fotos.dart';
+import 'vista_modelo.dart' show FallaModelo;
 
 /// Último día de la vista de prueba (docs/disenos/vista-de-prueba.md, "Cómo se acaba"). Alargarlo pide cambiar el diseño.
 final kVistaTermina = DateTime(2027, 2, 28);
 
 const kCadaCuanto = Duration(seconds: 60);
 
-enum PasoVista { portada, entrar, cargando, sinRespuesta, rechazo, tablero, termino }
+enum PasoVista { entrar, cargando, sinRespuesta, rechazo, tablero, termino }
 
 /// Colores de las personas: los cuatro del diseño y cuatro más. Ninguno es de estado (rojo, naranja, amarillo, verde) ni de
 /// entrada (verde, rojo, azul). Con más guardas que colores se repiten: a cada uno lo distingue su nombre.
@@ -23,35 +23,25 @@ const kTintes = [
   Color(0xFF7C5CFC), Color(0xFF0F9DB8), Color(0xFFD6409F), Color(0xFFA0714F), Color(0xFF2E3A59), Color(0xFF8E7CC3), Color(0xFF5FA3B3), Color(0xFFCF7FB5), //
 ];
 
-/// Todo lo que la vista tiene cargado, y cuándo se borra. Cambiar de ejemplo a staging, de cuenta o de empresa pasa siempre
+/// Todo lo que la vista tiene cargado, y cuándo se borra. Cambiar de cuenta o de empresa pasa siempre
 /// por [_limpiar]: nada de lo anterior queda, ni una respuesta que llegue tarde ([_vuelta]).
 class VistaEstado extends ChangeNotifier {
-  VistaEstado({required this.servidor, this.ahora = DateTime.now, EjemploVista? ejemplo})
-      : ejemplo = ejemplo ?? EjemploVista(ahora: ahora) {
+  VistaEstado({required this.servidor, this.ahora = DateTime.now}) {
     if (_vencida) paso = PasoVista.termino;
     _oye = servidor.cerrada.listen((_) => _sesionCerrada());
     _reloj = Timer.periodic(kCadaCuanto, (_) => _pulso());
   }
 
   final ServidorVista servidor;
-  final EjemploVista ejemplo;
   final DateTime Function() ahora;
   late final StreamSubscription<void> _oye;
   late final Timer _reloj;
 
-  PasoVista paso = PasoVista.portada;
-  String? mensaje; // qué se le dice a la persona en la portada, la entrada o el rechazo
+  PasoVista paso = PasoVista.cargando;
+  String? mensaje; // qué se le dice a la persona en la entrada o el rechazo
   bool ocupado = false;
 
   VistaDatos? _datos;
-  bool get esEjemplo => _datos?.fuente is EjemploVista;
-
-  /// Lo que la base no guarda. Nulo en staging: ahí se dice, no se inventa.
-  MuestraVista? get muestra => _datos?.fuente.muestra;
-  MuestraSitio? get muestraSitio => muestra?.sitios[elegido];
-  MuestraPersona? persona(String guarda) => muestra?.personas[guarda];
-  String corto(SitioVista s) => muestra?.sitios[s.id]?.corto ?? s.nombre;
-
   Quien? quien;
   List<Empresa> empresas = const [];
   Empresa? empresa; // la que mira el súper admin
@@ -65,8 +55,27 @@ class VistaEstado extends ChangeNotifier {
 
   String? elegido;
   LoadState cargaFicha = LoadState();
-  List<String> falloFicha = const [];
+  Set<ParteFicha> falloFicha = const {};
   FichaVista ficha = FichaVista();
+  late final FotosVista fotos = FotosVista(notifyListeners);
+
+  /// Esa parte de la ficha llegó bien la última vez: solo entonces se puede leer "ninguno" o "no tiene".
+  bool confirmada(ParteFicha p) => !cargaFicha.waiting && !falloFicha.contains(p);
+
+  /// Lo que no se pudo actualizar de la ficha abierta: la de un guarda solo habla de su propia foto.
+  String? get faltaFicha {
+    final sin = [for (final g in sitio?.guardas ?? const <GuardaVista>[]) if ((_guarda == null || g.id == _guarda) && fotos.sinRespuesta(g.id)) g.nombre];
+    final partes = [
+      for (final p in ParteFicha.values) if (falloFicha.contains(p)) p.nombre,
+      if (sin.length == 1) _guarda == null ? 'la foto de ${sin.single}' : 'la foto',
+      if (sin.length > 1) '${sin.length} fotos',
+    ];
+    return partes.isEmpty ? null : partes.join(', ');
+  }
+
+  /// Quién reportó un incidente. Nulo si la base no dio su nombre.
+  String? autorDe(IncidenteVista i) =>
+      sitio?.guardas.where((g) => g.id == i.autorId).firstOrNull?.nombre ?? ficha.personas[i.autorId]?.nombre;
 
   String? _guarda; // a quién se le abrió la ficha, dentro del sitio elegido
   String? get guardaElegido => _guarda;
@@ -74,8 +83,10 @@ class VistaEstado extends ChangeNotifier {
   /// Nulo también cuando ya no está de turno: la ficha lo dice.
   GuardaVista? get guarda => sitio?.guardas.where((g) => g.id == _guarda).firstOrNull;
 
-  int? _marca; // la entrada o la cámara abierta; solo el ejemplo tiene
+  int? _marca; // la entrada o la cámara abierta del modelo del sitio
   int? get marca => _marca;
+  /// Qué parte de las calles tiene cámara, solo ronda, o nada, en porcentaje.
+  ({String sitio, List<int> partes})? vigila;
   bool ciegos = false; // se oscurece lo que nadie vigila
 
   /// En el teléfono, hasta dónde está subida la ficha: 0 abajo, 1 a la mitad, 2 arriba.
@@ -91,12 +102,20 @@ class VistaEstado extends ChangeNotifier {
 
   final Map<String, int> _tintes = {};
 
+  /// El color que da la muestra de su puesto, para el primero que esté en él.
+  final Map<String, Color> _fijos = {};
+
   /// El color de cada persona, el mismo en la escena y en la ficha. Se reparte una vez: actualizar no lo cambia.
   Color colorDe(String guarda) =>
-      persona(guarda)?.color ?? (_tintes.containsKey(guarda) ? kTintes[_tintes[guarda]! % kTintes.length] : AppColors.muted);
+      _fijos[guarda] ?? (_tintes.containsKey(guarda) ? kTintes[_tintes[guarda]! % kTintes.length] : AppColors.muted);
 
   void _repartirTintes() {
+    _fijos.clear();
     for (final s in sitios) {
+      final puestos = <String>{};
+      for (final g in s.guardas) {
+        if (s.muestraDe(g) case final m? when puestos.add(g.puesto)) _fijos.putIfAbsent(g.id, () => m.color);
+      }
       final usados = {for (final g in s.guardas) _tintes[g.id]};
       for (final g in s.guardas) {
         if (_tintes.containsKey(g.id)) continue;
@@ -137,7 +156,9 @@ class VistaEstado extends ChangeNotifier {
     carga = LoadState();
     conLugares = true;
     sitios = const [];
+    fotos.limpiar();
     _tintes.clear();
+    _fijos.clear();
     _limpiarFicha();
     Clock.setFromDb(null);
   }
@@ -147,7 +168,7 @@ class VistaEstado extends ChangeNotifier {
     _guarda = _marca = null;
     ciegos = false;
     cargaFicha = LoadState();
-    falloFicha = const [];
+    falloFicha = const {};
     ficha = FichaVista();
   }
 
@@ -162,24 +183,8 @@ class VistaEstado extends ChangeNotifier {
 
   // ─────────── De dónde salen los datos ───────────
 
-  void portada() {
-    if (_terminar()) return;
-    servidor.cerrar();
-    _datos = null;
-    _limpiar(PasoVista.portada);
-    notifyListeners();
-  }
-
-  Future<void> verEjemplo() async {
-    if (_terminar()) return;
-    servidor.cerrar();
-    _limpiar(PasoVista.cargando);
-    _datos = VistaDatos(ejemplo);
-    notifyListeners();
-    await _presentarse();
-  }
-
-  Future<void> verStaging() async {
+  /// Abre la vista: con la sesión guardada, directo en los sitios; si no, en la entrada.
+  Future<void> abrir() async {
     if (_terminar()) return;
     _limpiar(PasoVista.cargando);
     _datos = VistaDatos(servidor);
@@ -209,7 +214,6 @@ class VistaEstado extends ChangeNotifier {
   }
 
   Future<void> salir() async {
-    if (esEjemplo) return portada();
     _limpiar(PasoVista.cargando);
     notifyListeners();
     final v = _vuelta;
@@ -220,7 +224,7 @@ class VistaEstado extends ChangeNotifier {
   }
 
   void _sesionCerrada() {
-    if (_datos?.fuente is! ServidorVista) return;
+    if (_datos == null) return;
     _limpiar(PasoVista.entrar, mensaje: 'Su sesión se cerró. Entre otra vez.');
     notifyListeners();
   }
@@ -238,7 +242,7 @@ class VistaEstado extends ChangeNotifier {
         return _rechazar('Esta vista es para administrador, supervisor y monitoreo. Use la app de siempre.');
       }
       if (q == null || !q.activo || !q.puedeMirar) {
-        return _rechazar('Esta cuenta no está activa en la base de pruebas. Entre con otra o mire los datos de ejemplo.');
+        return _rechazar('Esta cuenta no está activa en la base de pruebas. Entre con otra.');
       }
       final lista = q.esSuper ? await datos.empresas() : const <Empresa>[];
       if (v != _vuelta) return;
@@ -291,10 +295,7 @@ class VistaEstado extends ChangeNotifier {
       final r = await datos.sitios(empresa: empresa?.id, antes: sitios);
       if (v != _vuelta) return;
       sitios = r.sitios;
-      if (muestra case final m?) {
-        final orden = [...m.sitios.keys];
-        sitios.sort((a, b) => orden.indexOf(a.id).compareTo(orden.indexOf(b.id)));
-      }
+      fotos.conservar({for (final s in sitios) for (final g in s.guardas) g.id});
       _repartirTintes();
       conLugares = r.conLugares;
       r.completo && r.conLugares ? carga.ok(now: ahora()) : carga.fail();
@@ -310,16 +311,27 @@ class VistaEstado extends ChangeNotifier {
     if (v == _vuelta) _enCurso = null;
   }
 
+  /// Por qué no se ve el modelo del sitio elegido.
+  FallaModelo? get fallaModelo => sitio?.falla;
+
+  /// Su teléfono reportó fuera del sitio: se dibuja afuera. Solo se sabe con la ficha del sitio cargada.
+  bool estaFuera(GuardaVista g) => ficha.reportes[g.id]?.fuera ?? false;
+
   Future<void> _cargarFicha() async {
     final id = elegido, datos = _datos, q = quien;
     if (id == null || datos == null || q == null) return;
     final v = _vuelta;
-    final r = await datos.ficha(id, q, antes: ficha);
+    final r = await datos.ficha(id, q, deTurno: [for (final g in sitio?.guardas ?? const <GuardaVista>[]) g.id], antes: ficha);
     if (v != _vuelta || id != elegido) return;
     ficha = r.ficha;
     falloFicha = r.fallo;
     r.fallo.isEmpty ? cargaFicha.ok(now: ahora()) : cargaFicha.fail();
     notifyListeners();
+    // La foto no detiene la actualización de lo demás.
+    fotos.traer({
+      for (final g in sitio?.guardas ?? const <GuardaVista>[])
+        if (ficha.personas.containsKey(g.id)) g.id: ficha.personas[g.id]?.foto,
+    }, datos.fuente.foto);
   }
 
   Future<void> elegir(String? id) async {
@@ -372,6 +384,18 @@ class VistaEstado extends ChangeNotifier {
       case 'nota':
         notaMapa = '$v';
         notifyListeners();
+      case 'sinModelo': // la escena no lo pudo dibujar
+        final datos = _datos;
+        if (datos == null) return;
+        sitios = datos.sinModelo(sitios, '$v');
+        _marca = null;
+        ciegos = false;
+        _repartirTintes();
+        notifyListeners();
+      case 'vigila': // cuánto se vigila lo calcula la escena, con la geometría del modelo
+        final [id, ...partes] = v as List;
+        vigila = (sitio: '$id', partes: [for (final p in partes) (p as num).round()]);
+        notifyListeners();
       case 'zona': // va a una parte del sitio: se cierra lo abierto y la ficha baja
         _guarda = _marca = null;
         hoja = 0;
@@ -379,7 +403,11 @@ class VistaEstado extends ChangeNotifier {
     }
   }
 
-  Future<void> reintentarFicha() => _cargarFicha();
+  /// Quien toca Reintentar espera también a las fotos; la actualización de cada minuto, no.
+  Future<void> reintentarFicha() async {
+    await _cargarFicha();
+    await fotos.terminar();
+  }
 
   void ponerMapaCompleto(bool v) {
     mapaCompleto = v;
@@ -390,12 +418,11 @@ class VistaEstado extends ChangeNotifier {
   /// Lo que cierra el botón atrás del teléfono o del navegador, de adentro hacia afuera. Nulo: no queda nada, y se sale de la vista.
   /// La sesión de una cuenta no se cierra así: para eso está "Salir".
   VoidCallback? get atras => switch (this) {
-        _ when const {PasoVista.entrar, PasoVista.rechazo, PasoVista.sinRespuesta}.contains(paso) => portada,
+        _ when paso == PasoVista.rechazo => salir,
         _ when paso != PasoVista.tablero => null,
         _ when conDetalle => () => elegirGuarda(null),
         _ when mapaCompleto => () => ponerMapaCompleto(false),
         _ when elegido != null => () => elegir(null),
-        _ when esEjemplo => salir,
         _ => null,
       };
 
@@ -414,7 +441,7 @@ class VistaEstado extends ChangeNotifier {
   void _pulso() {
     if (!_visible || paso == PasoVista.termino || _terminar()) return;
     if (paso != PasoVista.tablero) return;
-    if (!esEjemplo && _pulsos++ % 5 == 0) unawaited(servidor.verificar());
+    if (_pulsos++ % 5 == 0) unawaited(servidor.verificar());
     unawaited(cargar());
   }
 
@@ -422,10 +449,10 @@ class VistaEstado extends ChangeNotifier {
   void dispose() {
     _vuelta++;
     _reloj.cancel();
+    fotos.limpiar();
     unawaited(_oye.cancel());
     super.dispose();
   }
 }
 
-const kSinRespuesta =
-    'La base de pruebas no responde. No es su contraseña: intente en unos minutos o mire los datos de ejemplo.';
+const kSinRespuesta = 'La base de pruebas no responde. No es su contraseña: intente en unos minutos.';

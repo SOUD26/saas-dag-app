@@ -4,12 +4,16 @@ name: simulacro
 # PRUEBA en el STAGING (nunca en la base real: escribe turnos, pánicos y casos) y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
 # NO corre en los PR (Isaac, 2026-12-22): los frenaba en la fila y staging no tiene la migración del PR. En cada PR el mismo
 # recorrido lo hace `simulacro-local`, con base propia y la migración puesta. Aquí se mira de noche, con datos parecidos a los reales.
-# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 # Las capturas de cada paso quedan como archivo descargable (1 día).
+# De noche lo lanza `noche.yml`; la hora la decide ci/noche.sh.
 on:
-  schedule:
-    - cron: '0 7 * * *' # 01:00 hora de Guatemala
   workflow_dispatch:
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,6 +87,7 @@ jobs:
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'simulacro' || '' }}
         run: bash ci/fila-e2e.sh
 
       - uses: supabase/setup-cli@v1
@@ -90,12 +95,14 @@ jobs:
           version: 2.75.0
 
       - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: bash ci/staging-relojes.sh prender
 
       - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
@@ -104,6 +111,7 @@ jobs:
       # Se limpia justo antes de probar. El turno sin llegada lo carga el simulacro con las páginas ya abiertas;
       # el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min) y el simulacro lo espera.
       - name: Limpiar el escenario (PRUEBA Sitio B)
+        timeout-minutes: 3
         working-directory: e2e
         shell: bash # con pipefail: si setup.js falla, el paso falla (antes "| tee" lo escondía y el simulacro esperaba 14 min en vano)
         run: node setup.js | tee preparar.txt
@@ -133,6 +141,7 @@ jobs:
 
       # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       - name: Apagar los relojes del staging
+        timeout-minutes: 5
         if: always() && steps.fila.outcome == 'success'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}

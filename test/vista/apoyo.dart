@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,7 @@ import 'package:saas_dag_app/main_vista.dart';
 import 'package:saas_dag_app/vista/solo_mirar.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
+import 'package:saas_dag_app/vista/vista_fotos.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
@@ -20,6 +23,7 @@ class Nube {
   /// devolver un Future, para contestar tarde.
   static final Map<String, Object?> respuestas = {};
   static final List<String> pedidas = [];
+  static final List<Uri> direcciones = [];
 
   /// Rutas que contestan error 500, y `*` para todas.
   static final Set<String> caidas = {};
@@ -47,19 +51,21 @@ class Nube {
     await servidor.salir();
     servidor.cerrar();
     pedidas.clear();
+    direcciones.clear();
   }
 
   static int veces(String ruta) => pedidas.where((p) => p == ruta).length;
 
   static Future<http.Response> _contestar(http.Request q) async {
-    final ruta = q.url.path.replaceFirst('/rest/v1/', '').replaceFirst('/auth/v1/', 'auth/');
+    final ruta = q.url.path.replaceFirst('/rest/v1/', '').replaceFirst('/auth/v1/', 'auth/').replaceFirst('/storage/v1/object/', '');
     pedidas.add(ruta);
+    direcciones.add(q.url);
     http.Response dar(Object? v, int estado) => http.Response(jsonEncode(v), estado,
         headers: {'content-type': 'application/json; charset=utf-8'}, request: q);
     if (caidas.contains('*') || caidas.contains(ruta)) return dar({'message': 'caído'}, 500);
     var v = respuestas[ruta];
     if (v is Function) v = await v(q);
-    if (v is http.Response) return http.Response(v.body, v.statusCode, headers: v.headers, request: q);
+    if (v is http.Response) return http.Response.bytes(v.bodyBytes, v.statusCode, headers: v.headers, request: q);
     if (ruta == 'auth/token') return dar(v ?? _sesion(), 200);
     if (ruta == 'auth/user') return dar(v ?? _usuario, 200);
     if (ruta == 'auth/logout') return http.Response('', 204, request: q);
@@ -70,6 +76,30 @@ class Nube {
   static http.Response rechazo(int estado, String codigo) =>
       http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': codigo, 'msg': codigo}), estado,
           headers: {'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01'});
+
+  /// Lo que contesta el servidor de fotos por un archivo: una imagen de verdad, el rechazo medido en staging, o lo que sea.
+  static final foto = http.Response.bytes(
+      base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), 200,
+      headers: {'content-type': 'image/png'});
+
+  /// Una foto de ese ancho: así se sabe de quién es la que se dibujó.
+  static http.Response fotoDe(int ancho) {
+    final fila = (ancho * 3 + 3) & ~3; // BMP de 24 bits, un renglón
+    final b = ByteData(54 + fila)
+      ..setUint16(0, 0x424D)
+      ..setUint32(2, 54 + fila, Endian.little)
+      ..setUint32(10, 54, Endian.little)
+      ..setUint32(14, 40, Endian.little)
+      ..setUint32(18, ancho, Endian.little)
+      ..setUint32(22, 1, Endian.little)
+      ..setUint16(26, 1, Endian.little)
+      ..setUint16(28, 24, Endian.little);
+    return http.Response.bytes(b.buffer.asUint8List(), 200, headers: {'content-type': 'image/bmp'});
+  }
+
+  static http.Response sinFoto(int estado, String error) =>
+      http.Response(jsonEncode({'statusCode': '404', 'error': error, 'message': 'Object not found'}), estado,
+          headers: {'content-type': 'application/json'});
 
   static const _usuario = {
     'id': '00000000-0000-0000-0000-000000000001',
@@ -104,6 +134,7 @@ void contestar({
   Map<String, dynamic>? empresa,
   List<Map<String, dynamic>> sitios = const [],
   List<Map<String, dynamic>>? lugares,
+  Map<String, Object?> modelos = const {},
 }) {
   final e = empresa ?? empresaUno;
   Nube.respuestas['profiles'] = [
@@ -111,9 +142,20 @@ void contestar({
   ];
   // Copias nuevas en cada vuelta, como las de un servidor.
   Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s}];
-  Nube.respuestas['sites'] =
-      lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)];
+  darLugares(lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)], modelos);
 }
+
+/// `sites` contesta dos cosas: dónde está cada sitio, y el modelo de los que se le pidan.
+void darLugares(List<Map<String, dynamic>> lugares, [Map<String, Object?> modelos = const {}]) =>
+    Nube.respuestas['sites'] = (http.Request q) => q.url.queryParameters['select'] != kColumnasDelModelo
+        ? lugares
+        : [
+            for (final l in lugares)
+              if (q.url.queryParameters['id']!.contains('${l['id']}')) Respuesta.modelo('${l['id']}', modelos[l['id']], cambio: '${l['updated_at']}'),
+          ];
+
+/// Cuántas veces se pidió el modelo de algún sitio.
+int modelosPedidos() => Nube.direcciones.where((u) => u.queryParameters['select'] == kColumnasDelModelo).length;
 
 /// La vista completa, con su pantalla. [Nube.servidor] es el de todos.
 Future<VistaEstado> abrirVista(WidgetTester tester,
@@ -131,18 +173,31 @@ Future<VistaEstado> abrirVista(WidgetTester tester,
 }
 
 /// Deja correr lo que ya contestó, sin mover el reloj de los 60 s. La sesión de Supabase se abrió fuera del reloj de la prueba:
-/// sus respuestas llegan con el verdadero.
+/// sus respuestas llegan con el verdadero. Una foto la abre el motor, que en una máquina ocupada tarda más: se espera a que termine.
 Future<void> asentar(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < 12; i = FotosVista.abriendo > 0 ? 0 : i + 1) {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 10));
   }
 }
 
+/// Lo mismo, hasta que [algo] termine: una respuesta larga la lee otro hilo, sin tiempo fijo. Si se queda esperando a un servidor
+/// mudo, falla y lo dice.
+Future<void> asentarHasta(WidgetTester tester, Future<void> algo) async {
+  var listo = false;
+  unawaited(algo.whenComplete(() => listo = true));
+  for (final desde = Stopwatch()..start(); !listo;) {
+    if (desde.elapsed > const Duration(seconds: 20)) fail('No terminó en 20 segundos');
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+  }
+  await asentar(tester);
+}
+
 /// Por los botones, como una persona.
 Future<VistaEstado> entrarVista(WidgetTester tester, {Size tamano = const Size(1280, 900), DateTime Function()? ahora}) async {
   final e = await abrirVista(tester, tamano: tamano, ahora: ahora);
-  await tester.tap(find.text('Entrar a la base de pruebas'));
+  unawaited(e.abrir()); // como al abrir la página
   await asentar(tester);
   await escribirClave(tester);
   return e;

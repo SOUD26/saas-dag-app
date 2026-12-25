@@ -49,28 +49,41 @@ const sitio = (id, name, mas) => ({
   unanswered_min: 0, missing_emergency: null, next_shift: null, ...mas,
 });
 
-/** Contesta como staging. `que`: { rol, sitios, ...rutas }, y se puede cambiar mientras la prueba corre. */
+/**
+ * Contesta como staging. `que`: { rol, empresa, sitios, lugares, modelos, ...rutas }, y se puede cambiar mientras la prueba corre.
+ * Una ruta puede ser su respuesta, o una función que la da según la dirección y el cuerpo. `lugares` y `modelos` van por sitio:
+ * lo que cambia de su fila (`updated_at` también), y su modelo 3D.
+ */
 async function baseFalsa(ctx, que) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const user = { id: '00000000-0000-0000-0000-000000000001', aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' };
-  const contesta = (ruta) => {
-    if (ruta in que) return que[ruta];
+  const empresa = () => que.empresa ?? { id: 'e1', name: 'Empresa' };
+  const contesta = (ruta, u, cuerpo) => {
+    if (ruta in que) return typeof que[ruta] === 'function' ? que[ruta](u, cuerpo) : que[ruta];
     switch (ruta) {
       case 'auth/token': return {
         access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600, role: 'authenticated' })}.${b64('x')}`,
         token_type: 'bearer', expires_in: 3600, refresh_token: 'prueba', user,
       };
       case 'auth/user': return user;
-      case 'profiles': return [{ role: que.rol ?? 'company_admin', full_name: 'Persona', active: true, company_id: 'e1', companies: { id: 'e1', name: 'Empresa', time_format: '12h', active: true } }];
+      case 'profiles': return [{ role: que.rol ?? 'company_admin', full_name: 'Persona', active: true, company_id: empresa().id, companies: { ...empresa(), time_format: '12h', active: true } }];
       case 'rpc/supervisor_overview': return que.sitios;
-      case 'sites': return que.sitios.map((s) => ({ id: s.id, company_id: 'e1', radius_m: 100, ...LUGAR }));
+      case 'sites': {
+        const fila = (s) => ({ id: s.id, company_id: empresa().id, radius_m: 100, updated_at: '2027-01-01', ...LUGAR, ...que.lugares?.[s.id] });
+        const pide = u.searchParams.get('id') ?? '', conModelo = u.searchParams.get('select')?.includes('modelo:');
+        if (!conModelo) return que.sitios.map(fila);
+        return que.sitios.filter((s) => pide.includes(s.id)).map((s) => ({ id: s.id, updated_at: fila(s).updated_at, modelo: que.modelos?.[s.id] ?? null }));
+      }
       default: return [];
     }
   };
   await ctx.route(/\.supabase\.co\//, (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return r.fulfill({ headers: COORS });
-    let v = contesta(new URL(q.url()).pathname.replace('/rest/v1/', '').replace('/auth/v1/', 'auth/'));
+    const u = new URL(q.url());
+    let v = contesta(u.pathname.replace('/rest/v1/', '').replace('/auth/v1/', 'auth/').replace('/storage/v1/object/', ''), u, q.method() === 'POST' ? q.postDataJSON() : null);
+    if (v === 'caído') return r.abort();
+    if (Buffer.isBuffer(v)) return r.fulfill({ body: v, contentType: 'image/png', headers: COORS });
     if ((q.headers().accept ?? '').includes('pgrst.object') && Array.isArray(v)) v = v[0];
     return r.fulfill({ json: v, headers: COORS });
   });

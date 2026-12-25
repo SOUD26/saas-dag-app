@@ -16,6 +16,9 @@ class SalidaCortada implements Exception {
   String toString() => 'La vista de prueba es solo para mirar y no puede pedir: $que';
 }
 
+/// Lo único que la vista pide del levantamiento de un sitio (`sites.survey`): su modelo 3D. Sale así, exacto, o no sale.
+const kColumnasDelModelo = 'id,updated_at,modelo:survey->modelo';
+
 /// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 ///
 /// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale.
@@ -24,10 +27,10 @@ class SoloMirar extends http.BaseClient {
 
   final http.Client _red;
 
-  /// Tope para entrar y renovar: `TimedClient` solo cubre las consultas (`/rest/v1/`).
+  /// Tope para la sesión y las fotos: `TimedClient` solo cubre las consultas (`/rest/v1/`).
   final Duration tope;
 
-  /// Cerrada mientras se ven los datos de ejemplo o la portada: ni la renovación automática de la sesión sale.
+  /// Cerrada hasta que la vista abre, y cuando termina su plazo: ni la renovación automática de la sesión sale.
   bool abierta = false;
 
   static const _tablas = {
@@ -36,6 +39,7 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/sites',
     '/rest/v1/patrol_points',
     '/rest/v1/patrol_scans',
+    '/rest/v1/site_log',
   };
   static const _funciones = {
     '/rest/v1/rpc/supervisor_overview',
@@ -44,10 +48,15 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/relief_status',
   };
 
+  /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.
+  static final _foto = RegExp(
+      r'^/storage/v1/object/avatars/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[a-z0-9][a-z0-9._-]*$',
+      caseSensitive: false);
+
   static bool permite(String metodo, Uri u) {
     if (u.origin != kVistaServidor || u.userInfo.isNotEmpty) return false;
     return switch (metodo.toUpperCase()) {
-      'GET' => u.path == '/auth/v1/user' || (_tablas.contains(u.path) && _columnasPorNombre(u)),
+      'GET' => u.path == '/auth/v1/user' || (_tablas.contains(u.path) && _columnasPorNombre(u)) || (_foto.hasMatch(u.path) && u.query.isEmpty),
       'POST' => _funciones.contains(u.path) ||
           u.path == '/auth/v1/logout' ||
           (u.path == '/auth/v1/token' && const {'password', 'refresh_token'}.contains(_unico(u, 'grant_type'))),
@@ -64,7 +73,8 @@ class SoloMirar extends http.BaseClient {
   /// escribir `sites?select=id,alerts(title)`, y eso sería leer una tabla que no está en la lista.
   static bool _columnasPorNombre(Uri u) {
     final pide = _unico(u, 'select');
-    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\bcode\b').hasMatch(pide)) return false;
+    if (u.path == '/rest/v1/sites' && pide == kColumnasDelModelo) return true;
+    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\b(code|survey)\b').hasMatch(pide)) return false;
     return pide.split('(').length - 1 == RegExp(r'\bcompanies\(').allMatches(pide).length && !pide.contains(RegExp('[!:.>]'));
   }
 
@@ -74,8 +84,8 @@ class SoloMirar extends http.BaseClient {
       throw SalidaCortada('${request.method} ${request.url.origin}${request.url.path}');
     }
     if (!abierta) throw SalidaCortada('${request.url.path} con la base de pruebas cerrada');
-    if (!request.url.path.startsWith('/auth/v1/')) return _red.send(request);
-    // La respuesta de la sesión es corta: se espera entera dentro del mismo tope.
+    if (request.url.path.startsWith('/rest/v1/')) return _red.send(request);
+    // La sesión y la foto se esperan enteras dentro del mismo tope.
     return () async {
       final r = await http.Response.fromStream(await _red.send(request));
       return http.StreamedResponse(Stream.value(r.bodyBytes), r.statusCode,
