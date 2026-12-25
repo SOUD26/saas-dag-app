@@ -46,6 +46,14 @@ jobs:
       AUD_MODO: simular
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Se prueba lo que quedaría al fusionar: esta rama con lo ya publicado, igual que en los chequeos del PR. Solo en este equipo.
+      - name: Unir lo publicado (app-login)
+        run: |
+          git fetch -q origin app-login
+          git -c user.name=ci -c user.email=ci@localhost merge -q --no-edit FETCH_HEAD
+          git log --oneline -1 FETCH_HEAD
       - name: Hacer sitio en el disco
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / | tail -1
       - uses: supabase/setup-cli@v1
