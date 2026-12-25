@@ -213,9 +213,28 @@ class Borrador {
   /// Hay algo guardado en la base que un guarda pueda recorrer.
   bool get hayGuardados => _base.any((p) => p.activo);
 
-  /// Lo mío sobre lo que hay ahora en la base ([leido]): lo cambió otra persona, o entró un envío mío dudoso. Cada dato que la persona cambió
-  /// queda como ella lo puso, y lo demás como está en la base. [perdidos]: los puntos que la otra quitó y donde lo de ella ya no cabe.
-  ({Borrador borrador, List<String> perdidos}) sobre(List<PuntoEditado> leido, {required Set<String> vivos}) {
+  /// Lo mío sobre lo que hay ahora en la base ([leido]). Son dos casos distintos: si entró un envío mío y nadie más tocó nada, no hay nada que
+  /// juntar; si guardó otra persona, se junta. [perdidos]: los puntos que la otra quitó y donde lo de ella ya no cabe.
+  ({Borrador borrador, List<String> perdidos}) sobre(List<PuntoEditado> leido, {required Set<String> vivos}) =>
+      esLoMandado(leido) ? (borrador: _sigo(leido, vivos), perdidos: const []) : _junto(leido, vivos);
+
+  /// Vale entero lo que la persona tiene en pantalla. De la base se toma solo lo que pone ella: el código del QR, y si está confirmado mientras
+  /// el punto siga en ese lugar. Lo que está activo allá y la persona ya no tiene, se quita.
+  Borrador _sigo(List<PuntoEditado> leido, Set<String> vivos) {
+    final resto = {for (final p in leido) p.id: p};
+    PuntoEditado mio(PuntoEditado p) {
+      final hay = resto.remove(p.id), puesto = p.puestoId == hay?.puestoId || vivos.contains(p.puestoId) ? p.puestoId : null;
+      if (hay == null) return p.con(puestoId: () => puesto);
+      final q = hay.con(nombre: p.nombre, instrucciones: () => p.instrucciones, puestoId: () => puesto, activo: p.activo);
+      return !p.conLugar || _lugar(p) == _lugar(hay) ? q : q.con(lugar: (p.lat!, p.lng!));
+    }
+
+    final lista = [for (final p in _l) mio(p)];
+    return Borrador(leido, vivos: vivos, porPuesto: porPuesto).._l = [...lista, for (final p in resto.values) p.activo ? p.con(activo: false) : p];
+  }
+
+  /// Cada dato que la persona cambió queda como ella lo puso, y lo demás como lo dejó la otra.
+  ({Borrador borrador, List<String> perdidos}) _junto(List<PuntoEditado> leido, Set<String> vivos) {
     final ahora = {for (final p in leido) p.id: p}, antes = {for (final p in _base) p.id: p}, mandados = _mandados;
     final perdidos = <String>[], hechos = <String, PuntoEditado>{};
     for (final mio in _l) {
@@ -273,7 +292,7 @@ class Borrador {
 
   /// La persona cambió el orden de los que ya estaban: contra el que mandó, si es el que quedó en la base; si no, contra el que leyó al abrir.
   bool _ordene(List<PuntoEditado> leido) =>
-      !_mismoOrden(_l, _dudosos.reversed.where((l) => _comunes(l, leido).isNotEmpty && _mismoOrden(l, leido)).firstOrNull ?? _base);
+      !_mismoOrden(_l, _dudosos.where((l) => _comunes(l, leido).isNotEmpty && _mismoOrden(l, leido)).firstOrNull ?? _base);
 
   /// Vale el mío; lo que agregó la otra va al final.
   List<PuntoEditado> _conMiOrden(List<PuntoEditado> lista, List<PuntoEditado> nuevos) {

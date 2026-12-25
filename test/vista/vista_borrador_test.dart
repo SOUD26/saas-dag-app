@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/vista/vista_borrador.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
@@ -236,6 +238,135 @@ void main() {
       final b = de([p('a')]);
       final n = b.agregar('patio', (14.7, -90.6))!;
       expect(b.sobre([p('a')], vivos: const {'garita'}).borrador.punto(n.id)!.puestoId, isNull);
+    });
+  });
+
+  group('C126 hay un envío mío sin respuesta y, además, guardó otra persona', () {
+    Borrador sobre(Borrador b, List<PuntoEditado> ahora) => b.sobre(ahora, vivos: const {'garita', 'patio'}).borrador;
+
+    test('agregué uno, entró y lo quité: se quita', () {
+      final b = de([p('a')]);
+      final n = b.agregar('garita', (14.7, -90.5))!;
+      b
+        ..mandar()
+        ..quitar(n.id);
+      expect(nombres(sobre(b, [p('a', nombre: 'Reja'), p(n.id, lat: 14.7)]).activos), ['Reja']);
+    });
+
+    test('cambié un nombre, no entró, y lo dejé como estaba: vale el de la otra', () {
+      final b = de([p('a')])
+        ..renombrar('a', 'Cisterna')
+        ..mandar()
+        ..renombrar('a', 'Punto a');
+      expect(nombres(sobre(b, [p('a', nombre: 'Reja')]).activos), ['Reja']);
+    });
+
+    test('cambié el orden, entró, y lo dejé como estaba: vuelve al mío', () {
+      final b = de([p('a'), p('b'), p('c')])
+        ..pasar('b', -1, 'garita')
+        ..mandar()
+        ..pasar('b', 1, 'garita');
+      expect(ids(sobre(b, [p('b'), p('a'), p('c', nombre: 'Reja')]).activos), ['a', 'b', 'c']);
+    });
+
+    test('quité todo, no entró, y los volví a poner en otro orden: vale el mío', () {
+      final b = de([p('a'), p('b')])
+        ..quitar('a')
+        ..quitar('b')
+        ..mandar()
+        ..volverAPoner('b')
+        ..volverAPoner('a');
+      expect(ids(sobre(b, [p('a', nombre: 'Reja'), p('b')]).activos), ['b', 'a']);
+    });
+  });
+
+  // Al azar, siempre con las mismas semillas: la persona edita y guarda [n] veces sin que llegue la respuesta, entra uno cualquiera de esos
+  // envíos, y sigue editando. Lo que se va a guardar tiene que ser lo que ve.
+  group('C132 varios envíos sin respuesta y entra cualquiera: la base queda como la pantalla', () {
+    PuntoEditado guardado(PuntoEditado x) => PuntoEditado(id: x.id, nombre: x.nombre, instrucciones: x.instrucciones, puestoId: x.puestoId, activo: x.activo, lat: x.lat, lng: x.lng, codigo: 'c');
+    String dice(Iterable<PuntoEditado> l) => [for (final x in l) if (x.activo) '${x.id}:${x.nombre}:${x.instrucciones}:${x.puestoId}:${x.lat}'].join(' ');
+    List<PuntoEditado> entra(List<PuntoEditado> base, List<PuntoEditado> envio) {
+      final van = {for (final x in envio) x.id};
+      return [for (final x in envio) if (x.activo) guardado(x), for (final x in envio) if (!x.activo) guardado(x), for (final x in base) if (!van.contains(x.id)) x];
+    }
+
+    for (final n in [1, 2, 3]) {
+      test('$n sin respuesta', () {
+        final malas = <String>[];
+        for (var semilla = 0; semilla < 12000; semilla++) {
+          final r = Random(semilla), hizo = <String>[], base = [p('a'), p('b'), p('c')], b = de(base, porPuesto: false), envios = <List<PuntoEditado>>[];
+          void edita() {
+            final l = b.activos, que = r.nextInt(8);
+            if (que == 0 || l.isEmpty) return hizo.add('agrega ${b.agregar(null, (2, 2))?.nombre}');
+            final x = l[r.nextInt(l.length)];
+            switch (que) {
+              case 1 || 2:
+                final nombre = ['Punto ${x.id}', 'Reja', 'Verja'][r.nextInt(3)];
+                b.renombrar(x.id, nombre);
+                hizo.add('${x.nombre} pasa a llamarse $nombre');
+              case 3:
+                final lat = [14.6, 14.7, 14.8][r.nextInt(3)];
+                b.mover(x.id, (lat, -90.5));
+                hizo.add('mueve ${x.nombre} a $lat');
+              case 4:
+                b.quitar(x.id);
+                hizo.add('quita ${x.nombre}');
+              case 5:
+                b.pasar(x.id, 1, null);
+                hizo.add('baja ${x.nombre}');
+              case 6:
+                final texto = ['', 'La bomba'][r.nextInt(2)];
+                b.instruir(x.id, texto);
+                hizo.add('en ${x.nombre} revisar "$texto"');
+              default:
+                if (b.quitadosDe(null).firstOrNull case final q?) {
+                  b.volverAPoner(q.id);
+                  hizo.add('vuelve a poner ${q.nombre}');
+                }
+            }
+          }
+
+          for (var i = 0; i < n; i++) {
+            edita();
+            if (r.nextBool()) edita();
+            envios.add(b.mandar());
+            hizo.add('GUARDAR');
+          }
+          if (r.nextBool()) edita();
+          final cual = r.nextInt(n), hay = entra(base, envios[cual]), quiso = dice(b.activos);
+          final sigue = b.sobre(hay, vivos: const {'garita', 'patio'}).borrador, queda = dice(entra(hay, sigue.envio));
+          if (dice(sigue.activos) != quiso || queda != quiso) malas.add('$hizo, entra el ${cual + 1}\nquería $quiso\nquedó $queda');
+        }
+        malas.sort((x, y) => x.length - y.length);
+        expect(malas, isEmpty, reason: malas.firstOrNull);
+      });
+    }
+
+    test('de la base se toma el código, y la confirmación solo si el punto sigue en su lugar', () {
+      final b = de([p('a', confirmado: true), p('b', confirmado: true)]);
+      final n = b.agregar('garita', (14.7, -90.5))!;
+      b
+        ..renombrar('a', 'Reja')
+        ..mandar()
+        ..mover('b', (14.8, -90.5));
+      final r = b.sobre([p('a', nombre: 'Reja', confirmado: true), p('b', confirmado: true), p(n.id, nombre: n.nombre, lat: 14.7)], vivos: const {'garita', 'patio'}).borrador;
+      expect([for (final x in r.activos) (x.codigo, x.confirmado, x.nuevo, x.movido)],
+          [('codigo-a', true, false, false), ('codigo-b', false, false, true), ('codigo-${n.id}', false, false, false)]);
+      expect(r.cambios, 1);
+    });
+
+    test('los quitados que nadie tocó aquí quedan como están en la base, y no cuentan como cambio', () {
+      const sinLugar = PuntoEditado(id: 'x', nombre: 'Vieja', puestoId: 'cerrado', activo: false);
+      final b = de([p('a'), sinLugar])..mandar();
+      final r = b.sobre([p('a'), const PuntoEditado(id: 'x', nombre: 'Vieja', puestoId: 'cerrado', activo: false, lat: 14.6, lng: -90.5)], vivos: const {'garita'}).borrador;
+      expect((r.cambios, r.punto('x')!.puestoId, r.punto('x')!.lat), (0, 'cerrado', 14.6));
+    });
+
+    test('un puesto que cerraron mientras tanto no recibe puntos', () {
+      final b = de([p('a', puesto: null)])..mandar();
+      final n = b.agregar('patio', (14.7, -90.5))!;
+      final r = b.sobre([p('a', puesto: null)], vivos: const {'garita'}).borrador;
+      expect(r.punto(n.id)!.puestoId, isNull);
     });
   });
 
