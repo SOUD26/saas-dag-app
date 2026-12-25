@@ -6,13 +6,14 @@ import '../util/clock.dart';
 import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
+import 'vista_ficha.dart';
 import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
 import 'vista_piezas.dart';
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
 const kLoQueNoGuarda =
     'La base todavía no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta. '
-    'Esta vista tampoco lee los ingresos ni los incidentes.';
+    'Esta vista tampoco lee los ingresos ni las fotos de los incidentes.';
 
 String cuantosSitios(int n) => '$n sitio${n == 1 ? '' : 's'}';
 String _guardas(int n) => '$n guarda${n == 1 ? '' : 's'}';
@@ -188,15 +189,11 @@ class FichaSitio extends StatelessWidget {
           Text(s.detalle, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45)),
         if (!s.enMapa) Text(sinLugar(e), style: kChico),
         if (e.notaMapa.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(e.notaMapa, style: kChico)),
-        if (e.falloFicha.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: StaleStrip.card(since: e.cargaFicha.at, what: e.falloFicha.join(', '), onRetry: e.reintentarFicha),
-          ),
+        FranjaFicha(e),
         const SizedBox(height: 14),
         for (final g in s.guardas)
           Renglon(
-            antes: Retrato(color: e.colorDe(g.id), persona: e.persona(g.id)),
+            antes: RetratoDe(e, g),
             nombre: g.nombre,
             detalle: '${g.puesto}, ${horario(g, fmtWhen) ?? (g.desde == null ? 'de turno' : 'desde ${fmtWhen(g.desde!)}')}'
                 '${g.cubriendo ? '. ${g.cubreA == null ? 'Cubre el puesto' : 'Cubre a ${g.cubreA}'}' : ''}',
@@ -284,6 +281,7 @@ class FichaSitio extends StatelessWidget {
   }
 
   List<Widget> _deVerdad(VistaEstado e, SitioVista s) => [
+        Incidentes(e, key: ValueKey('incidentes-${s.id}')),
         Parte('Ronda', [
           if (e.quien?.esMonitoreo ?? false)
             const Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)
