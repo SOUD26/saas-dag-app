@@ -4,8 +4,11 @@ declare
   n_total int; n_a_la_vez int; r text := ''; faltan text;
 begin
   select count(*) into n_total from cron.job;
-  -- Las tareas que reprogramamos siguen programadas (ninguna se perdió). Las de cada minuto se crean en migraciones
-  -- que solo corren con pg_cron real, así que en la réplica del chequeo solo se exigen las de cada 5 y 10 minutos.
+  -- La réplica tiene los mismos relojes que la base real, también los que las migraciones programan solo "si está pg_cron"
+  -- (replica/stubs.sql). Sin esto, las pruebas que leen los relojes pasarían en verde sin haber leído casi ninguno.
+  if n_total < 20 then raise exception 'FALLA: la réplica solo tiene % relojes: las migraciones no los programaron', n_total; end if;
+  r := r || format(E'la réplica tiene los relojes de la base (%s): ok\n', n_total);
+  -- Las tareas que reprogramamos siguen programadas (ninguna se perdió).
   select string_agg(x, ', ') into faltan from unnest(array['start-tick','overstay-tick','patrol-tick','photo-tick','relief-tick',
     'emergency-gap']) x
     where not exists (select 1 from cron.job where jobname = x);
