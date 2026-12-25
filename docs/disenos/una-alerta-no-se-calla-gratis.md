@@ -10,6 +10,8 @@ Nace en la base. Cinco funciones de la escalera decidían por su cuenta si una a
 
 Tiene una segunda mitad, que la primera versión de este diseño dejó sin resolver: **el compromiso no tenía dueña**. Quién lo abre, lo cambia, lo cancela y lo termina estaba repartido en doce funciones, en dos juegos de columnas de la alerta que no se hablan (`attend_*` para quien dice "voy", `cover_*` para quien va a cubrir), y cada juego guardaba una sola persona. De ahí salen las fallas 11 a 17.
 
+Y tiene una tercera parte, que la segunda versión dejó a medias: había **cuatro datos distintos metidos en las mismas columnas**. Qué pasa (el hecho) se leía del título. Qué tan grave es se leía del color, que se pinta de amarillo cuando alguien la atiende. Quién se comprometió y si el hecho ya terminó compartían `cover_state`. Mientras estén mezclados, cada función los separa a su manera y siempre queda una que lee mal. De ahí salen las fallas 18 a 20.
+
 De esa misma causa salen estas fallas:
 
 1. "Entendido" ponía la roja en amarillo y la callaba para todos.
@@ -29,6 +31,9 @@ De esa misma causa salen estas fallas:
 15. El compromiso de quien perdió el sitio o fue desactivado seguía frenando. La llamada, también, si el teléfono volvía y se callaba otra vez.
 16. El comentario de quien se compromete no lo veía la administración, y la siguiente respuesta de cualquiera lo borraba.
 17. `private.presence_check` tenía su propia lista de a quién le suena cuando una naranja pasa a roja: en un sitio sin supervisor le sonaba a la administración y no a monitoreo.
+18. `private.duty_end` creía que alguien iba porque la columna decía "en camino", aunque le hubieran cancelado el turno: un puesto vacío quedaba en amarillo.
+19. Con alguien en camino, una naranja que pasaba a roja por tiempo no subía: `private.presence_check` solo sube lo que está pintado de naranja, y estaba pintado de amarillo.
+20. Quien ya había corrido la hora podía cambiar de tipo de promesa, o alternar "Voy" y "Llegué", y empezar la cuenta de nuevo.
 
 ## Función dueña de la regla
 
@@ -41,58 +46,85 @@ De esa misma causa salen estas fallas:
 | A quién le suena en cada paso (N3) | `private.alert_ring_audience` |
 | Cuánto espera cada paso (N4) | `private.alert_step_minutes` |
 | Quién cambia los dos tiempos y entre qué límites (N4) | `public.set_alert_steps` |
+| **Qué hecho es y qué tan grave es, después de nacida** | `private.alert_fact`. Al nacer lo dice quien crea la alerta |
+| **Que el hecho terminó** | `private.alert_cause_end`, que ya existe y escribe `cause_ended_at` |
 | **El compromiso de una alerta: abrirlo, cambiarle la hora, reemplazarlo, cancelarlo y terminarlo** | `private.alert_commit`, la única que escribe en `public.alert_commits` |
+| La copia que lee la app ya instalada | `private.alert_commit_copy`, la única que escribe `attend_*` y `cover_*` fuera del pánico |
 | Si hay un compromiso vigente, y de qué tipo | `private.alert_commit_live` |
-| Cómo se comporta cada tipo de compromiso (quién puede, cuántas veces corre la hora sin avisar, a quién se avisa después) | la tabla `private.commit_kinds`, que lee `private.alert_commit` |
+| Cómo se comporta cada tipo de compromiso (quién puede, qué hechos frena, cuántas veces corre la hora, a quién se avisa) | la tabla `private.commit_kinds`, que leen `private.alert_commit` y `private.alert_commit_live` |
 | Hasta qué hora se puede prometer | `private.commit_limit` |
 | A quién le suena un compromiso que se cae: primera y segunda vez (N5) | `private.alert_hold_failed`; solo la llama `private.alert_commit` |
 | Responder a una alerta, y la llamada que confirma (N2, N8, N9) | `public.alert_respond` |
 | Qué dice una "Sin señales" sobre su causa | `private.silent_cause_text` |
 
-## El compromiso: un solo dato y una sola dueña
+## Cuatro datos separados, cada uno con una sola dueña
 
-**Dónde vive.** En `public.alert_commits`, una fila por promesa. Guarda la alerta, el tipo, la persona, quién la mandó, para qué hecho, hasta cuándo, el motivo, el comentario, la cobertura del puesto si la hay, cuándo se abrió, cuándo y por qué terminó, y si cuenta como caída. Varias personas pueden tener la suya a la vez. Ninguna fila se borra. La lee quien ya puede leer los mensajes del caso (misma regla de lectura); nadie escribe en ella desde la app.
+| Dato | Dónde vive | Quién lo escribe | Qué deja de decirlo |
+|---|---|---|---|
+| 1. Qué hecho es | `alerts.kind` | Al nacer, quien la crea; la tabla no acepta una alerta sin hecho. Después, solo `private.alert_fact` | El título, que queda para leerlo |
+| 2. Qué tan grave es | `alerts.severity` | Al nacer, quien la crea. Después, solo `private.alert_fact` | El amarillo de "alguien la atiende", que ya no se guarda: se calcula al mostrarla |
+| 3. Quién se comprometió | `public.alert_commits` | solo `private.alert_commit` | `attend_*` y `cover_*` |
+| 4. Que el hecho terminó | `alerts.cause_ended_at` | solo `private.alert_cause_end` | `cover_state = 'cubierto'` y el amarillo de "por decidir" |
 
-**¿Pueden quedar `attend_*` y `cover_*` en un solo dato?** Sí para decidir, no para borrarlos:
+**1. El hecho.** El dato se crea en un PR propio que entra antes y no cambia nada de lo que se ve ni de a quién le suena: pone `alerts.kind` y pasa a él las comparaciones con el título. Este PR lo usa. Si no fuera antes, este tendría que tocar además todas las funciones que crean alertas.
 
-- **Manda `public.alert_commits`.** `private.alert_hold`, el estado, los tableros y los relojes leen solo eso.
-- Las columnas siguen porque la app ya instalada las pide por su nombre y dejaría de abrir las alertas sin ellas. Quedan como **copia para mostrar**: las escribe solo `private.alert_commit`, en el mismo acto, y ninguna función decide con ellas. También sirven para que las pantallas abiertas se enteren del cambio.
-- **Dos excepciones, y no son compromisos.** En el pánico, `attend_*` sigue siendo de su motor, que no cambia; `private.alert_commit` rechaza un pánico. Y `cover_state = 'cubierto'` es un resultado ("el puesto ya tiene quien lo cubra, falta decidir"), lo sigue escribiendo la llegada.
-- **Quién va a un puesto lo siguen diciendo las coberturas** (`private.post_on_way`, regla R17 de turnos). El compromiso de cubrir no copia ese dato: apunta a su cobertura, y vale mientras `private.post_on_way` diga que esa persona sigue yendo a tiempo.
+**2. La gravedad.** `private.alert_fact` es la única que la sube o la baja después de nacida, haya o no un compromiso. Dentro del mismo hecho solo sube. Solo baja si el hecho cambia a otro menor (volvió el guarda y lo que queda es que el relevo no llegó). Ninguna promesa la toca. Después de cambiar algo, pregunta a `private.alert_commit_live` si lo vigente sirve para lo que la alerta dice ahora: si sirve, no suena; si no, suena.
+- El color se calcula: amarillo si algo vigente la frena; si no, su gravedad. Lo manda siempre el servidor en la fila de la alerta (`public.alert_card`), también con el motor nuevo apagado. La app ya instalada pinta con ese color y no con la columna.
 
-**Cuándo está vigente.** Cuando se cumplen las cuatro: no ha terminado; no ha pasado su hora; sirve para el hecho que la alerta dice ahora; y, si depende de que alguien vaya, esa persona sigue activa, con ese sitio y, si va a cubrir, con su cobertura en pie. Basta con uno vigente para frenar.
+**3. El compromiso.** Una fila por promesa: la alerta, el tipo, la persona, quién la mandó, hasta cuándo, la hora más tarde que ha prometido, a cuál reemplaza, el motivo, el comentario, la cobertura del puesto si la hay, cuándo se abrió, cuándo y por qué terminó, y si cuenta como caída. Varias personas pueden tener la suya a la vez; una misma persona, solo una vigente por alerta. La llamada no es de quien va: va aparte. Ninguna fila se borra. La lee quien ya puede leer los mensajes del caso; nadie la escribe desde la app.
 
-**Para qué hecho sirve.** "Voy", la llamada y estar en el sitio sirven para el hecho por el que se abrieron. Que el mismo hecho pase de naranja a roja por tiempo no los termina. Un puesto vacío solo lo frena quien va a cubrirlo: "voy" ahí se rechaza y la app dice que toque "Voy a cubrir".
+**4. El hecho terminó.** Quién está en el puesto lo dice solo la regla del puesto (`private.post_guards` y `private.post_empty`). Cuando ella dice que ya hay alguien, `private.alert_cause_end` anota en el caso a qué hora terminó. Es un hecho con hora, no un estado del puesto: no puede contradecirla. Si el puesto se vuelve a vaciar, nace otro caso, como hoy; el anterior no revive. "Por decidir" es: el hecho terminó y la administración tiene una falta pendiente. *Por acordar con el PR 224 antes de cerrar este diseño.*
+
+**La copia.** La app instalada pide `attend_*` y `cover_*` por su nombre, así que las columnas siguen. `private.alert_commit_copy` las escribe a partir de los datos 3 y 4, en el mismo acto. **No la lee nadie más**: ni la base, ni la app nueva, ni las pantallas de la administración. La única excepción es el pánico, cuyo motor usa `attend_*` como suyo y no cambia; `private.alert_commit` rechaza un pánico. Si van varias personas, la app anterior muestra a la que llega primero; si ya no va nadie, a la última que falló.
+
+**Cómo se vigila.** Una prueba busca esas columnas y las comparaciones con el título en todas las funciones de la base y en `lib/`, contra una lista cerrada: las del pánico y `private.alert_commit_copy` en la base; en `lib/`, ninguna. Cualquier otro lector sale en rojo.
+
+## El compromiso
+
+**Cuándo está vigente.** Cuando se cumplen las cuatro: no ha terminado; no ha pasado su hora; su tipo sirve para el hecho que la alerta dice ahora; y, si depende de que alguien vaya, esa persona sigue activa, con ese sitio y, si va a cubrir, con su cobertura en pie (`private.post_on_way`, regla R17 de turnos). Basta con uno vigente para frenar.
 
 **Los tipos** (filas de `private.commit_kinds`; un tipo nuevo es una fila, no código)
 
-| Tipo | Quién | Hasta cuándo | Correr la hora sin avisar | Después se avisa a | Depende de la persona |
-|---|---|---|---|---|---|
-| Voy en camino | Supervisor del sitio, administración | El tiempo de llegada de la empresa | Una vez | El paso siguiente | Sí |
-| Va a cubrir | Quien permitan las reglas de turnos | La hora de su cobertura (R17) | Una vez | El paso siguiente | Sí |
-| Me comprometo a resolverla (no hay que ir) | Supervisor del sitio, administración | El tiempo de llegada de la empresa | Una vez | El paso siguiente | Sí |
-| Llegó al sitio y la está resolviendo | Quien marcó llegada | El doble del tiempo de supervisores, mínimo 15 minutos, como hoy | Una vez | El paso siguiente | Sí |
-| Hablé con él | Supervisor del sitio, monitoreo, administración | 15 minutos | No se corre | No aplica | No |
-| Sin internet, confirmado por llamada (comparte con la anterior la única vez por silencio) | Los mismos | La que elija, hasta 60 minutos | No se corre | No aplica | No |
+| Tipo | Quién | Qué hechos frena | Hasta cuándo | Al llegar la hora |
+|---|---|---|---|---|
+| Voy en camino | Supervisor del sitio, administración | Todos menos un puesto vacío | El tiempo de llegada de la empresa | Caída |
+| Me comprometo a resolverla (no hay que ir) | Supervisor del sitio, administración | Todos menos un puesto vacío | El tiempo de llegada de la empresa | Caída |
+| Llegó y la está resolviendo | Quien marcó llegada | Todos menos un puesto vacío (ahí, llegar es el fin del hecho) | El doble del tiempo de supervisores, mínimo 15 minutos, como hoy | Caída |
+| Va a cubrir | Quien permitan las reglas de turnos | Los del puesto: vacío, sin iniciar turno, relevo que no llegó, falta un guarda | La hora de su cobertura (R17) | Caída |
+| Hablé con él | Supervisor del sitio, monitoreo, administración | Sin señales, fuera del puesto, sin ubicación | 15 minutos | Caída |
+| Sin internet, confirmado por llamada | Los mismos | Sin señales | La que elija, hasta 60 minutos | Caída |
 
-**"Aplazar hasta una hora, con motivo" cabe sin tocar nada.** No se programa aquí, pero sería una fila más: supervisor o monitoreo, 8 horas de tope (cada empresa puede tener su propia fila con otro tope), motivo obligatorio, color naranja, cero veces libres, y del segundo seguido se avisa a la administración. El color, el motivo, el tope y a quién se avisa ya son datos de la fila, y la tarjeta ya los muestra.
+Las dos llamadas comparten una sola vez por silencio. Si el teléfono vuelve y se calla otra vez, es otro silencio.
 
-**Lo que puede pasarle a un compromiso.** Todo pasa por `private.alert_commit`:
+**Un puesto vacío solo lo frena quien va a cubrirlo.** "Voy en camino" ahí se rechaza y la app dice que toque "Voy a cubrir".
 
-| Qué pasa | Quién lo cuenta | ¿Cuenta como caída? | ¿Suena? |
+**Correr la hora.** Es cambiar una promesa vigente por otra más tarde que la más tarde que ya se había prometido, sea la misma persona o quien la reemplaza, sea del tipo que sea.
+- La primera vez no cuenta ni suena, y pide motivo. Desde la segunda es una caída y se avisa.
+- Quien reemplaza a otro hereda la cuenta. Adelantar la hora no cuenta, y devolverla a la que ya había dicho, tampoco.
+- Quien se suma tiene su propia cuenta. Quien se compromete después de una caída, también: esa caída ya se contó.
+- Llegar no devuelve la vez libre: si ya la gastó en camino, pedir más tiempo en el sitio cuenta. Quien ya marcó llegada no vuelve a decir "voy" en esa alerta: puede pedir más tiempo, y eso es otra promesa que también puede caerse.
+
+**Las caídas se cuentan por alerta, no por persona.** La primera suena a supervisores y monitoreo si no va nadie más a tiempo; si va, solo se anota. **La segunda le suena a la administración siempre, aunque otro vaya en camino.** Sin eso, dos personas que se turnan la tienen callada toda la noche.
+
+| Qué pasa | Quién lo cuenta | ¿Caída? | ¿Suena? |
 |---|---|---|---|
-| Alguien se compromete | La persona, o quien la manda | No | No. Queda callada |
-| Corre la hora: una promesa que termina después de la última hora prometida en esa alerta, sea de la misma persona, de otra que se suma, de quien la reemplaza o de quien se compromete después de una caída. Se cuenta por alerta y por tipo, y vuelve a cero cuando alguien llega | La persona o quien la cambia, con motivo | La primera, no. Desde la segunda, sí | Desde la segunda suena una vez al paso siguiente (a la administración, si con esta ya son dos caídas), para que decida si espera o manda a otro. La alerta sigue en amarillo, porque alguien va |
+| Alguien se compromete, o se suma | La persona, o quien la manda | No | No |
+| Corre la hora por primera vez | La persona o quien la cambia, con motivo | No | No |
+| La corre otra vez | Igual | Sí | La primera caída, una vez al paso siguiente, para que decida si espera o manda a otro; la segunda, a la administración. Sigue en amarillo: alguien va |
 | La cambian por alguien que llega a la misma hora o antes | Quien la cambia | No | No |
-| Llega al sitio | Su GPS, su botón o el QR | No | No. Las promesas de los demás en esa alerta terminan y se les dice que ya no hace falta ir. En un puesto, quién sobra lo sigue diciendo `private.cover_excess` (R17) |
+| Llega al sitio | Su GPS, su botón o el QR | No | No. Las promesas de los demás que iban en camino terminan y se les dice que ya no hace falta ir. En un puesto, quién sobra lo sigue diciendo `private.cover_excess` (R17) |
 | El teléfono del guarda vuelve a reportar (solo la llamada) | El latido | No | No |
-| Se resuelve o se cierra la alerta | Una persona o el sistema | No | No |
-| "No puedo llegar" | La persona, con motivo | Sí | Según N5, si nadie más va a tiempo |
-| Llega su hora y no cumplió | `private.attend_tick` | Sí | Según N5, si nadie más va a tiempo |
+| El hecho termina, o se cierra la alerta | La base o una persona | No | No |
+| "No puedo llegar" | La persona, con motivo | Sí | Según la cuenta de caídas |
+| Llega su hora y no cumplió | `private.attend_tick` | Sí | Según la cuenta de caídas |
 | Le cancelan el turno, le quitan el sitio o la desactivan | `private.attend_tick`, en el minuto siguiente | No: no falló la persona | Sí, a la gente del paso en que va la alerta, que vuelve a tener su tiempo completo |
-| El hecho empeora y su promesa era por otra cosa | `private.alert_one_case` | No | Sí, y después repite y sube como cualquier roja |
+| El hecho cambia a otro que su tipo no frena | `private.alert_fact` | No | Sí, y después repite y sube como cualquier roja |
 
-Las caídas se cuentan en las filas, no en un contador aparte. Cuando termina el último compromiso vigente, el tiempo del paso corre desde ahí. Si una caída ocurre con otra persona en camino a tiempo, no suena, pero cuenta. Si ocurre con el puesto ya cerrado, se anota y se aplica cuando el puesto vuelva a pedir guarda.
+Cuando termina el último compromiso vigente, el tiempo del paso corre desde ahí. Una caída con el puesto ya cerrado se anota y se aplica cuando el puesto vuelva a pedir guarda.
+
+**"Aplazar hasta una hora, con motivo" cabe sin tocar nada.** No se programa aquí. Sería una fila más: supervisor del sitio, monitoreo o administración; frena **un puesto vacío**, que es para lo que Isaac lo pidió; hasta 8 horas, y cada empresa puede tener su propia fila con otro tope; motivo obligatorio; color naranja; al llegar la hora vuelve a sonar y **no** es caída; se cuenta por alerta, y desde la segunda vez se avisa a la administración. Solo se abre si no va nadie, y termina en cuanto alguien sale a cubrir: manda la hora de quien va. Todo eso son columnas de la fila que los tipos de arriba ya usan.
+
+**Comprobado con un modelo.** `docs/disenos/una-alerta-no-se-calla-gratis.modelo.py` (se corre con `python3`, menos de un minuto) recorre todas las jugadas de una, dos y tres personas, en cualquier orden, buscando una forma de callar la alerta sin que la administración la oiga nunca. No hay ninguna. Con los tiempos de fábrica (45 minutos para llegar) y todos de acuerdo en callarla, la administración la oye a más tardar a las 3 horas si es una persona, y a las 3 horas 45 si son tres que se turnan; con "Aplazar", a las 10 horas 45. Cada persona más alarga eso un poco, porque llegar al sitio de verdad da un plazo para resolver. Si se quita cualquiera de estas reglas, el modelo encuentra el hueco. El límite: si la empresa sube el tiempo de llegada, ese máximo crece en proporción.
 
 **Sin señal.** "Llegué al sitio" y "No puedo llegar" se guardan en el teléfono con la hora en que se tocaron, igual que ya hace quien va a cubrir. La alerta suena a su hora porque nadie sabe que llegó. Al entrar la llegada con una hora anterior a la prometida, la caída deja de contar y la alerta queda "en el sitio". Si ya había pasado a monitoreo o a la administración, ahí se queda. "Voy en camino" no se guarda para después: sin señal no se registra y la pantalla dice que la alerta sigue sonando.
 
@@ -102,32 +134,41 @@ Las caídas se cuentan en las filas, no en un contador aparte. Cuando termina el
 
 ## Qué se borra
 
-Lista sacada de la base local con un guion que busca toda función que escribe o lee un compromiso, no de memoria. Las que aparecen en ese guion y no se tocan están en "Qué más cambia", con su razón.
+Lista sacada de la base local con un guion que busca toda función que escribe o lee un compromiso, no de memoria. Las únicas de ese guion que no se tocan son las del pánico (`public.attend_panic`, `private.panic_arrive_do`, `private.panic_help_tick`, `private.panic_own_case_guard`), `private.alert_level`, que queda solo para él, y `private.shift_facts` y `private.shift_state_name`, que hablan de los eventos de un turno y no de la alerta.
 
 | Hoy decide sobre el compromiso por su cuenta | Queda en |
 |---|---|
 | `public.alert_respond`: abre "voy" y la llamada encima de lo que hubiera, con sus propios topes y su propia pregunta de "una sola vez" | `private.alert_commit` |
 | `public.alert_arrive`: termina "voy" y abre otro plazo con el tiempo anterior | `private.alert_commit` y `private.commit_limit` |
 | `private.attend_tick`: decide qué se venció y a quién culpar, y salta lo que está cubierto | sigue siendo el reloj, pero solo le pide a `private.alert_commit` que revise |
-| `private.cover_link`: escribe "en camino" y el color en la alerta, y pierde el nivel que tenía | `private.alert_commit` |
+| `private.cover_link`: escribe "en camino" y pinta la alerta de amarillo | `private.alert_commit` |
 | `private.cover_alert_sync`: decide si queda alguien, el color y si es caída | `private.alert_commit` |
 | `private.cover_arrival_tick`: pone "tarde" y llama a la caída | `private.alert_commit`. Solo conserva la cobertura sin alerta: abre "Dijo que cubría y no ha llegado" |
 | `private.cover_alert_tick`: elige alertas por la etiqueta "en camino" | las elige por los compromisos de cubrir |
 | `private.cover_keep`: cambia a quién apunta la alerta | `private.alert_commit` |
-| `private.cover_arrived_apply` y `private.cover_release`: buscan la alerta por la cobertura copiada y le quitan "en camino" | la buscan en los compromisos y lo terminan con `private.alert_commit`; siguen escribiendo el resultado "cubierto" |
-| `private.fault_to_decide`: deja el compromiso colgado al dejar de urgir | lo termina con `private.alert_commit` |
+| `private.cover_arrived_apply` y `private.cover_release`: buscan la alerta por la cobertura copiada, escriben "cubierto" y la pintan de amarillo | la buscan en los compromisos; `private.alert_commit` los termina y `private.alert_cause_end` anota que el hecho terminó |
+| `private.fault_to_decide`: escribe "cubierto" y el amarillo, y deja el compromiso colgado | `private.alert_cause_end` y `private.alert_commit`. Solo conserva la falta pendiente |
 | `private.post_empty_check`: su nota, su sonido, su subida y su lectura de "en camino" | `private.alert_commit_live` y `private.alert_commit` |
-| `private.post_guard_back` y `private.case_left_alone`: leen la etiqueta para saber si alguien va | `private.alert_commit_live` |
-| `private.alert_one_case`: calcula por su cuenta si va alguien a tiempo | le pregunta a `private.alert_commit_live` si algo vigente sirve para el hecho nuevo; si no, `private.alert_commit` termina lo anterior |
-| `private.alert_status`, `private.alert_state` y `private.alert_overdue`: miran los dos juegos de columnas, y el vencido viejo tapa al nuevo | `private.alert_commit_live`. "Vencida" es: ninguno vigente y el último terminó en caída |
+| `private.case_left_alone`: deduce del color y de la copia que nadie lleva el caso | se borra; es que no haya nada vigente en `private.alert_commit_live` |
+| `private.post_guard_back`: lee la etiqueta para saber si alguien va, y cambia título y color | `private.alert_commit_live` y `private.alert_fact` |
+| `private.duty_end`: decide el color por la copia y cambia el título | llama a `private.alert_fact`. *Se acuerda con el PR 224, que también la reescribe* |
+| `private.cover_leave`, `public.shift_cover_arrive` y `private.cover_end_without_site`: buscan el caso por `cover_event`, que guarda una sola persona | lo buscan en `public.alert_commits` |
+| `public.cover_cant_arrive`: pregunta por la copia y por `private.cover_alert_rows` | `public.alert_commits`; termina con `private.alert_commit` |
+| `private.cover_alerts`, `private.cover_fills_post`, `private.post_empty_case` y `public.site_cover_open`: apartan los casos "cubiertos" | apartan los que tienen `cause_ended_at` |
+| `private.outside_to_case`: reconoce "por decidir" por el amarillo | `cause_ended_at` y la falta pendiente |
+| `private.photo_request_outcome`, `private.patrol_missed_alert` y `public.submit_incident_report`: suben el color por su cuenta | `private.alert_fact` |
+| `private.alert_one_case`: calcula por su cuenta si va alguien a tiempo, y cambia título y color | junta el aviso con su caso y se lo pasa a `private.alert_fact` |
+| `private.alert_status`, `private.alert_state`, `private.alert_overdue` y `private.alert_group`: miran los dos juegos de columnas y el color, y el vencido viejo tapa al nuevo | `private.alert_commit_live` y `cause_ended_at`. "Vencida" es: ninguno vigente y el último terminó en caída |
+| `private.alert_color`: el amarillo que se guardaba encima de la gravedad | lo calcula con `private.alert_commit_live` y la gravedad |
 | `private.attend_alive`: su lista de estados vivos | queda solo para el pánico |
 | `private.cover_alert_rows`, `private.cover_coming` y `private.attend_applies`: tres formas de preguntar si la alerta tiene quien la cubra | se borran las tres; `private.alert_commit_live` |
 | `private.silent_cause_text`: lee las columnas de la llamada | lee el compromiso de llamada de ese silencio |
 | `public.alert_contacts`: el teléfono de quien va, de la copia | los compromisos vigentes, uno o varios |
-| `private.presence_check`: su lista de a quién le suena la roja | `private.alert_ring`, que además borra los "Entendido" de la naranja |
+| `private.presence_check`: su lista de a quién le suena la roja, y subir solo lo que está pintado de naranja | `private.alert_fact`, que avisa con `private.alert_ring` y borra los "Entendido" de la naranja |
 | `private.call_confirm_minutes` y `private.call_wait_max_minutes`: topes de la llamada, creados en este mismo PR | filas de `private.commit_kinds` |
 | Columnas `hold_fails`, `call_confirmed_at` y `call_reason`, y la restricción `alerts_call_reason_check`, creadas en este mismo PR | no se crean: son datos del compromiso |
-| `lib/screens/sites/alert_attend.dart`, `lib/screens/sites/alert_chat.dart`, `lib/screens/sites/alert_cover.dart` y `lib/screens/sites/site_alerts_card.dart`: deducen de las columnas quién va, si se venció y qué botón ofrecer | los compromisos que manda el servidor en la fila de la alerta |
+| `lib/screens/sites/alert_attend.dart`, `lib/screens/sites/alert_chat.dart`, `lib/screens/sites/alert_cover.dart`, `lib/screens/sites/case_panel.dart`, `lib/screens/sites/site_alerts_card.dart`, `lib/screens/admin/admin_data.dart`, `lib/screens/admin/alert_views.dart` y `lib/screens/admin/relief_contacts.dart`: deducen de las columnas quién va, si se venció, qué botón ofrecer y a quién llamar | los compromisos y el hecho que manda el servidor en la fila de la alerta |
+| Índice `alerts_cover_event_idx`, para buscar por la cobertura copiada | índices de `public.alert_commits` por cobertura y por hora |
 
 Lo que ya se borraba en la primera versión, sobre qué frena y a quién le suena:
 
@@ -148,7 +189,7 @@ Lo que ya se borraba en la primera versión, sobre qué frena y a quién le suen
 | `public.supervisor_file`: la primera respuesta escrita como "atendida" en "Sin atender ahora" y su lista | `private.alert_hold` |
 | `public.sites_attention`: con el interruptor apagado, la primera respuesta escrita como "atendida" en Sitios | `private.alert_hold` |
 | `public.supervisor_overview`: con el interruptor apagado, el último botón tocado y el último mensaje del guarda como regla de "por atender" | `private.alert_hold` |
-| `private.alert_one_case`: el color del caso leído como su gravedad | el nivel propio de la alerta |
+| `private.alert_one_case`: el color del caso leído como su gravedad | `alerts.severity`, que ya es solo la gravedad |
 | `lib/screens/sites/site_alerts_card.dart`: la misma regla del último botón, escrita otra vez en la app | `private.alert_hold`, que llega en la fila de la alerta |
 | `lib/screens/sites/case_panel.dart`: el cálculo propio de "por decidir" | el grupo que manda el servidor |
 
@@ -163,18 +204,13 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 - `public.alert_cant_arrive` (nueva): "No puedo llegar" para quien dijo "voy", con motivo. Para quien va a cubrir sigue `public.cover_cant_arrive`. Las dos terminan el compromiso con `private.alert_commit`.
 - `public.alert_arrive`: acepta la hora del toque y el reloj del teléfono, con la regla única de siempre (`private.entry_at`), para la llegada guardada sin señal. Es la misma función con dos datos opcionales; la app anterior sigue sirviendo.
 - `trg_alert_commit_close` (disparador nuevo en `alerts`): al resolver o cerrar una alerta termina sus compromisos por `private.alert_commit`. Reabrirla no los revive.
-- **Funciones que nombran estas columnas y no se tocan:**
-  - Leen el resultado "cubierto", que no es un compromiso: `private.alert_group`, `private.cover_alerts`, `private.cover_fills_post`, `private.post_empty_case`, `private.duty_end`, `public.site_cover_open` y `public.cover_cant_arrive`.
-  - Usan la cobertura anotada solo para saber en qué caso escribir una nota o qué caso devolver a la pantalla: `private.cover_leave` y `public.shift_cover_arrive`. No deciden con ella.
-  - Leen el nivel propio de la alerta, que ahora escribe siempre la dueña: `private.alert_level` y `private.alert_color`.
-  - Son del pánico: `public.attend_panic`, `private.panic_arrive_do`, `private.panic_help_tick` y `private.panic_own_case_guard`.
-  - Hablan de los eventos de un turno, no de la alerta: `private.shift_facts` y `private.shift_state_name`.
 - `private.alert_status` deja de ser una cuenta sobre la fila sola: consulta los compromisos. Ningún índice la usa.
 - `private.companies_alert_times_guard` y su disparador `trg_companies_alert_times_guard`: rechazan que alguien escriba los tiempos directo en la tabla, sin pasar por `public.set_alert_steps`.
 
 **Datos**
 - `companies`: `alert_step_sup_minutes` (8 de fábrica) y `alert_step_mon_minutes` (10 de fábrica). El primer tiempo de cada empresa sale de su escalado de hoy. El tiempo anterior queda como espejo para la app anterior.
 - `public.alert_commits` y `private.commit_kinds`, explicadas arriba.
+- Al publicar, la gravedad de las alertas abiertas que estaban en amarillo porque alguien las atendía vuelve a su valor guardado, y los casos "cubiertos" abiertos reciben su `cause_ended_at` con la hora de la llegada.
 - `alerts`: `monitor_at` y `step_at` (cuándo pasó a monitoreo y desde cuándo corre el paso).
 - Restricción `alerts_response_kind_check` (agrega los dos tipos de llamada).
 - Al publicar, los compromisos vigentes de las alertas abiertas (menos el pánico) pasan a la tabla con su persona y su hora. Nadie que iba en camino deja de contar por la publicación.
@@ -195,9 +231,11 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 **Versiones y orden de publicación.** No hay función de servidor. La migración funciona con la app anterior: sus botones ya hacen lo nuevo en la base, y un "voy" sin hora recibe la del paso en que va. El APK nuevo hace falta para los textos y el botón de la llamada. La fecha de la migración es posterior a la del PR 225, que entra antes.
 
 **Encaje con los PR 225 y 224**
-- Entra primero el 225, después este y al final el 224. Este diseño no reescribe ninguna función que reescriban ellos; se vuelve a comprobar con el guion al unir cada uno.
+- Orden: el 225, el PR del hecho, este y al final el 224. Este diseño se cierra cuando el 225 esté en `app-login`.
+- Este PR reescribe dos funciones que también reescribe el 225: `private.cover_end_without_site` y `public.shift_cover_arrive`. Parte de la versión del 225 y solo cambia dónde buscan el caso. Caso C358.
+- `private.duty_end` la reescribe también el 224. Lo que cambia aquí es que deja de decidir título y color.
 - El 225 termina la cobertura de quien pierde el sitio y avisa por `private.cover_alert_sync`. La causa se lee del cierre de la cobertura, que el 225 ya marca (`sin_sitio`), y no del texto. Solo el aviso de la propia persona es "No puedo llegar"; lo demás es decisión de la administración: vuelve a sonar y no cuenta como caída. Es el mismo resultado que para quien solo dijo "voy".
-- El 224 cambia quién está en cada puesto (`private.post_empty` y `private.post_guards`). Este diseño lee ese dato, no lo calcula: si cambia la respuesta, cambia cuándo nace la roja del puesto, no qué la frena. El 224 debe correr las pruebas de este diseño al unirse.
+- El 224 cambia quién está en cada puesto (`private.post_empty` y `private.post_guards`). Este diseño lee ese dato, no lo calcula: de él sale cuándo nace la roja del puesto y cuándo termina el hecho, no qué la frena. El 224 debe correr las pruebas de este diseño al unirse.
 
 **Quién lo abre y quién lo cierra**
 
@@ -214,13 +252,17 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 | Cambio | Casos |
 |---|---|
 | 1. Con alguien en camino y a tiempo, a los 30 minutos no vuelve a sonar | C293 |
-| 2. Correr la hora: la primera vez no suena; desde la segunda se avisa al paso siguiente | C300 a C305 |
+| 2. Correr la hora: la primera vez no suena; la segunda se avisa al paso siguiente; la tercera, a la administración | C300 a C305, C346 a C349 |
 | 3. Van dos y uno no llega a su hora: no suena, pero cuenta. Cuando uno llega, a los demás les entra un aviso normal de que ya no hace falta ir | C307 a C310 |
-| 4. El puesto queda vacío mientras alguien atendía otra cosa: suena, repite y sube | C297, C311 |
-| 5. Turno cancelado, sitio quitado o cuenta desactivada: suena al paso en que va y no cuenta como caída | C315 a C318 |
-| 6. Llegó y no resolvió a tiempo: es una caída. La primera vez suena a supervisores y monitoreo; la segunda, a la administración | C322, C323 |
-| 7. El teléfono volvió y se calló otra vez: es otro silencio, y se puede confirmar por llamada una vez más | C319, C320 |
-| 8. La llegada que entra tarde por falta de señal borra esa caída | C325 |
+| 4. La segunda caída de una alerta le suena a la administración aunque otra persona vaya en camino | C350, C351 |
+| 5. El puesto queda vacío mientras alguien atendía otra cosa: suena, repite y sube | C297, C311 |
+| 6. "Voy en camino" deja de servir en un puesto vacío: hay que tocar "Voy a cubrir" | C313 |
+| 7. Turno cancelado, sitio quitado o cuenta desactivada: suena al paso en que va y no cuenta como caída | C315 a C318 |
+| 8. Llegó y no resolvió a tiempo: es una caída | C322, C323 |
+| 9. El teléfono volvió y se calló otra vez: es otro silencio, y se puede confirmar por llamada una vez más | C319, C320 |
+| 10. La llegada que entra tarde por falta de señal borra esa caída | C325 |
+
+Además, dos correcciones que ya estaban aprobadas en N3 y que hoy no se cumplen: en un sitio sin supervisor, la alerta de presencia que pasa a roja le suena a monitoreo y no a la administración (C329); y una naranja que pasa a roja con alguien en camino queda guardada como roja, así que vuelve en rojo si esa persona no llega (C312).
 
 **Qué lee cada uno en los casos nuevos**
 
@@ -234,12 +276,17 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 | Quien venía | Otra persona llegó antes | "[Persona A] ya llegó al sitio. Ya no hace falta que vaya." |
 | Quien va | Toca "No puedo llegar" | "Quedó avisado. La alerta vuelve a sonar para que vaya otra persona." Si otro va a tiempo: "Quedó avisado. [Persona A] sigue en camino." |
 | Supervisores y monitoreo | Nadie más va | "[Persona B] no puede llegar: accidente o avería. Vaya usted o mande a otra persona." |
-| Quien iba | Le cancelan el turno, le quitan el sitio o la desactivan | "Su ida ya no cuenta: la administración cambió su turno o su sitio. Llame a su supervisor antes de seguir." |
+| Quien iba | Le cancelan el turno o le quitan el sitio | "Su ida ya no cuenta: la administración cambió su turno o su sitio. Llame a su supervisor antes de seguir." |
+| Quien iba | Desactivan su cuenta | Nada: a una cuenta desactivada no le llegan avisos. El caso dice "[Persona B] ya no va: su cuenta fue desactivada. Llámela si iba en camino." |
 | La gente del paso | Quien iba ya no va por decisión de la administración | "Vuelve a sonar: [Persona B] ya no va porque le cambiaron el turno. Hace falta otra persona." |
 | Todos los que ven la alerta | El puesto quedó vacío y lo que había era por otra cosa | "El puesto quedó sin guarda. [Persona A] atendía otra cosa: hace falta que alguien vaya a cubrir." |
 | Quien llegó | Se le acaba el tiempo para resolver | "Usted llegó a las 2:20 y la alerta sigue abierta. Resuélvala, o pida más tiempo y diga por qué." |
 | Quien toca "Voy" en un puesto vacío | Con una app anterior | "Para un puesto sin guarda toque 'Voy a cubrir': así queda quién va y a qué hora." |
 | Quien toca "Voy" sin señal | No se pudo enviar | "No se guardó: no hay señal. La alerta sigue sonando a los demás." |
+| Quien cambia su hora | No escribe el motivo | "Escriba por qué llega más tarde. Lo verán monitoreo y la administración." |
+| Quien se compromete o cambia su hora | Pide más del máximo | "Lo más tarde que puede prometer es 3:05 (45 minutos). Si nadie puede llegar antes, mande a otra persona." |
+| Quien ya llegó | Necesita más tiempo | "Pida más tiempo y diga por qué. Si se cumple y sigue abierta, se avisa." |
+| Administración | Es la segunda caída y otra persona va en camino | "Ya fallaron dos veces en esta alerta. [Persona B] va en camino y llega a las 3:10. Decida si la espera o manda a otra persona." |
 | Quien marca llegada sin señal | Queda guardada | "Llegada guardada con la hora de ahora. Se envía sola al volver la señal; mientras tanto la alerta puede volver a sonar." |
 | Administración | Abre cualquier alerta con compromiso | Quién, para qué, hasta qué hora, el motivo y el comentario |
 
@@ -368,7 +415,7 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 | C309 | Dos personas | Tampoco llega el segundo: es la segunda caída y suena a la administración | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C310 | Dos personas | Uno llega: la promesa del otro termina sin caída y recibe un aviso normal de que ya no hace falta ir | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C311 | Otro hecho | Alguien atendía "El relevo no llegó" y el puesto queda vacío: su promesa termina sin caída, y 45 minutos después la roja ya repitió y subió | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
-| C312 | Otro hecho | Alguien atiende una naranja de presencia y esta pasa a roja por tiempo: su promesa sigue vigente | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C312 | Otro hecho | Alguien atiende una naranja de presencia y esta pasa a roja por tiempo: queda guardada como roja, sigue amarilla en pantalla y no suena; si esa persona falla, vuelve en rojo | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C313 | Otro hecho | "Voy en camino" en un puesto vacío: se rechaza y dice que toque "Voy a cubrir" | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C314 | Otro hecho | Se cae el "voy" de uno y después otro va a cubrir a tiempo: el estado es tomada, los tableros dicen "En curso" y no suena | `supabase/tests/quien_va_en_camino.sql` |
 | C315 | Ya no puede ir | Le quitan el sitio a quien dijo "voy": al minuto vuelve a su color, suena al paso en que va y no cuenta como caída | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
@@ -380,7 +427,7 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 | C321 | Cancelar | Quien dijo "voy" toca "No puedo llegar" con motivo: cuenta como caída y suena a supervisores y monitoreo con el motivo | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C322 | En el sitio | Llegó y no resolvió a tiempo: vuelve a rojo y suena a supervisores y monitoreo, con la persona todavía en el sitio | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C323 | En el sitio | Dijo "voy", llegó tarde (primera caída) y tampoco resolvió a tiempo: segunda caída, suena a la administración | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
-| C324 | En el sitio | Pide más tiempo una vez, con motivo: no suena; la segunda vez se avisa al paso siguiente | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C324 | En el sitio | Pide más tiempo una vez, con motivo, sin haber corrido la hora antes: no suena; la segunda vez, o si ya la había corrido en camino, cuenta como caída | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C325 | Sin señal | Llegó a tiempo sin señal: la alerta suena a su hora; al entrar la llegada con su hora, la caída no cuenta y queda "en el sitio" | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C326 | Sin señal | La llegada guardada es posterior a la hora prometida: queda "en el sitio" y la caída sigue contando | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C327 | Sin señal | Toca "Voy" sin señal: no se registra nada y la pantalla dice que la alerta sigue sonando | `test/una_alerta_no_se_calla_gratis_test.dart` |
@@ -393,12 +440,28 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 | C334 | Comentario | La tarjeta muestra motivo y comentario igual para "voy", cubrir y llamada, a 360 y 1280 px | `test/una_alerta_no_se_calla_gratis_test.dart` |
 | C335 | Comentario | Recorrido en pantalla: el administrador lee el comentario de quien llamó | `auditoria/locales/pr226-sin-internet-confirmado.js` |
 | C336 | Un solo dato | Una función que no es la dueña escribe un compromiso o su copia en la alerta: la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
-| C337 | Un solo dato | Una función decide leyendo `attend_*` o `cover_*` fuera del pánico y de "cubierto": la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
+| C337 | Un solo dato | Una función de la base o un archivo de `lib/` que no está en la lista cerrada lee `attend_*` o `cover_*`, o compara el título: la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
 | C338 | Un solo dato | Otra función llama a la que reparte las caídas: la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
-| C339 | Un solo dato | Un tipo de prueba, agregado solo como una fila (8 horas, naranja, motivo obligatorio, el segundo avisa a la administración): frena, muestra el motivo y avisa sin tocar ninguna función | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C339 | Un solo dato | Un tipo de prueba, agregado solo como una fila (frena un puesto vacío, 8 horas, naranja, motivo obligatorio, el segundo avisa a la administración): frena la roja del puesto, muestra el motivo, al llegar la hora suena sin contar caída, y termina si alguien sale a cubrir. No se toca ninguna función | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C340 | Un solo dato | Un pánico: la dueña del compromiso lo rechaza y su motor sigue igual | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C341 | Un solo dato | Al publicar había compromisos vigentes: siguen frenando con su persona y su hora | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C342 | Un solo dato | Se resuelve o se cierra la alerta y después se reabre: los compromisos terminaron y no reviven | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C343 | Un solo dato | Alguien de otra empresa pide los compromisos de una alerta: no recibe nada; el cliente, tampoco | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C344 | A la vez | Dos supervisores dicen "voy" en el mismo instante: quedan los dos, ninguno borra al otro | `supabase/tests/dos_conexiones/cubrir_a_la_vez.sh` |
 | C345 | A la vez | Alguien dice "voy" justo cuando el reloj da por caído al anterior: queda una caída y un compromiso vigente, sin interbloqueo | `supabase/tests/dos_conexiones/cubrir_a_la_vez.sh` |
+| C346 | Correr la hora | Cambia de "Voy en camino" a "Me comprometo a resolverla" para correrla otra vez: cuenta igual que si fuera el mismo tipo | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C347 | Correr la hora | Quien ya marcó llegada toca "Voy en camino" otra vez: se rechaza y se le ofrece pedir más tiempo | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C348 | Correr la hora | Tres personas se suman, cada una con una hora más tarde y sin que nadie falle: ninguna cuenta y no suena | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C349 | Correr la hora | Alguien se compromete después de la caída de otro y corre su hora por primera vez: no cuenta | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C350 | Dos personas | Una suelta a propósito y vuelve a prometer, dos veces: la segunda le suena a la administración | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C351 | Dos personas | Dos se turnan para soltar mientras la otra va en camino: la segunda caída le suena a la administración aunque una vaya a tiempo | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C352 | El hecho | Le cancelan el turno a quien iba y, antes de que pase el reloj, la administración cierra al guarda: el puesto vacío queda en rojo y suena | `supabase/tests/quien_va_en_camino.sql` |
+| C353 | El hecho | Se crea una alerta sin decir qué hecho es: la tabla la rechaza | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C354 | El hecho | Cambia el texto de un título: el color, la subida, los botones y a quién le suena siguen igual | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C355 | El hecho | Una función distinta de la dueña cambia el hecho o la gravedad de una alerta ya nacida: la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
+| C356 | El hecho | Quien cubría llega: el caso anota a qué hora terminó y queda por decidir; se va y el puesto se vacía: nace otro caso y el anterior no revive | `supabase/tests/quien_va_en_camino.sql` |
+| C357 | La copia | Van dos personas: la app anterior muestra a la que llega primero; si esa falla, a la otra | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C358 | Dos personas | Van dos a cubrir y le quitan el sitio a la que no estaba en la copia: su nota queda en el caso y la otra sigue vigente | `supabase/tests/quien_va_en_camino.sql` |
+| C359 | La copia | Con el motor nuevo apagado y alguien en camino, la fila llega con su color amarillo del servidor, aunque la gravedad guardada sea roja | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C360 | Quién llama | Va alguien a cubrir y luego falla: la administración deja de leer "Ya hay alguien cubriendo el puesto" y ve a quién llamar | `test/una_alerta_no_se_calla_gratis_test.dart` |
+| C361 | Desactivada | Desactivan a quien iba: no se le promete ningún aviso, y el caso dice que la llamen | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
