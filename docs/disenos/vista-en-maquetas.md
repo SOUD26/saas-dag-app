@@ -39,7 +39,7 @@ Del mapa público no se adorna nada: ni árboles, ni ventanas, ni puertas. Los e
 
 **5. Colores por persona.** Ocho (`kTintes`), ninguno igual a los de estado ni a los de entradas; el mismo en la escena, la lista y la ficha, y no cambia al actualizar. Con más de ocho guardas en un sitio se repiten.
 
-**6. El recorrido.** Al tocar a un guarda con ronda en un sitio con modelo sale su recorrido numerado: los puntos son los de la base y el camino entre ellos es del modelo. En los demás sitios no: la base guarda las lecturas, no por dónde caminó.
+**6. El recorrido.** Al tocar a un guarda con ronda en un sitio con modelo sale su recorrido numerado: los puntos son los de la base y el camino entre ellos es del modelo. En los demás sitios no: la base guarda las lecturas, no por dónde caminó. **Ver su ronda** (qué leyó, a qué hora, y su reproductor) está en `docs/disenos/vista-ver-su-ronda.md`, y sirve en los dos.
 
 **7. Teléfono y PC.** En el teléfono la escena ocupa la pantalla y la ficha sube desde abajo, a media pantalla o completa; con el mapa completo queda recogida y al tocar un guarda vuelve a media. En PC la ficha es una tarjeta a la derecha y sigue ahí con el mapa completo. Arriba hay una sola franja, siempre: qué es, que no suena, qué usar en una emergencia y "Salir". Botones, en el teléfono en una fila encima de la ficha: acercar, alejar, mapa completo, "Ver plano" (desde arriba, con el norte arriba), girar (en PC) y "Volver a encuadrar", que sale cuando la escena se movió.
 

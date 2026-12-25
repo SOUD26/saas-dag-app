@@ -10,6 +10,7 @@ import 'vista_ficha.dart';
 import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_ronda.dart' show kSinPermisoRondas;
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
 const kLoQueNoGuarda =
@@ -252,7 +253,15 @@ class FichaSitio extends StatelessWidget {
   }
 
   static String _rondas(VistaEstado e) {
-    if (e.quien?.esMonitoreo ?? false) return 'No se le muestran a monitoreo';
+    switch (e.ficha.rondas?.estado) {
+      case EstadoRondas.sinPermiso:
+        return 'Sin permiso para verlas';
+      case EstadoRondas.sinModulo:
+        return 'Sin el módulo Rondas';
+      case EstadoRondas.apagadas when e.ficha.leidas.isEmpty:
+        return 'Apagadas';
+      default:
+    }
     final n = e.ficha.leidas.length, ultima = e.ficha.leidas.firstOrNull?.leido;
     if (n == 0) return e.ficha.puntos.isEmpty ? 'Sin rondas' : 'Ningún punto en 24 horas';
     return '$n punto${n == 1 ? '' : 's'} en 24 horas${ultima == null ? '' : ', último ${fmtWhen(ultima)}'}';
@@ -318,15 +327,17 @@ class FichaSitio extends StatelessWidget {
   List<Widget> _sinModelo(VistaEstado e, SitioVista s) => [
         Incidentes(e, key: ValueKey('incidentes-${s.id}')),
         Parte('Ronda', [
-          if (e.quien?.esMonitoreo ?? false)
-            const Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)
-          else if (e.ficha.puntos.isEmpty && e.ficha.lecturas.isEmpty)
-            LoadScope(good: e.cargaFicha.good, child: const NoneText('Sin puntos de ronda con ubicación.'))
+          if (e.ficha.rondas?.estado == EstadoRondas.sinPermiso)
+            const Text(kSinPermisoRondas, style: kChico)
+          else if (e.ficha.rondas?.estado == EstadoRondas.sinModulo)
+            const Text('Esta empresa no tiene el módulo Rondas.', style: kChico)
+          else if (!e.ficha.puntos.any((p) => p.conLugar) && e.ficha.lecturas.isEmpty)
+            LoadScope(good: e.confirmada(ParteFicha.ronda), child: const NoneText('Sin puntos de ronda con ubicación.'))
           else ...[
-            if (e.ficha.puntos.isNotEmpty)
+            if (e.ficha.puntos.any((p) => p.conLugar))
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Text(textoPuntos(s, e.ficha.puntos), style: kChico),
+                child: Text(textoPuntos(s, [for (final p in e.ficha.puntos) if (p.conLugar) p]), style: kChico),
               ),
             for (final l in e.ficha.lecturas)
               RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!),

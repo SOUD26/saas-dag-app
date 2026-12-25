@@ -125,6 +125,7 @@ declare
   zona constant text := 'America/Guatemala';
   t record;
   tiene record;
+  sesion text;
 begin
   perform pg_advisory_xact_lock(hashtext('demo-viva')); -- una vuelta a la vez: la del reloj y la de una publicación pueden coincidir
 
@@ -208,17 +209,39 @@ begin
         accuracy_m = excluded.accuracy_m, inside_site = true, distance_m = excluded.distance_m, battery_pct = excluded.battery_pct,
         charging = false, no_gps_since = null, outside_since = null;
 
-  -- La ronda de cada puesto que tenga puntos: a la hora de haber entrado y cada tres horas, un punto cada 4 minutos.
-  insert into public.patrol_scans (id, company_id, site_id, point_id, guard_id, scanned_at, lat, lng, distance_m, created_at)
-  select md5('demo-ronda|' || h.guard_id || '|' || h.since || '|' || v.n || '|' || pp.id)::uuid, cid, pp.site_id, pp.id, h.guard_id, c.leido, pp.lat, pp.lng, 3, c.leido
-    from demo.guardas() g
-    join lateral private.post_holders(g.site_id) h on h.guard_id = g.id and h.post_id = g.post_id
-    join lateral (select x.*, row_number() over (order by x.sort_order, x.id) - 1 as orden
-                    from public.patrol_points x where x.post_id = g.post_id and x.active and x.lat is not null) pp on true
-   cross join generate_series(0, 7) v(n)
-   cross join lateral (select h.since + interval '1 hour' + v.n * interval '3 hours' + pp.orden * interval '4 minutes' as leido) c
-   where c.leido <= p_ahora
-  on conflict do nothing;
+  -- Las rondas del primer sitio, por puesto y cada tres horas. En staging el reloj de rondas (`private.patrol_tick`) casi siempre está
+  -- apagado y recorre todas las empresas: aquí se le pide la ronda a `private.patrol_schedule`, la misma función, solo para los sitios de
+  -- Demo. El guarda inventado que tiene el puesto lee sus puntos, uno cada 4 minutos, por donde los manda el teléfono. Si esto estuvo
+  -- parado, lee de una vez lo atrasado con la hora que le tocaba, y nunca de hace más de 2 horas: la base las daría por dudosas. La ronda de
+  -- una persona es de ella: nadie la lee en su lugar. Si las apagan a mano, quedan apagadas.
+  insert into public.patrol_settings (site_id, company_id, enabled, enabled_at, every_minutes, window_minutes, by_zone, method)
+  select s.id, cid, true, now() - interval '3 hours', 180, 120, true, 'qr' from public.sites s
+   where s.id = 'de300000-0000-4000-8000-000000000011' and s.active
+  on conflict (site_id) do nothing;
+  -- La que venció hace más de 10 minutos y sigue abierta es que no hay reloj que la cierre: se cancela, sin alerta, para que el puesto tenga
+  -- otra. Con el reloj prendido no llega aquí: él la cierra a los 5, y si faltó algo abre su alerta, como en cualquier empresa.
+  update public.patrol_rounds set status = 'cancelled', closed_at = now()
+   where company_id = cid and status = 'pending' and held_at is null and expires_at < now() - interval '10 minutes';
+  perform private.patrol_schedule(s.id) from public.sites s where s.company_id = cid and s.active and private.module_on(cid, 'rondas');
+  sesion := coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}');
+  for t in
+    select md5('demo-lee|' || r.id || '|' || pp.id)::uuid as id, pp.id as punto, h.guard_id as guarda, coalesce(pp.lat, s.lat) as lat, coalesce(pp.lng, s.lng) as lng, c.leido
+      from public.patrol_rounds r
+      join public.sites s on s.id = r.site_id
+      join lateral private.post_holders(r.site_id) h on h.post_id = r.post_id
+      join demo.guardas() g on g.id = h.guard_id
+      join lateral (select x.*, row_number() over (order by x.sort_order, x.created_at, x.id) - 1 as orden from public.patrol_points x
+                     where x.id in (select private.patrol_round_point_ids(r.id))) pp on true
+     cross join lateral (select greatest(r.due_at + interval '3 minutes' + pp.orden * interval '4 minutes', h.since + (pp.orden + 1) * interval '1 minute',
+                                         now() - interval '110 minutes' + pp.orden * interval '1 minute') as leido) c
+     where r.company_id = cid and r.status = 'pending' and c.leido <= least(now(), r.expires_at)
+       and not exists (select 1 from public.patrol_scans x where x.round_id = r.id and x.point_id = pp.id)
+     order by r.id, pp.orden
+  loop
+    perform set_config('request.jwt.claims', json_build_object('sub', t.guarda, 'role', 'authenticated')::text, true);
+    perform private.patrol_record(t.id, t.punto, 'qr', null, t.lat, t.lng, t.leido, null, 8, false);
+  end loop;
+  perform set_config('request.jwt.claims', sesion, true);
 
   -- Tres incidentes al día en la bitácora, a nombre de quien tenía el turno a esa hora.
   insert into public.site_log (id, company_id, site_id, post_id, author_id, category, body, happened_at, created_at, client_visible)

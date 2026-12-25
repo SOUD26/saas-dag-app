@@ -37,8 +37,6 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/profiles',
     '/rest/v1/companies',
     '/rest/v1/sites',
-    '/rest/v1/patrol_points',
-    '/rest/v1/patrol_scans',
     '/rest/v1/site_log',
   };
   static const _funciones = {
@@ -46,6 +44,8 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/sites_attention',
     '/rest/v1/rpc/site_guard_presence',
     '/rest/v1/rpc/relief_status',
+    '/rest/v1/rpc/person_photos',
+    '/rest/v1/rpc/site_rounds',
   };
 
   /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.
@@ -69,7 +69,7 @@ class SoloMirar extends http.BaseClient {
     return v != null && v.length == 1 ? v.single : null;
   }
 
-  /// Nunca "todas las columnas", ni el código de los QR de ronda, ni otra tabla colgada de la que se pide: PostgREST deja
+  /// Nunca "todas las columnas", ni un código secreto, ni otra tabla colgada de la que se pide: PostgREST deja
   /// escribir `sites?select=id,alerts(title)`, y eso sería leer una tabla que no está en la lista.
   static bool _columnasPorNombre(Uri u) {
     final pide = _unico(u, 'select');

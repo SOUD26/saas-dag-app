@@ -7,6 +7,7 @@ import 'vista_estado.dart';
 import 'vista_ficha.dart';
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_ronda.dart';
 
 /// Lo que la ficha de un guarda todavía no trae.
 const kLoQueNoTrae = 'Esta vista todavía no trae sus faltas, sus documentos ni las fotos de sus incidentes.';
@@ -104,19 +105,17 @@ class FichaGuarda extends StatelessWidget {
       if (modelo != null) _recorrido(e, g, modelo) else _ronda(e, g),
       Incidentes(e, guarda: g.id, key: ValueKey('incidentes-${g.id}')),
       if (m != null) SonDeMuestra(['faltas', 'documentos', if (a != null) 'aviso']) else const Parte('Lo que falta', [Text(kLoQueNoTrae, style: kChico)]),
+      BotonRonda(e, g),
     ];
   }
 
   /// Los puntos de ronda de su puesto, en su orden, con el camino que da el modelo.
   static Widget _recorrido(VistaEstado e, GuardaVista g, ModeloSitio modelo) {
-    if (e.quien?.esMonitoreo ?? false) {
-      return const Parte('Recorrido de su puesto', [Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)]);
-    }
     final puntos = e.ficha.puntosDe(g), camino = modelo.recorridos[g.puesto];
     return Parte('Recorrido de su puesto', [
-      if (puntos.isEmpty)
-        LoadScope(good: e.confirmada(ParteFicha.ronda), child: const NoneText('Este puesto no tiene recorrido.', style: kApagadoEstilo))
-      else ...[
+      if (e.ficha.rondas == null) const LoadScope(good: false, child: NoneText('Este puesto no tiene recorrido.', style: kApagadoEstilo)),
+      AvisosDeRonda(e, g),
+      if (puntos.isNotEmpty) ...[
         Text(camino?.texto ?? '${puntos.length} punto${puntos.length == 1 ? '' : 's'}', style: kChico),
         const SizedBox(height: 8),
       ],
@@ -131,18 +130,17 @@ class FichaGuarda extends StatelessWidget {
             child: Text('${i + 1}', style: const TextStyle(color: kTinta, fontSize: 16, height: 1)),
           ),
           nombre: p.nombre,
-          detalle: '${p.lat.toStringAsFixed(5)}, ${p.lng.toStringAsFixed(5)}',
+          detalle: p.conLugar ? '${p.lat!.toStringAsFixed(5)}, ${p.lng!.toStringAsFixed(5)}' : 'Sin ubicación guardada',
         ),
     ]);
   }
 
   static Widget _ronda(VistaEstado e, GuardaVista g) {
-    final leidas = e.ficha.leidasDe(g.id);
+    final leidas = e.ficha.leidasDe(g.id), avisos = avisosDeRonda(e, g);
     return Parte('Su ronda, últimas 24 horas', [
-      if (e.quien?.esMonitoreo ?? false)
-        const Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)
-      else if (leidas.isEmpty)
-        LoadScope(good: e.cargaFicha.good, child: const NoneText('No ha leído ningún punto.'))
+      AvisosDeRonda(e, g),
+      if (leidas.isEmpty && avisos.isEmpty)
+        LoadScope(good: e.confirmada(ParteFicha.ronda), child: const NoneText('No ha leído ningún punto.'))
       else
         for (final l in leidas) RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!), l.nombre, null, apagado: true, fuerte: false),
     ]);

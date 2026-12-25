@@ -63,8 +63,6 @@ insert into orden_pedido values
   ('lib/screens/super/super_data.dart', 'countries', 'alfabetico', 'name', ''),
   ('lib/screens/super/super_data.dart', 'documents', 'primeroLoMasNuevo', 'expires_on', ''),
   ('lib/vista/vista_datos.dart', 'companies', 'alfabetico', 'name', ''),
-  ('lib/vista/vista_datos.dart', 'patrol_points', 'ordenDeLaEmpresa', 'sort_order', 'created_at'),
-  ('lib/vista/vista_datos.dart', 'patrol_scans', 'primeroLoMasNuevo', 'scanned_at', ''),
   ('lib/vista/vista_datos.dart', 'site_log', 'primeroLoMasNuevo', 'happened_at', ''),
   ('lib/vista/vista_datos.dart', 'sites', 'alfabetico', 'id', '');
 

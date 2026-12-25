@@ -73,8 +73,8 @@ class Nube {
     return dar(v ?? [], 200);
   }
 
-  static http.Response rechazo(int estado, String codigo) =>
-      http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': codigo, 'msg': codigo}), estado,
+  static http.Response rechazo(int estado, String codigo, [String? mensaje]) =>
+      http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': mensaje ?? codigo, 'msg': codigo}), estado,
           headers: {'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01'});
 
   /// Lo que contesta el servidor de fotos por un archivo: una imagen de verdad, el rechazo medido en staging, o lo que sea.
@@ -142,6 +142,7 @@ void contestar({
   ];
   // Copias nuevas en cada vuelta, como las de un servidor.
   Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s}];
+  Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas();
   darLugares(lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)], modelos);
 }
 
