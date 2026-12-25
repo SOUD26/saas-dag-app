@@ -107,9 +107,7 @@ void main() {
     await e.elegir('s');
     expect(e.sitio!.detalle, contains('Alguien va en camino a cubrir'));
     expect(Nube.pedidas, contains('rpc/site_guard_presence'));
-    for (final r in ['rpc/relief_status', 'patrol_points', 'patrol_scans']) {
-      expect(Nube.veces(r), 0, reason: r);
-    }
+    expect(Nube.veces('rpc/relief_status'), 0);
   });
 
   test('C15 quien cubre y ya llegó: su nombre y desde cuándo', () async {
@@ -380,14 +378,13 @@ void main() {
     expect((g['a']!['fuera'], g['b']!['fuera'] ?? false), (true, false));
   });
 
-  test('M14b monitoreo abre un sitio con modelo sin pedir rondas ni quién va en camino', () async {
+  test('M14b monitoreo abre un sitio con modelo sin pedir quién va en camino, y con sus rondas', () async {
     contestar(rol: 'monitoreo', sitios: conGente(), modelos: {'s': modeloInventado()});
     final e = await entrar();
     await e.elegir('s');
     expect((e.sitio!.modelo != null, modelosDelMapa(e).length), (true, 1));
-    for (final r in ['rpc/relief_status', 'patrol_points', 'patrol_scans']) {
-      expect(Nube.veces(r), 0, reason: r);
-    }
+    expect(Nube.veces('rpc/relief_status'), 0);
+    expect(Nube.veces('rpc/site_rounds'), 1);
   });
 
   test('C41 el letrero dice en cuántos puestos hay alguien, sin contar dos veces el mismo; con alertas o sin orden dice eso, con su color', () async {
@@ -419,8 +416,7 @@ void main() {
   test('C45 a la escena de staging no le llega nada inventado, y dice que la fila no es un lugar', () async {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
     Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('a', tres, dentro: false, metros: 900)];
-    Nube.respuestas['patrol_points'] = [Respuesta.punto('p', 'Portón', 14.6, -90.5)];
-    Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'p', tres, 14.6, -90.5)];
+    Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas(puntos: [Respuesta.punto('p', 'Portón', 14.6, -90.5)], lecturas: [Respuesta.lectura('a', 'Portón', tres, 14.6, -90.5)]);
     final e = await entrar();
     await e.elegir('s');
     final m = datosDelMapa(e), s = (m['sitios'] as List).cast<Map>().single;
@@ -430,13 +426,6 @@ void main() {
     expect((s['guardas'] as List).cast<Map>().single.keys.toSet(), {'id', 'nombre', 'puesto', 'color', 'fuera'});
     expect(m['textoFila'], 'Los guardas van en fila, afuera: no se sabe en qué punto están.');
     expect((m['lecturas'] as List).cast<Map>().single['texto'], 'Ana leyó Portón, 3:05 PM');
-  });
-
-  test('los puntos de ronda se piden en su orden, del primero al último', () async {
-    contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
-    final e = await entrar();
-    await e.elegir('s');
-    expect(Nube.direcciones.singleWhere((u) => u.path.endsWith('/patrol_points')).queryParameters['order'], startsWith('sort_order.asc'));
   });
 
   test('los guardas van en el orden de las zonas del modelo, y sin modelo como los da la base', () {
@@ -452,12 +441,11 @@ void main() {
   test('C62 un punto o una lectura que cae fuera de la maqueta no se manda a dibujar, y la ficha dice cuál', () async {
     // El sitio mide 100 m de radio y su base alcanza 113.6 m a cada lado: 0.001 grados al norte son 110.5 m, 0.0011 son 121.6 m.
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
-    Nube.respuestas['patrol_points'] = [
+    Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas(puntos: [
       Respuesta.punto('p', 'Portón', 14.6, -90.5),
       Respuesta.punto('n', 'Norte', 14.601, -90.5),
       Respuesta.punto('q', 'Quebrada', 14.6011, -90.5),
-    ];
-    Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'q', tres, 14.6011, -90.5)];
+    ], lecturas: [Respuesta.lectura('a', 'Quebrada', tres, 14.6011, -90.5)]);
     final e = await entrar();
     await e.elegir('s');
     final m = datosDelMapa(e), s = e.sitio!;

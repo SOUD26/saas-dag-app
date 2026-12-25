@@ -44,7 +44,7 @@ class Quien {
 
   bool get esSuper => rol == AppRole.superAdmin;
 
-  /// A monitoreo la base no le da quién va en camino ni los puntos de ronda.
+  /// A monitoreo la base no le da quién va en camino ni la ficha de los guardas.
   bool get esMonitoreo => rol == AppRole.monitoreo;
   bool get puedeMirar =>
       const {AppRole.superAdmin, AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(rol);
@@ -233,15 +233,110 @@ class EnCaminoVista {
   DateTime? get llega => _hora(_f['eta']);
 }
 
-/// Punto de ronda, o lectura de su QR: lo único con una coordenada propia dentro del sitio.
+/// Punto de ronda, o lectura de uno: lo único con una coordenada propia dentro del sitio, si alguien la guardó.
 class PuntoVista {
-  PuntoVista({required this.nombre, required this.lat, required this.lng, this.leido, this.guardaId, this.puestoId});
+  PuntoVista({required this.nombre, required this.lat, required this.lng, this.id, this.leido, this.guardaId, this.puestoId});
+  final String? id;
   final String nombre;
-  final double lat;
-  final double lng;
+  final double? lat;
+  final double? lng;
   final DateTime? leido;
-  final String? guardaId;
+  final String? guardaId; // quién lo leyó
   final String? puestoId; // de qué puesto es el punto
+  bool get conLugar => lat != null && lng != null;
+}
+
+/// Por qué una lectura no contó. Lo decidió la base al recibirla.
+enum PorQueNo { lejos, ubicacionFalsa, horaVieja, otroPuesto }
+
+/// Un punto de una ronda: con [leido], ya contó.
+class PuntoRonda extends PuntoVista {
+  PuntoRonda._(Fila f, Map? intento)
+      : tarde = f['late'] == true,
+        lejos = f['far'] == true,
+        porQueNo = const {'lejos': PorQueNo.lejos, 'ubicacion_falsa': PorQueNo.ubicacionFalsa, 'hora_vieja': PorQueNo.horaVieja, 'otro_puesto': PorQueNo.otroPuesto}[intento?['why']],
+        intentoDe = intento?['by'] as String?,
+        super(
+            id: '${f['id']}',
+            nombre: (f['name'] as String?) ?? 'Punto',
+            lat: _num(f['lat']),
+            lng: _num(f['lng']),
+            leido: _hora(f['at']),
+            guardaId: f['by'] as String?);
+  final bool tarde; // la lectura llegó después, por falta de señal
+  final bool lejos; // contó aunque lo leyó lejos: ese sitio solo registra el GPS
+  final PorQueNo? porQueNo; // tiene una lectura, y no contó
+  final String? intentoDe;
+}
+
+/// Una ronda, abierta o cerrada, con los puntos que le tocan.
+class RondaVista {
+  RondaVista(this._f);
+  final Fila _f;
+  String get id => '${_f['id']}';
+
+  /// De qué puesto es. Nulo: es de todo el sitio, también donde las rondas van por puesto y hay puntos que no son de ninguno.
+  String? get puestoId => _f['post_id'] as String?;
+  bool get deTodoElSitio => puestoId == null;
+
+  /// "Garita", o "todo el sitio".
+  String get de => deTodoElSitio ? 'todo el sitio' : '${_f['post'] ?? 'un puesto sin nombre'}';
+  String? get guardaId => _f['guard_id'] as String?;
+  late final DateTime empieza = _hora(_f['due_at'])!;
+  late final DateTime vence = _hora(_f['expires_at'])!;
+  bool get abierta => _f['status'] == 'pending';
+  bool get vencio => _f['status'] == 'missed';
+  bool get enEspera => _f['held'] == true;
+
+  /// Nulo: no tuvo alerta.
+  bool? get alertaAbierta => _f['alert_open'] as bool?;
+  late final List<PuntoRonda> puntos = [for (final p in _filas(_f['points'])) PuntoRonda._(p, p['attempt'] as Map?)];
+
+  /// Cuántos tenía. En una cerrada antes de que la base guardara cuáles eran, pueden ser más que [puntos].
+  late final int total = math.max((_f['total'] as num?)?.toInt() ?? 0, puntos.length);
+
+  /// Los leídos, en el orden en que los leyó.
+  late final List<PuntoRonda> leidos = [for (final p in puntos) if (p.leido != null) p]..sort((a, b) => a.leido!.compareTo(b.leido!));
+
+  bool laLeyo(String guarda) => leidos.any((p) => p.guardaId == guarda);
+}
+
+/// `sinPermiso`: la base contestó "no autorizado". No es una falla: se quita lo que había.
+enum EstadoRondas { sinPermiso, sinModulo, apagadas, encendidas }
+
+/// Las rondas de un sitio (`site_rounds`).
+class RondasVista {
+  RondasVista(this._f) : estado = const {'sin_modulo': EstadoRondas.sinModulo, 'apagadas': EstadoRondas.apagadas}[_f['estado']] ?? EstadoRondas.encendidas;
+  RondasVista.sinPermiso()
+      : _f = const {},
+        estado = EstadoRondas.sinPermiso;
+  final Fila _f;
+  final EstadoRondas estado;
+
+  /// Cada puesto tiene su ronda. Si no, hay una sola para todo el sitio.
+  bool get porPuesto => _f['by_post'] == true;
+
+  /// Quien mira puede encenderlas en la app.
+  bool get puedeEncender => _f['manages'] == true;
+  late final List<PuntoVista> puntos = [
+    for (final f in _filas(_f['puntos']))
+      PuntoVista(id: '${f['id']}', nombre: '${f['name']}', lat: _num(f['lat']), lng: _num(f['lng']), puestoId: f['post_id'] as String?),
+  ];
+
+  /// De la más nueva a la más vieja.
+  late final List<RondaVista> rondas = [for (final f in _filas(_f['rondas'])) RondaVista(f)];
+
+  /// Las lecturas de 24 h, de la más nueva a la más vieja.
+  late final List<PuntoVista> lecturas = [
+    for (final f in _filas(_f['lecturas']))
+      if (f['lat'] != null && f['lng'] != null)
+        PuntoVista(
+            nombre: (f['name'] as String?) ?? 'un punto de ronda',
+            lat: _num(f['lat']),
+            lng: _num(f['lng']),
+            leido: _hora(f['scanned_at']),
+            guardaId: '${f['guard_id']}'),
+  ];
 }
 
 /// Un incidente de la bitácora del sitio: el que se reportó como tal, o una novedad que alguien convirtió en incidente.
@@ -281,8 +376,7 @@ class FichaVista {
   FichaVista({
     this.reportes = const {},
     this.enCamino = const [],
-    this.puntos = const [],
-    this.leidas = const [],
+    this.rondas,
     this.incidentes = const [],
     this.nombres = const {},
     this.fotos = const {},
@@ -302,10 +396,18 @@ class FichaVista {
   bool get conTope => incidentes.length >= kHistoryRows;
   final Map<String, ReporteVista> reportes;
   final List<EnCaminoVista> enCamino;
-  final List<PuntoVista> puntos;
 
-  /// Las lecturas de QR de 24 h, de la más nueva a la más vieja.
-  final List<PuntoVista> leidas;
+  /// Nulo mientras la base no haya contestado.
+  final RondasVista? rondas;
+  List<PuntoVista> get puntos => rondas?.puntos ?? const [];
+  List<PuntoVista> get leidas => rondas?.lecturas ?? const [];
+
+  /// Las suyas: la que lleva a cargo, aquella donde leyó algún punto, y la que está abierta en su puesto o en todo el sitio aunque la
+  /// lleve otro. De la más nueva a la más vieja.
+  List<RondaVista> rondasDe(String guarda, String? puesto) => [
+        for (final r in rondas?.rondas ?? const <RondaVista>[])
+          if (r.guardaId == guarda || r.laLeyo(guarda) || (r.abierta && (r.deTodoElSitio || (puesto != null && r.puestoId == puesto)))) r,
+      ];
   List<PuntoVista> puntosDe(GuardaVista g) => [for (final p in puntos) if (p.puestoId != null && p.puestoId == g.puestoId) p];
   List<PuntoVista> leidasDe(String guarda) => [for (final l in leidas) if (l.guardaId == guarda) l];
 
@@ -314,6 +416,11 @@ class FichaVista {
     final vistos = <String?>{};
     return [for (final l in leidas) if (vistos.add(l.guardaId)) l];
   }();
+}
+
+/// La base contestó, y dijo que no: quien mira no puede ver eso.
+class SinPermiso implements Exception {
+  const SinPermiso();
 }
 
 /// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]); en las pruebas, una fuente con la misma forma.
@@ -326,8 +433,9 @@ abstract class FuenteVista {
   Future<List<Fila>> lugares(String? empresa);
   Future<List<Fila>> reportes(String sitio);
   Future<List<Fila>> relevos(String sitio);
-  Future<List<Fila>> puntos(String sitio);
-  Future<List<Fila>> lecturas(String sitio);
+
+  /// Las rondas del sitio, sus puntos y sus lecturas. Lanza [SinPermiso] si la base contestó que quien mira no puede verlas.
+  Future<Fila> rondas(String sitio);
   Future<List<Fila>> incidentes(String sitio);
   Future<List<Fila>> nombres(Set<String> ids);
 
@@ -410,6 +518,15 @@ class VistaDatos {
   /// La carga falló: lo que se veía se conserva, pero ningún sitio queda en verde.
   void sinConfirmar(List<SitioVista> sitios) => markUnsure([for (final s in sitios) ...{s._f, s._real}]);
 
+  /// "No autorizado" es una respuesta, no una falla: se dice y se quita lo que había. Lo demás sigue siendo una falla.
+  Future<RondasVista> _rondas(String sitio) async {
+    try {
+      return RondasVista(await fuente.rondas(sitio));
+    } on SinPermiso {
+      return RondasVista.sinPermiso();
+    }
+  }
+
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
   /// [deTurno]: quiénes están de turno en el sitio.
   Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
@@ -418,14 +535,13 @@ class VistaDatos {
     final mon = quien.esMonitoreo;
     final reportesF = loadPart(fuente.reportes(sitio));
     final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
-    final puntosF = mon ? null : loadPart(fuente.puntos(sitio));
-    final lecturasF = mon ? null : loadPart(fuente.lecturas(sitio));
+    final rondasF = loadPart(_rondas(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
     final fotosF = loadPart(_fotos({...deTurno}));
     // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
-    final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, ya));
+    final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
     final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
-    final reportes = await reportesF, relevos = await relevosF, puntos = await puntosF, lecturas = await lecturasF;
+    final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
     return (
       ficha: FichaVista(
@@ -438,8 +554,7 @@ class VistaDatos {
                 for (final p in relevos.or(const []))
                   for (final g in _filas(p['going'])) EnCaminoVista((p['post_name'] as String?) ?? 'Puesto', g),
               ],
-        puntos: puntos == null || !puntos.ok ? ya.puntos : _puntos(puntos.or(const [])),
-        leidas: lecturas == null || !lecturas.ok ? ya.leidas : _leidas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
+        rondas: rondas.ok ? rondas.or(RondasVista.sinPermiso()) : ya.rondas,
         incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
         nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
         fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
@@ -447,7 +562,7 @@ class VistaDatos {
       fallo: {
         if (mal(reportes)) ParteFicha.reportes,
         if (mal(relevos)) ParteFicha.enCamino,
-        if (mal(puntos) || mal(lecturas)) ParteFicha.ronda,
+        if (mal(rondas)) ParteFicha.ronda,
         if (mal(incidentes)) ParteFicha.incidentes,
         if (mal(nombres)) ParteFicha.nombres,
         if (mal(fotos)) ParteFicha.fotos,
@@ -455,11 +570,12 @@ class VistaDatos {
     );
   }
 
-  /// Quienes están de turno y quienes reportaron los incidentes que se van a leer.
-  Future<Map<String, String>> _nombres(Iterable<String> deTurno, Future<PartResult<List<Fila>>> incidentes, FichaVista ya) async {
-    final r = await incidentes;
+  /// Quienes están de turno, quienes reportaron los incidentes que se van a leer y quienes hicieron las rondas.
+  Future<Map<String, String>> _nombres(Iterable<String> deTurno, Future<PartResult<List<Fila>>> incidentes, Future<PartResult<RondasVista>> rondasF, FichaVista ya) async {
+    final r = await incidentes, q = await rondasF, rondas = (q.ok ? q.or(RondasVista.sinPermiso()) : ya.rondas)?.rondas ?? const <RondaVista>[];
     final autores = r.ok ? [for (final f in r.or(const [])) f['author_id'] as String?] : [for (final i in ya.incidentes) i.autorId];
-    final ids = {...deTurno, ...autores.nonNulls};
+    final deRonda = [for (final x in rondas) ...[x.guardaId, for (final p in x.puntos) ...[p.guardaId, p.intentoDe]]];
+    final ids = {...deTurno, ...autores.nonNulls, ...deRonda.nonNulls};
     final filas = ids.isEmpty ? const <Fila>[] : await fuente.nombres(ids);
     return {for (final f in filas) if (_texto(f['full_name']) case final n?) '${f['id']}': n};
   }
@@ -468,24 +584,6 @@ class VistaDatos {
     final filas = deTurno.isEmpty ? const <Fila>[] : await fuente.fotosDe(deTurno);
     return {for (final id in deTurno) id: null, for (final f in filas) '${f['id']}': (ruta: _texto(f['avatar_path']))};
   }
-
-  static List<PuntoVista> _puntos(List<Fila> filas) => [
-        for (final f in filas)
-          if (f['lat'] != null && f['lng'] != null)
-            PuntoVista(nombre: '${f['name']}', lat: _num(f['lat'])!, lng: _num(f['lng'])!, puestoId: f['post_id'] as String?),
-      ];
-
-  static List<PuntoVista> _leidas(List<Fila> filas, Map<String, String> nombres) => [
-        for (final f in filas)
-          if (f['lat'] != null && f['lng'] != null)
-            PuntoVista(
-              nombre: nombres['${f['point_id']}'] ?? 'un punto de ronda',
-              lat: _num(f['lat'])!,
-              lng: _num(f['lng'])!,
-              leido: _hora(f['scanned_at']),
-              guardaId: '${f['guard_id']}',
-            ),
-      ];
 }
 
 /// Cómo terminó un intento de entrar.
@@ -594,22 +692,15 @@ class ServidorVista implements FuenteVista {
   Future<List<Fila>> relevos(String sitio) async => _filas(await supabase.rpc('relief_status', params: {'p_site': sitio}));
 
   @override
-  Future<List<Fila>> puntos(String sitio) => supabase
-      .from('patrol_points')
-      .select('id, name, post_id, lat, lng')
-      .eq('site_id', sitio)
-      .eq('active', true)
-      .ordenDeLaEmpresa(desempate: 'created_at')
-      .limit(kMaxRows);
-
-  @override
-  Future<List<Fila>> lecturas(String sitio) => supabase
-      .from('patrol_scans')
-      .select('guard_id, point_id, scanned_at, lat, lng')
-      .eq('site_id', sitio)
-      .gte('scanned_at', DateTime.now().toUtc().subtract(const Duration(hours: 24)).toIso8601String())
-      .primeroLoMasNuevo('scanned_at')
-      .limit(kHistoryRows);
+  Future<Fila> rondas(String sitio) async {
+    try {
+      return Fila.from(await supabase.rpc('site_rounds', params: {'p_site': sitio}) as Map);
+    } on PostgrestException catch (e) {
+      // El mismo código sale si la petición viaja sin sesión: solo esta frase es de `site_rounds`.
+      if (e.code == '42501' && e.message == 'no autorizado') throw const SinPermiso();
+      rethrow;
+    }
+  }
 
   /// El filtro va en la petición: las demás anotaciones de la bitácora nunca gastan el tope de filas.
   @override
@@ -742,8 +833,42 @@ abstract final class Respuesta {
   static Fila nombre(String id, String? nombre) => {'id': id, 'full_name': nombre};
   static Fila foto(String id, String? ruta) => {'id': id, 'avatar_path': ruta};
 
-  static Fila punto(String id, String nombre, double lat, double lng, {String? puesto}) =>
+  /// Lo que contesta `site_rounds`.
+  static Fila rondas({String estado = 'encendidas', bool porPuesto = true, bool manages = true, List<Fila> puntos = const [], List<Fila> rondas = const [], List<Fila> lecturas = const []}) =>
+      {'estado': estado, 'by_post': porPuesto, 'manages': manages, 'puntos': puntos, 'rondas': rondas, 'lecturas': lecturas};
+  static Fila punto(String id, String nombre, double? lat, double? lng, {String? puesto}) =>
       {'id': id, 'name': nombre, 'post_id': puesto == null ? null : 'puesto-$puesto', 'lat': lat, 'lng': lng};
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
-      {'guard_id': guarda, 'point_id': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
+      {'guard_id': guarda, 'name': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
+
+  /// [estado]: pending, done o missed. [puesto] nulo: es de todo el sitio.
+  static Fila ronda(String id, String? guarda, DateTime empieza,
+          {String? puesto, String estado = 'pending', int minutos = 30, bool enEspera = false, int? total, bool? alerta, List<Fila> puntos = const []}) =>
+      {
+        'id': id,
+        'post_id': puesto == null ? null : 'puesto-$puesto',
+        'post': puesto,
+        'guard_id': guarda,
+        'due_at': _iso(empieza),
+        'expires_at': _iso(empieza.add(Duration(minutes: minutos))),
+        'status': estado,
+        'held': enEspera,
+        'total': total ?? puntos.length,
+        'alert_open': alerta,
+        'points': puntos,
+      };
+
+  /// Con [hora], leído. Con [porque] (lejos, ubicacion_falsa, hora_vieja, otro_puesto), tiene una lectura que no contó.
+  static Fila deRonda(String nombre, {DateTime? hora, String? por, bool tarde = false, bool lejos = false, String? porque, double? lat = 14.6, double? lng = -90.5}) => {
+        'id': 'p-$nombre',
+        'name': nombre,
+        'lat': lat,
+        'lng': lng,
+        'at': hora == null ? null : _iso(hora),
+        'by': hora == null ? null : por,
+        'method': hora == null ? null : 'qr',
+        'late': tarde,
+        'far': lejos,
+        'attempt': porque == null ? null : {'at': _iso(DateTime.now()), 'by': por, 'why': porque},
+      };
 }
