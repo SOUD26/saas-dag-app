@@ -65,8 +65,11 @@ class VistaEstado extends ChangeNotifier {
   /// Lo que no se pudo actualizar de la ficha abierta: la de un guarda solo habla de su propia foto.
   String? get faltaFicha {
     final sin = [for (final g in sitio?.guardas ?? const <GuardaVista>[]) if ((_guarda == null || g.id == _guarda) && fotos.sinRespuesta(g.id)) g.nombre];
+    // Se piden a la vez: si no llegó ninguna de las dos, se dicen juntas.
+    final ambas = falloFicha.containsAll(const {ParteFicha.nombres, ParteFicha.fotos});
     final partes = [
-      for (final p in ParteFicha.values) if (falloFicha.contains(p)) p.nombre,
+      for (final p in ParteFicha.values)
+        if (falloFicha.contains(p) && !(ambas && p == ParteFicha.fotos)) ambas && p == ParteFicha.nombres ? 'los nombres y las fotos' : p.nombre,
       if (sin.length == 1) _guarda == null ? 'la foto de ${sin.single}' : 'la foto',
       if (sin.length > 1) '${sin.length} fotos',
     ];
@@ -75,7 +78,7 @@ class VistaEstado extends ChangeNotifier {
 
   /// Quién reportó un incidente. Nulo si la base no dio su nombre.
   String? autorDe(IncidenteVista i) =>
-      sitio?.guardas.where((g) => g.id == i.autorId).firstOrNull?.nombre ?? ficha.personas[i.autorId]?.nombre;
+      sitio?.guardas.where((g) => g.id == i.autorId).firstOrNull?.nombre ?? ficha.nombres[i.autorId];
 
   String? _guarda; // a quién se le abrió la ficha, dentro del sitio elegido
   String? get guardaElegido => _guarda;
@@ -330,7 +333,7 @@ class VistaEstado extends ChangeNotifier {
     // La foto no detiene la actualización de lo demás.
     fotos.traer({
       for (final g in sitio?.guardas ?? const <GuardaVista>[])
-        if (ficha.personas.containsKey(g.id)) g.id: ficha.personas[g.id]?.foto,
+        if (ficha.fotos.containsKey(g.id)) g.id: ficha.fotos[g.id]?.ruta,
     }, datos.fuente.foto);
   }
 

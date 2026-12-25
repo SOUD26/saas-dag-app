@@ -259,20 +259,9 @@ class IncidenteVista {
   bool get loVeCliente => _f['client_visible'] == true;
 }
 
-/// Lo que la ficha de una persona da a quien mira.
-class PersonaVista {
-  PersonaVista(this._f);
-  final Fila _f;
-  String get id => '${_f['id']}';
-  String? get nombre => _texto('full_name');
-
-  /// Dónde está su foto de perfil. Nulo: no tiene.
-  String? get foto => _texto('avatar_path');
-
-  String? _texto(String campo) {
-    final t = ((_f[campo] as String?) ?? '').trim();
-    return t.isEmpty ? null : t;
-  }
+String? _texto(Object? v) {
+  final t = ((v as String?) ?? '').trim();
+  return t.isEmpty ? null : t;
 }
 
 /// Las partes de la ficha de un sitio. Cada una se carga y falla por su cuenta.
@@ -281,7 +270,8 @@ enum ParteFicha {
   enCamino('quién va en camino'),
   ronda('la ronda'),
   incidentes('los incidentes'),
-  personas('los nombres y las fotos');
+  nombres('los nombres'),
+  fotos('las fotos');
 
   const ParteFicha(this.nombre);
   final String nombre;
@@ -294,14 +284,19 @@ class FichaVista {
     this.puntos = const [],
     this.leidas = const [],
     this.incidentes = const [],
-    this.personas = const {},
+    this.nombres = const {},
+    this.fotos = const {},
   });
 
   /// Los de 30 días en el sitio, del más nuevo al más viejo, hasta [kHistoryRows].
   final List<IncidenteVista> incidentes;
 
-  /// Por quiénes se preguntó. Con valor nulo: la base no le da esa ficha a quien mira.
-  final Map<String, PersonaVista?> personas;
+  /// Cómo se llaman quienes están de turno o reportaron un incidente, si la base se lo dice a quien mira.
+  final Map<String, String> nombres;
+
+  /// La foto de perfil de quienes están de turno, por los que ya se preguntó. Sin valor: la base no se la muestra a quien mira.
+  /// Con la ruta vacía: no tiene.
+  final Map<String, ({String? ruta})?> fotos;
 
   /// La lista llegó hasta su tope: puede haber más viejos que no vinieron.
   bool get conTope => incidentes.length >= kHistoryRows;
@@ -334,9 +329,12 @@ abstract class FuenteVista {
   Future<List<Fila>> puntos(String sitio);
   Future<List<Fila>> lecturas(String sitio);
   Future<List<Fila>> incidentes(String sitio);
-  Future<List<Fila>> personas(Set<String> ids);
+  Future<List<Fila>> nombres(Set<String> ids);
 
-  /// La foto que dice [PersonaVista.foto]. Lanza [FotoNoEsta] si el servidor contestó que ese archivo no está, y otro error si no
+  /// Dónde está la foto de cada una (`avatar_path`). La base solo contesta por las que quien mira puede ver.
+  Future<List<Fila>> fotosDe(Set<String> ids);
+
+  /// Esa foto. Lanza [FotoNoEsta] si el servidor contestó que ese archivo no está, y otro error si no
   /// contestó.
   Future<Uint8List> foto(String ruta);
 
@@ -423,9 +421,10 @@ class VistaDatos {
     final puntosF = mon ? null : loadPart(fuente.puntos(sitio));
     final lecturasF = mon ? null : loadPart(fuente.lecturas(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
-    // A monitoreo la base no le da la ficha de los guardas: no se pide lo que siempre vuelve vacío.
-    final personasF = mon ? null : loadPart(_personas(deTurno, incidentesF, ya));
-    final incidentes = await incidentesF, personas = await personasF;
+    final fotosF = loadPart(_fotos({...deTurno}));
+    // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
+    final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, ya));
+    final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
     final reportes = await reportesF, relevos = await relevosF, puntos = await puntosF, lecturas = await lecturasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
     return (
@@ -442,25 +441,32 @@ class VistaDatos {
         puntos: puntos == null || !puntos.ok ? ya.puntos : _puntos(puntos.or(const [])),
         leidas: lecturas == null || !lecturas.ok ? ya.leidas : _leidas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
         incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
-        personas: personas == null || !personas.ok ? ya.personas : personas.or(const {}),
+        nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
+        fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
       ),
       fallo: {
         if (mal(reportes)) ParteFicha.reportes,
         if (mal(relevos)) ParteFicha.enCamino,
         if (mal(puntos) || mal(lecturas)) ParteFicha.ronda,
         if (mal(incidentes)) ParteFicha.incidentes,
-        if (mal(personas)) ParteFicha.personas,
+        if (mal(nombres)) ParteFicha.nombres,
+        if (mal(fotos)) ParteFicha.fotos,
       },
     );
   }
 
   /// Quienes están de turno y quienes reportaron los incidentes que se van a leer.
-  Future<Map<String, PersonaVista?>> _personas(Iterable<String> deTurno, Future<PartResult<List<Fila>>> incidentes, FichaVista ya) async {
+  Future<Map<String, String>> _nombres(Iterable<String> deTurno, Future<PartResult<List<Fila>>> incidentes, FichaVista ya) async {
     final r = await incidentes;
     final autores = r.ok ? [for (final f in r.or(const [])) f['author_id'] as String?] : [for (final i in ya.incidentes) i.autorId];
     final ids = {...deTurno, ...autores.nonNulls};
-    final filas = ids.isEmpty ? const <Fila>[] : await fuente.personas(ids);
-    return {for (final id in ids) id: null, for (final f in filas) '${f['id']}': PersonaVista(f)};
+    final filas = ids.isEmpty ? const <Fila>[] : await fuente.nombres(ids);
+    return {for (final f in filas) if (_texto(f['full_name']) case final n?) '${f['id']}': n};
+  }
+
+  Future<Map<String, ({String? ruta})?>> _fotos(Set<String> deTurno) async {
+    final filas = deTurno.isEmpty ? const <Fila>[] : await fuente.fotosDe(deTurno);
+    return {for (final id in deTurno) id: null, for (final f in filas) '${f['id']}': (ruta: _texto(f['avatar_path']))};
   }
 
   static List<PuntoVista> _puntos(List<Fila> filas) => [
@@ -617,8 +623,11 @@ class ServidorVista implements FuenteVista {
       .limit(kHistoryRows);
 
   @override
-  Future<List<Fila>> personas(Set<String> ids) =>
-      supabase.from('profiles').select('id, full_name, avatar_path').inFilter('id', [...ids]).limit(kMaxRows);
+  Future<List<Fila>> nombres(Set<String> ids) =>
+      supabase.from('profiles').select('id, full_name').inFilter('id', [...ids]).limit(kMaxRows);
+
+  @override
+  Future<List<Fila>> fotosDe(Set<String> ids) async => _filas(await supabase.rpc('person_photos', params: {'p_ids': [...ids]}));
 
   @override
   Future<Uint8List> foto(String ruta) async {
@@ -730,7 +739,8 @@ abstract final class Respuesta {
 
   static Fila incidente(String id, String? autor, DateTime hora, String? texto, {bool cliente = false}) =>
       {'id': id, 'author_id': autor, 'happened_at': _iso(hora), 'body': texto, 'client_visible': cliente};
-  static Fila ficha(String id, String? nombre, {String? foto}) => {'id': id, 'full_name': nombre, 'avatar_path': foto};
+  static Fila nombre(String id, String? nombre) => {'id': id, 'full_name': nombre};
+  static Fila foto(String id, String? ruta) => {'id': id, 'avatar_path': ruta};
 
   static Fila punto(String id, String nombre, double lat, double lng, {String? puesto}) =>
       {'id': id, 'name': nombre, 'post_id': puesto == null ? null : 'puesto-$puesto', 'lat': lat, 'lng': lng};
