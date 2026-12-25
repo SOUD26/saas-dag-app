@@ -358,12 +358,12 @@ Fallas F1 y F4 del diagnóstico "otros fallos lógicos de Seguridad" (24 dic). *
 
 **Publicación:** solo la migración y la web/APK de quien recibe. El teléfono del guarda no necesita APK nuevo para que su SOS salga (su app ya manda el pánico sin sitio; lo que cambió es que el servidor lo acepta). Con el APK nuevo, además, su SMS de respaldo dice "no está de turno" en vez de "en su sitio".
 
-## Qué hecho es una alerta: guardado como dato (2026-12-25, PR 237; migración `20261224213700_que_hecho_es_una_alerta`)
+## Qué hecho es una alerta: guardado como dato (2026-12-25, PR 237; migraciones `20261224213700_el_hecho_se_escribe` y `20261224213900_que_hecho_es_una_alerta`)
 Diseño completo: `docs/disenos/que-hecho-es-una-alerta.md`. Nadie ve, oye ni puede hacer nada distinto.
 
 - **El hecho** ("Puesto sin guarda", "Ronda no hecha"…) está en `alerts.kind` y nunca se deduce del título. El título es solo lo que se lee.
 - **La lista de hechos** es la tabla `private.alert_kinds`: con qué regla suena cada uno, si dice que el puesto está vacío, si le falta un guarda, si avisa una sola vez, si se puede decir "voy" y si se resuelve aprobando el teléfono.
-- **Crear una alerta:** solo `private.alert_open`. Cambiar el hecho, el título o el color de una abierta: solo `private.alert_fact`. Un `insert` en `alerts` fuera de ahí, o una función o archivo nuevo que nombre un título, pone en rojo `supabase/tests/una_regla_un_dueno.sql` (R13).
+- **Crear una alerta:** solo `private.alert_open`. Cambiar el hecho y el título de una que ya existe: solo `private.alert_fact`, siempre los dos juntos. El color no tiene una sola dueña todavía: también lo cambian las que atienden, cubren o suben la alerta (eso lo junta el PR 226). Un `insert` en `alerts` fuera de ahí, o una función o archivo nuevo que nombre un título, pone en rojo `supabase/tests/una_regla_un_dueno.sql` (R13).
 - **Agregar un hecho nuevo:** un renglón en `private.alert_kinds` (y su regla en `alert_rules` si estrena una), en una migración. No se toca ninguna función que decide.
 - **La app** pregunta a `public.alert_card` (`kind`, `needs_cover`, `phone_grant`), que contesta `private.alert_kind_card`; no compara textos.
 - Los hechos `vieja_…` y `viejo_…` son solo de alertas anteriores al cambio con un título que ya no existe. Nada nuevo nace con ellos.

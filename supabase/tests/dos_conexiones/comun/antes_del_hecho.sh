@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Escribe, tal como están en las migraciones, las funciones que se pidan en su última versión anterior a 20261224213700_que_hecho_es_una_alerta.sql.
+# Escribe, tal como están en las migraciones, las funciones que se pidan en su última versión anterior a 20261224213700_el_hecho_se_escribe.sql.
 # Así la prueba compara con lo que había de verdad y no con una copia escrita a mano. Se corre desde la raíz del repositorio.
 # Uso: antes_del_hecho.sh private.alert_kind private.alert_once …
 set -euo pipefail
 for f in "$@"; do
   m=""
   for x in supabase/migrations/*.sql; do
-    case "$x" in *_que_hecho_es_una_alerta.sql) break;; esac
+    case "$x" in *_el_hecho_se_escribe.sql) break;; esac
     if grep -qiE "^ *create (or replace )?function ${f/./\\.}\(" "$x"; then m="$x"; fi
   done
   [ -n "$m" ] || { echo "No encontré $f en las migraciones de antes" >&2; exit 1; }

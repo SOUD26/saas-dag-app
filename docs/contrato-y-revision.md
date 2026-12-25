@@ -88,4 +88,6 @@ Entre una y otra el sistema tiene que funcionar completo: si la segunda no entra
 
 **La prueba:** `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh`. Toma sola las migraciones nuevas que nombran alertas o pánico, las publica mientras un guarda pide auxilio y otros mandan avisos, y compara con lo mismo hecho en calma. No hay que anotar la migración en ninguna parte. Si el PR cambia otra acción que puede quedar a medias (el latido, por ejemplo), la suma en "acciones" y muestra que falla sin su arreglo.
 
+**Si el PR cambia una regla a propósito,** lo que ya había empezado puede terminar bien con la regla de antes, y la prueba saldría roja sin haber falla. La comparación no se afloja ni se quita la acción. Se agrega el segundo resultado bueno: el de esa misma acción en calma con todo sin publicar. Vale terminar entero como antes o entero como después; una mezcla sigue siendo rojo. El diseño nombra qué acciones cambian y los dos resultados de cada una.
+
 **El diseño lo dice:** la sección de publicación explica qué pasa con lo que ya empezó. Si no lo dice, el revisor responde NO PASA.

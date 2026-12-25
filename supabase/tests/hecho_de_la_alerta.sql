@@ -10,7 +10,8 @@ begin;
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
 \set llenado `sed -n '/^-- >>> LLENADO/,/^-- <<< LLENADO/p' supabase/migrations/*_que_hecho_es_una_alerta.sql`
-select set_config('prueba.llenado', :'llenado', false);
+-- La columna vacía la agrega el paso 1 (*_el_hecho_se_escribe.sql); aquí se vuelve a poner antes de llenarla.
+select set_config('prueba.llenado', 'alter table public.alerts add column kind text;' || :'llenado', false);
 -- Cómo contestaban antes las cinco funciones que miraban el título: la última definición anterior a este cambio.
 \set antes `bash supabase/tests/dos_conexiones/comun/antes_del_hecho.sh private.entry_alert private.case_post_empty private.alert_kind private.alert_once private.case_needs_guard`
 select set_config('prueba.antes', :'antes', false);
