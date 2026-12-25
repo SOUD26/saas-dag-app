@@ -3,7 +3,8 @@
 -- Nada vence: el reloj `demo-viva` (cada 3 min, como el latido del teléfono) hace lo que ya debería haber pasado a esta hora.
 --   Residencial Demo: dos guardas a tiempo y rondas leídas (en orden).
 --   Bodegas Demo: un guarda a tiempo; le falta el teléfono de los bomberos (amarillo).
---   Oficinas Demo: su guarda llega 18 min tarde en cada turno (naranja).
+--   Oficinas Demo: su guarda llega 18 min tarde en cada turno (naranja). Con los relojes de alertas prendidos, de los 10 a los 18 min
+--     sale además "El guarda no ha iniciado su turno", y se cierra sola al llegar.
 -- Ninguno en rojo a propósito: "rojo" es actuar ya, y nadie va a actuar en una empresa de ejemplo.
 -- Los ocho no pueden entrar a la app: no tienen clave y su cuenta está cerrada.
 -- Lo cambiado a mano manda: un puesto que tiene otra persona no se toca, un turno cancelado o cambiado queda así, y un sitio o
@@ -36,6 +37,8 @@ declare
   t record;
   tiene record;
 begin
+  perform pg_advisory_xact_lock(hashtext('demo-viva')); -- una vuelta a la vez: la del reloj y la de una publicación pueden coincidir
+
   -- Los turnos de ayer a pasado mañana. Uno que ya existe no se toca: ni el cancelado ni el que se movió a mano.
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   select md5('demo|' || g.id || '|' || d.dia)::uuid, cid, g.site_id, g.id, g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona
@@ -47,31 +50,34 @@ begin
    cross join lateral (select d.dia + case when g.de_noche then time '19:00' else time '07:00' end as empieza) h
   on conflict do nothing;
 
-  -- El relevo: a su hora, el que entra recibe el puesto y el que estaba lo entrega.
+  -- El relevo. Manda quién tiene el puesto ahora, no lo que ya se anotó: a cada puesto le toca el inventado del último turno que ya
+  -- llegó. Si lo tiene, nada. Si está vacío o lo tiene el inventado anterior, lo recibe. Si lo tiene una persona, es de ella.
   for t in
-    select g.id as guarda, sh.id as turno, sh.site_id, sh.post_id,
-           -- Si una persona tuvo el puesto y ya lo entregó, entra después de ella.
+    select distinct on (sh.post_id) g.id as guarda, sh.id as turno, sh.starts_at, sh.site_id, sh.post_id,
+           -- Si una persona tuvo el puesto y ya lo entregó, entra dos minutos después de ella.
            greatest(sh.starts_at + g.llega, (select max(x.created_at) + interval '2 minutes' from public.post_handovers x where x.post_id = sh.post_id)) as llego
       from demo.guardas() g
       join public.shifts sh on sh.guard_id = g.id and sh.post_id = g.post_id and not sh.cancelled
-       and sh.starts_at + g.llega <= p_ahora and sh.ends_at - interval '10 minutes' > p_ahora
+       -- El que sale responde hasta que llega el que entra, que puede venir tarde.
+       and sh.starts_at + g.llega <= p_ahora and sh.ends_at + interval '30 minutes' > p_ahora
       join public.site_posts sp on sp.id = sh.post_id and sp.active
       join public.sites s on s.id = sh.site_id and s.active
       join public.profiles p on p.id = g.id and p.active
-     where not exists (select 1 from public.post_handovers r where r.id = md5('demo-recibe|' || sh.id)::uuid)
-     order by llego
+     order by sh.post_id, sh.starts_at desc
   loop
-    select h.guard_id as id, h.stale, exists (select 1 from demo.guardas() g where g.id = h.guard_id) as inventado into tiene
+    continue when t.llego > p_ahora; -- todavía no entra: en la próxima vuelta
+    select h.guard_id as id, h.since, h.stale, exists (select 1 from demo.guardas() g where g.id = h.guard_id) as inventado into tiene
       from private.post_holders(t.site_id) h where h.post_id = t.post_id order by h.since desc limit 1;
-    if found and tiene.id <> t.guarda then
-      continue when not tiene.inventado and not tiene.stale; -- lo tiene una persona: es suyo hasta que lo entregue
-      if tiene.inventado then
+    if found then
+      continue when tiene.id = t.guarda and tiene.since >= t.starts_at - interval '1 hour'; -- ya lo tiene, desde este turno
+      continue when not tiene.inventado and not tiene.stale;
+      if tiene.inventado and tiene.id <> t.guarda then
         insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
         values (cid, t.site_id, t.post_id, 'delivery', tiene.id, t.llego - interval '1 minute', t.llego - interval '1 minute');
       end if;
     end if;
-    insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, shift_id, created_at, happened_at)
-    values (md5('demo-recibe|' || t.turno)::uuid, cid, t.site_id, t.post_id, 'reception', t.guarda, t.turno, t.llego, t.llego);
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, shift_id, created_at, happened_at)
+    values (cid, t.site_id, t.post_id, 'reception', t.guarda, t.turno, t.llego, t.llego);
   end loop;
 
   -- El teléfono de quien está de turno reporta desde adentro del sitio; la batería baja con las horas.
@@ -120,6 +126,8 @@ begin
      where company_id = cid and id in (select post_id from demo.guardas()) and cover_from = '07:00' and cover_to = '19:00';
     update public.site_emergency_numbers set active = false
      where company_id = cid and site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire' and phone = '122';
+    -- Con su aviso ya dado: la falta se ve en amarillo, pero private.emergency_gap_tick no le abre una alerta que nadie va a atender.
+    insert into private.site_emergency_gap (site_id) values ('de300000-0000-4000-8000-000000000012') on conflict do nothing;
   end if;
   perform demo.poner_al_dia();
   if not exists (select 1 from cron.job where jobname = 'demo-viva') then

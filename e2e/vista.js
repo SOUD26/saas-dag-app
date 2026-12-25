@@ -333,7 +333,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     for (const [caja, van] of [[[392, 566], [1, 3, 7]], [[360, 560], [3, 7]], [[1366, 720], [3, 7]]]) {
       for (const n of van) {
         const tonos = NOMBRES.slice(0, n).map((_, i) => i * 51), pc = caja[0] > 800;
-        const sitios = tonos.map((t, i) => deSitio(`${i}`, { nombre: NOMBRES[i], tono: `hsl(${t}, 100%, 45%)`, tinta: '#ffffff', guardas: i % 2 ? [{ id: `g${i}`, nombre: 'Ana', puesto: 'Garita', color: '#59636e' }] : [] }));
+        const sitios = tonos.map((t, i) => deSitio(`${i}`, { nombre: NOMBRES[i], tono: `hsl(${t}, 100%, 45%)`, tinta: '#ffffff', guardas: i % 2 ? [{ id: `g${i}`, nombre: 'Ana', puesto: 'Garita', color: `hsl(${t + 25}, 100%, 45%)` }] : [] }));
+        const conGuarda = tonos.filter((_, i) => i % 2).map((t) => t + 25);
         await escena(p, { ...VACIA, pc, fondo: pc ? 0 : 18, titulo: 'Sitios', subtitulo: 'Toque un sitio', sitios }, caja);
         for (const como of ['3D', 'plano']) {
           if (como === 'plano') await p.locator('#escena').getByRole('button', { name: 'Ver plano' }).click();
@@ -341,6 +342,9 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
           exigir(Object.keys(l).length === n && Object.keys(b).length === n, `${donde}: se ven ${Object.keys(l).length} nombres y ${Object.keys(b).length} sitios`);
           const fijos = await p.locator('#escena').locator('.vm-mandos, .vm-abajo, .vm-titulo, .vm-credito').evaluateAll((l) => l.filter((x) => x.checkVisibility()).map((x) => { const r = x.getBoundingClientRect(); return [x.className, [r.x, r.y, r.width, r.height]]; }));
           sinEncimar({ ...l, ...Object.fromEntries(fijos) }, caja, donde);
+          const g = await bases(p, conGuarda);
+          exigir(Object.keys(g).length === conGuarda.length, `${donde}: se ven los guardas de ${Object.keys(g).length} sitios`);
+          for (const [q, c] of [...Object.entries(l), ...fijos]) exigir(!Object.values(g).some((x) => seTocan(x, c)), `${donde}: "${q}" tapa a un guarda`);
           tonos.forEach((t, i) => {
             const k = `s${i}`, [x, y, w, h] = b[t], medio = l[k][0] + l[k][2] / 2;
             exigir(l[k][1] >= y + h - 1 && l[k][1] - y - h < 40 + w * .2 && cerca(medio, x + w / 2, 14), `${donde}: el nombre ${i} no está debajo de su sitio: ${l[k]} y ${b[t]}`);

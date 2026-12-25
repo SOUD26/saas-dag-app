@@ -48,7 +48,12 @@ Del mapa público no se adorna nada: ni árboles, ni ventanas, ni puertas. Los e
 **9. Al actualizar**, cada 60 s: la cámara no se mueve, la ficha no se cierra y no se piden otra vez los cuadros del mapa. Si el guarda abierto salió de turno, su ficha lo dice y suelta sus datos.
 
 ## La empresa Demo, viva
-Con nadie de turno todos sus sitios salían en naranja. `supabase/staging/demo-viva.sql` (solo staging, después de `demo.sql`) le pone ocho guardas inventados y un reloj, `demo-viva`, que cada 3 minutos hace lo que ya debería haber pasado: crea los turnos de los próximos días, pasa el relevo a las 7:00 y a las 19:00, reporta como el teléfono y lee los puntos de ronda. Así no se vence. Escribe solo en los cuatro puestos de la Demo; si una persona toma uno, es suyo hasta que lo entregue. Es la única excepción a "en reposo el staging solo deja relojes diarios" (dueña: `ci/staging-relojes.sql`): tarda unos 30 ms por vuelta.
+Con nadie de turno todos sus sitios salían en naranja. `supabase/staging/demo-viva.sql` (solo staging, después de `demo.sql`) le pone ocho guardas inventados y un reloj, `demo-viva`, que cada 3 minutos hace lo que ya debería haber pasado: crea los turnos de los próximos días, pasa el relevo a las 7:00 y a las 19:00, reporta como el teléfono y lee los puntos de ronda. Así no se vence. Escribe solo en los cuatro puestos de la Demo. **Manda quién tiene el puesto ahora:** si lo recibe una persona, es suyo hasta que lo entregue, y dos minutos después vuelve el inventado. Es la única excepción a "en reposo el staging solo deja relojes diarios" (dueña: `ci/staging-relojes.sql`): tarda unos 30 ms por vuelta.
+
+En reposo no abre alertas, porque los relojes que las abren están apagados en staging. Cuando una prueba los prende:
+- **Bodegas** sigue en amarillo: la falta de los bomberos nace con su aviso ya dado (`private.site_emergency_gap`), y no se le abre "Sitio sin números de emergencia".
+- **Oficinas** abre "El guarda no ha iniciado su turno" a los 10 minutos de cada cambio de turno, y se cierra sola a los 18, cuando llega: es lo que hace la app con quien llega tarde.
+- **Si una persona recibe un puesto** sin que el inventado se lo entregue, sale "Relevo sin entrega", como con cualquier guarda. La cierra el administrador Demo.
 
 ## Qué dice la ficha del guarda
 - **Ejemplo:** la del boceto, con retrato dibujado, dónde está, horario, relevo, última señal, batería, cámara que lo ve, faltas, documentos, recorrido e incidentes.
@@ -91,7 +96,7 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 
 | Cuándo | Dónde | Qué se lee | Reemplaza |
 |---|---|---|---|
-| Dentro, con una empresa | Franja | "Vista de prueba, Empresa Demo" y "No suena. Emergencias: la app de siempre." | Las dos franjas de antes |
+| Dentro, con una empresa | Franja | "Vista de prueba, Demo" (el nombre de la empresa) y "No suena. Emergencias: la app de siempre." | Las dos franjas de antes |
 | Dentro, con el ejemplo | Franja | "Ejemplo: nada de esto existe" y "No suena. Emergencias: la app de siempre." | "Datos de ejemplo…" |
 | Edificios del mapa público | Ficha | "Edificios del mapa público, con alturas aproximadas. Algunos sitios de prueba están corridos de lugar: pueden no ser los suyos." | "En la base de pruebas los sitios están corridos de lugar a propósito." Los de Demo no lo están |
 | Sitio sin ubicación | Ficha | "Este sitio no tiene ubicación guardada, por eso su maqueta está vacía." | "Este sitio no tiene ubicación guardada, por eso no sale en el mapa." |
@@ -139,7 +144,7 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 | C64 | Un edificio se levanta a la misma escala que el suelo | `e2e/vista.js` |
 | C66 | Con 1, 3 y 7 sitios, a 392 px, 360 px y PC, en 3D y en plano: ningún aviso, botón ni nombre tapa un sitio ni otro nombre | `e2e/vista.js` |
 | C67 | Con el teléfono en oscuro la vista sale en claro | `e2e/vista.js` |
-| V1 a V10 | La empresa Demo trabaja sola: a cualquier hora un guarda en cada puesto, tres estados distintos, ninguna alerta, y lo que una persona cambia a mano manda | `supabase/tests/demo_viva.sql`, `ci/staging-relojes-prueba.sh` |
+| V1 a V10 | La empresa Demo trabaja sola: a cualquier hora un guarda en cada puesto, tres estados distintos, ninguna alerta con los relojes de verdad corriendo, y lo que una persona hace o cambia a mano manda | `supabase/tests/demo_viva.sql`, `ci/staging-relojes-prueba.sh` |
 
 De `docs/disenos/vista-de-prueba.md` cambia C32: los nombres del ejemplo son los inventados del boceto y ya no llevan la palabra "Ejemplo"; la prueba fija la lista completa y que ni el ejemplo ni las maquetas lleven coordenadas de un lugar verdadero: todas las de sus recorridos quedan a menos de 5 km del centro inventado.
 

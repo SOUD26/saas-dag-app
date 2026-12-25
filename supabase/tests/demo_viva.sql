@@ -1,7 +1,8 @@
 -- La empresa Demo del staging trabajando sola (supabase/staging/demo-viva.sql): guardas, turnos, relevos y rondas inventados.
 --   V1 a V3: los guardas inventados no pueden entrar, y correr dos veces no repite nada.
 --   V4 y V5: a cualquier hora de dos días cada puesto lo tiene un solo guarda, y hoy se ven tres estados distintos.
---   V6 a V9: lo que una persona cambia a mano manda sobre el reloj.
+--   V6 a V9: lo que una persona hace o cambia a mano manda sobre el reloj.
+--   V10: los relojes de alertas de verdad no le abren ninguna.
 -- Se deshace al final: pasa si todas las líneas terminan en "ok" y no hay "FALLA".
 begin;
 -- Lo que la nube trae en auth y la réplica no.
@@ -18,6 +19,9 @@ create temp view conteo as
          (select count(*) from cron.job where jobname = 'demo-viva') relojes
     from public.companies c where c.id = 'de300000-0000-4000-8000-000000000001';
 create temp table primera as select * from conteo;
+-- Tal como nace: al reloj de los números de emergencia no le queda nada que avisar.
+select private.emergency_gap_tick() \g /dev/null
+create temp table al_nacer as select count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
 -- Entre una publicación y otra, a mano: horario y número repuestos, y un guarda inventado dado de baja.
 update public.site_posts set cover_to = '19:00' where id = 'de300000-0000-4000-8000-000000000023';
 update public.site_emergency_numbers set active = true where site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire';
@@ -28,7 +32,8 @@ update public.profiles set active = false where id = 'de300000-0000-4000-8000-00
 do $$
 declare
   demo constant uuid := 'de300000-0000-4000-8000-000000000001';
-  recorrido constant uuid := 'de300000-0000-4000-8000-000000000022';
+  residencial constant uuid := 'de300000-0000-4000-8000-000000000011';
+  garita constant uuid := 'de300000-0000-4000-8000-000000000021';
   persona constant uuid := 'de300000-0000-4000-8000-000000000045';
   hora constant time := (now() at time zone 'America/Guatemala')::time;
   entrando constant boolean := (hora >= '07:00' and hora < '07:20') or (hora >= '19:00' and hora < '19:20');
@@ -38,6 +43,9 @@ declare
   mal text := '';
   x jsonb;
   t timestamptz;
+  reloj text;
+  relojes int := 0;
+  abiertas text;
   r text := '';
 begin
   select count(*) into n from public.profiles p join auth.users a on a.id = p.id
@@ -51,6 +59,8 @@ begin
   r := r || E'\nV3 lo cambiado a mano sigue igual tras publicar otra vez: ' || case when n = 1 then 'ok' else 'FALLA' end;
   update public.profiles set active = true where id = 'de300000-0000-4000-8000-000000000053';
   update public.site_emergency_numbers set active = false where site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire';
+  -- Reponer el número borró su aviso ya dado: otra vez como nació.
+  insert into private.site_emergency_gap (site_id) values ('de300000-0000-4000-8000-000000000012') on conflict do nothing;
 
   -- Dos días completos, minuto a minuto del reloj: dos relevos por puesto y por día.
   delete from public.post_handovers where company_id = demo;
@@ -74,22 +84,43 @@ begin
       || case when (x -> 'Oficinas Demo') - 'llegada' = '{"guardas": 1, "falta": null, "alertas": 0}' and (entrando or x -> 'Oficinas Demo' ->> 'llegada' = 'late') then '' else ' Oficinas' end;
   r := r || E'\nV5 en orden, por completar y llegada tarde: ' || case when mal = '' then 'ok' else 'FALLA' || mal || ' ' || x::text end;
 
-  -- Una persona toma el puesto del inventado: el reloj no se lo quita ni reporta por él.
-  select h.guard_id into de_turno from private.post_holders('de300000-0000-4000-8000-000000000011') h where h.post_id = recorrido;
-  select h.shift_id into turno from public.post_handovers h where h.actor_id = de_turno and h.kind = 'reception' order by h.created_at desc limit 1;
-  delete from public.post_handovers where actor_id = de_turno and shift_id = turno;
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at)
-  values (demo, 'de300000-0000-4000-8000-000000000011', recorrido, 'reception', persona, now() - interval '20 minutes');
-  perform demo.poner_al_dia();
-  select count(*) into n from private.post_holders('de300000-0000-4000-8000-000000000011') h where h.post_id = recorrido and h.guard_id = persona;
-  r := r || E'\nV6 el puesto que tomó una persona sigue siendo suyo: ' || case when n = 1 then 'ok' else 'FALLA' end;
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at)
-  values (demo, 'de300000-0000-4000-8000-000000000011', recorrido, 'delivery', persona, now() - interval '5 minutes');
-  perform demo.poner_al_dia();
-  select count(*) into n from private.post_holders('de300000-0000-4000-8000-000000000011') h
-   where h.post_id = recorrido and h.guard_id = de_turno and h.since = now() - interval '3 minutes';
-  r := r || E'\nV7 cuando la persona lo entrega, vuelve el inventado, después de ella: ' || case when n = 1 then 'ok' else 'FALLA' end;
+  -- Una persona recibe la Garita con el inventado de turno, y después la entrega: por la función de la app, sin borrar nada.
+  select h.guard_id into de_turno from private.post_holders(residencial) h where h.post_id = garita;
+  perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
+  perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
+  mal := '';
+  for i in 0..10 loop
+    perform demo.poner_al_dia(clock_timestamp() + i * interval '3 minutes');
+    if (select array_agg(h.guard_id) from private.post_holders(residencial) h where h.post_id = garita) is distinct from array[persona] then mal := mal || ' ' || i * 3; end if;
+  end loop;
+  r := r || E'\nV6 el puesto que recibió una persona es suyo media hora después: ' || case when mal = '' then 'ok' else 'FALLA, a los' || mal || ' min' end;
+  perform public.record_handover(gen_random_uuid(), garita, 'delivery', '[]', null, null, null, true, 14.6418, -90.5133);
+  select h.created_at into t from public.post_handovers h where h.post_id = garita order by h.created_at desc limit 1;
+  perform demo.poner_al_dia(t + interval '20 seconds');
+  select count(*) into n from public.post_handovers h where h.company_id = demo and h.created_at > t;
+  mal := case when n = 0 then '' else ' anotó una hora futura' end;
+  for i in 1..3 loop -- dos vueltas del reloj bastan, y la tercera no repite nada
+    perform demo.poner_al_dia(t + i * interval '3 minutes');
+  end loop;
+  select count(*) into n from private.post_holders(residencial) h where h.post_id = garita and h.guard_id = de_turno and h.since = t + interval '2 minutes';
+  if n <> 1 or (select count(*) from public.post_handovers h where h.post_id = garita and h.created_at > t) <> 1 then mal := mal || ' no volvió'; end if;
+  r := r || E'\nV7 cuando la persona lo entrega, el inventado vuelve a los 2 minutos, una sola vez: ' || case when mal = '' then 'ok' else 'FALLA' || mal end;
 
+  -- Los relojes de alertas de verdad, dos veces, con la Demo como queda después de todo lo anterior.
+  for i in 1..2 loop
+    for reloj in select j.command from cron.job j where j.command ~ '^select private\.\w+_tick\(\)$' order by j.jobname loop
+      execute reloj;
+      relojes := relojes + 1;
+    end loop;
+  end loop;
+  select count(*), string_agg(s.name || ': ' || a.title, ', ') into n, abiertas from public.alerts a join public.sites s on s.id = a.site_id
+   -- A la hora de entrar, la de Oficinas es de verdad: su guarda viene tarde. Se cierra sola cuando llega.
+   where a.company_id = demo and not (entrando and s.name = 'Oficinas Demo' and a.title = 'El guarda no ha iniciado su turno')
+     -- La persona recibió la Garita sin que el de turno se la entregara: la app avisa, como con cualquier guarda.
+     and a.title <> 'Relevo sin entrega · Garita principal';
+  r := r || E'\nV10 con los relojes de alertas corriendo no se abre ninguna: ' || case when n = 0 and relojes >= 20 and (select alertas from al_nacer) = 0 then 'ok' else format('FALLA (%s relojes) ', relojes) || coalesce(abiertas, '') end;
+
+  select id into turno from public.shifts where company_id = demo and starts_at < now() and ends_at > now() order by starts_at limit 1;
   update public.shifts set cancelled = true where id = turno;
   select id into turno from public.shifts where company_id = demo and starts_at > now() order by starts_at limit 1;
   update public.shifts set cancelled = true where id = turno;
@@ -99,8 +130,6 @@ begin
   r := r || E'\nV8 un turno cancelado sigue cancelado: ' || case when (select cancelled from public.shifts where id = turno) then 'ok' else 'FALLA' end;
   select count(*) into n from public.shifts where site_id = 'de300000-0000-4000-8000-000000000013' and starts_at > now();
   r := r || E'\nV9 un sitio apagado no recibe turnos nuevos: ' || case when n = 0 then 'ok' else 'FALLA ' || n end;
-  select count(*) into n from public.alerts where company_id = demo;
-  r := r || E'\nV10 nada de esto abre una alerta: ' || case when n = 0 then 'ok' else 'FALLA ' || n end;
   raise exception 'INFORME%', r;
 end $$;
 rollback;

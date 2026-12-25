@@ -15,6 +15,7 @@ const PUERTO = 8787;
 const NUESTRA = 'com.saasdag.vista', SUYA = 'com.saasdag.saas_dag_app';
 const GOOGLE = 'com.google.android.gms';
 const SUENA = 'Vista de prueba: solo para mirar y no suena.';
+const PUBLICADA = 'saas-dag-vista.pages.dev';
 const FALLO = 'No se pudo abrir la vista';
 
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -96,6 +97,17 @@ const internet = (si) => {
       for (const puerto of ['53', '443', '853']) sh('su', '0', tabla, '-w', si ? '-D' : '-I', 'OUTPUT', '-p', red, '--dport', puerto, '-j', 'REJECT');
     }
   }
+};
+/** Espera a que el teléfono llegue de verdad a la página publicada. Quitar el cortafuegos no basta: Android puede tardar en volver a encontrar direcciones. */
+const conInternet = async () => {
+  const fin = Date.now() + 120000;
+  do {
+    try {
+      sh(`nc -w 5 ${PUBLICADA} 443 </dev/null >/dev/null`);
+      return;
+    } catch { await espera(1000); }
+  } while (Date.now() < fin);
+  throw new Error(`el emulador no recuperó su internet en 2 minutos: no llega a ${PUBLICADA}. La app no se probó.`);
 };
 
 (async () => {
@@ -314,6 +326,7 @@ const internet = (si) => {
     abrir();
     await ver(FALLO);
     internet(true);
+    await conInternet();
     await tocar('Reintentar');
     await ver(SUENA, 90);
     foto('7-publicada');
