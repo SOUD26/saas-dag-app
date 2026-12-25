@@ -150,7 +150,7 @@ Ninguna función de hoy necesitó una excepción de forma: las 764 caben.
 | Tocar otra alerta después de numerar | Leyendo; es la excepción 1 | 46 funciones |
 | Juntar el resumen de un turno con una alerta, sin tener el puesto | Leyendo; es la excepción 2. Solo `public.mark_arrival` lo hace al revés | 6 acciones |
 
-**Con qué se probó el guion.** 65 cambios falsos, todos en rojo: los 26 de la tercera revisión y 39 más. De los 39, 28 son de familias que nadie había probado: `if` que mira el candado y sigue de todos modos, una segunda función con el nombre de una dueña, una dueña vaciada, un disparador que espera al final, una regla de reescritura, un permiso que pide el candado, un reloj con dos órdenes, un texto con comillas escapadas que esconde una orden, y otras. El código de hoy no da ningún rojo. No es prueba de que ya no exista una forma de engañarlo: es la razón de que lo desconocido salga en rojo.
+**Con qué se probó el guion.** 65 cambios falsos, todos en rojo: los 26 de la tercera revisión y 39 más. De los 39, 28 son de familias que nadie había probado: `if` que mira el candado y sigue de todos modos, una segunda función con el nombre de una dueña, una dueña vaciada, un disparador que espera al final, una regla de reescritura, un permiso que pide el candado, un reloj con dos órdenes, un texto con comillas escapadas que esconde una orden, y otras. Tres de los 65 salen en rojo solo porque abren un camino que nadie ha medido, no porque el guion sepa que están mal: ahí decide el espía. El código de hoy no da ningún rojo. No es prueba de que ya no exista una forma de engañarlo: es la razón de que lo desconocido salga en rojo.
 
 #### Lo que el guion NO puede ver
 | No ve | Lo cubre |
