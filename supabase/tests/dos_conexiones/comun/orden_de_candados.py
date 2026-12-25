@@ -711,7 +711,9 @@ class Guion:
 
 
 if __name__ == "__main__":
-    b = Base(sys.argv[1], sys.argv[2]); g = Guion(b); g.todo(); formas = Formas(b); b.ilegible += sorted(set(formas.rojas))
+    b = Base(sys.argv[1], sys.argv[2])
+    if os.environ.get("SOLO_RELOJES"): print(*sorted(b.relojes()), sep="\n"); sys.exit()  # para sos_nunca_espera.sh
+    g = Guion(b); g.todo(); formas = Formas(b); b.ilegible += sorted(set(formas.rojas))
     print(len(b.f), "funciones,", len(g.puertas), "puertas,", len(b.directo), "escrituras directas")
     for n, por in b.ilegible: print("NO SE PUEDE LEER", n, por)
     for k in sorted(g.fallas, key=str):
