@@ -81,6 +81,12 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
   fs.mkdirSync(CAPTURAS, { recursive: true });
   const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO);
   adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
+  // La pantalla de inicio del emulador a veces se traba al arrancar y su aviso ("Pixel Launcher isn't responding") o ella misma se
+  // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
+  const inicio = sh('cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.HOME', '-a', 'android.intent.action.MAIN').trim().split('\n').pop().split('/')[0];
+  sh('pm', 'disable-user', '--user', '0', inicio);
+  sh('settings', 'put', 'global', 'hide_error_dialogs', '1');
+  sh('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME');
   let mal = 0;
   const caso = async (nombre, hacer) => {
     try {
@@ -91,7 +97,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
       console.log(`::error::${nombre}: ${e.message}`);
       foto(`falla-${nombre.slice(0, 2)}`);
       // Si la app se cayó, aquí dice dónde y por qué.
-      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|libc|am_(crash|proc_died|kill|anr|finish_activity)|wm_finish/.test(l) && !/com\.google|com\.android\.(?!webview)/.test(l)).slice(-60).join('\n'));
+      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|libc|am_(crash|proc_died|kill|anr|finish_activity)|wm_(finish|set_resumed)/.test(l) && !/am_(kill|proc_died).*com\.(google|android)/.test(l)).slice(-60).join('\n'));
     }
   };
 
