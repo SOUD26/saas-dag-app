@@ -61,19 +61,19 @@ De esa misma causa salen estas fallas:
 
 | Dato | Dónde vive | Quién lo escribe | Qué deja de decirlo |
 |---|---|---|---|
-| 1. Qué hecho es | `alerts.kind` | Al nacer, quien la crea; la tabla no acepta una alerta sin hecho. Después, solo `private.alert_fact` | El título, que queda para leerlo |
+| 1. Qué hecho es | `alerts.kind` | Al nacer, solo `private.alert_open`, con el hecho que le dice quien la crea; la tabla no acepta una alerta sin hecho. Después, solo `private.alert_fact` | El título, que queda para leerlo |
 | 2. Qué tan grave es | `alerts.severity` | Al nacer, quien la crea. Después, solo `private.alert_fact` | El amarillo de "alguien la atiende", que ya no se guarda: se calcula al mostrarla |
 | 3. Quién se comprometió | `public.alert_commits` | solo `private.alert_commit` | `attend_*` y `cover_*` |
 | 4. Que el hecho terminó | `alerts.cause_ended_at` | solo `private.alert_cause_end` | `cover_state = 'cubierto'` y el amarillo de "por decidir" |
 
-**1. El hecho.** El dato se crea en un PR propio que entra antes y no cambia nada de lo que se ve ni de a quién le suena: pone `alerts.kind` y pasa a él las comparaciones con el título. Este PR lo usa. Si no fuera antes, este tendría que tocar además todas las funciones que crean alertas.
+**1. El hecho.** El dato se crea en un PR propio que entra antes y no cambia nada de lo que se ve ni de a quién le suena: pone `alerts.kind`, `private.alert_open` y `private.alert_fact`, y pasa al dato las comparaciones con el título (`docs/disenos/que-hecho-es-una-alerta.md`). Aquí `private.alert_fact` toma además la gravedad. Este PR lo usa. Si no fuera antes, este tendría que tocar además todas las funciones que crean alertas.
 
 **2. La gravedad.** `private.alert_fact` es la única que la sube o la baja después de nacida, haya o no un compromiso. Dentro del mismo hecho solo sube. Solo baja si el hecho cambia a otro menor (volvió el guarda y lo que queda es que el relevo no llegó). Ninguna promesa la toca. Después de cambiar algo, pregunta a `private.alert_commit_live` si lo vigente sirve para lo que la alerta dice ahora: si sirve, no suena; si no, suena.
 - El color se calcula: amarillo si algo vigente la frena; si no, su gravedad. Lo manda siempre el servidor en la fila de la alerta (`public.alert_card`), también con el motor nuevo apagado. La app ya instalada pinta con ese color y no con la columna.
 
 **3. El compromiso.** Una fila por promesa: la alerta, el tipo, la persona, quién la mandó, hasta cuándo, la hora más tarde que ha prometido, a cuál reemplaza, el motivo, el comentario, la cobertura del puesto si la hay, cuándo se abrió, cuándo y por qué terminó, y si cuenta como caída. Varias personas pueden tener la suya a la vez; una misma persona, solo una vigente por alerta. La llamada no es de quien va: va aparte. Ninguna fila se borra. La lee quien ya puede leer los mensajes del caso; nadie la escribe desde la app.
 
-**4. El hecho terminó.** Quién está en el puesto lo dice solo la regla del puesto (`private.post_guards` y `private.post_empty`). Cuando ella dice que ya hay alguien, `private.alert_cause_end` anota en el caso a qué hora terminó. Es un hecho con hora, no un estado del puesto: no puede contradecirla. Si el puesto se vuelve a vaciar, nace otro caso, como hoy; el anterior no revive. "Por decidir" es: el hecho terminó y la administración tiene una falta pendiente. *Por acordar con el PR 224 antes de cerrar este diseño.*
+**4. El hecho terminó.** Quién está en el puesto lo dice solo la regla del puesto (`private.post_guards` y `private.post_empty`). Cuando ella dice que ya hay alguien, `private.alert_cause_end` anota en el caso a qué hora terminó. Es un hecho con hora, no un estado del puesto: no puede contradecirla. Si el puesto se vuelve a vaciar, nace otro caso, como hoy; el anterior no revive. "Por decidir" es: el hecho terminó y la administración tiene una falta pendiente. La hora se anota porque la regla del puesto contesta que hay alguien en ese momento, no porque llegó el aviso "llegué": quien llegó y ya se fue cuando el servidor lo mira no terminó nada. Quien llegó a cubrir y todavía no recibe ya cuenta como alguien. *Acordado con el hilo del PR 224.*
 
 **La copia.** La app instalada pide `attend_*` y `cover_*` por su nombre, así que las columnas siguen. `private.alert_commit_copy` las escribe a partir de los datos 3 y 4, en el mismo acto. **No la lee nadie más**: ni la base, ni la app nueva, ni las pantallas de la administración. La única excepción es el pánico, cuyo motor usa `attend_*` como suyo y no cambia; `private.alert_commit` rechaza un pánico. Si van varias personas, la app anterior muestra a la que llega primero; si ya no va nadie, a la última que falló.
 
@@ -151,7 +151,7 @@ Lista sacada de la base local con un guion que busca toda función que escribe o
 | `private.post_empty_check`: su nota, su sonido, su subida y su lectura de "en camino" | `private.alert_commit_live` y `private.alert_commit` |
 | `private.case_left_alone`: deduce del color y de la copia que nadie lleva el caso | se borra; es que no haya nada vigente en `private.alert_commit_live` |
 | `private.post_guard_back`: lee la etiqueta para saber si alguien va, y cambia título y color | `private.alert_commit_live` y `private.alert_fact` |
-| `private.duty_end`: decide el color por la copia y cambia el título | llama a `private.alert_fact`. *Se acuerda con el PR 224, que también la reescribe* |
+| `private.duty_end`: decide el color por la copia y cambia el título | llama a `private.alert_fact`. El 224, que también la reescribe, se une encima |
 | `private.cover_leave`, `public.shift_cover_arrive` y `private.cover_end_without_site`: buscan el caso por `cover_event`, que guarda una sola persona | lo buscan en `public.alert_commits` |
 | `public.cover_cant_arrive`: pregunta por la copia y por `private.cover_alert_rows` | `public.alert_commits`; termina con `private.alert_commit` |
 | `private.cover_alerts`, `private.cover_fills_post`, `private.post_empty_case` y `public.site_cover_open`: apartan los casos "cubiertos" | apartan los que tienen `cause_ended_at` |
@@ -233,7 +233,7 @@ Nada del historial se borra. La primera respuesta escrita queda solo como dato: 
 **Encaje con los PR 225 y 224**
 - Orden: el 225, el PR del hecho, este y al final el 224. Este diseño se cierra cuando el 225 esté en `app-login`.
 - Este PR reescribe dos funciones que también reescribe el 225: `private.cover_end_without_site` y `public.shift_cover_arrive`. Parte de la versión del 225 y solo cambia dónde buscan el caso. Caso C358.
-- `private.duty_end` la reescribe también el 224. Lo que cambia aquí es que deja de decidir título y color.
+- `private.duty_end` la reescribe también el 224. Lo que cambia aquí es que deja de decidir título y color, y de leer "tarde". El 224 se une encima de esta versión; acordado.
 - El 225 termina la cobertura de quien pierde el sitio y avisa por `private.cover_alert_sync`. La causa se lee del cierre de la cobertura, que el 225 ya marca (`sin_sitio`), y no del texto. Solo el aviso de la propia persona es "No puedo llegar"; lo demás es decisión de la administración: vuelve a sonar y no cuenta como caída. Es el mismo resultado que para quien solo dijo "voy".
 - El 224 cambia quién está en cada puesto (`private.post_empty` y `private.post_guards`). Este diseño lee ese dato, no lo calcula: de él sale cuándo nace la roja del puesto y cuándo termina el hecho, no qué la frena. El 224 debe correr las pruebas de este diseño al unirse.
 
@@ -465,3 +465,4 @@ Además, dos correcciones que ya estaban aprobadas en N3 y que hoy no se cumplen
 | C359 | La copia | Con el motor nuevo apagado y alguien en camino, la fila llega con su color amarillo del servidor, aunque la gravedad guardada sea roja | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C360 | Quién llama | Va alguien a cubrir y luego falla: la administración deja de leer "Ya hay alguien cubriendo el puesto" y ve a quién llamar | `test/una_alerta_no_se_calla_gratis_test.dart` |
 | C361 | Desactivada | Desactivan a quien iba: no se le promete ningún aviso, y el caso dice que la llamen | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
+| C362 | El hecho | Quien cubría llega y se va a los 3 minutos, y el servidor se entera de las dos cosas después (sin señal): el hecho no terminó y la alerta sigue subiendo | `supabase/tests/quien_va_en_camino.sql` |
