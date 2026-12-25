@@ -95,12 +95,14 @@ jobs:
           version: 2.75.0
 
       - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: bash ci/staging-relojes.sh prender
 
       - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
@@ -108,6 +110,7 @@ jobs:
 
       # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
       - name: Preparar el escenario en PRUEBA Sitio A
+        timeout-minutes: 3
         run: node maestro/preparar-sitio.js
 
       - name: Activar aceleración del emulador (KVM)
@@ -139,6 +142,7 @@ jobs:
 
       # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       - name: Apagar los relojes del staging
+        timeout-minutes: 5
         if: always() && steps.fila.outcome == 'success'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}

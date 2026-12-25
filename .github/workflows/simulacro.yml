@@ -95,12 +95,14 @@ jobs:
           version: 2.75.0
 
       - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: bash ci/staging-relojes.sh prender
 
       - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
@@ -109,6 +111,7 @@ jobs:
       # Se limpia justo antes de probar. El turno sin llegada lo carga el simulacro con las páginas ya abiertas;
       # el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min) y el simulacro lo espera.
       - name: Limpiar el escenario (PRUEBA Sitio B)
+        timeout-minutes: 3
         working-directory: e2e
         shell: bash # con pipefail: si setup.js falla, el paso falla (antes "| tee" lo escondía y el simulacro esperaba 14 min en vano)
         run: node setup.js | tee preparar.txt
@@ -138,6 +141,7 @@ jobs:
 
       # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       - name: Apagar los relojes del staging
+        timeout-minutes: 5
         if: always() && steps.fila.outcome == 'success'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
