@@ -10,6 +10,7 @@ import sys
 sys.setrecursionlimit(10**6)
 FILAS = {                       # minutos que suena cada paso antes de subir: supervisor, monitoreo
     'roja': (8, 10), 'naranja': (16, 20),
+    'guarda no responde': (2, 3),
     'tipo inventado': (5, 30),  # una fila más: nada de abajo la nombra
 }
 PROMESAS, RESOLVER = (1, 15, 45, 60), 15    # "voy" hasta 45 y llamada hasta 60; al llegar, 15 para resolver
@@ -80,6 +81,7 @@ def igual(a, b, que):
 
 igual(sin_tocar(FILAS['roja']), (0, 8, 18), 'roja')
 igual(sin_tocar(FILAS['naranja']), (0, 16, 36), 'naranja')
+igual(sin_tocar(FILAS['guarda no responde']), (0, 2, 5), 'guarda no responde')
 igual(sin_tocar(FILAS['roja'], (False, True, True)), (None, 0, 10), 'sin supervisor')
 igual(sin_tocar(FILAS['roja'], (False, False, True)), (None, None, 0), 'solo administración')
 for nombre, fila in FILAS.items():

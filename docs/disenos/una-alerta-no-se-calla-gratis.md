@@ -14,11 +14,15 @@ Minutos desde que nace la alerta, de fábrica:
 |---|---|---|---|
 | Roja | 0 | 8 | 18 |
 | Naranja | 0 | 16 | 36 |
+| Guarda no responde | 0 | 2 | 5 |
+| Sitio sin ningún guarda | 0 | 8 | 18 |
 | Avisos de configuración | no | no | 0 |
 | Supervisor sin actividad | no (habla de él) | 0 | 0 |
 | Llegada por revisar | 0 | no | no |
 
 - **Un tipo es una fila**: nombre, color y, solo si los necesita, pasos propios. Sin pasos propios usa los de su color. Se busca en este orden: tipo en ese sitio, color en ese sitio, tipo, color.
+- **"Guarda no responde"** queda como fila, sin nadie que la cree todavía: hoy ninguna función detecta ese hecho. Nace con la foto con alarma (contrato v2, sección 7).
+- **"Sitio sin ningún guarda"** es el puesto vacío cuando tampoco queda nadie en los demás puestos del sitio. "Puesto sin guarda" queda para cuando otro guarda sigue ahí. Por ahora no tiene pasos propios y usa los de la roja; el PR de "Aplazar" le agrega 0/2/5 y no toca nada más. Así nadie despierta al administrador antes de que exista cómo aplazar.
 - La fila lleva dos datos más: si solo la calma alguien que va a ese puesto (`needs_cover`), y hasta cuántos minutos vale una llamada que confirma (`call_max_min`: 60 en "Sin señales", 15 en las otras dos de presencia, vacío si no aplica).
 - Una amarilla no tiene pasos: es un aviso para ver, no suena ni sube. Es lo que ya pasa hoy.
 - **Referencia, con motor propio que no se toca:** pánico en turno 0/0/2; SOS fuera de turno con sitio 0/2/5 (en su propio PR); SOS sin sitio, monitoreo 0 y administración 5 (PR 225); SOS en ruta 0/0/0.
@@ -27,7 +31,7 @@ Minutos desde que nace la alerta, de fábrica:
 
 1. **Suena por pasos.** Empieza en el primero que tenga a alguien que pueda oír; un paso sin nadie se salta. Al subir, a los de abajo les sigue sonando. Nunca baja de paso.
 2. **Solo la calla una persona con nombre y hora**, una a la vez. Si llega la hora y no cumplió, avisa que no puede, pide una hora más tarde o deja de poder ir, vuelve a sonar y sube al siguiente. Si pidió más tiempo, el siguiente se entera y la alerta calla hasta la hora nueva. Cuando el hecho termina, termina todo.
-3. **El administrador cambia los minutos por sitio**, de 5 a 60 por paso. Los del pánico, no.
+3. **El administrador cambia los minutos por sitio**, entre el mínimo y el máximo que trae cada paso de la fila (5 a 60 en las normales; en "Guarda no responde" el mínimo es el de fábrica). Los del pánico, no.
 
 Todo lo demás sale de ahí. "Entendido", "Lo llamo", "Envío apoyo", el "voy" de monitoreo y un texto no traen hora: callan solo el teléfono de quien los tocó, hasta que la alerta suba. Mandar a alguien a cubrir, "Voy en camino" y la llamada que confirma sí la traen. Al marcar "Llegué", la hora pasa a ser 15 minutos después, para resolver; otra llegada en el mismo paso no da 15 más. Si otra persona quiere ir, reemplaza a la primera ("Cambiar a quien va") y a esa le llega "Ya no vaya"; si llega más tarde que ella, es pedir más tiempo.
 
@@ -42,6 +46,7 @@ Todo lo demás sale de ahí. "Entendido", "Lo llamo", "Envío apoyo", el "voy" d
 | Quién se comprometió y hasta cuándo | `private.alert_commit` |
 | Subir de paso y hacer sonar | `private.alert_climb` |
 | Los minutos de un sitio | `public.set_site_alert_steps` |
+| Si en el sitio queda algún guarda | `private.site_unguarded` (nueva; pregunta por cada puesto a `private.post_guards`) |
 
 El reloj es uno: `private.alert_ladder_tick`, cada minuto. Para cada alerta abierta: si el compromiso no se cumplió, se lo dice a `private.alert_commit`; si le toca subir, a `private.alert_climb`; si es roja y nadie la lleva, la repite.
 
@@ -61,6 +66,7 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_alert_sync`, `p
 ## Qué más cambia
 
 - **Tablas.** `public.alert_rules`: columnas `needs_cover` y `call_max_min`, y las filas `roja`, `naranja` y `llegada_por_revisar`. `public.alert_alarm_steps`: pasos de esas filas; se quitan los de los tipos que usan los de su color. `public.site_alert_timing`: seguridad por fila. `public.alerts`: `alert_step` y `step_at` (en qué paso va y desde cuándo), `attend_how` y `attend_note` (cómo se comprometió y su motivo). `public.companies.alert_escalation_minutes` se queda sin lectores.
+- **El hecho "sitio sin ningún guarda".** Un renglón más en `private.alert_kinds` (PR 237), `sitio_sin_guarda`: puesto vacío, le falta guarda, mismo título "Puesto sin guarda" para que la app instalada lo reconozca, y el detalle dice "No queda ningún guarda en el sitio". `private.post_empty_check`, que ya revisa cada puesto cada minuto, le pregunta a `private.site_unguarded` y, si la respuesta cambió, cambia el hecho con `private.alert_fact`, en los dos sentidos. Donde el 237 pregunta por `puesto_sin_guarda` directo, vale también este.
 - **Columnas del compromiso.** `attend_*` guarda a la persona; `cover_event` y `cover_shift` dicen con qué cobertura va; el resto de `cover_*` queda como espejo para la app instalada y nadie más lo lee. Fuera del pánico solo las escribe `private.alert_commit`. Que el puesto ya tiene guarda lo dice `cause_ended_at` y no "cubierto". Cada acción queda además en el historial del caso.
 - **Color.** `severity` ya no se pinta de amarillo cuando alguien va: el amarillo se calcula al mostrarla (`private.alert_color`) y el servidor lo manda siempre en `public.alert_card`, también con el motor nuevo apagado, para que la app instalada lo pinte igual. Subirlo o cambiar el hecho es solo de `private.alert_fact` (PR 237), que avisa a `private.alert_climb`. Dejan de escribirlo `private.alert_one_case`, `private.duty_end`, `private.cover_link`, `private.cover_arrived_apply`, `private.cover_release`, `private.fault_to_decide` y `private.post_guard_back`.
 - **Preguntan a las dueñas:** `private.alert_notify`, `private.alert_ring`, `private.alert_status`, `private.alert_state`, `private.alert_overdue`, `private.cover_alerts`, `private.cover_fills_post`, `private.post_empty_case`, `public.site_cover_open`, `public.alert_contacts`, `private.alert_group`, `private.alert_return_case`, `private.alert_return_settle`, `public.alert_respond`, `public.alert_arrive`, `public.alert_reply`, `public.case_escalate`, `public.cover_cant_arrive`, `private.photo_request_guard_msg`, `private.shift_cover_do`, `public.supervisors_status`, `public.sites_attention`, `public.alert_catalog`.
@@ -79,7 +85,7 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_alert_sync`, `p
 | Quien dice "voy" en un puesto vacío | Al tocarlo | "Este puesto está sin guarda. Toque 'Voy a cubrir' o mande a alguien." |
 | Quien recibe la subida | Al sonar | "[Persona A] dijo que llegaba a las 2:20 y no llegó. Le toca a monitoreo: mande a alguien o llame." |
 | Administrador | En la ficha del sitio | "Roja: suena al supervisor de inmediato, a monitoreo a los 8 min y a usted a los 18." |
-| Administrador | Pone 4 o 61 | "Cada paso va de 5 a 60 minutos." |
+| Administrador | Pone 4 o 61 | "Este paso va de 5 a 60 minutos." (los números salen de la fila) |
 
 ## Casos
 
@@ -122,10 +128,14 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_alert_sync`, `p
 | C35 | Una empresa con otro tiempo antes de publicar: sus sitios lo conservan | `supabase/tests/escalera_de_alertas.sql` |
 | C36 | La app anterior dice "voy" sin hora: recibe los minutos del paso en que va | `supabase/tests/escalera_de_alertas.sql` |
 | C37 | Los tableros cuentan como sin atender lo mismo que sigue sonando | `supabase/tests/escalera_de_alertas.sql` |
+| C39 | "Guarda no responde", creada por la prueba: suena a los 0, 2 y 5; el administrador puede alargarla y no acortarla | `supabase/tests/escalera_de_alertas.sql` |
+| C40 | Dos puestos, uno vacío y otro con guarda: "Puesto sin guarda". Se va el segundo: las dos pasan a "Sitio sin ningún guarda", siguen en su paso y suenan 0/8/18. Llega alguien a uno: esa termina y la otra vuelve a "Puesto sin guarda" | `supabase/tests/puesto_vacio_siempre_tiene_alerta.sql` |
+| C41 | Sitio de un solo puesto y vacío: "Sitio sin ningún guarda". Un puesto que a esa hora no pide guarda no abre alerta, y un guarda sin señales sigue contando como presente mientras tenga el puesto | `supabase/tests/puesto_vacio_siempre_tiene_alerta.sql` |
+| C42 | Se le agregan a la fila "Sitio sin ningún guarda" los pasos 0/2/5: suena así, y ninguna función cambió | `supabase/tests/escalera_de_alertas.sql` |
 | C38 | De punta a punta en pantalla: supervisor, monitoreo y administrador ven quién va, hasta qué hora y qué pasó | `e2e/simulacro.js` |
 
 ## Fuera de este diseño
 
-- "Aplazar", "sitio sin ningún guarda", "guarda sin turno" y "supervisor que se va sin relevo": cada uno será una fila con sus pasos cuando se construya.
+- "Aplazar" (con los 0/2/5 de "sitio sin ningún guarda"), "guarda sin turno" y "supervisor que se va sin relevo": cada uno será una fila o un cambio de números cuando se construya. Quien aplaza también da nombre y hora.
 - Detectar un hecho nuevo. La fila dice cómo suena; alguien tiene que crear la alerta. Ese detector se escribe una vez y no toca la escalera.
-- Abrir, juntar y cerrar alertas de un mismo puesto, y el texto de "Por decidir": van en el PR siguiente.
+- Abrir, juntar y cerrar alertas de un mismo puesto, y el texto de "Por decidir": van en el PR siguiente. Mientras tanto, dos puestos vacíos del mismo sitio siguen siendo dos alertas, como hoy.
