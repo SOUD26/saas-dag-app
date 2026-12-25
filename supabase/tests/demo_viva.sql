@@ -22,10 +22,14 @@ create temp table primera as select * from conteo;
 -- Tal como nace: al reloj de los números de emergencia no le queda nada que avisar.
 select private.emergency_gap_tick() \g /dev/null
 create temp table al_nacer as select count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
--- Entre una publicación y otra, a mano: horario y número repuestos, y un guarda inventado dado de baja.
+-- Entre una publicación y otra, a mano: horario y número repuestos, y dado de baja el guarda inventado del Portón que ahora no está
+-- de turno: dar de baja al que sí está deja el puesto vacío, y la app abre su alerta con razón.
+create temp table de_baja as
+  select g.id from demo.guardas() g
+   where g.post_id = 'de300000-0000-4000-8000-000000000023' and g.id not in (select h.guard_id from private.post_holders(g.site_id) h);
 update public.site_posts set cover_to = '19:00' where id = 'de300000-0000-4000-8000-000000000023';
 update public.site_emergency_numbers set active = true where site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire';
-update public.profiles set active = false where id = 'de300000-0000-4000-8000-000000000053';
+update public.profiles set active = false where id in (select id from de_baja);
 \ir ../staging/demo.sql
 \ir ../staging/demo-viva.sql
 
@@ -37,7 +41,7 @@ declare
   persona constant uuid := 'de300000-0000-4000-8000-000000000045';
   hora constant time := (now() at time zone 'America/Guatemala')::time;
   entrando constant boolean := (hora >= '07:00' and hora < '07:20') or (hora >= '19:00' and hora < '19:20');
-  de_turno uuid;
+  toca record;
   turno uuid;
   n bigint;
   mal text := '';
@@ -55,9 +59,9 @@ begin
          else 'FALLA ' || (select row(p.*)::text || row(c.*)::text from primera p, conteo c) end;
   select count(*) into n from public.site_posts sp, public.site_emergency_numbers e, public.profiles p
    where sp.id = 'de300000-0000-4000-8000-000000000023' and sp.cover_to = '19:00' and e.site_id = 'de300000-0000-4000-8000-000000000012'
-     and e.kind = 'fire' and e.active and p.id = 'de300000-0000-4000-8000-000000000053' and not p.active;
+     and e.kind = 'fire' and e.active and p.id = (select id from de_baja) and not p.active;
   r := r || E'\nV3 lo cambiado a mano sigue igual tras publicar otra vez: ' || case when n = 1 then 'ok' else 'FALLA' end;
-  update public.profiles set active = true where id = 'de300000-0000-4000-8000-000000000053';
+  update public.profiles set active = true where id = (select id from de_baja);
   update public.site_emergency_numbers set active = false where site_id = 'de300000-0000-4000-8000-000000000012' and kind = 'fire';
   -- Reponer el número borró su aviso ya dado: otra vez como nació.
   insert into private.site_emergency_gap (site_id) values ('de300000-0000-4000-8000-000000000012') on conflict do nothing;
@@ -85,7 +89,6 @@ begin
   r := r || E'\nV5 en orden, por completar y llegada tarde: ' || case when mal = '' then 'ok' else 'FALLA' || mal || ' ' || x::text end;
 
   -- Una persona recibe la Garita con el inventado de turno, y después la entrega: por la función de la app, sin borrar nada.
-  select h.guard_id into de_turno from private.post_holders(residencial) h where h.post_id = garita;
   perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
   perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
   mal := '';
@@ -96,13 +99,17 @@ begin
   r := r || E'\nV6 el puesto que recibió una persona es suyo media hora después: ' || case when mal = '' then 'ok' else 'FALLA, a los' || mal || ' min' end;
   perform public.record_handover(gen_random_uuid(), garita, 'delivery', '[]', null, null, null, true, 14.6418, -90.5133);
   select h.created_at into t from public.post_handovers h where h.post_id = garita order by h.created_at desc limit 1;
+  -- Solo la Garita: cerca de un cambio de turno, V6 ya hizo pasar el relevo de los otros puestos.
   perform demo.poner_al_dia(t + interval '20 seconds');
-  select count(*) into n from public.post_handovers h where h.company_id = demo and h.created_at > t;
-  mal := case when n = 0 then '' else ' anotó una hora futura' end;
-  for i in 1..3 loop -- dos vueltas del reloj bastan, y la tercera no repite nada
-    perform demo.poner_al_dia(t + i * interval '3 minutes');
+  mal := case when exists (select 1 from public.post_handovers h where h.post_id = garita and h.created_at > t) then ' anotó una hora futura' else '' end;
+  -- Vuelve quien toca a esa hora: si justo entonces llega el del turno siguiente, es él, a su hora.
+  select g.id, greatest(sh.starts_at + g.llega, t + interval '2 minutes') as desde into toca
+    from demo.guardas() g join public.shifts sh on sh.guard_id = g.id
+   where g.post_id = garita and sh.starts_at + g.llega <= t + interval '3 minutes' order by sh.starts_at desc limit 1;
+  for i in 1..2 loop -- la segunda vuelta no repite nada
+    perform demo.poner_al_dia(t + interval '3 minutes');
   end loop;
-  select count(*) into n from private.post_holders(residencial) h where h.post_id = garita and h.guard_id = de_turno and h.since = t + interval '2 minutes';
+  select count(*) into n from private.post_holders(residencial) h where h.post_id = garita and h.guard_id = toca.id and h.since = toca.desde;
   if n <> 1 or (select count(*) from public.post_handovers h where h.post_id = garita and h.created_at > t) <> 1 then mal := mal || ' no volvió'; end if;
   r := r || E'\nV7 cuando la persona lo entrega, el inventado vuelve a los 2 minutos, una sola vez: ' || case when mal = '' then 'ok' else 'FALLA' || mal end;
 
