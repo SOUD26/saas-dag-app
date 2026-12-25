@@ -179,7 +179,15 @@ class SitioVista {
   Color get fondo => SiteLevels.colors(nivel).$2;
 
   int get puestos => (_f['posts'] as num?)?.toInt() ?? 0;
-  late final List<GuardaVista> guardas = [for (final g in _filas(_f['on_duty'])) GuardaVista(g)];
+
+  /// En el orden de las zonas de su modelo; quien no está en una, después y como lo da la base (por hora de llegada).
+  late final List<GuardaVista> guardas = () {
+    final todos = [for (final g in _filas(_f['on_duty'])) GuardaVista(g)], zonas = modelo?.zonas ?? const <String>{};
+    return [
+      for (final z in zonas) ...todos.where((g) => g.puesto == z),
+      ...todos.where((g) => !zonas.contains(g.puesto)),
+    ];
+  }();
 
   String? get proximo => (_f['next_shift'] as Map?)?['name'] as String?;
   DateTime? get proximoEmpieza => _hora((_f['next_shift'] as Map?)?['starts_at']);

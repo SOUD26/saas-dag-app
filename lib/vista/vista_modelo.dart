@@ -98,6 +98,7 @@ class ModeloSitio {
     required this.marcas,
     required this.sinCamaras,
     required this.puestos,
+    required this.zonas,
     required this.recorridos,
     required this.medidas,
     required this.nota,
@@ -113,6 +114,9 @@ class ModeloSitio {
   /// El modelo dice que no hay. No es lo mismo que no haberlas marcado.
   final bool sinCamaras;
   final Set<String> puestos;
+
+  /// Los nombres de sus zonas, en el orden en que se recorren.
+  final Set<String> zonas;
   final Map<String, RecorridoSitio> recorridos;
   final List<(String, String)> medidas;
   final String? nota;
@@ -229,6 +233,10 @@ class _Lector {
     final puente = m['puente'] == null ? null : _mapa(m['puente'], 'puente');
     final sinCamaras = switch (m['camaras']) { null => false, 'no tiene' => true, _ => _mal('camaras') };
     if (sinCamaras && marcas.any((x) => x.$1.tipo == TipoMarca.camara)) _mal('camaras');
+    final zonas = _cada(m['zonas'], 'zonas', (p) {
+      final l = _lista(p, 'zonas', son: 5);
+      return [_texto(l[0], 'zonas'), ..._en(l[1], l[2], 'zonas'), _medida(l[3], 'zonas'), _medida(l[4], 'zonas')];
+    });
     final escena = {
       'origen': {'x': _ox, 'z': _oz, 'giro': _giro(o['giro'], 'origen')},
       'centro': _en(centro[0], centro[1], 'centro'),
@@ -298,16 +306,14 @@ class _Lector {
       'puestos': puestos,
       'recorridos': {for (final r in recorridos.entries) r.key: r.value.$2},
       'credito': _siHay(m['credito'], 'credito'),
-      'zonas': _cada(m['zonas'], 'zonas', (p) {
-        final l = _lista(p, 'zonas', son: 5);
-        return [_texto(l[0], 'zonas'), ..._en(l[1], l[2], 'zonas'), _medida(l[3], 'zonas'), _medida(l[4], 'zonas')];
-      }),
+      'zonas': zonas,
     };
     return ModeloSitio._(
       escena: jsonEncode(escena),
       marcas: [for (final x in marcas) x.$1],
       sinCamaras: sinCamaras,
       puestos: {...puestos.keys},
+      zonas: {for (final z in zonas) z.first as String},
       recorridos: {for (final r in recorridos.entries) r.key: r.value.$1},
       medidas: [
         for (final d in _lista(medidas['datos'], 'medidas'))
