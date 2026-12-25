@@ -202,3 +202,19 @@ create function public.zz59(p uuid, s uuid) returns void language plpgsql securi
 -- bien: bien02 · un reloj que, si no lo consigue, lo deja para después
 create function private.bien02() returns void language plpgsql security definer set search_path = '' as $x$ declare r record; begin for r in select site_id, id from public.site_posts loop continue when not private.cover_lock(r.site_id, false); update public.shift_coverages set ended_at = now() where post_id = r.id; end loop; end $x$;
 select cron.schedule('bien02', '* * * * *', 'select private.bien02()');
+
+-- Relojes programados como lo hacen las migraciones: dentro del "si está pg_cron", y uno desde una lista.
+do $$ declare r record; begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    -- falso: función sin datos: select private.relief_tick(); select private.cover_release · dos órdenes en el reloj de una migración
+    perform cron.schedule('falso_dos', '* * * * *', 'select private.relief_tick(); select private.cover_release(null, null, null)');
+    -- falso: función sin datos: update public.shift_coverages set note · una orden suelta en el reloj de una migración
+    perform cron.schedule('falso_suelta', '* * * * *', 'update public.shift_coverages set note = null where ended_at is null');
+    -- falso: función sin datos: SELECT private.cover_release · el reloj de una migración, en mayúsculas y sobre una función interna
+    perform cron.schedule('falso_mayusculas', '* * * * *', 'SELECT private.cover_release(null, null, null)');
+    for r in select * from (values ('falso_lista', 'select private.cover_end_without_site(null, null, null, null)')) x(nombre, orden) loop
+      -- falso: función sin datos: select private.cover_end_without_site · un reloj programado desde una lista
+      perform cron.schedule(r.nombre, '* * * * *', r.orden);
+    end loop;
+  end if;
+end $$;
