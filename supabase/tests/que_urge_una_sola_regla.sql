@@ -96,7 +96,7 @@ begin
     v = 'actuar_ya'
     and (select bool_and(pg_temp.ve(x, a4) ->> 'group' = 'por_decidir' and pg_temp.ve(x, a4) ->> 'color' <> 'rojo'
                          and not (pg_temp.ve(x, a4) ->> 'rings')::boolean) from unnest(array[adm, sup, mon]) x));
-  r := pg_temp.t(r, 'D7 una pasada al administrador que sigue urgente no se tapa: roja, naranja o vencida van en actuar ya; con alguien en camino, en curso',
+  r := pg_temp.t(r, 'D7 [C272] una pasada al administrador que sigue urgente no se tapa: roja, naranja o vencida van en actuar ya; con alguien en camino, en curso',
     (select string_agg(private.alert_group(z), ',' order by v.n) from (values
         (1, '{"severity":"red"}'), (2, '{"severity":"orange"}'), (3, '{"severity":"red","attend_state":"tarde"}'),
         (4, '{"attend_state":"en_camino"}'), (5, '{"review_pending":false}')) v(n, j)

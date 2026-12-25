@@ -224,10 +224,10 @@ void main() {
       });
     }
 
-    test('"En atención" solo si alguien respondió: lo que escribe quien pidió auxilio no cuenta', () {
+    test('[C289] "Vista, sin tomar" solo si alguien respondió: lo que escribe quien pidió auxilio no cuenta', () {
       String pill(Map<String, dynamic> a) => (((alertStatusPill(a) as Container).child as Text).data)!;
       expect(pill(sos()), 'Sin atender');
-      expect(pill(sos({'first_response_at': '2026-12-24T10:00:00Z'})), 'En atención');
+      expect(pill(sos({'first_response_at': '2026-12-24T10:00:00Z'})), 'Vista, sin tomar');
     });
 
     testWidgets('el administrador único: en su propio SOS sí ve cómo cerrar el caso', (t) async {

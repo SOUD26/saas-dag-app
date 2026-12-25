@@ -44,7 +44,7 @@ module.exports = async (aud) => {
       if (!/No se sabe la causa: llame al guarda/.test(a1.detail || '')) throw new Error(a1.detail);
       return a1.detail;
     });
-    await paso('226-2 El supervisor marca "Se quedó sin internet": sin comentario no lo deja; con 45 min y comentario la alerta queda en espera', [sup], async () => {
+    await paso('226-2 [C269] El supervisor marca "Se quedó sin internet": sin comentario no lo deja; con 45 min y comentario la alerta queda en espera', [sup], async () => {
       await abrir(sup); await marcar(sup, 45, 'Se queda en el sitio, le recargo saldo');
       const t = await ui.see(sup, /Sin internet, confirmado por llamada\.[\s\S]*Se espera a su teléfono hasta las/, { timeout: 30000 });
       await aud.captura(sup, 'espera-supervisor');
@@ -76,7 +76,7 @@ module.exports = async (aud) => {
 
     gb.sinSenal();
     a2 = await esperar('nace la otra Sin señales', abierta(R), { max: 660, cada: 10 });
-    await paso('226-5 Se cumple el tiempo y el teléfono sigue mudo: vuelve a rojo, lo dice, y ya no ofrece esperar otra vez', [sup, mon], async () => {
+    await paso('226-5 [C270] Se cumple el tiempo y el teléfono sigue mudo: vuelve a rojo, lo dice, y ya no ofrece esperar otra vez', [sup, mon], async () => {
       await abrir(sup); await marcar(sup, 60, 'Sin datos, le pago el internet');
       await ui.see(sup, /Se espera a su teléfono hasta las/, { timeout: 30000 });
       sql(`update public.alerts set attend_eta = now() - interval '1 second' where id = '${a2.id}'`);

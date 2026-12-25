@@ -711,7 +711,7 @@ begin
     and pg_temp.suena(x.alerta, adm) = 0 and pg_temp.suena(x.alerta, mon) = 0
     and (select a.case_state = 'open' and a.monitor_at is null and a.hold_fails = 1 from public.alerts a where a.id = x.alerta)
     and exists (select 1 from public.alert_messages m where m.alert_id = x.alerta and m.body like '%Sahir avisó%no puede llegar%choqué%Sigue en camino Juan%'));
-  r := pg_temp.t(r, 'C17b la alerta sigue amarilla con quien sigue en camino (' || al.severity || ' ' || al.cover_state || ' ' || al.cover_name || ')',
+  r := pg_temp.t(r, 'C17b [C238] la alerta sigue amarilla con quien sigue en camino (' || al.severity || ' ' || al.cover_state || ' ' || al.cover_name || ')',
     al.severity = 'yellow' and al.cover_state = 'en_camino' and al.cover_name = 'Juan'
     and (select string_agg(o.name, ',') from private.post_on_way(x.s, x.garita) o) = 'Juan');
   perform pg_temp.pasan(x.s, 1);
@@ -720,10 +720,10 @@ begin
   r := pg_temp.t(r, 'C17c avisa también el otro: ya no va nadie, vuelve a rojo y suena (' || al.severity || ' ' || al.cover_state || ')',
     al.severity = 'red' and al.cover_state = 'tarde' and pg_temp.suena(x.alerta, sup2) = n + 2
     and pg_temp.opciones(sup, x.s) -> 'posts' -> 0 -> 'on_way' = 'null'::jsonb);
-  r := pg_temp.t(r, 'C17e la nota con el motivo queda a nombre de quien avisó, que es lo que la muestra como mensaje nuevo',
+  r := pg_temp.t(r, 'C17e [C240] la nota con el motivo queda a nombre de quien avisó, que es lo que la muestra como mensaje nuevo',
     (select count(*) from public.alert_messages m where m.alert_id = x.alerta and m.author_id = x.juan and m.author_role = 'guard'
         and m.body like 'Vuelve a rojo%no puede llegar%') = 1);
-  r := pg_temp.t(r, 'C17d es la segunda caída de la misma alerta: le suena al administrador de una vez (caídas: ' || al.hold_fails || ')',
+  r := pg_temp.t(r, 'C17d [C239] es la segunda caída de la misma alerta: le suena al administrador de una vez (caídas: ' || al.hold_fails || ')',
     al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
 
   -- C18: van dos, el anotado en la alerta es el que avisa: la alerta pasa a mostrar al que sigue en camino.
@@ -802,7 +802,7 @@ begin
   select * into al from public.alerts where id = x.alerta;
   -- (Isaac, 24 dic) La primera vez que un compromiso se cae suena a los supervisores del sitio y a monitoreo; al
   -- administrador, solo si nadie se compromete en el tiempo de monitoreo. La segunda vez en la misma alerta, de una vez.
-  r := pg_temp.t(r, 'C23b "No puedo llegar": suena al instante al supervisor y a monitoreo, todavía no a la administración',
+  r := pg_temp.t(r, 'C23b [C237] "No puedo llegar": suena al instante al supervisor y a monitoreo, todavía no a la administración',
     pg_temp.suena(x.alerta, adm) + pg_temp.suena(x.alerta, mon) + pg_temp.suena(x.alerta, sup2) = n + 2
     and pg_temp.suena(x.alerta, adm) = 0
     and pg_temp.suena(x.alerta, sup3) = 0 and pg_temp.suena(x.alerta, mon2) = 0);
@@ -981,7 +981,7 @@ begin
   insert into c28_malo values (y2.s);
   n := (select count(*) from public.app_errors e where e.area = 'cover_arrival_tick');
   perform private.cover_arrival_tick();
-  r := pg_temp.t(r, 'C28d falla "no ha llegado" de un sitio: el otro suena igual y el repaso del tercero también corre',
+  r := pg_temp.t(r, 'C28d [C244] falla "no ha llegado" de un sitio: el otro suena igual y el repaso del tercero también corre',
     v = '' and (select a.cover_state = 'tarde' and a.severity = 'red' and a.case_state = 'open' and a.monitor_at is not null from public.alerts a where a.id = y3.alerta)
     and (select a.cover_state = 'tarde' and a.severity = 'red' and a.case_state = 'open' and a.monitor_at is not null from public.alerts a where a.id = y1.alerta));
   r := pg_temp.t(r, 'C28e el que falló queda como estaba y anotado con su sitio',
@@ -1628,20 +1628,20 @@ begin
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.pedro;
   perform pg_temp.relojes(); perform private.relief_tick();
   select * into al from public.alerts a where a.id = x.alerta;
-  r := pg_temp.t(r, 'C41a con el puesto cerrado queda abierta, callada y sin contar caída (' || al.severity || ')',
+  r := pg_temp.t(r, 'C41a [C241] con el puesto cerrado queda abierta, callada y sin contar caída (' || al.severity || ')',
     v is null and private.case_left_alone(al) and al.hold_fails = 0 and pg_temp.suena(x.alerta, mon) = 0);
   n := pg_temp.suena(x.alerta, sup2);
   update public.site_posts sp set cover_from = z.cover_from, cover_to = z.cover_to from c41 z where sp.id = x.garita;
   perform private.relief_tick(); perform private.relief_tick();
   select * into al from public.alerts a where a.id = x.alerta;
-  r := pg_temp.t(r, 'C41b el puesto vuelve a pedir guarda y sigue vacío: roja a supervisores y monitoreo, todavía no al administrador ('
+  r := pg_temp.t(r, 'C41b [C242] el puesto vuelve a pedir guarda y sigue vacío: roja a supervisores y monitoreo, todavía no al administrador ('
                     || al.severity || ' ' || al.case_state || ', caídas ' || al.hold_fails || ')',
     al.severity = 'red' and al.case_state = 'open' and al.monitor_at is not null and al.hold_fails = 1
     and pg_temp.suena(x.alerta, sup2) = n + 1 and pg_temp.suena(x.alerta, mon) = 1 and pg_temp.suena(x.alerta, adm) = 0);
   v := pg_temp.manda(sup, x.s, x.garita, x.juan);
   j := pg_temp.no_llego(x.juan, (pg_temp.pendientes(x.juan, x.s) -> 0 ->> 'shift_id')::uuid, 'averia');
   select * into al from public.alerts a where a.id = x.alerta;
-  r := pg_temp.t(r, 'C41c mandan a Juan y tampoco puede: segunda caída, al administrador de una vez (caídas ' || al.hold_fails || ')',
+  r := pg_temp.t(r, 'C41c [C243] mandan a Juan y tampoco puede: segunda caída, al administrador de una vez (caídas ' || al.hold_fails || ')',
     v is null and j ->> 'error' is null and al.hold_fails = 2 and al.case_state = 'escalated' and pg_temp.suena(x.alerta, adm) = 1);
 
   -- C42: primera caída con motivo. El supervisor y monitoreo la tienen como mensaje nuevo (public.alert_unread cuenta lo que

@@ -38,8 +38,7 @@ create function pg_temp.card_pending(a public.alerts, p_include_escalated boolea
            when a.case_state = 'escalated' then p_include_escalated
            when a.guard_id is not null then
              not (a.review_pending and a.resolved_at is not null and a.case_state = 'open') and a.case_state <> 'closed'
-           else a.response_kind is null or a.response_kind = 'text'
-                or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))
+           else not private.alert_hold(a)
          end $f$;
 
 do $$
@@ -121,9 +120,9 @@ begin
   -- Desde 2026-12-19 un caso cerrado queda completo (alert_case_sync): ya no existe la "cerrada sin revisada" (#1922),
   -- así que la app del admin deja de contarla (antes 9).
   r := pg_temp.t(r, 'H1 app admin cuenta 8: la cerrada ya no cuenta (cerrado = completo); sí la amarilla, la de por decidir y las tomadas', l1 = 8);
-  r := pg_temp.t(r, 'H2 tarjeta del sitio: admin 4 / supervisor 3 (pierde la de 10 días y la de "Entendido"; cuenta pánico y "Voy en camino")', l2a = 4 and l2s = 3);
-  r := pg_temp.t(r, 'H3 supervisor_overview: 2 para los dos (no cuenta la escalada ni para el admin; la de "Voy en camino" ya quedó pintada amarilla)', l3a = 2 and l3s = 2);
-  r := pg_temp.t(r, 'H4 sites_attention: 2 sin respuesta (solo 48 h, sin pánico; "Entendido" ya cuenta como respuesta)', l4 = 2);
+  r := pg_temp.t(r, 'H2 tarjeta del sitio: admin 5 / supervisor 4 (pierde la de 10 días; cuenta la de "Entendido", pánico y "Voy en camino")', l2a = 5 and l2s = 4);
+  r := pg_temp.t(r, 'H3 supervisor_overview: 3 para los dos (cuenta la de "Entendido"; no cuenta la escalada ni para el admin; la de "Voy en camino" ya quedó pintada amarilla)', l3a = 3 and l3s = 3);
+  r := pg_temp.t(r, 'H4 sites_attention: 3 sin atender (solo 48 h, sin pánico; la de "Entendido" sigue sin atender, la de "Voy en camino" no)', l4 = 3);
   r := pg_temp.t(r, 'H5 alert_unread: 7 vivas', l5 = 7);
   r := pg_temp.t(r, 'H6 alert_state: 7 abiertas (cuenta la amarilla y las tomadas)', l6 = 7);
   -- Motor nuevo (contrato v2 §9 + decisiones de Isaac):

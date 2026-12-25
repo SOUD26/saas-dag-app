@@ -136,7 +136,7 @@ begin
   select count(*) into n from public.alerts where company_id = co and title like 'Supervisor sin actividad%';
   r := r || ' | S1 un solo caso aunque el aviso corra varias veces: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
   r := r || ' | S2 dice el motivo con el número del caso, sitio y enlace: ' || case when
-      (select detail like '%No atendió la alerta #%Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1 and related_guard_id = sup
+      (select detail like '%Nadie se ha comprometido con la alerta %Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1 and related_guard_id = sup
          from public.alerts where company_id = co and title like 'Supervisor sin actividad%') then 'ok'
       else 'FALLA ' || (select detail from public.alerts where company_id = co and title like 'Supervisor sin actividad%') end;
   -- S3 pasa otra "ventana" de inactividad (y hasta cambia el día): suma a su línea de tiempo, sin número nuevo

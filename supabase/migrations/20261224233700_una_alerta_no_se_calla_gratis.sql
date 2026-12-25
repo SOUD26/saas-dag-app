@@ -1280,3 +1280,455 @@ begin
   return v_n;
 end $function$;
 revoke all on function private.presence_check(uuid) from public, anon, authenticated;
+
+-- ─────────────────────────── Los tableros preguntan lo mismo (N1) ───────────────────────────
+-- Para estos cinco, cualquier respuesta escrita valía como "alerta atendida". Ahora le preguntan a private.alert_hold: sin
+-- atender es lo que nada frena. Solo cambia lo que se cuenta y lo que se lee; a quién le suena sigue igual.
+-- first_response_at queda solo como dato del historial: quién respondió primero y en cuánto tiempo.
+
+-- barrera: quita líneas de private.supervisor_idle_tick: "atendida" deja de ser la primera respuesta escrita; el motivo que se lee dice "Nadie se ha comprometido con la alerta" y ya no "#?" si la alerta no tiene número (N1).
+CREATE OR REPLACE FUNCTION private.supervisor_idle_tick()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  r record;
+  v_id uuid;
+  v_open public.alerts%rowtype;
+  v_n int := 0;
+  v_last timestamptz;
+  v_hm text;
+  u uuid;
+  ua record;
+  v_site uuid;
+  v_sites text;
+  v_detail text;
+  v_rc int;
+begin
+  for r in
+    select p.id, p.full_name, p.company_id, c.supervisor_idle_minutes as lim
+      from public.profiles p join public.companies c on c.id = p.company_id
+     where p.role::text = 'supervisor' and p.active
+  loop
+    v_last := private.supervisor_last_activity(r.id);
+    if private.supervisor_sites_on_duty(r.id) > 0
+       and coalesce(v_last, '-infinity'::timestamptz) < now() - make_interval(mins => r.lim) then
+      v_hm := case when v_last is null then null else private.hora(r.company_id, v_last) end;
+      -- El motivo: el aviso más viejo de sus sitios que nada frena (nadie se ha comprometido; un "ok" escrito no cuenta).
+      select a.id, a.case_no, a.title, a.site_id, s.name as site_name into ua
+        from public.alerts a
+        left join public.sites s on s.id = a.site_id
+       where a.company_id = r.company_id and a.case_state in ('open', 'escalated')
+         and a.resolved_at is null and a.reviewed_at is null and not private.alert_hold(a)
+         and a.severity in ('red', 'orange') and a.source <> 'panic' and a.site_id is not null
+         and a.title not like 'Supervisor sin actividad%' and a.title <> 'Dijo que cubría y no ha llegado'
+         and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = r.id and ss.site_id = a.site_id)
+       order by a.created_at limit 1;
+      select ss.site_id, string_agg(distinct st.name, ', ') into v_site, v_sites
+        from public.supervisor_sites ss
+        join public.sites st on st.id = ss.site_id and st.active
+        join public.shifts sh on sh.site_id = ss.site_id and not sh.cancelled and sh.starts_at <= now() and sh.ends_at > now()
+       where ss.supervisor_id = r.id
+       group by ss.site_id order by min(sh.starts_at) limit 1;
+      -- Texto en cristiano. El aviso al teléfono ya antepone el nombre del sitio, así que el sitio solo se repite
+      -- cuando son varios.
+      v_detail := coalesce(r.full_name, 'El supervisor') ||
+                  case when v_last is null then ' no ha abierto la app en todo el turno'
+                       else ' lleva ' || greatest(1, floor(extract(epoch from (now() - v_last)) / 60))::int ||
+                            ' min sin abrir la app (última vez a las ' || v_hm || ')' end ||
+                  ' mientras hay guardas en turno' ||
+                  case when v_sites like '%,%' then ' en ' || v_sites else '' end ||
+                  '. Límite de la empresa: ' || r.lim || ' min.' ||
+                  case when ua.id is not null
+                       then ' Nadie se ha comprometido con la alerta ' || coalesce('#' || ua.case_no || ' ', '') || ua.title ||
+                            case when ua.site_name is not null then ' en ' || ua.site_name else '' end || '.'
+                       else '' end;
+
+      select * into v_open from public.alerts a
+       where a.company_id = r.company_id and a.source = 'other' and a.related_guard_id = r.id
+         and a.title like 'Supervisor sin actividad%' and a.reviewed_at is null and a.case_state <> 'closed'
+       order by a.created_at limit 1;
+
+      if v_open.id is not null then
+        -- Mismo hecho: se suma a su línea de tiempo, no se abre otro número.
+        -- Solo se escribe si el sitio o el enlace al aviso sin atender cambian de verdad.
+        update public.alerts
+           set site_id = coalesce(site_id, ua.site_id, v_site),
+               related_alert_id = coalesce(related_alert_id, ua.id),
+               detail = case when related_alert_id is null and ua.id is not null then v_detail else detail end
+         where id = v_open.id
+           and ((site_id is null and coalesce(ua.site_id, v_site) is not null)
+                or (related_alert_id is null and ua.id is not null));
+        update public.alerts
+           set repeat_count = repeat_count + 1, last_repeat_at = now()
+         where id = v_open.id and coalesce(last_repeat_at, created_at) <= now() - make_interval(mins => r.lim)
+        returning repeat_count into v_rc;
+        if v_rc is not null then
+          insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+          values (r.company_id, v_open.id, coalesce(v_open.site_id, ua.site_id, v_site), 'Sistema', 'system', 'timeline',
+                  'Se repitió (' || v_rc || ' ' || case when v_rc = 1 then 'vez' else 'veces' end || '): sigue sin actividad' ||
+                  case when v_hm is null then '.' else ' desde las ' || v_hm || '.' end);
+        end if;
+      else
+        v_id := null;
+        insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail, related_guard_id, related_alert_id)
+        values (r.company_id, coalesce(ua.site_id, v_site), 'other',
+                md5('supidle|' || r.id::text || '|' ||
+                    coalesce(v_last::text, to_char(now() at time zone private.photo_tz(), 'YYYY-MM-DD')))::uuid,
+                'orange', 'Supervisor sin actividad: ' || coalesce(r.full_name, 'supervisor'), v_detail, r.id, ua.id)
+        on conflict (source, source_id) do nothing
+        returning id into v_id;
+        if v_id is not null then
+          v_n := v_n + 1;
+          begin
+            for u in select m.id from public.profiles m
+                      where m.company_id = r.company_id and m.active and m.role::text in ('monitoreo', 'company_admin') loop
+              perform private.push_enqueue(u, r.company_id, 'alert',
+                '😴 Supervisor sin actividad: ' || coalesce(r.full_name, ''), left(v_detail, 300),
+                'sup_idle:' || v_id::text || ':' || u::text,
+                jsonb_build_object('alert_id', v_id, 'site_id', coalesce(ua.site_id, v_site)), interval '6 hours');
+            end loop;
+          exception when others then
+            raise warning 'supervisor_idle_tick push: %', sqlerrm;
+          end;
+        end if;
+      end if;
+    else
+      update public.alerts
+         set reviewed_at = now(), review_outcome = 'justified',
+             review_note = 'El supervisor volvió a estar activo o ya no hay guardas de turno.'
+       where company_id = r.company_id and source = 'other' and related_guard_id = r.id
+         and title like 'Supervisor sin actividad%' and reviewed_at is null and case_state <> 'closed';
+    end if;
+  end loop;
+  return v_n;
+end $function$;
+
+-- barrera: quita líneas de public.supervisors_status: "sin atender" deja de mirar la primera respuesta escrita; lo dice private.alert_hold (N1).
+CREATE OR REPLACE FUNCTION public.supervisors_status(p_company uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  -- Operador de monitoreo y administrador de empresa: su empresa. Solo el súper admin (sin empresa) usa la elegida.
+  v_company uuid := coalesce(private.monitor_company(), (select p.company_id from public.profiles p where p.id = v_uid), p_company);
+  v_limit int;
+begin
+  if v_company is null or not coalesce(private.is_admin_of(v_company) or private.monitor_company() = v_company, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select supervisor_idle_minutes into v_limit from public.companies where id = v_company;
+  return jsonb_build_object('limit_minutes', v_limit, 'supervisors', coalesce((
+    select jsonb_agg(x order by (x ->> 'idle')::boolean desc, (x ->> 'unanswered')::int desc, x ->> 'name')
+    from (
+      select jsonb_build_object(
+        'id', p.id, 'name', p.full_name,
+        'sites', coalesce((select jsonb_agg(st.name order by st.name) from public.supervisor_sites ss
+                            join public.sites st on st.id = ss.site_id and st.active
+                           where ss.supervisor_id = p.id), '[]'::jsonb),
+        'on_duty_sites', private.supervisor_sites_on_duty(p.id),
+        'last_activity_at', private.supervisor_last_activity(p.id),
+        'idle_minutes', case when private.supervisor_last_activity(p.id) is null then null
+                             else floor(extract(epoch from now() - private.supervisor_last_activity(p.id)) / 60)::int end,
+        'idle', private.supervisor_sites_on_duty(p.id) > 0
+                and coalesce(private.supervisor_last_activity(p.id), '-infinity'::timestamptz) < now() - make_interval(mins => v_limit),
+        'unanswered', (select count(*) from public.alerts a
+                        where a.company_id = v_company and a.case_state in ('open', 'escalated')
+                          and a.resolved_at is null and a.reviewed_at is null and not private.alert_hold(a)
+                          and a.severity in ('red', 'orange') and a.source <> 'panic' and a.site_id is not null
+                          and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = p.id and ss.site_id = a.site_id))::int
+      ) as x
+      from public.profiles p
+     where p.company_id = v_company and p.role::text = 'supervisor' and p.active
+    ) q), '[]'::jsonb));
+end $function$;
+
+-- barrera: quita líneas de public.supervisor_file: "sin atender ahora" deja de mirar la primera respuesta escrita; lo dice private.alert_hold (N1).
+CREATE OR REPLACE FUNCTION public.supervisor_file(p_supervisor uuid, p_days integer DEFAULT 30)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_uid uuid := (select auth.uid());
+  v_company uuid := coalesce(private.monitor_company(), (select p.company_id from public.profiles p where p.id = v_uid));
+  s public.profiles%rowtype;
+  v_from timestamptz := now() - make_interval(days => greatest(1, least(coalesce(p_days, 30), 180)));
+  v_limit int;
+  r jsonb;
+begin
+  if v_company is null or not coalesce(private.is_admin_of(v_company) or private.monitor_company() = v_company, false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  select * into s from public.profiles where id = p_supervisor and company_id = v_company and role::text = 'supervisor';
+  if not found then
+    raise exception 'supervisor no encontrado' using errcode = '22023';
+  end if;
+  select supervisor_idle_minutes into v_limit from public.companies where id = v_company;
+  with mine as (
+    select a.*, private.alert_hold(a) as held from public.alerts a
+     where a.company_id = v_company and a.site_id is not null and a.created_at >= v_from
+       and a.severity in ('red', 'orange') and a.source <> 'panic'
+       and a.title not like 'Supervisor sin actividad%'
+       and exists (select 1 from public.supervisor_sites ss where ss.supervisor_id = s.id and ss.site_id = a.site_id)
+  )
+  select jsonb_build_object(
+    'id', s.id, 'name', s.full_name, 'phone', s.phone, 'days', greatest(1, least(coalesce(p_days, 30), 180)),
+    'sites', coalesce((select jsonb_agg(st.name order by st.name) from public.supervisor_sites ss
+                        join public.sites st on st.id = ss.site_id and st.active where ss.supervisor_id = s.id), '[]'::jsonb),
+    'last_activity_at', private.supervisor_last_activity(s.id),
+    'on_duty_sites', private.supervisor_sites_on_duty(s.id),
+    'idle_limit', v_limit,
+    'total', (select count(*) from mine),
+    'answered_by_him', (select count(*) from mine where first_response_by = s.id),
+    'answered_by_others', (select count(*) from mine where first_response_at is not null and first_response_by is distinct from s.id),
+    'unanswered_now', (select count(*) from mine where not held),
+    'escalated', (select count(*) from mine where escalated_auto),
+    'closed_by_him', (select count(*) from mine where closed_by = s.id),
+    'avg_response_min', (select round(avg(extract(epoch from first_response_at - created_at) / 60.0)::numeric, 1)
+                           from mine where first_response_by = s.id),
+    'max_response_min', (select round(max(extract(epoch from first_response_at - created_at) / 60.0)::numeric, 1)
+                           from mine where first_response_by = s.id),
+    'pending', coalesce((select jsonb_agg(jsonb_build_object(
+                  'id', m.id, 'title', m.title, 'severity', m.severity, 'created_at', m.created_at,
+                  'site', (select name from public.sites where id = m.site_id),
+                  'minutes', floor(extract(epoch from now() - m.created_at) / 60)::int,
+                  'escalated', m.escalated_auto) order by m.created_at)
+                  from (select * from mine where not held
+                         order by created_at limit 20) m), '[]'::jsonb),
+    'escalated_list', coalesce((select jsonb_agg(jsonb_build_object(
+                  'id', m.id, 'title', m.title, 'created_at', m.created_at, 'escalated_at', m.escalated_at,
+                  'site', (select name from public.sites where id = m.site_id),
+                  'waited_min', floor(extract(epoch from m.escalated_at - m.created_at) / 60)::int) order by m.created_at desc)
+                  from (select * from mine where escalated_auto order by created_at desc limit 10) m), '[]'::jsonb))
+    into r;
+  return r;
+end $function$;
+
+-- barrera: quita líneas de public.sites_attention: con el interruptor apagado, "sin atender" deja de mirar la primera respuesta escrita; lo dice private.alert_hold (N1).
+CREATE OR REPLACE FUNCTION public.sites_attention()
+ RETURNS TABLE(site_id uuid, unanswered integer, oldest_minutes integer, escalated integer, open_cases integer, held integer)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select x.site_id, sum(x.unanswered)::int, max(x.oldest_minutes)::int, sum(x.escalated)::int, sum(x.open_cases)::int, sum(x.held)::int
+  from (
+    -- Regla de hoy (interruptor apagado)
+    select a.site_id,
+           count(*) filter (where a.resolved_at is null and not private.alert_hold(a)
+                              and a.severity in ('red', 'orange') and a.source <> 'panic'
+                              and a.created_at > now() - interval '48 hours') as unanswered,
+           coalesce(floor(extract(epoch from now() - min(a.created_at) filter (
+             where a.resolved_at is null and not private.alert_hold(a)
+               and a.severity in ('red', 'orange') and a.source <> 'panic'
+               and a.created_at > now() - interval '48 hours')) / 60), 0) as oldest_minutes,
+           count(*) filter (where a.escalated_auto and a.resolved_at is null and not private.alert_hold(a)
+                              and a.severity in ('red', 'orange') and a.source <> 'panic'
+                              and a.created_at > now() - interval '48 hours') as escalated,
+           count(*) as open_cases,
+           count(*) filter (where a.case_state = 'escalated') as held
+      from public.alerts a
+     where a.site_id is not null and a.case_state in ('open', 'escalated')
+       and a.reviewed_at is null
+       and a.created_at > now() - interval '7 days'
+       and not private.new_alert_engine(a.company_id)
+     group by a.site_id
+    union all
+    -- Motor nuevo (interruptor encendido): el mismo estado único que usan las demás pantallas
+    select a.site_id,
+           count(*) filter (where g in ('actuar_ya', 'hoy') and a.case_state <> 'escalated'),
+           coalesce(floor(extract(epoch from now() - min(a.created_at) filter (
+             where g in ('actuar_ya', 'hoy') and a.case_state <> 'escalated')) / 60), 0),
+           count(*) filter (where g in ('actuar_ya', 'hoy') and a.case_state = 'escalated'),
+           count(*) filter (where g is not null),
+           count(*) filter (where a.case_state = 'escalated' and g is not null)
+      from public.alerts a
+     cross join lateral (select private.alert_group(a) as g) s
+     where a.site_id is not null and a.case_state <> 'closed'
+       and private.new_alert_engine(a.company_id)
+     group by a.site_id
+  ) x
+  group by x.site_id
+$function$;
+
+-- barrera: quita líneas de public.supervisor_overview: con el interruptor apagado, "por atender" de una alerta sin guarda deja de mirar qué botón se tocó y si el guarda escribió después; lo dice private.alert_hold (N1).
+CREATE OR REPLACE FUNCTION public.supervisor_overview()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_role text := private.user_role()::text;
+  v_out jsonb;
+begin
+  if v_role is null or v_role not in ('supervisor', 'company_admin', 'super_admin', 'monitoreo') then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+
+  select coalesce(jsonb_agg(x order by x ->> 'name'), '[]'::jsonb) into v_out
+  from (
+    select jsonb_build_object(
+      'id', s.id,
+      'name', s.name,
+      'status', s.status,
+      'active', s.active,
+      'review_note', s.review_note,
+      'address', s.address,
+      'visitor_control', s.visitor_control,
+      -- Último que recibió cada puesto activo y no lo ha entregado (15 días).
+      'on_duty', private.site_on_duty(s.id),
+      'posts', (select count(*) from public.site_posts sp where sp.site_id = s.id and sp.active),
+      'next_shift', (
+        select jsonb_build_object('name', p.full_name, 'starts_at', sh.starts_at, 'phone', p.phone)
+          from public.shifts sh
+          left join public.profiles p on p.id = sh.guard_id
+         where sh.site_id = s.id and not coalesce(sh.cancelled, false)
+           and sh.starts_at > now() and sh.starts_at < now() + interval '24 hours'
+         order by sh.starts_at limit 1),
+      -- Motor nuevo encendido en la empresa: el número sale de la función única (mismo número en todas las pantallas).
+      'pending_alerts', case when private.new_alert_engine(s.company_id) then (
+        select coalesce(sum(c.numero), 0) from private.alert_counts(s.company_id, private.counts_role(v_role, s.id), (select auth.uid()), s.id) c)
+      else (
+        select count(*) from public.alerts a
+         where a.site_id = s.id and a.severity in ('red', 'orange')
+           and a.reviewed_at is null and a.case_state <> 'escalated'
+           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+                     else a.resolved_at is null and not private.alert_hold(a) end)
+           and a.created_at > now() - interval '7 days') end,
+      'pending_red', case when private.new_alert_engine(s.company_id) then (
+        select coalesce(sum(c.numero_rojo), 0) from private.alert_counts(s.company_id, private.counts_role(v_role, s.id), (select auth.uid()), s.id) c)
+      else (
+        select count(*) from public.alerts a
+         where a.site_id = s.id and a.severity = 'red'
+           and a.reviewed_at is null and a.case_state <> 'escalated'
+           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+                     else a.resolved_at is null and not private.alert_hold(a) end)
+           and a.created_at > now() - interval '7 days') end,
+      'missing_emergency', nullif(concat_ws(' y ',
+         case when not exists (select 1 from public.site_emergency_numbers n where n.site_id = s.id and n.active and n.kind = 'police') then 'Policía' end,
+         case when not exists (select 1 from public.site_emergency_numbers n where n.site_id = s.id and n.active and n.kind = 'fire') then 'Bomberos' end), ''),
+      'punctuality', private.site_punctuality(s.id),
+      'photo_24h', (
+        select jsonb_build_object(
+                 'done', count(*) filter (where t.status = 'done'),
+                 'missed', count(*) filter (where t.status in ('expired', 'cannot_leave') and t.reviewed_at is null
+                                  and coalesce((select ps.enabled from public.photo_settings ps where ps.site_id = s.id), false)),
+                 'enabled', coalesce((select ps.enabled from public.photo_settings ps where ps.site_id = s.id), false))
+          from public.photo_tasks t
+         where t.site_id = s.id and t.notify_at > now() - interval '24 hours' and t.notify_at <= now()),
+      'inside', case when s.visitor_control and v_role <> 'monitoreo' then (
+        select count(*) from public.access_entries e
+         where e.site_id = s.id and e.exited_at is null and e.entered_at > now() - interval '24 hours') end
+    ) as x
+    from public.sites s
+    where coalesce(private.sees_site(s.id), false)
+       or (v_role = 'monitoreo' and s.company_id = private.monitor_company() and s.active and s.status = 'approved')
+  ) t;
+  return v_out;
+end $function$;
+
+-- La fila de la alerta lleva la respuesta de la dueña, para que la app no la calcule por su lado.
+CREATE OR REPLACE FUNCTION public.alert_card(a alerts)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO ''
+AS $function$
+declare
+  v_motor boolean := private.new_alert_engine(a.company_id);
+  v_closed boolean := a.case_state = 'closed';
+  v_group text;
+  v_post text;
+  v_rings boolean;
+begin
+  if not v_closed then
+    v_group := private.alert_group(a);
+    if v_group is not null and a.post_id is not null and a.source in ('relief', 'late_start') then
+      select private.alert_post_name(x.id) into v_post from public.alerts x where x.id = a.id;
+    end if;
+    -- Solo importa cuando ya subió: al supervisor y a monitoreo les sigue sonando, así que la siguen viendo roja. Un pánico
+    -- sin atender nunca se les pone gris (su alarma la lleva panic_events).
+    if v_motor and a.case_state = 'escalated' then
+      v_rings := private.alarm_repeats(a) or (a.source = 'panic' and v_group = 'actuar_ya');
+    end if;
+  end if;
+  return jsonb_build_object(
+    'group', case when v_motor then v_group end,
+    'color', case when v_motor then private.alert_group_color(v_group, v_closed) end,
+    'post', v_post,
+    'rings', coalesce(v_rings, false),
+    'held', private.alert_hold(a)); -- ¿algo la frena? Vale también con el interruptor apagado: la pantalla no lo calcula
+end $function$;
+
+-- ── Un aviso que repite lo mismo no rompe el compromiso de otro (N1) ──
+-- Alguien iba en camino a un puesto solo; a los 30 min el reloj de quien no inició turno metía su roja en ese caso, y como el
+-- caso estaba amarillo (alguien lo lleva) lo devolvía a rojo, le cambiaba el título y les sonaba otra vez a los supervisores.
+-- barrera: quita líneas de private.alert_one_case: la gravedad del caso ya no se lee del color, que es amarillo cuando alguien lo lleva; la dice private.alert_level, y si alguien va en camino a tiempo lo dice private.post_on_way (N1, R17).
+CREATE OR REPLACE FUNCTION private.alert_one_case()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  m public.alerts%rowtype;
+  v_takes boolean;
+begin
+  if new.site_id is null or new.source not in ('late_start', 'relief')
+     or new.title = 'Falta un guarda en el puesto' then
+    return new;
+  end if;
+  if exists (select 1 from public.alert_merged x where x.source = new.source and x.source_id = new.source_id) then
+    return null;                       -- ya agregada a su caso en una vuelta anterior
+  end if;
+  if exists (select 1 from public.alerts x where x.source = new.source and x.source_id = new.source_id) then
+    return new;                        -- la misma alerta de siempre (el insert la ignora)
+  end if;
+  select * into m from public.alerts a
+   where a.site_id = new.site_id and a.source in ('late_start', 'relief')
+     and a.resolved_at is null and a.reviewed_at is null and a.case_state <> 'closed'
+     and a.created_at > now() - interval '12 hours'
+     and (a.post_id = new.post_id
+          or ((a.post_id is null or new.post_id is null) and a.source = new.source and a.guard_id = new.guard_id))
+     and a.cover_state is distinct from 'cubierto'
+     and a.title <> 'Falta un guarda en el puesto'
+     and ((new.title <> 'No entregó el puesto' and a.title <> 'No entregó el puesto')
+          or a.guard_id is not distinct from new.guard_id)
+   -- Lo que dice que el puesto está solo va al caso que ya lo dice: una sola roja por puesto. Lo demás, al caso de ese guarda.
+   order by (private.case_post_empty(new) and private.case_post_empty(a)) desc, (a.guard_id is not distinct from new.guard_id) desc, a.created_at limit 1;
+  if not found then
+    return new;
+  end if;
+  -- "Puesto sin guarda" manda sobre cualquier otra cosa que diga el caso: el título siempre dice lo que pasa ahora.
+  -- El amarillo de un caso que alguien lleva no es su gravedad (esa la dice private.alert_level). Y si alguien va en camino a ese
+  -- puesto y a tiempo, otro reloj que repite que falta gente no lo devuelve a rojo ni le suena a nadie: queda en el historial (N1).
+  -- Quién va lo dice solo private.post_on_way (R17), no el letrero de la alerta: si le cancelaron el turno, ya no va nadie y suena.
+  v_takes := new.severity = 'red' and not (coalesce(m.cover_state, '') = 'en_camino'
+                  and exists (select 1 from private.post_on_way(m.site_id, m.post_id) o where not o.late))
+             and (private.alert_level(m) <> 'red' or new.title = 'Puesto sin guarda' and not private.case_post_empty(m));
+  begin
+    insert into public.alert_merged (source, source_id, case_alert, title) values (new.source, new.source_id, m.id, new.title);
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (m.company_id, m.id, m.site_id, 'Sistema', 'system', 'timeline',
+            -- Si el caso toma el aviso nuevo, en su historial queda lo que decía antes; si no, queda el aviso nuevo.
+            left(case when v_takes then 'Antes decía: ' || m.title || coalesce(' · ' || m.detail, '')
+                      else new.title || coalesce(' · ' || new.detail, '') end, 600));
+    if v_takes then
+      update public.alerts set severity = 'red', title = new.title, detail = coalesce(new.detail, detail) where id = m.id;
+      perform private.alert_ring(m.id, left('🔴 ' || new.title, 120), coalesce(new.detail, ''));
+      perform private.alert_escalate_unreachable(m.id);
+    end if;
+  exception when others then
+    perform private.server_error('alert_one_case', sqlerrm);
+    return new;
+  end;
+  return null;
+end $function$;

@@ -3,8 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/admin/admin_data.dart';
 import 'package:saas_dag_app/screens/admin/alert_views.dart' show showAlertSheet;
 import 'package:saas_dag_app/screens/admin/escalation_card.dart';
+import 'package:saas_dag_app/screens/admin/supervisor_file_page.dart';
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/call_confirm.dart';
+import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 import 'package:saas_dag_app/theme.dart';
 
 import 'support/fake_supabase.dart';
@@ -32,7 +34,7 @@ void main() {
         ),
       );
 
-  testWidgets('Tiempos de alerta: la pantalla dice el resultado y no se desborda (360 y 1280 px)', (tester) async {
+  testWidgets('[C229] Tiempos de alerta: la pantalla dice el resultado y no se desborda (360 y 1280 px)', (tester) async {
     await checkLayout(tester, card, label: 'Tiempos de alerta', afterPump: (tester) async {
       await tester.pumpAndSettle();
       expect(find.text('Si nadie responde, a usted le suena a los 45 minutos.'), findsOneWidget);
@@ -123,7 +125,7 @@ void main() {
       expect(alertAsksCallReason({...sinInternet, 'source': 'panic'}), isFalse);
     });
 
-    testWidgets('el teléfono ya volvió: la tarjeta deja de decir que se espera; un "voy en camino" sigue a la vista', (tester) async {
+    testWidgets('[C267] el teléfono ya volvió: la tarjeta deja de decir que se espera; un "voy en camino" sigue a la vista', (tester) async {
       const volvio = {'alert_card': {'group': 'volvio_sola', 'color': 'gris'}};
       await tester.pumpWidget(MaterialApp(home: attendCard({...sinInternet, ...volvio})));
       expect(find.byType(Text), findsNothing);
@@ -131,7 +133,7 @@ void main() {
       expect(find.textContaining('Sahir va en camino'), findsOneWidget);
     });
 
-    testWidgets('la hoja del administrador dice quién llamó, por qué se espera y hasta qué hora', (tester) async {
+    testWidgets('[C266] la hoja del administrador dice quién llamó, por qué se espera y hasta qué hora', (tester) async {
       tester.view.physicalSize = const Size(360, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -162,7 +164,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('la hoja: sin motivo no se confirma; sin internet exige comentario y manda el tiempo elegido', (tester) async {
+    testWidgets('[C268] la hoja: sin motivo no se confirma; sin internet exige comentario y manda el tiempo elegido', (tester) async {
       CallAnswer? r;
       await abrir(tester, (v) => r = v);
       expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
@@ -199,6 +201,52 @@ void main() {
         await tester.tap(find.byKey(const Key('call-no-data')));
         await tester.pump();
       });
+    });
+  });
+
+  group('Los tableros no dan por atendido lo que solo se vio', () {
+    Map<String, dynamic> fila(String kind, bool held) => {
+          'id': 'a1', 'site_id': 's1', 'guard_id': null, 'source': 'other', 'severity': 'orange', 'title': 'Puerta forzada',
+          'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 9)).toIso8601String(),
+          'case_state': 'open', 'response_kind': kind, 'response_name': 'Supervisor Uno', 'alert_card': {'held': held},
+        };
+
+    testWidgets('[C291] con el interruptor apagado, la fila va donde dice el servidor y no según el último botón tocado', (tester) async {
+      await checkLayout(tester, () => SiteAlertsCard(testRole: 'supervisor', testRows: [fila('ack', false)]), label: 'Vista sin tomar');
+      expect(find.textContaining('Atendidas en 48 h'), findsNothing);
+      // Alguien se comprometió y otro tocó "Entendido" después: sigue comprometida.
+      await checkLayout(tester, () => SiteAlertsCard(key: const Key('con-compromiso'), testRole: 'supervisor', testRows: [fila('ack', true)]), label: 'Comprometida');
+      expect(find.textContaining('Atendidas en 48 h'), findsOneWidget);
+    });
+
+    testWidgets('[C292] ficha del supervisor: separa quién respondió primero de lo que sigue sin atender (360 y 1280 px)', (tester) async {
+      FakeSupabase.answers['rpc/supervisor_file'] = {
+        'id': 'u2', 'name': 'Supervisor Uno', 'days': 30, 'sites': ['Sitio T'], 'on_duty_sites': 1, 'idle_limit': 30, 'total': 3,
+        'last_activity_at': DateTime.now().toUtc().toIso8601String(), 'answered_by_him': 2, 'answered_by_others': 1, 'unanswered_now': 1,
+        'escalated': 0, 'closed_by_him': 0, 'avg_response_min': 4, 'max_response_min': 7, 'escalated_list': [],
+        'pending': [{'id': 'a1', 'title': 'Puerta forzada', 'site': 'Sitio T', 'minutes': 9, 'escalated': false}],
+      };
+      for (final size in const [Size(360, 1600), Size(1280, 1600)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(MaterialApp(
+          theme: buildTheme(),
+          builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: const TextScaler.linear(0.55)), child: child!),
+          home: SupervisorFilePage(key: ValueKey(size), supervisorId: 'u2'),
+        ));
+        for (var i = 0; i < 12; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(tester.takeException(), isNull);
+        expect(find.text('Respondió primero'), findsOneWidget);
+        expect(find.text('Los atendió él'), findsNothing);
+        expect(find.textContaining('Un "Entendido" o un mensaje no bastan'), findsOneWidget);
+        expect(find.text('Puerta forzada'), findsOneWidget);
+        expect(narrowTexts(tester), isEmpty);
+      }
+      await FakeSupabase.closeScreen(tester);
     });
   });
 }

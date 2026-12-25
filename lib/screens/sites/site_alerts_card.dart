@@ -20,7 +20,7 @@ import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
-// - "Por atender": sin respuesta y sin revisar (7 días). Arriba, compactas; al tocar se abren
+// - "Por atender": sin compromiso con hora y sin revisar (7 días). Arriba, compactas; al tocar se abren
 //   las acciones.
 // - "Atendidas": respondidas o cerradas en las últimas 48 h, plegadas.
 // Responder NO borra ni cierra la alerta para el administrador: sigue en su bandeja hasta que él
@@ -155,8 +155,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     };
   }
 
-  /// Motor apagado: la regla de siempre. Por atender = sin respuesta, solo con un mensaje escrito (preguntar no es
-  /// resolver), o con una contestación del guarda más nueva que la última respuesta.
+  /// Motor apagado. Por atender = nadie se ha comprometido con hora (`alert_card.held`, la misma dueña que decide si sube).
   static _Part _partOff(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return _Part.done;
     final state = a['case_state'];
@@ -168,12 +167,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
     // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
-    final kind = a['response_kind'];
-    // Solo un compromiso con hora la saca de "por atender": un "Entendido" queda anotado y nada más.
-    if (!const ['on_way', 'call_ok', 'call_no_data'].contains(kind)) return _Part.pending;
-    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
-    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
-    return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
+    // Condición del sitio: por atender hasta que algo la frene (un compromiso con hora, no un "Entendido"). Lo dice el servidor.
+    return _card(a).held ? _Part.done : _Part.pending;
   }
 
   /// Alerta sobre una persona: se conversa y la cierra alguien. Si no, es una condición del sitio.
@@ -521,7 +516,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                       ? '$sub · Cerrada'
                                       : (unread > 0
                                           ? '$sub · ${a['guard_id'] != null ? 'El guarda respondió' : 'Mensaje nuevo'}'
-                                          : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
+                                          : (a['guard_id'] != null && resp != null ? '$sub · $kSeenNotTaken' : sub)),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

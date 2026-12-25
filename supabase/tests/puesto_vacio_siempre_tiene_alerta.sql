@@ -278,7 +278,7 @@ begin
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'E6e la naranja que ya tenía el administrador queda por decidir y no suena', pg_temp.abiertas(x.p) = 1
     and a2.case_state = 'escalated' and a2.review_pending and a2.severity = 'yellow' and a2.cover_state is null);
-  r := pg_temp.t(r, 'E6e2 y en la bandeja del administrador va en "Por decidir", no en "Urgente"; la roja sí es urgente (' || coalesce(private.alert_group(a2), '-') || ')',
+  r := pg_temp.t(r, 'E6e2 [C271] y en la bandeja del administrador va en "Por decidir", no en "Urgente"; la roja sí es urgente (' || coalesce(private.alert_group(a2), '-') || ')',
     private.alert_group(a2) = 'por_decidir' and private.alert_group_color(private.alert_group(a2), false) <> 'rojo'
     and private.alert_group(pg_temp.roja(x.p)) = 'actuar_ya');
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
@@ -591,7 +591,7 @@ begin
     and exists (select 1 from private.post_empty(x.p)));
   update public.shifts set cancelled = true where id = c;
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'L5 y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alarm_repeats(pg_temp.roja(x.p)));
+  r := pg_temp.t(r, 'L5 [C299] y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alarm_repeats(pg_temp.roja(x.p)));
   -- Liberar a uno de dos: el puesto no queda solo, pero su "fuera del puesto" ya no es de nadie.
   x := pg_temp.sitio(co, sup);
   update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;

@@ -100,7 +100,7 @@ void main() {
           'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
           'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
           'case_state': 'open', 'response_kind': 'on_way', 'response_name': mando, 'resolved_at': null,
-          'cover_state': 'en_camino', 'cover_name': 'Juan',
+          'cover_state': 'en_camino', 'cover_name': 'Juan', 'alert_card': {'held': true},
         };
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(),

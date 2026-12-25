@@ -80,8 +80,8 @@ void unansweredTests() {
     final l = SiteLevels.of(s);
     expect(l, isNot(SiteLevel.ok));
     final text = SiteLevels.label(s, l);
-    expect(text, contains('sin respuesta'));
-    expect(text, contains('supervisor sin responder'));
+    expect(text, contains('sin atender'));
+    expect(text, contains('ya subió al administrador'));
     expect(text, isNot(contains('Todo en orden')));
   });
 

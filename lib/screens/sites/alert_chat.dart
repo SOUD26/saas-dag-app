@@ -198,11 +198,15 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
+/// Alguien respondió algo ("Entendido", un mensaje) pero nadie se ha comprometido con hora: la alerta sigue subiendo.
+const kSeenNotTaken = 'Vista, sin tomar';
+
 Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
-  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
-  final attended = alert?['first_response_at'] != null;
+  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como respuesta.
+  // Responder no es comprometerse: quien se compromete con hora sale antes, por attend_state o cover_state.
+  final seen = alert?['first_response_at'] != null;
   final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
@@ -228,8 +232,8 @@ Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
           ? ('Escalada', kOrange)
           : alert?['review_pending'] == true
               ? ('Por revisar', kOrange)
-              : attended
-              ? ('En atención', kOrange)
+              : seen
+              ? (kSeenNotTaken, kOrange)
               : ('Sin atender', AppColors.danger);
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -543,7 +547,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
         AlertLive.instance.refresh();
         // Pedido de foto: verla cierra el caso ("Foto recibida y vista"). Se muestra al momento, sin
-        // esperar la próxima recarga, para no dejar botones ni "En atención" en un caso ya cerrado (#39/#40).
+        // esperar la próxima recarga, para no dejar botones ni una etiqueta vieja en un caso ya cerrado (#39/#40).
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')

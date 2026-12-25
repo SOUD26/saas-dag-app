@@ -375,38 +375,40 @@ begin
   r := pg_temp.t(r, 'R10 la llegada de quien cubre tiene una sola dueña, y la usan el disparador y el reloj' || coalesce(' (' || v || ')', ''), v is null);
   -- ===== R12 (24 dic): una alerta no se calla gratis =====
   -- Qué frena la subida y la repetición: una sola pregunta, private.alert_hold. Los relojes se la hacen a ella.
-  r := pg_temp.t(r, 'R12a los relojes que suben y repiten preguntan "¿algo la frena?" a private.alert_hold',
+  r := pg_temp.t(r, 'R12a [C274] los relojes que suben y repiten preguntan "¿algo la frena?" a private.alert_hold',
     (select count(*) = 3 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('case_escalate_tick', 'alarm_repeats', 'alert_escalate_unreachable')
         and p.prosrc ~ '\malert_hold\M'));
-  -- "Alguien escribió algo" (first_response_at) ya no decide nada de la escalera. Lo siguen leyendo solo pantallas e
-  -- informes y el aviso de supervisor sin actividad. La lista solo se achica.
-  v := pg_temp.usan('\mfirst_response_at\M', array['private.alert_first_response', 'public.supervisor_file', 'private.supervisor_idle_tick',
-         'public.supervisors_status', 'public.sites_attention', 'public.case_files']);
-  r := pg_temp.t(r, 'R12b nadie nuevo decide con "ya hubo una primera respuesta": use private.alert_hold' || coalesce(' (' || v || ')', ''), v is null);
+  -- "Alguien escribió algo" (first_response_at) ya no decide nada: queda como dato del historial (quién respondió
+  -- primero y en cuánto tiempo), que escribe su disparador y leen la ficha del supervisor y los expedientes. La lista solo se achica.
+  v := pg_temp.usan('\mfirst_response_at\M', array['private.alert_first_response', 'public.supervisor_file', 'public.case_files']);
+  r := pg_temp.t(r, 'R12b [C275] nadie nuevo decide con "ya hubo una primera respuesta": use private.alert_hold' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12i [C288] los tableros de "sin atender" y la fila de la alerta le preguntan a private.alert_hold',
+    (select count(*) = 6 from pg_proc p where p.proname in ('supervisor_overview', 'alert_card', 'supervisor_idle_tick', 'supervisors_status', 'supervisor_file', 'sites_attention')
+        and p.prosrc ~ '\malert_hold\M'));
   -- Subir por la escalera: solo private.alert_climb. Las demás que ponen el caso con el administrador son actos de una
   -- persona (suben_sin_causa) o el pánico.
   v := pg_temp.usan(pat_sube, suben_sin_causa || array['private.alert_climb']);
-  r := pg_temp.t(r, 'R12c solo private.alert_climb sube una alerta por reloj' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12c [C276] solo private.alert_climb sube una alerta por reloj' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('\mmonitor_at\s*=[^=]', array['private.alert_climb']);
   r := pg_temp.t(r, 'R12d solo private.alert_climb pasa una alerta a monitoreo' || coalesce(' (' || v || ')', ''), v is null);
   -- La llamada que confirma (N8 y N9): quién la acepta y cuánto espera se decide en un solo lugar.
   v := pg_temp.usan('\mcall_(confirmed_at|reason)\s*=[^=]\s*(now\(\)|case|'')', array['public.alert_respond', 'private.attend_tick', 'private.silent_cause_text']);
-  r := pg_temp.t(r, 'R12h la llamada que confirma tiene una sola puerta, public.alert_respond' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12h [C280] la llamada que confirma tiene una sola puerta, public.alert_respond' || coalesce(' (' || v || ')', ''), v is null);
   -- Compromiso caído: una sola dueña cuenta las caídas y decide a quién le suena.
   v := pg_temp.usan('\mhold_fails\s*=[^=]', array['private.alert_hold_failed']);
-  r := pg_temp.t(r, 'R12e solo private.alert_hold_failed cuenta un compromiso caído' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12e [C277] solo private.alert_hold_failed cuenta un compromiso caído' || coalesce(' (' || v || ')', ''), v is null);
   r := pg_temp.t(r, 'R12e los cuatro que ven caer un compromiso pasan por ella (attend_tick, cover_arrival_tick, cover_alert_sync, post_empty_check)',
     (select count(*) = 4 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('attend_tick', 'cover_arrival_tick', 'cover_alert_sync', 'post_empty_check')
         and p.prosrc ~ '\malert_hold_failed\s*\('));
   -- "Entendido" por persona: lo anota quien responde y lo borra el sonido de un hecho nuevo. Nadie más.
   v := pg_temp.usan('\malert_acks\M', array['public.alert_respond', 'private.alert_ring']);
-  r := pg_temp.t(r, 'R12f el "Entendido" de cada persona solo lo tocan alert_respond y alert_ring' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12f [C278] el "Entendido" de cada persona solo lo tocan alert_respond y alert_ring' || coalesce(' (' || v || ')', ''), v is null);
   -- Los tiempos de la escalera salen de una sola función. El tiempo anterior (alert_escalation_minutes) queda como
   -- espejo para la app vieja; lo lee todavía public.alert_arrive (plazo de "en el sitio"): deuda, solo se achica.
   v := pg_temp.usan('\malert_escalation_minutes\M', array['public.set_alert_steps', 'public.alert_arrive', 'private.companies_alert_times_guard']);
-  r := pg_temp.t(r, 'R12g nadie nuevo lee el tiempo anterior de escalado: use private.alert_step_minutes' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R12g [C279] nadie nuevo lee el tiempo anterior de escalado: use private.alert_step_minutes' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('\malert_step_(sup|mon)_minutes\M', array['private.alert_step_minutes', 'public.set_alert_steps', 'public.set_alert_escalation', 'private.companies_alert_times_guard']);
   r := pg_temp.t(r, 'R12g los dos tiempos solo los lee private.alert_step_minutes y los escribe public.set_alert_steps' || coalesce(' (' || v || ')', ''), v is null);
 

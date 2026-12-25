@@ -148,13 +148,18 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
       const SizedBox(height: 8),
       Wrap(spacing: 10, runSpacing: 10, children: [
         _kpi('Avisos', '$total', sub: 'últimos $_days días'),
-        _kpi('Los atendió él', '$mine', sub: others > 0 ? 'otros atendieron $others' : null),
-        _kpi('Tiempo promedio', _min(f['avg_response_min'] as num?), sub: 'máximo ${_min(f['max_response_min'] as num?)}'),
+        _kpi('Respondió primero', '$mine', sub: others > 0 ? 'otros respondieron $others' : null),
+        _kpi('Tarda en responder', _min(f['avg_response_min'] as num?), sub: 'máximo ${_min(f['max_response_min'] as num?)}'),
         _kpi('Sin atender ahora', countText(unanswered, good: _state.good), color: unanswered > 0 ? AppColors.danger : null),
         _kpi('Subieron por no responder', '$escalated', color: escalated > 0 ? AppColors.danger : null),
         _kpi('Casos que cerró', '${f['closed_by_him'] ?? 0}'),
       ]),
       const SectionHead('Sin atender ahora'),
+      const Padding(
+        padding: EdgeInsets.only(bottom: 8),
+        child: Text('Cuentan hasta que alguien se comprometa con hora. Un "Entendido" o un mensaje no bastan.',
+            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+      ),
       if (pending.isEmpty)
         const Panel(child: AllGood('Nada pendiente de este supervisor.'))
       else
@@ -163,7 +168,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
       if (esc.isEmpty)
         const Panel(child: NoneText('Ninguno en este período.'))
       else
-        for (final p in esc) _alertRow(p, 'Subió tras ${p['waited_min']} min sin respuesta'),
+        for (final p in esc) _alertRow(p, 'Subió tras ${p['waited_min']} min sin que nadie se comprometiera'),
     ];
   }
 
