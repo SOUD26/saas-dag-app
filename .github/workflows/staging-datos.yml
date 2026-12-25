@@ -154,3 +154,11 @@ jobs:
           # Resultado visible sin iniciar sesión (solo cantidades, nunca datos)
           CUENTAS="$(psql "$STG" -At -F '=' -c "select 'usuarios', count(*) from auth.users union all select 'empresas', count(*) from companies union all select 'sitios', count(*) from sites union all select 'turnos', count(*) from shifts union all select 'alertas', count(*) from alerts" | paste -sd' ')"
           echo "::notice::Staging cargado. Filas: ${CUENTAS}"
+
+      # La copia vacía el staging: aquí vuelve la empresa Demo. Si falla, la copia ya quedó buena.
+      - name: Empresa Demo (solo staging)
+        continue-on-error: true
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+          DEMO_PASSWORD: ${{ secrets.STAGING_DEMO_PASSWORD }}
+        run: bash ci/sembrar-demo-staging.sh
