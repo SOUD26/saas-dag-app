@@ -82,6 +82,10 @@ class VistaEstado extends ChangeNotifier {
   int hoja = 0;
   bool plano = false; // la escena se ve desde arriba
 
+  /// Lo que la escena avisa de su mapa: de dónde salen los edificios o por qué faltan. Se lee en la ficha: sobre la escena taparía
+  /// los sitios.
+  String notaMapa = '';
+
   /// Hay un guarda, una entrada o una cámara abierta.
   bool get conDetalle => _guarda != null || _marca != null;
 
@@ -125,6 +129,7 @@ class VistaEstado extends ChangeNotifier {
     empresa = null;
     _limpiarEmpresa();
     mapaCompleto = plano = false;
+    notaMapa = '';
     hoja = 0;
   }
 
@@ -364,6 +369,9 @@ class VistaEstado extends ChangeNotifier {
       case 'plano':
         plano = v == true;
         notifyListeners();
+      case 'nota':
+        notaMapa = '$v';
+        notifyListeners();
       case 'zona': // va a una parte del sitio: se cierra lo abierto y la ficha baja
         _guarda = _marca = null;
         hoja = 0;
@@ -378,6 +386,18 @@ class VistaEstado extends ChangeNotifier {
     hoja = 0;
     notifyListeners();
   }
+
+  /// Lo que cierra el botón atrás del teléfono o del navegador, de adentro hacia afuera. Nulo: no queda nada, y se sale de la vista.
+  /// La sesión de una cuenta no se cierra así: para eso está "Salir".
+  VoidCallback? get atras => switch (this) {
+        _ when const {PasoVista.entrar, PasoVista.rechazo, PasoVista.sinRespuesta}.contains(paso) => portada,
+        _ when paso != PasoVista.tablero => null,
+        _ when conDetalle => () => elegirGuarda(null),
+        _ when mapaCompleto => () => ponerMapaCompleto(false),
+        _ when elegido != null => () => elegir(null),
+        _ when esEjemplo => salir,
+        _ => null,
+      };
 
   // ─────────── Cada cuánto ───────────
 

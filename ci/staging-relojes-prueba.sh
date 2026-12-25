@@ -43,8 +43,13 @@ pasa_una_hora;     espera "a las 4 h sigue prendido" "limpieza marcas nuevo pani
 sql "update staging_ci.relojes set desde = now() - interval '6 hours'"
 pasa_una_hora;     espera "una corrida que murió sin apagar: el reloj propio los apaga a las 5 h" "limpieza"
 
+sql "insert into cron.job(jobname, schedule) values ('demo-viva', '*/3 * * * *')"
+relojes apagar;    espera "apagar deja andando la empresa Demo" "demo-viva limpieza"
+relojes prender;   espera "prender tampoco la toca" "demo-viva limpieza marcas nuevo panico push turnos"
+relojes apagar
+
 relojes inventado 2>/dev/null && { echo "FALLA: aceptó una acción inventada"; fallas=1; } || echo "ok: acción inventada, rechazada"
-espera "la acción inventada no cambió nada" "limpieza"
+espera "la acción inventada no cambió nada" "demo-viva limpieza"
 
 # La guarda: con un `supabase` de mentira que enlaza OTRA base, no debe llegar a psql.
 FALSO="$(mktemp -d)"; trap 'rm -rf "$FALSO"' EXIT
