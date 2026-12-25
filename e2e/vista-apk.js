@@ -1,4 +1,4 @@
-// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A12).
+// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A13).
 // Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
 // la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
@@ -13,6 +13,7 @@ const { servir } = require('./vista-servidor');
 const [DE_PRUEBA, DE_VERDAD, REAL, CAPTURAS = 'capturas-vista-apk'] = process.argv.slice(2);
 const PUERTO = 8787;
 const NUESTRA = 'com.saasdag.vista', SUYA = 'com.saasdag.saas_dag_app';
+const GOOGLE = 'com.google.android.gms';
 const SUENA = 'Vista de prueba: solo para mirar y no suena.';
 const FALLO = 'No se pudo abrir la vista';
 
@@ -96,6 +97,9 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
   // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
   const inicio = sh('cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.HOME', '-a', 'android.intent.action.MAIN').trim().split('\n').pop().split('/')[0];
   sh('pm', 'disable-user', '--user', '0', inicio);
+  // Los servicios de Google del emulador se actualizan al arrancar, y al reiniciarse Android cierra toda app con una página abierta
+  // ("depends on provider … FontsProvider in dying proc", que las páginas usan para las letras). Se apagan hasta A8, que abre la app real.
+  sh('pm', 'disable-user', '--user', '0', GOOGLE);
   sh('settings', 'put', 'global', 'hide_error_dialogs', '1');
   sh('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME');
   let mal = 0;
@@ -144,6 +148,16 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     await titulo(p, 'Mario').waitFor();
     await espera(1500);
     foto('4-un-guarda');
+  });
+
+  await caso('A13 si se gira el teléfono o Android cambia sus colores o su barra, sigue donde estaba', async () => {
+    const barra = (n) => sh('cmd', 'overlay', 'enable-exclusive', '--category', `com.android.internal.systemui.navbar.${n}`);
+    sh('settings', 'put', 'system', 'accelerometer_rotation', '0');
+    for (const cambio of [() => barra('threebutton'), () => barra('gestural'), () => sh('settings', 'put', 'system', 'user_rotation', '1'), () => sh('settings', 'put', 'system', 'user_rotation', '0')]) {
+      cambio();
+      await espera(3000);
+      exigir(await titulo(p, 'Mario').count(), `perdió lo que estaba abierto tras ${cambio}`);
+    }
   });
 
   await caso('A3 el botón atrás cierra lo abierto, de adentro hacia afuera, y al final un solo toque sale', async () => {
@@ -287,6 +301,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
 
   await caso('A8 se quita sin tocar la app real, y la real abre', async () => {
     adb('uninstall', NUESTRA);
+    sh('pm', 'enable', GOOGLE);
     exigir(sh('pm', 'list', 'packages', SUYA).includes(SUYA), 'se fue la app real');
     sh('monkey', '-p', SUYA, '-c', 'android.intent.category.LAUNCHER', '1');
     for (let i = 0; i < 20 && alFrente() !== SUYA; i++) await espera(500);

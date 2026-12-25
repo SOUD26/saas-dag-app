@@ -11,13 +11,14 @@
         android:allowBackup="false"
         android:hasFragileUserData="false"
         android:enableOnBackInvokedCallback="true">
-        <!-- Girar o abrir el teclado no reinicia la página. -->
+        <!-- Nada de esto reinicia la página: girar, abrir el teclado, o que Android cambie sus colores (`assetsPaths`: pasa al cambiar
+             el fondo de pantalla, y la persona volvía a la portada). -->
         <activity
             android:name=".Vista"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|fontWeightAdjustment|assetsPaths">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
