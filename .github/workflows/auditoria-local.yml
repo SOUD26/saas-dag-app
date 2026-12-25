@@ -24,8 +24,15 @@ jobs:
       guiones: ${{ steps.l.outputs.guiones }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # Al subir, solo los guiones que cambió el último commit. Si no cambió ninguno (se tocó una ayuda común), o a mano, todos.
       - id: l
-        run: echo "guiones=$(ls auditoria/locales/*.js | xargs -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+        run: |
+          G=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/locales/*.js'); fi
+          [ -n "$G" ] || G=$(ls auditoria/locales/*.js)
+          echo "guiones=$(echo "$G" | xargs -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
 
   guion:
     needs: lista
