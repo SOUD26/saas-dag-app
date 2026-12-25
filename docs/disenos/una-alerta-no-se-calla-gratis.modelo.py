@@ -14,7 +14,8 @@ FILAS = {                       # minutos que suena cada paso antes de subir: su
     'tipo inventado': (5, 30),  # una fila más: nada de abajo la nombra
     'todo en 60': (60, 60),     # lo más que deja poner la ficha del sitio
 }
-PROMESAS, RESOLVER = (1, 15, 45, 60), 15    # "voy" hasta 45 y llamada hasta 60; al llegar, 15 para resolver
+VOY, RESOLVER = (1, 15, 45), 15     # "voy" hasta 45; al llegar, 15 para resolver
+LLAMADA = 60                    # la llamada que confirma. En un puesto vacío no hay, y quien llega ya lo cubre
 REABRE = 30                     # minutos que tarda en volver una alerta cerrada con el problema vivo
 SIN_FIN = float('inf')
 
@@ -32,13 +33,14 @@ def sin_tocar(fila, oyen=(True, True, True)):
     return tuple(r)
 
 
-def peor(fila, oyen=(True, True, True), correrla_siempre_gratis=False, llegar_otra_vez=False, texto_reinicia=False,
+def peor(fila, oyen=(True, True, True), puesto_vacio=False, correrla_siempre_gratis=False, llegar_otra_vez=False, texto_reinicia=False,
          cerrar_empieza_de_cero=False, ir_y_volver_empieza_de_cero=False,
          cambiar_de_hecho_empieza_de_cero=False):
     """Lo más tarde que puede sonarle a la administración. Estado: (paso, minutos para subir, minutos callada, ya llegó alguien,
     cerrada, ya se corrió la hora una vez en esta alerta). Si el hecho va y viene en menos de 30 minutos o cambia por otro del mismo dueño, la alerta que sigue
     hereda el paso, los minutos y la promesa: es dejar pasar el minuto, no una jugada más."""
     hecho, abierto = {}, set()
+    promesas = VOY + (() if puesto_vacio else (LLAMADA,))
 
     def sube(paso, hora, corrida):      # la hora nueva solo existe si subió por repetir la llamada que confirma
         p = siguiente(paso, oyen)
@@ -49,15 +51,16 @@ def peor(fila, oyen=(True, True, True), correrla_siempre_gratis=False, llegar_ot
         if cerrada:                 # nadie puede tocar una cerrada: vuelve sola
             return
         yield (paso, espera, REABRE, llego, True, corrida)       # la cierran con el problema vivo
-        for h in PROMESAS:
+        for h in promesas:
             if hora == 0 or h < hora:
                 yield (paso, espera, h, llego, False, corrida)      # se compromete, o adelanta la hora
             elif h > hora:
-                if not llego and (not corrida or correrla_siempre_gratis):
+                if h in VOY and not llego and (not corrida or correrla_siempre_gratis):
                     yield (paso, espera, h, llego, False, True)     # la corre por primera vez: callada
                 yield sube(paso, 0, corrida)                        # la segunda: suena al siguiente, que decide
-                yield sube(paso, h, corrida)                        # repite la llamada que confirma
-        if hora and (not llego or llegar_otra_vez):
+                if h == LLAMADA:
+                    yield sube(paso, h, corrida)                    # repite la llamada que confirma
+        if hora and not puesto_vacio and (not llego or llegar_otra_vez):
             yield (paso, espera, RESOLVER, True, False, corrida)
         if texto_reinicia and not hora:
             yield (paso, fila[paso], 0, llego, False, corrida)
@@ -100,6 +103,7 @@ def silencio_en_administracion(mas_tiempo_callado=False):
     """Con la alerta ya en administración, lo más que puede pasar sin que vuelva a sonar. Estado: (minutos callada, ya llegó alguien,
     cerrada, ya se corrió la hora una vez)."""
     abierto, hecho = set(), {}
+    promesas = (1, 15, 45, 60)      # aquí cualquier hora puede ser de hasta una hora
 
     def busca(e):
         hora, llego, cerrada, corrida = e
@@ -111,14 +115,14 @@ def silencio_en_administracion(mas_tiempo_callado=False):
             abierto.add(e)
             sigue = [e]
             if not cerrada:
-                sigue += [(h, llego, False, corrida) for h in PROMESAS if h < hora or mas_tiempo_callado]
+                sigue += [(h, llego, False, corrida) for h in promesas if h < hora or mas_tiempo_callado]
                 if not llego and not corrida:       # la primera vez se corre callada; la segunda suena: corta el silencio
-                    sigue += [(h, llego, False, True) for h in PROMESAS if h > hora]
+                    sigue += [(h, llego, False, True) for h in VOY if h > hora]
                 sigue += [(REABRE, llego, True, corrida)] + ([] if llego else [(RESOLVER, True, False, corrida)])
             hecho[e] = max(1 + busca((h - 1, l, c, k)) for h, l, c, k in sigue)
             abierto.discard(e)
         return hecho[e]
-    return max(busca((h, False, False, False)) for h in PROMESAS)
+    return max(busca((h, False, False, False)) for h in promesas)
 
 
 def igual(a, b, que):
@@ -135,7 +139,7 @@ for nombre, fila in FILAS.items():
     m = peor(fila)
     if m == SIN_FIN:
         sys.exit(f'MAL: {nombre} se puede callar para siempre')
-    print(f'{nombre}: si nadie la toma suena a los {sin_tocar(fila)}; con todos de acuerdo en callarla, a administración a más tardar a los {m} min')
+    print(f'{nombre}: si nadie la toma suena a los {sin_tocar(fila)}; con todos de acuerdo en callarla, a administración a más tardar a los {m} min, y si es un puesto vacío a los {peor(fila, puesto_vacio=True)}')
 for trampa in ('correrla_siempre_gratis', 'llegar_otra_vez', 'texto_reinicia', 'cerrar_empieza_de_cero',
                'ir_y_volver_empieza_de_cero', 'cambiar_de_hecho_empieza_de_cero'):
     igual(peor(FILAS['roja'], **{trampa: True}), SIN_FIN, 'la trampa ' + trampa)
