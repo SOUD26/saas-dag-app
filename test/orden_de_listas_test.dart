@@ -29,12 +29,15 @@ const listaSql = 'supabase/tests/orden_de_las_listas.sql';
 typedef Consulta = (String, String, String, String, String);
 
 final _forma = RegExp(r"\.(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo)\(([^()]*)\)");
+final _llamada = RegExp(r"\.\s*(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo)\b"); // toda mención, se pueda leer o no
 final _tabla = RegExp(r"supabase\s*\.from\(\s*'(\w+)'\s*\)");
 
 /// Las consultas con orden de un archivo. Lanza si la columna no está escrita ahí mismo: no se podría comprobar.
 List<Consulta> consultasDe(String archivo, String codigo) => [
-      for (final m in _forma.allMatches(codigo))
+      for (final llamada in _llamada.allMatches(codigo))
         () {
+          final m = _forma.matchAsPrefix(codigo, llamada.start);
+          if (m == null) throw '$archivo: no se puede leer qué ordena ${llamada[0]}: escriba la columna ahí mismo';
           final datos = m[2]!.replaceAll(RegExp(r'\s+'), ' ').trim();
           final columna = RegExp(r"^'(\w+)'").firstMatch(datos)?[1] ?? (m[1] == 'ordenDeLaEmpresa' ? 'sort_order' : null);
           final desempate = RegExp(r"desempate: '(\w+)'").firstMatch(datos)?[1] ?? '';
@@ -147,6 +150,8 @@ void main() {
       expect(consultasDe('a.dart', c), [('a.dart', 'documents', 'primeroLoMasNuevo', 'expires_on', '')]);
       expect(() => consultasDe('a.dart', "supabase.from('t').select().alfabetico(columna)"), throwsA(anything));
       expect(() => consultasDe('a.dart', "supabase.from('t').select().ordenDeLaEmpresa(desempate: d)"), throwsA(anything));
+      expect(() => consultasDe('a.dart', "supabase.from('t').select().alfabetico(cual())"), throwsA(anything));
+      expect(() => consultasDe('a.dart', "final f = supabase.from('t').select().alfabetico;"), throwsA(anything));
     });
   });
 
