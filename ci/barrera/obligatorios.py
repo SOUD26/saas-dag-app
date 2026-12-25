@@ -30,6 +30,10 @@ IF_PERMITIDOS = {
 PASOS_PERMITIDOS = {
     "Publicar registro en la rama ci-logs",  # build: solo guarda el registro; de build cuelgan la migración y la publicación
 }
+# Un trabajo que depende de otro no obligatorio solo vale si corre SIEMPRE y su primer paso se cae cuando el otro no pasó.
+# Se acepta una sola forma: `if: ${{ always() }}` y un primer paso que recibe `needs.<otro>.result` en una variable y empieza
+# por `[ "$VARIABLE" = success ] ||` … `exit 1`.
+SIEMPRE = "${{ always() }}"
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
 
 
@@ -66,6 +70,17 @@ def como_lista(x):
     if x is None:
         return []
     return x if isinstance(x, list) else [x]
+
+
+def exige_que_pase(trabajo, necesita):
+    """El trabajo corre siempre y su primer paso falla si `necesita` no terminó bien."""
+    pasos = trabajo.get("steps") or []
+    if str(trabajo.get("if", "")).strip() != SIEMPRE or not pasos or not isinstance(pasos[0], dict) or "if" in pasos[0]:
+        return False
+    orden = str(pasos[0].get("run", "")).strip()
+    return any(re.fullmatch(r"\$\{\{\s*needs\." + re.escape(necesita) + r"\.result\s*\}\}", str(valor).strip())
+               and re.fullmatch(r'\[ "\$' + re.escape(var) + r'" = success \] \|\| \{ [^\n]*; exit 1; \}', orden)
+               for var, valor in (pasos[0].get("env") or {}).items())
 
 
 def revisar(lista, carpeta, ruleset=None):
@@ -126,14 +141,16 @@ def revisar(lista, carpeta, ruleset=None):
         if tipos and not TIPOS_MINIMOS <= tipos:
             errores.append(f"{donde}: `types` no incluye {sorted(TIPOS_MINIMOS - tipos)}: no correría al abrir o actualizar el PR.")
         condicion = trabajo.get("if")
-        if condicion is not None and str(condicion).strip() not in IF_PERMITIDOS:
+        necesarios = como_lista(trabajo.get("needs"))
+        corre_siempre = bool(necesarios) and all(exige_que_pase(trabajo, n) for n in necesarios)
+        if condicion is not None and str(condicion).strip() not in IF_PERMITIDOS and not corre_siempre:
             errores.append(f"{donde}: tiene una condición `if` ({str(condicion).strip()[:90]}). Si da \"no\", el chequeo se salta y GitHub lo cuenta como aprobado. Quítala o, si en un PR siempre da \"sí\", agrégala a IF_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
         if trabajo.get("continue-on-error"):
             errores.append(f"{donde}: tiene `continue-on-error`: nunca saldría en rojo.")
         for paso in trabajo.get("steps") or []:
             if isinstance(paso, dict) and paso.get("continue-on-error") and paso.get("name") not in PASOS_PERMITIDOS:
                 errores.append(f"{donde}: el paso '{paso.get('name') or paso.get('uses') or paso.get('run', '')[:40]}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. Quítalo o, si el paso no revisa nada, agrégalo a PASOS_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
-        for necesita in como_lista(trabajo.get("needs")):
+        for necesita in [] if corre_siempre else necesarios:
             nombres = nombres_del_trabajo(necesita, (flujo.get("jobs") or {}).get(necesita) or {})
             if not all(n in todos for n in nombres):
                 errores.append(f"{donde}: depende de `{necesita}`, que no es obligatorio. Si `{necesita}` falla, este chequeo se salta y cuenta como aprobado.")

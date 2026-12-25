@@ -74,6 +74,88 @@ jobs:
   uno: { runs-on: ubuntu-latest, needs: previo, steps: [{ run: "true" }] }
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
+caso "Junta las partes de otro: corre siempre y se cae si no pasaron: pasa" 0 "Chequeos obligatorios OK" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Junta las partes pero no corre siempre: frena" 1 "depende de" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Corre siempre pero no mira cómo le fue al otro: frena" 1 "depende de" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - run: "true"
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Mira cómo le fue al otro pero no se cae: frena" 1 "depende de" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; } || true
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Acepta que el otro se haya saltado: frena" 1 "depende de" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" != failure ] || { echo "no pasó"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "El paso que mira al otro puede saltarse: frena" 1 "depende de" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, strategy: { matrix: { parte: [1, 2] } }, steps: [{ run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - if: github.actor == 'x'
+        env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
 caso "continue-on-error: frena" 1 "continue-on-error" <<'YML'
 on: pull_request
 jobs:
