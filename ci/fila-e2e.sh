@@ -7,6 +7,8 @@
 # sin límite de cola. Una corrida cancelada o terminada deja de bloquear.
 # El orden es por la hora en que ARRANCÓ el intento (run_started_at), no por el número: un "re-run" conserva su número
 # viejo y, ordenado por número, se colaba delante de una corrida que ya estaba probando (2026-12-18, PR 144 intento 3).
+# SOLO_DE_NOCHE = nombre del flujo: mientras espera y al tocarle el turno se mira si aún alcanza a terminar de noche
+# (ci/noche.sh); si no, termina en error sin tocar el staging. Vacío = a cualquier hora.
 # Uso: GH_TOKEN=... GITHUB_REPOSITORY=... GITHUB_RUN_ID=... bash ci/fila-e2e.sh
 set -uo pipefail
 YO="${GITHUB_RUN_ID:?}"
@@ -36,6 +38,7 @@ delante() {
 # corrieron a la vez (2026-12-22, PR 203). Por eso la fila tiene que verse libre dos veces seguidas, con 30 s en medio.
 LIBRE=0
 for i in $(seq 1 170); do
+  [ -z "${SOLO_DE_NOCHE:-}" ] || bash "$(dirname "$0")/noche.sh" cabe "$SOLO_DE_NOCHE" || exit 1
   if ids=$(delante); then
     n=$(sort -u <<< "$ids" | grep -c . || true)
   else

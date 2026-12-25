@@ -123,3 +123,5 @@ jobs:
         run: bash ci/staging-medir-prueba.sh
       - name: Fila de las pruebas del staging
         run: bash ci/fila-e2e-prueba.sh
+      - name: Horario de las pruebas nocturnas
+        run: bash ci/noche-prueba.sh
