@@ -33,7 +33,14 @@ haz() { b -v s="$1" <<< "select prueba.haz(:'s');" > /dev/null; }
 dijo() { b -c "select contesta from prueba.pasos order by n desc limit 1"; }
 uno() { [ "$(b -c "select ($1)::int")" = 1 ] && echo 1; }
 hay() { b -c "select string_agg(kind || ' ' || coalesce('#' || case_no, 'sin número') || ' ' || case_state, ', ' order by created_at, title collate \"C\") from public.alerts"; }
-ms() { date +%s%3N; }
+# Hace la orden y dice cuánto tardó, medido afuera (tardo) y por la propia base (base). Si la espera no dura lo que debe, el renglón dice además
+# con qué error se quedó sin número: private.alert_number atrapa cualquiera, y sin ese dato no se sabe si fue la espera u otra falla.
+mide() {
+  local t0; t0=$(ms)
+  base="$(printf '%s\n' "select clock_timestamp() as t0 \\gset" "select prueba.haz(:'s') \\g /dev/null" "select round(extract(epoch from clock_timestamp() - :'t0') * 1000)" | b -v s="$1")"
+  tardo=$(( $(ms) - t0 ))
+}
+espero() { echo "$tardo ms; la base midió $base; error guardado: $(b -c "select coalesce(string_agg(distinct last_code || ' ' || last_error, ' / '), 'ninguno') from private.alert_number_todo")"; }
 # Otra conexión toma algo durante unos segundos; se sigue cuando ya lo tiene.
 ocupa() {  # segundos, qué
   b -c "begin" -c "$2" -c "select pg_sleep($1) as ocupada" -c "commit" > /dev/null &
@@ -48,8 +55,8 @@ RELOJ="reloj: select private.alert_number_tick()"
 # ── C29: el latido de un teléfono cortado a mano ──
 nueva; callado; haz "sup: select public.case_close((select id from public.alerts), 'justified', null, 'nota')"
 corte="g1: $(b -c "select prueba.late_llave('g1', 'b2', null, 'apagado_a_mano')")"
-ocupa 6 "$NUMERACION"; t0=$(ms); haz "$corte"; tardo=$(( $(ms) - t0 ))
-t "C29 el latido se guarda en unos 2 segundos con la numeración ocupada 6 ($tardo ms), y la alerta nace sin número: $(hay)" \
+ocupa 6 "$NUMERACION"; mide "$corte"
+t "C29 el latido se guarda en unos 2 segundos con la numeración ocupada 6 ($(espero)), y la alerta nace sin número: $(hay)" \
   "$([ "$tardo" -ge 1800 ] && [ "$tardo" -lt 3000 ] && uno "exists (select 1 from public.guard_beats where id = prueba.u('b2')) and not exists (select 1 from public.app_errors)
      and (select count(*) = 1 from public.alerts where case_state = 'escalated' and case_no is null) and not exists (select 1 from public.alert_messages where body ~ 'Sigue en el caso')")"
 libre; haz "$RELOJ"; haz "$RELOJ"
@@ -63,9 +70,9 @@ cinco() { b -c "select private.alert_open(p_kind => 'no_inicio_turno', p_company
 suben() { b -c "select count(*) from public.push_outbox where user_id = prueba.u('$1')"; }
 nueva; cinco; haz "pasa: 40"; t "C30 (antes) hay cinco alertas sin número ni subir: $(hay)" "$(uno "(select count(*) = 5 from public.alerts where case_no is null and case_state = 'open')")"
 b -c "truncate public.push_outbox" >/dev/null
-ocupa 7 "$NUMERACION"; t0=$(ms); haz "reloj: select private.case_escalate_tick()"; tardo=$(( $(ms) - t0 ))
+ocupa 7 "$NUMERACION"; mide "reloj: select private.case_escalate_tick()"
 avisos="$(suben adm) a una administración y $(suben adm-otra) a la otra"
-t "C30 suben las cinco y salen sus avisos ($avisos); espera 2 segundos en total y no por cada una ($tardo ms): $(hay)" \
+t "C30 suben las cinco y salen sus avisos ($avisos); espera 2 segundos en total y no por cada una ($(espero)): $(hay)" \
   "$([ "$tardo" -ge 1800 ] && [ "$tardo" -lt 3500 ] && [ "$(suben adm)" -ge 1 ] && [ "$(suben adm-otra)" -ge 1 ] && uno "(select count(*) = 5 from public.alerts where case_no is null and case_state = 'escalated') and (select count(*) = 5 from private.alert_number_todo)")"
 libre; haz "$RELOJ"
 t "C30 el reloj les pone número, cada empresa con los suyos: $(hay)" \
