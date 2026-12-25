@@ -230,14 +230,12 @@ void main() {
     final e = await entrar();
     expect(e.sitios.map((s) => s.id).toSet(), {'con', 'sin'});
     Map sitio(String id) => (datosDelMapa(e)['sitios'] as List).cast<Map>().singleWhere((s) => s['id'] == id);
-    expect(sitio('con'), allOf(containsPair('lat', 14.6), isNot(contains('nota'))));
-    expect(sitio('sin'), allOf(isNot(contains('lat')), containsPair('nota', 'Este sitio no tiene ubicación guardada, por eso su maqueta está vacía.')));
+    expect(sitio('con'), containsPair('lat', 14.6));
+    expect(sitio('sin'), isNot(contains('lat')));
+    expect(sinLugar(e), 'Este sitio no tiene ubicación guardada, por eso su maqueta está vacía.');
     Nube.caidas.add('sites');
     await e.cargar();
-    if (!e.sitios.any((s) => s.id == 'con' && s.enMapa)) {
-      expect(sitio('con')['nota'], 'No se pudo leer la ubicación de este sitio.');
-    }
-    expect(sitio('sin')['nota'], 'No se pudo leer la ubicación de este sitio.');
+    expect(sinLugar(e), 'No se pudo leer la ubicación de este sitio.');
   });
 
   test('C34 del ejemplo a staging y al revés: nada de lo anterior, y el ejemplo no pide nada', () async {
@@ -278,8 +276,8 @@ void main() {
     ]);
     final e = await entrar();
     final m = {for (final s in (datosDelMapa(e)['sitios'] as List).cast<Map>()) s['id']: s};
-    expect(m['dos']!['estado'], '2 guardas de turno');
-    expect(m['uno']!['estado'], '1 guarda de turno');
+    expect(m['dos']!['estado'], '2 de turno');
+    expect(m['uno']!['estado'], '1 de turno');
     expect(m['rojo']!['estado'], '2 alertas');
     expect(m['vacio']!['estado'], SiteLevels.word(e.sitios.singleWhere((s) => s.id == 'vacio').nivel));
     expect([m['rojo']!['tono'], m['rojo']!['tinta']], ['#e0222d', '#ffffff']);
