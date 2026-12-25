@@ -77,32 +77,32 @@ const salir = async () => {
   for (let i = 0; i < 10 && alFrente() === NUESTRA; i++) await espera(300);
   exigir(alFrente() !== NUESTRA, 'un toque de atrás no salió de la app');
 };
-/** Una red que acepta y no contesta: guarda lo que le piden y lo entrega cuando se suelta. */
-const callada = (puerto, detras) => new Promise((listo) => {
-  let suelta = false;
-  const guardados = [];
-  const pasar = (q, r) => http.get(detras + q.url.slice(1), (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); });
-  const s = http.createServer((q, r) => (suelta ? pasar(q, r) : guardados.push([q, r])));
-  s.listen(puerto, '127.0.0.1', () => listo({ soltar: () => { suelta = true; guardados.splice(0).forEach((g) => pasar(...g)); }, cerrar: () => { s.closeAllConnections(); s.close(); } }));
+/**
+ * La red de la app de prueba, entre ella y la página: `sirve`, `calla` (acepta y no contesta; lo guardado se entrega al volver a servir)
+ * o `corta`. Se cambia aquí y no con `adb reverse`, que con conexiones abiertas a veces tumba al propio adb.
+ */
+const red = { modo: 'sirve', guardados: [], detras: '' };
+const pasar = (q, r) => http.get(red.detras + q.url.slice(1), (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); }).on('error', () => r.destroy());
+const ponerRed = (modo) => { red.modo = modo; if (modo === 'sirve') red.guardados.splice(0).forEach((g) => pasar(...g)); };
+const abrirRed = (detras) => new Promise((listo) => {
+  red.detras = detras;
+  http.createServer((q, r) => ({ sirve: pasar, calla: (...g) => red.guardados.push(g), corta: () => q.socket.destroy() })[red.modo](q, r)).listen(PUERTO, '127.0.0.1', listo);
 });
-const conectar = (puerto) => { adb('reverse', '--remove-all'); if (puerto) adb('reverse', `tcp:${PUERTO}`, `tcp:${puerto}`); };
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
-/** Quita o devuelve el internet del teléfono, y espera a que de verdad se haya ido o vuelto: al emulador a veces no le vuelve a la primera. */
-const internet = async (si) => {
-  const llega = () => { try { sh('toybox', 'nc', '-w', '5', 'saas-dag-vista.pages.dev', '443', '</dev/null'); return true; } catch { return false; } };
-  for (let vez = 0; vez < 4; vez++) {
-    sh('cmd', 'connectivity', 'airplane-mode', si ? 'disable' : 'enable');
-    for (let i = 0; i < 10; i++) { if (llega() === si) return; await espera(3000); }
-    sh('cmd', 'connectivity', 'airplane-mode', si ? 'enable' : 'disable');
-    await espera(3000);
+/** Quita o devuelve el internet del teléfono con su cortafuegos. No con el modo avión: la radio del emulador a veces no vuelve a conectar. */
+const internet = (si) => {
+  for (const tabla of ['iptables', 'ip6tables']) {
+    for (const red of ['tcp', 'udp']) {
+      for (const puerto of ['53', '443', '853']) sh('su', '0', tabla, '-w', si ? '-D' : '-I', 'OUTPUT', '-p', red, '--dport', puerto, '-j', 'REJECT');
+    }
   }
-  throw new Error(`el emulador no ${si ? 'recuperó' : 'soltó'} el internet`);
 };
 
 (async () => {
   fs.mkdirSync(CAPTURAS, { recursive: true });
-  const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO);
-  conectar(PUERTO);
+  const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO + 1);
+  await abrirRed(servido.url);
+  adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
   // La pantalla de inicio del emulador a veces se traba al arrancar y su aviso ("Pixel Launcher isn't responding") o ella misma se
   // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
   const inicio = sh('cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.HOME', '-a', 'android.intent.action.MAIN').trim().split('\n').pop().split('/')[0];
@@ -120,7 +120,7 @@ const internet = async (si) => {
       console.log(`bien  ${nombre}`);
     } catch (e) {
       mal++;
-      conectar(PUERTO); // que la falla de un caso no arrastre a los siguientes
+      ponerRed('sirve'); // que la falla de un caso no arrastre a los siguientes
       console.log(`::error::${nombre}: ${e.message}`);
       foto(`falla-${nombre.split(' ')[0]}`);
       // Si la app se cayó o Android la volvió a armar, aquí dice cuándo y por qué. Lo completo queda con las capturas.
@@ -184,7 +184,7 @@ const internet = async (si) => {
   });
 
   await caso('A4 sin internet lo dice, y Reintentar sirve', async () => {
-    conectar(null);
+    ponerRed('corta');
     abrir();
     await ver(FALLO);
     await ver('Si hay una emergencia, use la app de siempre');
@@ -197,7 +197,7 @@ const internet = async (si) => {
       await ver(FALLO, 20);
       exigir(sh('pidof', NUESTRA).trim() === viva, `la app se cayó en el toque ${i}`);
     }
-    conectar(PUERTO);
+    ponerRed('sirve');
     await tocar('Reintentar');
     await ver(SUENA, 90);
     p = await pagina();
@@ -270,45 +270,36 @@ const internet = async (si) => {
   });
 
   await caso('A11 con señal pero sin respuesta, avisa a los 25 segundos; Reintentar sirve, y si al fin llega se abre sola', async () => {
-    const red = await callada(PUERTO + 1, servido.url);
-    try {
-      conectar(PUERTO + 1);
-      const desde = Date.now();
-      abrir();
-      await ver('Abriendo la vista…');
-      await ver(FALLO, 45);
-      exigir(Date.now() - desde > 20000, 'avisó antes de tiempo');
-      await ver('Revise su internet y toque Reintentar');
-      await tocar('Reintentar');
-      await ver('Abriendo la vista…', 15);
-      await ver(FALLO, 45);
-      red.soltar();
-      await ver(SUENA, 90);
-      exigir(!pantalla().some((x) => x.texto.includes(FALLO)), 'el aviso sigue puesto');
-    } finally {
-      conectar(PUERTO);
-      red.cerrar();
-    }
+    ponerRed('calla');
+    const desde = Date.now();
+    abrir();
+    await ver('Abriendo la vista…');
+    await ver(FALLO, 45);
+    exigir(Date.now() - desde > 20000, 'avisó antes de tiempo');
+    await ver('Revise su internet y toque Reintentar');
+    await tocar('Reintentar');
+    await ver('Abriendo la vista…', 15);
+    await ver(FALLO, 45);
+    ponerRed('sirve');
+    await ver(SUENA, 90);
+    exigir(!pantalla().some((x) => x.texto.includes(FALLO)), 'el aviso sigue puesto');
   });
 
   await caso('A12 con la página sin contestar, atrás sale', async () => {
-    conectar(null);
-    const red = await callada(PUERTO + 1, servido.url);
-    conectar(PUERTO + 1);
+    ponerRed('calla');
     abrir();
     await ver('Abriendo la vista…');
     await salir();
-    conectar(PUERTO);
-    red.cerrar();
+    ponerRed('sirve');
   });
 
   await caso('A7 el APK como se publica: sin internet lo dice, y con internet abre la página publicada', async () => {
     adb('uninstall', NUESTRA); // el de prueba lleva otra firma
     adb('install', '-r', DE_VERDAD);
-    await internet(false);
+    internet(false);
     abrir();
     await ver(FALLO);
-    await internet(true);
+    internet(true);
     await tocar('Reintentar');
     await ver(SUENA, 90);
     foto('7-publicada');
