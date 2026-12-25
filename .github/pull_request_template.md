@@ -1,7 +1,27 @@
 ## Qué cambia y para quién (rol)
 
 ## Causa raíz y capas tocadas
-<!-- En qué capa nace (pantalla, cola/Edge, SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
+<!-- Se escribe ANTES de corregir: cuál es la causa, qué otras fallas salen de ella, en qué capa nace (pantalla, cola/Edge,
+     SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
+
+## Diseño aprobado
+<!-- Si el PR toca la base, el servidor, el código nativo o la app: la ruta del diseño (docs/disenos/<tema>.md) y el enlace a
+     cada comentario del revisor que lo aprobó ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9.
+     Solo se libra el PR sin migración que dice "Ninguna: motivo" en la sección siguiente; aquí va "No aplica: motivo". -->
+
+## Función dueña de la regla
+<!-- SOLO una lista o tabla, una regla por renglón, con lo ÚNICO que la decide: la función (`private.x` o `public.x`), la
+     restricción, política o disparador de la base (su nombre), o el archivo de la app o del servidor (ruta completa).
+     Se corrige ahí: una condición agregada fuera de la dueña para tapar un caso es un parche y NO PASA.
+     Si el PR no toca ninguna regla, la sección es solo "Ninguna: motivo". No vale si una migración del PR crea, cambia o
+     borra una función, política, restricción o disparador. -->
+
+## Qué se borró
+<!-- Qué copias de la regla se quitaron de otros lugares. Si no había: "Nada: motivo". -->
+
+## Mensajes que verá cada rol
+<!-- Por rol: el texto exacto que lee en cada paso (qué pasó, qué pasa si sigue, qué le toca hacer; si algo no se puede, por
+     qué y cómo resolverlo). Si falta uno o no se entiende, el revisor dice NO PASA. Si nadie ve nada distinto, decirlo. -->
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
@@ -31,4 +51,6 @@
 
 <!-- El chequeo `barrera` lee esta descripción en todo PR que toque algo más que pruebas o documentos: frena si falta una
      de las tres secciones (reglas del contrato, supuestos y decidido, otros arreglos), si está vacía, si la prueba
-     nombrada no existe o si un supuesto no trae su marca. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
+     nombrada no existe o si un supuesto no trae su marca. Si el PR toca la base, el servidor o la app, exige también la
+     causa, la función dueña (o restricción, política, disparador o archivo; que exista), qué se borró y el diseño aprobado
+     antes de programar. Comprueba la forma, no que sea verdad: eso lo mira el revisor. -->
