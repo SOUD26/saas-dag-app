@@ -1,6 +1,6 @@
 # Diseño: la ubicación real del guarda, con su margen de error
 
-Isaac lo pidió el 2026-12-25: saber la última ubicación real de un guarda que salió, hacia dónde iba, qué tan buena era la lectura, y que la línea de la ronda sea el camino que caminó y no una recta entre puntos. Su ejemplo, confirmado: "última ubicación a las 4:05, por la calle de la Fase 2, con margen de error de 15 metros, y una flecha que dice que iba hacia el puente. Es aproximado, y la pantalla lo diría".
+Isaac lo pidió el 2026-12-25: saber la última ubicación real de un guarda que salió, hacia dónde iba, qué tan buena era la lectura, y que la línea de la ronda sea el camino que caminó y no una recta entre puntos. El ejemplo que confirmó: hora de la última ubicación, la calle, un margen de error de 15 metros y una flecha hacia dónde iba. "Es aproximado, y la pantalla lo diría".
 
 Este diseño trae el dato y dos lugares donde se ve: la ficha del guarda y "Ver su ronda", en la vista de prueba. Las capas (calor, internet, GPS, incidentes) y la tarjeta de la app normal van en sus propios PR, encima de esto.
 
@@ -122,7 +122,7 @@ Estimado; se mide antes de encenderlo a una empresa.
 | | Por guarda, turno de 12 h con 2 h de rondas | Con 5 puestos | Con 100 puestos |
 |---|---|---|---|
 | Lecturas | unas 600 | 6,000 al día | 120,000 al día |
-| Base, con 90 días | unos 0.14 MB | unos 125 MB | unos 2.5 GB |
+| Base, con 90 días guardados | unos 0.14 MB por turno | unos 125 MB | unos 2.5 GB |
 | Datos del teléfono | alrededor de 1 MB | | |
 
 Cabe en el plan de hoy de la base con el primer cliente, no con cien puestos.
