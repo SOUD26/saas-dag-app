@@ -6,7 +6,7 @@ Lee ci/chequeos-obligatorios.txt y los flujos de .github/workflows. Falla si un 
   - no corre en todo pull request hacia app-login (filtro de rutas, de ramas o de tipo de evento);
   - puede saltarse (condición `if`, o depende de un trabajo que no es obligatorio): un chequeo saltado cuenta como
     aprobado para GitHub;
-  - tiene `continue-on-error`, él o uno de sus pasos (nunca saldría en rojo).
+  - puede tragarse una falla: `continue-on-error` u otro intérprete, en él, en uno de sus pasos o en un trabajo del que depende.
 Con --ruleset <archivo.json> (la regla tal como la devuelve GitHub) compara además la lista con lo que la regla exige.
 
 Uso: python3 ci/barrera/obligatorios.py [--lista ARCHIVO] [--flujos CARPETA] [--ruleset ARCHIVO.json]
@@ -30,10 +30,15 @@ IF_PERMITIDOS = {
 PASOS_PERMITIDOS = {
     "Publicar registro en la rama ci-logs",  # build: solo guarda el registro; de build cuelgan la migración y la publicación
 }
-# Un trabajo que depende de otro no obligatorio solo vale si corre SIEMPRE y su primer paso se cae cuando el otro no pasó.
-# Se acepta una sola forma: `if: ${{ always() }}` y un primer paso que recibe `needs.<otro>.result` en una variable y empieza
-# por `[ "$VARIABLE" = success ] ||` … `exit 1`.
+# Un chequeo obligatorio puede depender de un trabajo que no lo es solo si toda falla de ese trabajo llega hasta él:
+#   1. el obligatorio corre SIEMPRE y su primer paso se cae cuando el otro no pasó, escrito de una sola forma (`exige_que_pase`);
+#   2. el otro trabajo, y los trabajos de los que ese dependa, no se tragan sus fallas (`por_que_no_llega`).
 SIEMPRE = "${{ always() }}"
+# Lo único que puede traer ese trabajo y ese primer paso. Todo lo demás (otro intérprete, contenedor, variables del trabajo…)
+# puede hacer que la orden no corra o no se caiga, así que se rechaza sin tener que adivinar cada truco.
+CLAVES_TRABAJO = {"name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"}
+CLAVES_PASO = {"name", "env", "run"}
+INTERPRETES = {"bash", "sh"}
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
 
 
@@ -72,15 +77,59 @@ def como_lista(x):
     return x if isinstance(x, list) else [x]
 
 
-def exige_que_pase(trabajo, necesita):
-    """El trabajo corre siempre y su primer paso falla si `necesita` no terminó bien."""
+def se_traga_fallas(trabajo, flujo):
+    """Por qué el trabajo saldría verde aunque algo suyo falle. Vale igual para un obligatorio y para uno del que depende."""
+    motivos = []
+    if trabajo.get("continue-on-error"):
+        motivos.append("tiene `continue-on-error`: nunca saldría en rojo.")
+    for paso in trabajo.get("steps") or []:
+        if not isinstance(paso, dict):
+            continue
+        cual = paso.get("name") or paso.get("uses") or str(paso.get("run", ""))[:40]
+        if paso.get("continue-on-error") and paso.get("name") not in PASOS_PERMITIDOS:
+            motivos.append(f"el paso '{cual}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. Quítalo o, si el paso no revisa nada, agrégalo a PASOS_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
+        if "shell" in paso and paso["shell"] not in INTERPRETES:
+            motivos.append(f"el paso '{cual}' corre con otro intérprete (`shell: {paso['shell']}`): la orden podría no ejecutarse y salir verde.")
+    for lugar, de in (("el trabajo", trabajo), ("el flujo", flujo)):
+        shell = ((de.get("defaults") or {}).get("run") or {}).get("shell")
+        if shell is not None and shell not in INTERPRETES:
+            motivos.append(f"{lugar} cambia el intérprete de todos los pasos (`defaults.run.shell: {shell}`): las órdenes podrían no ejecutarse y salir verde.")
+    return motivos
+
+
+def exige_que_pase(trabajo, necesita, flujo):
+    """El trabajo corre siempre y su primer paso se cae si `necesita` no terminó bien."""
     pasos = trabajo.get("steps") or []
-    if str(trabajo.get("if", "")).strip() != SIEMPRE or not pasos or not isinstance(pasos[0], dict) or "if" in pasos[0]:
+    if str(trabajo.get("if", "")).strip() != SIEMPRE or not pasos or not isinstance(pasos[0], dict):
         return False
-    orden = str(pasos[0].get("run", "")).strip()
-    return any(re.fullmatch(r"\$\{\{\s*needs\." + re.escape(necesita) + r"\.result\s*\}\}", str(valor).strip())
-               and re.fullmatch(r'\[ "\$' + re.escape(var) + r'" = success \] \|\| \{ [^\n]*; exit 1; \}', orden)
-               for var, valor in (pasos[0].get("env") or {}).items())
+    if set(trabajo) - CLAVES_TRABAJO or set(pasos[0]) - CLAVES_PASO or "defaults" in flujo or "env" in flujo:
+        return False
+    variables = pasos[0].get("env") or {}
+    if not isinstance(variables, dict) or len(variables) != 1:
+        return False
+    (var, valor), = variables.items()
+    # Entre las llaves, un solo echo (texto y la misma variable, sin órdenes adentro) y exit 1. Nada más.
+    dentro = r'echo (?:"(?:[^"`$\\\n]|\$' + re.escape(var) + r'\b)*"|[\w ]+)'
+    return bool(re.fullmatch(r"[A-Z]+", var)
+                and re.fullmatch(r"\$\{\{ *needs\." + re.escape(necesita) + r"\.result *\}\}", str(valor).strip())
+                and re.fullmatch(r'\[ "\$' + var + r'" = success \] \|\| \{ ' + dentro + r"; exit 1; \}", str(pasos[0].get("run", "")).strip()))
+
+
+def por_que_no_llega(clave, flujo, vistos=()):
+    """Por qué una falla de `clave`, o de algo de lo que depende, podría no verse en el resultado de `clave`."""
+    trabajo = (flujo.get("jobs") or {}).get(clave)
+    if clave in vistos:
+        return []
+    if not isinstance(trabajo, dict) or "uses" in trabajo:
+        return [f"`{clave}` no existe o llama a otro flujo: no se puede ver si sus fallas salen en rojo."]
+    motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo)]
+    # Sin always(), failure() o cancelled(), si falla uno de los que necesita, este se salta y su resultado ya no es "success".
+    corre_igual = re.search(r"\b(always|failure|cancelled)\s*\(", str(trabajo.get("if", "")), re.I)
+    for n in como_lista(trabajo.get("needs")):
+        if corre_igual and not exige_que_pase(trabajo, n, flujo):
+            motivos.append(f"`{clave}` corre aunque `{n}` falle, y no se cae con él.")
+        motivos += por_que_no_llega(n, flujo, (*vistos, clave))
+    return motivos
 
 
 def revisar(lista, carpeta, ruleset=None):
@@ -142,14 +191,15 @@ def revisar(lista, carpeta, ruleset=None):
             errores.append(f"{donde}: `types` no incluye {sorted(TIPOS_MINIMOS - tipos)}: no correría al abrir o actualizar el PR.")
         condicion = trabajo.get("if")
         necesarios = como_lista(trabajo.get("needs"))
-        corre_siempre = bool(necesarios) and all(exige_que_pase(trabajo, n) for n in necesarios)
-        if condicion is not None and str(condicion).strip() not in IF_PERMITIDOS and not corre_siempre:
+        corre_siempre = bool(necesarios) and all(exige_que_pase(trabajo, n, flujo) for n in necesarios)
+        if str(condicion).strip() == SIEMPRE and necesarios and not corre_siempre:
+            errores.append(f"{donde}: depende de {', '.join(f'`{n}`' for n in necesarios)} y corre siempre, pero no está escrito de la única forma que se acepta. Copia el trabajo `todas-las-pruebas` de .github/workflows/pruebas-sql.yml: depende de un solo trabajo y su primer paso, sin nada más que name, env y run, se cae si ese trabajo no pasó.")
+            necesarios = []
+        elif condicion is not None and str(condicion).strip() not in IF_PERMITIDOS and not corre_siempre:
             errores.append(f"{donde}: tiene una condición `if` ({str(condicion).strip()[:90]}). Si da \"no\", el chequeo se salta y GitHub lo cuenta como aprobado. Quítala o, si en un PR siempre da \"sí\", agrégala a IF_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
-        if trabajo.get("continue-on-error"):
-            errores.append(f"{donde}: tiene `continue-on-error`: nunca saldría en rojo.")
-        for paso in trabajo.get("steps") or []:
-            if isinstance(paso, dict) and paso.get("continue-on-error") and paso.get("name") not in PASOS_PERMITIDOS:
-                errores.append(f"{donde}: el paso '{paso.get('name') or paso.get('uses') or paso.get('run', '')[:40]}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. Quítalo o, si el paso no revisa nada, agrégalo a PASOS_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
+        errores += [f"{donde}: {m}" for m in se_traga_fallas(trabajo, flujo)]
+        if corre_siempre:
+            errores += [f"{donde}: depende de {m}" for n in necesarios for m in por_que_no_llega(n, flujo)]
         for necesita in [] if corre_siempre else necesarios:
             nombres = nombres_del_trabajo(necesita, (flujo.get("jobs") or {}).get(necesita) or {})
             if not all(n in todos for n in nombres):
