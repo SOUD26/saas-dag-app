@@ -121,7 +121,7 @@ class FichaGuarda extends StatelessWidget {
         Parte('Incidentes que reportó hoy', [
           for (final i in p.incidentes)
             RenglonHora(i.hora, i.texto, i.cliente ? 'Lo ve el cliente' : 'Solo la empresa', apagado: true, fuerte: false),
-          if (p.incidentes.isEmpty) const Text('Ninguno.', style: kApagadoEstilo),
+          if (p.incidentes.isEmpty) const NoneText('Ninguno.', style: kApagadoEstilo),
         ]),
       ];
 

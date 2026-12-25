@@ -238,7 +238,7 @@ class FichaSitio extends StatelessWidget {
       Parte('Incidentes', [
         for (final i in incidentes)
           RenglonHora(i.hora, i.texto, i.cliente ? 'Lo ve el cliente' : 'Solo la empresa', apagado: true, fuerte: false),
-        if (incidentes.isEmpty) const Text('Ninguno hoy.', style: kApagadoEstilo),
+        if (incidentes.isEmpty) const NoneText('Ninguno hoy.', style: kApagadoEstilo),
       ]),
       Parte('Entradas y cámaras', etiqueta: 'nuevo', [
         for (final (i, c) in m.marcas.indexed)
