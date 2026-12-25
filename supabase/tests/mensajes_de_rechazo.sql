@@ -132,7 +132,7 @@ begin
 
   -- ══════════ C135. "Abrir caso" por segunda vez ══════════
   foreach uid in array array[sup, mon, adm] loop
-    insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail) values (co, portal, 'relief', gen_random_uuid(), 'orange', 'Aviso de prueba', 'prueba') returning id into a;
+    insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail, kind) values (co, portal, 'relief', gen_random_uuid(), 'orange', 'Aviso de prueba', 'prueba', 'viejo_relevo') returning id into a;
     set local session_replication_role = replica;
     update public.alerts set case_no = null where id = a;
     set local session_replication_role = origin;

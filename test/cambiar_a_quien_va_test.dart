@@ -38,6 +38,8 @@ void main() {
         'resolved_at': null,
         'cover_state': null,
         'sites': {'name': 'Casa'},
+        // Lo que contesta la base: a este hecho le falta un guarda.
+        'alert_card': const {'needs_cover': true},
         ...mas,
       };
   Map<String, dynamic> enCamino() => roja({'cover_state': 'en_camino', 'cover_name': 'Pedro', 'severity': 'yellow'});

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_card.dart';
 import '../supervisor/shift_cover.dart' show coverReplaceLabel, showSiteCoverPicker;
 
 /// "Voy a cubrir" desde una alerta: una sola regla de cuándo sale y un solo botón, para la conversación de la alerta
@@ -9,16 +10,9 @@ import '../supervisor/shift_cover.dart' show coverReplaceLabel, showSiteCoverPic
 /// no tiene guarda: se abría la hoja corta, que nunca tuvo el botón (22 dic, fallas-pantalla-pr199-206, punto 5).
 /// El contrato de turnos (R15, R17) dice que se cubre desde la alerta de ese puesto: el botón sale según la alerta.
 
-/// ¿Es una alerta que se resuelve poniendo a alguien en el puesto? (puesto sin guarda / guarda sin iniciar turno)
-bool alertNeedsCover(Map<String, dynamic>? a) =>
-    a != null &&
-    a['site_id'] is String &&
-    (a['source'] == 'late_start' ||
-        (a['source'] == 'relief' &&
-            // El caso del relevo toma el título de los 30 min si ese aviso se le juntó.
-            ('${a['title']}' == 'Puesto sin guarda' ||
-                '${a['title']}'.startsWith('El puesto sigue sin guarda') ||
-                '${a['title']}'.startsWith('El relevo no llegó (30 min)'))));
+/// ¿Es una alerta que se resuelve poniendo a alguien en el puesto? Lo contesta el servidor según el hecho (`alert_card.needs_cover`), nunca el
+/// título. Tres respuestas: sí, no, y vacío si la fila llegó sin el dato. Con vacío no se ofrece ni cubrir ni ir: se vuelve a pedir la alerta.
+bool? alertNeedsCover(Map<String, dynamic>? a) => AlertCard.parse(a?['alert_card']).needsCover;
 
 bool _open(Map<String, dynamic>? a) => a?['resolved_at'] == null && a?['case_state'] != 'closed';
 
@@ -28,13 +22,13 @@ bool _open(Map<String, dynamic>? a) => a?['resolved_at'] == null && a?['case_sta
 /// guarda; Isaac, 23 dic). No en una alerta cerrada, ni si ya hay alguien en camino o cubriendo ("tarde" = quien iba no
 /// llegó o avisó que no puede llegar: se manda a otro). Si de verdad se puede lo decide el servidor al abrir.
 bool alertOffersCover(Map<String, dynamic>? a, String role) =>
-    alertNeedsCover(a) && _open(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde');
+    alertNeedsCover(a) == true && _open(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde');
 
 /// ¿Se le ofrece "Cambiar a quien va"? Solo con alguien EN CAMINO: entonces cubrir no se ofrece (nadie le pasa por encima
 /// sin enterarse) y esta es la acción secundaria, que pide confirmar con el nombre. Quién puede de verdad lo decide el
 /// servidor (supervisores del sitio y administración; monitoreo, solo a quien mandó monitoreo) y, si no, lo explica.
 bool alertOffersReplace(Map<String, dynamic>? a, String role) =>
-    alertNeedsCover(a) && _open(a) && a?['cover_state'] == 'en_camino';
+    alertNeedsCover(a) == true && _open(a) && a?['cover_state'] == 'en_camino';
 
 /// Cómo se llama cubrir para quien mira.
 String alertCoverLabel(String role) => role == 'monitor' ? 'Mandar a alguien' : AlertCoverButton.label;

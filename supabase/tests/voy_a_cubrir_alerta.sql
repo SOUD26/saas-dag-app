@@ -32,10 +32,10 @@ begin
   r := '';
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh3, co, s3, g3, now() - interval '1 hour', now() + interval '7 hours');
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at)
-  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '20 minutes');
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (a3, co, s3, g3, 'late_start', gen_random_uuid(), 'red', 'El guarda no ha iniciado su turno', 'Debía entrar hace una hora', now() - interval '20 minutes');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
+  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '20 minutes', 'puesto_sin_guarda');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (a3, co, s3, g3, 'late_start', gen_random_uuid(), 'red', 'El guarda no ha iniciado su turno', 'Debía entrar hace una hora', now() - interval '20 minutes', 'no_inicio_turno');
 
   -- V1 la hora estimada se pasa de la empresa (45 min): se rechaza
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
@@ -121,8 +121,8 @@ begin
   r := r || ' | V14 ya llegó: ningún aviso nuevo: ' || case when n = 0 then 'ok' else 'FALLA n=' || n end;
 
   -- V15 sitio sin turnos con alerta "Puesto sin guarda": turno de cobertura y la alerta se liga
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at)
-  values (a2, co, s2, null, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', now() - interval '10 minutes');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
+  values (a2, co, s2, null, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', now() - interval '10 minutes', 'puesto_sin_guarda');
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.site_cover_open(s2, g2, now() + interval '4 hours', 'Nadie llegó al puesto', now() + interval '25 minutes');

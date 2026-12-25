@@ -24,7 +24,7 @@ class FranjaFicha extends StatelessWidget {
       };
 }
 
-/// El retrato de una persona de turno: el dibujo del ejemplo, su foto o la figura lisa.
+/// El retrato de una persona de turno.
 class RetratoDe extends StatelessWidget {
   const RetratoDe(this.estado, this.guarda, {super.key, this.grande = false});
   final VistaEstado estado;
@@ -33,7 +33,7 @@ class RetratoDe extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Retrato(
       color: estado.colorDe(guarda.id),
-      persona: estado.persona(guarda.id),
+      muestra: estado.sitio?.muestraDe(guarda),
       foto: estado.fotos.de(guarda.id)?.imagen,
       nombre: guarda.nombre,
       grande: grande);

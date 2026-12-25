@@ -105,8 +105,8 @@ begin
   reset role;
   -- Apagada de verdad: una alerta abierta se cierra y no se abre otra; el pánico no se toca.
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba apagada');
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, u_guard, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'prueba apagada', 'sin_senales');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng)
   values (u_guard, co, s, now(), now() - interval '20 minutes', 14.6, -90.5);
   perform private.presence_check(u_guard);

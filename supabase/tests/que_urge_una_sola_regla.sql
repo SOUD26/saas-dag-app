@@ -12,11 +12,11 @@ begin
   execute 'reset role';
   return j;
 end $f$;
-create function pg_temp.al(co uuid, s uuid, p uuid, g uuid, sev text, tit text, src text default 'relief') returns uuid language plpgsql as $f$
+create function pg_temp.al(co uuid, s uuid, p uuid, g uuid, sev text, tit text, src text default 'relief', p_kind text default 'puesto_sin_guarda') returns uuid language plpgsql as $f$
 declare i uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, post_id, guard_id, source, source_id, severity, title)
-  values (i, co, s, p, g, src, gen_random_uuid(), sev, tit);
+  insert into public.alerts (id, company_id, site_id, post_id, guard_id, source, source_id, severity, title, kind)
+  values (i, co, s, p, g, src, gen_random_uuid(), sev, tit, p_kind);
   return i;
 end $f$;
 
@@ -54,10 +54,10 @@ begin
     (select bool_and(pg_temp.ve(x, a1) ->> 'post' = 'Garita' and pg_temp.ve(x, a2) ->> 'post' = 'Portón') from unnest(array[adm, sup, mon]) x));
   r := pg_temp.t(r, 'P2 sola y sin tomar: actuar ya, en rojo',
     pg_temp.ve(sup, a1) ->> 'group' = 'actuar_ya' and pg_temp.ve(sup, a1) ->> 'color' = 'rojo');
-  a3 := pg_temp.al(co, s, p3, null, 'orange', 'Relevo sin entrega · Caseta');
+  a3 := pg_temp.al(co, s, p3, null, 'orange', 'Relevo sin entrega · Caseta', p_kind => 'viejo_relevo');
   r := pg_temp.t(r, 'P3 el título ya dice el puesto: no se repite; naranja sin tomar va en hoy',
     pg_temp.ve(adm, a3) ->> 'post' is null and pg_temp.ve(adm, a3) ->> 'group' = 'hoy');
-  a4 := pg_temp.al(co, s, p1, g, 'red', 'Pánico', 'other');
+  a4 := pg_temp.al(co, s, p1, g, 'red', 'Pánico', 'other', p_kind => 'otro');
   r := pg_temp.t(r, 'P4 una alerta que no es del puesto no lo agrega', pg_temp.ve(adm, a4) ->> 'post' is null);
   r := pg_temp.t(r, 'P5 otra empresa no ve la fila', pg_temp.ve(ajeno, a1) is null);
   select * into fila from public.alerts where id = a1;
@@ -96,7 +96,7 @@ begin
   update public.alerts set attend_state = 'tomada', attend_orig_sev = 'red', severity = 'yellow', response_kind = 'ack' where id = a2;
   r := pg_temp.t(r, 'C3 "Entendido" no la baja: sigue en actuar ya, en rojo',
     pg_temp.ve(sup, a2) ->> 'group' = 'actuar_ya' and pg_temp.ve(sup, a2) ->> 'color' = 'rojo');
-  a3 := pg_temp.al(co, s, p1, g, 'yellow', 'Aviso menor', 'other');
+  a3 := pg_temp.al(co, s, p1, g, 'yellow', 'Aviso menor', 'other', p_kind => 'otro');
   r := pg_temp.t(r, 'C4 amarilla: cuando se pueda', pg_temp.ve(sup, a3) ->> 'group' = 'cuando_se_pueda');
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = a3;
   r := pg_temp.t(r, 'C4b si se la pasan al administrador, actuar ya', pg_temp.ve(adm, a3) ->> 'group' = 'actuar_ya');
@@ -127,7 +127,7 @@ begin
   -- Se hace sonar el reloj de verdad y se compara, alerta por alerta y persona por persona, con lo que trae su tarjeta.
   update public.alerts set case_state = 'closed' where company_id = co and case_state <> 'closed' and id not in (a1, a2);
   foreach sv in array array['red', 'red_camino', 'red_tarde', 'red_vieja', 'red_decidir', 'orange', 'yellow'] loop
-    u := pg_temp.al(co, s, null, null, split_part(sv, '_', 1), 'Caso ' || sv, 'other');
+    u := pg_temp.al(co, s, null, null, split_part(sv, '_', 1), 'Caso ' || sv, 'other', p_kind => 'otro');
     update public.alerts set case_state = 'escalated', escalated_at = now(),
            created_at = now() - case when sv = 'red_vieja' then interval '25 hours' else interval '30 minutes' end,
            attend_state = case sv when 'red_camino' then 'en_camino' when 'red_tarde' then 'tarde' end,
@@ -153,7 +153,7 @@ begin
       = (select count(*) from public.alerts q where q.company_id = co and q.case_state = 'open' and private.alert_group(q) in ('actuar_ya', 'hoy'))
     and (select coalesce(sum(numero), 0) from private.alert_counts(co, 'monitoreo', mon))
       = (select count(*) from public.alerts q where q.company_id = co and q.case_state = 'open' and private.alert_group(q) in ('actuar_ya', 'hoy')));
-  u := pg_temp.al(co, s, null, null, 'red', 'PÁNICO', 'panic');
+  u := pg_temp.al(co, s, null, null, 'red', 'PÁNICO', 'panic', p_kind => 'panic');
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = u;
   r := pg_temp.t(r, 'S5 un pánico sin atender que subió nunca se pone gris', (pg_temp.ve(sup, u) ->> 'rings')::boolean);
   -- La tarjeta contesta las cerradas por un atajo (velocidad): no puede decir algo distinto que las dueñas.

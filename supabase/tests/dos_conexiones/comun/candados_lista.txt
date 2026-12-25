@@ -72,8 +72,8 @@ mide turnos: site_cover_open > «trg_shifts_write_lock» > trg_shift_write_lock 
 numero private.alert_cause_end
 numero private.alert_cause_resume
 numero private.alert_cause_thaw
+numero private.alert_fact
 numero private.alert_first_response
-numero private.alert_one_case
 numero private.alert_return_join
 numero private.alert_return_settle
 numero private.cover_alert_sync
@@ -98,10 +98,11 @@ numero private.panic_help_tick
 numero private.patrol_missed_alert
 numero private.patrol_record
 numero private.patrol_tick
+numero private.phone_sleep_check
+numero private.photo_request_alert
 numero private.photo_request_outcome
 numero private.post_case_filled
 numero private.post_empty_check
-numero private.post_guard_back
 numero private.post_no_shift_tick
 numero private.post_short_tick
 numero private.presence_check

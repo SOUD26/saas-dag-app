@@ -164,8 +164,8 @@ begin
   perform public.save_patrol_settings(s, '{"gps_mode": "validate"}');
   insert into public.patrol_rounds (company_id, site_id, guard_id, due_at, expires_at, points_total)
   values (co, s, g, now() - interval '40 minutes', now() - interval '20 minutes', 2) returning * into x;
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (sil, co, s, g, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'Sitio Rondas: Guarda R');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (sil, co, s, g, 'presence', gen_random_uuid(), 'orange', 'Sin señales del guarda', 'Sitio Rondas: Guarda R', 'sin_senales');
   perform private.patrol_tick();
   select * into x from public.patrol_rounds where id = x.id;
   r := pg_temp.t(r, 'S1 con "Sin señales" abierta la ronda vencida espera (sin "Ronda no hecha")',

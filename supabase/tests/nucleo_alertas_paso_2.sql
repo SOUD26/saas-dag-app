@@ -19,12 +19,12 @@ begin
 end $f$;
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text) returns uuid
+create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_kind text) returns uuid
 language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title)
-  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title);
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, p_kind);
   return v;
 end $f$;
 
@@ -71,20 +71,20 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s1, co);
 
   -- Las mismas alertas que en coherencia_contadores.sql (donde hoy los 6 lugares no coinciden)
-  perform pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda');
-  c2 := pg_temp.al(co, s1, null, 'other', 'orange', 'Sitio sin números de emergencia');
-  x := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');
+  perform pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda', p_kind => 'sin_senales');
+  c2 := pg_temp.al(co, s1, null, 'other', 'orange', 'Sitio sin números de emergencia', p_kind => 'sitio_sin_emergencia');
+  x := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');
   update public.alerts set case_state = 'closed', closed_at = now() where id = x;
-  c4 := pg_temp.al(co, s2, null, 'other', 'orange', 'Supervisor sin actividad: x');
+  c4 := pg_temp.al(co, s2, null, 'other', 'orange', 'Supervisor sin actividad: x', p_kind => 'supervisor_sin_actividad');
   update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true where id = c4;
-  x := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto');
+  x := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');
   update public.alerts set created_at = now() - interval '10 days' where id = x;
-  perform pg_temp.al(co, s2, null, 'works', 'yellow', 'Permiso de obra por aprobar');
-  c7 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno');
+  perform pg_temp.al(co, s2, null, 'works', 'yellow', 'Permiso de obra por aprobar', p_kind => 'permiso_obra');
+  c7 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno', p_kind => 'no_inicio_turno');
   update public.alerts set review_pending = true, resolved_at = now() where id = c7;
-  c8 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');
-  x := pg_temp.al(co, s2, g, 'panic', 'red', 'PÁNICO');
-  perform pg_temp.al(off, so, null, 'other', 'red', 'Sitio sin números de emergencia');
+  c8 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');
+  x := pg_temp.al(co, s2, g, 'panic', 'red', 'PÁNICO', p_kind => 'panic');
+  perform pg_temp.al(off, so, null, 'other', 'red', 'Sitio sin números de emergencia', p_kind => 'sitio_sin_emergencia');
   perform pg_temp.as_user(sup);
   perform public.alert_respond(c2, 'ack');
   perform public.alert_respond(c8, 'on_way', null, now() + interval '20 minutes');
