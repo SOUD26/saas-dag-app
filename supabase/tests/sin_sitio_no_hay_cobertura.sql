@@ -9,6 +9,8 @@
 --   K. Quien fue enviado, recibió y entregó su puesto: quitarle el sitio después no avisa ni mueve ninguna alerta.
 --   Todo corre DOS veces, por los dos caminos por los que un guarda enviado tiene el sitio: [fijo] es guarda del sitio, con el
 --   inicio estricto apagado (como Seguridad Guatemala), y [temporal] viene de otro sitio, con el inicio estricto encendido.
+--   C122. "Llegué" en un turno que la administración canceló: guarda, supervisor y administrador. A, B y C son también C125
+--   (docs/disenos/candado-del-puesto.md): se acepta, la cobertura termina y se le avisa, igual que antes del candado nuevo.
 --   N. El tercer camino: viene de otro sitio con el inicio estricto apagado. Hoy no recibe permiso (lo completa el PR 224).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -132,7 +134,7 @@ begin
     and exists (select 1 from public.guard_sites g where g.guard_id = beto and g.site_id = x.s and g.active));
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', x.s,
          jsonb_build_array(jsonb_build_object('guard_id', x.titular, 'post_id', null))));
-  r := pg_temp.t(r, '[' || modo || '] ' || 'A1 quitarle el sitio a Beto mientras va en camino: se acepta y su ida termina  [' || v || ']',
+  r := pg_temp.t(r, '[' || modo || '] ' || 'A1 (C125) quitarle el sitio a Beto mientras va en camino: se acepta y su ida termina  [' || v || ']',
     v = 'sin error' and not pg_temp.cubre(x.sh, beto)
     and not exists (select 1 from public.guard_sites g where g.guard_id = beto and g.site_id = x.s and g.active));
   r := pg_temp.t(r, '[' || modo || '] ' || 'A2 a Beto le llega "Ya no vaya"  [' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
@@ -156,7 +158,7 @@ begin
   x := pg_temp.sitio(co, 'Bodega', 'Porton', sup1, 14.61, fijo);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'voy'));
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
-  r := pg_temp.t(r, '[' || modo || '] ' || 'B1 apagar el sitio con Beto en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
+  r := pg_temp.t(r, '[' || modo || '] ' || 'B1 (C125) apagar el sitio con Beto en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
     v = 'sin error' and w = 'sin error' and not (select active from public.sites where id = x.s)
     and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Bodega');
   r := pg_temp.t(r, '[' || modo || '] ' || 'B1b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, beto), 'nada') || ']',
@@ -170,7 +172,7 @@ begin
   x := pg_temp.sitio(co, 'Norte', 'Caseta', sup1, 14.62, fijo);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
-  r := pg_temp.t(r, '[' || modo || '] ' || 'C1 apagar el sitio con el supervisor en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, sup1), 'nada') || ']',
+  r := pg_temp.t(r, '[' || modo || '] ' || 'C1 (C125) apagar el sitio con el supervisor en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, sup1), 'nada') || ']',
     v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Norte');
   r := pg_temp.t(r, '[' || modo || '] ' || 'C1b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, sup1), 'nada') || ']',
     pg_temp.aviso_texto(x.sh, sup1) like 'El sitio Norte fue desactivado. Usted ya no va a cubrir %. Llame a la administración para recibir nuevas instrucciones.');
@@ -292,6 +294,19 @@ begin
   r := pg_temp.t(r, '[' || modo || '] ' || 'T3 a quien ya se había ido: a qué hora dejó de cubrir y cómo volver  [' || v || ' / ' || w || ']',
     v = 'sin error / sin error'
     and w ~ '^42501: Usted no está cubriendo este turno\. Usted dejó de cubrir Portón, Valle a las .+\. Si el puesto necesita guarda, tóquelo en la alerta con "Voy a cubrir" o llame a la administración\.$');
+
+  -- ── El turno que cancelaron (C122): cada rol lee su texto, palabra por palabra ──
+  foreach uid in array array[beto, sup1, adm] loop
+    x := pg_temp.sitio(co, 'Patio ' || left(uid::text, 4), 'Garita', sup1, 14.74, fijo);
+    v := pg_temp.dice_como(case when uid = adm then adm else sup1 end, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, uid, 'va él'));
+    v := v || ' / ' || pg_temp.dice_como(adm, format('update public.shifts set cancelled = true where id = %L', x.sh));
+    w := pg_temp.dice_como(uid, format('select public.shift_cover_arrive(%L, 14.74, -90.5)', x.sh));
+    r := pg_temp.t(r, '[' || modo || '] C122 "Llegué" en un turno cancelado, ' || (select p2.role::text from public.profiles p2 where p2.id = uid) || '  [' || v || ' / ' || w || ']',
+      v = 'sin error / sin error' and w = '22023: Usted no está cubriendo este turno. La administración canceló el turno de Garita, Patio ' || left(uid::text, 4)
+        || ': ya no hay que cubrirlo. ' || case uid when beto then 'Llame a su supervisor para recibir nuevas instrucciones.'
+             when sup1 then 'Si el puesto necesita guarda, tóquelo en la alerta con "Voy a cubrir" o llame a la administración.'
+             else 'Si el puesto necesita guarda, mande a alguien desde la alerta.' end);
+  end loop;
 
   else
   -- ══════════ N. Guarda de otro sitio, con el inicio estricto apagado: no es del sitio ni recibe permiso ══════════

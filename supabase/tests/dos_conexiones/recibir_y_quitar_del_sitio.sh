@@ -75,7 +75,7 @@ carrera() {
   local bien=0
   if [ "$a" = "ok" ] && [ "$f" = "0" ]; then
     if [ "$1" = "recibir" ]; then echo "$b" | grep -q "Beto está en Garita" && bien=1
-    else echo "$b" | grep -q "guarda no asignado a este sitio" && bien=1; fi
+    else echo "$b" | grep -qE "(Usted ya no tiene asignado el sitio .+|El sitio .+ fue desactivado)\. Llame a su supervisor para recibir nuevas instrucciones\." && bien=1; fi
   fi
   t "$3 [primero: $a | segundo: $(echo "$b" | cut -c1-110) | fantasmas: $f]" "$bien"
 }

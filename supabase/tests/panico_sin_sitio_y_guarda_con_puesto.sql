@@ -233,9 +233,9 @@ begin
   values (ana, co, portal, now() - interval '3 hours', 14.61, -90.51, 25);
   v := pg_temp.dice_como(ana, format('select public.trigger_panic(%L, null)', p_ana));
   select * into e from public.panic_events where id = p_ana;
-  r := pg_temp.t(r, 'C1 por la app: Ana no tiene ningún sitio; su SOS se ACEPTA y va por la persona (sin sitio)  [' || v || ']',
+  r := pg_temp.t(r, 'C1 (C124) por la app: Ana no tiene ningún sitio ni turno; su SOS se ACEPTA y va por la persona (sin sitio)  [' || v || ']',
     v = 'sin error' and e.id is not null and e.site_id is null and e.sender_role = 'guard' and e.company_id = co);
-  r := pg_temp.t(r, 'C2 suena solo a monitoreo: ni supervisores ni administración',
+  r := pg_temp.t(r, 'C2 (C124) suena solo a monitoreo: ni supervisores ni administración',
     pg_temp.sono(p_ana, mon) and not pg_temp.sono(p_ana, sup1) and not pg_temp.sono(p_ana, sup2) and not pg_temp.sono(p_ana, adm)
     and (to_jsonb(e) ->> 'supervisors_at') is null and e.escalated_at is null);
   r := pg_temp.t(r, 'C3 el aviso dice "Ana pidió ayuda, no está de turno"',
@@ -459,6 +459,32 @@ begin
   r := pg_temp.t(r, 'D2 cuenta desactivada: se sigue rechazando  [' || left(v, 5) || ']', v like '42501%');
   r := pg_temp.t(r, 'D3 el pánico de dos tiempos sigue: cada pánico de esta prueba dejó anotado su segundo tiempo o ya lo terminó',
     not exists (select 1 from public.panic_events x where x.company_id = co and x.push_sent_at is null));
+
+  -- ══════════ C123. Qué lee la administración de un pánico de sitio que nadie atendió ══════════
+  -- Dice los minutos que de verdad pasaron: "llegó hasta ahora" solo si entró con 2 minutos o más de atraso.
+  for n in select unnest(array[0, 2, 20, 45, 119, 120, 600]) loop
+    begin
+      p := gen_random_uuid();
+      if n = 0 then
+        v := pg_temp.dice_como(dani, format('select public.trigger_panic(%L, %L)', p, portal));
+        -- Pasan los 2 minutos sin que nadie lo atienda.
+        update public.panic_events set created_at = created_at - interval '121 seconds', happened_at = happened_at - interval '121 seconds' where id = p;
+      else
+        v := pg_temp.dice_como(dani, format('select public.trigger_panic(%L, %L, null, null, null, %L)', p, portal, now() - make_interval(secs => n)));
+        -- El SOS entró hace un momento; ya van 2 minutos desde que lo apretó.
+        update public.panic_events set created_at = created_at - make_interval(secs => greatest(0, 121 - n)),
+               happened_at = happened_at - make_interval(secs => greatest(0, 121 - n)) where id = p;
+      end if;
+      select * into e from public.panic_events where id = p;
+      perform private.panic_admin_tick();
+      select string_agg(distinct o.body, ' // ') into v from public.push_outbox o where o.subject_id = p and o.user_id = adm;
+      ok := v = case when n = 0 then 'Nadie lo atendió en 2 minutos. Abra la app.'
+                     when n < 120 then 'Lo apretó a las ' || private.hora(co, e.happened_at) || ' y nadie lo ha atendido. Abra la app.'
+                     else 'Lo apretó a las ' || private.hora(co, e.happened_at) || ' y llegó hasta ahora. Abra la app.' end;
+      raise exception 'deshacer' using errcode = 'P0099';
+    exception when sqlstate 'P0099' then null; end;
+    r := pg_temp.t(r, 'C123 SOS que entra con ' || n || ' segundos de atraso y nadie atiende  [' || coalesce(v, 'nada') || ']', ok);
+  end loop;
 
   -- ══════════ E. Las dos frases del diagnóstico ══════════
   -- Frase 1: ningún pánico de una cuenta activa se rechaza, tenga o no sitio asignado. Todos los guardas activos, por las

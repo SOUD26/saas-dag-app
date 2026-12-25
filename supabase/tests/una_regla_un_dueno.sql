@@ -43,6 +43,11 @@
 --   R11 "Puesto sin guarda" (R19: un puesto vacío siempre tiene su roja, una sola): la abre y la repite private.post_empty_check, que
 --      le pregunta a private.post_empty si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
 --      cierra un turno. Nadie más inserta ese título.
+--   R12 "¿Quién toma la fila de un puesto o de un sitio, y cómo?" (docs/disenos/candado-del-puesto.md, K1 y K7; casos C119 y C120):
+--      dueñas private.posts_lock y private.site_rows_lock, siempre "for no key update" y en orden fijo. Nadie más las toma, de ningún
+--      modo, ni toma con "for update" una persona o una empresa: ese modo frena a quien solo la menciona, como un SOS. El reloj de los
+--      permisos temporales (private.temp_assign_tick) conserva sus cuatro pasos en orden. El orden entre candados y el camino de cada
+--      función los mira dos_conexiones/orden_de_candados.sh.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -62,6 +67,26 @@ create function pg_temp.sobran(patron text, lista text[]) returns text language 
      and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                       where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
 
+-- R12: ¿Qué funciones toman filas de esta tabla, y con qué modo? Quita comentarios y mira frase por frase: "for update of x" solo
+-- cuenta si x es esa tabla. Vale para plpgsql y sql, con espera o sin ella.
+create function pg_temp.toman(tabla text, modo text, permitidas text[]) returns text language sql as $f$
+  select string_agg(distinct n.nspname || '.' || p.proname, ', ')
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   cross join lateral regexp_split_to_table(regexp_replace(regexp_replace(lower(p.prosrc), '--[^\n]*', '', 'g'), '\s+', ' ', 'g'), ';') frase
+   cross join lateral regexp_matches(frase, '\mfor (no key update|key share|update|share)\M( of ([a-z0-9_]+(?: ?, ?[a-z0-9_]+)*))?', 'g') m
+   where n.nspname in ('public', 'private') and p.prokind = 'f' and m[1] ~ ('^(' || modo || ')$')
+     and (n.nspname || '.' || p.proname) <> all (permitidas)
+     and frase ~ ('\m(from|join|,) *(only )?(public\.)?' || tabla || '\M')
+     and (m[3] is null or exists (select 1 from regexp_split_to_table(m[3], ' *, *') x
+                                   where btrim(x) = tabla or frase ~ ('\m' || tabla || ' (as )?' || btrim(x) || '\M'))) $f$;
+
+-- R12 (C120): los cuatro pasos de private.temp_assign_tick, en su orden y cada uno con su salida.
+create function pg_temp.pasos(codigo text) returns boolean language sql as $f$
+  select regexp_replace(codigo, '--[^\n]*', '', 'g') ~ ('loop\s*if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;'
+    || '\s*perform 1 from public\.guard_sites g where [^;]*for update skip locked;\s*if not found and exists \([^;]*\) then\s*continue;\s*end if;'
+    || '\s*if exists \(select 1 from private\.guard_post_held\(t\.guard_id, t\.site_id\)\) then\s*continue;\s*end if;'
+    || '\s*if not exists \(select 1 from public\.guard_temp_assignments o[^;]*\) then.*update public\.guard_sites set active = false') $f$;
+
 -- R7: ¿alguna condición de este código junta el inicio de un turno con 2 horas? Quita comentarios, parte el código en condiciones
 -- (sin romper "between X and Y") y busca las dos cosas en la misma. Así no importa el orden ni cómo se escriban las 2 horas.
 create function pg_temp.copia_ventana(codigo text) returns boolean language sql as $f$
@@ -79,7 +104,7 @@ create function pg_temp.copian_ventana(permitidas text[]) returns text language 
 
 do $$
 declare
-  r text := ''; v text;
+  r text := ''; v text; w text;
   -- R1
   pat_titular constant text := '\m(post_occupants|post_holders)\M';
   deuda_titular constant text[] := array[
@@ -331,15 +356,15 @@ begin
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_release'));
   -- La llegada solo deja de pedir el candado del sitio cuando la llama la recepción del puesto (que ya tiene tomada la fila del
   -- puesto). Nadie más puede saltárselo.
-  r := pg_temp.t(r, 'R10 la llegada sin candado solo la pide el guarda que recibe el puesto (cover_release); los demás caminos lo toman',
+  r := pg_temp.t(r, 'R10 la llegada sin candado solo la pide el guarda que recibe el puesto (cover_release_from_handover); los demás caminos lo toman',
     (select p.prosrc ~ 'if not p_holds_post then perform private\.cover_arrive_lock\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_arrive_do')
     and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                     where n.nspname in ('public', 'private') and p.proname <> 'cover_release'
+                     where n.nspname in ('public', 'private') and p.proname <> 'cover_release_from_handover'
                        and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'cover_arrive_do\([^;]*,\s*true\s*\)\s*(from|;)'
                        and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'cover_arrive_do\([^;]*''post''')
-    and (select p.prosrc ~ 'kind = ''reception''\) then\s*perform private\.cover_arrive_do\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname = 'private' and p.proname = 'cover_release'));
+    and (select p.prosrc ~ 'if new\.kind = ''reception'' .*perform private\.cover_arrive_do\(.*''post'', true\).*perform private\.cover_release\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'private' and p.proname = 'cover_release_from_handover'));
   r := pg_temp.t(r, 'R10 el supervisor que cubre o viene a cubrir un puesto solo queda libre si ya no cabe (la misma cuenta que el guarda)',
     (select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'v_post is null or exists \(select 1 from private\.cover_excess\(p_site, v_post\) o where o\.event_id = e\.id\)'
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_release'));
@@ -367,8 +392,25 @@ begin
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_arrival_tick')
     and (select (select count(*) from regexp_matches(p.prosrc, 'exception when others then\s*perform private\.server_error\(', 'g')) >= 2
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_tick'));
-  r := pg_temp.t(r, 'R10 el reloj no espera por la fila de un puesto',
-    (select p.prosrc ~ 'for key share nowait' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_lock'));
+  -- R12. Las filas de puestos y sitios (C119)
+  v := pg_temp.toman('site_posts', 'update|no key update|share|key share', array['private.posts_lock']);
+  r := pg_temp.t(r, 'R12 C119 solo private.posts_lock toma la fila de un puesto' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.toman('sites', 'update|no key update|share|key share', array['private.site_rows_lock']);
+  r := pg_temp.t(r, 'R12 C119 solo private.site_rows_lock toma la fila de un sitio' || coalesce(' (' || v || ')', ''), v is null);
+  v := concat_ws(', ', pg_temp.toman('site_posts', 'update', '{}'), pg_temp.toman('sites', 'update', '{}'),
+                       pg_temp.toman('profiles', 'update', '{}'), pg_temp.toman('companies', 'update', '{}'));
+  r := pg_temp.t(r, 'R12 C119 nadie toma con "for update" un puesto, un sitio, una persona o una empresa: frenaría un SOS' || coalesce(' (' || nullif(v, '') || ')', ''), v = '');
+  r := pg_temp.t(r, 'R12 C119 las dos dueñas van en orden fijo y sin frenar al SOS; la del reloj, sin esperar',
+    (select (select count(*) from regexp_matches(p.prosrc, 'order by sp\.site_id, sp\.id for no key update', 'g')) = 2
+            and p.prosrc ~ 'if p_wait then\s*perform [^;]*for no key update;' and p.prosrc ~ 'for no key update nowait;'
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'posts_lock')
+    and (select p.prosrc ~ 'order by s\.id for no key update;' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'private' and p.proname = 'site_rows_lock')
+    and (select p.prosrc !~ '\mfor (no key update|key share|update|share)\M'
+                and (select count(*) from regexp_matches(p.prosrc, 'private\.posts_lock\(', 'g')) = 2
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_lock'));
+  r := pg_temp.t(r, 'R12 C120 el reloj de los permisos temporales conserva sus cuatro pasos y su orden: candado sin esperar, fila de la asignación, ¿tiene el puesto?, ¿hay otro envío?, y al final quita',
+    (select pg_temp.pasos(p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'temp_assign_tick'));
   v := pg_temp.sobran('\mcover_arrived_apply\s*\(', array['private.cover_arrived_alerts', 'private.cover_alert_sync']);
   r := pg_temp.t(r, 'R10 la llegada de quien cubre tiene una sola dueña, y la usan el disparador y el reloj' || coalesce(' (' || v || ')', ''), v is null);
   create function private.zz_copia_camino(p_site uuid) returns void language plpgsql as $f$
@@ -378,6 +420,34 @@ begin
     end if;
   end $f$;
   r := pg_temp.t(r, 'S11 detecta a quien rechaza "ya va alguien en camino" por su cuenta', pg_temp.usan('CV001', array['private.shift_cover_do']) like '%zz_copia_camino%');
+
+  -- R12: funciones falsas, una por cada cosa que no puede pasar.
+  create function private.zz_toma_puesto(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.site_posts x where x.id = p for no key update skip locked; end $f$;
+  create function private.zz_toma_puesto_sql(p uuid) returns setof uuid language sql as $f$
+    select x.id from public.sites s join public.site_posts x on x.site_id = s.id where s.id = p for update of x $f$;
+  create function private.zz_toma_sitio(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.sites where id = p for key share nowait; end $f$;
+  create function private.zz_toma_persona(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.profiles pr where pr.id = p for update; end $f$;
+  create function private.zz_toma_empresa(p uuid) returns void language plpgsql as $f$
+  declare c public.companies%rowtype;
+  begin for c in select * from public.companies k where k.id = p for update of k loop null; end loop; end $f$;
+  v := pg_temp.toman('site_posts', 'update|no key update|share|key share', array['private.posts_lock']);
+  r := pg_temp.t(r, 'S12 C119 detecta a quien toma un puesto por su cuenta, también "skip locked" y en una función sql  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_puesto, private.zz_toma_puesto_sql');
+  v := pg_temp.toman('sites', 'update|no key update|share|key share', array['private.site_rows_lock']);
+  r := pg_temp.t(r, 'S12 C119 detecta a quien toma un sitio por su cuenta  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_sitio');
+  v := pg_temp.toman('profiles', 'update', '{}') || ' / ' || pg_temp.toman('companies', 'update', '{}');
+  r := pg_temp.t(r, 'S12 C119 detecta el "for update" sobre una persona y sobre una empresa  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_persona / private.zz_toma_empresa');
+  -- C120: sin cada paso, o con el candado después de la fila, la comprobación se pone en rojo.
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'temp_assign_tick';
+  r := pg_temp.t(r, 'S12 C120 detecta si al reloj le falta un paso, si el candado espera o si cambian de orden',
+    not pg_temp.pasos(replace(w, 'cover_lock(t.site_id, false)', 'cover_lock(t.site_id, true)'))
+    and not pg_temp.pasos(replace(w, 'for update skip locked', 'for update'))
+    and not pg_temp.pasos(replace(w, 'private.guard_post_held(t.guard_id, t.site_id)', 'private.otra_cosa(t.guard_id)'))
+    and not pg_temp.pasos(regexp_replace(w, 'if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;', ''))
+    and not pg_temp.pasos(regexp_replace(w, '(if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;)(.*?for update skip locked;)', '\2 \1'))
+    and not pg_temp.pasos(replace(w, 'if not exists (select 1 from public.guard_temp_assignments o', 'if not exists (select 1 from public.guard_sites o')));
 
   raise exception E'\nINFORME:%', r;
 end $$;
