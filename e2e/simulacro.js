@@ -556,6 +556,54 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // Guarda que no está trabajando y no tiene ningún sitio (24 dic): antes su pánico se RECHAZABA. Ahora se acepta, va
+  // por la persona y primero es de monitoreo (docs/alertas-y-panico.md, N4 a N8).
+  await paso('10e. Guarda sin sitio y fuera de turno aprieta SOS: se acepta, suena a monitoreo como "pidió ayuda, no está de turno" y al supervisor no le suena', [mon, sup, adm], async () => {
+    await setup.reset(); // sin turnos en curso: con turno, su pánico sería el del sitio del turno
+    const [g] = await api.rest('admin', 'profiles?username=eq.e2eguarda&select=id');
+    const antes = await api.rest('admin', `guard_sites?guard_id=eq.${g.id}&active=eq.true&select=site_id,post_id`);
+    const p5 = api.uuid();
+    try {
+      // Con un puesto en la mano no se le puede quitar el sitio (N1): si quedó alguno de otra prueba, se cierra primero.
+      for (const a of antes) {
+        const v = await api.rpc('admin', 'duty_close_preview', { p_site: a.site_id, p_guard: g.id });
+        if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });
+      }
+      await api.rpc('admin', 'set_guard_sites', { p_guard: g.id, p_items: [] });
+      await irAInicio(sup);
+      // Su teléfono todavía recuerda el sitio anterior: lo manda, y el servidor no lo toma.
+      await api.rpc('guard', 'trigger_panic', { p_id: p5, p_site_id: api.SITE, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
+      const [fila] = await api.rest('admin', `panic_events?id=eq.${p5}&select=site_id,sender_role,supervisors_at,escalated_at`);
+      if (!fila) throw new Error('El pánico de un guarda sin sitio no quedó guardado');
+      if (fila.site_id) throw new Error('El pánico de un guarda sin sitio quedó amarrado a un sitio');
+      await ui.see(mon, /PIDIÓ AYUDA[\s\S]*E2E Guarda[\s\S]*No está de turno[\s\S]*ATENDIENDO/, { timeout: 45000 });
+      await ui.screenshot(mon, '10e-pidio-ayuda-monitoreo');
+      // El supervisor lo ve en la franja fija de arriba, pero no le suena ni le sale la alarma: primero es de monitoreo.
+      await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · No está de turno/, { timeout: 45000 });
+      await sup.page.waitForTimeout(45000);
+      const pantalla = await ui.text(sup);
+      if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
+        const e = new Error('Al supervisor le salió la alarma del SOS de un guarda fuera de turno habiendo alguien de monitoreo conectado');
+        e.screen = pantalla;
+        throw e;
+      }
+      await ui.screenshot(sup, '10e-pidio-ayuda-supervisor-solo-franja');
+      const [ahora] = await api.rest('admin', `panic_events?id=eq.${p5}&select=supervisors_at,escalated_at`);
+      if (ahora.supervisors_at || ahora.escalated_at) throw new Error('Con monitoreo mirando, el SOS les sonó a los supervisores o a la administración antes de los 5 minutos: ' + JSON.stringify(ahora));
+      // Monitoreo lo atiende y la administración cierra el caso.
+      await api.rpc('monitoreo', 'attend_panic', { p_id: p5 });
+      const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p5}&select=id,detail`);
+      if (!pa) throw new Error('El SOS del guarda sin sitio no tiene caso');
+      if (!/pidió ayuda, no está de turno/.test(String(pa.detail))) throw new Error('El caso no dice que el guarda no está de turno: ' + pa.detail);
+      await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS de un guarda fuera de turno' });
+      for (const per of [sup, mon, adm]) {
+        await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |PIDIÓ AYUDA|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+      }
+    } finally {
+      await api.rpc('admin', 'set_guard_sites', { p_guard: g.id, p_items: antes.map((a) => ({ site_id: a.site_id, post_id: a.post_id })) });
+    }
+  });
+
   // ---------- Lista de Sitios y mapa (diseño 2026-12-12) ----------
   await paso('11. Administrador: lista de Sitios en tarjetas y Mapa con resumen y "Compartir ubicación"', [adm], async () => {
     await irAInicio(adm);
@@ -659,6 +707,9 @@ async function escribir(p, textoNota) {
       await verRefrescando(adm, /Puesto sin guarda/);
       await ui.screenshot(adm, '13b-puesto-sin-guarda-admin');
     } finally {
+      // Si el paso falló antes de cerrar el turno: con el puesto en la mano no se le quita el sitio ni se apaga (N1).
+      const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
+      if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });
       await setup.reset();
       await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
       await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
