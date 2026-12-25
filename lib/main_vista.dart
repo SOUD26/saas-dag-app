@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -10,8 +12,17 @@ import 'vista/vista_pantalla.dart';
 /// la conocen. La publica `.github/workflows/vista.yml` en su propia dirección.
 void main() {
   WidgetsFlutterBinding.ensureInitialized().ensureSemantics(); // para lectores de pantalla desde el inicio
-  runApp(VistaApp(estado: VistaEstado(servidor: ServidorVista())));
+  final estado = VistaEstado(servidor: ServidorVista());
+  runApp(VistaApp(estado: estado));
+  unawaited(estado.abrir());
 }
+
+/// El de la app, sin la separación entre letras que trae Material: el diseño se hizo sin ella.
+final _tema = () {
+  final t = buildTheme(), letras = Typography.material2021();
+  TextTheme junta(TextTheme x) => x.apply(letterSpacingFactor: 0);
+  return t.copyWith(typography: letras.copyWith(englishLike: junta(letras.englishLike), dense: junta(letras.dense), tall: junta(letras.tall)));
+}();
 
 class VistaApp extends StatelessWidget {
   const VistaApp({super.key, required this.estado});
@@ -21,7 +32,7 @@ class VistaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'SaaS-DAG, vista de prueba',
         debugShowCheckedModeBanner: false,
-        theme: buildTheme(), // siempre en claro, aunque el teléfono esté en oscuro (Isaac, 2026-12-25)
+        theme: _tema, // siempre en claro, aunque el teléfono esté en oscuro (Isaac, 2026-12-25)
         locale: const Locale('es'),
         supportedLocales: const [Locale('es')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,

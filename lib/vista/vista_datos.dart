@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Color;
 
@@ -9,12 +10,11 @@ import '../auth/session_guard.dart';
 import '../models/profile.dart';
 import '../screens/supervisor/site_board.dart';
 import '../supabase.dart';
-import '../util/clock.dart';
 import '../util/run_once.dart';
 import '../widgets/load_state.dart' show PartResult, loadPart;
-import 'muestra.dart';
 import 'solo_mirar.dart';
 import 'vista_fotos.dart' show FotoNoEsta;
+import 'vista_modelo.dart';
 
 // Lo único de la vista de prueba que habla con el servidor o conoce los nombres de sus campos. Si una respuesta cambia, se
 // corrige aquí y en ningún otro archivo de `lib/vista/` (docs/disenos/vista-de-prueba.md, punto 3).
@@ -25,6 +25,9 @@ typedef Fila = Map<String, dynamic>;
 
 DateTime? _hora(Object? v) => DateTime.tryParse('${v ?? ''}')?.toLocal();
 const kDiasDeIncidentes = Duration(days: 30);
+
+/// La empresa Demo de staging, donde todo es inventado. Solo en ella se enseña lo de muestra de un modelo.
+const kEmpresaDemo = 'de300000-0000-4000-8000-000000000001';
 
 double? _num(Object? v) => (v as num?)?.toDouble();
 List<Fila> _filas(Object? v) => [for (final x in (v as List? ?? const [])) Fila.from(x as Map)];
@@ -79,25 +82,65 @@ class GuardaVista {
   String get id => '${_f['guard_id']}';
   String get nombre => (_f['name'] as String?) ?? 'Guarda';
   String get puesto => (_f['post'] as String?) ?? 'Puesto';
+  String? get puestoId => _f['post_id'] as String?;
   DateTime? get desde => _hora(_f['since']);
   DateTime? get turnoEmpieza => _hora(_turno['starts_at']);
   DateTime? get turnoTermina => _hora(_turno['ends_at']);
+
+  /// Cuándo termina su último turno seguido: en una estadía de varios días no es el de hoy.
+  DateTime? get estadiaTermina => _hora(_turno['block_end']) ?? turnoTermina;
+  bool get esEstadia => (_turno['block_days'] as num? ?? 1) > 1;
   String? get relevo => _relevo['name'] as String?;
   DateTime? get relevoEmpieza => _hora(_relevo['starts_at']);
   bool get cubriendo => _cubre != null;
   String? get cubreA => _cubre?['for_name'] as String?;
 }
 
+/// El modelo 3D de un sitio, y con qué versión de su fila se leyó.
+class ModeloDe {
+  const ModeloDe({this.cambio, this.modelo, this.falla});
+  final String? cambio; // `updated_at` del sitio
+  final ModeloSitio? modelo;
+  final FallaModelo? falla;
+}
+
 /// Un sitio con lo que el servidor contesta de él.
 class SitioVista {
-  SitioVista(this._f, {Fila? lugar})
+  /// Con [muestra], el sitio suma los avisos inventados de quienes están en esos puestos: aquí, una vez, para que la lista, el letrero
+  /// y las fichas digan lo mismo. El color y el orden los sigue decidiendo `SiteLevels`.
+  factory SitioVista(Fila f, {Fila? lugar, ModeloDe modelo = const ModeloDe()}) {
+    final muestra = modelo.modelo?.muestra;
+    final avisos = [
+      for (final g in _filas(f['on_duty']))
+        if (muestra?.puestos[g['post']]?.aviso case final a?) a,
+    ];
+    if (avisos.isEmpty) return SitioVista._(f, f, lugar, modelo, muestra);
+    num mas(String k, num n) => (f[k] as num? ?? 0) + n;
+    final con = {
+      ...f,
+      'pending_alerts': mas('pending_alerts', avisos.length),
+      'unanswered': mas('unanswered', avisos.length),
+      'unanswered_min': f['unanswered_min'] ?? avisos.first.minutos,
+    };
+    return SitioVista._(con, f, lugar, modelo, muestra);
+  }
+
+  SitioVista._(this._f, this._real, Fila? lugar, this._modelo, this.muestra)
       : _lugar = lugar,
         lat = _num(lugar?['lat']),
         lng = _num(lugar?['lng']),
         radio = _num(lugar?['radius_m']) ?? 100;
 
   final Fila _f;
+  final Fila _real; // sin lo de muestra
   final Fila? _lugar;
+  final ModeloDe _modelo;
+  ModeloSitio? get modelo => _modelo.modelo;
+  FallaModelo? get falla => _modelo.falla;
+
+  /// Lo inventado de este sitio. Nulo fuera de la empresa Demo, aunque su modelo lo traiga.
+  final MuestraSitio? muestra;
+  PuestoDeMuestra? muestraDe(GuardaVista g) => muestra?.puestos[g.puesto];
   final double? lat;
   final double? lng;
   final double radio;
@@ -107,16 +150,26 @@ class SitioVista {
   String? get direccion => _f['address'] as String?;
   bool get enMapa => lat != null && lng != null;
 
-  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos hay, en corto:
-  /// en el teléfono el letrero no puede ser más ancho que su sitio.
-  /// Un sitio sin confirmar dice eso y nada más.
-  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel != SiteLevel.ok ? palabra : guardas.isEmpty ? cuantos : '${guardas.length} de turno');
+  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos puestos tienen
+  /// guarda. Un sitio sin confirmar dice eso y nada más.
+  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel != SiteLevel.ok ? palabra : cuantos);
+
+  /// Un aviso inventado nunca se cuenta como verdadero: esto va pegado a la cuenta en todo lugar que la dice.
+  String get _cuantasDeMuestra => switch (alertas - alertasReales) { 0 => '', final n when alertasReales == 0 && n > 0 => ' (de muestra)', final n => ' ($n de muestra)' };
 
   int get alertas => (_f['pending_alerts'] as num?)?.toInt() ?? 0;
-  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}';
+  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
+  String get abiertas => alertas == 0 ? 'Ninguna' : '$alertas abierta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
 
-  /// Nunca "de cuántos": el servidor manda los puestos, no los guardas que hacen falta, y un puesto puede pedir dos.
-  String get cuantos => guardas.isEmpty ? 'Nadie de turno' : '${guardas.length} guarda${guardas.length == 1 ? '' : 's'} de turno';
+  /// En cuántos puestos hay alguien. Uno que está fuera del suyo no cuenta.
+  int get cubiertos => {for (final g in guardas) if (muestraDe(g)?.aviso == null) g.puestoId ?? g.puesto}.length;
+  String get cuantos => puestos == 0 && guardas.isEmpty ? 'Sin puestos' : '$cubiertos de ${math.max(puestos, cubiertos)}';
+
+  /// Sus alertas de la base, sin las de muestra.
+  int get alertasReales => (_real['pending_alerts'] as num?)?.toInt() ?? 0;
+  String? get avisosReales => alertasReales == 0 ? null : '$alertasReales alerta${alertasReales == 1 ? '' : 's'}';
+  SiteLevel get nivelReal => SiteLevels.of(_real);
+  String get detalleReal => SiteLevels.label(_real, nivelReal);
 
   SiteLevel get nivel => SiteLevels.of(_f);
   String get palabra => SiteLevels.word(nivel);
@@ -143,23 +196,20 @@ class SitioVista {
   static int comparar(SitioVista a, SitioVista b) => SiteLevels.compare(a._f, b._f);
 }
 
-/// Último reporte del teléfono de un guarda (`site_guard_presence`, hasta 24 h). Siempre en pasado y con su hora: la vista no
-/// decide cuánto es "reciente".
+/// Último reporte del teléfono de un guarda (`site_guard_presence`, hasta 24 h). La vista dice cuánto hace y no decide cuánto es
+/// "reciente".
 class ReporteVista {
   ReporteVista(this._f);
   final Fila _f;
   String get guardaId => '${_f['guard_id']}';
 
-  String get texto {
-    final a = _hora(_f['seen_at']);
-    final m = (_f['distance_m'] as num?)?.round();
-    final donde = switch (_f['inside_site']) {
-      true => 'dentro del sitio${m == null ? '' : ', a $m m del centro'}',
-      false => 'fuera del sitio${m == null ? '' : ', a $m m del centro'}',
-      _ => 'sin ubicación',
-    };
-    return 'Último reporte ${a == null ? '' : fmtWhen(a)}: $donde.';
-  }
+  /// Solo si lo último que dijo su teléfono es que está fuera del sitio.
+  bool get fuera => _f['inside_site'] == false;
+  bool get dentro => _f['inside_site'] == true;
+  DateTime? get hora => _hora(_f['seen_at']);
+  int? get bateria => (_f['battery'] as num?)?.toInt();
+  bool get cargando => _f['charging'] == true;
+  int? get metros => (_f['distance_m'] as num?)?.round();
 
   static const sinReporte = 'Sin reportes en las últimas 24 horas.';
 }
@@ -176,12 +226,13 @@ class EnCaminoVista {
 
 /// Punto de ronda, o lectura de su QR: lo único con una coordenada propia dentro del sitio.
 class PuntoVista {
-  PuntoVista({required this.nombre, required this.lat, required this.lng, this.leido, this.guardaId});
+  PuntoVista({required this.nombre, required this.lat, required this.lng, this.leido, this.guardaId, this.puestoId});
   final String nombre;
   final double lat;
   final double lng;
   final DateTime? leido;
   final String? guardaId;
+  final String? puestoId; // de qué puesto es el punto
 }
 
 /// Un incidente de la bitácora del sitio: el que se reportó como tal, o una novedad que alguien convirtió en incidente.
@@ -251,6 +302,7 @@ class FichaVista {
 
   /// Las lecturas de QR de 24 h, de la más nueva a la más vieja.
   final List<PuntoVista> leidas;
+  List<PuntoVista> puntosDe(GuardaVista g) => [for (final p in puntos) if (p.puestoId != null && p.puestoId == g.puestoId) p];
   List<PuntoVista> leidasDe(String guarda) => [for (final l in leidas) if (l.guardaId == guarda) l];
 
   /// La última de cada guarda.
@@ -260,8 +312,7 @@ class FichaVista {
   }();
 }
 
-/// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]) o los datos de ejemplo (`ejemplo.dart`), con la
-/// misma forma: de ahí en adelante todo pasa por el mismo código.
+/// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]); en las pruebas, una fuente con la misma forma.
 abstract class FuenteVista {
   Future<Fila?> quien();
   Future<List<Fila>> empresas();
@@ -280,8 +331,8 @@ abstract class FuenteVista {
   /// contestó.
   Future<Uint8List> foto(String ruta);
 
-  /// Lo que la base todavía no guarda. Solo el ejemplo lo trae.
-  MuestraVista? get muestra;
+  /// El modelo de esos sitios: `id`, `updated_at` y `modelo` (nulo si no tiene).
+  Future<List<Fila>> modelos(Set<String> ids);
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -303,15 +354,54 @@ class VistaDatos {
     final por = lugares.ok
         ? {for (final l in lugares.or(const [])) '${l['id']}': l}
         : {for (final s in antes) if (s._lugar != null) s.id: s._lugar};
-    final lista = [
+    // Al administrador y al supervisor también les vienen los sitios apagados: no se vigilan.
+    final suyos = [
       for (final s in t.sites)
-        if (empresa == null || por['${s['id']}']?['company_id'] == empresa) SitioVista(s, lugar: por['${s['id']}']),
+        if (s['active'] != false && (empresa == null || por['${s['id']}']?['company_id'] == empresa)) s,
+    ];
+    final modelos = await _modelos([for (final s in suyos) '${s['id']}'], por, {for (final s in antes) s.id: s._modelo});
+    final lista = [
+      for (final s in suyos) SitioVista(s, lugar: por['${s['id']}'], modelo: modelos['${s['id']}'] ?? const ModeloDe()),
     ]..sort(SitioVista.comparar);
     return (sitios: lista, completo: t.complete, conLugares: lugares.ok);
   }
 
+  /// Pide el modelo solo de los sitios cuya fila cambió, o que no se pudo leer la vez pasada. Un sitio grande pesa unos 40 KB.
+  Future<Map<String, ModeloDe>> _modelos(List<String> sitios, Map<String, Fila?> lugares, Map<String, ModeloDe> antes) async {
+    String? cambio(String id) => lugares[id]?['updated_at'] as String?;
+    final pedir = {
+      for (final id in sitios)
+        if (cambio(id) != null && (antes[id]?.cambio != cambio(id) || antes[id]?.falla == FallaModelo.noCargo)) id,
+    };
+    if (pedir.isEmpty) return antes;
+    final r = await loadPart(fuente.modelos(pedir));
+    final filas = {for (final f in r.or(const [])) '${f['id']}': f};
+    return {
+      ...antes,
+      for (final id in pedir) id: r.ok ? _leerModelo(filas[id], cambio(id), antes[id], demo: lugares[id]?['company_id'] == kEmpresaDemo) : ModeloDe(modelo: antes[id]?.modelo, falla: FallaModelo.noCargo),
+    };
+  }
+
+  static ModeloDe _leerModelo(Fila? f, String? cambio, ModeloDe? antes, {required bool demo}) {
+    try {
+      final m = ModeloSitio.leer(f?['modelo'], demo: demo);
+      final tenia = antes?.modelo != null || antes?.falla == FallaModelo.borrado;
+      return ModeloDe(cambio: cambio, modelo: m, falla: m == null && tenia ? FallaModelo.borrado : null);
+    } on ModeloMalo catch (e) {
+      return ModeloDe(cambio: cambio, falla: e.falla);
+    }
+  }
+
+  /// La escena no pudo dibujar un modelo aceptado: se suelta, y la ficha deja de usarlo también. Se vuelve a leer si el sitio cambia.
+  List<SitioVista> sinModelo(List<SitioVista> sitios, String id) => [
+        for (final s in sitios)
+          s.id == id && s.modelo != null
+              ? SitioVista(s._real, lugar: s._lugar, modelo: ModeloDe(cambio: s._modelo.cambio, falla: FallaModelo.incompleto))
+              : s,
+      ];
+
   /// La carga falló: lo que se veía se conserva, pero ningún sitio queda en verde.
-  void sinConfirmar(List<SitioVista> sitios) => markUnsure([for (final s in sitios) s._f]);
+  void sinConfirmar(List<SitioVista> sitios) => markUnsure([for (final s in sitios) ...{s._f, s._real}]);
 
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
   /// [deTurno]: quiénes están de turno en el sitio.
@@ -367,7 +457,7 @@ class VistaDatos {
   static List<PuntoVista> _puntos(List<Fila> filas) => [
         for (final f in filas)
           if (f['lat'] != null && f['lng'] != null)
-            PuntoVista(nombre: '${f['name']}', lat: _num(f['lat'])!, lng: _num(f['lng'])!),
+            PuntoVista(nombre: '${f['name']}', lat: _num(f['lat'])!, lng: _num(f['lng'])!, puestoId: f['post_id'] as String?),
       ];
 
   static List<PuntoVista> _leidas(List<Fila> filas, Map<String, String> nombres) => [
@@ -393,8 +483,6 @@ class ServidorVista implements FuenteVista {
   final SoloMirar salida;
   final String llave;
 
-  @override
-  MuestraVista? get muestra => null;
   static bool _listo = false;
 
   /// Hay una sesión que nadie pidió cerrar: solo entonces su cierre es noticia. El aviso de la librería llega después de salir.
@@ -474,9 +562,14 @@ class ServidorVista implements FuenteVista {
 
   @override
   Future<List<Fila>> lugares(String? empresa) {
-    final q = supabase.from('sites').select('id, company_id, lat, lng, radius_m');
+    final q = supabase.from('sites').select('id, company_id, lat, lng, radius_m, updated_at');
     return runOnce((empresa == null ? q : q.eq('company_id', empresa)).order('id').limit(kMaxRows));
   }
+
+  /// Es el único renglón de `survey` que [SoloMirar] deja salir: ahí también están las respuestas de seguridad del levantamiento.
+  @override
+  Future<List<Fila>> modelos(Set<String> ids) =>
+      supabase.from('sites').select(kColumnasDelModelo).inFilter('id', [...ids]).limit(kMaxRows);
 
   @override
   Future<List<Fila>> reportes(String sitio) async =>
@@ -488,7 +581,7 @@ class ServidorVista implements FuenteVista {
   @override
   Future<List<Fila>> puntos(String sitio) => supabase
       .from('patrol_points')
-      .select('id, name, lat, lng')
+      .select('id, name, post_id, lat, lng')
       .eq('site_id', sitio)
       .eq('active', true)
       .order('sort_order')
@@ -540,7 +633,7 @@ class ServidorVista implements FuenteVista {
   }
 }
 
-/// Arma filas con la misma forma que las del servidor, para los datos de ejemplo y las pruebas. Está en este archivo para que
+/// Arma filas con la misma forma que las del servidor, para las pruebas. Está en este archivo para que
 /// los nombres de los campos se cambien en un solo lugar.
 abstract final class Respuesta {
   static String _iso(DateTime d) => d.toUtc().toIso8601String();
@@ -555,8 +648,9 @@ abstract final class Respuesta {
 
   static Fila empresa(String id, String nombre, {String horas = '12h'}) => {'id': id, 'name': nombre, 'time_format': horas};
 
-  static Fila lugar(String sitio, String empresa, double? lat, double? lng, {double radio = 100}) =>
-      {'id': sitio, 'company_id': empresa, 'lat': lat, 'lng': lng, 'radius_m': radio};
+  static Fila lugar(String sitio, String empresa, double? lat, double? lng, {double radio = 100, String cambio = '2027-01-01'}) =>
+      {'id': sitio, 'company_id': empresa, 'lat': lat, 'lng': lng, 'radius_m': radio, 'updated_at': cambio};
+  static Fila modelo(String sitio, Object? modelo, {String cambio = '2027-01-01'}) => {'id': sitio, 'updated_at': cambio, 'modelo': modelo};
 
   static Fila sitio(
     String id,
@@ -588,14 +682,20 @@ abstract final class Respuesta {
       };
 
   static Fila guarda(String id, String nombre, String puesto, DateTime desde,
-          {(DateTime, DateTime)? turno, (String, DateTime)? relevo, (String?, DateTime)? cubre}) =>
+          {(DateTime, DateTime)? turno, (DateTime, int)? estadia, (String, DateTime)? relevo, (String?, DateTime)? cubre}) =>
       {
         'guard_id': id,
         'name': nombre,
         'post': puesto,
+        'post_id': 'puesto-$puesto',
         'since': _iso(desde),
         'duty': {
-          'shift': turno == null ? null : {'starts_at': _iso(turno.$1), 'ends_at': _iso(turno.$2)},
+          'shift': turno == null ? null : {
+              'starts_at': _iso(turno.$1),
+              'ends_at': _iso(turno.$2),
+              'block_end': _iso(estadia?.$1 ?? turno.$2),
+              'block_days': estadia?.$2 ?? 1,
+            },
           'relief': relevo == null ? null : {'name': relevo.$1, 'starts_at': _iso(relevo.$2)},
           'covering': cubre == null ? null : {'for_name': cubre.$1, 'since': _iso(cubre.$2)},
         },
@@ -612,8 +712,8 @@ abstract final class Respuesta {
         'cover_arrived_at': cubreDesde == null ? null : _iso(cubreDesde),
       };
 
-  static Fila reporte(String guarda, DateTime hora, {bool? dentro, int? metros}) =>
-      {'guard_id': guarda, 'seen_at': _iso(hora), 'inside_site': dentro, 'distance_m': metros};
+  static Fila reporte(String guarda, DateTime hora, {bool? dentro, int? metros, int? bateria, bool cargando = false}) =>
+      {'guard_id': guarda, 'seen_at': _iso(hora), 'inside_site': dentro, 'distance_m': metros, 'battery': bateria, 'charging': cargando};
 
   static Fila relevos(String puesto, List<Fila> van) => {'post_name': puesto, 'going': van};
   static Fila va(String nombre, DateTime? llega, {bool tarde = false}) =>
@@ -623,7 +723,8 @@ abstract final class Respuesta {
       {'id': id, 'author_id': autor, 'happened_at': _iso(hora), 'body': texto, 'client_visible': cliente};
   static Fila ficha(String id, String? nombre, {String? foto}) => {'id': id, 'full_name': nombre, 'avatar_path': foto};
 
-  static Fila punto(String id, String nombre, double lat, double lng) => {'id': id, 'name': nombre, 'lat': lat, 'lng': lng};
+  static Fila punto(String id, String nombre, double lat, double lng, {String? puesto}) =>
+      {'id': id, 'name': nombre, 'post_id': puesto == null ? null : 'puesto-$puesto', 'lat': lat, 'lng': lng};
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
       {'guard_id': guarda, 'point_id': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
 }

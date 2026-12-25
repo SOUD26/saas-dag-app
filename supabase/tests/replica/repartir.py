@@ -23,6 +23,7 @@ CRUCE = "replica/cruce_a_la_vez.sh"
 NO_SON_PRUEBAS = {
     "replica/stubs.sql", "replica/correr_todo.sh", "replica/repartir_prueba.sh",
     "replica/guardar_hecho.sh",  # guarda el resultado de hecho_antes_y_despues.sql
+    "replica/demo-viva-2026-12-25.sql",  # de dónde parte demo_viva.sql
     "numeracion_casos_sin_bloqueo.sh",  # corre en su propio chequeo, numeracion-casos
 }
 AYUDAS = "dos_conexiones/comun/"

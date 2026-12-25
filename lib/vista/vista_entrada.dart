@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'vista_estado.dart';
 
-/// Todo lo que se ve antes del tablero: portada, entrada, espera, rechazo y fin.
+/// Todo lo que se ve antes del tablero: entrada, espera, rechazo y fin.
 class VistaPuerta extends StatelessWidget {
   const VistaPuerta({super.key, required this.estado});
   final VistaEstado estado;
@@ -22,32 +22,19 @@ class VistaPuerta extends StatelessWidget {
   static const _titulo = TextStyle(fontSize: 28, fontWeight: FontWeight.w700, height: 1.15);
   static const _texto = TextStyle(fontSize: 16, height: 1.45, color: AppColors.muted);
 
-  Widget get _ejemplo => FilledButton(onPressed: estado.verEjemplo, child: const Text('Ver con datos de ejemplo'));
-
   List<Widget> _partes() => switch (estado.paso) {
-        PasoVista.portada => [
-            const Text('Sus sitios en un mapa', style: _titulo),
-            const SizedBox(height: 12),
-            const Text('Así se vería la nueva pantalla de sitios, guardas y turnos. El ejemplo se abre sin cuenta.', style: _texto),
-            const SizedBox(height: 24),
-            _ejemplo,
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: estado.verStaging, child: const Text('Entrar a la base de pruebas')),
-          ],
         PasoVista.entrar => [_Formulario(estado: estado)],
         PasoVista.sinRespuesta => [
             Text(estado.mensaje ?? kSinRespuesta, style: _texto),
             const SizedBox(height: 20),
             FilledButton(onPressed: estado.reintentarEntrada, child: const Text('Reintentar')),
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: estado.verEjemplo, child: const Text('Ver con datos de ejemplo')),
+            OutlinedButton(onPressed: estado.salir, child: const Text('Entrar con otra cuenta')),
           ],
         PasoVista.rechazo => [
             Text(estado.mensaje ?? '', style: _texto),
             const SizedBox(height: 20),
-            _ejemplo,
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: estado.salir, child: const Text('Entrar con otra cuenta')),
+            FilledButton(onPressed: estado.salir, child: const Text('Entrar con otra cuenta')),
           ],
         PasoVista.termino => [
             const Text('La vista de prueba terminó. Use la app de siempre.', style: _titulo),
@@ -118,8 +105,6 @@ class _FormularioState extends State<_Formulario> {
         ],
         const SizedBox(height: 20),
         FilledButton(onPressed: e.ocupado ? null : _entrar, child: Text(e.ocupado ? 'Entrando…' : 'Entrar')),
-        const SizedBox(height: 12),
-        OutlinedButton(onPressed: e.verEjemplo, child: const Text('Ver con datos de ejemplo')),
       ]),
     );
   }
