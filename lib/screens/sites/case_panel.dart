@@ -562,9 +562,10 @@ class _CasePanelState extends State<CasePanel> {
 
   Future<bool> _openCase(BuildContext context) async {
     try {
-      final n = await supabase.rpc('alert_open_case', params: {'p_alert': widget.alertId});
+      // El servidor dice qué pasó: "Se abrió el caso #12." o, si otra persona llegó antes, quién lo abrió y a qué hora.
+      final r = (await supabase.rpc('alert_case_open', params: {'p_alert': widget.alertId})) as Map;
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Se abrió el caso #$n')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r['message'] as String), duration: const Duration(seconds: 6)));
       }
       return true;
     } catch (e) {

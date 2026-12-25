@@ -190,7 +190,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final place = pos.hasFix ? pos : await rememberedPlace();
     String text(bool queued) => panicSmsText(
           name: (me?['name'] as String?) ?? widget.profile.fullName,
-          site: (s.site?['name'] as String?) ?? (info['site_name'] as String?) ?? 'su sitio',
+          site: panicGuardPlace(chosen: s.site?['name'] as String?, info: info),
           start: start,
           queued: queued,
           pos: place,
@@ -216,7 +216,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final info = await PanicLane.remembered(uid);
     // Sin sitio elegido el pánico sale igual: el servidor lo pone en el sitio del guarda (`panic_site_for`).
     final siteId = (s.site?['site_id'] ?? info['site_id']) as String?;
-    final siteName = (s.site?['name'] ?? info['site_name'] ?? 'su sitio') as String;
+    final siteName = panicGuardPlace(chosen: s.site?['name'] as String?, info: info);
     final start = progress.value.pressedAt;
     final params = <String, dynamic>{
       'p_id': id,
@@ -1250,7 +1250,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           onRetry: _claimPhone);
     }
     if (s.sites.isEmpty) {
-      return _simple('No tiene sitio asignado', 'Llame a su supervisor para que lo asignen a un sitio.');
+      return _simple('No tiene sitio asignado',
+          'Llame a su supervisor para que lo asignen a un sitio. Si es una emergencia, el pánico funciona aquí.');
     }
     final site = s.site;
     if (site == null) {

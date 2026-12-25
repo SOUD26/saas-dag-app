@@ -78,7 +78,7 @@ begin
   perform pg_temp.como(sinsitio);
   v := pg_temp.code(format('select public.trigger_panic(%L, null)', gen_random_uuid()));
   reset role;
-  r := pg_temp.t(r, 'C3 guarda sin NINGÚN sitio asignado: rechazo claro (22023), no "no autorizado"  [' || v || ']', v = '22023');
+  r := pg_temp.t(r, 'C3 guarda sin NINGÚN sitio asignado: ya no se rechaza, va por la persona (regla N3)  [' || v || ']', v = 'sin error');
 
   -- ===== 2. El carril propio del teléfono (llave, sin sesión) =====
   r := pg_temp.t(r, 'L0 existen panic_lane, panic_lane_state y panic_lane_info',
