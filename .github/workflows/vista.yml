@@ -6,7 +6,7 @@ name: vista
 #   - app-login: lo mismo y, si todo pasa, publica en su propia dirección, https://saas-dag-vista.pages.dev
 on:
   pull_request:
-    paths: &rutas
+    paths:
       - 'lib/**'
       - 'vista_web/**'
       - 'test/vista/**'
@@ -18,7 +18,16 @@ on:
       - '.github/workflows/vista.yml'
   push:
     branches: [app-login]
-    paths: *rutas
+    paths: # las mismas de arriba
+      - 'lib/**'
+      - 'vista_web/**'
+      - 'test/vista/**'
+      - 'e2e/vista*.js'
+      - 'e2e/package*.json'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'ci/vista.sh'
+      - '.github/workflows/vista.yml'
 
 permissions:
   contents: read
