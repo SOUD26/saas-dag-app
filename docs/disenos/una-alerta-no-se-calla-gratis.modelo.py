@@ -12,6 +12,7 @@ FILAS = {                       # minutos que suena cada paso antes de subir: su
     'roja': (8, 10), 'naranja': (16, 20),
     'guarda no responde': (2, 3),
     'tipo inventado': (5, 30),  # una fila más: nada de abajo la nombra
+    'todo en 60': (60, 60),     # lo más que deja poner la ficha del sitio
 }
 PROMESAS, RESOLVER = (1, 15, 45, 60), 15    # "voy" hasta 45 y llamada hasta 60; al llegar, 15 para resolver
 REABRE = 30                     # minutos que tarda en volver una alerta cerrada con el problema vivo
@@ -35,8 +36,8 @@ def peor(fila, oyen=(True, True, True), mas_tiempo_gratis=False, llegar_otra_vez
          cerrar_empieza_de_cero=False, ir_y_volver_empieza_de_cero=False,
          cambiar_de_hecho_empieza_de_cero=False):
     """Lo más tarde que puede sonarle a la administración. Estado: (paso, minutos para subir, minutos callada, ya llegó alguien,
-    cerrada). Si el hecho va y viene o cambia por otro del mismo problema, el paso y la promesa siguen: es dejar
-    pasar el minuto, no una jugada más."""
+    cerrada). Si el hecho va y viene en menos de 30 minutos o cambia por otro del mismo dueño, la alerta que sigue
+    hereda el paso, los minutos y la promesa: es dejar pasar el minuto, no una jugada más."""
     hecho, abierto = {}, set()
 
     def sube(paso, hora):       # la hora nueva solo existe si subió por pedir más tiempo
@@ -68,6 +69,8 @@ def peor(fila, oyen=(True, True, True), mas_tiempo_gratis=False, llegar_otra_vez
             return (paso, espera, hora - 1, llego, cerrada)
         if cerrada and cerrar_empieza_de_cero:
             return (primero, fila[primero], 0, False, False)
+        if cerrada:                 # vuelve con los minutos que ya llevaba; si le tocaba subir, sube uno
+            return (paso, espera - REABRE, 0, llego, False) if espera > REABRE else sube(paso, 0)
         if hora:
             return sube(paso, 0)
         return (paso, espera - 1, 0, llego, False) if espera > 1 else sube(paso, 0)
