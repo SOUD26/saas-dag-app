@@ -549,6 +549,30 @@ void main() {
     expect(t.takeException(), isNull);
     await cerrarVista(t, e);
   });
+
+  testWidgets('foto C11 si la base contestó y a la siguiente vez no, no sigue diciendo que no tiene foto', (t) async {
+    sitio('monitoreo');
+    fichas([ficha(ana, 'Ana')]);
+    final e = await abrir(t);
+    soloDice(t, 'No tiene foto. Pídale a la administración que la suba.');
+    Nube.caidas.add('rpc/person_photos');
+    await e.cargarYa(t);
+    soloDice(t, null);
+    expect(loEscrito(t), contains('No se pudo actualizar: las fotos.'));
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('foto C11 si faltan solo los nombres no dice que quien lo reportó no está de turno', (t) async {
+    sitio('company_admin');
+    fichas([ficha(ana, 'Ana')]);
+    Nube.respuestas['site_log'] = [Respuesta.incidente('i', beto, hace(const Duration(hours: 1)), 'Portón abierto')];
+    final buena = Nube.respuestas['profiles'] as Function;
+    Nube.respuestas['profiles'] = (http.Request q) => '${q.url.queryParameters['select']}'.contains('role') ? buena(q) : http.Response('{}', 500);
+    final e = await abrir(t, guarda: null);
+    expect(find.text('Portón abierto'), findsOneWidget);
+    expect(find.text('Quien lo reportó no está de turno aquí ahora'), findsNothing);
+    await cerrarVista(t, e);
+  });
 }
 
 extension on VistaEstado {
