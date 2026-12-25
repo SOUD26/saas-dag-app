@@ -34,7 +34,7 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
             : uno.guardas.isEmpty
                 ? 'Nadie de turno'
                 : 'Toque un guarda',
-    'textoFila': 'De turno. No se sabe en qué punto están',
+    'textoFila': 'Los guardas van en fila, afuera: no se sabe en qué punto están.',
     'sitios': [
       for (final x in e.sitios)
         {

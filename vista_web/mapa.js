@@ -11,6 +11,7 @@ const SUELO = .82, INCLINA = .94;
 const FILA = 13.1; // delante de la base: ahí se forman los guardas de los que no se sabe el punto
 const GUARDA_M = 3, GUARDA_PX = 14; // alto de un guarda: en metros (una persona y su casco no se verían a 1.75) y lo menos que se ve
 const DEDOS_GIRO = .14; // radianes: menos que esto es un temblor, no un giro
+const GRUESO = 2.6; // de los terrenos del sitio grande, en sus propias unidades
 const PANEL = 350; // en PC, lo que ocupa la ficha a la derecha: el encuadre cuenta con ella
 const VISTA = .4618; // alto que se ve, por cada unidad de distancia
 
@@ -228,14 +229,14 @@ export function crear(caja, avisar, alFallar) {
     solo(repetir(g, G.arbol, M.arbol, arboles.map(([x, z], i) => [[x, SUELO + 1.7 * k, z], [(.95 + (i % 3) * .12) * k, (1.25 + (i % 4) * .12) * k, (.95 + (i % 3) * .12) * k]])), 'lado');
     repetir(g, G.cubo, M.techo, arboles.map(([x, z]) => [[x, SUELO + .4 * k, z], [.2 * k, .9 * k, .2 * k]]));
     (m.terrenos ?? []).forEach((t, i) => {
-      const q = new X.Mesh(suya(levantar([{ p: t, y0: 0, y1: SUELO + .002 }])), i === 1 ? M.lote2Doble : M.loteDoble);
-      q.receiveShadow = q.castShadow = true;
+      const q = new X.Mesh(suya(levantar([{ p: t, y0: SUELO - GRUESO * k, y1: SUELO + .002 }])), i === 1 ? M.lote2Doble : M.loteDoble);
+      q.receiveShadow = true;
       g.add(q);
     });
     if (m.fuera) {
       const l = m.fuera.flatMap((c) => c.slice(1).map((b, i) => {
         const a = c[i], w = 4 * k, largo = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        return [[(a[0] + b[0]) / 2, .02, (a[1] + b[1]) / 2], [largo + w, .02, w], -Math.atan2(b[1] - a[1], b[0] - a[0])];
+        return [[(a[0] + b[0]) / 2, SUELO - GRUESO * k + .01, (a[1] + b[1]) / 2], [largo + w, .02, w], -Math.atan2(b[1] - a[1], b[0] - a[0])];
       }));
       repetir(g, G.cubo, M.via, l).userData.soloAbierto = true;
     }
@@ -294,10 +295,11 @@ export function crear(caja, avisar, alFallar) {
     if (quitado || mia !== tanda || base.get(s.id) !== b) return; // otra empresa, o el sitio ya no está
     try {
       if (p) {
-        const u = porMetro(s), g = b.grupo, poner = (formas, material) => {
+        const u = porMetro(s), g = b.grupo, poner = (formas, material, sombra = false) => {
           if (!formas.length) return;
           const m = new X.Mesh(suya(levantar(formas)), material);
-          m.castShadow = m.receiveShadow = true;
+          m.receiveShadow = true;
+          m.castShadow = sombra; // lo plano no da sombra: sobre sí mismo saldría a rayas
           g.add(m);
         };
         const llano = (alto) => (q) => ({ p: q, y0: SUELO, y1: SUELO + alto });
@@ -307,7 +309,7 @@ export function crear(caja, avisar, alFallar) {
           const dx = z[0] - a[0], dz = z[1] - a[1], l = Math.hypot(dx, dz) || 1, w = Math.max(ancho, .22) / 2, nx = (-dz / l) * w, nz = (dx / l) * w;
           return { p: [[a[0] + nx, a[1] + nz], [z[0] + nx, z[1] + nz], [z[0] - nx, z[1] - nz], [a[0] - nx, a[1] - nz]], y0: SUELO, y1: SUELO + .08 };
         }), M.viaPublica);
-        poner(p.edificios.map((e) => ({ p: e.p, y0: SUELO + e.desde * u, y1: SUELO + Math.max(e.alto * u * 1.5, .3) })), M.publico);
+        poner(p.edificios.map((e) => ({ p: e.p, y0: SUELO + e.desde * u, y1: SUELO + Math.max(e.alto * u * 1.5, .3) })), M.publico, true);
       }
       b.publico = !p ? 'caido' : p.edificios.length ? 'listo' : 'vacio';
     } catch (e) {
@@ -342,7 +344,8 @@ export function crear(caja, avisar, alFallar) {
   /** Alto de un guarda en su maqueta: a su escala, salvo que a esta distancia no se alcanzara a ver. */
   const altoGuarda = (s) => {
     const m = MAQUETAS[s.maqueta];
-    return m && !m.grande ? 1 : Math.min(1, Math.max(GUARDA_M * (m ? m.grande / 3 : porMetro(s)), GUARDA_PX / ojo.esc));
+    // En la fila de afuera no hay escala que respetar: no es parte del mapa.
+    return !m || !m.grande ? 1 : Math.min(1, Math.max(GUARDA_M * m.grande / 3, GUARDA_PX / ojo.esc));
   };
   let escalados = 0;
   function escalar() {
@@ -453,6 +456,7 @@ export function crear(caja, avisar, alFallar) {
       } else if (o.userData.deLado) { o.material = o.userData.deLado; delete o.userData.deLado; }
     });
     suelo3d.visible = !arriba;
+    suelo3d.position.y = grande() ? SUELO - GRUESO * grande() : 0; // el sitio grande va a ras del suelo, sin su base
   }
 
   // ---------- cámara ----------
@@ -478,9 +482,11 @@ export function crear(caja, avisar, alFallar) {
 
   /** Medio ancho y medio fondo de todas las maquetas juntas. */
   let campo = [24, 37];
+  /** Alto que ocupa el aviso de arriba en el teléfono cuando hay sitios de verdad (llega después que el encuadre). */
+  const deNota = () => (datos.pc || datos.sitios.every((s) => s.maqueta) ? 0 : 66);
   /** Cuánto hay que alejarse para que quepan, con sus letreros. */
   const cabe = ([a, b], az) => {
-    const s = Math.abs(Math.sin(az)), c = Math.abs(Math.cos(az)), pc = datos.pc, margen = pc ? 90 : 86, h = Math.max(200, alto());
+    const s = Math.abs(Math.sin(az)), c = Math.abs(Math.cos(az)), pc = datos.pc, margen = pc ? 90 : 86 + deNota(), h = Math.max(200, alto());
     const libre = Math.max(80, pc ? ancho() + PANEL - 390 : ancho() - 16) / (h - margen);
     return (Math.max((a * s + b * c) * .59 + (pc ? 11 : 6) * .41, (a * c + b * s) / libre) / .2309) * (h / (h - margen));
   };
@@ -502,7 +508,10 @@ export function crear(caja, avisar, alFallar) {
   /** Dónde poner la cámara según lo que está elegido. */
   function meta() {
     const s = elegido(), pc = datos.pc, w = ancho(), h = alto(), asp = w / h, util = pc ? w - 20 : w;
-    if (!s) return { x: 0, z: 0, alto: arriba ? 0 : pc ? 3.5 : 1, d: arriba ? Math.max(campo[1] * 2 + (pc ? 14 : 18), (campo[0] * 2 + (pc ? 6 : 4)) / (util / h)) / VISTA : cabe(campo, ojo.az) };
+    if (!s) {
+      const d = arriba ? Math.max(campo[1] * 2 + (pc ? 14 : 18), (campo[0] * 2 + (pc ? 6 : 4)) / (util / h)) / VISTA : cabe(campo, ojo.az);
+      return { x: 0, z: 0, alto: arriba ? 0 : (pc ? 3.5 : 1) + (deNota() / 2 / h) * d * VISTA, d };
+    }
     const o = base.get(s.id).todo.position, m = MAQUETAS[s.maqueta], k = m?.grande;
     if (k) {
       const p = parte(s, m), va = (x, z, d) => ({ x: o.x + x * k, z: o.z + z * k, d: d * k, alto: SUELO });
@@ -515,10 +524,11 @@ export function crear(caja, avisar, alFallar) {
       const a = (pc ? w - 80 : w) / h;
       return va(p[0], p[1], Math.max(arriba ? p[3] + 46 : p[3] * .62 + 34, (p[2] + (pc ? 34 : 64)) / a) / VISTA);
     }
-    if (arriba) { const n = pc ? 24 : 29; return { x: o.x, z: o.z - (pc ? 1 : 0), alto: 0, d: Math.max(n, n / Math.min(1, ((pc ? w + PANEL : w) / h) * (pc ? .62 : 1))) / VISTA }; }
+    if (arriba) { const n = pc ? (m ? 24 : 27) : 29; return { x: o.x, z: o.z - (pc ? 1 : 0), alto: 0, d: Math.max(n, n / Math.min(1, ((pc ? w + PANEL : w) / h) * (pc ? .62 : 1))) / VISTA }; }
     const i = s.guardas.findIndex((g) => g.id === datos.guarda), g = s.guardas[i], q = g && m ? lugares(s)[i] : null;
     if (q && !m.rondas?.[g.puesto]) return { x: o.x + q[0], z: o.z + q[1], alto: 1.5, d: 34 * ajuste() ** .8 };
-    return { x: o.x, z: o.z, alto: 1.5, d: 118 * ajuste() ** .92 };
+    if (!m) return { x: o.x, z: o.z + 1, alto: 1.5 + deNota() / 40, d: 70 * ajuste() }; // con la fila de guardas
+    return { x: o.x, z: o.z, alto: 1.5, d: 62 * ajuste() };
   }
   /** Cuánto falta de ancho para que quepa una base: 1 si sobra. */
   const ajuste = () => Math.max(1, alto() / Math.max(120, datos.pc ? ancho() - 80 : ancho()));
@@ -645,7 +655,6 @@ export function crear(caja, avisar, alFallar) {
         e.setAttribute('aria-pressed', g.id === datos.guarda);
         poner(e, `g${g.id}`, 'letrero', p.x + b.lugares[i][0], g3(m ? (g.aviso ? 2.6 : 1.9) : SUELO), p.z + b.lugares[i][1], { evita: !m, de: m ? null : uno, sube: m?.grande ? 10 : 0 });
       });
-      if (b.fila) poner(el('div', 'vm-fila', datos.textoFila), 'fila', 'debajo', p.x, SUELO - .6, p.z + FILA + 1.3, { evita: true });
       datos.lecturas.forEach((l, i) => {
         const q = enBase(uno, l);
         if (!q) return;
@@ -674,7 +683,7 @@ export function crear(caja, avisar, alFallar) {
         e.setAttribute('aria-label', c.nombre);
         e.setAttribute('aria-pressed', sel);
         // De lejos, en el sitio grande, solo se leen las fases.
-        const lejos = m.grande && !sel ? (cam ? (datos.pc ? Infinity : 520) : i ? 330 : Infinity) * m.grande : Infinity;
+        const lejos = m.grande && !sel ? (!cam && i ? 330 : datos.pc ? Infinity : 520) * m.grande : Infinity;
         poner(e, `m${i}`, cam ? 'centro' : 'puerta', p.x + c.x, g3(cam ? 3.1 : .9), p.z + c.z, { lejos });
       });
     }
@@ -706,8 +715,7 @@ export function crear(caja, avisar, alFallar) {
       let sitios;
       if (r.como === 'centro') sitios = [[px - w / 2, py - h / 2]];
       else if (r.como === 'puerta') sitios = [[dentroDe(px - w / 2, 4, W - w - 4), py + 10]];
-      else if (r.como === 'debajo') sitios = [ajusta([px - w / 2, py + 8])];
-      else if (r.como === 'lado') sitios = [[px + 14, py - h / 2], [px - w - 14, py - h / 2]].map(ajusta);
+      else if (r.como === 'lado') sitios = [[px + 20, py - h / 2], [px - w - 20, py - h / 2]].map(ajusta); // al lado del número de su punto
       else {
         let y = py - h;
         // El nombre del guarda no tapa los números de su recorrido.
@@ -717,7 +725,7 @@ export function crear(caja, avisar, alFallar) {
         }
         sitios = [[px - w / 2, y]];
         if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], [px - w / 2, py + 34], [px - w / 2, py - 2 * h - 6], [px - w / 2, py + 40 + h]);
-        if (r.pie) { const [qx, qy] = enPantalla(...r.pie); sitios.push([qx - w / 2, qy - h / 2]); }
+        if (r.pie) { const [qx, qy] = enPantalla(...r.pie); sitios.push([qx - w / 2, qy - h / 2], [qx - w / 2, qy - h - 12]); }
         sitios = sitios.map(ajusta);
       }
       // Si no hay hueco del todo libre, un nombre puede tapar un número, pero nunca otro nombre.
@@ -734,6 +742,7 @@ export function crear(caja, avisar, alFallar) {
     const publicos = vistos().some((q) => ['listo', 'vacio'].includes(base.get(q.id).publico));
     credito.hidden = !publicos;
     nota.textContent = { listo: NOTA_PUBLICO, vacio: NOTA_VACIO, caido: NOTA_CAIDO }[b?.publico] ?? s?.nota ?? (!s && publicos ? NOTA_PUBLICO : '');
+    if (b?.fila) nota.textContent = `${nota.textContent} ${datos.textoFila}`.trim();
     nota.hidden = !nota.textContent;
   }
 
@@ -781,7 +790,7 @@ export function crear(caja, avisar, alFallar) {
   }
   /** En el teléfono, el sitio grande se recorre por zonas. */
   function ponerZonas() {
-    const m = MAQUETAS[elegido()?.maqueta], hay = !datos.pc && !!m?.zonas, activa = datos.guarda != null || datos.marca != null || movido ? -1 : zona;
+    const m = MAQUETAS[elegido()?.maqueta], hay = !datos.pc && !!m?.zonas, activa = zona && (datos.guarda != null || datos.marca != null || movido) ? -1 : zona;
     chips.hidden = !hay;
     raiz.classList.toggle('vm-con-zonas', hay);
     if (!hay) return;
@@ -927,7 +936,6 @@ export function crear(caja, avisar, alFallar) {
     raiz.classList.toggle('vm-completo', datos.completo);
     raiz.classList.toggle('vm-pc', datos.pc);
     hoja.classList.toggle('vm-al-lado', datos.pc);
-    hoja.hidden = datos.pc && datos.completo && datos.guarda == null && datos.marca == null;
     // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
     raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     mandos.completo.setAttribute('aria-label', datos.completo ? 'Salir del mapa completo' : 'Ver el mapa completo');

@@ -9,86 +9,119 @@ La vista tenía que enseñar el diseño del boceto para juzgarlo, y enseña otro
 Ninguna: cambia el dibujo; quién está, qué urge, su color y su palabra los siguen decidiendo las dueñas de hoy.
 
 ## Cómo se ve
-**1. Todos los sitios.** Cada sitio es una maqueta sobre su base de esquinas redondas, todas del mismo tamaño y en cuadrícula, en el orden de la lista (los que urgen primero). No es un mapa: no dice qué sitio queda cerca de cuál. Encima, su letrero: el nombre y "2 de 3" (guardas de turno y puestos), o la palabra de `SiteLevels` cuando no está en orden. Rojo y naranja pintan el letrero entero. Si dos letreros se enciman queda a la vista el del sitio que va primero; el otro sale al acercarse.
+**La medida es el boceto.** Con los datos de ejemplo la vista queda igual a él: mismos sitios, maquetas, colores, textos y disposición, en teléfono y en PC. Isaac lo pidió así: "El diseño exactamente como está el artefacto me gusta" (`cmsg_01TX43QbsF339eUqDUfQV4WuEe1kYPV83C81wUNU9J671B`). Lo que queda distinto está en "En qué se aparta del boceto", con su motivo. Con un sitio de verdad, lo que la base no guarda **se dice en pantalla y no se inventa**.
 
-**2. Un sitio.** Al tocarlo, la cámara va a su maqueta: guardas con un color por persona y su nombre, puntos de ronda numerados y las lecturas de QR con su hora. Al tocar un guarda se abre su ficha, con lo mismo que hoy se lee de él en la del sitio.
+**1. Todos los sitios.** Cada sitio es una maqueta sobre su base, en cuadrícula. No es un mapa: no dice qué sitio queda cerca de cuál. Encima, su letrero: el nombre y cuántos guardas hay, o la palabra de `SiteLevels` cuando no está en orden. Rojo y naranja pintan el letrero entero y el borde de la base. En staging, si dos letreros se enciman queda el del sitio que va primero; el otro sale al acercarse y su base conserva el color.
+
+**Cuántos guardas.** En staging se dice "2 guardas de turno", nunca "2 de 3": el servidor cuenta puestos, y un puesto puede pedir dos guardas. El "3 de 4" del ejemplo es un texto del boceto, no una cuenta.
+
+**2. Un sitio.** Al tocarlo, la cámara va a su maqueta: guardas con un color por persona, puntos de ronda numerados y las lecturas de QR con su hora. Al tocar un guarda se abre su ficha.
 
 **3. De dónde sale cada maqueta**
 
 | Sitio | Edificios y árboles | Entradas, salidas y cámaras | Dónde se dibuja a los guardas |
 |---|---|---|---|
-| De ejemplo | Maqueta hecha a mano, las del boceto | Sí: verde, rojo, azul, y lo que alcanza a ver cada cámara | En su puesto; las posiciones son parte del ejemplo |
-| De staging, con ubicación | Edificios, calles y áreas verdes del mapa público alrededor de su centro, con el mismo estilo, y el círculo de su radio | No: la base no las guarda, y la ficha lo dice | Juntos en el centro; la ficha dice que la base no da su punto exacto |
-| De staging, sin ubicación | Base vacía | No | Juntos en el centro |
-| De staging, si el mapa público no contesta | Base con el círculo del radio | No | Juntos en el centro |
+| De ejemplo | Maqueta hecha a mano, la del boceto | Sí: con su color y su palabra, y lo que alcanza a ver cada cámara | En su puesto; las posiciones son parte del ejemplo |
+| De staging, con ubicación | Edificios, calles y áreas verdes del mapa público alrededor de su centro, y el círculo de su radio | No: la base no las guarda, y la ficha lo dice | En fila, fuera de la maqueta; la escena dice que no se sabe en qué punto están |
+| De staging, sin ubicación, o si el mapa público falla | Base vacía, con el círculo si hay radio, y el aviso de por qué | No | Igual, en fila |
 
-Cada guarda se dibuja **una sola vez**. Una lectura de QR marca el punto leído y su hora; no dibuja otra figura.
+Cada guarda se dibuja **una sola vez**, y ninguno entre los edificios de un sitio de staging: una figura ahí se lee como "está en ese lugar". Una lectura de QR marca el punto leído y su hora; no dibuja otra figura. Quien va en camino no se dibuja; quien cubre se nombra en la ficha.
 
-**4. El recorrido.** En el ejemplo, al tocar a un guarda con ronda se dibuja la línea de puntos que une sus lecturas. En staging no se dibuja: la base guarda las lecturas, no por dónde caminó.
+Del mapa público no se adorna nada: ni árboles, ni ventanas, ni puertas. Un edificio sin altura en el mapa sale liso, de 5 m, y el aviso dice "alturas aproximadas".
 
-**5. Teléfono y PC.** En el teléfono la escena ocupa la pantalla y abajo hay un panel que sube con la lista o la ficha; el panel nunca tapa la escena: la escena se achica. En PC el panel va a la derecha. Botones sobre la escena: acercar, alejar, mapa completo y "Ver plano" (la misma escena vista desde arriba, con el norte arriba).
+**4. Escala.** Los guardas del sitio grande van a escala, con un mínimo para verse. En staging la fila está fuera del mapa y no lleva su escala: tiene un solo tamaño. La zona de toque es siempre mayor que la figura.
 
-**6. Gestos.** Un dedo mueve; dos dedos acercan y giran, y el giro empieza solo cuando es a propósito. En PC, arrastrar mueve, la rueda acerca y con el botón derecho se gira. La página nunca se mueve con el dedo sobre la escena. La cámara no tiene perspectiva (ortográfica), para que arrastrar no se sienta como acercar.
+**5. Colores por persona.** Ocho (`kTintes`), ninguno igual a los de estado ni a los de entradas; el mismo en la escena, la lista y la ficha, y no cambia al actualizar. Con más de ocho guardas en un sitio se repiten.
+
+**6. El recorrido.** En el ejemplo, al tocar a un guarda con ronda sale su recorrido numerado. En staging no: la base guarda las lecturas, no por dónde caminó.
+
+**7. Teléfono y PC.** En el teléfono la escena ocupa la pantalla y la ficha sube desde abajo, a media pantalla o completa; con el mapa completo queda recogida y al tocar un guarda vuelve a media. En PC la ficha es una tarjeta a la derecha y sigue ahí con el mapa completo. Las franjas de arriba están siempre. Botones: acercar, alejar, mapa completo, "Ver plano" (desde arriba, con el norte arriba), girar (en PC) y "Volver a encuadrar", que sale cuando la escena se movió.
+
+**8. Gestos.** Un dedo mueve; dos dedos acercan, y giran solo cuando el giro es a propósito. Gira la vuelta entera. En PC, arrastrar mueve, la rueda acerca y con el botón derecho se gira. La página nunca se mueve con el dedo sobre la escena, y la escena no se puede perder de vista. Sin perspectiva (cámara ortográfica), para que arrastrar no se sienta como acercar.
+
+**9. Al actualizar**, cada 60 s: la cámara no se mueve, la ficha no se cierra y no se piden otra vez los cuadros del mapa. Si el guarda abierto salió de turno, su ficha lo dice y suelta sus datos.
+
+## Qué dice la ficha del guarda
+- **Ejemplo:** la del boceto, con retrato dibujado, dónde está, horario, relevo, última señal, batería, cámara que lo ve, faltas, documentos, recorrido e incidentes.
+- **Staging:** nombre, puesto, desde cuándo, horario, relevo, a quién cubre, último reporte con su hora y lecturas de ronda. Al final, "Lo que falta". Foto e incidentes los pidió Isaac: necesitan que el servidor los entregue y no caben en la lista cerrada de esta vista. Se le dice al entregar.
+
+## En qué se aparta del boceto
+| Qué | Por qué |
+|---|---|
+| Dos franjas arriba | "Solo para mirar y no suena" y "Datos de ejemplo": sin ellas alguien puede creer que lo ve de verdad |
+| Sin las otras pestañas del boceto (alertas, guarda, supervisores, cliente) | Cada una llevará lo suyo |
+| Sin botones que cambian o llaman: marcar entradas, cámaras o recorridos, mover, quitar, llamar, escribir | Esta vista solo mira; un botón muerto no se pone |
+| Sin los interruptores "Ejemplo de…" | Eran para contar la historia del boceto; la vista ya trae la alerta del ejemplo |
+| El sitio grande tiene otro nombre, otra dirección y otra forma | El del boceto es un lugar real y el repositorio es público |
+| Otras coordenadas en los puntos de recorrido | Las del boceto también eran de un lugar real |
 
 ## Cómo está hecho
 - `vista_web/mapa.js` conserva su contrato con `lib/vista/vista_mapa_web.dart`: recibe datos ya resueltos y devuelve toques. No consulta al servidor ni decide colores, palabras o quién está. Todo texto entra con `textContent`.
 - three.js 0.160.0 (licencia MIT) servido desde nuestra página, en lugar de MapLibre. No se agrega nada a `pubspec.yaml`.
-- El mapa público sigue siendo OpenFreeMap (datos de OpenStreetMap, con su crédito a la vista cuando se dibuja un sitio con ellos). Se piden solo los cuadros alrededor de cada sitio, por la misma dirección que la política (CSP) ya permite; nunca nombres ni datos. Con los datos de ejemplo no se pide nada. La política no se abre: `connect-src` queda igual.
-- Lo que trae el cuadro se trata como dato ajeno: solo se leen números, con topes de edificios y de tamaño; lo que venga roto se descarta y queda la base con el círculo.
-- El dibujo se rehace solo cuando algo cambia, no de continuo, para no gastar batería. Con "reducir movimiento" la cámara salta sin animación.
-- En staging los sitios anonimizados están corridos de lugar: sus edificios son los de otro lugar, y la pantalla lo dice.
-- Las posiciones y marcas del ejemplo viven en `vista_web/maquetas.js`, separadas de las respuestas inventadas (`lib/vista/ejemplo.dart`), porque el servidor no las da. Se usan solo si la fuente es el ejemplo.
+- El mapa público sigue siendo OpenFreeMap (datos de OpenStreetMap, con su crédito a la vista). `vista_web/plano_publico.js` pide solo los cuadros de zoom 14 alrededor de cada sitio: hasta 9 por sitio, 4 a la vez, con tope de 6 MB por cuadro. Nunca van nombres ni datos. De un sitio muy grande se dibuja lo que cabe en esos cuadros. Con el ejemplo no se pide nada. `connect-src` queda igual.
+- Esos cuadros son binarios (MVT). Los lee un lector propio y corto, sin librería: solo números, con topes; lo que venga roto se descarta y queda la base con el círculo.
+- La escena se dibuja solo cuando algo cambia. Con "reducir movimiento" la cámara salta sin animación.
+- Lo que solo tiene el ejemplo vive aparte de las respuestas del servidor: las maquetas en `vista_web/maquetas.js` y lo que se lee en `MuestraVista` (`lib/vista/muestra.dart`). Con staging es nulo, así que nada de eso puede salir.
+- `lib/vista/solo_mirar.dart` no cambia.
 
 ## Qué se borra
-- `vista_web/maplibre/maplibre-gl.mjs`, `vista_web/maplibre/maplibre-gl-shared.mjs`, `vista_web/maplibre/maplibre-gl-worker.mjs`, `vista_web/maplibre/maplibre-gl.css` y `vista_web/maplibre/LICENSE.txt`.
+- La carpeta `vista_web/maplibre/`.
 - En `vista_web/mapa.js`: el mapa de calles, el anillo por sitio y las iniciales alrededor del disco.
 
 ## Qué más cambia
-- `vista_web/mapa.js`, `vista_web/mapa.css`, `vista_web/index.html`: la escena. Nuevos `vista_web/maquetas.js` (las del ejemplo), `vista_web/plano_publico.js` (edificios del mapa público) y `vista_web/three/`.
+- `vista_web/mapa.js`, `vista_web/mapa.css`, `vista_web/index.html`: la escena. Nuevos `vista_web/maquetas.js`, `vista_web/plano_publico.js` y `vista_web/three/`.
 - `vista_web/_headers`: se quita lo que solo usaba MapLibre (`worker-src`, `blob:` y las imágenes de OpenFreeMap). Se cierra, no se abre.
-- `lib/vista/vista_pantalla.dart`, `lib/vista/vista_sitios.dart`, `lib/vista/vista_mapa.dart`, `lib/vista/vista_estado.dart`: el panel, la ficha del guarda y los datos que recibe la escena.
-- `lib/vista/ejemplo.dart`: puestos y puntos que casan con las maquetas.
-- `docs/disenos/vista-de-prueba.md`: una nota en los puntos 6, 7 y 8 que manda aquí. `docs/mapa-de-pantallas.md`: su fila.
+- `lib/vista/`: la ficha que sube (`vista_hoja.dart`), la del guarda, la cámara y la entrada (`vista_persona.dart`), las piezas del diseño (`vista_piezas.dart`), y los datos del ejemplo (`muestra.dart`, `ejemplo.dart`).
+- `e2e/vista-falsos.js`: la base y el mapa de mentira con que corre `e2e/vista.js`.
 - Base de datos, funciones de servidor, permisos, Android, la web y el APK de siempre: nada.
 
 ## Mensajes
-Todos los de `docs/disenos/vista-de-prueba.md` siguen, menos dos que cambian y cuatro que se agregan. Los leen por igual administrador, supervisor, monitoreo y súper admin.
+Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen qué reemplazan. Los leen por igual administrador, supervisor, monitoreo y súper admin.
 
-| Cuándo | Qué se lee |
-|---|---|
-| Sitio de staging con edificios del mapa público | "Edificios del mapa público. En la base de pruebas algunos sitios están corridos de lugar, así que pueden no ser los suyos." |
-| Sitio sin ubicación | "Este sitio no tiene ubicación guardada, por eso su maqueta está vacía." |
-| Sitio de staging, en la ficha | "Las entradas y las cámaras todavía no se guardan en la base." |
-| Sitio de staging con guardas | "La base no da el punto exacto de cada guarda: se dibujan juntos en el centro." |
-| El mapa público no contesta | "No se pudieron cargar los edificios de este sitio." |
-| Ficha de una cámara del ejemplo | "La app no muestra el video." |
+| Cuándo | Dónde | Qué se lee | Reemplaza |
+|---|---|---|---|
+| Edificios del mapa público | Escena | "Edificios del mapa público, con alturas aproximadas. Algunos sitios de prueba están corridos de lugar: pueden no ser los suyos." | "En la base de pruebas los sitios están corridos de lugar a propósito." Los de Demo no lo están |
+| Sitio sin ubicación | Escena y ficha | "Este sitio no tiene ubicación guardada, por eso su maqueta está vacía." | "Este sitio no tiene ubicación guardada, por eso no sale en el mapa." |
+| No se pudo leer la ubicación | Escena y ficha | "No se pudo leer la ubicación de este sitio." | Nada |
+| El mapa público no contesta o contesta mal | Escena | "No se pudieron cargar los edificios de este sitio." | Nada |
+| El mapa público no trae edificios ahí | Escena | "El mapa público no tiene edificios dibujados en este lugar." | Nada |
+| Sitio de staging con guardas | Escena | "Los guardas van en fila, afuera: no se sabe en qué punto están." | Nada |
+| Ficha de un sitio de staging | Ficha | "La base todavía no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta." | Nada |
+| Ficha de un guarda de staging | Ficha | "Esta vista todavía no trae su foto, su batería, sus faltas, sus documentos ni los incidentes que reportó." | Nada |
+| El guarda abierto salió de turno | Ficha | "Ya no está de turno en este sitio." | Nada |
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
-| C40 | Ejemplo, con teléfono y PC: hay una maqueta y un letrero por cada sitio de la lista, también el que no tiene ubicación, y ninguna petición sale de la propia página | `e2e/vista.js` |
-| C41 | El letrero dice "2 de 3" con el sitio en orden y la palabra de `SiteLevels` cuando no; su color es el que manda la vista | `test/vista/vista_datos_test.dart` |
-| C42 | Letreros encimados, con 6 y con 30 sitios: queda el que va primero, y ninguno sale cortado del borde | `e2e/vista.js` |
-| C43 | Tocar un guarda en la escena o en la ficha del sitio abre la misma ficha de guarda, y "atrás" vuelve al sitio | `e2e/vista.js` |
-| C44 | Un guarda con lectura de QR sale una sola vez en la escena, y la lectura con su hora | `e2e/vista.js` |
-| C45 | Sitio de staging: a la escena no le llegan entradas, cámaras, posiciones de guardas ni recorrido, y la ficha dice qué falta | `test/vista/vista_pantalla_test.dart` |
-| C46 | Los datos de ejemplo sí las llevan, y al pasar a staging no queda ninguna | `test/vista/vista_datos_test.dart` |
-| C47 | Sitio de staging con ubicación: pide solo los cuadros de su zona, dibuja edificios y enseña el crédito del mapa | `e2e/vista.js` |
-| C48 | El mapa público no contesta, contesta basura o contesta un cuadro enorme: queda la base con el círculo, el aviso, y la escena y la lista siguen | `e2e/vista.js` |
-| C49 | A 360 px: un dedo mueve la escena y no la página ni el panel; dos dedos acercan; girar pide un giro a propósito | `e2e/vista.js` |
-| C50 | A 360 px: el panel sube y baja con el dedo y con un botón, y nunca tapa la escena | `e2e/vista.js` |
+| C40 | Ejemplo, en teléfono y PC: una maqueta y un letrero por sitio, las franjas siempre a la vista, y ninguna petición sale de la propia página | `e2e/vista.js` |
+| C41 | En staging el letrero dice "2 guardas de turno", nunca "de cuántos", y la palabra de `SiteLevels` cuando no está en orden, con su color | `test/vista/vista_datos_test.dart` |
+| C42 | 6 y 30 sitios con nombres largos y dos rojos, y un sitio con cinco guardas a 360 px: ningún letrero encima de otro ni cortado; el rojo sin letrero conserva su color; a los cinco guardas se les puede tocar | `e2e/vista.js` |
+| C43 | Tocar un guarda en la escena o en la ficha del sitio abre la misma ficha, y "atrás" vuelve al sitio | `e2e/vista.js` |
+| C44 | Un guarda de staging con lectura de QR sale una sola vez, y la lectura con su hora | `e2e/vista.js` |
+| C45 | Sitio de staging: a la escena no le llegan entradas, cámaras, posiciones ni recorrido, y la ficha dice qué falta | `test/vista/vista_datos_test.dart`, `test/vista/vista_pantalla_test.dart` |
+| C46 | Los datos de ejemplo sí las llevan, y al pasar a staging no queda ninguna (junto con C34) | `test/vista/vista_datos_test.dart` |
+| C47 | Sitio de staging con ubicación: pide solo los cuadros de su zona, enseña el crédito, y al actualizar no mueve la cámara, no cierra la ficha ni los pide otra vez | `e2e/vista.js` |
+| C48 | El mapa público no contesta, contesta basura, un cuadro enorme o uno vacío: su aviso, y la escena y la ficha siguen | `e2e/vista.js` |
+| C49 | A 360 px: un dedo mueve la escena y no la página ni la ficha; dos dedos acercan sin girar; girar pide un giro; y la vuelta entera regresa al mismo lugar | `e2e/vista.js` |
+| C50 | A 360 px: la ficha sube y baja con el dedo y con su botón, y la lista de adentro se mueve sola | `test/vista/vista_pantalla_test.dart` |
 | C51 | "Ver plano" pone la cámara desde arriba con el norte arriba, y vuelve | `e2e/vista.js` |
-| C52 | Quieta, la escena no dibuja: cero cuadros en 2 segundos | `e2e/vista.js` |
+| C52 | Quieta, la escena no dibuja: cero dibujos en 2 segundos | `e2e/vista.js` |
 | C53 | Sin WebGL2, o si el 3D se cae a medio uso: el aviso de siempre, y la lista completa sirve | `e2e/vista.js` |
-| C54 | Un sitio, un guarda y un punto llamados `<b>Ejemplo</b>`: se leen tal cual | `e2e/vista.js` |
-| C55 | Entrar a otra empresa o salir: no queda ninguna maqueta de la anterior, ni un cuadro que llegue tarde | `e2e/vista.js` |
+| C54 | Un sitio, un guarda, un puesto, un punto y una lectura con etiquetas en el nombre: se leen tal cual | `e2e/vista.js` |
+| C55 | Entrar a otra empresa: no queda ninguna maqueta de la anterior, ni un cuadro que llegue tarde | `e2e/vista.js` |
 | C56 | La política publicada no permite nada que la anterior no permitiera, y la página abre sin errores con ella | `e2e/vista.js` |
+| C57 | Un color por persona: distinto en su sitio, igual al actualizar, y ninguno es de estado ni de entrada | `test/vista/vista_datos_test.dart` |
+| C58 | El guarda abierto sale de turno: su ficha lo dice y suelta sus datos | `test/vista/vista_datos_test.dart` |
+| C59 | Una empresa como la Demo (tres sitios, nadie de turno) con administrador, supervisor y monitoreo: los tres letreros se leen, no se inventa a nadie y no queda ningún mensaje viejo | `e2e/vista.js` |
+| C60 | El punto ciego que dice la ficha del ejemplo es el que dibuja la escena | `e2e/vista.js` |
+
+De `docs/disenos/vista-de-prueba.md` cambia C32: los nombres del ejemplo son los inventados del boceto y ya no llevan la palabra "Ejemplo"; la prueba fija la lista completa y que ni el ejemplo ni las maquetas lleven coordenadas de un lugar verdadero.
 
 ## Decidido por Claude
 Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde. Se le muestran a Isaac antes de fusionar.
-- Los sitios van en cuadrícula, no en su lugar geográfico, como en el boceto.
+- Todo lo de "En qué se aparta del boceto".
+- En staging, guardas en fila fuera de la maqueta y "2 guardas de turno" sin "de cuántos".
 - Los edificios de los sitios verdaderos salen del mapa público, sin dibujarlos a mano.
-- Las lecturas de QR en lugar de una segunda figura del guarda.
-- El sitio grande del boceto no entra: es un lugar real y el repositorio es público. En su lugar queda uno inventado.
-- La ronda caminando con su hora, la ruta del supervisor, marcar entradas y cámaras, y "qué ve el cliente" no entran aquí: son otras pantallas del boceto y cada una llevará lo suyo.
+- En staging la ficha del guarda no trae foto ni incidentes, y lo dice.
+- El ejemplo está detenido a las 4:12 PM, la hora del boceto.
 - Solo modo claro, como la app.

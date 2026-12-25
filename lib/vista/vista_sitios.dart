@@ -32,7 +32,7 @@ class ListaSitios extends StatelessWidget {
       builder: (context) => ListView(
         key: const PageStorageKey('sitios'),
         physics: const ClampingScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(orilla, 20, orilla, 16),
+        padding: EdgeInsets.fromLTRB(orilla, 28, orilla, 16),
         children: [
           if (e.empresas.length > 1) _Empresas(estado: e),
           Titular(cuantosSitios(e.sitios.length)),
@@ -109,7 +109,6 @@ class _Fila extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = sitio, m = estado.muestra?.sitios[s.id], llama = atencion(s.nivel);
-    final cuantos = m?.cuantos ?? '${s.guardas.length} de turno';
     return Linea(
       alto: 58,
       raya: !primera,
@@ -118,7 +117,7 @@ class _Fila extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s.nombre, style: kFuerte.copyWith(height: 1.45)),
-            Text(s.guardas.isEmpty ? 'Nadie de turno' : s.guardas.map((g) => g.nombre).join(', '), style: kChico.copyWith(height: 1.45)),
+            if (s.guardas.isNotEmpty) Text(s.guardas.map((g) => g.nombre).join(', '), style: kChico.copyWith(height: 1.65)),
             if (m == null && s.nivel != SiteLevel.ok) Text(s.detalle, style: kChico.copyWith(color: kTinta)),
           ]),
         ),
@@ -130,8 +129,8 @@ class _Fila extends StatelessWidget {
             decoration: BoxDecoration(color: llama.$1, borderRadius: BorderRadius.circular(8)),
             child: Text(s.letrero, style: TextStyle(color: llama.$2, fontSize: 14, height: 1.3, fontWeight: FontWeight.w700)),
           ),
-        Text(cuantos, style: kFuerte),
-        const SizedBox(width: 8),
+        // Con staging los nombres ya dicen cuántos hay, y cuántos hacen falta no lo manda el servidor.
+        if (m != null) ...[Text(m.cuantos, style: kFuerte), const SizedBox(width: 8)],
         Container(
           width: 12,
           height: 12,
@@ -170,7 +169,7 @@ class FichaSitio extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(orilla, 8, orilla, 16),
       children: [
         Transform.translate(offset: const Offset(-6, 0), child: Volver('Todos los sitios', () => e.elegir(null))),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
         if (e.carga.failed) StaleStrip.card(since: e.carga.at, onRetry: e.cargar),
         Titular(s.nombre),
         const SizedBox(height: 4),
@@ -193,7 +192,6 @@ class FichaSitio extends StatelessWidget {
             child: StaleStrip.card(since: e.cargaFicha.at, what: e.falloFicha.join(', '), onRetry: e.reintentarFicha),
           ),
         const SizedBox(height: 14),
-        if (s.guardas.isEmpty) LoadScope(good: e.carga.good, child: const NoneText('Nadie de turno.')),
         for (final g in s.guardas)
           Renglon(
             antes: Retrato(color: e.colorDe(g.id), persona: e.persona(g.id)),
@@ -259,7 +257,7 @@ class FichaSitio extends StatelessWidget {
           child: Container(
             height: 14,
             margin: const EdgeInsets.only(top: 4, bottom: 8),
-            child: Row(children: [
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               for (final (i, (parte, color)) in [(cam, _conCamara), (ronda, _conRonda), (ciego, _ciego)].indexed) ...[
                 if (i > 0) const SizedBox(width: 3),
                 Expanded(flex: parte, child: _Tramo(color, vacio: parte == 0)),

@@ -83,6 +83,8 @@ class EjemploVista implements FuenteVista {
               direccion: direccion,
               puestos: _turnos[id]!.length,
               alertas: id == 'encino' ? 1 : 0,
+              sinRespuesta: id == 'encino' ? 1 : 0,
+              minutos: 7,
               deTurno: [
                 for (final t in _turnos[id]!)
                   Respuesta.guarda(t.id, t.nombre, t.puesto, _hoy(t.entro.$1, t.entro.$2),

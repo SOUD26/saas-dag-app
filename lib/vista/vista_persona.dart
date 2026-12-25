@@ -23,7 +23,7 @@ class _Encabezado extends StatelessWidget {
   final String? detalle;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 16),
+        padding: const EdgeInsets.only(top: 4, bottom: 16),
         child: Row(children: [
           imagen,
           const SizedBox(width: 14),

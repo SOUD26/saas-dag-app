@@ -1,3 +1,4 @@
+@font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-Regular.ttf); font-weight: 400; }
 @font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-SemiBold.ttf); font-weight: 500 600; }
 @font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-Bold.ttf); font-weight: 700; }
 
@@ -25,7 +26,6 @@
 .vm-pc .vm-letrero b { font-size: 15px; }
 .vm-letrero i { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 50%; }
 .vm-lleno { z-index: 3; background: var(--color); color: var(--tinta) !important; }
-.vm-fila { padding: 2px 8px; border-radius: 8px; background: rgb(255 255 255 / .9); font-size: 12px; white-space: nowrap; pointer-events: none; }
 .vm-globo { z-index: 7; max-width: 200px; padding: 8px 12px; border-radius: 10px; background: #14171b; color: #fff; font-size: 13px; line-height: 1.2; pointer-events: none; }
 .vm-globo b, .vm-globo span { display: block; }
 .vm-globo b { font-size: 14px; }

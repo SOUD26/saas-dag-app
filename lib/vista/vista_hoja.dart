@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'vista_piezas.dart';
-
 /// En el teléfono: la escena arriba y la ficha debajo, como una hoja que sube y baja. Tres topes: abajo, a la mitad y arriba.
 /// No tapa la escena: le deja su espacio, y ella sabe cuánto habría a la mitad para no volver a encuadrar al subir más.
 class HojaQueSube extends StatefulWidget {
@@ -144,7 +142,7 @@ class TarjetaAlLado extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 34, offset: Offset(0, 12))],
           ),
-          child: Material(type: MaterialType.transparency, textStyle: const TextStyle(color: kTinta), child: child),
+          child: Material(type: MaterialType.transparency, child: child),
         ),
       );
 }

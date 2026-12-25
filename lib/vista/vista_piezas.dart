@@ -178,14 +178,18 @@ class Dato extends StatelessWidget {
   Widget build(BuildContext context) => Linea(
         alto: 0,
         child: MergeSemantics(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Flexible(child: ConEtiqueta(nombre, etiqueta, estilo: const TextStyle(color: kApagado, fontSize: 15, height: 1.45))),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(valor,
-                  textAlign: TextAlign.right, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45, fontWeight: FontWeight.w600)),
-            ),
-          ]),
+          // Los dos se reparten la fila, pero el nombre con etiqueta necesita más.
+          child: LayoutBuilder(
+            builder: (context, c) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: ConEtiqueta(nombre, etiqueta, estilo: const TextStyle(color: kApagado, fontSize: 15, height: 1.45))),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: c.maxWidth * (etiqueta == null ? .72 : .5)),
+                child: Text(valor,
+                    textAlign: TextAlign.right, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
         ),
       );
 }

@@ -86,7 +86,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
             ),
           );
         }
-        if (pc) return Row(children: [Expanded(child: escena), if (!mini) TarjetaAlLado(fondo: fondo, child: panel)]);
+        if (pc) return Row(children: [Expanded(child: escena), TarjetaAlLado(fondo: fondo, child: panel)]);
         return HojaQueSube(
           alto: h,
           tope: e.hoja,
