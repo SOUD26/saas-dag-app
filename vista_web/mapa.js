@@ -104,7 +104,7 @@ function puntosCiegos(m) {
     const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz), t = Math.atan2(Math.sin(a - c.mira), Math.cos(a - c.mira));
     return d < (c.alcance ?? ALCANCE) && Math.abs(t) < ABRE + .01 && alcanza(cajas, c.x, c.z, a, d) > d - .05 * (m.grande ?? 1);
   };
-  const pisa = (x, z) => Object.values(m.rondas ?? {}).some(({ camino }) => camino.some(([bx, bz], i) => {
+  const pisa = (x, z) => (m.pasos ? [m.pasos] : Object.values(m.rondas ?? {}).map((r) => r.camino)).some((camino) => camino.some(([bx, bz], i) => {
     if (!i) return false;
     const [ax, az] = camino[i - 1], dx = bx - ax, dz = bz - az, q = dx * dx + dz * dz, f = q ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / q)) : 0;
     return Math.hypot(x - ax - dx * f, z - az - dz * f) < cerca;
@@ -140,7 +140,7 @@ function levantar(formas) {
 
 export { puntosCiegos }; // para las pruebas
 
-/** `avisar(qué, valor)`: 'sitio' id, 'guarda' id, 'marca' número, 'completo' sí o no, 'ciegos' no. */
+/** `avisar(qué, valor)`: 'sitio' id, 'guarda' id, 'marca' número, 'completo' y 'plano' sí o no, 'ciegos' no, 'zona' número. */
 export function crear(caja, avisar, alFallar) {
   const raiz = el('div', 'vm');
   const letreros = el('div', 'vm-letreros'), nota = el('div', 'vm-nota'), credito = el('div', 'vm-credito', CREDITO);
@@ -151,6 +151,7 @@ export function crear(caja, avisar, alFallar) {
   chips.hidden = true;
   nota.setAttribute('role', 'status');
   nota.hidden = credito.hidden = true;
+  const hoja = el('div', 'vm-hoja');
   let datos, encuadre, foco, quitado = false, R, malla, camara, sol, suelo3d, abierta = null;
   const base = new Map(); // id del sitio → { grupo, x, z, publico }
   let dibujos = 0, turno = 0, tanda = 0;
@@ -756,6 +757,7 @@ export function crear(caja, avisar, alFallar) {
     mandos.ciegos.append(el('i'), document.createTextNode('Punto ciego. Quitar'));
     mandos.plano = boton('vm-plano', 'Ver plano', () => {
       arriba = !arriba;
+      avisar('plano', arriba);
       if (!datos) return;
       for (const s of datos.sitios) ponerGente(s, base.get(s.id));
       aplanar();
@@ -787,7 +789,8 @@ export function crear(caja, avisar, alFallar) {
       const b = boton('', t, () => {
         zona = i;
         seMovio(false);
-        if (datos.guarda != null || datos.marca != null) avisar('volver', true); else ir();
+        avisar('zona', i); // cierra lo abierto y baja la ficha
+        ir();
         ponerZonas();
       });
       b.setAttribute('aria-pressed', i === activa);
@@ -923,6 +926,10 @@ export function crear(caja, avisar, alFallar) {
     titulo.lastChild.textContent = datos.subtitulo;
     raiz.classList.toggle('vm-completo', datos.completo);
     raiz.classList.toggle('vm-pc', datos.pc);
+    hoja.classList.toggle('vm-al-lado', datos.pc);
+    hoja.hidden = datos.pc && datos.completo && datos.guarda == null && datos.marca == null;
+    // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
+    raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     mandos.completo.setAttribute('aria-label', datos.completo ? 'Salir del mapa completo' : 'Ver el mapa completo');
     mandos.completo.setAttribute('aria-pressed', datos.completo);
     mandos.completo.replaceChildren(icono(datos.completo ? 'salir' : 'completo'));
@@ -958,6 +965,7 @@ export function crear(caja, avisar, alFallar) {
     R?.dispose();
     R?.forceContextLoss();
     raiz.remove();
+    hoja.remove();
   }
 
   function abrir() {
@@ -968,8 +976,10 @@ export function crear(caja, avisar, alFallar) {
     lienzo.addEventListener('webglcontextlost', (e) => { e.preventDefault(); caer('se perdió el 3D'); });
     const cabeza = el('div', 'vm-cabeza');
     cabeza.append(titulo, nota);
-    raiz.append(lienzo, letreros, cabeza, chips, credito, el('div', 'vm-hoja'));
-    caja.append(raiz);
+    raiz.append(lienzo, letreros, cabeza, chips, credito);
+    caja.style.position = 'relative';
+    caja.style.overflow = 'hidden';
+    caja.append(raiz, hoja);
     R = new X.WebGLRenderer({ canvas: lienzo, context: gl });
     R.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
     R.shadowMap.enabled = true;

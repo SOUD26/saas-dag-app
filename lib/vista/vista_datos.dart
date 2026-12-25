@@ -10,6 +10,7 @@ import '../supabase.dart';
 import '../util/clock.dart';
 import '../util/run_once.dart';
 import '../widgets/load_state.dart' show PartResult, loadPart;
+import 'muestra.dart';
 import 'solo_mirar.dart';
 
 // Lo único de la vista de prueba que habla con el servidor o conoce los nombres de sus campos. Si una respuesta cambia, se
@@ -101,8 +102,12 @@ class SitioVista {
   String? get direccion => _f['address'] as String?;
   bool get enMapa => lat != null && lng != null;
 
-  /// Lo que se lee en su letrero de la escena: cuántos hay si todo está en orden; si no, la palabra de su estado.
-  String get letrero => nivel == SiteLevel.ok ? cuantos : palabra;
+  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos hay.
+  /// Un sitio sin confirmar dice eso y nada más.
+  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel == SiteLevel.ok ? cuantos : palabra);
+
+  int get alertas => (_f['pending_alerts'] as num?)?.toInt() ?? 0;
+  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}';
 
   /// Nunca "de cuántos": el servidor manda los puestos, no los guardas que hacen falta, y un puesto puede pedir dos.
   String get cuantos => guardas.isEmpty ? 'Nadie de turno' : '${guardas.length} guarda${guardas.length == 1 ? '' : 's'} de turno';
@@ -203,6 +208,9 @@ abstract class FuenteVista {
   Future<List<Fila>> relevos(String sitio);
   Future<List<Fila>> puntos(String sitio);
   Future<List<Fila>> lecturas(String sitio);
+
+  /// Lo que la base todavía no guarda. Solo el ejemplo lo trae.
+  MuestraVista? get muestra;
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -294,6 +302,9 @@ class ServidorVista implements FuenteVista {
 
   final SoloMirar salida;
   final String llave;
+
+  @override
+  MuestraVista? get muestra => null;
   static bool _listo = false;
 
   /// Hay una sesión que nadie pidió cerrar: solo entonces su cierre es noticia. El aviso de la librería llega después de salir.

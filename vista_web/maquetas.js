@@ -51,13 +51,13 @@ function grande() {
   const fuera = [[[150, -190], [146, -90], [148, -34], [142, 40], [156, 120], [150, 200]], [[148, -34], [190, -60], [260, -58]], [[142, 40], [100, 128], [20, 140], [-70, 120], [-150, 132]], [[-150, 132], [-128, 20], [-150, -90], [-110, -190]], [[146, -90], [60, -128], [-40, -122], [-150, -90]]].map((l) => l.map(en));
   zonas.unshift(['Garita', ...en([138, -36]), 30 * K, 24 * K]);
   const m = (tipo, nombre, x, z, mira, alcance) => ({ tipo, nombre, x: en([x, z])[0], z: en([x, z])[1], mira, alcance: alcance && alcance * K });
-  const [g1, f1, f2, f3, v] = [[136, -34], [41, -56], [-60, -20], [22, 86], [-46, -2]].map(en);
+  const [g1, f1, f2, f3, v] = [[136, -34], [41, -56], [-60, -20], [22, 86], [-44, .6]].map(en);
   return {
     en: [-13, 26], grande: K, cajas, arboles, terrenos, fuera, ciegos, rondas, zonas,
     puestos: { Garita: g1, 'Fase 1': f1, 'Fase 2': f2, 'Fase 3': f3 }, fueraDePuesto: { 'Fase 2': v },
     marcas: [
       m('ambas', 'Entrada principal', 146, -34, O), m('ambas', 'Puente a Fase 3', 23, 20, 0),
-      m('camara', 'Cámara garita', 131, -32, 1.6, 16), m('camara', 'Cámara parque', 38, -64, -.6, 18), m('camara', 'Cámara Fase 2', -66, -24, 1.2, 16), m('camara', 'Cámara Fase 3', 12, 78, .8, 20),
+      m('camara', 'Cámara garita', 131, -32, 1.6, 16), m('camara', 'Cámara parque', 38, -64, .36, 18), m('camara', 'Cámara Fase 2', -66, -24, 1.2, 16), m('camara', 'Cámara Fase 3', 12, 78, .8, 20),
     ],
   };
 }
@@ -75,6 +75,7 @@ export const MAQUETAS = {
     ],
     arboles: [[-2.2, 5], [2.3, 4.2], [-1.9, -3], [2.1, -3], [8.6, 3], [-8.6, 3.1], [-2, -8.6], [2, -8.4]],
     puestos: { Garita: [0.3, 6.2], 'Fase 1': [-5.4, 1], 'Fase 2': [.2, -2.6] },
+    pasos: [[-5.4, 1], [-9, 1], [-9, -6], [9, -6], [9, 1], [0, 1], [0, 3.4], [-1.1, 6], [0, 3.6], [0, 1], [-5.4, 1]], // por dónde pasaron las rondas de hoy
     rondas: {
       'Fase 1': {
         puntos: [['Muro oeste', -9, 1], ['Esquina norte', -9, -6], ['Parque', 0, -6], ['Cisterna', 9, -6], ['Portón de servicio', 9, 1], ['Garita', -1.1, 6]],
@@ -120,6 +121,7 @@ export const MAQUETAS = {
     ],
     arboles: [[-8.4, 8.6], [-6, 8.8], [9.2, 4.6]],
     puestos: { Parqueo: [3.4, 6.2], Locales: [-3.9, -2.6] },
+    pasos: [], // por dónde pasaron las rondas de hoy
     rondas: {
       Locales: {
         puntos: [['Farmacia', -4.9, -4], ['Banco', 7.4, -4], ['Carga y descarga', 9.3, 3], ['Baños', -4.9, 5.5]],
@@ -145,6 +147,7 @@ export const MAQUETAS = {
     ],
     arboles: [[7.8, 4.8], [8.4, -7], [8.4, -3.6], [5, 5.6], [-3.6, 5.6]],
     puestos: { Recepción: [0, 6.6], Parqueo: [-7.6, 1] },
+    pasos: [[-7.6, 1], [-7.4, -5.6], [-7, 1.2], [-5, 5.6], [-.6, 5.6], [.8, 4], [.8, -1.2], [-1.5, 1], [.8, -1.2], [3, -3.3], [.8, -1.2], [3.2, 1.2]], // por dónde pasaron las rondas de hoy
     rondas: {
       Parqueo: {
         puntos: [['Fondo del parqueo', -7.4, -5.6], ['Recepción', -0.6, 5.6], ['Piso 3', -1.5, 1], ['Piso 6', 3, -3.3], ['Azotea', 3.2, 1.2]],

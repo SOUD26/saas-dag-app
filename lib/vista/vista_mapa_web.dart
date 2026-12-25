@@ -7,7 +7,7 @@ import 'package:web/web.dart' as web;
 
 @JS()
 extension type _Modulo._(JSObject _) implements JSObject {
-  external _Mapa crear(web.HTMLElement caja, JSFunction alTocar, JSFunction alGuarda, JSFunction alCompleto, JSFunction alFallar);
+  external _Mapa crear(web.HTMLElement caja, JSFunction avisar, JSFunction alFallar);
 }
 
 @JS()
@@ -20,12 +20,11 @@ int _n = 0;
 
 /// Caja donde vive el mapa (`vista_web/mapa.js`). Recibe datos y devuelve toques; no sabe nada más.
 class MapaPlataforma extends StatefulWidget {
-  const MapaPlataforma(
-      {super.key, required this.datos, required this.alTocar, required this.alGuarda, required this.alCompleto, required this.alFallar});
+  const MapaPlataforma({super.key, required this.datos, required this.avisar, required this.alFallar});
   final String datos;
-  final void Function(String id) alTocar;
-  final void Function(String id) alGuarda;
-  final void Function(bool completo) alCompleto;
+
+  /// Qué se tocó y su valor (`avisar`, en `vista_web/mapa.js`).
+  final void Function(String que, Object? valor) avisar;
   final VoidCallback alFallar;
 
   @override
@@ -53,9 +52,7 @@ class _MapaPlataformaState extends State<MapaPlataforma> {
       if (!mounted) return;
       _mapa = m.crear(
         _caja,
-        ((String id) => widget.alTocar(id)).toJS,
-        ((String id) => widget.alGuarda(id)).toJS,
-        ((bool v) => widget.alCompleto(v)).toJS,
+        ((String que, JSAny? valor) => widget.avisar(que, valor.dartify())).toJS,
         (() {
           if (mounted) widget.alFallar();
         }).toJS,

@@ -1,33 +1,73 @@
+import 'dart:ui' show Color;
+
+import 'muestra.dart';
 import 'vista_datos.dart';
 
-// Datos de ejemplo: respuestas inventadas, con la misma forma que las de staging. No tocan la red.
+// Datos de ejemplo: respuestas inventadas, con la misma forma que las de staging, y lo que la base todavía no guarda
+// ([EjemploVista.muestra]). No tocan la red. Son los sitios y las personas del diseño que aprobó Isaac.
 //
-// Regla (la exige `test/vista/ejemplo_test.dart`): todo sitio, empresa y persona lleva la palabra "Ejemplo", los teléfonos son
-// `0000 0000` y todo cae a menos de 5 km de [kCentroEjemplo]. Este repositorio es público: aquí nunca va un lugar real de un
-// cliente.
+// Regla (la exige `test/vista/ejemplo_test.dart`): los nombres de sitios y personas son solo los de la lista de esa prueba, y
+// todo cae a menos de 5 km de [kCentroEjemplo]. Este repositorio es público: aquí nunca va un lugar real de un cliente.
 
 /// Plaza pública del centro de Ciudad de Guatemala. No es de ningún cliente.
 const kCentroEjemplo = (lat: 14.6418, lng: -90.5133);
+
+/// Un guarda del ejemplo: puesto, horario (hora de entrada y salida), a qué hora entró y quién lo releva.
+typedef _Turno = ({String id, String nombre, String puesto, (int, int) de, (int, int) a, (int, int) entro, String relevo});
 
 class EjemploVista implements FuenteVista {
   EjemploVista({DateTime Function()? ahora}) : _ahora = ahora ?? DateTime.now;
   final DateTime Function() _ahora;
 
-  static final _empresa = Respuesta.empresa('e1', 'Seguridad Ejemplo');
+  static final _empresa = Respuesta.empresa('e1', 'Seguridad de ejemplo');
 
-  DateTime _hace(int minutos) => _ahora().subtract(Duration(minutes: minutos));
-  DateTime _en(int minutos) => _ahora().add(Duration(minutes: minutos));
-
-  /// Un guarda que empezó su turno hace [desde] minutos, de 12 horas, con su relevo.
-  Fila _guarda(String id, String nombre, String puesto, int desde, {String? relevo}) {
-    final termina = _en(720 - desde);
-    return Respuesta.guarda(id, nombre, puesto, _hace(desde),
-        turno: (_hace(desde), termina), relevo: relevo == null ? null : (relevo, termina));
+  /// El ejemplo es una foto de hoy a las 4:12 PM: sus horas cuadran entre sí a cualquier hora que se abra.
+  DateTime _hoy(int h, [int m = 0]) {
+    final d = _ahora();
+    return DateTime(d.year, d.month, d.day, h, m);
   }
 
+  static const Map<String, List<_Turno>> _turnos = {
+    'encino': [
+      (id: 'ivan', nombre: 'Iván', puesto: 'Garita', de: (7, 0), a: (19, 0), entro: (6, 52), relevo: 'Byron'),
+      (id: 'sofia', nombre: 'Sofía', puesto: 'Fase 1', de: (7, 0), a: (19, 0), entro: (6, 55), relevo: 'Karla'),
+      (id: 'marvin', nombre: 'Marvin', puesto: 'Fase 2', de: (7, 0), a: (19, 0), entro: (7, 0), relevo: 'Rudy'),
+      (id: 'delmy', nombre: 'Delmy', puesto: 'Fase 3', de: (7, 0), a: (19, 0), entro: (6, 49), relevo: 'Aníbal'),
+    ],
+    'pinos': [
+      (id: 'pedro', nombre: 'Pedro', puesto: 'Garita', de: (15, 0), a: (23, 0), entro: (15, 19), relevo: 'Óscar'),
+      (id: 'juan', nombre: 'Juan', puesto: 'Fase 1', de: (7, 0), a: (19, 0), entro: (6, 54), relevo: 'Tomás'),
+      (id: 'mario', nombre: 'Mario', puesto: 'Fase 2', de: (7, 0), a: (19, 0), entro: (6, 58), relevo: 'Fidel'),
+    ],
+    'bodega': [
+      (id: 'carlos', nombre: 'Carlos', puesto: 'Portón', de: (6, 0), a: (18, 0), entro: (5, 51), relevo: 'Selvin'),
+      (id: 'rosa', nombre: 'Rosa', puesto: 'Patio', de: (6, 0), a: (18, 0), entro: (5, 57), relevo: 'Glenda'),
+    ],
+    'torre': [
+      (id: 'elena', nombre: 'Elena', puesto: 'Recepción', de: (7, 0), a: (19, 0), entro: (6, 49), relevo: 'Brenda'),
+      (id: 'hugo', nombre: 'Hugo', puesto: 'Parqueo', de: (7, 0), a: (19, 0), entro: (7, 0), relevo: 'Josué'),
+    ],
+    'colegio': [
+      (id: 'walter', nombre: 'Walter', puesto: 'Entrada', de: (5, 30), a: (17, 30), entro: (5, 26), relevo: 'Otto'),
+      (id: 'nery', nombre: 'Nery', puesto: 'Patio', de: (5, 30), a: (17, 30), entro: (5, 28), relevo: 'Milton'),
+    ],
+    'plaza': [
+      (id: 'wilson', nombre: 'Wilson', puesto: 'Parqueo', de: (6, 0), a: (18, 0), entro: (5, 52), relevo: 'Edwin'),
+      (id: 'ingrid', nombre: 'Ingrid', puesto: 'Locales', de: (6, 0), a: (18, 0), entro: (5, 55), relevo: 'Paola'),
+    ],
+  };
+
+  static const _sitios = {
+    'encino': ('Villas del Encino', 'Antigua Guatemala'),
+    'pinos': ('Residencial Los Pinos', 'Carretera a El Salvador, km 14'),
+    'bodega': ('Bodega Norte', 'Zona 12, Ciudad de Guatemala'),
+    'torre': ('Torre Sol', 'Zona 10, Ciudad de Guatemala'),
+    'colegio': ('Colegio Monte Alto', 'Mixco, Guatemala'),
+    'plaza': ('Plaza La Ceiba', 'Zona 11, Ciudad de Guatemala'),
+  };
+
   @override
-  Future<Fila?> quien() async =>
-      Respuesta.persona(nombre: 'Administrador Ejemplo', rol: 'company_admin', empresa: _empresa);
+  Future<Fila?> quien() async => Respuesta.persona(nombre: 'Ana', rol: 'company_admin', empresa: _empresa);
 
   @override
   Future<List<Fila>> empresas() async => [_empresa];
@@ -36,126 +76,291 @@ class EjemploVista implements FuenteVista {
   Future<({List<Fila> sites, bool complete})> tablero() async => (
         complete: true,
         sites: [
-          Respuesta.sitio('s1', 'Residencial Ejemplo Las Lomas',
-              direccion: 'Dirección de ejemplo 1',
-              puestos: 3,
+          for (final MapEntry(key: id, value: (nombre, direccion)) in _sitios.entries)
+            Respuesta.sitio(
+              id,
+              nombre,
+              direccion: direccion,
+              puestos: _turnos[id]!.length,
+              alertas: id == 'encino' ? 1 : 0,
               deTurno: [
-                _guarda('g1', 'Ana Ejemplo', 'Garita principal', 190, relevo: 'Hugo Ejemplo'),
-                _guarda('g2', 'Beto Ejemplo', 'Ronda norte', 185, relevo: 'Inés Ejemplo'),
-                _guarda('g3', 'Carla Ejemplo', 'Garita de salida', 180),
+                for (final t in _turnos[id]!)
+                  Respuesta.guarda(t.id, t.nombre, t.puesto, _hoy(t.entro.$1, t.entro.$2),
+                      turno: (_hoy(t.de.$1, t.de.$2), _hoy(t.a.$1, t.a.$2)), relevo: (t.relevo, _hoy(t.a.$1, t.a.$2))),
               ],
-              llegada: Respuesta.llegada('on_time', 'Ana Ejemplo', _hace(190), inicio: _hace(192)),
-              proximo: ('Hugo Ejemplo', _en(530))),
-          Respuesta.sitio('s2', 'Ofibodega Ejemplo Norte',
-              direccion: 'Dirección de ejemplo 2',
-              alertas: 1,
-              rojas: 1,
-              sinRespuesta: 1,
-              minutos: 7,
-              llegada: Respuesta.llegada('missing', 'Darío Ejemplo', _hace(22)),
-              proximo: ('Elena Ejemplo', _en(700))),
-          Respuesta.sitio('s3', 'Condominio Ejemplo El Parque',
-              direccion: 'Dirección de ejemplo 3',
-              puestos: 2,
-              deTurno: [_guarda('g4', 'Fabio Ejemplo', 'Garita', 240, relevo: 'Gina Ejemplo')],
-              alertas: 1,
-              llegada: Respuesta.llegada('covered_way', 'Julio Ejemplo', _hace(35)),
-              proximo: ('Gina Ejemplo', _en(480))),
-          Respuesta.sitio('s4', 'Plaza Ejemplo Central',
-              direccion: 'Dirección de ejemplo 4',
-              deTurno: [
-                Respuesta.guarda('g5', 'Karla Ejemplo', 'Entrada', _hace(95),
-                    turno: (_hace(120), _en(600)), relevo: ('Luis Ejemplo', _en(600))),
-              ],
-              llegada: Respuesta.llegada('late', 'Karla Ejemplo', _hace(120), inicio: _hace(95), tarde: 25),
-              proximo: ('Luis Ejemplo', _en(600))),
-          Respuesta.sitio('s5', 'Torre Ejemplo Sur',
-              direccion: 'Dirección de ejemplo 5',
-              deTurno: [_guarda('g6', 'Mario Ejemplo', 'Recepción', 300, relevo: 'Nora Ejemplo')],
-              faltaEmergencia: 'Bomberos',
-              llegada: Respuesta.llegada('on_time', 'Mario Ejemplo', _hace(300), inicio: _hace(301)),
-              proximo: ('Nora Ejemplo', _en(420))),
-          Respuesta.sitio('s6', 'Colegio Ejemplo',
-              direccion: 'Dirección de ejemplo 6',
-              llegada: Respuesta.llegada('covered', 'Óscar Ejemplo', _hace(80),
-                  cubre: 'Paola Ejemplo', cubreDesde: _hace(50)),
-              deTurno: [
-                Respuesta.guarda('g7', 'Paola Ejemplo', 'Entrada', _hace(50), cubre: ('Óscar Ejemplo', _hace(50))),
-              ],
-              proximo: ('Óscar Ejemplo', _en(1360))),
-          Respuesta.sitio('s7', 'Oficinas Ejemplo sin ubicación',
-              deTurno: [_guarda('g8', 'Quique Ejemplo', 'Recepción', 60)],
-              llegada: Respuesta.llegada('on_time', 'Quique Ejemplo', _hace(60), inicio: _hace(61))),
+            ),
         ],
       );
 
-  // Todos chicos: así una casa de la maqueta (`vista_web/maquetas.js`) mide unos 12 m y un guarda sale a su escala.
-  static const _lugares = {
-    's1': (0.0062, 0.0049, 45.0),
-    's2': (-0.0062, -0.0058, 45.0),
-    's3': (-0.0091, 0.0112, 40.0),
-    's4': (0.0004, -0.0031, 40.0),
-    's5': (-0.0198, -0.0102, 40.0),
-    's6': (0.0112, 0.0198, 45.0),
-  };
-
-  static (double, double) _en2(String sitio, double norte, double este) {
-    final (la, lo, _) = _lugares[sitio]!;
-    return (kCentroEjemplo.lat + la + norte / 111320, kCentroEjemplo.lng + lo + este / 107700);
-  }
+  /// Cada maqueta dice dónde va; la coordenada solo existe para que la vista trate igual al ejemplo y a staging.
+  @override
+  Future<List<Fila>> lugares(String? empresa) async =>
+      [for (final id in _sitios.keys) Respuesta.lugar(id, 'e1', kCentroEjemplo.lat, kCentroEjemplo.lng)];
 
   @override
-  Future<List<Fila>> lugares(String? empresa) async => [
-        for (final MapEntry(key: id, value: (la, lo, radio)) in _lugares.entries)
-          Respuesta.lugar(id, 'e1', kCentroEjemplo.lat + la, kCentroEjemplo.lng + lo, radio: radio),
-        Respuesta.lugar('s7', 'e1', null, null),
-      ];
+  Future<List<Fila>> reportes(String sitio) async =>
+      [for (final t in _turnos[sitio] ?? const <_Turno>[]) Respuesta.reporte(t.id, _hoy(16, 11), dentro: true)];
 
   @override
-  Future<List<Fila>> reportes(String sitio) async => switch (sitio) {
-        's1' => [
-            Respuesta.reporte('g1', _hace(1), dentro: true, metros: 33),
-            Respuesta.reporte('g2', _hace(2), dentro: true, metros: 28),
-            Respuesta.reporte('g3', _hace(1), dentro: true, metros: 42),
-          ],
-        's3' => [Respuesta.reporte('g4', _hace(2), dentro: true, metros: 31)],
-        's4' => [Respuesta.reporte('g5', _hace(14), dentro: false, metros: 230)],
-        's5' => [Respuesta.reporte('g6', _hace(3))],
-        's6' => [Respuesta.reporte('g7', _hace(1), dentro: true, metros: 41)],
-        _ => [],
-      };
+  Future<List<Fila>> relevos(String sitio) async => const [];
+  @override
+  Future<List<Fila>> puntos(String sitio) async => const [];
+  @override
+  Future<List<Fila>> lecturas(String sitio) async => const [];
 
   @override
-  Future<List<Fila>> relevos(String sitio) async => [
-        if (sitio == 's3')
-          Respuesta.relevos('Ronda', [
-            Respuesta.va('Raúl Ejemplo', _hace(4), tarde: true),
-            Respuesta.va('Sonia Ejemplo', _en(9)),
-          ]),
-      ];
+  MuestraVista? get muestra => _muestra;
 
-  // En metros desde el centro (norte, este), sobre las calles de la maqueta.
-  static const _puntos = [
-    ('p1', 'Garita', -41.0, 11.0),
-    ('p2', 'Portón norte', 31.0, 0.0),
-    ('p3', 'Rotonda', -5.0, 0.0),
-    ('p4', 'Bomba de agua', 31.0, 36.0),
-    ('p5', 'Muro este', -5.0, 29.0),
-  ];
+  static const _morado = Color(0xFF7C5CFC), _turquesa = Color(0xFF0F9DB8), _rosado = Color(0xFFD6409F), _cafe = Color(0xFFA0714F);
+  static const _tez1 = Color(0xFFB9794F), _tez2 = Color(0xFF8F5A3A), _tez3 = Color(0xFFC98F66), _tez4 = Color(0xFFA56A45), _tez5 = Color(0xFFD2A07A);
 
-  @override
-  Future<List<Fila>> puntos(String sitio) async => [
-        if (sitio == 's1')
-          for (final (id, nombre, norte, este) in _puntos)
-            Respuesta.punto(id, nombre, _en2(sitio, norte, este).$1, _en2(sitio, norte, este).$2),
-      ];
-
-  @override
-  Future<List<Fila>> lecturas(String sitio) async => [
-        if (sitio == 's1') ...[
-          for (final (punto, minutos, norte, este) in [('p3', 6, -4.0, 1.0), ('p2', 13, 30.0, 1.0), ('p4', 19, 31.0, 34.0)])
-            Respuesta.lectura('g2', punto, _hace(minutos), _en2(sitio, norte, este).$1, _en2(sitio, norte, este).$2),
-          Respuesta.lectura('g1', 'p1', _hace(41), _en2(sitio, -40, 10).$1, _en2(sitio, -40, 10).$2),
+  static const _muestra = MuestraVista(
+    supervisor: 'Luis',
+    sitios: {
+      'encino': MuestraSitio(
+        corto: 'Villas del Encino',
+        cubiertos: 3,
+        puestos: 4,
+        alertas: '1 abierta',
+        rondas: '3 en curso',
+        ingresos: '38 visitas, 11 adentro',
+        vigila: (4, 12, 84),
+        marcas: [
+          MuestraMarca(TipoMarca.ambas, 'Entrada principal', 'Cámara garita'),
+          MuestraMarca(TipoMarca.ambas, 'Puente a Fase 3', 'Ninguna'),
+          MuestraMarca(TipoMarca.camara, 'Cámara garita', 'Garita, Entrada principal'),
+          MuestraMarca(TipoMarca.camara, 'Cámara parque', 'Fase 1'),
+          MuestraMarca(TipoMarca.camara, 'Cámara Fase 2', 'Fase 2'),
+          MuestraMarca(TipoMarca.camara, 'Cámara Fase 3', 'Fase 3'),
         ],
-      ];
+      ),
+      'pinos': MuestraSitio(
+        corto: 'Los Pinos',
+        cubiertos: 3,
+        puestos: 3,
+        alertas: '1, resuelta',
+        rondas: '1 en curso, 1 completa, 1 con falta',
+        ingresos: '14 visitas, 2 adentro',
+        vigila: (25, 66, 9),
+        marcas: [
+          MuestraMarca(TipoMarca.ambas, 'Entrada principal', 'Ninguna'),
+          MuestraMarca(TipoMarca.salida, 'Portón de servicio', 'Ninguna'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 1', 'Garita'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 2', 'Fase 2'),
+        ],
+        sinCamara: 'Fase 1',
+      ),
+      'bodega': MuestraSitio(
+        corto: 'Bodega Norte',
+        cubiertos: 2,
+        puestos: 2,
+        ingresos: '9 camiones',
+        vigila: (26, 0, 74),
+        marcas: [
+          MuestraMarca(TipoMarca.entrada, 'Entrada de camiones', 'Ninguna'),
+          MuestraMarca(TipoMarca.salida, 'Salida de camiones', 'Ninguna'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 1', 'Portón'),
+        ],
+        sinCamara: 'Patio',
+      ),
+      'torre': MuestraSitio(
+        corto: 'Torre Sol',
+        cubiertos: 2,
+        puestos: 2,
+        rondas: '1 en curso',
+        ingresos: '31 visitas, 6 adentro',
+        vigila: (10, 41, 49),
+        marcas: [
+          MuestraMarca(TipoMarca.entrada, 'Entrada peatonal', 'Ninguna'),
+          MuestraMarca(TipoMarca.ambas, 'Rampa del parqueo', 'Ninguna'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 1', 'Recepción'),
+        ],
+        sinCamara: 'Parqueo',
+      ),
+      'colegio': MuestraSitio(
+        corto: 'Colegio Monte Alto',
+        cubiertos: 2,
+        puestos: 2,
+        ingresos: '5 visitas',
+        vigila: (0, 0, 100),
+        marcas: [
+          MuestraMarca(TipoMarca.entrada, 'Entrada de alumnos', 'Ninguna'),
+          MuestraMarca(TipoMarca.salida, 'Salida de buses', 'Ninguna'),
+        ],
+        sinCamara: 'Entrada, Patio',
+      ),
+      'plaza': MuestraSitio(
+        corto: 'Plaza La Ceiba',
+        cubiertos: 2,
+        puestos: 2,
+        ingresos: '46 carros en el parqueo',
+        vigila: (65, 0, 35),
+        marcas: [
+          MuestraMarca(TipoMarca.ambas, 'Entrada de carros', 'Ninguna'),
+          MuestraMarca(TipoMarca.entrada, 'Entrada peatonal', 'Ninguna'),
+          MuestraMarca(TipoMarca.salida, 'Salida de carga', 'Ninguna'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 1', 'Parqueo'),
+          MuestraMarca(TipoMarca.camara, 'Cámara 2', 'Parqueo'),
+        ],
+        sinCamara: 'Locales',
+      ),
+    },
+    personas: {
+      'ivan': MuestraPersona(
+        color: _cafe,
+        tez: _tez4,
+        desde: 'En su puesto desde 6:52 AM',
+        senal: 'hace 20 s',
+        bateria: 77,
+        camara: 'Cámara garita',
+        incidentes: [MuestraIncidente('2:10 PM', 'Visita sin documento, no se le dio paso')],
+      ),
+      'sofia': MuestraPersona(
+        color: _turquesa,
+        tez: _tez3,
+        desde: 'En su puesto desde 6:55 AM',
+        senal: 'hace 40 s',
+        bateria: 64,
+        camara: 'Cámara parque',
+        recorrido: '7 puntos, 800 m, unos 12 min caminando',
+        puntos: [
+          ('Entrada', '14.64238, -90.51306'),
+          ('Esquina sur', '14.64262, -90.51158'),
+          ('Calle este', '14.64355, -90.51173'),
+          ('Parque', '14.64335, -90.51300'),
+          ('Fondo norte', '14.64426, -90.51337'),
+          ('Muro oeste', '14.64402, -90.51486'),
+          ('Calle oeste', '14.64309, -90.51470'),
+        ],
+        incidentes: [MuestraIncidente('11:35 AM', 'Portón de una casa abierto, se avisó al dueño')],
+      ),
+      'marvin': MuestraPersona(
+        color: _rosado,
+        tez: _tez2,
+        desde: 'En turno desde 7:00 AM',
+        donde: 'A 78 m de su puesto',
+        senal: 'hace 1 min',
+        bateria: 58,
+        faltas: 1,
+        aviso: MuestraAviso('Fuera del puesto, 7 min', 'Fuera del puesto', 'Desde las 4:05 PM. Está a 78 m de su puesto.',
+            'Falta que alguien diga que va o que lo llame.'),
+        recorrido: '7 puntos, 580 m, unos 9 min caminando',
+        puntos: [
+          ('Entrada', '14.64158, -90.51603'),
+          ('Esquina sur', '14.64143, -90.51532'),
+          ('Calle este', '14.64273, -90.51502'),
+          ('Parque', '14.64284, -90.51551'),
+          ('Fondo norte', '14.64375, -90.51553'),
+          ('Muro oeste', '14.64391, -90.51624'),
+          ('Calle oeste', '14.64304, -90.51644'),
+        ],
+        incidentes: [MuestraIncidente('1:20 PM', 'Lámpara apagada en la calle alta')],
+      ),
+      'delmy': MuestraPersona(
+        color: _morado,
+        tez: _tez1,
+        desde: 'En su puesto desde 6:49 AM',
+        senal: 'hace 30 s',
+        bateria: 83,
+        camara: 'Cámara Fase 3',
+        documentos: 'Licencia vence en 20 días',
+        recorrido: '7 puntos, 640 m, unos 10 min caminando',
+        puntos: [
+          ('Entrada', '14.63890, -90.51360'),
+          ('Esquina sur', '14.63901, -90.51232'),
+          ('Calle este', '14.63969, -90.51239'),
+          ('Parque', '14.63959, -90.51344'),
+          ('Fondo norte', '14.64025, -90.51372'),
+          ('Muro oeste', '14.64014, -90.51500'),
+          ('Calle oeste', '14.63946, -90.51494'),
+        ],
+      ),
+      'pedro': MuestraPersona(
+        color: _morado,
+        tez: _tez1,
+        desde: 'Llegó 3:19 PM a cubrir',
+        senal: 'hace 40 s',
+        bateria: 71,
+        camara: 'Cámara 1',
+        incidentes: [MuestraIncidente('3:32 PM', 'Lámpara de la barrera quemada')],
+      ),
+      'juan': MuestraPersona(
+        color: _turquesa,
+        tez: _tez2,
+        desde: 'En su puesto desde 6:54 AM',
+        senal: 'hace 20 s',
+        bateria: 62,
+        faltas: 1,
+        documentos: 'Licencia vence en 12 días',
+        recorrido: '6 puntos, 190 m, unos 3 min caminando',
+        puntos: [
+          ('Muro oeste', '14.64177, -90.51355'),
+          ('Esquina norte', '14.64196, -90.51355'),
+          ('Parque', '14.64196, -90.51330'),
+          ('Cisterna', '14.64196, -90.51305'),
+          ('Portón de servicio', '14.64177, -90.51305'),
+          ('Garita', '14.64164, -90.51333'),
+        ],
+        incidentes: [
+          MuestraIncidente('4:06 PM', 'Perro suelto junto a la Esquina norte'),
+          MuestraIncidente('11:20 AM', 'Contratista sin chaleco, se le pidió retirarse', cliente: false),
+        ],
+      ),
+      'mario': MuestraPersona(
+        color: _rosado,
+        tez: _tez3,
+        desde: 'En turno desde 6:58 AM',
+        donde: 'A 18 m de su puesto',
+        senal: 'hace 1 min',
+        bateria: 55,
+        nota: 'Anda sin ronda dentro del sitio, no es alerta. La app lo ubica cada 3 min. Entre dos señales no se sabe por dónde '
+            'caminó. El círculo claro es el error normal del GPS.',
+      ),
+      'carlos': MuestraPersona(
+        color: _morado,
+        tez: _tez4,
+        desde: 'En su puesto desde 5:51 AM',
+        senal: 'hace 30 s',
+        bateria: 80,
+        camara: 'Cámara 1',
+        incidentes: [MuestraIncidente('1:15 PM', 'Camión golpeó el tope del andén')],
+      ),
+      'rosa': MuestraPersona(
+          color: _turquesa, tez: _tez5, trenzas: true, desde: 'En su puesto desde 5:57 AM', senal: 'hace 2 min', bateria: 44),
+      'elena': MuestraPersona(
+          color: _rosado, tez: _tez3, trenzas: true, desde: 'En su puesto desde 6:49 AM', senal: 'hace 50 s', bateria: 90, camara: 'Cámara 1'),
+      'hugo': MuestraPersona(
+        color: _turquesa,
+        tez: _tez2,
+        desde: 'En su puesto desde 7:00 AM',
+        senal: 'hace 10 s',
+        bateria: 48,
+        faltas: 2,
+        recorrido: '5 puntos',
+        puntos: [('Fondo del parqueo', 'Parqueo'), ('Recepción', 'Piso 1'), ('Piso 3', 'Piso 3'), ('Piso 6', 'Piso 6'), ('Azotea', 'Azotea')],
+        incidentes: [MuestraIncidente('9:40 AM', 'Carro mal parqueado, espacio 14')],
+      ),
+      'walter': MuestraPersona(
+          color: _cafe, tez: _tez4, desde: 'En su puesto desde 5:26 AM', senal: 'hace 1 min', bateria: 66, documentos: 'Falta copia del DPI'),
+      'nery': MuestraPersona(color: _morado, tez: _tez1, desde: 'En su puesto desde 5:28 AM', senal: 'hace 30 s', bateria: 73),
+      'wilson': MuestraPersona(
+        color: _turquesa,
+        tez: _tez4,
+        desde: 'En su puesto desde 5:52 AM',
+        senal: 'hace 30 s',
+        bateria: 69,
+        camara: 'Cámara 1 y Cámara 2',
+        incidentes: [MuestraIncidente('12:40 PM', 'Dos carros se rozaron al salir')],
+      ),
+      'ingrid': MuestraPersona(
+        color: _rosado,
+        tez: _tez3,
+        desde: 'En su puesto desde 5:55 AM',
+        senal: 'hace 50 s',
+        bateria: 74,
+        recorrido: '4 puntos, 100 m, unos 2 min caminando',
+        puntos: [('Farmacia', '14.64191, -90.51344'), ('Banco', '14.64191, -90.51309'), ('Carga y descarga', '14.64172, -90.51304'), ('Baños', '14.64165, -90.51344')],
+      ),
+    },
+  );
 }

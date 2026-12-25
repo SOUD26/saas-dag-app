@@ -7,6 +7,7 @@ import '../theme.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
 import 'ejemplo.dart';
+import 'muestra.dart';
 import 'vista_datos.dart';
 
 /// Último día de la vista de prueba (docs/disenos/vista-de-prueba.md, "Cómo se acaba"). Alargarlo pide cambiar el diseño.
@@ -16,10 +17,10 @@ const kCadaCuanto = Duration(seconds: 60);
 
 enum PasoVista { portada, entrar, cargando, sinRespuesta, rechazo, tablero, termino }
 
-/// Colores de las personas. Ninguno es de estado (rojo, naranja, amarillo, verde) ni de entrada (verde, rojo, azul). Con más
-/// guardas que colores se repiten: a cada uno lo distingue su nombre.
+/// Colores de las personas: los cuatro del diseño y cuatro más. Ninguno es de estado (rojo, naranja, amarillo, verde) ni de
+/// entrada (verde, rojo, azul). Con más guardas que colores se repiten: a cada uno lo distingue su nombre.
 const kTintes = [
-  Color(0xFF6A3FC4), Color(0xFF0E7490), Color(0xFFB0358F), Color(0xFF6B4A36), Color(0xFF2E3A59), Color(0xFF8E7CC3), Color(0xFF5FA3B3), Color(0xFFCF7FB5), //
+  Color(0xFF7C5CFC), Color(0xFF0F9DB8), Color(0xFFD6409F), Color(0xFFA0714F), Color(0xFF2E3A59), Color(0xFF8E7CC3), Color(0xFF5FA3B3), Color(0xFFCF7FB5), //
 ];
 
 /// Todo lo que la vista tiene cargado, y cuándo se borra. Cambiar de ejemplo a staging, de cuenta o de empresa pasa siempre
@@ -45,6 +46,12 @@ class VistaEstado extends ChangeNotifier {
   VistaDatos? _datos;
   bool get esEjemplo => _datos?.fuente is EjemploVista;
 
+  /// Lo que la base no guarda. Nulo en staging: ahí se dice, no se inventa.
+  MuestraVista? get muestra => _datos?.fuente.muestra;
+  MuestraSitio? get muestraSitio => muestra?.sitios[elegido];
+  MuestraPersona? persona(String guarda) => muestra?.personas[guarda];
+  String corto(SitioVista s) => muestra?.sitios[s.id]?.corto ?? s.nombre;
+
   Quien? quien;
   List<Empresa> empresas = const [];
   Empresa? empresa; // la que mira el súper admin
@@ -64,10 +71,22 @@ class VistaEstado extends ChangeNotifier {
   /// Nulo también cuando ya no está de turno: la ficha lo dice.
   GuardaVista? get guarda => sitio?.guardas.where((g) => g.id == _guarda).firstOrNull;
 
+  int? _marca; // la entrada o la cámara abierta; solo el ejemplo tiene
+  int? get marca => _marca;
+  bool ciegos = false; // se oscurece lo que nadie vigila
+
+  /// En el teléfono, hasta dónde está subida la ficha: 0 abajo, 1 a la mitad, 2 arriba.
+  int hoja = 0;
+  bool plano = false; // la escena se ve desde arriba
+
+  /// Hay un guarda, una entrada o una cámara abierta.
+  bool get conDetalle => _guarda != null || _marca != null;
+
   final Map<String, int> _tintes = {};
 
   /// El color de cada persona, el mismo en la escena y en la ficha. Se reparte una vez: actualizar no lo cambia.
-  Color colorDe(String guarda) => _tintes.containsKey(guarda) ? kTintes[_tintes[guarda]! % kTintes.length] : AppColors.muted;
+  Color colorDe(String guarda) =>
+      persona(guarda)?.color ?? (_tintes.containsKey(guarda) ? kTintes[_tintes[guarda]! % kTintes.length] : AppColors.muted);
 
   void _repartirTintes() {
     for (final s in sitios) {
@@ -102,7 +121,8 @@ class VistaEstado extends ChangeNotifier {
     empresas = const [];
     empresa = null;
     _limpiarEmpresa();
-    mapaCompleto = false;
+    mapaCompleto = plano = false;
+    hoja = 0;
   }
 
   void _limpiarEmpresa() {
@@ -116,7 +136,8 @@ class VistaEstado extends ChangeNotifier {
 
   void _limpiarFicha() {
     elegido = null;
-    _guarda = null;
+    _guarda = _marca = null;
+    ciegos = false;
     cargaFicha = LoadState();
     falloFicha = const [];
     ficha = FichaVista();
@@ -262,6 +283,10 @@ class VistaEstado extends ChangeNotifier {
       final r = await datos.sitios(empresa: empresa?.id, antes: sitios);
       if (v != _vuelta) return;
       sitios = r.sitios;
+      if (muestra case final m?) {
+        final orden = [...m.sitios.keys];
+        sitios.sort((a, b) => orden.indexOf(a.id).compareTo(orden.indexOf(b.id)));
+      }
       _repartirTintes();
       conLugares = r.conLugares;
       r.completo && r.conLugares ? carga.ok(now: ahora()) : carga.fail();
@@ -297,16 +322,56 @@ class VistaEstado extends ChangeNotifier {
   }
 
   /// Abre la ficha de un guarda del sitio elegido, o vuelve a la del sitio (nulo).
-  void elegirGuarda(String? id) {
-    if (id == _guarda || sitio == null) return;
-    _guarda = id;
+  void elegirGuarda(String? id) => _detalle(id, null);
+
+  /// Abre la ficha de una entrada o una cámara del sitio elegido.
+  void elegirMarca(int? i) => _detalle(null, i);
+
+  void _detalle(String? guarda, int? marca) {
+    if (sitio == null || (guarda == _guarda && marca == _marca)) return;
+    _guarda = guarda;
+    _marca = marca;
     notifyListeners();
+  }
+
+  void ponerCiegos(bool v) {
+    ciegos = v;
+    notifyListeners();
+  }
+
+  void ponerHoja(int v) {
+    hoja = v;
+    notifyListeners();
+  }
+
+  /// Lo que se toca en la escena (`vista_web/mapa.js`).
+  void tocado(String que, Object? v) {
+    switch (que) {
+      case 'sitio':
+        elegir(v as String?);
+      case 'guarda':
+        elegirGuarda(v as String?);
+      case 'marca':
+        elegirMarca((v as num?)?.toInt());
+      case 'completo':
+        ponerMapaCompleto(v == true);
+      case 'ciegos':
+        ponerCiegos(v == true);
+      case 'plano':
+        plano = v == true;
+        notifyListeners();
+      case 'zona': // va a una parte del sitio: se cierra lo abierto y la ficha baja
+        _guarda = _marca = null;
+        hoja = 0;
+        notifyListeners();
+    }
   }
 
   Future<void> reintentarFicha() => _cargarFicha();
 
   void ponerMapaCompleto(bool v) {
     mapaCompleto = v;
+    hoja = 0;
     notifyListeners();
   }
 
