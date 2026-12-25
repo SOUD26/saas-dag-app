@@ -151,7 +151,7 @@ Dos migraciones seguidas, como manda `docs/contrato-y-revision.md` §10. No nece
 | C25 | "Marcar llegada" cuando el turno no la admite | La rechaza con su motivo y la alerta de tardanza sigue abierta | `supabase/tests/numero_de_caso.sql` |
 | C26 | Los 408 casos de la comparación con la base de hoy | Solo cambian el informe, la novedad y "Dijo que cubría", y solo en el número. A nadie le llega un aviso más ni uno menos | `supabase/tests/hecho_antes_y_despues.sql` |
 | C27 | Otra función decide si una alerta es un caso, o pide un número por su cuenta | Sale en rojo y dice cuál | `supabase/tests/una_regla_un_dueno.sql` |
-| C28 | Nadie con sesión puede ponerse un número ni llamar a estas funciones | Permiso denegado para los cuatro roles | `supabase/tests/numero_de_caso.sql` |
+| C28 | Nadie con sesión puede ponerse un número ni llamar a las funciones que numeran; la lista de sin leer se abre | Permiso denegado para los cuatro roles, y los tres que la usan abren su lista | `supabase/tests/numero_de_caso.sql` |
 | C29 | Llega un latido con el teléfono cortado a mano y la numeración está ocupada 6 segundos | El latido se guarda en unos 2 segundos y la alerta nace sin número; el reloj se lo pone y la vieja dice "Sigue en el caso" con ese número | `supabase/tests/dos_conexiones/numero_ocupado.sh` |
 | C30 | Un reloj sube cinco alertas de dos empresas con la numeración ocupada | Las cinco suben y sus avisos salen. Espera 2 segundos en total, no por cada una. El reloj les pone número, cada empresa con los suyos | `supabase/tests/dos_conexiones/numero_ocupado.sh` |
 | C31 | El reloj pasa y alguien tiene tomada una de las que esperan | No espera: numera las demás y esa queda para la vuelta siguiente | `supabase/tests/dos_conexiones/numero_ocupado.sh` |
