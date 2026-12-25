@@ -56,6 +56,8 @@
 --      nace siéndolo, private.alert_born_case con la tabla private.alert_kinds; las dos las pregunta private.alert_number_last, al
 --      final de la acción. El número lo pone private.alert_number. El pánico, que no puede esperar, lo pide al nacer
 --      (private.alert_assign_case_no) y en su segundo tiempo (private.panic_finish). Cómo se nombra: private.case_ref.
+--   R15 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
+--      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -221,6 +223,16 @@ create function pg_temp.cambian_hecho() returns text language sql as $f$
 -- C42: las reglas de la copia sin datos personales. La prueba corre desde la raíz del repositorio.
 \set reglas `cat ci/anonimizar-reglas.tsv`
 select set_config('prueba.reglas', :'reglas', false) \g /dev/null
+-- R15: políticas que dejan LEER archivos de avatars y no son exactamente "este bucket y lo que diga la dueña". Las que dejan leer sin
+-- nombrar ningún bucket también abren avatars.
+create function pg_temp.deciden_foto() returns text language sql as $f$
+  select string_agg(policyname, ', ' order by policyname) from pg_policies
+   where schemaname = 'storage' and tablename = 'objects' and permissive = 'PERMISSIVE' and cmd in ('SELECT', 'ALL')
+     and (qual ~ 'avatars' or qual !~ 'bucket_id = ''[a-z_]+''::text')
+     and regexp_replace(qual, '\s+', '', 'g') <> '((bucket_id=''avatars''::text)ANDprivate.can_view_person(private.try_uuid((storage.foldername(name))[1])))' $f$;
+-- Y person_photos: su único filtro es la lista que le piden y la dueña.
+create function pg_temp.foto_pregunta(codigo text) returns boolean language sql as $f$
+  select codigo ~ 'where p\.id = any \(p_ids\) and private\.can_view_person\(p\.id\);' $f$;
 
 -- R12: ¿Qué funciones toman filas de esta tabla, y con qué modo? Quita comentarios y mira frase por frase: "for update of x" solo
 -- cuenta si x es esa tabla. Vale para plpgsql y sql, con espera o sin ella.
@@ -643,6 +655,23 @@ begin
     v like '%private.zz_cambia_1 (1 veces, en la lista no está)%' and v like '%private.zz_cambia_3 (1 veces%' and v not like '%private.alert_ring%');
   update pg_temp.titulos set veces = veces - 1 where funcion = 'private.alert_ring';
   r := pg_temp.t(r, 'S13 C30 detecta una mención más en una función de la lista', pg_temp.titulos_de_mas() like '%private.alert_ring%');
+  -- R15 (foto C13)
+  v := pg_temp.deciden_foto();
+  r := pg_temp.t(r, 'R15 foto C13 quién ve la foto de una persona solo lo decide private.can_view_person' || coalesce(' (' || v || ')', ''), v is null
+    and exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and cmd = 'SELECT' and qual ~ 'can_view_person'));
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'person_photos';
+  r := pg_temp.t(r, 'R15 foto C13 person_photos le pregunta a la dueña', pg_temp.foto_pregunta(w));
+  r := pg_temp.t(r, 'S15 foto C13 detecta si person_photos deja de preguntar o suma a alguien',
+    not pg_temp.foto_pregunta(replace(w, ' and private.can_view_person(p.id)', ''))
+    and not pg_temp.foto_pregunta(replace(w, 'private.can_view_person(p.id);', 'private.can_view_person(p.id) or p.role = ''guard'';')));
+  foreach v in array array[
+    $f$bucket_id = 'avatars' and private.monitor_company() is not null$f$,
+    $f$bucket_id = 'avatars' and (private.can_view_person(private.try_uuid((storage.foldername(name))[1])) or private.monitor_company() is not null)$f$,
+    $f$private.monitor_company() is not null$f$] loop
+    execute 'create policy zz_copia_foto on storage.objects for select to authenticated using (' || v || ')';
+    r := pg_temp.t(r, 'S15 foto C13 detecta una política que decide por su cuenta: ' || v, pg_temp.deciden_foto() = 'zz_copia_foto');
+    drop policy zz_copia_foto on storage.objects;
+  end loop;
 
 
   -- R14: el número de caso.
