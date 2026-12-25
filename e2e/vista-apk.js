@@ -91,7 +91,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
       console.log(`::error::${nombre}: ${e.message}`);
       foto(`falla-${nombre.slice(0, 2)}`);
       // Si la app se cayó, aquí dice dónde y por qué.
-      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|am_(crash|proc_died|kill|anr|finish_activity)|wm_finish/.test(l) && !/com\.google|com\.android\.(?!webview)/.test(l)).slice(-60).join('\n'));
+      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|libc|am_(crash|proc_died|kill|anr|finish_activity)|wm_finish/.test(l) && !/com\.google|com\.android\.(?!webview)/.test(l)).slice(-60).join('\n'));
     }
   };
 
@@ -142,8 +142,14 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     await ver(FALLO);
     await ver('Si hay una emergencia, use la app de siempre');
     foto('5-sin-internet');
-    await tocar('Reintentar');
-    await ver(FALLO);
+    // Quien no tiene señal toca Reintentar muchas veces: la app nunca se cierra por eso.
+    const viva = sh('pidof', NUESTRA).trim();
+    for (let i = 1; i <= 15; i++) {
+      await tocar('Reintentar');
+      await espera(400);
+      await ver(FALLO, 20);
+      exigir(sh('pidof', NUESTRA).trim() === viva, `la app se cayó en el toque ${i}`);
+    }
     adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
     await tocar('Reintentar');
     await ver(SUENA, 90);
