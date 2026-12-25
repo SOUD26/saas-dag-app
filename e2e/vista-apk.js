@@ -55,18 +55,15 @@ async function ver(texto, seg = 40) {
 const dedo = (x, y) => sh('input', 'tap', `${Math.round(x)}`, `${Math.round(y)}`);
 const tocar = async (texto) => { const n = await ver(texto); dedo(n.x, n.y); };
 
-/** La página que tiene abierta la app de prueba. Cada vez que la app se abre es otra. */
+/**
+ * La página que tiene abierta la app ahora. Cada vez que la app se abre es otra, así que se le pregunta al teléfono con una conexión nueva:
+ * la de antes recuerda la página anterior, ya cerrada, y la vuelve a dar (tanto si la app siguió viva como si se abrió de cero).
+ */
+let telefono;
 async function pagina() {
-  const [telefono] = await _android.devices();
-  // Se busca por el número de proceso que Android le dio ahora: por el nombre de la app, el depurador a veces entrega la página de la vez
-  // anterior, ya cerrada, porque revisa cuáles hay solo cada tanto.
-  const proceso = Number(sh('pidof', NUESTRA)), fin = Date.now() + 60000;
-  let vista;
-  while (!(vista = telefono.webViews().find((v) => v.pid() === proceso))) {
-    exigir(Date.now() < fin, `el depurador no encontró la página del proceso ${proceso}; ve ${telefono.webViews().map((v) => v.pid())}`);
-    await espera(200);
-  }
-  const p = await vista.page();
+  await telefono?.close();
+  [telefono] = await _android.devices();
+  const p = await (await telefono.webView({ pkg: NUESTRA })).page();
   p.setDefaultTimeout(60000);
   return p;
 }
