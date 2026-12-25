@@ -45,6 +45,8 @@ void main() {
         'resolved_at': null,
         'cover_state': null,
         'sites': {'name': 'Casa'},
+        // Lo que contesta la base: a este hecho le falta un guarda.
+        'alert_card': const {'needs_cover': true},
         ...mas,
       };
 
@@ -96,7 +98,7 @@ void main() {
     expect(alertOffersCover(roja({'cover_state': 'cubierto'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'case_state': 'closed'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'resolved_at': '2026-12-22T10:00:00Z'}), 'supervisor'), isFalse);
-    expect(alertOffersCover(roja({'source': 'config', 'title': 'Sitio sin números de emergencia'}), 'supervisor'), isFalse);
+    expect(alertOffersCover(roja({'source': 'other', 'title': 'Sitio sin números de emergencia', 'alert_card': const {'needs_cover': false}}), 'supervisor'), isFalse);
     expect(alertOffersCover(null, 'supervisor'), isFalse);
   });
 

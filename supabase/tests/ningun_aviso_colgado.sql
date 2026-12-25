@@ -22,10 +22,10 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (a_round, co, s, g, 'round', gen_random_uuid(), 'red', 'Ronda no hecha', 'Sin escaneo'),
-         (a_photo, co, s, g, 'photo', gen_random_uuid(), 'orange', 'Foto no enviada', 'Falta la foto'),
-         (a_idle, co, null, null, 'other', gen_random_uuid(), 'orange', 'Supervisor sin actividad: Juan', 'x');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (a_round, co, s, g, 'round', gen_random_uuid(), 'red', 'Ronda no hecha', 'Sin escaneo', 'ronda_no_hecha'),
+         (a_photo, co, s, g, 'photo', gen_random_uuid(), 'orange', 'Foto no enviada', 'Falta la foto', 'vieja_foto'),
+         (a_idle, co, null, null, 'other', gen_random_uuid(), 'orange', 'Supervisor sin actividad: Juan', 'x', 'supervisor_sin_actividad');
   delete from public.push_outbox where company_id = co;
 
   -- A1 el supervisor dice "Voy en camino" con hora: amarillo, en camino, con reloj

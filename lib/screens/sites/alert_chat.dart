@@ -11,6 +11,7 @@ import '../../alerts/alert_live.dart';
 import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
@@ -345,7 +346,7 @@ class _AlertChatState extends State<AlertChat> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows);
       if (!mounted) return;
       setState(() {
@@ -507,7 +508,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
       final roleF = currentCaseRole();
       await Future.wait<Object?>([if (readF != null) readF, aF, rowsF, roleF]);
@@ -739,7 +740,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                   : null),
           attendCard(a,
               busy: _busy,
-              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
+              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) != null && alertNeedsPresence(a) ? _alertArrive : null),
           CasePanel(
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
@@ -825,7 +826,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         padding: const EdgeInsets.only(right: 8),
                         child: AlertReplaceButton(onPressed: _busy ? null : _cover),
                       ),
-                    if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
+                    if (_role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) == false && alertNeedsPresence(a) && a?['attend_state'] == null)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
@@ -835,7 +836,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         ),
                       ),
                     for (final e in _quickFor(a))
-                      if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
+                      if (e.key != 'on_way' || (alertNeedsCover(a) == false && _role != 'monitor'))
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(

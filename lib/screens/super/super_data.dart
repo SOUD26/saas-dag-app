@@ -3,6 +3,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
+import '../../util/orden.dart';
 import '../admin/staff_file.dart';
 
 /// Números que pueden llegar como número o como texto (numeric de Postgres).
@@ -69,7 +70,7 @@ class CompanyRow {
 }
 
 Future<List<CompanyRow>> loadCompanies() async {
-  final rows = await supabase.from('company_summary').select().order('name').limit(kMaxRows);
+  final rows = await supabase.from('company_summary').select().alfabetico('name').limit(kMaxRows);
   return [for (final r in rows) CompanyRow.fromRow(r)];
 }
 
@@ -167,7 +168,7 @@ Future<CompanyInfo> loadCompany(String id) async {
       .isFilter('profile_id', null)
       .isFilter('client_id', null)
       .eq('document_types.key', 'digessp_license')
-      .order('expires_on', ascending: false)
+      .primeroLoMasNuevo('expires_on')
       .limit(1);
   final l = lic.isEmpty ? null : lic.first;
   return CompanyInfo(
@@ -329,6 +330,6 @@ bool nitLooksValid(String raw) {
 
 /// Países disponibles para elegir al crear una empresa (solo los cargados y activos en la tabla `countries`).
 Future<List<(String, String)>> loadCountries() async {
-  final rows = await supabase.from('countries').select('code, name').eq('active', true).order('name').limit(kMaxRows);
+  final rows = await supabase.from('countries').select('code, name').eq('active', true).alfabetico('name').limit(kMaxRows);
   return [for (final r in rows) (r['code'] as String, r['name'] as String)];
 }

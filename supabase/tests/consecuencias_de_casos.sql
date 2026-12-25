@@ -27,15 +27,15 @@ begin
     (adm2, co2, 'company_admin', 'Admin B', adm2 || '@prueba.invalid', null);
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio A', 14.6, -90.5), (s2, co2, 'Sitio B', 14.6, -90.5);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title) values
-    (a1, co, s, g, 'other', 'orange', 'Llegó tarde'),
-    (a2, co, s, g, 'other', 'orange', 'Dañó un equipo'),
-    (a3, co, s, g2, 'other', 'yellow', 'Otro caso');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, kind) values
+    (a1, co, s, g, 'other', 'orange', 'Llegó tarde', 'otro'),
+    (a2, co, s, g, 'other', 'orange', 'Dañó un equipo', 'otro'),
+    (a3, co, s, g2, 'other', 'yellow', 'Otro caso', 'otro');
 
   -- N1 números correlativos por empresa
   select count(distinct case_no) into n from public.alerts where company_id = co;
   r := r || 'N1 tres casos, tres números distintos: ' || case when n = 3 and (select min(case_no) from public.alerts where company_id = co) = 1 then 'ok' else 'FALLA' end;
-  insert into public.alerts (company_id, source, severity, title) values (co2, 'other', 'yellow', 'x');
+  insert into public.alerts (company_id, source, severity, title, kind) values (co2, 'other', 'yellow', 'x', 'otro');
   r := r || ' | N2 otra empresa empieza en 1: ' || case when (select case_no from public.alerts where company_id = co2) = 1 then 'ok' else 'FALLA' end;
 
   -- Cierre como supervisor

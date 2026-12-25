@@ -98,8 +98,8 @@ begin
   insert into public.profiles (id, company_id, role, full_name, username) values (persona, otra, 'guard', 'Guarda Ajeno', 'ajeno');
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   values ((ids ->> 'shift_id')::uuid, otra, (ids ->> 'site_id')::uuid, persona, (ids ->> 'post_id')::uuid, now() + interval '1 day', now() + interval '1 day 8 hours');
-  insert into public.alerts (id, company_id, site_id, title, severity, source)
-  values ((ids ->> 'alert_id')::uuid, otra, (ids ->> 'site_id')::uuid, 'Alerta ajena', 'orange', 'other');
+  insert into public.alerts (id, company_id, site_id, title, severity, source, kind)
+  values ((ids ->> 'alert_id')::uuid, otra, (ids ->> 'site_id')::uuid, 'Alerta ajena', 'orange', 'other', 'otro');
 
   create temp table mirar on commit drop as
   select k.oid, k.relname::text as tabla, k.relkind,

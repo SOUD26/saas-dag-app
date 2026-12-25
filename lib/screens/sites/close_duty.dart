@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show smallOutline, toast;
@@ -247,7 +248,7 @@ class _ShiftClosureSectionState extends State<ShiftClosureSection> {
           .eq('shift_id', widget.shiftId)
           .eq('event', 'delivered')
           .eq('via', 'manual')
-          .order('happened_at', ascending: false)
+          .primeroLoMasNuevo('happened_at')
           .limit(1)
           .maybeSingle();
       // Solo el turno en que recibió el puesto que tiene ahora (no uno viejo del mismo guarda).

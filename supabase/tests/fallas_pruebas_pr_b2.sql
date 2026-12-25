@@ -30,8 +30,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g1, s, co);
 
   -- Aviso con el detalle que ya empieza por el sitio: el sitio sale una sola vez.
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, detail)
-  values (co, s, g1, 'other', 'orange', 'Sin señales', 'Casa B2: Guarda PR B2 · sin señales desde las 10:00')
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, detail, kind)
+  values (co, s, g1, 'other', 'orange', 'Sin señales', 'Casa B2: Guarda PR B2 · sin señales desde las 10:00', 'otro')
   returning id into al;
   select o.body into body from public.push_outbox o where o.user_id = sup and o.company_id = co order by o.created_at desc limit 1;
   r := pg_temp.t(r, 'N1 el aviso no repite el sitio (' || coalesce(body, 'sin aviso') || ')',

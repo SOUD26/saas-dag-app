@@ -1,4 +1,7 @@
 # tabla	columna	accion  (acciones: keep name username org phone email digits last4 addr plate text path code secret ip json arr_empty)
+private.alert_kinds	kind	keep
+private.alert_kinds	rule	keep
+private.alert_kinds	title	keep
 private.cron_failing	command	keep
 private.cron_failing	jobname	keep
 private.cron_failing	problem	keep
@@ -60,6 +63,7 @@ public.alerts	escalated_name	name
 public.alerts	fault_type	keep
 public.alerts	first_response_name	name
 public.alerts	first_response_role	keep
+public.alerts	kind	keep
 public.alerts	photo_path	path
 public.alerts	resolved_name	name
 public.alerts	resolved_note	text
