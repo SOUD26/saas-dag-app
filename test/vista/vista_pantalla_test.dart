@@ -7,6 +7,8 @@ import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
 import 'package:saas_dag_app/vista/vista_pantalla.dart';
+import 'package:saas_dag_app/vista/vista_persona.dart';
+import 'package:saas_dag_app/vista/vista_sitios.dart';
 
 import '../support/layout_check.dart';
 import 'apoyo.dart';
@@ -24,7 +26,7 @@ void main() {
       'La lista de alertas llega después. Aquí solo ve cuántas hay por sitio; para leerlas y atenderlas, use la app de siempre.';
   final hoy = DateTime.now();
   final tres = DateTime(hoy.year, hoy.month, hoy.day, 15, 5);
-  final verde = SiteLevels.word(SiteLevel.ok);
+  final sinConfirmar = SiteLevels.label(const {}, SiteLevel.unknown);
 
   Future<void> bajar(WidgetTester t, String texto) => t.scrollUntilVisible(find.text(texto), 200,
       scrollable: find.byType(Scrollable).last, duration: const Duration(milliseconds: 5));
@@ -40,26 +42,25 @@ void main() {
 
     unawaited(e.verEjemplo());
     await asentar(t);
-    unawaited(e.elegir('s2'));
+    unawaited(e.elegir('pinos'));
     await asentar(t);
     await asentar(t);
-    await bajar(t, alertasDespues);
-    expect(find.text(alertasDespues), findsOneWidget);
+    await bajar(t, '1, resuelta'); // el ejemplo dice las suyas, inventadas, como el diseño
+    expect(find.text(alertasDespues), findsNothing);
     await cerrarVista(t, e);
   });
 
   testWidgets('C16 con un sitio en rojo, "no suena" se lee en la lista, la ficha y el mapa completo', (t) async {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio rojo', alertas: 1, rojas: 1)]);
     final e = await entrarVista(t, tamano: const Size(360, 800));
-    expect(find.text(SiteLevels.word(SiteLevel.red)), findsWidgets);
+    expect(find.text('1 alerta'), findsWidgets);
     expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
-    await t.tap(find.text('Sitio rojo'));
+    unawaited(e.elegir('s'));
     await asentar(t);
     expect(find.text('Todos los sitios'), findsOneWidget);
     expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
     e.ponerMapaCompleto(true);
     await asentar(t);
-    expect(find.text('Ver ficha'), findsOneWidget);
     expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
     await cerrarVista(t, e);
   });
@@ -69,19 +70,21 @@ void main() {
       Respuesta.sitio('s', 'Sitio bien', deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres)]),
     ]);
     final e = await entrarVista(t);
-    expect(find.text(verde), findsOneWidget);
+    expect(find.text(sinConfirmar), findsNothing);
     for (final cae in ['rpc/supervisor_overview', 'rpc/sites_attention', '*']) {
       Nube.caidas.add(cae);
       unawaited(e.cargar());
     await asentar(t);
       await asentar(t);
       expect(find.text('Sitio bien'), findsOneWidget, reason: cae);
-      expect(find.text(verde), findsNothing, reason: cae);
+      expect(find.text(sinConfirmar), findsWidgets, reason: cae);
+      expect(e.sitios.map((s) => s.nivel), isNot(contains(SiteLevel.ok)), reason: cae);
       expect(find.text('Reintentar'), findsWidgets, reason: cae);
       Nube.caidas.clear();
       await t.tap(find.text('Reintentar').first);
       await asentar(t);
-      expect(find.text(verde), findsOneWidget, reason: 'tras reintentar $cae');
+      expect(find.text(sinConfirmar), findsNothing, reason: 'tras reintentar $cae');
+      expect(e.sitios.single.nivel, SiteLevel.ok);
     }
     Nube.caidas.add('rpc/site_guard_presence');
     await t.tap(find.text('Sitio bien'));
@@ -230,7 +233,7 @@ void main() {
   for (final (formato, bien, mal) in [('12h', '3:05 PM', '15:05'), ('24h', '15:05', 'PM')]) {
     testWidgets('C29 empresa en $formato: todas las horas en su formato', (t) async {
       contestar(empresa: Respuesta.empresa('e1', 'Empresa Uno', horas: formato), sitios: [
-        Respuesta.sitio('s', 'Sitio',
+        Respuesta.sitio('s', 'Sitio de horas',
             deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres, turno: (tres, tres), relevo: ('Beto', tres))],
             llegada: Respuesta.llegada('covered', 'Titular', tres, cubre: 'Ana', cubreDesde: tres),
             proximo: ('Beto', tres)),
@@ -240,19 +243,24 @@ void main() {
       Nube.respuestas['patrol_points'] = [Respuesta.punto('p', 'Portón', 14.6, -90.5)];
       Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'p', tres, 14.6, -90.5)];
       final e = await entrarVista(t, tamano: const Size(1280, 2000));
-      await t.tap(find.text('Sitio'));
+      await t.tap(find.text('Sitio de horas').first);
       await asentar(t);
-      final todo = loEscrito(t);
+      var todo = loEscrito(t);
       for (final frase in [
-        'Garita, desde $bien',
-        'Turno de $bien a $bien',
-        'Lo releva Beto, $bien',
-        'Último reporte $bien: dentro',
+        'Garita, $bien a $bien',
+        'Próximo cambio de turno: $bien, 1 guarda',
+        'Ana entrega a Beto',
         'Cubre Ana desde $bien',
         'Llega $bien',
-        'Beto, $bien',
-        'leyó Portón, $bien',
+        'Ana leyó Portón',
       ]) {
+        expect(todo, contains(frase));
+      }
+      expect(todo, isNot(contains(mal)));
+      e.elegirGuarda('a');
+      await asentar(t);
+      todo = loEscrito(t);
+      for (final frase in ['De turno desde $bien', '$bien a $bien', 'Beto, $bien', 'Último reporte $bien: dentro', 'Portón']) {
         expect(todo, contains(frase));
       }
       expect(todo, isNot(contains(mal)));
@@ -281,12 +289,15 @@ void main() {
 
       final e = await entrarVista(t, tamano: Size(ancho, 800));
       bien('lista');
-      await t.tap(find.textContaining('$largo 0').first);
+      unawaited(e.elegir('s0'));
       await asentar(t);
       bien('ficha');
       await t.drag(find.byType(Scrollable).last, const Offset(0, -1500));
       await asentar(t);
       bien('ficha, más abajo');
+      e.elegirGuarda('g0');
+      await asentar(t);
+      bien('guarda');
       e.ponerMapaCompleto(true);
       await asentar(t);
       bien('mapa completo');
@@ -301,16 +312,89 @@ void main() {
     await asentar(t);
       await asentar(t);
       bien('ejemplo');
+      for (final s in [...e.sitios]) {
+        unawaited(e.elegir(s.id));
+        e.ponerHoja(2);
+        await asentar(t);
+        bien(s.nombre);
+        for (final g in s.guardas) {
+          e.elegirGuarda(g.id);
+          await asentar(t);
+          bien('${s.nombre}, ${g.nombre}');
+        }
+        for (var i = 0; i < e.muestraSitio!.marcas.length; i++) {
+          e.elegirMarca(i);
+          await asentar(t);
+          bien('${s.nombre}, marca $i');
+        }
+      }
       await cerrarVista(t, e);
     });
   }
 
-  testWidgets('C31 el sitio sin ubicación dice por qué no sale en el mapa', (t) async {
+  testWidgets('C31 el sitio sin ubicación dice por qué su maqueta está vacía', (t) async {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio')], lugares: [Respuesta.lugar('s', 'e1', null, null)]);
     final e = await entrarVista(t);
-    await t.tap(find.text('Sitio'));
+    await t.tap(find.text('Sitio').first);
     await asentar(t);
-    expect(find.text('Este sitio no tiene ubicación guardada, por eso no sale en el mapa.'), findsOneWidget);
+    expect(find.text('Este sitio no tiene ubicación guardada, por eso su maqueta está vacía.'), findsOneWidget);
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('C45 con staging la ficha dice lo que la base no guarda y lo que falta del guarda; en el ejemplo no hace falta', (t) async {
+    contestar(sitios: [
+      Respuesta.sitio('s', 'Sitio', deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres)]),
+    ]);
+    final e = await entrarVista(t, tamano: const Size(1280, 2000));
+    unawaited(e.elegir('s'));
+    await asentar(t);
+    expect(find.text(kLoQueNoGuarda), findsOneWidget);
+    for (final inventado in ['Entradas y cámaras', 'Ver puntos ciegos', 'Ingresos', 'Supervisor']) {
+      expect(find.textContaining(inventado), findsNothing, reason: inventado);
+    }
+    await t.tap(find.text('Ana').last);
+    await asentar(t);
+    expect(find.text(kLoQueNoTrae), findsOneWidget);
+    expect(find.text('Batería'), findsNothing);
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio')]);
+    unawaited(e.cargar());
+    await asentar(t);
+    expect(find.text('Ya no está de turno en este sitio.'), findsOneWidget);
+    unawaited(e.verEjemplo());
+    await asentar(t);
+    unawaited(e.elegir('pinos'));
+    await asentar(t);
+    expect(loEscrito(t), allOf(isNot(contains(kLoQueNoGuarda)), contains('Entradas y cámaras')));
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('C50 a 360 px la ficha sube y baja con su botón y con el dedo, y la lista de adentro se mueve sola', (t) async {
+    final e = await abrirVista(t, tamano: const Size(360, 800));
+    unawaited(e.verEjemplo());
+    await asentar(t);
+    double borde() => t.getTopLeft(find.text('6 sitios')).dy;
+    Future<void> quieta() async => t.pump(const Duration(seconds: 1));
+    await quieta();
+    final abajo = borde();
+    await t.dragFrom(Offset(180, abajo + 10), const Offset(0, -300));
+    await quieta();
+    expect((e.hoja, borde() < abajo - 150), (1, true));
+    final asa = find.bySemanticsLabel('Bajar la ficha');
+    await t.dragFrom(t.getCenter(asa), const Offset(0, -300));
+    await quieta();
+    expect(e.hoja, 2);
+    await t.dragFrom(Offset(180, borde() + 10), const Offset(0, 500));
+    await quieta();
+    expect(e.hoja, lessThan(2));
+    e.ponerHoja(1);
+    await quieta();
+    await t.tapAt(t.getCenter(asa));
+    await quieta();
+    expect(e.hoja, 0);
+    await t.tapAt(t.getCenter(find.bySemanticsLabel('Subir la ficha')));
+    await quieta();
+    expect(e.hoja, 1);
+    expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
     await cerrarVista(t, e);
   });
 
