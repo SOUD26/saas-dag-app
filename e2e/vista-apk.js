@@ -110,6 +110,7 @@ const internet = async (si) => {
   // Los servicios de Google del emulador se actualizan al arrancar, y al reiniciarse Android cierra toda app con una página abierta
   // ("depends on provider … FontsProvider in dying proc", que las páginas usan para las letras). Se apagan hasta A8, que abre la app real.
   sh('pm', 'disable-user', '--user', '0', GOOGLE);
+  sh('settings', 'put', 'global', 'heads_up_notifications_enabled', '0'); // ningún aviso del emulador tapa la app
   sh('settings', 'put', 'global', 'hide_error_dialogs', '1');
   sh('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME');
   let mal = 0;
@@ -148,6 +149,7 @@ const internet = async (si) => {
     await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
     await titulo(p, '6 sitios').waitFor();
     exigir(!(await p.getByText('no pudo abrir el mapa').count()), 'el 3D no abrió');
+    await p.evaluate(() => document.fonts.ready.then(() => true));
     await espera(2500);
     foto('2-sitios');
     await tocarEn(p, letrero(p, 'Los Pinos'));
