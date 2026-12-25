@@ -44,7 +44,7 @@ Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su ro
 | A4 | Sin internet lo dice; Reintentar vuelve a decirlo, y con internet abre | `e2e/vista-apk.js` |
 | A5 | El teclado no tapa la contraseña | `e2e/vista-apk.js` |
 | A6 | Un solo permiso, y nada corre ni queda programado | `e2e/vista-apk.js`, `ci/vista-apk.sh` |
-| A7 | El APK tal como se publica: sin internet lo dice, y con internet abre la página publicada. Antes de tocar Reintentar la prueba confirma que el emulador ya llega a esa página | `e2e/vista-apk.js` |
+| A7 | El APK tal como se publica: sin internet lo dice, y con internet abre la página publicada. La prueba termina de preparar el emulador al inicio (a veces arranca con los datos apagados) y, antes de tocar Reintentar, confirma que el emulador ya llega a esa página | `e2e/vista-apk.js` |
 | A8 | Se quita sin tocar la real, y la real abre | `e2e/vista-apk.js` |
 | A9 | En la portada, atrás sale al primer toque; al volver a abrirla el botón sirve igual | `e2e/vista-apk.js` |
 | A10 | Si la página se cae, lo dice y la app sigue; Reintentar la abre | `e2e/vista-apk.js` |

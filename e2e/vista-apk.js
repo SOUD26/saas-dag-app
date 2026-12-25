@@ -98,7 +98,7 @@ const internet = (si) => {
     }
   }
 };
-/** Espera a que el teléfono llegue de verdad a la página publicada. Quitar el cortafuegos no basta: Android puede tardar en volver a encontrar direcciones. */
+/** Espera a que el teléfono llegue de verdad a la página publicada. */
 const conInternet = async () => {
   const fin = Date.now() + 120000;
   do {
@@ -107,13 +107,25 @@ const conInternet = async () => {
       return;
     } catch { await espera(1000); }
   } while (Date.now() < fin);
-  throw new Error(`el emulador no recuperó su internet en 2 minutos: no llega a ${PUBLICADA}. La app no se probó.`);
+  const como = ['device_provisioned', 'mobile_data', 'wifi_on'].map((k) => `${k}=${sh('settings', 'get', 'global', k).trim()}`).join(', ');
+  throw new Error(`el emulador no tiene internet tras 2 minutos: no llega a ${PUBLICADA} (${como}). La app no se probó.`);
+};
+/**
+ * Termina de preparar el teléfono. El emulador a veces se queda "en preparación", y Android le deja los datos apagados toda la prueba:
+ * nadie lo notaba hasta A7, el único caso que sale a internet.
+ */
+const preparar = async () => {
+  sh('settings', 'put', 'global', 'device_provisioned', '1');
+  sh('settings', 'put', 'secure', 'user_setup_complete', '1');
+  sh('svc', 'data', 'enable');
+  await conInternet();
 };
 
 (async () => {
   fs.mkdirSync(CAPTURAS, { recursive: true });
   const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO + 1);
   await abrirRed(servido.url);
+  await preparar();
   adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
   // La pantalla de inicio del emulador a veces se traba al arrancar y su aviso ("Pixel Launcher isn't responding") o ella misma se
   // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
