@@ -108,23 +108,23 @@ function enElMundo(modelo, [x, z], pin = LUGAR) {
 
 const SIN_RONDAS = { estado: 'encendidas', by_post: true, manages: true, puntos: [], rondas: [], lecturas: [] };
 /** Una ronda de esos puntos. `leidos`: minutos después de empezar, uno por punto; null si no lo leyó; un objeto cambia lo que haga falta. */
-function rondaFalsa(id, guarda, puntos, empieza, leidos, mas) {
+function rondaFalsa(id, guarda, puesto, puntos, empieza, leidos, mas) {
   const minuto = (m) => en(empieza + m / 60);
   const points = puntos.map(({ post_id, ...p }, i) => {
     const l = leidos[i] ?? null, dado = l && typeof l === 'object' ? l : { at: l };
     return { ...p, by: dado.at == null ? null : guarda, method: dado.at == null ? null : 'qr', late: false, far: false, attempt: null, ...dado, at: dado.at == null ? null : minuto(dado.at) };
   });
-  return { id, post_id: puntos[0].post_id, zoned: true, guard_id: guarda, due_at: en(empieza), expires_at: minuto(30), status: 'done', held: false, total: puntos.length, alert_open: null, points, ...mas };
+  return { id, post_id: puntos[0].post_id, post: puesto, guard_id: guarda, due_at: en(empieza), expires_at: minuto(30), status: 'done', held: false, total: puntos.length, alert_open: null, points, ...mas };
 }
 /** Las de dos puestos: una a medias y otras que ya terminaron, cada una de una forma. */
 function rondasFalsas(puntos) {
   const f1 = puntos.filter((p) => p.post_id === 'p2'), f2 = puntos.filter((p) => p.post_id === 'p3');
   const seguidos = (l, cada = 3) => l.map((_, i) => 2 + i * cada), hasta = (l, n) => seguidos(l).map((m, i) => (i < n ? m : null));
   const rondas = [
-    rondaFalsa('a1', 'g2', f1, -.2, hasta(f1, 3), { status: 'pending' }),
-    rondaFalsa('a2', 'g2', f1, -2, seguidos(f1)),
-    rondaFalsa('a3', 'g2', f1, -4, seguidos(f1).map((m, i) => (i === 1 ? null : m)), { status: 'missed', alert_open: true }),
-    rondaFalsa('b1', 'g3', f2, -1, seguidos(f2).map((m, i) => (i === 1 ? { at: null, attempt: { at: en(-.9), by: 'g3', why: 'lejos' } } : m)), { status: 'missed', alert_open: false }),
+    rondaFalsa('a1', 'g2', 'Fase 1', f1, -.2, hasta(f1, 3), { status: 'pending' }),
+    rondaFalsa('a2', 'g2', 'Fase 1', f1, -2, seguidos(f1)),
+    rondaFalsa('a3', 'g2', 'Fase 1', f1, -4, seguidos(f1).map((m, i) => (i === 1 ? null : m)), { status: 'missed', alert_open: true }),
+    rondaFalsa('b1', 'g3', 'Fase 2', f2, -1, seguidos(f2).map((m, i) => (i === 1 ? { at: null, attempt: { at: en(-.9), by: 'g3', why: 'lejos' } } : m)), { status: 'missed', alert_open: false }),
   ];
   return { ...SIN_RONDAS, puntos, rondas, lecturas: rondas[0].points.filter((p) => p.at).map((p) => ({ guard_id: 'g2', name: p.name, scanned_at: p.at, lat: p.lat, lng: p.lng })) };
 }

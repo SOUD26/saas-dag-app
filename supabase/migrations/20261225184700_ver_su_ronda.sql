@@ -84,7 +84,7 @@ begin
         from public.patrol_points p where p.site_id = p_site and p.active), '[]'::jsonb),
     'rondas', coalesce((
       select jsonb_agg(jsonb_build_object(
-               'id', r.id, 'post_id', r.post_id, 'zoned', r.zoned, 'guard_id', r.guard_id, 'due_at', r.due_at, 'expires_at', r.expires_at,
+               'id', r.id, 'post_id', r.post_id, 'post', (select sp.name from public.site_posts sp where sp.id = r.post_id), 'guard_id', r.guard_id, 'due_at', r.due_at, 'expires_at', r.expires_at,
                'status', r.status, 'held', r.status = 'pending' and r.held_at is not null,
                'total', case when r.status = 'pending' then jsonb_array_length(x.puntos) else r.points_total end,
                'alert_open', (select private.alert_status(a) not in ('cerrada', 'resuelta') from public.alerts a where a.id = r.alert_id),
@@ -109,7 +109,7 @@ begin
               cross join lateral (select case
                       when s.is_mocked then 'ubicacion_falsa' when s.time_review then 'hora_vieja'
                       when s.attempt_round_id = r.id then 'lejos' when s.attempt_round_id is null then 'otro_puesto' end as why) y
-              where s.round_id is null and s.point_id = p.id and y.why is not null
+              where s.site_id = p_site and s.round_id is null and s.point_id = p.id and y.why is not null
                 and s.scanned_at >= r.due_at and s.created_at >= r.created_at
                 -- De una con hora vieja no se sabe la hora, solo que fue antes de la anotada: puede ser de cualquiera que ya había empezado.
                 and s.scanned_at <= r.expires_at + case y.why when 'hora_vieja' then interval '12 hours' else interval '5 minutes' end

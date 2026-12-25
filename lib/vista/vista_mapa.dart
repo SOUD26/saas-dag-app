@@ -30,7 +30,7 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
     'fondo': fondo,
     'titulo': uno == null ? 'Sitios' : uno.nombre,
     'subtitulo': r != null
-        ? nombreDeRonda(e, r)
+        ? nombreDeRonda(r)
         : uno == null
         ? 'Toque un sitio'
         : m != null

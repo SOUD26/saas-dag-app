@@ -57,6 +57,7 @@ declare
   garita uuid := gen_random_uuid(); patio uuid := gen_random_uuid();
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); pq uuid := gen_random_uuid();
   viejo uuid := gen_random_uuid(); nuevo uuid := gen_random_uuid();
+  pdos uuid := gen_random_uuid(); pb uuid := gen_random_uuid(); rdos uuid; rb uuid;
   adm uuid; sup uuid; sup2 uuid; g uuid; g2 uuid; mon uuid; mon2 uuid; cli uuid; res uuid; sa uuid; b_adm uuid; b_mon uuid;
   hecha uuid; otra uuid; vencida uuid; cancelada uuid; vieja uuid; abierta uuid; cob uuid;
   r text := ''; r2 text; j jsonb; x jsonb; n int; t1 timestamptz; uid uuid; sitio uuid; lee_tabla boolean; puede boolean; como text;
@@ -94,6 +95,16 @@ begin
   insert into public.patrol_settings (site_id, company_id, enabled, enabled_at, every_minutes, window_minutes, by_zone, method)
   values (s1, co, true, now(), 720, 60, true, 'qr'), (s2, co, false, null, 720, 60, true, 'qr'), (sb, co2, false, null, 720, 60, true, 'qr');
 
+  -- Lo de otro sitio de la misma empresa y lo de otra empresa, a la vista de quien quite un filtro de sitio (C2).
+  insert into public.patrol_points (id, company_id, site_id, post_id, name, code, sort_order, lat, lng) values
+    (pdos, co, s2, null, 'Ajeno del sitio dos', 'PRUEBASECRETO0007', 1, 14.7, -90.6), (pb, co2, sb, null, 'Ajeno de la empresa B', 'PRUEBASECRETO0008', 1, 14.8, -90.7);
+  insert into public.patrol_rounds (company_id, site_id, due_at, expires_at, points_total)
+  values (co, s2, now() - interval '20 minutes', now() + interval '40 minutes', 1) returning id into rdos;
+  insert into public.patrol_rounds (company_id, site_id, due_at, expires_at, points_total)
+  values (co2, sb, now() - interval '20 minutes', now() + interval '40 minutes', 1) returning id into rb;
+  insert into public.patrol_scans (id, company_id, site_id, round_id, point_id, scanned_at) values
+    (gen_random_uuid(), co, s2, rdos, pdos, now() - interval '15 minutes'), (gen_random_uuid(), co2, sb, rb, pb, now() - interval '15 minutes');
+
   -- ===== C6 y C7: una ronda completa =====
   insert into public.patrol_rounds (company_id, site_id, post_id, zoned, guard_id, due_at, expires_at, points_total)
   values (co, s1, garita, true, g, now() - interval '100 minutes', now() - interval '40 minutes', 3) returning id into hecha;
@@ -123,6 +134,14 @@ begin
   r := pg_temp.t(r, 'C23 a monitoreo se le dice que no las puede encender; a los demás, que sí', (j ->> 'manages')::boolean and not (pg_temp.ve(mon, s1) ->> 'manages')::boolean);
   r := pg_temp.t(r, 'C2 los de otra empresa no', pg_temp.ve(b_adm, s1) is null and pg_temp.ve(b_mon, s1) is null);
   r := pg_temp.t(r, 'C2 y a los suyos sí', pg_temp.ve(b_adm, sb) is not null and pg_temp.ve(b_mon, sb) is not null);
+  -- Quien sí puede ver un sitio recibe solo lo de ese sitio: ni lo de otro de su empresa ni lo de otra empresa.
+  foreach como in array array['puntos', 'rondas', 'lecturas'] loop
+    select bool_and((select count(*) from jsonb_array_elements(pg_temp.ve(v.quien, v.sitio) -> como)) = v.suyas
+                    and strpos((pg_temp.ve(v.quien, v.sitio) -> como)::text, v.nombre) > 0) into puede
+      from (values (sa, s1, case como when 'rondas' then 1 else 4 end, 'Primero'), (mon, s1, case como when 'rondas' then 1 else 4 end, 'Primero'),
+                   (adm, s2, 1, 'Ajeno del sitio dos'), (b_mon, sb, 1, 'Ajeno de la empresa B')) v(quien, sitio, suyas, nombre);
+    r := pg_temp.t(r, 'C2 en ' || como || ' sale solo lo del sitio pedido, nada de otro sitio ni de otra empresa', puede);
+  end loop;
   r := pg_temp.t(r, 'C2 el supervisor de otro sitio no', pg_temp.ve(sup2, s1) is null);
   r := pg_temp.t(r, 'C2 el guarda, el cliente y el condómino no',
     pg_temp.ve(g, s1) is null and pg_temp.ve(cli, s1) is null and pg_temp.ve(res, s1) is null);
@@ -206,6 +225,26 @@ begin
   r := pg_temp.t(r, 'C8 si después lo lee bien, queda la lectura y se va el intento',
     pg_temp.punto(x, p2) ->> 'at' is not null and pg_temp.punto(x, p2) -> 'attempt' = 'null' and not (pg_temp.punto(x, p2) ->> 'late')::boolean);
 
+  -- Una lectura de ese mismo rato que no explica esta ronda: p3 sigue sin leer y sin razón.
+  begin
+    delete from public.patrol_scans where point_id = p3 and round_id is null;
+    insert into public.patrol_scans (id, company_id, site_id, attempt_round_id, point_id, guard_id, scanned_at, outside)
+    values (gen_random_uuid(), co, s1, hecha, p3, g, now() - interval '5 minutes', true);
+    r2 := pg_temp.t('', 'C8 leído lejos para otra ronda: no explica esta', pg_temp.punto(pg_temp.ronda(pg_temp.ve(mon, s1), otra), p3) -> 'attempt' = 'null');
+    delete from public.patrol_scans where point_id = p3 and round_id is null;
+    -- La ronda se creó tarde, con su hora de antes: lo que llegó cuando todavía no existía no es un intento de ella.
+    update public.patrol_rounds set created_at = now() - interval '10 minutes' where id = otra;
+    insert into public.patrol_scans (id, company_id, site_id, point_id, guard_id, scanned_at, created_at)
+    values (gen_random_uuid(), co, s1, p3, g, now() - interval '15 minutes', now() - interval '15 minutes');
+    r2 := pg_temp.t(r2, 'C8 leído antes de que la ronda se creara: no la explica', pg_temp.punto(pg_temp.ronda(pg_temp.ve(mon, s1), otra), p3) -> 'attempt' = 'null');
+    update public.patrol_scans set created_at = now() - interval '9 minutes' where point_id = p3 and round_id is null;
+    r2 := pg_temp.t(r2, 'C8 y si llegó cuando ya existía, sí', pg_temp.punto(pg_temp.ronda(pg_temp.ve(mon, s1), otra), p3) -> 'attempt' ->> 'why' = 'otro_puesto');
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then raise; end if;
+  end;
+  r := r || r2;
+  perform set_config('request.jwt.claims', '{}', true);
+
   -- ===== C9: una ronda cerrada ya no cambia =====
   update public.patrol_rounds set due_at = now() - interval '50 minutes', expires_at = now() - interval '10 minutes' where id = otra;
   r := pg_temp.t(r, 'C9 vencida y todavía sin cerrar: sigue abierta, con su plazo', pg_temp.ronda(pg_temp.ve(mon, s1), otra) ->> 'status' = 'pending');
@@ -239,8 +278,24 @@ begin
     x := pg_temp.ronda(pg_temp.ve(mon, s1), vencida);
     r2 := pg_temp.t('', 'C9 si lo que faltaba llega tarde y sin señal, están los 3 y su alerta sigue abierta',
       x ->> 'status' = 'missed' and pg_temp.punto(x, p3) ->> 'at' is not null and (x ->> 'alert_open')::boolean);
-    update public.alerts set resolved_at = now() where id = (select alert_id from public.patrol_rounds where id = vencida);
-    r2 := pg_temp.t(r2, 'C9 y al cerrarla, dice que está cerrada', not (pg_temp.ronda(pg_temp.ve(mon, s1), vencida) ->> 'alert_open')::boolean);
+    foreach como in array array['resuelta', 'cerrada'] loop
+      update public.alerts set resolved_at = now(), resolved_by = adm, review_pending = false, case_state = case como when 'cerrada' then 'closed' else case_state end
+       where id = (select alert_id from public.patrol_rounds where id = vencida);
+      r2 := pg_temp.t(r2, 'C9 con su alerta ' || como || ', dice que ya no está abierta',
+        (select private.alert_status(a) = como from public.alerts a join public.patrol_rounds pr on pr.alert_id = a.id where pr.id = vencida)
+        and not (pg_temp.ronda(pg_temp.ve(mon, s1), vencida) ->> 'alert_open')::boolean);
+    end loop;
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then raise; end if;
+  end;
+  r := r || r2;
+  perform set_config('request.jwt.claims', '{}', true);
+  begin
+    perform pg_temp.lee(g, p3, now() - interval '3 hours');
+    -- La base anota las de hora vieja como de hace 2 horas: aquí, media hora después del plazo.
+    update public.patrol_rounds set due_at = now() - interval '4 hours', expires_at = now() - interval '150 minutes' where id = vencida;
+    r2 := pg_temp.t('', 'C9 con hora vieja, anotada más de 5 minutos después del plazo: dice por qué no contó',
+      pg_temp.punto(pg_temp.ronda(pg_temp.ve(mon, s1), vencida), p3) -> 'attempt' ->> 'why' = 'hora_vieja');
     raise exception using errcode = 'P0001', message = 'deshacer';
   exception when raise_exception then if sqlerrm <> 'deshacer' then raise; end if;
   end;
@@ -270,6 +325,7 @@ begin
   r := pg_temp.t(r, 'C10 la abierta sí, y dice que espera', (pg_temp.ronda(j, abierta) ->> 'held')::boolean and pg_temp.nombres(pg_temp.ronda(j, abierta) -> 'points') = 'Pila');
   r := pg_temp.t(r, 'C10 van de la más nueva a la más vieja',
     (select array_agg(e ->> 'id' order by k) = array[vencida, hecha, abierta]::text[] from jsonb_array_elements(j -> 'rondas') with ordinality q(e, k)));
+  r := pg_temp.t(r, 'C10 de una abierta, el total es el de los puntos que le tocan hoy, no el anotado al crearla', pg_temp.ronda(j, abierta) ->> 'total' = '1');
   insert into public.patrol_rounds (company_id, site_id, post_id, zoned, guard_id, due_at, expires_at, status, closed_at)
   select co, s1, garita, true, g, now() - k * interval '1 hour' - interval '4 hours', now() - k * interval '1 hour' - interval '3 hours', 'missed', now() - k * interval '1 hour' - interval '3 hours'
     from generate_series(1, 14) k;
@@ -287,8 +343,17 @@ begin
     j := pg_temp.ve(mon, s1);
     x := j -> 'rondas' -> 0;
     r2 := pg_temp.t(r2, 'C23 con una sola ronda por sitio trae los puntos de todos los puestos, y quién la lleva',
-      not (j ->> 'by_post')::boolean and jsonb_array_length(j -> 'rondas') = 1 and x -> 'post_id' = 'null' and not (x ->> 'zoned')::boolean
+      not (j ->> 'by_post')::boolean and jsonb_array_length(j -> 'rondas') = 1 and x -> 'post_id' = 'null' and x -> 'post' = 'null'
       and pg_temp.nombres(x -> 'points') = 'Segundo, Tercero, Pila, Nuevo' and x ->> 'guard_id' = g::text and x ->> 'total' = '4');
+    -- Con rondas por puesto, los puntos que no son de ninguno tienen su propia ronda, que tampoco tiene puesto.
+    delete from public.patrol_rounds where site_id = s1;
+    update public.patrol_settings set by_zone = true where site_id = s1;
+    update public.patrol_points set post_id = null where id = p3;
+    perform private.patrol_schedule(s1);
+    j := pg_temp.ve(mon, s1);
+    r2 := pg_temp.t(r2, 'C23 por puesto: cada ronda dice el nombre de su puesto, y la de todo el sitio sale sin puesto y solo con sus puntos',
+      (j ->> 'by_post')::boolean and (select string_agg(coalesce(e ->> 'post', 'sin puesto') || ': ' || pg_temp.nombres(e -> 'points'), ' | ' order by e ->> 'post')
+         from jsonb_array_elements(j -> 'rondas') e where (e -> 'post' = 'null') = (e -> 'post_id' = 'null')) = 'Garita: Segundo, Nuevo | sin puesto: Tercero');
     raise exception using errcode = 'P0001', message = 'deshacer';
   exception when raise_exception then if sqlerrm <> 'deshacer' then raise; end if;
   end;

@@ -250,6 +250,16 @@ void main() {
     await cerrarVista(t, e);
   });
 
+  testWidgets('C15 por puesto, y puntos que son de todo el sitio: esa ronda sale con su nombre, también en la ficha del compañero', (t) async {
+    dar(rondas: [ronda(puesto: null, estado: 'pending', [leido('Muro', 2), falta('Parque')])]);
+    final e = await abrir(t, guarda: 'pedro');
+    dice(t, ['La ronda de todo el sitio la lleva Juan.', 'Ver su ronda'], ['No tiene rondas', 'no tiene recorrido']);
+    await t.tap(find.text('Ver su ronda'));
+    await t.pump();
+    dice(t, ['Ronda de todo el sitio, 4:00 PM. Los Pinos', 'La ronda de todo el sitio la lleva Juan.']);
+    await cerrarVista(t, e);
+  });
+
   testWidgets('C16 la abierta se reproduce hasta ahora y se detiene; repetir empieza de cero; pausar y la barra funcionan', (t) async {
     dar(rondas: [ronda(estado: 'pending', [leido('Muro', 2), leido('Parque', 8), falta('Cisterna')])]);
     final e = await abrir(t);
@@ -342,11 +352,11 @@ void main() {
     ya = a(90);
     dar(rondas: [ronda([leido('Muro', 2), leido('Parque', 8, por: 'pedro')])]);
     final e = await abrirRonda(t, guarda: 'pedro');
-    dice(t, ['La ronda de este puesto la lleva Juan.', 'Lo leyó Juan.', 'Lo leyó Pedro.']);
+    dice(t, ['Ronda de Garita, 4:00 PM. Los Pinos', 'La ronda de Garita la llevó Juan.', 'Lo leyó Juan.', 'Lo leyó Pedro.'], ['de este puesto']);
     expect((datosDelMapa(e)['ronda'] as Map)['nombre'], 'Pedro');
     e.elegirGuarda('juan');
     await asentar(t);
-    dice(t, ['Ver su ronda'], ['la lleva']);
+    dice(t, ['Ver su ronda'], ['la llev']);
     await cerrarVista(t, e);
   });
 

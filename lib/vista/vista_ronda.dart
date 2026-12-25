@@ -25,11 +25,12 @@ String _puntos(int n) => '$n punto${n == 1 ? '' : 's'}';
 String _dura(Duration d) => d.inMinutes < 60 ? '${d.inMinutes < 1 ? 'menos de 1' : d.inMinutes} min' : '${d.inHours} h${d.inMinutes % 60 == 0 ? '' : ' ${d.inMinutes % 60} min'}';
 
 /// "Ronda de Garita", o "Ronda de todo el sitio".
-String nombreDeRonda(VistaEstado e, RondaVista r) {
-  if (r.deTodoElSitio) return 'Ronda de todo el sitio';
-  final puesto = e.sitio?.guardas.where((g) => g.puestoId == r.puestoId).firstOrNull?.puesto;
-  return puesto == null ? 'Ronda de otro puesto' : 'Ronda de $puesto';
-}
+String nombreDeRonda(RondaVista r) => 'Ronda de ${r.de}';
+
+/// Quién la lleva, o la llevó si ya terminó, cuando no es [quien].
+String? quienLaLleva(VistaEstado e, RondaVista r, String quien) => r.guardaId == quien
+    ? null
+    : 'La ronda de ${r.de} la ${r.abierta ? 'lleva' : 'llevó'} ${e.nombreDe(r.guardaId) ?? 'otro guarda'}.';
 
 /// Cómo va o cómo terminó: en corto, y qué más se sabe. [toca]: es algo que tiene que hacer quien mira.
 ({String corto, String detalle, bool toca}) resultadoDe(VistaEstado e, RondaVista r) {
@@ -100,9 +101,9 @@ List<String> avisosDeRonda(VistaEstado e, GuardaVista g) {
       ],
     _ => [
         if (q.estado == EstadoRondas.apagadas) 'Las rondas de este sitio están apagadas. $loEnciende',
-        if (nueva != null && nueva.guardaId != g.id)
-          '${nueva.deTodoElSitio ? 'La ronda de todo el sitio' : 'La ronda de este puesto'} la lleva ${e.nombreDe(nueva.guardaId) ?? 'otro guarda'}.'
-        else if (nueva == null && q.estado == EstadoRondas.encendidas)
+        if (nueva != null)
+          ...[if (quienLaLleva(e, nueva, g.id) case final lleva?) lleva]
+        else if (q.estado == EstadoRondas.encendidas)
           if (q.porPuesto && e.ficha.puntosDe(g).isEmpty)
             'Este puesto no tiene recorrido.'
           else if (q.puntos.isEmpty)
@@ -205,9 +206,8 @@ class FichaRonda extends StatelessWidget {
       const SizedBox(height: 6),
       Titular('$van de ${_puntos(r.total)}'),
       const SizedBox(height: 4),
-      Text('${nombreDeRonda(e, r)}, ${fmtWhen(r.empieza, now: e.ahora())}. ${s.nombre}', style: kApagadoEstilo),
-      if (r.guardaId != quien)
-        Text('${r.deTodoElSitio ? 'La ronda de todo el sitio' : 'La ronda de este puesto'} la lleva ${e.nombreDe(r.guardaId) ?? 'otro guarda'}.', style: kApagadoEstilo),
+      Text('${nombreDeRonda(r)}, ${fmtWhen(r.empieza, now: e.ahora())}. ${s.nombre}', style: kApagadoEstilo),
+      if (quienLaLleva(e, r, quien) case final lleva?) Text(lleva, style: kApagadoEstilo),
       const SizedBox(height: 14),
       if (x.toca) const Text('Le toca ahora', style: TextStyle(color: kTinta, fontSize: 14, height: 1.35)),
       Text(r.abierta ? x.detalle : '${x.corto}. ${x.detalle}',

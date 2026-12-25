@@ -275,9 +275,12 @@ class RondaVista {
   final Fila _f;
   String get id => '${_f['id']}';
 
-  /// De qué puesto es. Nulo: es de todo el sitio.
-  String? get puestoId => _f['zoned'] == true ? _f['post_id'] as String? : null;
-  bool get deTodoElSitio => _f['zoned'] != true;
+  /// De qué puesto es. Nulo: es de todo el sitio, también donde las rondas van por puesto y hay puntos que no son de ninguno.
+  String? get puestoId => _f['post_id'] as String?;
+  bool get deTodoElSitio => puestoId == null;
+
+  /// "Garita", o "todo el sitio".
+  String get de => deTodoElSitio ? 'todo el sitio' : '${_f['post'] ?? 'un puesto sin nombre'}';
   String? get guardaId => _f['guard_id'] as String?;
   late final DateTime empieza = _hora(_f['due_at'])!;
   late final DateTime vence = _hora(_f['expires_at'])!;
@@ -844,7 +847,7 @@ abstract final class Respuesta {
       {
         'id': id,
         'post_id': puesto == null ? null : 'puesto-$puesto',
-        'zoned': puesto != null,
+        'post': puesto,
         'guard_id': guarda,
         'due_at': _iso(empieza),
         'expires_at': _iso(empieza.add(Duration(minutes: minutos))),
