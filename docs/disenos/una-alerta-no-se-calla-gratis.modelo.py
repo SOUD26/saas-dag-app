@@ -32,9 +32,11 @@ def sin_tocar(fila, oyen=(True, True, True)):
 
 
 def peor(fila, oyen=(True, True, True), mas_tiempo_gratis=False, llegar_otra_vez=False, texto_reinicia=False,
-         cerrar_empieza_de_cero=False, ir_y_volver_empieza_de_cero=False):
+         cerrar_empieza_de_cero=False, ir_y_volver_empieza_de_cero=False,
+         cambiar_de_hecho_empieza_de_cero=False):
     """Lo más tarde que puede sonarle a la administración. Estado: (paso, minutos para subir, minutos callada, ya llegó alguien,
-    cerrada). Si el hecho va y viene, el reloj del paso sigue corriendo: es dejar pasar el minuto, no una jugada más."""
+    cerrada). Si el hecho va y viene o cambia por otro del mismo problema, el paso y la promesa siguen: es dejar
+    pasar el minuto, no una jugada más."""
     hecho, abierto = {}, set()
 
     def sube(paso, hora):       # la hora nueva solo existe si subió por pedir más tiempo
@@ -56,6 +58,8 @@ def peor(fila, oyen=(True, True, True), mas_tiempo_gratis=False, llegar_otra_vez
         if texto_reinicia and not hora:
             yield (paso, fila[paso], 0, llego, False)
         if ir_y_volver_empieza_de_cero and not hora:
+            yield (primero, fila[primero], 0, False, False)
+        if cambiar_de_hecho_empieza_de_cero:        # también con alguien en camino: la promesa se pierde
             yield (primero, fila[primero], 0, False, False)
 
     def minuto(e):
@@ -124,7 +128,7 @@ for nombre, fila in FILAS.items():
         sys.exit(f'MAL: {nombre} se puede callar para siempre')
     print(f'{nombre}: si nadie la toma suena a los {sin_tocar(fila)}; con todos de acuerdo en callarla, a administración a más tardar a los {m} min')
 for trampa in ('mas_tiempo_gratis', 'llegar_otra_vez', 'texto_reinicia', 'cerrar_empieza_de_cero',
-               'ir_y_volver_empieza_de_cero'):
+               'ir_y_volver_empieza_de_cero', 'cambiar_de_hecho_empieza_de_cero'):
     igual(peor(FILAS['roja'], **{trampa: True}), SIN_FIN, 'la trampa ' + trampa)
 m = silencio_en_administracion()
 print(f'ya en administración, lo más que puede callarse antes de volver a sonar: {m} min')
