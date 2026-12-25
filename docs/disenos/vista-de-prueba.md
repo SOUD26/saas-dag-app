@@ -1,6 +1,6 @@
 # Diseño: vista de prueba, solo para mirar
 
-Pantalla nueva de sitios, guardas, turnos y alertas sobre un mapa 3D. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Editar desde el mapa y usarla con la base real quedan fuera: cada cosa llevará su propio diseño.
+Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Editar desde el mapa y usarla con la base real quedan fuera: cada cosa llevará su propio diseño.
 
 ## Causa raíz
 No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de siempre en este proyecto, la **misma regla decidida en dos lugares**. Una pantalla nueva que calcule por su lado quién está en el puesto o qué urge volvería a crearlo. Por eso esta vista no calcula: enseña lo que ya contestan las dueñas de hoy. Si le falta un dato, lo dice en pantalla.
@@ -11,8 +11,6 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 - Avisos sin respuesta y casos abiertos de cada sitio: `public.sites_attention`
 - Último reporte del guarda, dentro o fuera: `public.site_guard_presence`
 - Quién va en camino a un puesto: `private.post_on_way`
-- Grupo, color y puesto de cada alerta: `public.alert_card`
-- En qué parte de la lista va cada alerta según el rol: `lib/alerts/alert_part.dart`
 - Color y palabra de cada sitio: `lib/screens/supervisor/site_board.dart`
 - Si la sesión sigue viva: `lib/auth/session_guard.dart`
 
@@ -23,8 +21,8 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 
 | Método | Ruta | Para qué |
 |---|---|---|
-| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/alerts`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans` | leer esas seis tablas, con columnas por nombre. El código de los QR nunca se pide |
-| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `alert_engine_on` | cinco funciones que solo leen |
+| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans` | leer esas cinco tablas, con columnas por nombre. El código de los QR nunca se pide |
+| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status` | cuatro funciones que solo leen |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
@@ -33,22 +31,22 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 
 **Segundo cierre, en el navegador.** El JavaScript del mapa y las conexiones en vivo no pasan por ese cliente. Por eso la página se publica con una política (CSP) cuyo `connect-src` solo permite la propia página, el servidor de staging por https y `https://tiles.openfreemap.org`. Sin `wss:`, así que tampoco hay conexiones en vivo. Los archivos de Flutter, el mapa y la letra van en la propia página, para no abrir más direcciones.
 
-**3. Un solo archivo con las respuestas del servidor.** `lib/vista/vista_datos.dart` reúne las consultas y los nombres de los campos. Usa lo que ya existe: `loadSiteBoard()`, `SiteLevels`, `AlertCard`, `AlertEngine`. Los PR 224, 225, 226 y 237 cambian esas respuestas: si algo se mueve, se corrige ahí.
+**3. Un solo archivo con las respuestas del servidor.** `lib/vista/vista_datos.dart` reúne las consultas y los nombres de los campos. Usa lo que ya existe: `loadSiteBoard()` y `SiteLevels`. Los PR 224, 225, 226 y 237 cambian esas respuestas: si algo se mueve, se corrige ahí.
 
-**4. En qué parte va cada alerta.** Hoy lo decide `_part`, dentro de `lib/screens/sites/site_alerts_card.dart`, donde nadie más puede usarla. Sale antes, **sin cambiarla**, a `lib/alerts/alert_part.dart` en un PR aparte y pequeño con su propio diseño; la tarjeta de hoy y esta vista usan esa. La lista de alertas de la vista no se programa hasta que ese PR esté fusionado. La regla del motor apagado (`_partOff`) se queda donde está: la vista no la usa. Si la empresa tiene el motor apagado, la vista lo dice y no lista alertas.
+**4. Las alertas, en esta entrega, solo se cuentan.** Cada sitio enseña su color, su palabra y cuántas alertas tiene, tal como los da hoy `SiteLevels`. La lista no se copia ni se imita: en su lugar la vista dice que llega después, también en los datos de ejemplo. El motivo: en qué parte de la lista va cada alerta según el rol lo decide hoy `_part`, encerrada en `lib/screens/sites/site_alerts_card.dart`, y copiarla haría dos dueños. Ver "Segunda entrega".
 
-**5. Quién va en camino.** El nombre sale **solo** de `relief_status` (`going`), que trae a todos los que van y si van tarde. Nunca de `cover_name` de la alerta, que guarda uno solo y puede ser el reemplazado. Esa función hoy trae solo los puestos que esperan relevo o tienen una cobertura abierta, y a monitoreo no se la da. En esos dos casos la vista dice "En curso" sin nombre, en vez de buscarlo en otro lado.
+**5. Quién va en camino.** El nombre sale **solo** de `relief_status` (`going`), que trae a todos los que van y si van tarde. Nunca de `cover_name` de la alerta, que guarda uno solo y puede ser el reemplazado. Esa función hoy trae solo los puestos que esperan relevo o tienen una cobertura abierta, y a monitoreo no se la da. En esos dos casos queda la palabra que ya da `SiteLevels` ("Alguien va en camino a cubrir"), sin nombre, en vez de buscarlo en otro lado.
 
 **6. Lo que no se sabe se dice.**
 - El servidor contesta si el guarda está dentro del sitio y a cuántos metros del centro, pero **no su punto exacto**. La vista no lo inventa: pone a los guardas en una fila sobre su sitio.
 - El último reporte puede tener hasta 24 h. Siempre va con su hora y en pasado: "Último reporte 3:05 PM: dentro del sitio". La vista no decide cuánto es "reciente".
 - Un punto en el mapa solo sale de una lectura de QR de ronda, que sí trae coordenada, y con su hora.
-- No deduce qué puesto está vacío: el nombre lo trae la alerta "Puesto sin guarda".
+- No deduce qué puesto está vacío: el servidor da quiénes están y cuántos puestos hay, no el nombre del que falta. Ese nombre lo trae la alerta, y llega con la segunda entrega.
 - Entradas y cámaras no existen en la base y no se dibujan.
 
 **7. Mapa.** MapLibre GL JS 6.23.1 (licencia BSD), servido desde nuestra página, con calles y edificios en 3D de OpenFreeMap (datos de OpenStreetMap, sin clave, con su crédito a la vista). Al servicio de mapas solo le llega qué zona se mira; nunca nombres ni datos. Gestos: un dedo mueve; dos dedos acercan, giran e inclinan; la página no se mueve con el dedo sobre el mapa. Los nombres se escriben como texto, nunca como HTML. Sin WebGL2, o si el mapa no carga, se avisa y queda la lista completa.
 
-**8. En staging los sitios están corridos de lugar.** `ci/anonimizar.sql` mueve las coordenadas entre 1 y 4 grados (más de 100 km) y cambia los títulos de las alertas por texto de prueba. Es a propósito, por privacidad, y la vista no intenta deshacerlo: los sitios caerán en otra ciudad o en el mar, y la pantalla lo dice. **El mapa se juzga con los datos de ejemplo**; staging sirve para juzgar los datos y los roles.
+**8. En staging los sitios están corridos de lugar.** `ci/anonimizar.sql` mueve las coordenadas entre 1 y 4 grados (más de 100 km). Es a propósito, por privacidad, y la vista no intenta deshacerlo: los sitios caerán en otra ciudad o en el mar, y la pantalla lo dice. **El mapa se juzga con los datos de ejemplo**; staging sirve para juzgar los datos y los roles.
 
 **9. Datos de ejemplo.** Respuestas inventadas, guardadas en la app con la misma forma que las del servidor. Se abren sin entrar, no tocan staging y sirven también para las pruebas.
 - Todo inventado: cada sitio, empresa y persona lleva la palabra "Ejemplo"; los teléfonos son `0000 0000`; el centro del mapa es un punto público de Ciudad de Guatemala que no es de ningún cliente ni del boceto anterior, escrito una sola vez, y todos los sitios quedan a menos de 5 km de él.
@@ -57,11 +55,9 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 
 **10. Carga de staging.** Al abrir y cada 60 s, solo con la página a la vista. La presencia y quién va se piden solo del sitio abierto. Cada consulta se corta a los 25 s con el mismo `TimedClient` de la app, y no se pide otra vuelta mientras la anterior siga.
 
-**11. Alertas.** Las 200 más nuevas de las abiertas. Si hay más, lo dice.
-
 ## Quién entra
 Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de staging. Qué ve cada uno lo limita la base, igual que hoy: administrador y supervisor por `private.sees_site`; monitoreo, y el supervisor que lo cubre, por `private.monitor_company`. Monitoreo no ve los puntos de ronda porque la base no se los da; la ficha lo dice.
-- **Súper admin:** elige una empresa. Sitios, alertas, motor y formato de hora son de esa empresa; al cambiar se borra todo lo anterior y se pregunta de nuevo.
+- **Súper admin:** elige una empresa. Sitios y formato de hora son de esa empresa; al cambiar se borra todo lo anterior y se pregunta de nuevo.
 - **Al salir** o entrar con otra cuenta se borra todo lo cargado. La vista no usa lo que la app guarda en memoria sobre el rol (`currentCaseRole`), porque sobrevive al cambio de cuenta.
 - **Isaac:** para el ejemplo no necesita cuenta. Para staging usa las cuentas de la copia anonimizada; la contraseña es la que él mismo guardó en los secretos de GitHub (`STAGING_TEST_PASSWORD`). Si ya no la tiene, pone otra ahí y se vuelve a correr la carga de staging. No se escribe en el PR ni en el chat.
 
@@ -75,7 +71,10 @@ Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de
 ## Cómo se acaba
 Mientras exista, no recibe funciones que la app no tenga. **Fecha límite: 28 de febrero de 2027.** Desde ese día la página solo dice que la prueba terminó. Alargarla pide cambiar este diseño.
 - **Se aprueba:** un diseño nuevo la pasa a la app, empresa por empresa y reversible. Cuando quede probada, el PR final borra lo que reemplaza: para el administrador, la lista y el mapa de Sitios (`lib/screens/admin/sites_view.dart`, `lib/screens/sites/sites_board.dart`); para el supervisor, las tarjetas de su Inicio (`SiteGrid`); para monitoreo, su lista de Sitios. No reemplaza la ficha donde se edita el sitio, la conversación de la alerta ni el turno de monitoreo. En ese mismo PR se borran `lib/main_vista.dart`, `vista.yml`, la dirección aparte, `solo_mirar.dart` y los datos de ejemplo.
-- **Se descarta:** un PR borra `lib/main_vista.dart`, `lib/vista/`, `vista_web/`, `vista.yml`, sus pruebas y la dirección. `lib/alerts/alert_part.dart` se queda: la usa la app.
+- **Se descarta:** un PR borra `lib/main_vista.dart`, `lib/vista/`, `vista_web/`, `vista.yml`, sus pruebas y la dirección.
+
+## Segunda entrega: la lista de alertas
+Espera a que se publique el PR 226 y, después, a un PR aparte que mueva `_part` a un lugar que usen la app y la vista, y corrija ahí mismo su falla conocida (supervisor y monitoreo ven en su lista una alerta que es solo del administrador). Llevará su propio diseño, y no se programa nada de ella antes. Ese diseño tiene que resolver: la alerta que ya subió vista por cada rol, la que el servidor da "en curso" aunque naciera roja, la empresa con el motor anterior, el pánico abierto y el aviso cuando hay más alertas que el tope de la consulta. Para leerla se agregarán a la lista cerrada la tabla de alertas y la pregunta del motor.
 
 ## Qué se borra
 Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar está en "Cómo se acaba".
@@ -105,9 +104,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | Sitio sin coordenadas | "Este sitio no tiene ubicación guardada, por eso no sale en el mapa." |
 | Guarda que reporta sin ubicación | "Último reporte 3:05 PM: sin ubicación." |
 | Guarda sin reporte en 24 h | "Sin reportes en las últimas 24 horas." |
-| Motor anterior | "Esta empresa usa el motor de alertas anterior. Aquí no se listan sus alertas; véalas en la app de siempre." |
-| Más de 200 alertas | "Se ven las 200 más nuevas. Hay más en la app de siempre." |
-| Alerta abierta en la ficha | "Para atenderla, use la app de siempre: aquí solo se mira." |
+| Donde irá la lista de alertas | "La lista de alertas llega después. Aquí solo ve cuántas hay por sitio; para leerlas y atenderlas, use la app de siempre." |
 | Pasada la fecha límite | "La vista de prueba terminó. Use la app de siempre." |
 
 ## Casos
@@ -115,46 +112,43 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 |---|---|---|
 | C1 | `POST`, `PATCH`, `PUT` o `DELETE` a una tabla, archivos o una función de servidor: se corta antes de la red | `test/vista/solo_mirar_test.dart` |
 | C2 | Cada renglón de la lista cerrada pasa | `test/vista/solo_mirar_test.dart` |
-| C3 | Función por `GET` (también una de la lista), función fuera de la lista, tabla fuera de la lista y `HEAD`: se cortan | `test/vista/solo_mirar_test.dart` |
+| C3 | Función por `GET` (también una de la lista), función fuera de la lista, tabla fuera de la lista (también la de alertas) y `HEAD`: se cortan | `test/vista/solo_mirar_test.dart` |
 | C4 | Ruta válida en otro servidor, en la base real, por http o en otro puerto: se corta | `test/vista/solo_mirar_test.dart` |
 | C5 | Cambiar la contraseña (`PUT /auth/v1/user`) y entrar por otro `grant_type`: se cortan | `test/vista/solo_mirar_test.dart` |
 | C6 | Con la política puesta, un WebSocket y una petición de JavaScript a otra dirección: los bloquea el navegador. La dirección es inventada, no la real | `e2e/vista.js` |
 | C7 | Ningún archivo de `lib/` fuera de `lib/vista/` y `lib/main_vista.dart` importa la vista | `test/vista/aparte_test.dart` |
 | C8 | En `lib/vista/`, solo `vista_datos.dart` consulta al servidor o nombra campos de sus respuestas, y nunca nombra `cover_name` ni el código del QR | `test/vista/aparte_test.dart` |
 | C9 | El color y la palabra de cada sitio son los que da `SiteLevels` con los mismos datos | `test/vista/vista_datos_test.dart` |
-| C10 | Una alerta que nació roja y el servidor contesta "en curso": sale en "En curso" con el color del servidor | `test/vista/vista_datos_test.dart` |
-| C11 | Alerta que ya subió: administrador y súper admin la ven por atender; supervisor y monitoreo, gris "en manos del administrador"; si les sigue sonando, roja | `test/vista/vista_datos_test.dart` |
-| C12 | Empresa con el motor apagado: mensaje, y ninguna alerta listada ni pedida | `test/vista/vista_datos_test.dart` |
-| C13 | Dos puestos y dos guardas: salen los dos nombres, cada uno en su puesto | `test/vista/vista_datos_test.dart` |
-| C14 | Dos en camino y uno tarde: salen los dos y cuál va tarde; ninguno cuenta como presente | `test/vista/vista_datos_test.dart` |
-| C15 | A Dos le dijeron "Ya no vaya" y la alerta aún trae su nombre: Dos no aparece | `test/vista/vista_datos_test.dart` |
-| C16 | Alguien va y `relief_status` no trae el puesto, o quien mira es monitoreo: "En curso" sin nombre, y monitoreo ni lo pide | `test/vista/vista_datos_test.dart` |
-| C17 | Supervisor que cubre y ya llegó: sale "Cubre Ana desde 3:05 PM", tal como lo da el servidor, y el sitio no dice que alguien va en camino | `test/vista/vista_datos_test.dart` |
-| C18 | Pánico abierto: se ve con lo que urge, y la franja que dice que esta vista no suena está a la vista | `test/vista/vista_pantalla_test.dart` |
-| C19 | Reporte de hace 9 h "dentro": se lee en pasado y con su hora. Reporte sin ubicación y sin reportes: cada uno su mensaje. Ninguno pone un punto en el mapa | `test/vista/vista_datos_test.dart` |
-| C20 | Falla una carga, entera o en parte: se conserva lo visto, sale la franja y ningún sitio queda en verde | `test/vista/vista_pantalla_test.dart` |
-| C21 | Lista vacía por carga buena y por fallo: se leen distinto | `test/vista/vista_pantalla_test.dart` |
-| C22 | Entra un guarda, un cliente o un residente: mensaje y ninguna consulta de sitios | `test/vista/vista_pantalla_test.dart` |
-| C23 | Cuenta sin ficha, cuenta desactivada, empresa desactivada y supervisor sin sitios: cada uno su mensaje | `test/vista/vista_pantalla_test.dart` |
-| C24 | Supervisor que cubre monitoreo: ve los sitios de la empresa que le da la base, no solo los suyos | `test/vista/vista_datos_test.dart` |
-| C25 | Súper admin cambia de empresa: motor, sitios, alertas y formato de hora se piden de nuevo y no queda nada de la anterior, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
-| C26 | Sale y entra otra cuenta: no queda nada de la primera, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
-| C27 | Consulta que no contesta: se corta a los 25 s, y mientras siga no sale otra vuelta | `test/vista/vista_datos_test.dart` |
-| C28 | Staging caído al entrar: no dice que la contraseña está mal | `test/vista/vista_pantalla_test.dart` |
-| C29 | Página quieta más de lo que dura el permiso: se renueva sola y sigue. Si la sesión se cerró, vuelve a la entrada y lo dice. Sin señal no saca a nadie | `test/vista/vista_pantalla_test.dart` |
-| C30 | Con la página oculta no se pide nada; al volver, se actualiza | `test/vista/vista_pantalla_test.dart` |
-| C31 | 201 alertas abiertas: se ven 200 y dice que hay más | `test/vista/vista_datos_test.dart` |
-| C32 | Empresa en 12 h y en 24 h: todas las horas salen en su formato | `test/vista/vista_pantalla_test.dart` |
-| C33 | A 360 y 1280 px, con nombres largos, muchos sitios y ninguno: nada se corta ni se sale | `test/vista/vista_pantalla_test.dart` |
-| C34 | Sitio sin coordenadas: está en la lista, no en el mapa, y dice por qué | `test/vista/vista_datos_test.dart` |
-| C35 | Todo sitio, empresa y persona del ejemplo lleva "Ejemplo", los teléfonos son `0000 0000` y cada coordenada cae a menos de 5 km del centro inventado | `test/vista/ejemplo_test.dart` |
-| C36 | Ejemplo: cero peticiones a staging, y la franja a la vista en la lista, la ficha y el mapa completo | `e2e/vista.js` |
-| C37 | Pasar de ejemplo a staging y al revés: no queda nada de lo anterior | `test/vista/vista_datos_test.dart` |
-| C38 | Tocar un sitio en el mapa o en la lista abre la misma ficha | `e2e/vista.js` |
-| C39 | A 360 px: arrastrar sobre el mapa mueve el mapa y no la página; arrastrar la lista no mueve el mapa; el mapa completo tiene su salida a la vista | `e2e/vista.js` |
-| C40 | Sin WebGL2, o el mapa no carga: aviso, y la lista sigue sirviendo | `e2e/vista.js` |
-| C41 | Un sitio llamado `<b>Ejemplo</b>`: se lee tal cual, no se interpreta | `e2e/vista.js` |
-| C42 | Un día antes de la fecha límite funciona; ese día solo dice que terminó y no pide nada | `test/vista/vista_pantalla_test.dart` |
+| C10 | Ficha del sitio, en staging y en el ejemplo: donde irá la lista sale su mensaje, y no se piden alertas ni se enseña ninguna inventada | `test/vista/vista_pantalla_test.dart` |
+| C11 | Dos puestos y dos guardas: salen los dos nombres, cada uno en su puesto | `test/vista/vista_datos_test.dart` |
+| C12 | Dos en camino y uno tarde: salen los dos y cuál va tarde; ninguno cuenta como presente | `test/vista/vista_datos_test.dart` |
+| C13 | A Dos le dijeron "Ya no vaya" y `relief_status` ya no lo trae: Dos no aparece en ninguna parte | `test/vista/vista_datos_test.dart` |
+| C14 | Alguien va y `relief_status` no trae el puesto, o quien mira es monitoreo: la palabra de `SiteLevels`, sin nombre, y monitoreo ni lo pide | `test/vista/vista_datos_test.dart` |
+| C15 | Supervisor que cubre y ya llegó: sale "Cubre Ana desde 3:05 PM", tal como lo da el servidor, y el sitio no dice que alguien va en camino | `test/vista/vista_datos_test.dart` |
+| C16 | Sitio en rojo: la franja que dice que esta vista no suena está a la vista en la lista, la ficha y el mapa completo | `test/vista/vista_pantalla_test.dart` |
+| C17 | Reporte de hace 9 h "dentro": se lee en pasado y con su hora. Reporte sin ubicación y sin reportes: cada uno su mensaje. Ninguno pone un punto en el mapa | `test/vista/vista_datos_test.dart` |
+| C18 | Falla una carga, entera o en parte: se conserva lo visto, sale la franja y ningún sitio queda en verde | `test/vista/vista_pantalla_test.dart` |
+| C19 | Lista vacía por carga buena y por fallo: se leen distinto | `test/vista/vista_pantalla_test.dart` |
+| C20 | Entra un guarda, un cliente o un residente: mensaje y ninguna consulta de sitios | `test/vista/vista_pantalla_test.dart` |
+| C21 | Cuenta sin ficha, cuenta desactivada, empresa desactivada y supervisor sin sitios: cada uno su mensaje | `test/vista/vista_pantalla_test.dart` |
+| C22 | Supervisor que cubre monitoreo: ve los sitios de la empresa que le da la base, no solo los suyos | `test/vista/vista_datos_test.dart` |
+| C23 | Súper admin cambia de empresa: sitios y formato de hora se piden de nuevo y no queda nada de la anterior, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
+| C24 | Sale y entra otra cuenta: no queda nada de la primera, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
+| C25 | Consulta que no contesta: se corta a los 25 s, y mientras siga no sale otra vuelta | `test/vista/vista_datos_test.dart` |
+| C26 | Staging caído al entrar: no dice que la contraseña está mal | `test/vista/vista_pantalla_test.dart` |
+| C27 | Página quieta más de lo que dura el permiso: se renueva sola y sigue. Si la sesión se cerró, vuelve a la entrada y lo dice. Sin señal no saca a nadie | `test/vista/vista_pantalla_test.dart` |
+| C28 | Con la página oculta no se pide nada; al volver, se actualiza | `test/vista/vista_pantalla_test.dart` |
+| C29 | Empresa en 12 h y en 24 h: todas las horas salen en su formato | `test/vista/vista_pantalla_test.dart` |
+| C30 | A 360 y 1280 px, con nombres largos, muchos sitios y ninguno: nada se corta ni se sale | `test/vista/vista_pantalla_test.dart` |
+| C31 | Sitio sin coordenadas: está en la lista, no en el mapa, y dice por qué | `test/vista/vista_datos_test.dart` |
+| C32 | Todo sitio, empresa y persona del ejemplo lleva "Ejemplo", los teléfonos son `0000 0000` y cada coordenada cae a menos de 5 km del centro inventado | `test/vista/ejemplo_test.dart` |
+| C33 | Ejemplo: cero peticiones a staging, y la franja a la vista en la lista, la ficha y el mapa completo | `e2e/vista.js` |
+| C34 | Pasar de ejemplo a staging y al revés: no queda nada de lo anterior | `test/vista/vista_datos_test.dart` |
+| C35 | Tocar un sitio en el mapa o en la lista abre la misma ficha | `e2e/vista.js` |
+| C36 | A 360 px: arrastrar sobre el mapa mueve el mapa y no la página; arrastrar la lista no mueve el mapa; el mapa completo tiene su salida a la vista | `e2e/vista.js` |
+| C37 | Sin WebGL2, o el mapa no carga: aviso, y la lista sigue sirviendo | `e2e/vista.js` |
+| C38 | Un sitio llamado `<b>Ejemplo</b>`: se lee tal cual, no se interpreta | `e2e/vista.js` |
+| C39 | Un día antes de la fecha límite funciona; ese día solo dice que terminó y no pide nada | `test/vista/vista_pantalla_test.dart` |
 
 ## Decidido por Claude
 Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde.
@@ -164,4 +158,3 @@ Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde.
 - Sin fotos de las personas: van las iniciales.
 - Dirección pública: quien no tenga cuenta solo puede ver el ejemplo.
 - La fecha límite del 28 de febrero de 2027.
-- La vista no lista las alertas de una empresa con el motor anterior.
