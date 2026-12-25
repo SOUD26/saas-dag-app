@@ -8,16 +8,18 @@ name: maestro-guarda
 #
 # En un PR corre solo si cambian estas pruebas (maestro/): antes frenaba los PR del guarda en la fila de staging (Isaac, 2026-12-22).
 # El Kotlin se compila y se prueba en cada PR dentro de `build`. El resto, de noche.
-# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 on:
   pull_request:
     branches: [app-login]
     paths:
       - 'maestro/**'
-  schedule:
-    - cron: '0 8 * * *' # 02:00 hora de Guatemala
-  workflow_dispatch:
+  workflow_dispatch: # de noche lo lanza `noche.yml`; la hora la decide ci/noche.sh
     inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
       probar_panico:
         description: 'Intentar también el pánico sin señal (en el emulador suele caerse)'
         type: boolean
@@ -85,6 +87,7 @@ jobs:
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ github.event_name == 'workflow_dispatch' && !inputs.a_cualquier_hora && 'maestro-guarda' || '' }}
         run: bash ci/fila-e2e.sh
 
       - uses: supabase/setup-cli@v1
@@ -123,6 +126,7 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Probar en el emulador
+        timeout-minutes: 65 # normal: 40. Sus minutos en ci/noche.sh cuentan con este tope
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

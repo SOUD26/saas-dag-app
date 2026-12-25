@@ -4,12 +4,16 @@ name: simulacro
 # PRUEBA en el STAGING (nunca en la base real: escribe turnos, pánicos y casos) y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
 # NO corre en los PR (Isaac, 2026-12-22): los frenaba en la fila y staging no tiene la migración del PR. En cada PR el mismo
 # recorrido lo hace `simulacro-local`, con base propia y la migración puesta. Aquí se mira de noche, con datos parecidos a los reales.
-# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 # Las capturas de cada paso quedan como archivo descargable (1 día).
+# De noche lo lanza `noche.yml`; la hora la decide ci/noche.sh.
 on:
-  schedule:
-    - cron: '0 7 * * *' # 01:00 hora de Guatemala
   workflow_dispatch:
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,6 +87,7 @@ jobs:
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'simulacro' || '' }}
         run: bash ci/fila-e2e.sh
 
       - uses: supabase/setup-cli@v1

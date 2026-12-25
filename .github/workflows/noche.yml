@@ -1,0 +1,29 @@
+name: noche
+
+# Único horario de las pruebas del STAGING (simulacro, maestro-guarda y matriz-roles). Despierta cada hora y ci/noche.sh mira el
+# reloj: entre las 11 p.m. y las 5 a.m. de Guatemala lanza lo que falte esa noche; de día no lanza nada.
+# Verde aquí = el horario trabajó, NO que las pruebas pasaron: eso lo dice la corrida de cada una.
+# Rojo = una prueba no corrió anoche (se avisa una sola vez, al primer despertar del día).
+# OJO: GitHub solo dispara `schedule` si este archivo está en la rama por defecto del repo.
+on:
+  schedule:
+    - cron: '23 * * * *'
+
+permissions:
+  contents: read
+  actions: write # para lanzar las pruebas
+
+concurrency:
+  group: noche
+  cancel-in-progress: false
+
+jobs:
+  lanzar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lanzar lo que falte esta noche
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/noche.sh lanzar

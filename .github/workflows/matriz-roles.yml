@@ -6,15 +6,18 @@ name: matriz-roles
 # nadie escribe ni ve contraseñas.
 # En los PR ya no corre: el staging va un PR atrás y una función nueva quedaba sin atacar. En los PR corre `matriz-local`
 # (base propia con las migraciones del PR). Aquí queda de noche, contra el staging con datos parecidos a los reales.
+# De noche lo lanza `noche.yml`; la hora la decide ci/noche.sh.
 on:
   workflow_dispatch:
     inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
       verificar_freno:
         description: 'Comprobar también el freno de intentos (solo si el staging ya tiene las funciones nuevas)'
         type: boolean
         default: true
-  schedule:
-    - cron: '0 9 * * *' # todos los días, 03:00 Guatemala
 
 permissions:
   contents: read
@@ -40,6 +43,7 @@ jobs:
       - name: Esperar turno en la fila de pruebas
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'matriz-roles' || '' }}
         run: bash ci/fila-e2e.sh
       - uses: actions/setup-node@v4
         with:
@@ -68,7 +72,7 @@ jobs:
       - name: Atacar el staging
         timeout-minutes: 25 # normal: 3 a 7 min. Sin tope propio se colgó 1 h 44 min con el staging ahogado (2026-12-22)
         env:
-          VERIFICAR_FRENO: ${{ github.event_name == 'schedule' && '1' || (inputs.verificar_freno && '1' || '0') }}
+          VERIFICAR_FRENO: ${{ inputs.verificar_freno && '1' || '0' }}
         run: node ci/matriz-roles/matriz.mjs
       - uses: actions/upload-artifact@v4
         if: always()
