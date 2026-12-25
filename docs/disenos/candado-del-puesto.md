@@ -312,6 +312,8 @@ Decidido por Isaac el 25 de diciembre. Ejemplo: Ana no tiene sitio ni supervisor
 
 Lo decide solo `private.panic_ring`; el reloj `private.panic_admin_tick` le pregunta y ya no mira los 2 minutos. Los supervisores y la administración siguen viendo la alerta en su lista desde que nace. Los tiempos del pánico en turno no cambian.
 
+**El SMS de respaldo queda igual.** Si el teléfono de Ana ve que a los 2 minutos nadie atendió, manda el SMS a supervisores y monitoreo (`private.panic_sms_chain`). No es un paso de la escalera: es un respaldo por si la alarma no le llegó a nadie. Lo que Isaac quitó es la alarma.
+
 **Fuera de este PR, anotado aparte:**
 - **El número de caso al final, y "Marcar llegada".** Las dos excepciones de "Lo que todavía puede chocar". Van en su propio PR, junto con el del informe del guarda sin número, porque es la misma regla: quién da el número y cuándo. Una versión anterior de este documento decía que con acciones reales no salía: era falso. La prueba no lo veía porque las alertas del montaje ya nacían con número.
 - **Desactivar a alguien en el mismo segundo en que recibe un puesto.** Ejemplo: Ana tiene Garita en Portal. La administración la desactiva y, en ese mismo segundo, Ana recibe Caseta en Norte. Su cuenta queda desactivada y ella sigue contando en Caseta: el sistema cree que hay alguien ahí. Ya pasa en la versión publicada y no da error técnico. Se corrige cerrándole el puesto desde Norte.
