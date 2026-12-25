@@ -1,6 +1,6 @@
 name: vista
 
-# Vista de prueba, solo para mirar, sobre STAGING (docs/disenos/vista-de-prueba.md). Aparte de build.yml: nadie espera a este
+# Vista de prueba, sobre STAGING (docs/disenos/vista-de-prueba.md). Aparte de build.yml: nadie espera a este
 # flujo, así que su falla no atrasa la web, el APK ni las migraciones. No migra ni escribe en ninguna base.
 #   - PR que toca la vista: compila, la recorre con una base simulada y guarda las capturas. Sin secretos y sin publicar.
 #   - app-login: lo mismo y, si todo pasa, publica en su propia dirección, https://saas-dag-vista.pages.dev

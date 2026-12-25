@@ -246,6 +246,22 @@ create function pg_temp.rondas_decide(codigo text) returns boolean language sql 
 create function pg_temp.escriben_puntos() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* '(\mset|,)\s*"?point_ids"?\s*=|\mnew\."?point_ids"?\s*:?=(?!=)|insert\s+into\s+(public\.)?"?patrol_rounds"?\s*\([^)]*\mpoint_ids\M' $f$;
+-- R17: el lugar de un punto de ronda. Quién habla del lugar del mapa, del que anota una ronda cerrada, quién resume los puntos de un sitio y
+-- quién escribe un lugar sin preguntar si queda muy lejos.
+create function pg_temp.lugar_del_punto() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* 'patrol_|map_lat|point_spots')
+  select concat_ws('; ',
+    'lugar del mapa: ' || (select string_agg(q, ', ' order by q) from f where regexp_replace(c, '''[^'']*''', '''''', 'g') ~* '\mmap_(lat|lng)\M'),
+    'lugar de una ronda cerrada: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mpoint_spots\M'),
+    'resume los puntos: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mmd5\s*\([^;]*\mstring_agg\M[^;]*\mpatrol_points\M'),
+    'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_points_mark\s*\('),
+    'escribe un lugar sin medirlo: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '(update\s+public\.patrol_points\M[^;]*\mset\M[^;]*\m(lat|map_lat)\s*=(?!\s*null))|insert\s+into\s+public\.patrol_points\s*\([^)]*\m(lat|map_lat)\M'
+         and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- Quien mide o muestra un punto pregunta por su lugar y por si está confirmado: no lee sus columnas.
+create function pg_temp.pregunta_lugar(codigo text) returns boolean language sql as $f$
+  select pg_temp.limpio(codigo) ~ 'private\.patrol_(round_)?point_spot\(' and pg_temp.limpio(codigo) !~* '\m(p|pp)\.(map_)?(lat|lng|located_at)\M' $f$;
 -- Y person_photos: su único filtro es la lista que le piden y la dueña.
 create function pg_temp.foto_pregunta(codigo text) returns boolean language sql as $f$
   select codigo ~ 'where p\.id = any \(p_ids\) and private\.can_view_person\(p\.id\);' $f$;
@@ -710,6 +726,28 @@ begin
   create function private.zz_puntos_no(p uuid) returns boolean language sql as $f$ select point_ids = '{}' from public.patrol_rounds where id = p $f$;
   v := pg_temp.escriben_puntos();
   r := pg_temp.t(r, 'S16 C12 detecta a quien los escribe por su cuenta, y no a quien los lee  [' || coalesce(v, 'nada') || ']', v = 'private.trg_patrol_round_points, private.zz_puntos_1, private.zz_puntos_2');
+  -- R17: el lugar de un punto de ronda.
+  v := pg_temp.lugar_del_punto();
+  r := pg_temp.t(r, 'R17 C122 cada regla del lugar de un punto tiene una sola dueña (' || v || ')',
+    v = 'lugar del mapa: private.patrol_point_spot, private.patrol_points_mark, public.save_patrol_points; '
+      || 'lugar de una ronda cerrada: private.patrol_round_point_spot, private.trg_patrol_round_points; '
+      || 'resume los puntos: private.patrol_points_mark; pide el resumen: public.patrol_editor, public.save_patrol_points');
+  create function private.zz_mapa(p uuid) returns double precision language sql as $f$ select coalesce(lat, map_lat) from public.patrol_points where id = p $f$;
+  create function private.zz_ronda(p uuid) returns jsonb language sql as $f$ select point_spots from public.patrol_rounds where id = p $f$;
+  create function private.zz_marca(p uuid) returns text language sql as $f$ select md5(string_agg(name, '')) from public.patrol_points where site_id = p $f$;
+  create function private.zz_pone_lugar(p uuid) returns void language sql as $f$ update public.patrol_points set name = 'x', lat = 14, lng = -90 where id = p $f$;
+  create function private.zz_quita_lugar(p uuid) returns void language sql as $f$ update public.patrol_points set lat = null, lng = null where id = p $f$;
+  v := pg_temp.lugar_del_punto();
+  r := pg_temp.t(r, 'S17 C122 detecta a quien decide el lugar, lee el de una ronda, resume los puntos o escribe un lugar sin medirlo, y no a quien lo quita  [' || v || ']',
+    v like 'lugar del mapa: private.patrol_point_spot, private.patrol_points_mark, private.zz_mapa, public.%; lugar de una ronda cerrada: %, private.zz_ronda; '
+      || 'resume los puntos: private.patrol_points_mark, private.zz_marca; %; escribe un lugar sin medirlo: private.zz_pone_lugar');
+  foreach v in array array['private.patrol_record', 'public.site_rounds', 'public.patrol_editor'] loop
+    select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname || '.' || p.proname = v;
+    r := pg_temp.t(r, 'R17 C122 ' || v || ' pregunta dónde está el punto y si está confirmado', pg_temp.pregunta_lugar(w));
+  end loop;
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'patrol_record';
+  r := pg_temp.t(r, 'S17 C122 detecta si patrol_record decide por su cuenta si está confirmado',
+    not pg_temp.pregunta_lugar(replace(w, 'not v_spot.confirmed', 'pp.lat is null')) and not pg_temp.pregunta_lugar(replace(w, 'private.patrol_point_spot(pp)', '(select 1)')));
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);

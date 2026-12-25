@@ -50,6 +50,7 @@
 - Cliente: `client_patrol_day(p_site, p_day)`. Prueba `supabase/tests/rondas_contrato.sql`.
 - Una ronda cerrada conserva sus puntos (2026-12-25): al dejar de estar abierta, el disparador `patrol_round_points` anota en `patrol_rounds.point_ids` lo que en ese momento dice `private.patrol_round_point_ids`, y desde ahí esa función contesta con lo guardado. Quitar o mover un punto después no la cambia. Las cerradas antes no lo tienen y se leen con los puntos de hoy.
 - Ver las rondas de un sitio, solo lectura: `public.site_rounds(p_site)`; quién puede, `private.can_see_rounds` (`docs/disenos/vista-ver-su-ronda.md`).
+- Un punto puede ponerse con el dedo en el mapa 3D (`patrol_points.map_lat`, `map_lng`; `public.save_patrol_points`, `docs/disenos/vista-editar-recorridos.md`). Sin confirmar con GPS se acepta dentro del sitio o cerca de donde se puso; confirmado, a 30 m. Quién decide si una lectura cuenta: `private.patrol_record`. Dónde se dibuja: `private.patrol_point_spot`.
 - NO incluido: ronda no hecha dentro de la cadena de "nadie responde" (PR 2, con el núcleo de alertas), foto de referencia del punto, monitoreo, condómino.
 
 ## El puesto manda e identidad estable del teléfono (2026-12-18)

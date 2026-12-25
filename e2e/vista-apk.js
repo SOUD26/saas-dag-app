@@ -17,7 +17,7 @@ const [DE_PRUEBA, DE_VERDAD, REAL, CAPTURAS = 'capturas-vista-apk'] = process.ar
 const PUERTO = 8787;
 const NUESTRA = 'com.saasdag.vista', SUYA = 'com.saasdag.saas_dag_app';
 const GOOGLE = 'com.google.android.gms';
-const SUENA = 'Vista de prueba: solo para mirar y no suena.';
+const SUENA = 'Vista de prueba: no suena.';
 const PUBLICADA = 'saas-dag-vista.pages.dev';
 const FALLO = 'No se pudo abrir la vista', ABRIENDO = 'Abriendo la vista…';
 const SITIO = 'Villas del Encino', GUARDA = 'Óscar';

@@ -8,6 +8,7 @@
     "simulacro": "node simulacro.js"
   },
   "dependencies": {
+    "jsqr": "1.4.0",
     "playwright": "1.63.0"
   }
 }

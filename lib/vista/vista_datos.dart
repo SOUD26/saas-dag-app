@@ -14,6 +14,7 @@ import '../util/orden.dart';
 import '../util/run_once.dart';
 import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'solo_mirar.dart';
+import 'vista_borrador.dart';
 import 'vista_fotos.dart' show FotoNoEsta;
 import 'vista_modelo.dart';
 
@@ -256,6 +257,7 @@ class PuntoRonda extends PuntoVista {
         lejos = f['far'] == true,
         porQueNo = const {'lejos': PorQueNo.lejos, 'ubicacion_falsa': PorQueNo.ubicacionFalsa, 'hora_vieja': PorQueNo.horaVieja, 'otro_puesto': PorQueNo.otroPuesto}[intento?['why']],
         intentoDe = intento?['by'] as String?,
+        movido = f['moved'] == true,
         super(
             id: '${f['id']}',
             nombre: (f['name'] as String?) ?? 'Punto',
@@ -267,6 +269,9 @@ class PuntoRonda extends PuntoVista {
   final bool lejos; // contó aunque lo leyó lejos: ese sitio solo registra el GPS
   final PorQueNo? porQueNo; // tiene una lectura, y no contó
   final String? intentoDe;
+
+  /// La ronda no anotó dónde estaba, y el punto cambió de lugar después: sale donde está hoy.
+  final bool movido;
 }
 
 /// Una ronda, abierta o cerrada, con los puntos que le tocan.
@@ -316,7 +321,7 @@ class RondasVista {
   /// Cada puesto tiene su ronda. Si no, hay una sola para todo el sitio.
   bool get porPuesto => _f['by_post'] == true;
 
-  /// Quien mira puede encenderlas en la app.
+  /// Quien mira puede encenderlas y cambiar los recorridos.
   bool get puedeEncender => _f['manages'] == true;
   late final List<PuntoVista> puntos = [
     for (final f in _filas(_f['puntos']))
@@ -408,7 +413,12 @@ class FichaVista {
         for (final r in rondas?.rondas ?? const <RondaVista>[])
           if (r.guardaId == guarda || r.laLeyo(guarda) || (r.abierta && (r.deTodoElSitio || (puesto != null && r.puestoId == puesto)))) r,
       ];
-  List<PuntoVista> puntosDe(GuardaVista g) => [for (final p in puntos) if (p.puestoId != null && p.puestoId == g.puestoId) p];
+
+  /// Los puntos que le tocan a quien está en ese puesto. Con una sola ronda por sitio, todos.
+  List<PuntoVista> puntosDe(GuardaVista g) => [
+        for (final p in puntos)
+          if (!(rondas?.porPuesto ?? true) || (p.puestoId != null && p.puestoId == g.puestoId)) p,
+      ];
   List<PuntoVista> leidasDe(String guarda) => [for (final l in leidas) if (l.guardaId == guarda) l];
 
   /// La última de cada guarda.
@@ -421,6 +431,85 @@ class FichaVista {
 /// La base contestó, y dijo que no: quien mira no puede ver eso.
 class SinPermiso implements Exception {
   const SinPermiso();
+}
+
+/// La empresa no tiene el módulo Rondas.
+class SinModulo implements Exception {
+  const SinModulo();
+}
+
+/// Otra persona cambió los puntos del sitio desde que se leyeron: no se guardó nada.
+class OtraPersona implements Exception {
+  const OtraPersona();
+}
+
+/// La base no aceptó lo que se mandó, y dijo por qué. [punto]: cuál, si es de uno.
+class NoAceptado implements Exception {
+  const NoAceptado(this.porque, {this.punto});
+  final String porque;
+  final String? punto;
+}
+
+enum MetodoRonda { qr, foto }
+
+/// Un puesto abierto del sitio, y quién está en él.
+typedef PuestoVista = ({String id, String nombre, String? guarda});
+
+/// Cómo se hacen las rondas de un sitio (`patrol_status`).
+class AjustesRonda {
+  AjustesRonda(this._f);
+  final Fila _f;
+  bool get encendidas => _f['enabled'] == true;
+  bool get porPuesto => _f['by_zone'] == true;
+
+  /// Nulo: nadie lo ha elegido.
+  MetodoRonda? get metodo => const {'qr': MetodoRonda.qr, 'photo': MetodoRonda.foto}[_f['method']];
+  late final List<PuestoVista> puestos = [
+    for (final z in _filas(_f['zones'])) (id: '${z['post_id']}', nombre: (z['name'] as String?) ?? 'Puesto', guarda: _texto(z['guard_name'])),
+  ];
+
+  /// "Cada 2 h, con 30 min para hacerla."
+  String get horario {
+    String dura(num m) => m % 60 == 0 ? '${m ~/ 60} h' : m < 60 ? '$m min' : '${m ~/ 60} h ${m % 60} min';
+    final plazo = dura(_f['window_minutes'] as num? ?? 30);
+    if (_f['schedule_mode'] == 'random') {
+      final n = _f['min_rounds_per_shift'] as num? ?? 1;
+      return '$n ronda${n == 1 ? '' : 's'} o más en cada turno de ${_f['shift_hours'] ?? 12} h, a horas que cambian, con $plazo para hacer cada una.';
+    }
+    return 'Cada ${dura(_f['every_minutes'] as num? ?? 120)}, con $plazo para hacerla.';
+  }
+
+  /// Los mismos, con lo que contestó la base al cambiar uno.
+  AjustesRonda con(Fila cambiados) => AjustesRonda({..._f, for (final k in cambiados.keys) if (_f.containsKey(k)) k: cambiados[k]});
+}
+
+/// Lo que hace falta para editar los recorridos de un sitio (`patrol_editor`).
+class EditorVista {
+  EditorVista(Fila f)
+      : ajustes = AjustesRonda(Fila.from(f['ajustes'] as Map)),
+        marca = '${f['marca']}',
+        puntos = [
+          for (final p in _filas(f['puntos']))
+            PuntoEditado(
+              id: '${p['id']}',
+              nombre: '${p['name']}',
+              instrucciones: _texto(p['instructions']),
+              puestoId: p['post_id'] as String?,
+              activo: p['active'] == true,
+              codigo: p['code'] as String?,
+              lat: _num(p['lat']),
+              lng: _num(p['lng']),
+              confirmado: p['confirmed'] == true,
+              radio: _num(p['radius_m']) ?? 30,
+            ),
+        ];
+  final AjustesRonda ajustes;
+
+  /// Cómo estaban los puntos al leerlos. Al guardar se devuelve, y así la base sabe si alguien los cambió en medio.
+  final String marca;
+
+  /// Todos, también los quitados, en su orden.
+  final List<PuntoEditado> puntos;
 }
 
 /// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]); en las pruebas, una fuente con la misma forma.
@@ -448,6 +537,11 @@ abstract class FuenteVista {
 
   /// El modelo de esos sitios: `id`, `updated_at` y `modelo` (nulo si no tiene).
   Future<List<Fila>> modelos(Set<String> ids);
+
+  /// Las tres de editar recorridos. Lanzan [SinPermiso], [SinModulo], [OtraPersona] o [NoAceptado] si la base contestó que no.
+  Future<Fila> editor(String sitio);
+  Future<void> guardarPuntos(String sitio, List<Fila> puntos, String marca);
+  Future<Fila> ajustar(String sitio, Fila cambio);
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -480,6 +574,31 @@ class VistaDatos {
     ]..sort(SitioVista.comparar);
     return (sitios: lista, completo: t.complete, conLugares: lugares.ok);
   }
+
+  Future<EditorVista> editor(String sitio) async => EditorVista(await fuente.editor(sitio));
+
+  /// El lugar viaja solo en los puntos nuevos y en los movidos: mandarlo en los demás les quitaría la confirmación con GPS.
+  Future<void> guardarPuntos(String sitio, List<PuntoEditado> puntos, String marca) => fuente.guardarPuntos(
+      sitio,
+      [
+        for (final p in puntos)
+          {
+            'id': p.id,
+            'name': p.nombre,
+            'instructions': p.instrucciones,
+            'post_id': p.puestoId,
+            'active': p.activo,
+            if (p.nuevo || p.movido) ...{'map_lat': p.lat, 'map_lng': p.lng},
+          },
+      ],
+      marca);
+
+  /// Cambia un dato y nada más.
+  Future<AjustesRonda> ajustar(String sitio, AjustesRonda antes, {bool? encendidas, bool? porPuesto, MetodoRonda? metodo}) async => antes.con(await fuente.ajustar(sitio, {
+        if (encendidas != null) 'enabled': encendidas,
+        if (porPuesto != null) 'by_zone': porPuesto,
+        if (metodo != null) 'method': metodo == MetodoRonda.qr ? 'qr' : 'photo',
+      }));
 
   /// Pide el modelo solo de los sitios cuya fila cambió, o que no se pudo leer la vez pasada. Un sitio grande pesa unos 40 KB.
   Future<Map<String, ModeloDe>> _modelos(List<String> sitios, Map<String, Fila?> lugares, Map<String, ModeloDe> antes) async {
@@ -692,13 +811,31 @@ class ServidorVista implements FuenteVista {
   Future<List<Fila>> relevos(String sitio) async => _filas(await supabase.rpc('relief_status', params: {'p_site': sitio}));
 
   @override
-  Future<Fila> rondas(String sitio) async {
+  Future<Fila> rondas(String sitio) async => Fila.from(await _deRondas('site_rounds', {'p_site': sitio}) as Map);
+
+  @override
+  Future<Fila> editor(String sitio) async => Fila.from(await _deRondas('patrol_editor', {'p_site': sitio}) as Map);
+
+  @override
+  Future<void> guardarPuntos(String sitio, List<Fila> puntos, String marca) =>
+      _deRondas('save_patrol_points', {'p_site': sitio, 'p_points': puntos, 'p_seen': marca});
+
+  @override
+  Future<Fila> ajustar(String sitio, Fila cambio) async => Fila.from(await _deRondas('save_patrol_settings', {'p_site': sitio, 'p_data': cambio}) as Map);
+
+  /// Un "no" de la base se dice por su nombre; lo demás es una falla, y sigue como llegó.
+  Future<Object?> _deRondas(String funcion, Fila con) async {
     try {
-      return Fila.from(await supabase.rpc('site_rounds', params: {'p_site': sitio}) as Map);
+      return await supabase.rpc<Object?>(funcion, params: con);
     } on PostgrestException catch (e) {
-      // El mismo código sale si la petición viaja sin sesión: solo esta frase es de `site_rounds`.
-      if (e.code == '42501' && e.message == 'no autorizado') throw const SinPermiso();
-      rethrow;
+      throw switch (e.code) {
+        // El mismo código sale si la petición viaja sin sesión: solo estas dos frases son de estas funciones.
+        '42501' when e.message == 'no autorizado' => const SinPermiso(),
+        '42501' when e.message.startsWith('Este módulo no está activo') => const SinModulo(),
+        'RP001' => const OtraPersona(),
+        '22023' => NoAceptado(e.message, punto: _texto(e.details?.toString())),
+        _ => e,
+      };
     }
   }
 
@@ -838,6 +975,37 @@ abstract final class Respuesta {
       {'estado': estado, 'by_post': porPuesto, 'manages': manages, 'puntos': puntos, 'rondas': rondas, 'lecturas': lecturas};
   static Fila punto(String id, String nombre, double? lat, double? lng, {String? puesto}) =>
       {'id': id, 'name': nombre, 'post_id': puesto == null ? null : 'puesto-$puesto', 'lat': lat, 'lng': lng};
+
+  /// Lo que contesta `patrol_editor`. [puestos]: los abiertos del sitio, y quién está en cada uno.
+  static Fila editor(List<Fila> puntos,
+          {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}}) =>
+      {
+        'ajustes': {
+          'enabled': encendidas,
+          'by_zone': porPuesto,
+          'method': metodo,
+          'every_minutes': 120,
+          'window_minutes': 30,
+          'schedule_mode': 'fixed',
+          'min_rounds_per_shift': null,
+          'shift_hours': 12,
+          'zones': [for (final p in puestos.entries) {'post_id': 'puesto-${p.key}', 'name': p.key, 'guard_name': p.value}],
+        },
+        'marca': marca,
+        'puntos': puntos,
+      };
+  static Fila editado(String id, String nombre, double? lat, double? lng,
+          {String? puesto, bool activo = true, bool confirmado = false, String? revisar, String? codigo}) =>
+      {
+        ...punto(id, nombre, lat, lng, puesto: puesto),
+        'instructions': revisar,
+        'active': activo,
+        'code': codigo ?? 'codigo-$id',
+        'confirmed': confirmado,
+        'radius_m': 30,
+      };
+  static Fila ajustado({bool encendidas = true, bool porPuesto = true, String? metodo = 'qr'}) => {'site_id': 's1', 'enabled': encendidas, 'by_zone': porPuesto, 'method': metodo};
+
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
       {'guard_id': guarda, 'name': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
 
@@ -859,7 +1027,7 @@ abstract final class Respuesta {
       };
 
   /// Con [hora], leído. Con [porque] (lejos, ubicacion_falsa, hora_vieja, otro_puesto), tiene una lectura que no contó.
-  static Fila deRonda(String nombre, {DateTime? hora, String? por, bool tarde = false, bool lejos = false, String? porque, double? lat = 14.6, double? lng = -90.5}) => {
+  static Fila deRonda(String nombre, {DateTime? hora, String? por, bool tarde = false, bool lejos = false, bool movido = false, String? porque, double? lat = 14.6, double? lng = -90.5}) => {
         'id': 'p-$nombre',
         'name': nombre,
         'lat': lat,
@@ -869,6 +1037,7 @@ abstract final class Respuesta {
         'method': hora == null ? null : 'qr',
         'late': tarde,
         'far': lejos,
+        'moved': movido,
         'attempt': porque == null ? null : {'at': _iso(DateTime.now()), 'by': por, 'why': porque},
       };
 }

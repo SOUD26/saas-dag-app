@@ -211,8 +211,9 @@ begin
 
   -- Las rondas del primer sitio, por puesto y cada tres horas. En staging el reloj de rondas (`private.patrol_tick`) casi siempre está
   -- apagado y recorre todas las empresas: aquí se le pide la ronda a `private.patrol_schedule`, la misma función, solo para los sitios de
-  -- Demo. El guarda inventado que tiene el puesto lee sus puntos, uno cada 4 minutos, por donde los manda el teléfono. Si esto estuvo
-  -- parado, lee de una vez lo atrasado con la hora que le tocaba, y nunca de hace más de 2 horas: la base las daría por dudosas. La ronda de
+  -- Demo. El guarda inventado que tiene el puesto lee sus puntos, uno cada 4 minutos, por donde los manda el teléfono, parado donde el punto
+  -- está en el mapa y con foto o QR según el sitio. Si esto estuvo parado, lee de una vez lo atrasado con la hora que le tocaba, y nunca de
+  -- hace más de 2 horas: la base las daría por dudosas. La ronda de
   -- una persona es de ella: nadie la lee en su lugar. Si las apagan a mano, quedan apagadas.
   insert into public.patrol_settings (site_id, company_id, enabled, enabled_at, every_minutes, window_minutes, by_zone, method)
   select s.id, cid, true, now() - interval '3 hours', 180, 120, true, 'qr' from public.sites s
@@ -225,13 +226,15 @@ begin
   perform private.patrol_schedule(s.id) from public.sites s where s.company_id = cid and s.active and private.module_on(cid, 'rondas');
   sesion := coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}');
   for t in
-    select md5('demo-lee|' || r.id || '|' || pp.id)::uuid as id, pp.id as punto, h.guard_id as guarda, coalesce(pp.lat, s.lat) as lat, coalesce(pp.lng, s.lng) as lng, c.leido
+    select md5('demo-lee|' || r.id || '|' || pp.id)::uuid as id, pp.id as punto, h.guard_id as guarda, coalesce(l.lat, s.lat) as lat, coalesce(l.lng, s.lng) as lng, c.leido,
+           coalesce((select ps.method from public.patrol_settings ps where ps.site_id = r.site_id), 'qr') as como
       from public.patrol_rounds r
       join public.sites s on s.id = r.site_id
       join lateral private.post_holders(r.site_id) h on h.post_id = r.post_id
       join demo.guardas() g on g.id = h.guard_id
       join lateral (select x.*, row_number() over (order by x.sort_order, x.created_at, x.id) - 1 as orden from public.patrol_points x
                      where x.id in (select private.patrol_round_point_ids(r.id))) pp on true
+     cross join lateral (select x.lat, x.lng from public.patrol_points p cross join lateral private.patrol_point_spot(p) x where p.id = pp.id) l
      cross join lateral (select greatest(r.due_at + interval '3 minutes' + pp.orden * interval '4 minutes', h.since + (pp.orden + 1) * interval '1 minute',
                                          now() - interval '110 minutes' + pp.orden * interval '1 minute') as leido) c
      where r.company_id = cid and r.status = 'pending' and c.leido <= least(now(), r.expires_at)
@@ -239,7 +242,7 @@ begin
      order by r.id, pp.orden
   loop
     perform set_config('request.jwt.claims', json_build_object('sub', t.guarda, 'role', 'authenticated')::text, true);
-    perform private.patrol_record(t.id, t.punto, 'qr', null, t.lat, t.lng, t.leido, null, 8, false);
+    perform private.patrol_record(t.id, t.punto, t.como, null, t.lat, t.lng, t.leido, null, 8, false);
   end loop;
   perform set_config('request.jwt.claims', sesion, true);
 

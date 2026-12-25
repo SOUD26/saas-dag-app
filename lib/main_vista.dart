@@ -8,7 +8,7 @@ import 'vista/vista_datos.dart';
 import 'vista/vista_estado.dart';
 import 'vista/vista_pantalla.dart';
 
-/// Vista de prueba, solo para mirar, sobre staging (docs/disenos/vista-de-prueba.md). Es otra entrada: `main.dart` y el APK no
+/// Vista de prueba, sobre staging (docs/disenos/vista-de-prueba.md). Es otra entrada: `main.dart` y el APK no
 /// la conocen. La publica `.github/workflows/vista.yml` en su propia dirección.
 void main() {
   WidgetsFlutterBinding.ensureInitialized().ensureSemantics(); // para lectores de pantalla desde el inicio
