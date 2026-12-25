@@ -6,17 +6,25 @@
 enum AlertGroup { actNow, today, toDecide, inProgress, backAlone, whenPossible }
 
 const kDecideTitle = 'Por decidir falta';
-const kDecideHint = 'Esta alerta ya no urge. Decida si fue falta o justifíquela.';
+const kDecideHint = 'El guarda ya llegó. Decida si fue falta o justifíquela.';
 const kInProgressTitle = 'En curso';
 const kInProgressHint =
     'Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.';
 
 class AlertCard {
-  const AlertCard({this.serverGroup, this.serverLevel, this.post, this.rings = false, this.held = false});
+  const AlertCard({this.serverGroup, this.serverLevel, this.post, this.rings = false, this.kind, this.needsCover, this.phoneGrant});
 
   factory AlertCard.parse(Object? json) {
     if (json is! Map) return const AlertCard();
-    return AlertCard(serverGroup: _groups[json['group']], serverLevel: _levels[json['color']], post: json['post'] as String?, rings: json['rings'] == true, held: json['held'] == true);
+    return AlertCard(
+      serverGroup: _groups[json['group']],
+      serverLevel: _levels[json['color']],
+      post: json['post'] as String?,
+      rings: json['rings'] == true,
+      kind: json['kind'] as String?,
+      needsCover: json['needs_cover'] as bool?,
+      phoneGrant: json['phone_grant'] as bool?,
+    );
   }
 
   /// Vacío: motor apagado, o la alerta ya no está abierta.
@@ -29,8 +37,11 @@ class AlertCard {
   /// Ya subió al administrador y nadie la atiende: la alarma le sigue sonando también al supervisor y a monitoreo.
   final bool rings;
 
-  /// Algo frena la subida (alguien se comprometió con hora, ya está en el sitio, la causa terminó o está cerrada).
-  final bool held;
+  /// Qué pasó (`alerts.kind`), si le falta un guarda y si se resuelve aprobando el teléfono. Lo decide la base; la app nunca lo saca del
+  /// título. Vacío = todavía no se sabe (la fila llegó sin el dato): no es un "no", y se vuelve a pedir la alerta.
+  final String? kind;
+  final bool? needsCover;
+  final bool? phoneGrant;
 
   static const _groups = {
     'actuar_ya': AlertGroup.actNow,

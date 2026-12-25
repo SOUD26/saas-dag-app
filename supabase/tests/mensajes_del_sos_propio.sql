@@ -111,7 +111,7 @@ begin
     t := pg_temp.como(sup2, format('select public.alert_respond(%L, ''text'', %L)', al.id, 'Ayuda ' || motor));
     select count(*) into n from public.alert_messages m where m.alert_id = al.id and m.author_id = sup2 and m.body = 'Ayuda ' || motor;
     select count(*) into n2 from public.push_outbox o where o.user_id = sup1 and o.title like '💬%Ayuda ' || motor || '%';
-    r := r || E'\nM11 [C211] si otro contesta con las mismas palabras, se guarda y le llega a quien pidió auxilio: ' || pg_temp.ok(n = 1 and n2 = 1, n || ' guardados, ' || n2 || ' avisos');
+    r := r || E'\nM11 si otro contesta con las mismas palabras, se guarda y le llega a quien pidió auxilio: ' || pg_temp.ok(n = 1 and n2 = 1, n || ' guardados, ' || n2 || ' avisos');
     t := pg_temp.como(sup2, format('select public.case_close(%L, ''justified'', null, ''ayuda dada'')', al.id));
   end loop;
 

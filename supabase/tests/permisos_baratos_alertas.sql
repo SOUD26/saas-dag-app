@@ -33,8 +33,8 @@ begin
   -- Con teléfono y sesión viva: sin dónde recibir, el aviso subiría de inmediato al administrador (PR 2 del plan).
   with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), sup) returning id)
   insert into public.device_tokens (user_id, company_id, token, session_id) select sup, co, 'ficha-' || sup, id from ses;
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title) values
-    (a1, co, s, g, 'other', 'orange', 'Alerta A'), (a2, co2, s2, null, 'other', 'orange', 'Alerta B');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, kind) values
+    (a1, co, s, g, 'other', 'orange', 'Alerta A', 'otro'), (a2, co2, s2, null, 'other', 'orange', 'Alerta B', 'otro');
   insert into public.alert_messages (company_id, site_id, alert_id, author_role, kind, body) values
     (co, s, a1, 'guard', 'text', 'hola'), (co2, s2, a2, 'guard', 'text', 'hola B');
   insert into public.alert_case_events (company_id, site_id, alert_id, kind) values (co, s, a1, 'changed'), (co2, s2, a2, 'changed');
@@ -47,10 +47,8 @@ begin
     perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
     set local role authenticated;
     select count(*) into n from public.alerts where id in (a1, a2);
-    -- Solo lo que puso esta prueba: el sitio B no tiene supervisor ni monitoreo y su alerta nace con el administrador
-    -- (un paso sin nadie se salta), con la nota y el evento del sistema que lo dicen.
-    select count(*) into m from public.alert_messages where alert_id in (a1, a2) and author_role = 'guard';
-    select count(*) into e from public.alert_case_events where alert_id in (a1, a2) and kind = 'changed';
+    select count(*) into m from public.alert_messages where alert_id in (a1, a2);
+    select count(*) into e from public.alert_case_events where alert_id in (a1, a2);
     select count(*) into p from public.panic_events where id = pe;
     reset role;
     r := r || ' | ' || (select full_name from public.profiles where id = uid) || ': ' ||

@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
 import 'admin_ui.dart';
@@ -66,14 +67,14 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
           .eq('type_id', type['id'] as String)
           .isFilter('profile_id', null)
           .isFilter('client_id', null)
-          .order('expires_on', ascending: false)
+          .primeroLoMasNuevo('expires_on')
           .limit(1);
       final snoozes = await supabase
           .from('document_snoozes')
           .select('kind, days, until, note, created_at, profiles(full_name)')
           .eq('company_id', widget.companyId)
           .eq('type_id', type['id'] as String)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(20);
       if (!mounted) return;
       setState(() {

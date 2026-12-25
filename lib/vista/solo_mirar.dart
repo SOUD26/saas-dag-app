@@ -16,6 +16,9 @@ class SalidaCortada implements Exception {
   String toString() => 'La vista de prueba es solo para mirar y no puede pedir: $que';
 }
 
+/// Lo único que la vista pide del levantamiento de un sitio (`sites.survey`): su modelo 3D. Sale así, exacto, o no sale.
+const kColumnasDelModelo = 'id,updated_at,modelo:survey->modelo';
+
 /// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 ///
 /// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale.
@@ -27,15 +30,13 @@ class SoloMirar extends http.BaseClient {
   /// Tope para la sesión y las fotos: `TimedClient` solo cubre las consultas (`/rest/v1/`).
   final Duration tope;
 
-  /// Cerrada mientras se ven los datos de ejemplo o la portada: ni la renovación automática de la sesión sale.
+  /// Cerrada hasta que la vista abre, y cuando termina su plazo: ni la renovación automática de la sesión sale.
   bool abierta = false;
 
   static const _tablas = {
     '/rest/v1/profiles',
     '/rest/v1/companies',
     '/rest/v1/sites',
-    '/rest/v1/patrol_points',
-    '/rest/v1/patrol_scans',
     '/rest/v1/site_log',
   };
   static const _funciones = {
@@ -43,6 +44,8 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/sites_attention',
     '/rest/v1/rpc/site_guard_presence',
     '/rest/v1/rpc/relief_status',
+    '/rest/v1/rpc/person_photos',
+    '/rest/v1/rpc/site_rounds',
   };
 
   /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.
@@ -66,11 +69,12 @@ class SoloMirar extends http.BaseClient {
     return v != null && v.length == 1 ? v.single : null;
   }
 
-  /// Nunca "todas las columnas", ni el código de los QR de ronda, ni otra tabla colgada de la que se pide: PostgREST deja
+  /// Nunca "todas las columnas", ni un código secreto, ni otra tabla colgada de la que se pide: PostgREST deja
   /// escribir `sites?select=id,alerts(title)`, y eso sería leer una tabla que no está en la lista.
   static bool _columnasPorNombre(Uri u) {
     final pide = _unico(u, 'select');
-    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\bcode\b').hasMatch(pide)) return false;
+    if (u.path == '/rest/v1/sites' && pide == kColumnasDelModelo) return true;
+    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\b(code|survey)\b').hasMatch(pide)) return false;
     return pide.split('(').length - 1 == RegExp(r'\bcompanies\(').allMatches(pide).length && !pide.contains(RegExp('[!:.>]'));
   }
 

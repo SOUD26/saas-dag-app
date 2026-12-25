@@ -24,7 +24,7 @@ class FranjaFicha extends StatelessWidget {
       };
 }
 
-/// El retrato de una persona de turno: el dibujo del ejemplo, su foto o la figura lisa.
+/// El retrato de una persona de turno.
 class RetratoDe extends StatelessWidget {
   const RetratoDe(this.estado, this.guarda, {super.key, this.grande = false});
   final VistaEstado estado;
@@ -33,7 +33,7 @@ class RetratoDe extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Retrato(
       color: estado.colorDe(guarda.id),
-      persona: estado.persona(guarda.id),
+      muestra: estado.sitio?.muestraDe(guarda),
       foto: estado.fotos.de(guarda.id)?.imagen,
       nombre: guarda.nombre,
       grande: grande);
@@ -41,21 +41,23 @@ class RetratoDe extends StatelessWidget {
 
 /// Por qué no se ve su foto y qué hacer. Nulo si se ve, si viene en camino o si no hubo respuesta (eso lo dice [FranjaFicha]).
 String? avisoDeFoto(VistaEstado e, GuardaVista g) {
-  final rol = e.quien?.rol, supervisor = rol == AppRole.supervisor;
-  if (rol == AppRole.monitoreo) {
-    return 'A monitoreo no se le muestra la foto de los guardas. Si necesita confirmar quién es, pídala a la administración o al supervisor del sitio.';
-  }
+  final rol = e.quien?.rol;
+  // Solo la administración puede subir una foto; los demás se la piden.
+  final admin = rol == AppRole.companyAdmin || rol == AppRole.superAdmin;
   // Sin respuesta de la base no se afirma nada, y por quien acaba de entrar de turno todavía no se ha preguntado.
-  if (!e.confirmada(ParteFicha.personas) || !e.ficha.personas.containsKey(g.id)) return null;
-  final p = e.ficha.personas[g.id];
+  if (!e.confirmada(ParteFicha.fotos) || !e.ficha.fotos.containsKey(g.id)) return null;
+  final p = e.ficha.fotos[g.id];
   if (p == null) {
-    return supervisor
-        ? 'No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración.'
-        : 'No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno.';
+    return switch (rol) {
+      AppRole.monitoreo =>
+        'No puede ver su foto: a monitoreo se le muestra solo la de los guardas activos, y con el módulo Monitoreo encendido. Pídala a la administración.',
+      AppRole.supervisor => 'No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración.',
+      _ => 'No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno.',
+    };
   }
-  final otraVez = supervisor ? 'Pídale a la administración que la suba otra vez.' : 'Súbala otra vez en su ficha, en la app de siempre.';
-  if (p.foto == null) {
-    return supervisor ? 'No tiene foto. Pídale a la administración que la suba.' : 'No tiene foto. Se sube en su ficha, en la app de siempre.';
+  final otraVez = admin ? 'Súbala otra vez en su ficha, en la app de siempre.' : 'Pídale a la administración que la suba otra vez.';
+  if (p.ruta == null) {
+    return admin ? 'No tiene foto. Se sube en su ficha, en la app de siempre.' : 'No tiene foto. Pídale a la administración que la suba.';
   }
   return switch (e.fotos.de(g.id)?.estado) {
     EstadoFoto.noEsta => 'Su foto ya no está guardada. $otraVez',
@@ -125,6 +127,6 @@ class _IncidentesState extends State<Incidentes> {
     final e = widget.estado, nombre = e.autorDe(i);
     if (nombre != null) return nombre;
     // Si los nombres no cargaron, la franja ya lo dice: no se afirma nada de esta persona.
-    return e.confirmada(ParteFicha.personas) ? 'Quien lo reportó no está de turno aquí ahora' : null;
+    return e.confirmada(ParteFicha.nombres) ? 'Quien lo reportó no está de turno aquí ahora' : null;
   }
 }

@@ -224,10 +224,10 @@ void main() {
       });
     }
 
-    test('[C289] "Vista, sin tomar" solo si alguien respondió: lo que escribe quien pidió auxilio no cuenta', () {
+    test('"En atención" solo si alguien respondió: lo que escribe quien pidió auxilio no cuenta', () {
       String pill(Map<String, dynamic> a) => (((alertStatusPill(a) as Container).child as Text).data)!;
       expect(pill(sos()), 'Sin atender');
-      expect(pill(sos({'first_response_at': '2026-12-24T10:00:00Z'})), 'Vista, sin tomar');
+      expect(pill(sos({'first_response_at': '2026-12-24T10:00:00Z'})), 'En atención');
     });
 
     testWidgets('el administrador único: en su propio SOS sí ve cómo cerrar el caso', (t) async {
@@ -304,7 +304,7 @@ void main() {
 
     testWidgets('una condición del sitio sigue diciendo que se cierra sola', (t) async {
       size(t, const Size(360, 900));
-      final fila = sos({'source': 'other', 'title': 'Sitio sin números de emergencia', 'severity': 'orange', 'site_id': 's1'});
+      final fila = sos({'source': 'other', 'title': 'Sitio sin números de emergencia', 'severity': 'orange', 'site_id': 's1', 'alert_card': {'needs_cover': false}});
       await t.pumpWidget(app(Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [fila])))));
       await t.pump();
       await t.tap(find.text('Sitio sin números de emergencia'));

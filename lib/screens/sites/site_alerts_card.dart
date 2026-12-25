@@ -8,6 +8,7 @@ import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
@@ -20,7 +21,7 @@ import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
-// - "Por atender": sin compromiso con hora y sin revisar (7 días). Arriba, compactas; al tocar se abren
+// - "Por atender": sin respuesta y sin revisar (7 días). Arriba, compactas; al tocar se abren
 //   las acciones.
 // - "Atendidas": respondidas o cerradas en las últimas 48 h, plegadas.
 // Responder NO borra ni cierra la alerta para el administrador: sigue en su bandeja hasta que él
@@ -46,8 +47,6 @@ const _respLabel = {
   'calling': 'Lo llamo ahora',
   'help': 'Envío apoyo / aviso a la PNC',
   'on_way': 'Voy en camino',
-  'call_ok': 'Confirmado por llamada',
-  'call_no_data': 'Sin internet, confirmado por llamada',
   'text': 'Mensaje',
 };
 
@@ -155,7 +154,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     };
   }
 
-  /// Motor apagado. Por atender = nadie se ha comprometido con hora (`alert_card.held`, la misma dueña que decide si sube).
+  /// Motor apagado: la regla de siempre. Por atender = sin respuesta, solo con un mensaje escrito (preguntar no es
+  /// resolver), o con una contestación del guarda más nueva que la última respuesta.
   static _Part _partOff(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return _Part.done;
     final state = a['case_state'];
@@ -167,8 +167,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
     // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
-    // Condición del sitio: por atender hasta que algo la frene (un compromiso con hora, no un "Entendido"). Lo dice el servidor.
-    return _card(a).held ? _Part.done : _Part.pending;
+    final kind = a['response_kind'];
+    if (kind == null || kind == 'text') return _Part.pending;
+    final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
+    final at = DateTime.tryParse(a['response_at'] as String? ?? '');
+    return reply != null && (at == null || reply.isAfter(at)) ? _Part.pending : _Part.done;
   }
 
   /// Alerta sobre una persona: se conversa y la cierra alguien. Si no, es una condición del sitio.
@@ -207,7 +210,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
           : q.or(attendOrFilter).gte('created_at', since);
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
-      final rows = await q.order('created_at', ascending: false).limit(80);
+      final rows = await q.primeroLoMasNuevo('created_at').limit(80);
       final role = await currentCaseRole();
       final cut = DateTime.now().subtract(const Duration(hours: 48));
       final list = <Map<String, dynamic>>[
@@ -249,7 +252,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           params: {'p_alert_id': id, 'p_kind': kind, 'p_note': note});
       if (mounted)
         toast(context,
-            a['guard_id'] != null ? 'Se avisó al guarda' : 'Queda anotado. La alerta sigue abierta hasta que alguien se comprometa con hora.');
+            a['guard_id'] != null ? 'Se avisó al guarda' : 'Marcada como atendida');
       await reload();
       widget.onChanged?.call();
     } catch (e) {
@@ -263,6 +266,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Detalle y acciones en una hoja que sube desde abajo: la lista queda corta.
   Future<void> _open(Map<String, dynamic> a) async {
+    // La fila llegó sin el hecho (la app la tenía de antes de actualizar): se vuelve a pedir antes de ofrecer nada.
+    if (alertNeedsCover(a) == null && widget.testRows == null) {
+      await reload();
+      if (!mounted) return;
+      a = _rows.firstWhere((r) => r['id'] == a['id'], orElse: () => a);
+    }
     final red = _level(a) == 'red' && !_notMine(a);
     final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
@@ -328,9 +337,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 ),
               ] else ...[
                 Text(
-                    alertNeedsCover(a)
-                        ? alertPostHint(a)
-                        : 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
+                    switch (alertNeedsCover(a)) {
+                      true => alertPostHint(a),
+                      false => 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
+                      null => 'Esta alerta es del sitio, no de un guarda.',
+                    },
                     style: const TextStyle(color: AppColors.muted)),
                 const SizedBox(height: 10),
                 // Puesto sin guarda (p. ej. quien lo cubría tocó "Me voy"): se resuelve poniendo a alguien, igual que en la conversación.
@@ -357,7 +368,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 attendCard(a),
-                if (alertNeedsPresence(a) && !alertNeedsCover(a) && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
+                if (alertNeedsPresence(a) && alertNeedsCover(a) == false && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
                   if (a['attend_state'] == null || a['attend_state'] == 'tarde' || a['attend_state'] == 'tomada')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -376,7 +387,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 ],
-                if (resp == null || resp == 'text' || a['attend_state'] == 'tarde')
+                if (resp == null || a['attend_state'] == 'tarde')
                   OutlinedButton(
                     onPressed: () => Navigator.pop(ctx, 'ack'),
                     child: const Text('Entendido, ya lo veo'),
@@ -516,7 +527,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                                       ? '$sub · Cerrada'
                                       : (unread > 0
                                           ? '$sub · ${a['guard_id'] != null ? 'El guarda respondió' : 'Mensaje nuevo'}'
-                                          : (a['guard_id'] != null && resp != null ? '$sub · $kSeenNotTaken' : sub)),
+                                          : (a['guard_id'] != null && resp != null ? '$sub · En atención' : sub)),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

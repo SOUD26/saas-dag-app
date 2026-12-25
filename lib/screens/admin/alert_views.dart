@@ -11,7 +11,6 @@ import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/app_sheet.dart';
 import '../../widgets/load_state.dart';
-import '../sites/alert_attend.dart' show attendCard;
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
@@ -714,8 +713,10 @@ class _AlertSheetState extends State<_AlertSheet> {
             : 'Caso cerrado. Queda en el historial.')
         : say.hint;
     final title = _card.title(a.title);
-    final isIdle = a.title.startsWith('Supervisor sin actividad');
-    final isCoverLate = a.title == 'Dijo que cubría y no ha llegado';
+    // Qué pasó lo dice el servidor; hasta que el expediente lo traiga, no se supone nada.
+    final postEmpty = a.source == 'relief' && _card.kind == 'puesto_sin_guarda';
+    final isIdle = _card.kind == 'supervisor_sin_actividad';
+    final isCoverLate = _card.kind == 'quien_cubria_no_llego';
     AAlert? related;
     if (a.relatedAlertId != null) {
       for (final x in d.alerts) {
@@ -751,7 +752,6 @@ class _AlertSheetState extends State<_AlertSheet> {
           if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
             CoverNowBlock(
                 alertId: a.id, state: a.coverState!, name: a.coverName, since: a.coverSince, eta: a.coverEta),
-          if (!closed) attendCard({...?a.attend, 'case_state': _state}, card: _card),
           if (isIdle) ...[
             _row('Supervisor', d.guardName(a.relatedGuardId)),
           ] else ...[
@@ -783,7 +783,7 @@ class _AlertSheetState extends State<_AlertSheet> {
             ),
           if (verif?.distance != null) _row('Distancia', '${verif!.distance!.round()} m del sitio'),
           if (verif?.score != null) _row('Parecido', '${(verif!.score! * 100).round()} %'),
-          if (a.source == 'relief' && a.title == 'Puesto sin guarda' && a.reviewedAt == null) ...[
+          if (postEmpty && a.reviewedAt == null) ...[
             const SizedBox(height: 14),
             ReliefContacts(
                 coverState: a.coverState,
@@ -793,7 +793,7 @@ class _AlertSheetState extends State<_AlertSheet> {
             const SizedBox(height: 14),
             Builder(builder: (ctx) {
               final unread = AlertLive.instance.unreadOf(a.id);
-              final leaving = a.source == 'relief' && a.title == 'Puesto sin guarda' && a.relatedGuardId == null;
+              final leaving = postEmpty && a.relatedGuardId == null;
               final who = d.guardName(a.guardId);
               final label = unread > 0
                   ? 'Abrir la conversación ($unread nuevo${unread == 1 ? '' : 's'})'

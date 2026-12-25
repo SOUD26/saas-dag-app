@@ -115,14 +115,14 @@ module.exports = async (aud) => {
       void a;
       return `${a.severity} a los ${m.toFixed(1)} min de callar · ${a.title} · ${(a.detail || '').slice(0, 120)}`;
     });
-    await paso('Cierre-2 Alarma roja que nadie responde durante 19 min y medio (puesto que quedó solo): vuelve a sonar cada 5 min y sube sola; queda escrito a quién le sonó y cuándo', [sup, mon, adm], async () => {
+    await paso('Cierre-2 Alarma roja que nadie responde durante 17 min (puesto que quedó solo): vuelve a sonar cada 5 min y sube sola; queda escrito a quién le sonó y cuándo', [sup, mon, adm], async () => {
       await gb.iniciar(S.id); await gb.puesto(garita); await gb.conSenal(); await dormir(15e3);
       await gb.puesto(garita, 'delivery'); gb.sinSenal(); const t1 = Date.now();
       roja = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && /Puesto sin guarda/.test(x.title) && x.severity === 'red' && new Date(x.created_at).getTime() > t1 - 5000), { max: 480, cada: 5 });
       nace = new Date(roja.created_at).getTime();
       const lee = async () => ({ timbres: await admin.rpc('alert_rings', { p_alert: roja.id }), fila: (await admin.get(`alerts?id=eq.${roja.id}&select=severity,case_state,escalated_at,resolved_at,reviewed_at,title`))[0] });
       const marcas = [];
-      for (const min of [1, 6, 11.5, 19.5]) {
+      for (const min of [1, 6, 11.5, 17]) {
         await dormir(Math.max(0, nace + min * 60e3 - Date.now()));
         const x = await lee(); const veces = Math.max(0, ...(x.timbres || []).map((r) => r.ring || 0));
         marcas.push({ min, filas: (x.timbres || []).length, veces, sev: x.fila.severity, subio: x.fila.escalated_at ? hm(x.fila.escalated_at) : null, cerrada: !!(x.fila.resolved_at || x.fila.reviewed_at) });
@@ -131,8 +131,8 @@ module.exports = async (aud) => {
       aud.anota(`  - nació ${hm(nace)} · marcas: ${JSON.stringify(marcas)}`);
       aud.anota(`  - timbres: ${JSON.stringify((fin.timbres || []).map((r) => `${r.ring}:${r.role}:${String(r.at).slice(11, 19)}:${r.state}`))}`);
       if (marcas[3].cerrada) throw new Error('la alarma se cerró sola sin que nadie respondiera y con el puesto todavía vacío');
-      if (!(marcas[1].veces > marcas[0].veces && marcas[2].veces > marcas[1].veces && marcas[3].veces > marcas[2].veces)) throw new Error(`no volvió a sonar cada 5 min: veces que sonó al minuto 1, 6, 11.5 y 19.5 = ${marcas.map((x) => x.veces).join(', ')}`);
-      if (!fin.fila.escalated_at) throw new Error('a los 19 min y medio sin respuesta no había subido al administrador (8 del supervisor y 10 de monitoreo)');
+      if (!(marcas[1].veces > marcas[0].veces && marcas[2].veces > marcas[1].veces && marcas[3].veces > marcas[2].veces)) throw new Error(`no volvió a sonar cada 5 min: veces que sonó al minuto 1, 6, 11.5 y 17 = ${marcas.map((x) => x.veces).join(', ')}`);
+      if (!fin.fila.escalated_at) throw new Error('a los 17 min sin respuesta no había subido al administrador');
       for (const p of [sup, mon, adm]) { const t = await pantalla(p, p.role === 'monitoreo' ? null : /Alertas/); if (!/Puesto sin guarda/i.test(t)) throw mal(`${p.role} no la ve`, t); }
       return `veces que sonó: ${marcas.map((x) => `min ${x.min}: ${x.veces}`).join(' · ')} · subió ${hm(fin.fila.escalated_at)}`;
     });

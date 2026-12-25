@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
@@ -112,6 +113,9 @@ Future<String> currentCaseRole() async {
 }
 
 String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
+
+/// Por qué no se abrió el caso. 22023 lo escribe el servidor para la persona: qué pasó y qué hacer. Lo demás es un texto técnico.
+String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intenta de nuevo.';
 
 /// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
 class _CloseResult {
@@ -467,7 +471,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alert_case_events')
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
       await Future.wait<Object?>([roleF, aF, evF]);
       final role = await roleF;
@@ -498,7 +502,7 @@ class _CasePanelState extends State<CasePanel> {
                   .from('case_consequence_events')
                   .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
                   .eq('alert_id', widget.alertId)
-                  .order('created_at', ascending: false)
+                  .primeroLoMasNuevo('created_at')
                   .limit(kHistoryRows))
               .then((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)]));
       // A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
@@ -570,7 +574,7 @@ class _CasePanelState extends State<CasePanel> {
       return true;
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso. Intenta de nuevo.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_openCaseError(e)), duration: const Duration(seconds: 6)));
       }
       return false;
     }
@@ -737,10 +741,9 @@ class _CasePanelState extends State<CasePanel> {
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
     final suggested = a['suggested_fault'] as String?;
-    // Falta una decisión: abierto, o ya en manos del administrador y lo urgente terminó (lo dice el servidor; con el motor
-    // apagado, solo si el puesto quedó cubierto).
-    final decide = AlertCard.parse(a['alert_card']).serverGroup == AlertGroup.toDecide || a['cover_state'] == 'cubierto';
-    final pending = a['review_pending'] == true && (state == 'open' || (state == 'escalated' && decide));
+    // Falta una decisión: abierto, o ya en manos del administrador y con el puesto cubierto (lo urgente terminó).
+    final pending = a['review_pending'] == true &&
+        (state == 'open' || (state == 'escalated' && a['cover_state'] == 'cubierto'));
     final isAdmin = _role == 'admin';
     final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
     final auto = a['escalated_auto'] == true;
@@ -851,7 +854,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
             ),
           ),
-        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Teléfono no registrado:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
+        if (isAdmin && state != 'closed' && AlertCard.parse(a['alert_card']).phoneGrant == true)
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         // En pausa: se espera al guarda. Quien quiera resolverla ya, abre las acciones.
         if (waiting && !_actNow)

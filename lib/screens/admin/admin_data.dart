@@ -4,11 +4,11 @@ import '../../alerts/alert_card.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
 import 'shift_day.dart';
 import 'staff_file.dart';
-import '../sites/alert_attend.dart' show attendColumns;
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
 
@@ -131,7 +131,6 @@ class AAlert {
     this.coverName,
     this.coverEta,
     this.coverSince,
-    this.attend,
     this.motor,
     this.card = const AlertCard(),
     this.ret,
@@ -150,8 +149,6 @@ class AAlert {
   final String? coverName;
   final DateTime? coverEta;
   final DateTime? coverSince;
-  /// Quién se comprometió, hasta qué hora y por qué ([attendColumns]): lo pinta `attendCard`, igual que en el chat.
-  final Map<String, dynamic>? attend;
   final int? caseNo;
   final String? relatedAlertId; // caso al que remite (p. ej. la alerta que el supervisor no atendió)
   final int repeatCount; // cuántas veces se repitió el mismo hecho dentro de este caso
@@ -284,7 +281,7 @@ Future<List<AShift>> loadPastShifts({String? companyId, String? guardId}) async 
   var q = ShiftDay.today().onlyPast(supabase.from('shift_log').select(kShiftLogCols), days: kShiftHistoryDays);
   if (companyId != null) q = q.eq('company_id', companyId);
   if (guardId != null) q = q.eq('guard_id', guardId);
-  final rows = await q.order('starts_at', ascending: false).limit(kShiftHistoryLimit);
+  final rows = await q.primeroLoMasNuevo('starts_at').limit(kShiftHistoryLimit);
   return [for (final r in rows) AShift.fromRow(r)];
 }
 
@@ -296,7 +293,7 @@ Future<List<Map<String, dynamic>>> loadShiftsFromToday({String? companyId, Strin
       .lte('starts_at', DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String());
   if (companyId != null) q = q.eq('company_id', companyId);
   if (guardId != null) q = q.eq('guard_id', guardId);
-  return runOnce(q.order('starts_at', ascending: true).limit(kMaxRows));
+  return runOnce(q.primeroLoMasViejo('starts_at', desempate: 'shift_id').limit(kMaxRows));
 }
 
 /// Persona de la empresa (cualquier rol menos súper admin) para el panel de accesos.
@@ -665,25 +662,25 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
 
   // Todas las consultas del panel salen a la vez y UNA sola vez (ver runOnce): las que no dependen de la empresa
   // arrancan ya, mientras se averigua quién entró. Las tres opcionales no tumban el panel si fallan.
-  final clientF = runOnce(supabase.from('clients').select('id, name, active, company_id').order('name').limit(kMaxRows));
+  final clientF = runOnce(supabase.from('clients').select('id, name, active, company_id').alfabetico('name').limit(kMaxRows));
   final siteF = runOnce(supabase
       .from('sites')
       .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
-      .order('name').limit(kMaxRows));
+      .alfabetico('name').limit(kMaxRows));
   final guardF = runOnce(supabase
       .from('profiles')
       .select('id, full_name, active, company_id')
       .eq('role', 'guard')
-      .order('full_name').limit(kMaxRows));
+      .alfabetico('full_name').limit(kMaxRows));
   final staffF = runOnce(supabase
       .from('profiles')
       .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
       .neq('role', 'super_admin')
-      .order('full_name').limit(kMaxRows));
+      .alfabetico('full_name').limit(kMaxRows));
   final permF = runOnce(supabase
       .from('permissions')
       .select('key, description, label, module, grantable_to')
-      .order('key').limit(kMaxRows));
+      .alfabetico('key').limit(kMaxRows));
   final upF = runOnce(supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows));
   final assignF = runOnce(supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows));
   final verifF = runOnce(supabase
@@ -691,7 +688,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       .select(
           'id, guard_id, site_id, kind, flagged, flag_reason, distance_m, face_score, created_at, reviewed_at, review_outcome')
       .gte('created_at', since.toIso8601String())
-      .order('created_at', ascending: false)
+      .primeroLoMasNuevo('created_at')
       .limit(1000));
   // Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la
   // empresa tiene el interruptor encendido (si no se pudo preguntar, falla la carga: no se adivina).
@@ -699,10 +696,10 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, $attendColumns, '
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
           'alert_card${engine ? ', alert_motor_estado, alert_return_card' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
-      .order('created_at', ascending: false)
+      .primeroLoMasNuevo('created_at')
       .limit(1000));
   // Estas y los turnos son opcionales: si fallan (p. ej. los turnos se pasan de tiempo), el panel y las alertas
   // cargan igual y se dice cuál es vieja (AdminData.stale).
@@ -710,7 +707,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
   final repeatF = loadPart(runOnce(supabase
       .from('guard_repeat_reviews')
       .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
-      .order('reviewed_at', ascending: false)
+      .primeroLoMasNuevo('reviewed_at')
       .limit(500)));
   // Quién entró y qué empresa mira, a la vez que lo demás. El súper administrador no pertenece a una empresa:
   // elige cuál administrar.
@@ -720,7 +717,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
     final isSuper = cid == null;
     var companies = <(String, String)>[];
     if (isSuper) {
-      final rows = await supabase.from('companies').select('id, name').order('name').limit(kMaxRows);
+      final rows = await supabase.from('companies').select('id, name').alfabetico('name').limit(kMaxRows);
       companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
       cid = companies.any((c) => c.$1 == selectedCompanyId)
           ? selectedCompanyId
@@ -896,7 +893,6 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
           coverName: r['cover_name'] as String?,
           coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
           coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
-          attend: r['attend_state'] == null ? null : r,
           motor: r['alert_motor_estado'] as String?,
           ret: AlertReturn.parse(r['alert_return_card']),
           card: AlertCard.parse(r['alert_card']),

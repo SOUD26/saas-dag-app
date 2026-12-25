@@ -121,6 +121,7 @@ begin
   al := public.novelty_to_incident(n1, 'Lo confirmé por teléfono');
   al2 := public.novelty_to_incident(n1);
   reset role;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'N7 nace una alerta naranja con número de caso',
     exists (select 1 from public.alerts where id = al and severity = 'orange' and source = 'other' and source_id = n1 and case_no is not null));
   r := pg_temp.t(r, 'N7b repetir devuelve el mismo caso', al = al2 and (select count(*) from public.alerts where source_id = n1) = 1);
@@ -190,8 +191,8 @@ begin
   -- ═════ 3) Un solo número de caso ═════
   insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
   values (pe, c1, s1, u_guard, 'guard', 'Guarda T1', now());
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title)
-  values (c1, s1, u_guard, 'panic', pe, 'orange', 'PÁNICO') returning id into al;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (c1, s1, u_guard, 'panic', pe, 'orange', 'PÁNICO', 'panic') returning id into al;
   perform pg_temp.as_user(u_guard);
   -- El guarda manda su informe SIN indicar el pánico (como pasa en la vida real).
   perform public.submit_incident_report(ir, s1, null, '{"what":"Entró un desconocido por el portón","injured":true}', now());

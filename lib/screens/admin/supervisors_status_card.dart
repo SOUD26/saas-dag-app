@@ -11,7 +11,7 @@ import 'admin_ui.dart' show Panel, Pill, kOk;
 import 'supervisor_file_page.dart';
 
 /// Quién vigila al que vigila: cada supervisor con su última actividad en la app y los avisos de sus
-/// sitios que siguen sin atender (nadie se ha comprometido con hora). Lo ven el administrador y monitoreo (`supervisors_status`).
+/// sitios que siguen sin respuesta. Lo ven el administrador y monitoreo (`supervisors_status`).
 /// "Sin actividad" solo se marca si tiene guardas de turno (límite en minutos por empresa).
 class SupervisorsStatusCard extends StatefulWidget {
   const SupervisorsStatusCard({super.key, this.companyId});
@@ -96,8 +96,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
           ]),
           const SizedBox(height: 2),
           Text(
-              'Se marca "sin actividad" si no usan la app por más de $_limit min mientras hay guardas de turno en sus sitios. '
-              '"Sin atender": alertas de sus sitios con las que nadie se ha comprometido con hora.',
+              'Se marca "sin actividad" si no usan la app por más de $_limit min mientras hay guardas de turno en sus sitios.',
               style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 8),
           if (_state.failed) StaleStrip.card(since: _state.at, onRetry: _load),
@@ -125,7 +124,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
           if (idle) const Pill('Sin actividad', AppColors.danger),
           if (un > 0) ...[
             const SizedBox(width: 6),
-            Pill('$un sin atender', kOrange),
+            Pill('$un sin responder', kOrange),
           ],
           if (!idle && un == 0 && _state.good && LoadScope.of(context)) Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
         ]),

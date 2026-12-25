@@ -3,13 +3,16 @@ import 'dart:async';
 // ignore: depend_on_referenced_packages, viene con flutter_test
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:saas_dag_app/screens/supervisor/site_board.dart';
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
 import 'package:saas_dag_app/vista/vista_mapa.dart';
+import 'package:saas_dag_app/vista/vista_modelo.dart';
 
 import 'apoyo.dart';
+import 'modelos.dart';
 
 /// Lo que la vista cuenta es lo que contesta el servidor, sin sumarle ni quitarle.
 void main() {
@@ -27,7 +30,7 @@ void main() {
   Future<VistaEstado> entrar() async {
     final e = VistaEstado(servidor: Nube.servidor);
     addTearDown(e.dispose);
-    await e.verStaging();
+    await e.abrir();
     await e.entrar('persona@prueba.local', 'x');
     return e;
   }
@@ -104,9 +107,7 @@ void main() {
     await e.elegir('s');
     expect(e.sitio!.detalle, contains('Alguien va en camino a cubrir'));
     expect(Nube.pedidas, contains('rpc/site_guard_presence'));
-    for (final r in ['rpc/relief_status', 'patrol_points', 'patrol_scans']) {
-      expect(Nube.veces(r), 0, reason: r);
-    }
+    expect(Nube.veces('rpc/relief_status'), 0);
   });
 
   test('C15 quien cubre y ya llegó: su nombre y desde cuándo', () async {
@@ -119,7 +120,7 @@ void main() {
     expect(s.detalle, isNot(contains('en camino')));
   });
 
-  test('C17 los reportes se leen en pasado y con hora, y no ponen un punto en el mapa', () async {
+  test('C17 cada reporte trae su hora y no dice dentro ni fuera sin saberlo, y no pone un punto en el mapa', () async {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita'), guarda('b', 'Beto', 'Ronda')])]);
     final viejo = DateTime.now().subtract(const Duration(hours: 9));
     Nube.respuestas['rpc/site_guard_presence'] = [
@@ -128,8 +129,9 @@ void main() {
     ];
     final e = await entrar();
     await e.elegir('s');
-    expect(e.ficha.reportes['a']!.texto, 'Último reporte ${fmtWhen(viejo)}: dentro del sitio, a 12 m del centro.');
-    expect(e.ficha.reportes['b']!.texto, 'Último reporte 3:05 PM: sin ubicación.');
+    final a = e.ficha.reportes['a']!, b = e.ficha.reportes['b']!;
+    expect((a.dentro, a.fuera, a.metros, a.hora!.difference(viejo).inSeconds), (true, false, 12, 0));
+    expect((b.dentro, b.fuera, b.metros, fmtWhen(b.hora!)), (false, false, null, '3:05 PM'));
     expect(e.ficha.reportes['c'], isNull);
     expect(ReporteVista.sinReporte, 'Sin reportes en las últimas 24 horas.');
     final m = datosDelMapa(e);
@@ -155,7 +157,7 @@ void main() {
     ]);
     Nube.respuestas['companies'] = [uno, dos];
     final lugares = [Respuesta.lugar('s1', 'e1', 14.6, -90.5), Respuesta.lugar('s2', 'e2', 14.6, -90.5)];
-    Nube.respuestas['sites'] = lugares;
+    darLugares(lugares);
     final e = await entrar();
     expect((e.sitios.map((s) => s.id).join(), Clock.use24h), ('s1', true));
 
@@ -165,7 +167,7 @@ void main() {
     final vieja = e.cargar();
     await pumpEventQueue(); // que la petición vieja salga antes de cambiar la respuesta
     contestar(rol: 'super_admin', sitios: [Respuesta.sitio('s2', 'De Dos')]);
-    Nube.respuestas['sites'] = lugares;
+    darLugares(lugares);
     final antes = Nube.veces('rpc/supervisor_overview');
     final nueva = e.elegirEmpresa(e.empresas.last);
     expect((e.sitios.length, e.elegido, Clock.use24h), (0, null, false));
@@ -238,37 +240,156 @@ void main() {
     expect(sinLugar(e), 'No se pudo leer la ubicación de este sitio.');
   });
 
-  test('C34 del ejemplo a staging y al revés: nada de lo anterior, y el ejemplo no pide nada', () async {
-    contestar(sitios: [Respuesta.sitio('real', 'De staging')]);
-    final e = await entrar();
-    final tarde = Completer<Object?>();
-    Nube.respuestas['rpc/supervisor_overview'] = (_) => tarde.future;
-    final vieja = e.cargar();
-    await pumpEventQueue(); // que la petición vieja salga antes de cambiar la respuesta
-    Nube.pedidas.clear();
-    await e.verEjemplo();
-    await e.elegir('pinos');
-    tarde.complete([Respuesta.sitio('real', 'De staging')]);
-    await vieja;
-    expect(e.esEjemplo, isTrue);
-    expect(e.sitios.map((s) => s.nombre), isNot(contains('De staging')));
-    expect(enMapa(e), isNot(contains('real')));
-    expect(Nube.pedidas, isEmpty);
-
-    contestar(sitios: [Respuesta.sitio('real', 'De staging')]);
-    final vuelta = e.verStaging();
-    expect((e.sitios.length, e.elegido, e.ficha.puntos.length), (0, null, 0));
-    await vuelta;
-    expect(e.esEjemplo, isFalse);
-    expect(e.sitios.map((s) => s.id), ['real']);
-    // C46: ninguna maqueta, marca ni dato inventado sobrevive al cambio.
-    expect((e.muestra, e.marca, e.ciegos), (null, null, false));
-    expect('${datosDelMapa(e)}', isNot(contains('maqueta')));
+  test('M2 con la sesión guardada abre en los sitios, sin pasar por la entrada', () async {
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio')]);
+    (await entrar());
+    final otra = VistaEstado(servidor: Nube.servidor);
+    addTearDown(otra.dispose);
+    final pasos = <PasoVista>{};
+    otra.addListener(() => pasos.add(otra.paso));
+    await otra.abrir();
+    expect((otra.paso, otra.sitios.length), (PasoVista.tablero, 1));
+    expect(pasos, isNot(contains(PasoVista.entrar)));
   });
 
-  test('C41 el letrero cuenta guardas, nunca "de cuántos"; con alertas o sin orden dice eso, con su color', () async {
+  // ─────────── Sitios con su propio modelo ───────────
+
+  final deDemo = Respuesta.empresa(kEmpresaDemo, 'Demo');
+  final lugarDemo = Respuesta.lugar('s', kEmpresaDemo, 14.6, -90.5);
+  List<Map<String, dynamic>> conGente({int alertas = 0}) => [
+        Respuesta.sitio('s', 'Sitio', puestos: 2, alertas: alertas, deTurno: [guarda('a', 'Ana', 'Garita'), guarda('b', 'Beto', 'Ronda')]),
+      ];
+  Map deLaEscena(VistaEstado e) => (datosDelMapa(e)['sitios'] as List).cast<Map>().single;
+
+  test('M5 el modelo se pide una vez, otra si cambia el sitio, y si falla se dice y se vuelve a pedir', () async {
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()});
+    final e = await entrar();
+    await e.elegir('s');
+    expect((modelosPedidos(), e.fallaModelo), (1, null));
+    expect(e.sitio!.modelo?.puestos, {'Garita', 'Ronda'});
+    await e.cargar();
+    expect(modelosPedidos(), 1);
+
+    final movido = Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-02');
+    darLugares([movido]);
+    final bien = Nube.respuestas['sites'] as Function;
+    Nube.respuestas['sites'] = (http.Request q) => q.url.query.contains('modelo') ? Nube.rechazo(500, 'caído') : bien(q);
+    await e.cargar();
+    expect((modelosPedidos() > 1, e.fallaModelo, e.sitio!.modelo != null), (true, FallaModelo.noCargo, true), reason: 'se queda el que tenía, y lo dice');
+    darLugares([movido], {'s': modeloInventado()..['puestos'] = {'Garita': [0, 0]}});
+    await e.cargar();
+    expect(e.fallaModelo, isNull);
+    expect(e.sitio!.modelo!.puestos, {'Garita'});
+  });
+
+  test('M5b lo borran con la vista abierta: lo suelta y lo dice', () async {
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()});
+    final e = await entrar();
+    await e.elegir('s');
+    darLugares([Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-02')]);
+    await e.cargar();
+    expect((e.sitio!.modelo, e.fallaModelo), (null, FallaModelo.borrado));
+    expect(modelosDelMapa(e), isEmpty);
+  });
+
+  test('M4 y M4b un modelo que no sirve, o que la escena no pudo dibujar: el sitio queda sin modelo, y dice por qué', () async {
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()..remove('suelo')});
+    final e = await entrar();
+    await e.elegir('s');
+    expect((e.sitio!.modelo, e.fallaModelo), (null, FallaModelo.incompleto));
+
+    darLugares([Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-02')], {'s': modeloInventado()});
+    await e.cargar();
+    expect(e.sitio!.modelo, isNotNull);
+    e.tocado('sinModelo', 's');
+    expect((e.sitio!.modelo, e.fallaModelo, e.sitio!.enMapa), (null, FallaModelo.incompleto, true));
+    await e.cargar();
+    expect(e.sitio!.modelo, isNull, reason: 'el mismo modelo no se vuelve a intentar');
+  });
+
+  test('M12 y M14 cambiar de empresa suelta el modelo anterior, también el que llegue tarde', () async {
+    contestar(rol: 'super_admin', sitios: [Respuesta.sitio('s1', 'De Uno'), Respuesta.sitio('s2', 'De Dos')]);
+    Nube.respuestas['companies'] = [Respuesta.empresa('e1', 'Uno'), Respuesta.empresa('e2', 'Dos')];
+    final lugares = [Respuesta.lugar('s1', 'e1', 14.6, -90.5), Respuesta.lugar('s2', 'e2', 14.6, -90.5)];
+    darLugares(lugares, {'s1': modeloInventado(), 's2': modeloInventado()});
+    final e = await entrar();
+    expect(modelosDelMapa(e).keys, ['s1']);
+    final tarde = Completer<Object?>(), bien = Nube.respuestas['sites'] as Function;
+    darLugares([Respuesta.lugar('s1', 'e1', 14.6, -90.5, cambio: '2027-01-02'), lugares.last], {'s1': modeloInventado()});
+    final nuevo = Nube.respuestas['sites'] as Function;
+    Nube.respuestas['sites'] = (http.Request q) => q.url.query.contains('modelo') ? tarde.future : nuevo(q);
+    final vieja = e.cargar();
+    await pumpEventQueue();
+    Nube.respuestas['sites'] = bien;
+    await e.elegirEmpresa(e.empresas.last);
+    tarde.complete([Respuesta.modelo('s1', modeloInventado())]);
+    await vieja;
+    expect(modelosDelMapa(e).keys, ['s2']);
+    await e.salir();
+    expect(modelosDelMapa(e), isEmpty);
+  });
+
+  test('M6 y M8 el aviso de muestra: solo en la empresa Demo, dicho en todas partes, y se va con quien está en el puesto', () async {
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()});
+    var e = await entrar();
+    expect((e.sitios.single.muestra, deLaEscena(e)['estado']), (null, '2 de 2'), reason: 'otra empresa no enseña nada inventado');
+    expect('${datosDelMapa(e)}', isNot(contains('muestra')));
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()..['muestra'] = 'mal escrito'}, lugares: [Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-03')]);
+    await e.cargar();
+    expect((e.sitios.single.falla, modelosDelMapa(e).keys.single), (null, 's'), reason: 'y ahí tampoco le quita el modelo');
+    await e.salir();
+
+    contestar(empresa: deDemo, sitios: conGente(), lugares: [lugarDemo], modelos: {'s': modeloInventado()});
+    e = await entrar();
+    expect((deLaEscena(e)['estado'], e.sitios.single.cuantos, e.sitios.single.abiertas), ('1 alerta (de muestra)', '1 de 2', '1 abierta (de muestra)'));
+    await e.elegir('s');
+    final beto = (deLaEscena(e)['guardas'] as List).cast<Map>().singleWhere((g) => g['id'] == 'b');
+    expect('$beto', contains('Fuera del puesto, 7 min (de muestra)'));
+    expect((e.sitio!.alertasReales, e.sitio!.nivelReal), (0, SiteLevel.ok), reason: 'no cuenta como alerta de la base');
+
+    contestar(empresa: deDemo, sitios: [
+      Respuesta.sitio('s', 'Sitio', puestos: 2, deTurno: [guarda('a', 'Ana', 'Garita')]),
+    ], lugares: [lugarDemo], modelos: {'s': modeloInventado()});
+    await e.cargar();
+    expect((deLaEscena(e)['estado'], '${datosDelMapa(e)}'.contains('de muestra')), ('1 de 2', false));
+  });
+
+  test('M1 un sitio apagado no sale en la lista ni en la escena', () async {
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio'), Respuesta.sitio('x', 'Apagado')..['active'] = false]);
+    final e = await entrar();
+    expect((e.sitios.single.id, '${datosDelMapa(e)}'.contains('Apagado')), ('s', false));
+  });
+
+  test('M7 lo verdadero gana: una alerta de la base se suma a la de muestra y manda su color', () async {
+    contestar(empresa: deDemo, sitios: [
+      Respuesta.sitio('s', 'Sitio', puestos: 2, alertas: 1, rojas: 1, deTurno: [guarda('b', 'Beto', 'Ronda')]),
+    ], lugares: [lugarDemo], modelos: {'s': modeloInventado()});
+    final e = await entrar();
+    expect((deLaEscena(e)['estado'], deLaEscena(e)['tono']), ('2 alertas (1 de muestra)', '#e0222d'));
+    expect((e.sitios.single.abiertas, e.sitios.single.avisosReales), ('2 abiertas (1 de muestra)', '1 alerta'));
+  });
+
+  test('M10b un reporte de fuera del sitio: se dibuja afuera, y en su puesto si no lo es', () async {
+    contestar(sitios: conGente(), modelos: {'s': modeloInventado()});
+    Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('a', tres, dentro: false, metros: 900), Respuesta.reporte('b', tres, dentro: true)];
+    final e = await entrar();
+    await e.elegir('s');
+    final g = {for (final x in (deLaEscena(e)['guardas'] as List).cast<Map>()) x['id']: x};
+    expect((g['a']!['fuera'], g['b']!['fuera'] ?? false), (true, false));
+  });
+
+  test('M14b monitoreo abre un sitio con modelo sin pedir quién va en camino, y con sus rondas', () async {
+    contestar(rol: 'monitoreo', sitios: conGente(), modelos: {'s': modeloInventado()});
+    final e = await entrar();
+    await e.elegir('s');
+    expect((e.sitio!.modelo != null, modelosDelMapa(e).length), (true, 1));
+    expect(Nube.veces('rpc/relief_status'), 0);
+    expect(Nube.veces('rpc/site_rounds'), 1);
+  });
+
+  test('C41 el letrero dice en cuántos puestos hay alguien, sin contar dos veces el mismo; con alertas o sin orden dice eso, con su color', () async {
     contestar(sitios: [
-      // Un puesto que pide dos: `posts` cuenta puestos, así que "2 de 1" sería mentira.
+      // Dos guardas en el mismo puesto: es un puesto cubierto, no "2 de 1".
       Respuesta.sitio('dos', 'Dos', deTurno: [guarda('a', 'Ana', 'Garita'), guarda('b', 'Beto', 'Garita')]),
       Respuesta.sitio('uno', 'Uno', puestos: 3, deTurno: [guarda('c', 'Caro', 'Garita')]),
       Respuesta.sitio('rojo', 'Rojo', deTurno: [guarda('d', 'Delia', 'Garita')], alertas: 2, rojas: 1),
@@ -276,19 +397,18 @@ void main() {
     ]);
     final e = await entrar();
     final m = {for (final s in (datosDelMapa(e)['sitios'] as List).cast<Map>()) s['id']: s};
-    expect(m['dos']!['estado'], '2 de turno');
-    expect(m['uno']!['estado'], '1 de turno');
+    expect(m['dos']!['estado'], '1 de 1');
+    expect(m['uno']!['estado'], '1 de 3');
     expect(m['rojo']!['estado'], '2 alertas');
     expect(m['vacio']!['estado'], SiteLevels.word(e.sitios.singleWhere((s) => s.id == 'vacio').nivel));
     expect([m['rojo']!['tono'], m['rojo']!['tinta']], ['#e0222d', '#ffffff']);
     expect(m['dos']!['tinta'], isNull);
-    expect('$m', isNot(matches(RegExp(r'\d+ de \d+'))));
 
     Nube.caidas.add('*');
     await e.cargar();
     for (final s in (datosDelMapa(e)['sitios'] as List).cast<Map>()) {
       // C18 en la escena: lo que estaba en orden queda sin confirmar; una alerta vieja no se apaga por falta de respuesta.
-      expect(s['estado'], s['id'] == 'rojo' ? '2 alertas' : isNot(contains('de turno')), reason: '${s['id']}');
+      expect(s['estado'], s['id'] == 'rojo' ? '2 alertas' : isNot(matches(RegExp(r'\d+ de \d+'))), reason: '${s['id']}');
       expect(e.sitios.singleWhere((x) => x.id == s['id']).nivel, isNot(SiteLevel.ok));
     }
   });
@@ -296,26 +416,36 @@ void main() {
   test('C45 a la escena de staging no le llega nada inventado, y dice que la fila no es un lugar', () async {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
     Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('a', tres, dentro: false, metros: 900)];
-    Nube.respuestas['patrol_points'] = [Respuesta.punto('p', 'Portón', 14.6, -90.5)];
-    Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'p', tres, 14.6, -90.5)];
+    Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas(puntos: [Respuesta.punto('p', 'Portón', 14.6, -90.5)], lecturas: [Respuesta.lectura('a', 'Portón', tres, 14.6, -90.5)]);
     final e = await entrar();
     await e.elegir('s');
     final m = datosDelMapa(e), s = (m['sitios'] as List).cast<Map>().single;
-    expect(s.keys.toSet(), {'id', 'nombre', 'estado', 'tono', 'tinta', 'lat', 'lng', 'radio', 'alcance', 'guardas'});
-    expect((s['guardas'] as List).cast<Map>().single.keys.toSet(), {'id', 'nombre', 'puesto', 'color'});
+    expect(s.keys.toSet(), {'id', 'nombre', 'estado', 'tono', 'tinta', 'modelo', 'lat', 'lng', 'radio', 'alcance', 'guardas'});
+    expect(s['modelo'], isFalse);
+    expect((s['guardas'] as List).cast<Map>().single, containsPair('fuera', true));
+    expect((s['guardas'] as List).cast<Map>().single.keys.toSet(), {'id', 'nombre', 'puesto', 'color', 'fuera'});
     expect(m['textoFila'], 'Los guardas van en fila, afuera: no se sabe en qué punto están.');
     expect((m['lecturas'] as List).cast<Map>().single['texto'], 'Ana leyó Portón, 3:05 PM');
+  });
+
+  test('los guardas van en el orden de las zonas del modelo, y sin modelo como los da la base', () {
+    final f = Respuesta.sitio('s', 'Sitio', deTurno: [guarda('b', 'Beto', 'Ronda'), guarda('c', 'Caro', 'Otro'), guarda('a', 'Ana', 'Garita')]);
+    final m = ModeloSitio.leer({
+      ...modeloInventado(),
+      'zonas': [['Garita', 0, 0, 40, 40], ['Ronda', 10, 0, 40, 40]],
+    }, demo: true);
+    expect([for (final g in SitioVista(f, modelo: ModeloDe(modelo: m)).guardas) g.nombre], ['Ana', 'Beto', 'Caro']);
+    expect([for (final g in SitioVista(f).guardas) g.nombre], ['Beto', 'Caro', 'Ana']);
   });
 
   test('C62 un punto o una lectura que cae fuera de la maqueta no se manda a dibujar, y la ficha dice cuál', () async {
     // El sitio mide 100 m de radio y su base alcanza 113.6 m a cada lado: 0.001 grados al norte son 110.5 m, 0.0011 son 121.6 m.
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
-    Nube.respuestas['patrol_points'] = [
+    Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas(puntos: [
       Respuesta.punto('p', 'Portón', 14.6, -90.5),
       Respuesta.punto('n', 'Norte', 14.601, -90.5),
       Respuesta.punto('q', 'Quebrada', 14.6011, -90.5),
-    ];
-    Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'q', tres, 14.6011, -90.5)];
+    ], lecturas: [Respuesta.lectura('a', 'Quebrada', tres, 14.6011, -90.5)]);
     final e = await entrar();
     await e.elegir('s');
     final m = datosDelMapa(e), s = e.sitio!;
@@ -330,7 +460,7 @@ void main() {
     expect(textoPuntos(s, [lejos]), '1 punto con ubicación. Ninguno sale en la maqueta porque queda lejos del centro del sitio: Quebrada.');
     expect(textoPuntos(s, [puntos.first, for (var i = 0; i < 5; i++) lejos]),
         '6 puntos con ubicación. 5 no salen en la maqueta porque quedan lejos del centro del sitio: Quebrada, Quebrada, Quebrada y 2 más.');
-    Nube.respuestas['sites'] = [Respuesta.lugar('s', 'e1', null, null)];
+    darLugares([Respuesta.lugar('s', 'e1', null, null)]);
     await e.cargar();
     expect(e.sitio!.enMapa, isFalse);
     expect(textoPuntos(e.sitio!, puntos), '3 puntos con ubicación. Sin la ubicación del sitio no se pueden poner en la maqueta.');

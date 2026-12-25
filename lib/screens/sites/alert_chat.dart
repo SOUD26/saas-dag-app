@@ -11,11 +11,11 @@ import '../../alerts/alert_live.dart';
 import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../util/time_text.dart' show agoFrom;
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
-import 'call_confirm.dart';
 import 'alert_cover.dart';
 import 'case_panel.dart';
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
@@ -198,15 +198,11 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
-/// Alguien respondió algo ("Entendido", un mensaje) pero nadie se ha comprometido con hora: la alerta sigue subiendo.
-const kSeenNotTaken = 'Vista, sin tomar';
-
 Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
-  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como respuesta.
-  // Responder no es comprometerse: quien se compromete con hora sale antes, por attend_state o cover_state.
-  final seen = alert?['first_response_at'] != null;
+  // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
+  final attended = alert?['first_response_at'] != null;
   final cover = alert?['cover_state'] as String?;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
@@ -232,8 +228,8 @@ Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
           ? ('Escalada', kOrange)
           : alert?['review_pending'] == true
               ? ('Por revisar', kOrange)
-              : seen
-              ? (kSeenNotTaken, kOrange)
+              : attended
+              ? ('En atención', kOrange)
               : ('Sin atender', AppColors.danger);
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -350,7 +346,7 @@ class _AlertChatState extends State<AlertChat> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows);
       if (!mounted) return;
       setState(() {
@@ -512,7 +508,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .from('alert_messages')
           .select('author_id, author_name, author_role, kind, body, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
       final roleF = currentCaseRole();
       await Future.wait<Object?>([if (readF != null) readF, aF, rowsF, roleF]);
@@ -547,7 +543,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
         AlertLive.instance.refresh();
         // Pedido de foto: verla cierra el caso ("Foto recibida y vista"). Se muestra al momento, sin
-        // esperar la próxima recarga, para no dejar botones ni una etiqueta vieja en un caso ya cerrado (#39/#40).
+        // esperar la próxima recarga, para no dejar botones ni "En atención" en un caso ya cerrado (#39/#40).
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
@@ -619,17 +615,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
     widget.onChanged?.call();
   }
 
-  /// "Hablé con él: está en el puesto": en "Sin señales" pregunta por qué no reporta y cuánto se espera.
-  Future<void> _callConfirm() async {
-    if (!alertAsksCallReason(_alert)) return _respond('call_ok');
-    final r = await askCallReason(context);
-    if (r != null && mounted) await _respond(r.kind, note: r.note, eta: r.eta);
-  }
-
-  Future<void> _respond(String kind, {String? note, DateTime? eta}) async {
-    // "Voy en camino" es un compromiso: siempre lleva hora. Sin hora no frena nada.
-    if (kind == 'on_way' && _role != 'monitor' && _alert?['cover_state'] == null) {
-      eta = await askArrivalEta(context, presence: alertNeedsPresence(_alert));
+  Future<void> _respond(String kind, {String? note}) async {
+    DateTime? eta;
+    // "Voy en camino" en una alerta que se resuelve yendo al sitio: pide la hora estimada de llegada.
+    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert) && _alert?['cover_state'] == null) {
+      eta = await askArrivalEta(context);
       if (eta == null) return;
     }
     setState(() => _busy = true);
@@ -641,10 +631,6 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (eta != null) 'p_eta': eta.toUtc().toIso8601String(),
       });
       _text.clear();
-      // Que nadie crea que con esto ya la atendió: solo un compromiso con hora la frena.
-      if (mounted && (const ['ack', 'calling', 'help'].contains(kind) || (kind == 'on_way' && _role == 'monitor'))) {
-        toast(context, 'Queda anotado. La alerta sigue sonando a los demás y sigue subiendo hasta que alguien se comprometa con hora.');
-      }
       await _load();
       widget.onChanged?.call();
     } catch (e) {
@@ -754,7 +740,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                   : null),
           attendCard(a,
               busy: _busy,
-              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
+              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) != null && alertNeedsPresence(a) ? _alertArrive : null),
           CasePanel(
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
@@ -840,7 +826,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         padding: const EdgeInsets.only(right: 8),
                         child: AlertReplaceButton(onPressed: _busy ? null : _cover),
                       ),
-                    if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
+                    if (_role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) == false && alertNeedsPresence(a) && a?['attend_state'] == null)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
@@ -849,18 +835,8 @@ class _AlertChatPageState extends State<AlertChatPage> {
                           onPressed: _busy ? null : _alertArrive,
                         ),
                       ),
-                    if (alertCanCallConfirm(a))
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ActionChip(
-                          key: const Key('alert-call-ok'),
-                          avatar: const Icon(Icons.phone_in_talk_rounded, size: 18),
-                          label: const Text('Hablé con él: está en el puesto', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                          onPressed: _busy ? null : _callConfirm,
-                        ),
-                      ),
                     for (final e in _quickFor(a))
-                      if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
+                      if (e.key != 'on_way' || (alertNeedsCover(a) == false && _role != 'monitor'))
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(

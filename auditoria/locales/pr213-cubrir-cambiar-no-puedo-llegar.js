@@ -158,13 +158,11 @@ module.exports = async (aud) => {
 
     // ---- 8: no puedo llegar ----
     let caso;
-    await paso('213-8 Guarda Tres avisa "No puedo llegar · Accidente o avería": roja al instante, con el motivo, y vuelve "Voy a cubrir"; primera caída: la tienen supervisores y monitoreo, todavía no el administrador', [sup, mon, adm], async () => {
+    await paso('213-8 Guarda Tres avisa "No puedo llegar · Accidente o avería": roja al instante, con el motivo, para supervisor, monitoreo y administrador, y vuelve "Voy a cubrir"', [sup, mon, adm], async () => {
       const [p] = await gc.rpc('my_cover_pending', {}); const t0 = Date.now();
       const r = await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'averia', p_happened_at: new Date().toISOString() });
       caso = await una(garita);
-      if (caso.severity !== 'red' || caso.cover_state !== 'tarde' || caso.case_state !== 'open') throw new Error(`la alerta quedó ${caso.severity}/${caso.cover_state}/${caso.case_state}`);
-      const [paso1] = await admin.get(`alerts?id=eq.${caso.id}&select=monitor_at,hold_fails`);
-      if (!paso1.monitor_at || paso1.hold_fails !== 1) throw new Error(`no pasó a monitoreo como primera caída: ${JSON.stringify(paso1)}`);
+      if (caso.severity !== 'red' || caso.cover_state !== 'tarde' || caso.case_state !== 'escalated') throw new Error(`la alerta quedó ${caso.severity}/${caso.cover_state}/${caso.case_state}`);
       const r2 = await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'averia' });
       if (!r2.already) throw new Error(`repetirlo no dice "ya": ${JSON.stringify(r2)}`);
       const ms = Date.now() - t0;
@@ -177,11 +175,11 @@ module.exports = async (aud) => {
       }
       return `respuesta ${JSON.stringify(r)} en ${ms} ms; a quién se avisó: ${sono.map((x) => `${x.name} (${x.role}) timbre ${x.ring} ${String(x.at).slice(11, 19)}`).join(' · ').slice(0, 700)}`;
     });
-    await paso('213-8b Monitoreo mandó a alguien y ese avisa que no llega: a monitoreo también le llega (quien lo mandó se entera siempre); segunda caída: pasa al administrador de una vez', [], async () => {
+    await paso('213-8b Monitoreo mandó a alguien y ese avisa que no llega: a monitoreo también le llega (quien lo mandó se entera siempre)', [], async () => {
       await monitoreo.rpc('site_cover_open', { p_site: S.id, p_covered_by: gb.id, p_until: hasta(120), p_note: 'Prueba de Claude: otra vez', p_eta: hasta(10), p_post: garita, p_replace: false });
       const [p] = await gb.rpc('my_cover_pending', {});
       await gb.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'se ponchó la moto' });
-      const a = await una(garita); if (a.severity !== 'red' || a.cover_state !== 'tarde' || a.case_state !== 'escalated') throw new Error(`quedó ${a.severity}/${a.cover_state}/${a.case_state}`);
+      const a = await una(garita); if (a.severity !== 'red' || a.cover_state !== 'tarde') throw new Error(`quedó ${a.severity}/${a.cover_state}`);
       const sono = JSON.stringify(await admin.rpc('alert_rings', { p_alert: a.id }));
       const idMon = (await monitoreo.ya()).id;
       if (!sono.includes(idMon) && !sono.includes(nomMon) && !avisos(idMon, 'no puede llegar')) throw new Error(`a monitoreo no le quedó ningún aviso: ${sono.slice(0, 400)}`);

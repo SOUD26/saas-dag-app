@@ -2,6 +2,8 @@
 # ORDEN ÚNICO DE CANDADOS, leído y medido (docs/disenos/candado-del-puesto.md, C126 y C133; docs/modulos-y-turnos.md).
 # C126: comun/orden_de_candados.py lee TODAS las funciones de la base y dice cuáles toman un candado hacia atrás, escriben sin
 #   tenerlo o lo piden de una manera que no reconoce. Lo que se acepta a mano está en comun/candados_lista.txt, y es exacto.
+#   El caso C23 de docs/disenos/numero-de-caso.md son los cambios malos zz60 a zz64 y trg_alert_number: número a mitad de la acción
+#   y todo lo que corre al final.
 #   Se comprueba a sí mismo: con cambios malos puestos a propósito en una copia, cada uno tiene que salir en rojo con su nombre.
 # C133: el espía (comun/espia.sql) anota en otra copia cada candado que toma cada acción al ejecutarse. Tiene que pasar por
 #   todos los caminos que el guion no puede decidir leyendo.

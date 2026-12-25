@@ -14,7 +14,7 @@ final _sites = [
     id: 'a',
     name: 'Condominio Vista Verde con un nombre bastante largo',
     level: SiteLevel.orange,
-    reason: '1 aviso sin atender (hace 12 min) · ya subió al administrador · Sin guarda de turno',
+    reason: '1 aviso sin respuesta (hace 12 min) · supervisor sin responder · Sin guarda de turno',
     client: 'Administración Vista Verde S.A.',
     region: 'Guatemala',
     supervisor: 'Luis Fernando Pérez Hernández',

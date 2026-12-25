@@ -114,7 +114,7 @@ begin
   r := r || E'\nA5 el otro supervisor (sin sitios en común) ve el pánico y su caso: ' || pg_temp.ok(t like '1/1/%', t);
   t := pg_temp.como(supx, format('select (select count(*) from public.panic_events where id = %L) || ''/'' || (select count(*) from public.alerts where id = %L)', e1, al.id));
   r := r || E'\nA5b el supervisor de otra empresa no ve nada: ' || pg_temp.ok(t = '0/0', t);
-  insert into public.alerts (id, company_id, site_id, source, severity, title, detail) values (otra, co, null, 'other', 'orange', 'Sin monitoreo', 'aviso de la empresa');
+  insert into public.alerts (id, company_id, site_id, source, severity, title, detail, kind) values (otra, co, null, 'other', 'orange', 'Sin monitoreo', 'aviso de la empresa', 'sin_monitoreo');
   t := pg_temp.como(sup2, format('select count(*) from public.alerts where id = %L', otra));
   r := r || E'\nA5c y el supervisor sigue sin ver los avisos sin sitio que no son un SOS: ' || pg_temp.ok(t = '0', t);
   r := r || E'\nA7 cuenta en el número del otro supervisor y en el de monitoreo: '

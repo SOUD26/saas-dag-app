@@ -20,8 +20,9 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at)
-  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
+  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours', 'puesto_sin_guarda');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   insert into public.supervisor_activity (user_id, company_id, last_seen_at) values (sup, co, now() - interval '2 hours')
   on conflict (user_id) do update set last_seen_at = now() - interval '2 hours';
 
@@ -36,7 +37,7 @@ begin
   select count(*) into n from public.alerts where company_id = co and title like 'Supervisor sin actividad%';
   r := r || ' | R2 sigue siendo un solo caso: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
   r := r || ' | R3 conserva motivo, sitio y enlace: ' || case when
-      (select detail like '%Nadie se ha comprometido con la alerta %Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1
+      (select detail like '%No atendió la alerta #%Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1
          from public.alerts where company_id = co and title like 'Supervisor sin actividad%') then 'ok' else 'FALLA' end;
 
   -- R4 "Sitio sin números de emergencia": una corrida crea o ajusta; las siguientes no escriben

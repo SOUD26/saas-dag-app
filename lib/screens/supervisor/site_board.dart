@@ -301,8 +301,8 @@ class SiteLevels {
       final esc = ((s['unanswered_escalated'] as num?) ?? 0).toInt();
       final mins = ((s['unanswered_min'] as num?) ?? 0).toInt();
       parts.add(
-          '$un aviso${un == 1 ? '' : 's'} sin atender (${agoMinutes(mins)})'
-          '${esc > 0 ? ' · ya subió al administrador' : ''}');
+          '$un aviso${un == 1 ? '' : 's'} sin respuesta (${agoMinutes(mins)})'
+          '${esc > 0 ? ' · supervisor sin responder' : ''}');
     }
     switch (l) {
       case SiteLevel.red:

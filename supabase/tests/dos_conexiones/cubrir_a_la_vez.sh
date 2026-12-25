@@ -83,9 +83,9 @@ reglas() {
      where a.site_id = '$S' and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
        and not private.alert_cause_over(a) and not exists (select 1 from private.post_on_way(a.site_id, a.post_id) o where not o.late)
     union all
-    select 'roja sin subir a quien le toca' from public.alerts a
+    select 'roja sin subir al administrador' from public.alerts a
      where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
-       and a.case_state = 'open' and (a.monitor_at is null or a.hold_fails >= 2) and not private.alert_cause_over(a)
+       and a.case_state = 'open' and not private.alert_cause_over(a)
     union all
     select 'roja de ya no va nadie con un guarda que recibió el puesto' from public.alerts a
      where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null

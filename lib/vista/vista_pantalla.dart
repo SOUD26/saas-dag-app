@@ -7,6 +7,7 @@ import 'vista_estado.dart';
 import 'vista_hoja.dart';
 import 'vista_mapa.dart';
 import 'vista_persona.dart';
+import 'vista_ronda.dart';
 import 'vista_sitios.dart';
 
 /// La vista de prueba completa: franjas siempre arriba, y debajo la puerta o el tablero. Nada se pinta encima de la escena:
@@ -66,8 +67,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
               body: SafeArea(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (e.paso == PasoVista.tablero)
-                    _Franja(e.esEjemplo ? kFranjaEjemplo : 'Vista de prueba, ${(e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? ''}',
-                        detalle: kFranjaCorta, salir: (e.esEjemplo ? 'Salir del ejemplo' : 'Salir', e.salir))
+                    _Franja('Vista de prueba, ${(e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? ''}', detalle: kFranjaCorta, salir: e.salir)
                   else if (e.paso != PasoVista.termino)
                     const _Franja(kFranjaPrueba),
                   Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
@@ -78,7 +78,17 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         },
       );
 
+  /// La escena no cambia de lugar en el árbol cuando sale el reproductor: si cambiara, se volvería a levantar.
   Widget _tablero(VistaEstado e) => LayoutBuilder(builder: (context, c) {
+        final pc = c.maxWidth >= kAnchoPc;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (pc) Reproductor(estado: e, pc: true) else const SizedBox.shrink(),
+          Expanded(child: _escenaYFicha(e)),
+          if (!pc) Reproductor(estado: e, pc: false) else const SizedBox.shrink(),
+        ]);
+      });
+
+  Widget _escenaYFicha(VistaEstado e) => LayoutBuilder(builder: (context, c) {
         final pc = c.maxWidth >= kAnchoPc, h = c.maxHeight;
         final mini = e.mapaCompleto && !e.conDetalle; // el mapa completo se achica solo para enseñar lo que se tocó
         final fondo = e.plano ? kFondoPlano : kFondo3D;
@@ -86,6 +96,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         final escena = MapaVista(key: _mapa, estado: e, pc: pc, fondo: pc || _sinMapa ? 0 : h - abajo, alFallar: _mapaFallo);
         final panel = switch (e) {
           VistaEstado(sitio: null) => ListaSitios(estado: e),
+          VistaEstado(rondaElegida: _?) => FichaRonda(estado: e),
           VistaEstado(guardaElegido: _?) => FichaGuarda(estado: e),
           VistaEstado(marca: _?) => FichaDeMarca(estado: e),
           _ => FichaSitio(estado: e),
@@ -121,7 +132,6 @@ const kAnchoPc = 840.0;
 const kFondo3D = Color(0xFFECF2F8), kFondoPlano = Color(0xFFE6EBF0);
 
 const kFranjaPrueba = 'Vista de prueba: solo para mirar y no suena. Si hay una emergencia, use la app de siempre.';
-const kFranjaEjemplo = 'Ejemplo: nada de esto existe';
 const kFranjaCorta = 'No suena. Emergencias: la app de siempre.';
 
 /// Lo que siempre se lee arriba: que es una prueba, que no suena y, dentro, de quién son los datos y cómo salir. Es una sola para
@@ -130,7 +140,7 @@ class _Franja extends StatelessWidget {
   const _Franja(this.texto, {this.detalle, this.salir});
   final String texto;
   final String? detalle;
-  final (String, VoidCallback)? salir;
+  final VoidCallback? salir;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -148,8 +158,8 @@ class _Franja extends StatelessWidget {
             TextButton(
               style: TextButton.styleFrom(
                   foregroundColor: Colors.white, minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 12)),
-              onPressed: salir!.$2,
-              child: Text('Salir', semanticsLabel: salir!.$1, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              onPressed: salir,
+              child: const Text('Salir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             ),
         ]),
       );

@@ -6,6 +6,7 @@ const path = require('path');
 const api = require('./api');
 const ui = require('./ui');
 const setup = require('./setup');
+const enVuelo = require('./en-vuelo');
 
 const SITE_GEO = { lat: 14.6407, lng: -90.5133 }; // PRUEBA Sitio B (radio 100 m)
 const resultados = [];
@@ -285,35 +286,25 @@ async function escribir(p, textoNota) {
   });
 
   // Mientras el reloj corre (5 min), se ve que el supervisor no pierde la alerta ni se duplica.
-  await paso('4. Vence la hora sin llegar: vuelve a ROJO y pasa a monitoreo; al administrador le llega solo si nadie se compromete (misma alerta, sin duplicar)', [adm, sup, mon], async () => {
-    // Una alerta no se calla gratis (24 dic): la primera vez que un compromiso se cae suena a supervisores y monitoreo.
-    // Al administrador le llega cuando pasa el tiempo de monitoreo sin que nadie se comprometa: aquí, 5 minutos.
-    await api.rpc('admin', 'set_alert_steps', { p_sup: 5, p_mon: 5 });
-    const roja = await esperarAPI('la alerta vuelve a rojo', async () => {
+  await paso('4. Vence la hora sin llegar: vuelve a ROJO y sube al administrador (misma alerta, sin duplicar)', [adm, sup, mon], async () => {
+    await esperarAPI('la alerta vuelve a rojo', async () => {
       const a = await alertaAbierta();
       return a && a.severity === 'red' && a.cover_state === 'tarde' ? a : null;
     }, { timeout: 540000 });
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
     await ui.see(sup, sinConversacion ? /No llegó a la hora: PRUEBA Supervisor/ : /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
-    const paso1 = (await api.rest('admin', `alerts?id=eq.${roja.id}&select=case_state,monitor_at,hold_fails`))[0];
-    if (paso1.case_state === 'open' && (!paso1.monitor_at || paso1.hold_fails !== 1)) {
-      throw new Error(`El compromiso se cayó y la alerta no pasó a monitoreo: ${JSON.stringify(paso1)}`);
-    }
-    // Nadie se compromete: al tiempo de monitoreo pasa al administrador. El número ya lo trae del paso 3 ("Abrir caso"),
-    // así que lo que se espera es el estado, no el número (esperar el número pasaba al instante y no probaba nada).
-    const N = (await esperarAPI('nadie se compromete: pasa al administrador', async () => {
+    // Al pasar al administrador se vuelve caso: ahora sí lleva número.
+    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
       const x = await alertaAbierta();
-      return x && x.case_state === 'escalated' && x.case_no != null ? x : null;
-    }, { timeout: 480000 })).case_no;
-    await api.rpc('admin', 'set_alert_steps', { p_sup: 8, p_mon: 10 });
+      return x && x.case_no != null ? x : null;
+    }, { timeout: 120000 })).case_no;
     // Antes bastaba ver "Por revisar", que también tiene la tarjeta VIEJA ("En camino"): la prueba daba por bueno
     // el estado viejo y fallaba después. Ahora exige el caso con su número y que ya NO diga "En camino".
     const tarjeta = new RegExp(`#${N} · ${TITULO}`);
     await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
     await abrirFila(adm);
-    // Subió por reloj (nadie se comprometió), no porque alguien la pasara: el expediente lo dice así.
-    await ui.see(adm, /Escalado solo \(sin atender\)|Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
+    await ui.see(adm, /Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
     await cerrarHoja(adm);
     await verRefrescando(mon, reFila);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
@@ -872,7 +863,6 @@ async function escribir(p, textoNota) {
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();
     await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 45 });
-    await api.rpc('admin', 'set_alert_steps', { p_sup: 8, p_mon: 10 });
     console.log('  ', JSON.stringify(r));
   });
 
@@ -889,6 +879,9 @@ async function escribir(p, textoNota) {
     '',
     ...resultados.map((r) => `- ${r.noProbado ? '⚠️ NO PROBADO:' : r.ok ? '✅' : '❌'} ${r.nombre}${r.noProbado ? `\n  - ${r.noProbado}` : ''}${r.ok ? '' : `\n  - ${r.error}${r.pantalla ? `\n  - Pantalla en ese momento: ${r.pantalla}` : ''}`}`),
     '',
+    'Consultas esperando respuesta en cada página (abandonada = más de 25 s, la app ya no la espera):',
+    ...enVuelo.resumen().map((x) => `- ${x}`),
+    '',
     'Las capturas de cada paso están en el archivo "simulacro-capturas" de esta corrida (se borra en 1 día).',
   ];
   fs.writeFileSync(path.join(__dirname, 'informe.md'), lineas.join('\n'));
@@ -897,6 +890,6 @@ async function escribir(p, textoNota) {
 })().catch(async (e) => {
   console.error('El simulacro se cayó:', e.message);
   fs.writeFileSync(path.join(__dirname, 'informe.md'), `## Simulacro automático\n\n**Se cayó antes de terminar:** ${e.message}\n`);
-  try { await setup.reset(); await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 45 }); await api.rpc('admin', 'set_alert_steps', { p_sup: 8, p_mon: 10 }); } catch {}
+  try { await setup.reset(); await api.rpc('admin', 'set_cover_arrival_minutes', { p_minutes: 45 }); } catch {}
   process.exit(1);
 });

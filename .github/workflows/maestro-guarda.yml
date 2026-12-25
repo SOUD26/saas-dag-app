@@ -8,16 +8,18 @@ name: maestro-guarda
 #
 # En un PR corre solo si cambian estas pruebas (maestro/): antes frenaba los PR del guarda en la fila de staging (Isaac, 2026-12-22).
 # El Kotlin se compila y se prueba en cada PR dentro de `build`. El resto, de noche.
-# OJO: GitHub solo dispara `schedule` y `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
 on:
   pull_request:
     branches: [app-login]
     paths:
       - 'maestro/**'
-  schedule:
-    - cron: '0 8 * * *' # 02:00 hora de Guatemala
-  workflow_dispatch:
+  workflow_dispatch: # de noche lo lanza `noche.yml`; la hora la decide ci/noche.sh
     inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
       probar_panico:
         description: 'Intentar también el pánico sin señal (en el emulador suele caerse)'
         type: boolean
@@ -85,6 +87,7 @@ jobs:
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ github.event_name == 'workflow_dispatch' && !inputs.a_cualquier_hora && 'maestro-guarda' || '' }}
         run: bash ci/fila-e2e.sh
 
       - uses: supabase/setup-cli@v1
@@ -92,12 +95,14 @@ jobs:
           version: 2.75.0
 
       - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: bash ci/staging-relojes.sh prender
 
       - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
@@ -105,6 +110,7 @@ jobs:
 
       # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
       - name: Preparar el escenario en PRUEBA Sitio A
+        timeout-minutes: 3
         run: node maestro/preparar-sitio.js
 
       - name: Activar aceleración del emulador (KVM)
@@ -123,6 +129,7 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Probar en el emulador
+        timeout-minutes: 65 # normal: 40. Sus minutos en ci/noche.sh cuentan con este tope
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -135,6 +142,7 @@ jobs:
 
       # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       - name: Apagar los relojes del staging
+        timeout-minutes: 5
         if: always() && steps.fila.outcome == 'success'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}

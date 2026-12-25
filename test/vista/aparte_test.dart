@@ -30,7 +30,9 @@ void main() {
       if (f.path.endsWith('vista_datos.dart')) continue;
       expect(RegExp(r'supabase\s*\.(from|rpc|auth|storage|functions|channel)|\.rpc\(|supabase_flutter').hasMatch(t), isFalse, reason: '${f.path} habla con el servidor');
       // vista_mapa.dart le escribe al mapa con sus propias palabras (lat, lng): ahí no se lee ninguna respuesta.
-      final lee = [for (final c in campos) if (RegExp("\\['$c'\\]").hasMatch(t)) c];
+      // vista_modelo.dart lee el dibujo del sitio, que también tiene 'puntos': los del recorrido, no los de `site_rounds`.
+      final suyos = f.path.endsWith('vista_modelo.dart') ? const {'puntos'} : const <String>{};
+      final lee = [for (final c in campos.difference(suyos)) if (RegExp("\\['$c'\\]").hasMatch(t)) c];
       expect(lee, isEmpty, reason: '${f.path} lee campos del servidor');
     }
   });

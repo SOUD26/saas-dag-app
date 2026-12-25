@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 
 /// La foto que el guarda se tomó al confirmar su turno ("Sigo en el puesto", o al iniciar sin GPS). Todavía no hay
@@ -34,7 +35,7 @@ class _ShiftFacePhotoState extends State<ShiftFacePhoto> {
           .eq('shift_id', widget.shiftId)
           .eq('event', 'arrival')
           .eq('via', 'app')
-          .order('happened_at')
+          .primeroLoMasViejo('happened_at', desempate: 'id')
           .limit(1)
           .maybeSingle();
       if (e?['source_id'] == null) return _done();

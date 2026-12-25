@@ -3,8 +3,9 @@ import 'dart:ui' as ui show Image;
 import 'package:flutter/material.dart';
 
 import '../screens/supervisor/site_board.dart' show SiteLevel;
-import 'muestra.dart';
+import '../util/clock.dart';
 import 'vista_datos.dart';
+import 'vista_modelo.dart' show PuestoDeMuestra, TipoMarca;
 
 // Las piezas con que se arman la lista y las fichas, con las medidas y los colores del diseño que aprobó Isaac.
 
@@ -231,13 +232,15 @@ class Dato extends StatelessWidget {
   Widget build(BuildContext context) => Linea(
         alto: 0,
         child: MergeSemantics(
-          // Los dos se reparten la fila, pero el nombre con etiqueta necesita más.
+          // El nombre ocupa lo que mide, y el valor, lo que queda.
           child: LayoutBuilder(
             builder: (context, c) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: ConEtiqueta(nombre, etiqueta, estilo: const TextStyle(color: kApagado, fontSize: 15, height: 1.45))),
-              const SizedBox(width: 12),
               ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: c.maxWidth * (etiqueta == null ? .72 : .5)),
+                constraints: BoxConstraints(maxWidth: c.maxWidth * .72),
+                child: ConEtiqueta(nombre, etiqueta, estilo: const TextStyle(color: kApagado, fontSize: 15, height: 1.45)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Text(valor,
                     textAlign: TextAlign.right, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45, fontWeight: FontWeight.w600)),
               ),
@@ -269,10 +272,19 @@ class BarraAviso extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: DefaultTextStyle.merge(
                 style: TextStyle(color: colores.$2, fontSize: 15, height: 1.35),
-                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  if (quien != null) ...[Text(quien!, style: const TextStyle(fontWeight: FontWeight.w700)), const SizedBox(width: 10)],
-                  Flexible(child: Text(que)),
-                ]),
+                child: LayoutBuilder(
+                  builder: (context, c) => Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    if (quien != null) ...[
+                      // El nombre ocupa lo que mide, y si es muy largo se parte: el aviso siempre se lee.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: c.maxWidth * .5),
+                        child: Text(quien!, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Flexible(child: Text(que)),
+                  ]),
+                ),
               ),
             ),
           ),
@@ -354,12 +366,12 @@ Path dibujo(String d) {
   return p;
 }
 
-/// El retrato de un guarda: en el ejemplo, un dibujo; con cuenta, su foto con un borde de su color, que la une con su figura en la
-/// maqueta. Sin foto va una figura lisa de ese color.
+/// El retrato de un guarda: su foto con un borde de su color, que la une con su figura en la escena. Sin foto, el dibujo de muestra de
+/// su puesto, o una figura lisa de ese color.
 class Retrato extends StatelessWidget {
-  const Retrato({super.key, required this.color, this.persona, this.foto, this.nombre, this.grande = false});
+  const Retrato({super.key, required this.color, this.muestra, this.foto, this.nombre, this.grande = false});
   final Color color;
-  final MuestraPersona? persona;
+  final PuestoDeMuestra? muestra;
   final ui.Image? foto;
   final String? nombre;
   final bool grande;
@@ -384,7 +396,7 @@ class Retrato extends StatelessWidget {
     }
     return ClipRRect(
       borderRadius: esquina,
-      child: persona == null
+      child: muestra == null
           ? Container(
               width: lado,
               height: lado,
@@ -393,24 +405,25 @@ class Retrato extends StatelessWidget {
               child: Icon(Icons.person_outline_rounded, color: Colors.white, size: grande ? 44 : 24),
             )
           : Semantics(
-              label: 'Retrato de ejemplo',
+              label: 'Retrato de muestra',
               image: true,
-              child: CustomPaint(size: Size.square(lado), painter: _Retrato(persona!)),
+              child: CustomPaint(size: Size.square(lado), painter: _Retrato(muestra!, color)),
             ),
     );
   }
 }
 
 class _Retrato extends CustomPainter {
-  _Retrato(this.p);
-  final MuestraPersona p;
+  _Retrato(this.p, this.color);
+  final PuestoDeMuestra p;
+  final Color color;
   @override
   void paint(Canvas c, Size s) {
     c.scale(s.width / 48);
     Paint de(Color x) => Paint()..color = x;
     final tez = de(p.tez);
     c.drawRect(const Rect.fromLTWH(0, 0, 48, 48), de(const Color(0xFFDFE5EA)));
-    c.drawPath(dibujo('M6 50c0-12 8-17 18-17s18 5 18 17z'), de(p.color));
+    c.drawPath(dibujo('M6 50c0-12 8-17 18-17s18 5 18 17z'), de(color));
     c.drawPath(
         Path()
           ..moveTo(19, 28)
@@ -422,17 +435,11 @@ class _Retrato extends CustomPainter {
     c.drawOval(Rect.fromCenter(center: const Offset(24, 22), width: 17, height: 20), tez);
     c.drawPath(dibujo('M14.5 18c0-8 4-11 9.5-11s9.5 3 9.5 11c-6-2-13-2-19 0z'), de(const Color(0xFF20262C)));
     c.drawPath(dibujo('M13 18.5c7-3 15-3 22 0l-1 2c-7-2-13-2-20 0z'), de(const Color(0xFF11151A)));
-    if (p.trenzas) {
-      final t = de(const Color(0xFF20262C))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3;
-      c.drawPath(dibujo('M15 20c-2 6-1 11 1 13M33 20c2 6 1 11-1 13'), t);
-    }
     c.drawCircle(const Offset(24, 13), 1.8, de(const Color(0xFFE8C24A)));
   }
 
   @override
-  bool shouldRepaint(_Retrato o) => o.p != p;
+  bool shouldRepaint(_Retrato o) => o.p != p || o.color != color;
 }
 
 /// El cuadro de color de una entrada o una cámara.
@@ -461,9 +468,69 @@ class FichaMarca extends StatelessWidget {
       );
 }
 
-/// "7:00 AM a 7:00 PM", o nada si la base no dio las dos horas.
-String? horario(GuardaVista g, String Function(DateTime) hora) =>
-    g.turnoEmpieza == null || g.turnoTermina == null ? null : '${hora(g.turnoEmpieza!)} a ${hora(g.turnoTermina!)}';
+/// "7:00 AM a 7:00 PM", o "24 horas, hasta el miércoles al mediodía" en una estadía de varios días. Nada si la base no dio las horas.
+String? horario(GuardaVista g) => g.turnoEmpieza == null || g.turnoTermina == null
+    ? null
+    : g.esEstadia
+        ? '${g.turnoTermina!.difference(g.turnoEmpieza!).inHours} horas, hasta ${esHoy(g.estadiaTermina!) ? 'hoy' : 'el ${diaDe(g.estadiaTermina!)}'} ${aLas(g.estadiaTermina!)}'
+        : '${timeOf(g.turnoEmpieza!)} a ${timeOf(g.turnoTermina!)}';
+
+const _dias = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+
+bool esHoy(DateTime d) => _enDias(d) == 0;
+int _enDias(DateTime d) {
+  final n = DateTime.now();
+  return (DateTime(d.year, d.month, d.day).difference(DateTime(n.year, n.month, n.day)).inHours / 24).round();
+}
+
+/// El día de algo que viene: "miércoles", o la fecha si falta una semana o más. Nulo si es hoy.
+String? diaDe(DateTime d) => switch (_enDias(d)) { 0 => null, > 0 && < 7 => _dias[d.weekday - 1], _ => fmtDayTime(d).split(' ').first };
+
+/// "al mediodía", o "a las 7:00 PM".
+String aLas(DateTime d) => d.hour == 12 && d.minute == 0 ? 'al mediodía' : 'a ${timeOf(d).startsWith('1:') ? 'la' : 'las'} ${timeOf(d)}';
+
+/// "7:00 PM" si es hoy; si no, "miércoles al mediodía".
+String cuando(DateTime d) => diaDe(d) == null ? timeOf(d) : '${diaDe(d)} ${aLas(d)}';
+
+/// Un cambio de turno: la hora a la izquierda; si no es hoy, el día, y la hora en el detalle.
+class RenglonCambio extends StatelessWidget {
+  const RenglonCambio(this.hora, this.texto, this.detalle, {super.key});
+  final DateTime hora;
+  final String texto, detalle;
+  @override
+  Widget build(BuildContext context) => switch (diaDe(hora)) {
+        null => RenglonHora(timeOf(hora), texto, detalle),
+        final d => RenglonHora('${d[0].toUpperCase()}${d.substring(1)}', texto, '$detalle, ${aLas(hora)}', ancho: 78),
+      };
+}
+
+String tituloCambios(Iterable<DateTime> horas) => horas.every(esHoy)
+    ? 'Cambios de turno de hoy'
+    : horas.length == 1
+        ? 'Cambio de turno'
+        : 'Próximos cambios de turno';
+
+/// "hace 40 s", "hace 3 min", o la hora si pasó más de una hora.
+String haceCuanto(DateTime d, DateTime ahora) {
+  final s = ahora.difference(d).inSeconds;
+  return s < 60 ? 'hace ${s < 0 ? 0 : s} s' : s < 3600 ? 'hace ${s ~/ 60} min' : fmtWhen(d);
+}
+
+/// "faltas, documentos e ingresos".
+String unidos(List<String> l) => l.length < 2
+    ? l.join()
+    : '${l.sublist(0, l.length - 1).join(', ')} ${RegExp('^h?i', caseSensitive: false).hasMatch(l.last) ? 'e' : 'y'} ${l.last}';
+
+/// Qué de una ficha es inventado. Va al final de la ficha que lo use.
+class SonDeMuestra extends StatelessWidget {
+  const SonDeMuestra(this.que, {super.key});
+  final List<String> que;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: Text('Son de muestra: ${unidos(que)}. La vista todavía no los lee de la base.', style: kNota),
+      );
+}
 
 const kNota = TextStyle(color: kApagado, fontSize: 14, height: 1.45);
 

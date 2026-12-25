@@ -2,7 +2,7 @@
 @font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-SemiBold.ttf); font-weight: 500 600; }
 @font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-Bold.ttf); font-weight: 700; }
 
-.vm { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+.vm { position: absolute; inset: 0; overflow: clip; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
   font: 400 15px/1.5 InstrumentSans, system-ui, sans-serif; color: #14171b; background: #ecf2f8; }
 .vm:active { cursor: grabbing; }
 .vm canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
@@ -19,13 +19,13 @@
 .vm-con-zonas .vm-titulo { display: none; }
 
 .vm-letreros > * { position: absolute; left: 0; top: 0; box-sizing: border-box; visibility: hidden; }
-.vm-letrero { z-index: 2; min-height: 44px; max-width: 220px; padding: 4px 8px; border-radius: 10px; background: #fff; text-align: left; font-size: 13px !important; line-height: 1.15 !important; white-space: nowrap; }
+.vm-letrero { z-index: 2; min-height: 44px; max-width: 264px; padding: 4px 8px; border-radius: 10px; background: #fff; text-align: left; font-size: 13px !important; line-height: 1.15 !important; white-space: nowrap; }
 .vm-medidor { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
 .vm-medidor > * { display: block; }
-.vm:not(.vm-a-mano) .vm-angosto .vm-sitio { width: min-content; max-width: none; overflow-wrap: normal; }
+.vm .vm-angosto .vm-sitio { width: min-content; max-width: none; overflow-wrap: normal; }
 /* El nombre de un sitio mide lo que le toca de ancho; si no cabe en un renglón, sigue en otro: nunca se corta. */
 .vm .vm-sitio { max-width: var(--vm-letrero, 220px); }
-.vm:not(.vm-a-mano) .vm-sitio { white-space: normal; overflow-wrap: anywhere; text-align: center; }
+.vm .vm-sitio { white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .vm-letrero b { display: block; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; }
 .vm-pc .vm-letrero { padding: 5px 10px; font-size: 14px !important; }
 .vm-pc .vm-letrero b { font-size: 15px; }
@@ -38,6 +38,17 @@
 /* Se ven chicos, pero se tocan en 44 px. */
 .vm-punto { z-index: 5; width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #fff; border: 2.5px solid #59636e !important; font-size: 14px !important; font-weight: 700 !important; line-height: 1 !important; }
 .vm-punto::after, .vm-puerta::after { content: ''; position: absolute; inset: -9px; }
+.vm-punto.vm-leido { background: #1a7a44; border-color: #1a7a44 !important; color: #fff !important; }
+.vm-punto.vm-noLoLeyo { background: #f58a1f; border-color: #f58a1f !important; color: #1d1206 !important; }
+.vm .vm-ahora { z-index: 6; background: #14171b; color: #fff; pointer-events: none; }
+.vm-leyenda { position: absolute; z-index: 6; left: 14px; bottom: 84px; display: flex; gap: 10px; align-items: center; min-height: 32px; padding: 0 10px; border-radius: 12px; background: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
+.vm-pc .vm-leyenda { left: 50%; bottom: 20px; min-height: 44px; padding: 0 12px; gap: 12px; transform: translateX(-50%); }
+.vm-leyenda span { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.vm-leyenda i { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: #1a7a44; }
+.vm-leyenda .vm-falta { background: #fff; border: 2.5px solid #59636e; }
+.vm-leyenda .vm-noLoLeyo { background: #f58a1f; }
+.vm-leyenda .vm-linea { width: 22px; height: 0; border-radius: 0; background: none; border-top: 4px dotted #14171b; }
+.vm-chico .vm-leyenda { display: none; }
 .vm-camara { z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: #2b5fb3; color: #fff !important; }
 .vm-camara::after { content: ''; position: absolute; inset: -12px; }
 .vm-camara svg { width: 13px; height: 13px; stroke-width: 2.6; }
@@ -68,6 +79,8 @@
 
 .vm-credito { position: absolute; z-index: 4; right: 14px; top: 16px; width: 100px; font-size: 11px; line-height: 1.3; text-align: right; pointer-events: none; }
 .vm-pc .vm-credito { right: auto; left: 50%; top: auto; bottom: 2px; width: auto; white-space: nowrap; transform: translateX(-50%); }
+.vm .vm-credito.vm-del-modelo { left: auto; right: 8px; top: auto; bottom: 20px; width: auto; color: #57616c; transform: none; }
+.vm-pc .vm-credito.vm-del-modelo { bottom: 2px; }
 
 /* La sombra de la ficha, que en la app se dibuja aparte y no puede montar sobre la escena. */
 .vm-hoja { position: absolute; z-index: 8; left: 0; right: 0; bottom: -18px; height: 18px; border-radius: 20px 20px 0 0; box-shadow: 0 -4px 18px #0002; pointer-events: none; }

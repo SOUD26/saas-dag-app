@@ -58,7 +58,7 @@ void main() {
                 'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
                 'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
                 'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'cover_state': null,
-                'sites': {'name': 'Casa'},
+                'sites': {'name': 'Casa'}, 'alert_card': {'needs_cover': true}, // lo que contesta la base de este hecho
               },
             ]),
           ),
@@ -100,7 +100,7 @@ void main() {
           'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
           'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
           'case_state': 'open', 'response_kind': 'on_way', 'response_name': mando, 'resolved_at': null,
-          'cover_state': 'en_camino', 'cover_name': 'Juan', 'alert_card': {'held': true},
+          'cover_state': 'en_camino', 'cover_name': 'Juan',
         };
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(),

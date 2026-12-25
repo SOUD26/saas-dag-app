@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import 'alert_chat.dart' show AlertChatPage;
@@ -353,7 +354,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           .select('id, name, instructions, active, sort_order')
           .eq('site_id', widget.siteId)
           .eq('adhoc', false)
-          .order('sort_order').limit(kMaxRows);
+          .ordenDeLaEmpresa(desempate: 'created_at').limit(kMaxRows);
       final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
       final tasks = await supabase
           .from('photo_tasks')
@@ -366,7 +367,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           .neq('status', 'cancelled')
           .lte('notify_at', DateTime.now().toUtc().toIso8601String())
           .gte('notify_at', since)
-          .order('notify_at', ascending: false)
+          .primeroLoMasNuevo('notify_at')
           .limit(150);
       final paths = [
         for (final t in tasks)

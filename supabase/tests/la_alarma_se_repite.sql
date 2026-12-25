@@ -26,11 +26,11 @@ begin
   insert into public.device_tokens (user_id, company_id, token, session_id) values (p_user, p_co, 'ficha-' || s, s);
   return s;
 end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_sev text, p_title text) returns uuid language plpgsql as $f$
+create function pg_temp.al(p_co uuid, p_site uuid, p_sev text, p_title text, p_kind text) returns uuid language plpgsql as $f$
 declare a uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, source, source_id, severity, title, detail)
-  values (a, p_co, p_site, 'other', gen_random_uuid(), p_sev, p_title, 'detalle');
+  insert into public.alerts (id, company_id, site_id, source, source_id, severity, title, detail, kind)
+  values (a, p_co, p_site, 'other', gen_random_uuid(), p_sev, p_title, 'detalle', p_kind);
   return a;
 end $f$;
 -- A quiénes se les puso un aviso de esta alerta o pánico que cumpla la condición (nombres en orden).
@@ -55,7 +55,7 @@ declare
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   r text := ''; n int; j jsonb; v text;
 begin
-  insert into public.companies (id, name, alert_step_sup_minutes) values (co, 'Empresa Repite', 5), (co2, 'Empresa Ajena', 5);
+  insert into public.companies (id, name, alert_escalation_minutes) values (co, 'Empresa Repite', 10), (co2, 'Empresa Ajena', 10);
   adm := pg_temp.mk('company_admin', co, 'Admin');
   sup := pg_temp.mk('supervisor', co, 'Supervisor');
   mon := pg_temp.mk('monitoreo', co, 'Monitoreo');
@@ -67,20 +67,20 @@ begin
 
   -- ══ 1. Nadie tiene dónde recibir: sube de inmediato y el caso lo dice ══
   r := pg_temp.t(r, 'U1 sin teléfono ni página abierta, nadie "tiene dónde recibir"', not private.can_hear(sup) and not private.can_hear(adm));
-  a0 := pg_temp.al(co, s, 'red', 'Roja sin nadie');
+  a0 := pg_temp.al(co, s, 'red', 'Roja sin nadie', p_kind => 'otro');
   r := pg_temp.t(r, 'U2 la roja sube de inmediato al administrador', (select case_state = 'escalated' and escalated_auto from public.alerts where id = a0));
   r := pg_temp.t(r, 'U3 el caso dice por qué subió',
     exists (select 1 from public.alert_messages m where m.alert_id = a0 and m.body like 'Ningún supervisor de este sitio tiene dónde recibir%'));
   r := pg_temp.t(r, 'U4 se puso aviso al supervisor, al administrador y a monitoreo', pg_temp.who(a0, 'true') = 'Admin,Admin,Monitoreo,Supervisor'
     or pg_temp.who(a0, 'true') = 'Admin,Monitoreo,Supervisor');
-  a5 := pg_temp.al(co, s_solo, 'orange', 'Naranja en sitio sin supervisor');
+  a5 := pg_temp.al(co, s_solo, 'orange', 'Naranja en sitio sin supervisor', p_kind => 'otro');
   r := pg_temp.t(r, 'U5 sitio sin supervisor y administración sin dónde recibir: sube también a monitoreo',
     (select case_state = 'escalated' from public.alerts where id = a5) and pg_temp.who(a5, 'true') like '%Monitoreo%');
 
   -- ══ 2. Con teléfono: no sube sola, y la roja se repite cada 5 min ══
   ses_sup := pg_temp.phone(sup, co);
   r := pg_temp.t(r, 'R1 con teléfono y sesión viva sí tiene dónde recibir', private.can_hear(sup));
-  a1 := pg_temp.al(co, s, 'red', 'Roja que se repite');
+  a1 := pg_temp.al(co, s, 'red', 'Roja que se repite', p_kind => 'otro');
   r := pg_temp.t(r, 'R2 nace abierta (no sube sola) y avisa solo al supervisor',
     (select case_state = 'open' from public.alerts where id = a1) and pg_temp.who(a1, 'true') = 'Supervisor');
   n := private.alarm_repeat_tick();
@@ -97,14 +97,12 @@ begin
   r := pg_temp.t(r, 'R7 los avisos repetidos reemplazan al anterior en el teléfono (misma llave de aviso)',
     (select count(distinct o.data ->> 'notice_key') from public.push_outbox o where o.subject_id = a1) = 1);
 
-  -- Sube por plazo (24 dic: un paso a la vez). Aquí monitoreo no tiene teléfono ni página abierta: ese paso se salta y
-  -- llega al administrador, y el caso lo dice. El orden completo está en una_alerta_no_se_calla_gratis.sql.
+  -- Pasa al administrador por plazo: desde ahí la repetición también le suena a él y a monitoreo
   update public.alerts set created_at = now() - interval '11 minutes' where id = a1;
   n := private.case_escalate_tick();
-  r := pg_temp.t(r, 'R8 a su plazo sube; monitoreo no tiene dónde recibir y pasa al administrador',
+  r := pg_temp.t(r, 'R8 a su plazo pasa al administrador y a monitoreo (texto de siempre)',
     (select case_state = 'escalated' from public.alerts where id = a1)
-    and exists (select 1 from public.alert_messages m where m.alert_id = a1
-                 and m.body = 'Supervisor sin responder: nadie se comprometió con hora en 5 minutos, y monitoreo no tiene dónde recibir el aviso. Pasó al administrador.')
+    and exists (select 1 from public.alert_messages m where m.alert_id = a1 and m.body like 'Supervisor sin responder: nadie atendió en 5 minutos.%')
     and pg_temp.who(a1, $q$o.dedupe_key like 'case_auto:%'$q$) = 'Admin,Monitoreo');
   n := private.alarm_repeat_tick();
   r := pg_temp.t(r, 'R9 subir cuenta como sonido: no repite en el mismo minuto', (select count(*) from public.push_outbox where subject_id = a1 and dedupe_key like 'alert_ring:%') = 2);
@@ -129,11 +127,11 @@ begin
   declare
     m1 uuid; m2 uuid;
   begin
-    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-    values (co, s, g, 'late_start', gen_random_uuid(), 'orange', 'El guarda no ha iniciado su turno', 'Sitio R: debía entrar')
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+    values (co, s, g, 'late_start', gen_random_uuid(), 'orange', 'El guarda no ha iniciado su turno', 'Sitio R: debía entrar', 'no_inicio_turno')
     returning id into m1;
-    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-    values (co, s, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'Sitio R: confirme si viene');
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+    values (co, s, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'Sitio R: confirme si viene', 'puesto_sigue_sin_guarda');
     r := pg_temp.t(r, 'M1 el segundo aviso del mismo hecho no crea otra alerta: sube la primera a roja',
       (select severity = 'red' and title = 'El puesto sigue sin guarda (30 min)' and case_state = 'open' from public.alerts where id = m1)
       and (select count(*) from public.alerts where site_id = s and source = 'late_start') = 1);
@@ -143,25 +141,25 @@ begin
       not exists (select 1 from public.push_outbox o where o.dedupe_key like 'case_up:%'));
     update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = m1;
     -- Sin nadie que reciba, la subida a roja pasa de inmediato a la administración
-    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'yellow', 'Aviso amarillo', 'x') returning id into m2;
-    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'x');
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'yellow', 'Aviso amarillo', 'x', 'viejo_inicio') returning id into m2;
+    insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+    values (co, s_solo, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'x', 'puesto_sigue_sin_guarda');
     r := pg_temp.t(r, 'M4 sube a roja sin nadie que reciba: pasa de inmediato a la administración',
       (select severity = 'red' and case_state = 'escalated' and escalated_auto from public.alerts where id = m2));
     update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = m2;
   end;
 
-  a2 := pg_temp.al(co, s, 'orange', 'Naranja');
+  a2 := pg_temp.al(co, s, 'orange', 'Naranja', p_kind => 'otro');
   perform pg_temp.ago(a2, 60);
   r := pg_temp.t(r, 'R14 una naranja no se repite', private.alarm_repeat_tick() = 0);
-  a3 := pg_temp.al(co, s, 'red', 'Roja de ayer');
+  a3 := pg_temp.al(co, s, 'red', 'Roja de ayer', p_kind => 'otro');
   update public.alerts set created_at = now() - interval '25 hours' where id = a3;
   perform pg_temp.ago(a3, 60);
   r := pg_temp.t(r, 'R15 una roja de más de 24 h no se repite', private.alarm_repeat_tick() = 0);
 
   -- El supervisor se queda sin teléfono con una roja abierta: en la siguiente repetición sube
-  a4 := pg_temp.al(co, s, 'red', 'Roja y el supervisor cierra sesión');
+  a4 := pg_temp.al(co, s, 'red', 'Roja y el supervisor cierra sesión', p_kind => 'otro');
   delete from auth.sessions where id = ses_sup;
   perform pg_temp.ago(a4, 6);
   n := private.alarm_repeat_tick();
@@ -186,7 +184,7 @@ begin
   r := pg_temp.t(r, 'W2 la franja sabe que este navegador suena', (public.my_push_status() ->> 'web_here')::boolean);
   reset role;
   r := pg_temp.t(r, 'W3 página abierta que suena sí cuenta', private.can_hear(sup));
-  a0 := pg_temp.al(co, s, 'red', 'Roja para la web');
+  a0 := pg_temp.al(co, s, 'red', 'Roja para la web', p_kind => 'otro');
   r := pg_temp.t(r, 'W4 con la página del supervisor sonando, la roja no sube sola', (select case_state = 'open' from public.alerts where id = a0));
   perform pg_temp.as_user(sup, ses_web);
   j := public.web_listen(true, false);

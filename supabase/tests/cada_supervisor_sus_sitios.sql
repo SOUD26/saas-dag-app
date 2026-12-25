@@ -28,11 +28,11 @@ begin
   return s;
 end $f$;
 -- Nace una alerta roja en el sitio (por la puerta de siempre: el disparador de avisos).
-create function pg_temp.roja(co uuid, s uuid, p_fuente text, p_titulo text) returns uuid language plpgsql as $f$
+create function pg_temp.roja(co uuid, s uuid, p_fuente text, p_titulo text, p_kind text) returns uuid language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, source, source_id, severity, title, detail)
-  values (v, co, s, p_fuente, gen_random_uuid(), 'red', p_titulo, 'Prueba de a quién le llega.');
+  insert into public.alerts (id, company_id, site_id, source, source_id, severity, title, detail, kind)
+  values (v, co, s, p_fuente, gen_random_uuid(), 'red', p_titulo, 'Prueba de a quién le llega.', p_kind);
   return v;
 end $f$;
 -- ¿A quién se le mandó algo de esta alerta? (nombres, en orden)
@@ -76,11 +76,11 @@ begin
   sd := pg_temp.sitio(co, 'Sitio del sin telefono', mudo);
 
   -- ===== Cada tipo de alerta de un sitio: solo al supervisor de ese sitio =====
-  for c in select * from (values ('relief', 'Puesto sin guarda'), ('late_start', 'El guarda no ha iniciado su turno'),
-                                 ('presence', 'Sin señales del guarda'), ('round', 'Ronda no realizada'),
-                                 ('photo', 'Foto no enviada'), ('verification', 'Verificación fallida'),
-                                 ('other', 'Novedad marcada como incidente')) x(fuente, titulo) loop
-    a := pg_temp.roja(co, sa, c.fuente, c.titulo);
+  for c in select * from (values ('relief', 'Puesto sin guarda', 'puesto_sin_guarda'), ('late_start', 'El guarda no ha iniciado su turno', 'no_inicio_turno'),
+                                 ('presence', 'Sin señales del guarda', 'sin_senales'), ('round', 'Ronda no realizada', 'otro'),
+                                 ('photo', 'Foto no enviada', 'vieja_foto'), ('verification', 'Verificación fallida', 'vieja_verificacion'),
+                                 ('other', 'Novedad marcada como incidente', 'otro')) x(fuente, titulo, hecho) loop
+    a := pg_temp.roja(co, sa, c.fuente, c.titulo, c.hecho);
     v := pg_temp.avisados(a);
     r := pg_temp.t(r, 'A1 ' || c.titulo || ': el aviso al nacer va solo a Ana (fue a: ' || v || ')', v = 'Ana');
     v := pg_temp.la_ven(a, ana, beto, mudo, ajeno, g, mon, adm);
@@ -99,7 +99,7 @@ begin
   r := pg_temp.t(r, 'A4 caso subido: suena a Ana, administración y monitoreo, no a Beto (fue a: ' || v || ')', v = 'Admin, Ana, Monitoreo');
 
   -- ===== Alguien va en camino: deja de repetirse para todos =====
-  a := pg_temp.roja(co, sa, 'relief', 'Puesto sin guarda');
+  a := pg_temp.roja(co, sa, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   r := pg_temp.t(r, 'A5a una roja sin atender se repite', (select private.alarm_repeats(x) from public.alerts x where x.id = a));
   update public.alerts set severity = 'yellow', cover_state = 'en_camino', cover_name = 'Pedro' where id = a;
   r := pg_temp.t(r, 'A5b con alguien en camino deja de repetirse', not (select private.alarm_repeats(x) from public.alerts x where x.id = a));
@@ -107,19 +107,17 @@ begin
   r := pg_temp.t(r, 'A5c si no llega, vuelve a repetirse', (select private.alarm_repeats(x) from public.alerts x where x.id = a));
 
   -- ===== Sitio sin supervisor asignado: a la administración, no a los supervisores de otros sitios =====
-  a := pg_temp.roja(co, sc, 'relief', 'Puesto sin guarda');
+  a := pg_temp.roja(co, sc, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   v := pg_temp.avisados(a);
-  -- 24 dic: primero monitoreo; a la administración le suena solo si monitoreo tampoco se compromete.
-  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va primero a monitoreo, no a la administración (fue a: ' || v || ')',
-    v = 'Monitoreo' and (select x.case_state = 'open' and x.monitor_at is not null from public.alerts x where x.id = a));
+  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va a la administración (fue a: ' || v || ')', v = 'Admin');
   v := pg_temp.la_ven(a, ana, beto, mudo, mon, adm);
   r := pg_temp.t(r, 'B2 sitio sin supervisor: ningún supervisor ve la fila (la ven: ' || v || ')', v = 'Monitoreo, Admin');
 
   -- ===== El supervisor asignado no tiene dónde recibir el aviso: sube de inmediato =====
-  a := pg_temp.roja(co, sd, 'relief', 'Puesto sin guarda');
+  a := pg_temp.roja(co, sd, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   v := pg_temp.avisados(a);
-  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: pasa de inmediato a monitoreo, todavía no a la administración (fue a: ' || v || ')',
-    (select x.case_state = 'open' and x.monitor_at is not null from public.alerts x where x.id = a) and v not like '%Admin%' and v like '%Monitoreo%'
+  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: pasa de inmediato a administración y monitoreo (fue a: ' || v || ')',
+    (select x.case_state from public.alerts x where x.id = a) = 'escalated' and v like '%Admin%' and v like '%Monitoreo%'
     and v not like '%Ana%' and v not like '%Beto%');
 
   -- ===== Pánico de un guarda en un sitio: supervisores de ESE sitio y monitoreo =====

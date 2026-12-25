@@ -2,18 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../util/clock.dart';
 import '../widgets/load_state.dart';
-import 'muestra.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
+import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_ronda.dart';
 
-/// Lo que la ficha de un guarda de verdad todavía no trae.
-const kLoQueNoTrae = 'Esta vista todavía no trae su batería, sus faltas, sus documentos ni las fotos de sus incidentes.';
-
-/// "Sin reportes" solo se dice con el dato confirmado.
-String? reporteDe(VistaEstado e, GuardaVista g) =>
-    e.ficha.reportes[g.id]?.texto ?? (e.cargaFicha.good ? ReporteVista.sinReporte : null);
+/// Lo que la ficha de un guarda todavía no trae.
+const kLoQueNoTrae = 'Esta vista todavía no trae sus faltas, sus documentos ni las fotos de sus incidentes.';
 
 /// El encabezado de una ficha: imagen, nombre y dos líneas.
 class _Encabezado extends StatelessWidget {
@@ -53,13 +50,13 @@ class FichaGuarda extends StatelessWidget {
   Widget build(BuildContext context) {
     final e = estado, g = e.guarda, s = e.sitio;
     if (s == null) return const SizedBox.shrink();
-    final p = g == null ? null : e.persona(g.id);
+    final m = g == null ? null : s.muestraDe(g);
     return ListView(
       key: ValueKey('guarda-${e.guardaElegido}'),
       physics: const ClampingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(orilla, 8, orilla, 16),
       children: [
-        Transform.translate(offset: const Offset(-6, 0), child: Volver(e.corto(s), () => e.elegirGuarda(null))),
+        Transform.translate(offset: const Offset(-6, 0), child: Volver(s.nombre, () => e.elegirGuarda(null))),
         if (e.carga.failed) StaleStrip.card(since: e.carga.at, onRetry: e.cargar),
         if (g == null)
           const Padding(padding: EdgeInsets.only(top: 16), child: NoneText('Ya no está de turno en este sitio.'))
@@ -68,88 +65,112 @@ class FichaGuarda extends StatelessWidget {
             RetratoDe(e, g, grande: true),
             g.nombre,
             donde: '${g.puesto}, ${s.nombre}',
-            detalle: p?.desde ?? (g.desde == null ? null : 'De turno desde ${fmtWhen(g.desde!)}'),
+            detalle: g.desde == null
+                ? null
+                : '${m?.aviso != null || e.estaFuera(g) ? 'En turno' : 'En su puesto'} desde ${fmtWhen(g.desde!)}',
           ),
-          if (p != null) ..._delEjemplo(g, p) else ..._deVerdad(e, g),
+          ..._datos(e, s, g, m),
         ],
       ],
     );
   }
 
-  static List<Widget> _delEjemplo(GuardaVista g, MuestraPersona p) => [
-        if (p.aviso case final a?)
-          Container(
-            margin: const EdgeInsets.only(bottom: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(color: const Color(0xFFF58A1F), borderRadius: BorderRadius.circular(14)),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(color: Color(0xFF1D1206), fontSize: 15, height: 1.3),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a.titulo, style: const TextStyle(fontSize: 21, height: 1.1, fontWeight: FontWeight.w700, letterSpacing: -.42)),
-                const SizedBox(height: 5),
-                Text(a.detalle),
-                const SizedBox(height: 5),
-                Text(a.falta, style: const TextStyle(fontWeight: FontWeight.w700)),
-              ]),
-            ),
-          ),
-        if (p.nota != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: Text(p.nota!, style: kNota)),
-        Dato('Dónde está', p.donde),
-        Dato('Horario de hoy', horario(g, fmtWhen)!),
-        Dato('Lo releva', '${g.relevo}, ${fmtWhen(g.relevoEmpieza!)}'),
-        Dato('Última señal', p.senal),
-        Dato('Batería', '${p.bateria} %'),
-        Dato('Cámara que lo ve', p.camara, etiqueta: 'nuevo'),
-        Dato('Faltas este mes', p.faltas == 0 ? 'Ninguna' : '${p.faltas}', etiqueta: 'ya se guarda'),
-        Dato('Documentos', p.documentos, etiqueta: 'ya se guarda'),
-        Parte('Recorrido de su puesto', [
-          Text(p.recorrido ?? 'Este puesto no tiene recorrido.', style: kApagadoEstilo),
-          if (p.recorrido != null) const SizedBox(height: 8),
-          for (final (i, (nombre, detalle)) in p.puntos.indexed)
-            Renglon(
-              alto: 52,
-              antes: Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF59636E), width: 2.5)),
-                child: Text('${i + 1}', style: const TextStyle(color: kTinta, fontSize: 14, height: 1, fontWeight: FontWeight.w700)),
-              ),
-              nombre: nombre,
-              detalle: detalle,
-            ),
-        ]),
-        Parte('Incidentes que reportó hoy', [
-          for (final i in p.incidentes)
-            RenglonHora(i.hora, i.texto, i.cliente ? 'Lo ve el cliente' : 'Solo la empresa', apagado: true, fuerte: false),
-          if (p.incidentes.isEmpty) const NoneText('Ninguno.', style: kApagadoEstilo),
-        ]),
-      ];
+  /// Dónde dice su teléfono que está. La base solo sabe si es dentro o fuera del sitio.
+  static String _donde(ReporteVista? r) => switch (r) {
+        null => ReporteVista.sinReporte,
+        ReporteVista(fuera: true, :final metros) => 'Fuera del sitio${metros == null ? '' : ', a $metros m del centro'}',
+        ReporteVista(dentro: true) => 'Dentro del sitio',
+        _ => 'Sin ubicación',
+      };
 
-  static List<Widget> _deVerdad(VistaEstado e, GuardaVista g) {
-    final leidas = e.ficha.leidasDe(g.id), reporte = reporteDe(e, g), turno = horario(g, fmtWhen);
+  static List<Widget> _datos(VistaEstado e, SitioVista s, GuardaVista g, PuestoDeMuestra? m) {
+    final r = e.ficha.reportes[g.id], sabido = r != null || e.confirmada(ParteFicha.reportes), turno = horario(g), modelo = s.modelo, a = m?.aviso;
     return [
-      if (avisoDeFoto(e, g) case final a?) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(a, style: kChico)),
+      if (a != null) _CajaAviso(a, e.ahora()),
+      // El dibujo de muestra está en lugar de su foto: no se le pide a nadie que la suba.
+      if (avisoDeFoto(e, g) case final texto? when m == null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(texto, style: kChico)),
       if (g.cubriendo) Dato('Cubre', g.cubreA ?? 'El puesto'),
-      if (turno != null) Dato('Horario', turno),
-      if (g.relevo != null) Dato('Lo releva', '${g.relevo}${g.relevoEmpieza == null ? '' : ', ${fmtWhen(g.relevoEmpieza!)}'}'),
-      if (reporte != null) Linea(alto: 0, child: Text(reporte, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45))),
+      if (a != null) Dato('Dónde está', '${a.donde} (de muestra)') else if (sabido) Dato('Dónde está', _donde(r)),
+      if (turno != null) Dato('Horario de hoy', turno),
+      if (g.relevo != null) Dato('Lo releva', '${g.relevo}${g.relevoEmpieza == null ? '' : ', ${cuando(g.relevoEmpieza!)}'}'),
+      if (r?.hora case final h?) Dato('Última señal', haceCuanto(h, e.ahora())),
+      if (r?.bateria case final b?) Dato('Batería', '$b %${r!.cargando ? ', cargando' : ''}'),
+      if (modelo != null)
+        Dato('Cámara que lo ve', modelo.conCamaras ? (a == null && !e.estaFuera(g) ? modelo.camaraDe(g.puesto) : null) ?? 'Ninguna' : modelo.sinCamaras ? 'Ninguna' : 'Sin marcar', etiqueta: 'nuevo'),
+      if (m != null) ...[
+        Dato('Faltas este mes', m.faltas == 0 ? 'Ninguna' : '${m.faltas}', etiqueta: 'ya se guarda'),
+        Dato('Documentos', m.documentos, etiqueta: 'ya se guarda'),
+      ],
       FranjaFicha(e),
+      if (modelo != null) _recorrido(e, g, modelo) else _ronda(e, g),
       Incidentes(e, guarda: g.id, key: ValueKey('incidentes-${g.id}')),
-      Parte('Su ronda, últimas 24 horas', [
-        if (e.quien?.esMonitoreo ?? false)
-          const Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)
-        else if (leidas.isEmpty)
-          LoadScope(good: e.cargaFicha.good, child: const NoneText('No ha leído ningún punto.'))
-        else
-          for (final l in leidas) RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!), l.nombre, null, apagado: true, fuerte: false),
-      ]),
-      const Parte('Lo que falta', [Text(kLoQueNoTrae, style: kChico)]),
+      if (m != null) SonDeMuestra(['faltas', 'documentos', if (a != null) 'aviso']) else const Parte('Lo que falta', [Text(kLoQueNoTrae, style: kChico)]),
+      BotonRonda(e, g),
     ];
+  }
+
+  /// Los puntos de ronda de su puesto, en su orden, con el camino que da el modelo.
+  static Widget _recorrido(VistaEstado e, GuardaVista g, ModeloSitio modelo) {
+    final puntos = e.ficha.puntosDe(g), camino = modelo.recorridos[g.puesto];
+    return Parte('Recorrido de su puesto', [
+      if (e.ficha.rondas == null) const LoadScope(good: false, child: NoneText('Este puesto no tiene recorrido.', style: kApagadoEstilo)),
+      AvisosDeRonda(e, g),
+      if (puntos.isNotEmpty) ...[
+        Text(camino?.texto ?? '${puntos.length} punto${puntos.length == 1 ? '' : 's'}', style: kChico),
+        const SizedBox(height: 8),
+      ],
+      for (final (i, p) in puntos.indexed)
+        Renglon(
+          alto: 52,
+          antes: Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF59636E), width: 2.5)),
+            child: Text('${i + 1}', style: const TextStyle(color: kTinta, fontSize: 16, height: 1)),
+          ),
+          nombre: p.nombre,
+          detalle: p.conLugar ? '${p.lat!.toStringAsFixed(5)}, ${p.lng!.toStringAsFixed(5)}' : 'Sin ubicación guardada',
+        ),
+    ]);
+  }
+
+  static Widget _ronda(VistaEstado e, GuardaVista g) {
+    final leidas = e.ficha.leidasDe(g.id), avisos = avisosDeRonda(e, g);
+    return Parte('Su ronda, últimas 24 horas', [
+      AvisosDeRonda(e, g),
+      if (leidas.isEmpty && avisos.isEmpty)
+        LoadScope(good: e.confirmada(ParteFicha.ronda), child: const NoneText('No ha leído ningún punto.'))
+      else
+        for (final l in leidas) RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!), l.nombre, null, apagado: true, fuerte: false),
+    ]);
   }
 }
 
-/// Una entrada o una cámara. Solo el ejemplo tiene.
+/// Un aviso inventado, con lo que falta hacer.
+class _CajaAviso extends StatelessWidget {
+  const _CajaAviso(this.a, this.ahora);
+  final AvisoDeMuestra a;
+  final DateTime ahora;
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(color: const Color(0xFFF58A1F), borderRadius: BorderRadius.circular(14)),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: Color(0xFF1D1206), fontSize: 15, height: 1.3),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${a.titulo} (de muestra)', style: const TextStyle(fontSize: 21, height: 1.1, fontWeight: FontWeight.w700, letterSpacing: -.42)),
+            const SizedBox(height: 5),
+            Text('Desde las ${timeOf(ahora.subtract(Duration(minutes: a.minutos)))}. ${a.detalle}'),
+            const SizedBox(height: 5),
+            Text(a.falta, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      );
+}
+
+/// Una entrada o una cámara del modelo del sitio.
 class FichaDeMarca extends StatelessWidget {
   const FichaDeMarca({super.key, required this.estado, this.orilla = 18});
   final VistaEstado estado;
@@ -157,7 +178,7 @@ class FichaDeMarca extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final e = estado, s = e.sitio, m = e.muestraSitio?.marcas.elementAtOrNull(e.marca ?? -1);
+    final e = estado, s = e.sitio, m = s?.modelo?.marcas.elementAtOrNull(e.marca ?? -1);
     if (s == null || m == null) return const SizedBox.shrink();
     final camara = m.tipo == TipoMarca.camara;
     return ListView(
@@ -165,9 +186,9 @@ class FichaDeMarca extends StatelessWidget {
       physics: const ClampingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(orilla, 8, orilla, 16),
       children: [
-        Transform.translate(offset: const Offset(-6, 0), child: Volver(e.corto(s), () => e.elegirMarca(null))),
+        Transform.translate(offset: const Offset(-6, 0), child: Volver(s.nombre, () => e.elegirMarca(null))),
         _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
-        Dato(camara ? 'Alcanza a ver' : 'Cámara que la ve', m.ve, etiqueta: 'nuevo'),
+        Dato(camara ? 'Alcanza a ver' : 'Cámara que la ve', m.ve.isEmpty ? 'Ninguna' : m.ve.join(', '), etiqueta: 'nuevo'),
         if (camara) ...[
           const Dato('Video', 'No conectado'),
           const Padding(

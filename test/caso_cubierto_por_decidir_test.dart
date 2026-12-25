@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:saas_dag_app/alerts/alert_card.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 
 import 'support/fake_supabase.dart';
@@ -14,7 +13,7 @@ void main() {
     await FakeSupabase.signIn();
   });
 
-  Future<void> open(WidgetTester t, String? cover, {String title = 'Puesto sin guarda', Map<String, dynamic>? card}) async {
+  Future<void> open(WidgetTester t, String? cover) async {
     final at = DateTime.now().toUtc().toIso8601String();
     FakeSupabase.answers.addAll({
       'profiles': [
@@ -22,9 +21,9 @@ void main() {
       ],
       'alerts': [
         {
-          'id': 'a1', 'guard_id': 'g1', 'source': 'relief', 'title': title, 'created_at': at, 'case_no': 7,
+          'id': 'a1', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
           'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': at, 'reopen_count': 0, 'alert_admin_only': false,
-          'review_pending': true, 'suggested_fault': 'off_site', 'cover_state': cover, 'alert_card': card,
+          'review_pending': true, 'suggested_fault': 'off_site', 'cover_state': cover,
         },
       ],
     });
@@ -55,20 +54,5 @@ void main() {
     await open(t, null);
     expect(hint, findsNothing);
     await close(t);
-    await open(t, null, card: const {'group': 'actuar_ya', 'color': 'rojo'});
-    expect(hint, findsNothing);
-    await close(t);
-  });
-
-  // F12: "Guarda fuera del puesto" ya pasada al administrador; lo urgente sigue en "Puesto sin guarda" y aquí solo falta decidir.
-  testWidgets('la del guarda, subida y por decidir: ofrece la falta aunque nadie cubra', (t) async {
-    await open(t, null, title: 'Guarda fuera del puesto', card: const {'group': 'por_decidir', 'color': 'naranja'});
-    expect(hint, findsOneWidget);
-    await close(t);
-  });
-
-  test('"Por decidir" no dice que el guarda llegó: puede que el puesto siga vacío', () {
-    expect(kDecideHint, isNot(contains('llegó')));
-    expect(kDecideHint, contains('Decida si fue falta o justifíquela'));
   });
 }

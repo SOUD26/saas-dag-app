@@ -244,10 +244,10 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     };
     final created = DateTime.tryParse(a['created_at'] as String? ?? '');
     final first = DateTime.tryParse(a['first_response_at'] as String? ?? '');
-    String resp = 'Nadie respondió';
+    String resp = 'Sin atender';
     if (first != null && created != null) {
       final m = first.difference(created).inMinutes;
-      resp = 'Primera respuesta en ${m < 1 ? 'menos de 1 min' : '$m min'}: ${roleLabel(a['first_response_role'] as String?)} ${a['first_response_name'] ?? ''}';
+      resp = 'Atendida en ${m < 1 ? 'menos de 1 min' : '$m min'} por ${roleLabel(a['first_response_role'] as String?)} ${a['first_response_name'] ?? ''}';
     }
     final site = a['site_name'] as String?;
     return Card(

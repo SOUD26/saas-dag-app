@@ -76,8 +76,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'P3g los intentos fallidos no dejaron nada',
     (select count(*) from public.phone_grants where company_id = c1) = 0
-    -- sitio sin supervisor ni monitoreo: la alerta nace con el administrador (un paso sin nadie se salta); sigue sin cerrar
-    and (select case_state from public.alerts where id = al1) = 'escalated');
+    and (select case_state from public.alerts where id = al1) = 'open');
 
   -- 2 veces.
   perform pg_temp.as_user(u_admin);
@@ -145,8 +144,8 @@ begin
   reset role;
 
   -- Rechazar.
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (c1, s1, u_guard, 'other', gen_random_uuid(), 'orange', 'Registro no aceptado: Inicio de turno', 'Motivo: teléfono no registrado')
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (c1, s1, u_guard, 'other', gen_random_uuid(), 'orange', 'Registro no aceptado: Inicio de turno', 'Motivo: teléfono no registrado', 'registro_no_aceptado')
   returning id into al4;
   perform pg_temp.as_user(u_admin);
   perform public.phone_grant_decide(al4, 'reject', 1, 'no lo conozco');
