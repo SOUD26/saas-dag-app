@@ -9,6 +9,7 @@ G1, G2 y G3 tienen otra causa: la aprobación se daba por buena sin mirar **de q
 - A qué PR se le pide diseño, y si la aprobación vale: `ci/barrera/diseno_aprobado.py`.
 - Qué objetos toca una migración: `.github/scripts/candado-objetos.py` (ya existe, lo usa el candado de Condominios). Único lector.
 
+## Cómo decide
 **1. A quién se le pide (al revés que antes).** A todo PR que toque `supabase/`, `android/` o `lib/`. Quedan libres solo:
 - pruebas y documentos (lista `FUERA`, la que ya usa la descripción) y el tema de colores `lib/theme.dart`;
 - el PR **sin migración** cuya "Función dueña" dice solo "Ninguna: motivo" (textos, aspecto). Que sea verdad lo mira el revisor.
