@@ -126,6 +126,14 @@ jobs:
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -v pw="$STG_TEST_PASSWORD" -f supabase/staging/seed.sql
 
+      # Cuentas fáciles para mirar (empresa Demo, solo staging). Si falla sale el error en la corrida, pero no frena la
+      # publicación en la real: no es una migración fallida.
+      - name: Empresa Demo (solo staging)
+        continue-on-error: true
+        env:
+          DEMO_PASSWORD: ${{ secrets.STAGING_DEMO_PASSWORD }}
+        run: bash ci/sembrar-demo-staging.sh
+
   comparar:
     # Corrida suelta por push a la rama de trabajo (accion vacía): aplica y luego compara.
     # Desde build.yml: solo con accion 'comparar' (ya con la real migrada).

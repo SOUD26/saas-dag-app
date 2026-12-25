@@ -1,0 +1,98 @@
+-- SOLO STAGING (nunca va en supabase/migrations, no se aplica a la base real).
+-- Empresa "Demo" para que Isaac entre a mirar con usuarios fáciles: una cuenta por rol, todas con la misma clave.
+--   admin@demo.test, supervisor@demo.test, monitoreo@demo.test, cliente@demo.test, y el guarda: empresa DEMO, usuario guarda.
+-- Sin súper admin A PROPÓSITO: una clave fácil en una dirección pública no puede abrir todas las empresas.
+-- Todo es inventado; los sitios caen en lugares públicos de Ciudad de Guatemala.
+-- La clave llega por variable (psql -v pw=...) desde el secreto STAGING_DEMO_PASSWORD: no está escrita aquí.
+-- Se corre con cada publicación. Lo que ya existe no se pisa (Isaac puede mover un sitio o cambiar un nombre), salvo la
+-- clave, que siempre queda como diga el secreto.
+-- Prueba: supabase/tests/demo_staging.sql (se crea, no se repite y no ve ni toca otra empresa).
+select set_config('demo.pw', :'pw', false) \gset
+
+do $$
+declare
+  cid constant uuid := 'de300000-0000-4000-8000-000000000001';
+  cliente constant uuid := 'de300000-0000-4000-8000-000000000002';
+  v_pw constant text := current_setting('demo.pw', true);
+  v_lat constant double precision := 14.6418;
+  v_lng constant double precision := -90.5133;
+  u record;
+begin
+  if coalesce(length(v_pw), 0) < 6 then
+    raise exception 'Falta la clave de la empresa Demo (secreto STAGING_DEMO_PASSWORD, mínimo 6 caracteres)';
+  end if;
+
+  insert into public.companies (id, name, code, time_format, country_code)
+  values (cid, 'Demo', 'DEMO', '12h', 'GT') on conflict (id) do nothing;
+  insert into public.company_modules (company_id, module, enabled)
+  select cid, m, true from unnest(array['turnos', 'alertas', 'panico', 'fotos', 'monitoreo', 'ingresos', 'rondas']) m
+  on conflict (company_id, module) do nothing;
+  insert into public.clients (id, company_id, name) values (cliente, cid, 'Cliente Demo') on conflict (id) do nothing;
+
+  insert into public.sites (id, company_id, client_id, name, address, lat, lng, radius_m) values
+    ('de300000-0000-4000-8000-000000000011', cid, cliente, 'Residencial Demo', 'Dirección inventada 1', v_lat, v_lng, 120),
+    ('de300000-0000-4000-8000-000000000012', cid, null, 'Bodegas Demo', 'Dirección inventada 2', v_lat + 0.0060, v_lng + 0.0050, 100),
+    ('de300000-0000-4000-8000-000000000013', cid, null, 'Oficinas Demo', 'Dirección inventada 3', v_lat - 0.0062, v_lng - 0.0058, 80)
+  on conflict (id) do nothing;
+
+  -- De día: los relojes del staging se prenden de madrugada para las pruebas automáticas, y un puesto de 24 horas sin
+  -- guarda le sonaría a esa hora a quien tenga abierta una cuenta Demo.
+  insert into public.site_posts (id, company_id, site_id, name, cover_from, cover_to, shift_hours, sort_order) values
+    ('de300000-0000-4000-8000-000000000021', cid, 'de300000-0000-4000-8000-000000000011', 'Garita principal', '07:00', '19:00', 12, 0),
+    ('de300000-0000-4000-8000-000000000022', cid, 'de300000-0000-4000-8000-000000000011', 'Recorrido', '07:00', '19:00', 12, 1),
+    ('de300000-0000-4000-8000-000000000023', cid, 'de300000-0000-4000-8000-000000000012', 'Portón', '07:00', '19:00', 12, 0),
+    ('de300000-0000-4000-8000-000000000024', cid, 'de300000-0000-4000-8000-000000000013', 'Recepción', '07:00', '19:00', 12, 0)
+  on conflict (id) do nothing;
+  insert into public.patrol_points (id, company_id, site_id, name, code, sort_order, lat, lng, located_at)
+  select p.id, cid, 'de300000-0000-4000-8000-000000000011', p.nombre, private.patrol_new_code(), p.n, v_lat + p.dlat, v_lng + p.dlng, now()
+    from (values
+      ('de300000-0000-4000-8000-000000000031'::uuid, 'Entrada',        0,  0.0006,  0.0000),
+      ('de300000-0000-4000-8000-000000000032'::uuid, 'Parqueo',        1,  0.0002,  0.0006),
+      ('de300000-0000-4000-8000-000000000033'::uuid, 'Muro del fondo', 2, -0.0006,  0.0003),
+      ('de300000-0000-4000-8000-000000000034'::uuid, 'Área verde',     3, -0.0002, -0.0006)) p(id, nombre, n, dlat, dlng)
+  on conflict (id) do nothing;
+  -- Números de prueba, los mismos que usa la empresa de las pruebas automáticas.
+  insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone)
+  select cid, s.id, k.kind, k.label, k.phone
+    from public.sites s
+   cross join (values ('police', 'Policía de prueba', '110'), ('fire', 'Bomberos de prueba', '122')) k(kind, label, phone)
+   where s.company_id = cid
+     and not exists (select 1 from public.site_emergency_numbers e where e.site_id = s.id and e.kind = k.kind);
+
+  for u in
+    select * from (values
+      ('de300000-0000-4000-8000-000000000041'::uuid, 'company_admin', 'Admin Demo',      'admin@demo.test',              null::uuid, null),
+      ('de300000-0000-4000-8000-000000000042'::uuid, 'supervisor',    'Supervisor Demo', 'supervisor@demo.test',         null,       null),
+      ('de300000-0000-4000-8000-000000000043'::uuid, 'monitoreo',     'Monitoreo Demo',  'monitoreo@demo.test',          null,       null),
+      ('de300000-0000-4000-8000-000000000044'::uuid, 'client',        'Cliente Demo',    'cliente@demo.test',            cliente,    null),
+      ('de300000-0000-4000-8000-000000000045'::uuid, 'guard',         'Guarda Demo',     'guarda@demo.guardas.invalid',  null,       'guarda')
+    ) t(id, rol, nombre, correo, cliente_id, usuario)
+  loop
+    insert into auth.users (
+      instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change)
+    values (
+      '00000000-0000-0000-0000-000000000000', u.id, 'authenticated', 'authenticated', u.correo,
+      extensions.crypt(v_pw, extensions.gen_salt('bf')), now(),
+      '{"provider":"email","providers":["email"]}', '{}', now(), now(), '', '', '', '')
+    on conflict (id) do nothing;
+    update auth.users set encrypted_password = extensions.crypt(v_pw, extensions.gen_salt('bf')), updated_at = now()
+     where id = u.id and encrypted_password is distinct from extensions.crypt(v_pw, encrypted_password);
+    insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+    select gen_random_uuid(), u.id, u.id::text, 'email',
+           jsonb_build_object('sub', u.id::text, 'email', u.correo, 'email_verified', true), now(), now(), now()
+     where not exists (select 1 from auth.identities i where i.user_id = u.id);
+    insert into public.profiles (id, company_id, client_id, role, full_name, email, username)
+    values (u.id, cid, u.cliente_id, u.rol::public.app_role, u.nombre, case when u.rol <> 'guard' then u.correo end, u.usuario)
+    on conflict (id) do nothing;
+  end loop;
+
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id)
+  select 'de300000-0000-4000-8000-000000000042', s.id, cid from public.sites s where s.company_id = cid
+  on conflict do nothing;
+  insert into public.guard_sites (guard_id, site_id, company_id, post_id)
+  values ('de300000-0000-4000-8000-000000000045', 'de300000-0000-4000-8000-000000000011', cid, 'de300000-0000-4000-8000-000000000021')
+  on conflict do nothing;
+  raise notice 'Empresa Demo lista (3 sitios, 5 cuentas)';
+end $$;
