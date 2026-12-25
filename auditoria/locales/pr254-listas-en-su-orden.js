@@ -51,7 +51,13 @@ module.exports = async (aud) => {
         await abrir(adm, CONFIG, /^Datos del sitio y asignar guardas/);
         // Los nombres van en casillas de texto y la web no los deja leer: el orden del editor se mira en la captura.
         await aud.captura(adm, `254-1-editor-vez-${vez}`);
-        await ui.tap(adm, /^Guardar cambios/, { wait: 6000 });
+        // El botón va fijo sobre la lista: se toca por su lugar, porque el texto de la página lo da por tapado.
+        const b0 = await adm.page.evaluate(() => { const e = [...document.querySelectorAll('flt-semantics[role=button]')].find((x) => /^Guardar cambios$/.test(x.textContent.trim())); const r = e && e.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+        if (!b0) throw new Error('no está el botón "Guardar cambios"');
+        const guardo = adm.page.waitForResponse((r) => /\/rpc\/save_site(\?|$)/.test(r.url()), { timeout: 30000 });
+        await adm.page.mouse.click(b0.x, b0.y);
+        const resp = await guardo; if (!resp.ok()) throw new Error(`guardar respondió ${resp.status()}`);
+        await dormir(4000);
         await abrir(adm, PERSONAL, /^Puestos/);
         const r = await iguales(adm, 'Puestos', PUESTOS);
         const b = enBase('site_posts', 'name'); if (b.join('|') !== PUESTOS.join('|')) throw new Error(`en la base quedó ${b.join(', ')}`);
