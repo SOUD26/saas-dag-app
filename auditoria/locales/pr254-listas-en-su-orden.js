@@ -35,30 +35,31 @@ module.exports = async (aud) => {
     return vistos.join(', ');
   };
   const abrirSitio = async (p) => { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 5000 }); };
-  const abrir = async (p, fila) => { await abrirSitio(p); await ui.tap(p, fila, { wait: 4000 }); };
+  const abrir = async (p, pestana, fila) => { await abrirSitio(p); await ui.tap(p, pestana, { wait: 1500 }); await ui.tap(p, fila, { wait: 4000 }); };
+  const PERSONAL = /^Personal y puestos/, REGISTROS = /^Registros/, CONFIG = /^Configuración/;
   try {
     const adm = await aud.entrar('company_admin');
     await adm.page.setViewportSize({ width: 1280, height: 2600 }); // la lista entera a la vista, sin deslizar
     aud.anota(`  - ${(await ui.text(adm)).match(/build \d+[^\n]*|v\d+\.\d+[^\n]*/i)?.[0] || 'la pantalla de inicio no dice la versión'}`);
 
     await paso('254-1a Puestos del sitio, antes de guardar: en el orden en que se crearon', [adm], async () => {
-      await abrir(adm, /^Puestos/);
+      await abrir(adm, PERSONAL, /^Puestos/);
       return iguales(adm, 'Puestos', PUESTOS);
     });
     for (const vez of [1, 2]) {
-      await paso(`254-1b Editar el sitio y guardar sin cambiar nada (vez ${vez}): el orden sigue igual en pantalla y en la base`, [adm], async () => {
-        await abrir(adm, /^Datos del sitio y asignar guardas/);
+      await paso(`254-1b${vez} Guardar sin cambiar nada, vez ${vez}: el orden sigue igual en pantalla y en la base`, [adm], async () => {
+        await abrir(adm, CONFIG, /^Datos del sitio y asignar guardas/);
         await iguales(adm, 'Editor del sitio', PUESTOS);
         await aud.captura(adm, `254-1-editor-vez-${vez}`);
         await ui.tap(adm, /^Guardar cambios/, { wait: 6000 });
-        await abrir(adm, /^Puestos/);
+        await abrir(adm, PERSONAL, /^Puestos/);
         const r = await iguales(adm, 'Puestos', PUESTOS);
         const b = enBase('site_posts', 'name'); if (b.join('|') !== PUESTOS.join('|')) throw new Error(`en la base quedó ${b.join(', ')}`);
         return r;
       });
     }
 
-    const abrirRondas = async () => { await abrir(adm, /^Rondas/); await ui.tapText(adm, /puntos|Sin configurar|Apagad|Cada \d/i, { wait: 4000 }); };
+    const abrirRondas = async () => { await abrir(adm, REGISTROS, /^Rondas/); await ui.tapText(adm, /puntos|Sin configurar|Apagad|Cada \d/i, { wait: 4000 }); };
     await paso('254-2a Puntos de ronda, antes: en su orden', [adm], async () => { await abrirRondas(); return iguales(adm, 'Puntos', PUNTOS); });
     await paso('254-2b Desactivar "Punto Bodega": los demás no se mueven, ni en pantalla ni en la base', [adm], async () => {
       const cual = await adm.page.evaluate(() => {
@@ -77,10 +78,10 @@ module.exports = async (aud) => {
       await abrirRondas(); return iguales(adm, 'Puntos', PUNTOS);
     });
 
-    await paso('254-3a Números de emergencia, antes: en el orden de la empresa', [adm], async () => { await abrir(adm, /^Números de emergencia/); return iguales(adm, 'Números', NUMEROS); });
+    await paso('254-3a Números de emergencia, antes: en el orden de la empresa', [adm], async () => { await abrir(adm, CONFIG, /^Números de emergencia/); return iguales(adm, 'Números', NUMEROS); });
     await paso('254-3b Editar los números y guardar sin cambiar nada: siguen en su orden', [adm], async () => {
       await ui.tap(adm, /^Editar$/, { wait: 2500 }); await ui.tap(adm, /^Guardar$/, { wait: 5000 });
-      await abrir(adm, /^Números de emergencia/); await iguales(adm, 'Números', NUMEROS);
+      await abrir(adm, CONFIG, /^Números de emergencia/); await iguales(adm, 'Números', NUMEROS);
       const b = enBase('site_emergency_numbers', 'label'); if (b.join('|') !== NUMEROS.join('|')) throw new Error(`en la base quedó ${b.join(', ')}`);
       return b.join(', ');
     });

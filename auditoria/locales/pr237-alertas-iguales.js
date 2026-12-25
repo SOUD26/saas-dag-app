@@ -18,9 +18,10 @@ module.exports = async (aud) => {
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor'), mon = await aud.entrar('monitoreo');
     for (const p of [adm, sup, mon]) { await p.page.setViewportSize({ width: 1280, height: 1500 }); await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {}); }
     let a;
+    // Tolerancia 0: con la de siempre nace antes "Puesto sin guarda" (5 min) y esta se le junta, así que no se vería sola.
     await paso('237-3 Nadie inicia el turno: nace "El guarda no ha iniciado su turno" y el supervisor, al abrirla, lee "Voy a cubrir"', [sup], async () => {
-      await admin.post('shifts', { company_id, site_id: S.id, guard_id: ga.id, post_id: S.puesto('Garita principal'), notes: 'Prueba de Claude', starts_at: new Date(Date.now() - 60e3).toISOString(), ends_at: new Date(Date.now() + 8 * 3600e3).toISOString() });
-      a = await esperar('nace la alerta', deInicio, { max: 1500, cada: 10 });
+      await admin.post('shifts', { company_id, site_id: S.id, guard_id: ga.id, post_id: S.puesto('Garita principal'), notes: 'Prueba de Claude', grace_minutes: 0, starts_at: new Date(Date.now() - 60e3).toISOString(), ends_at: new Date(Date.now() + 8 * 3600e3).toISOString() });
+      a = await esperar('nace la alerta', deInicio, { max: 420, cada: 5 });
       await pantalla(sup, /Alertas/); await ui.tapText(sup, TITULO, { wait: 4500 });
       const t = await ui.text(sup);
       if (!/Voy a cubrir/.test(t)) throw mal('no ofrece "Voy a cubrir"', t);
