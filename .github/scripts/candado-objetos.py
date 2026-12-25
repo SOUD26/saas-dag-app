@@ -77,8 +77,8 @@ def de_permiso(sobre):
 
 
 def objetos(sql):
-    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
-    sql = re.sub(r"--[^\n]*", " ", sql).lower()
+    # Un `--` o `/*` dentro de un texto entre comillas no es un comentario, ni un apóstrofo en un comentario abre un texto.
+    sql = re.sub(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", lambda m: m.group(1) or " ", sql, flags=re.S).lower()
     vistos = []
     for p in PATRONES:
         for m in p.finditer(sql):

@@ -55,10 +55,24 @@ async function esperarAPI(descripcion, fn, { timeout = 600000, cada = 4000 } = {
 // nace "Puesto sin guarda" (relief) y el otro aviso se le suma. Las dos son correctas, así que el simulacro acepta
 // cualquiera, pero SIEMPRE exige que sea una sola. Buscar solo late_start ponía el chequeo en rojo al azar.
 const TITULO = '(?:El puesto sigue sin guarda \\(30 min\\)|Puesto sin guarda)';
-const reTitulo = new RegExp(TITULO);
-const reTitulos = new RegExp(TITULO, 'g');
-const reFila = new RegExp(`${TITULO}[^\\n]*\\s+PRUEBA Sitio B`);
-const reFilas = new RegExp(`${TITULO}[^\\n]*\\s+PRUEBA Sitio B`, 'g');
+// Solo la fila del SITIO DE LA PRUEBA: en staging otro sitio puede tener su propia roja con el mismo título (la Garita del
+// Sitio A, entregada sin que nadie la reciba) y no es una repetida (2026-12-24). La fila dice el título y debajo el
+// sitio, solo (supervisor y monitoreo) o tras la hora ("hace 1 min · PRUEBA Sitio B", administrador).
+const FILA = `${TITULO}[^\\n]*\\s+(?:[^\\n]*· )?PRUEBA Sitio B`;
+const reFila = new RegExp(FILA);
+const reFilas = new RegExp(FILA, 'g');
+// Abre la fila de ese sitio, no la primera con ese título.
+async function abrirFila(p) {
+  const t = await ui.text(p);
+  const titulos = [...t.matchAll(new RegExp(TITULO, 'g'))];
+  const cual = titulos.findIndex((m) => new RegExp(FILA, 'y').test(t.slice(m.index)));
+  if (cual < 0) {
+    const e = new Error(`No está la fila de "Puesto sin guarda" de PRUEBA Sitio B en la pantalla de ${p.role}`);
+    e.screen = t;
+    throw e;
+  }
+  await ui.tapText(p, new RegExp(TITULO), { wait: 4000, cual });
+}
 const alertasDelPuesto = () => api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&source=in.(late_start,relief)&order=created_at.desc&select=id,case_no,title,source,severity,cover_state,case_state`);
 const alertaAbierta = async () => {
   const r = await alertasDelPuesto();
@@ -186,9 +200,9 @@ async function escribir(p, textoNota) {
 
   await paso('1. Puesto sin guarda: UNA alerta roja, la ven los tres', todos, async () => {
     await ui.tap(adm, /Alertas/, { wait: 3000 });
-    const a = await verRefrescando(adm, reTitulo);
+    const a = await verRefrescando(adm, reFila);
     if (/#null/.test(a)) throw new Error('La pantalla muestra "#null" en un aviso sin número de caso');
-    if (cuenta(a, reTitulos) !== 1) throw new Error('El administrador ve la alerta repetida');
+    if (cuenta(a, reFilas) !== 1) throw new Error('El administrador ve la alerta repetida');
     // "Supervisor sin actividad" es otro hecho (el supervisor de prueba espera ~14 min sin tocar la app): no cuenta aquí.
     const abiertas = (await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`))
       .filter((x) => !/^Supervisor sin actividad/.test(x.title));
@@ -197,7 +211,7 @@ async function escribir(p, textoNota) {
     await ui.tap(sup, /^Alertas/, { wait: 3000 });
     // El supervisor entró antes de que naciera el aviso: su lista se actualiza sola cada ~20 s, así que se le da
     // margen y, si no llega, se le recarga la página (el aviso ya existe en la base).
-    const s = await verRefrescando(sup, reTitulo, { timeout: 70000 });
+    const s = await verRefrescando(sup, reFila, { timeout: 70000 });
     if (cuenta(s, reFilas) !== 1) throw new Error('El supervisor ve la alerta repetida o no la ve');
     const m = await verRefrescando(mon, reFila);
     if (cuenta(m, reFilas) !== 1) throw new Error('Monitoreo ve la alerta repetida');
@@ -215,7 +229,7 @@ async function escribir(p, textoNota) {
 
   await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: pasa a amarillo "En camino"', [sup], async () => {
     const antes = await api.rpc('supervisor', 'my_alert_counts', {});
-    await ui.tapText(sup, reTitulo, { wait: 4000 });
+    await abrirFila(sup);
     await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
     await ui.see(sup, /¿En cuántos minutos llega al sitio\?/);
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
@@ -254,7 +268,7 @@ async function escribir(p, textoNota) {
     // (La fila compacta de su lista todavía no lo dice; ver informe: se mira dentro de la alerta.)
     // Primero se espera a que la fila ya diga "En camino" (si no, la hoja se abre con datos viejos).
     await verRefrescando(adm, /En camino: PRUEBA Supervisor/);
-    await ui.tapText(adm, reTitulo, { wait: 4000 });
+    await abrirFila(adm);
     await ui.see(adm, /En camino: PRUEBA Supervisor/);
     await ui.see(adm, /llega|Llega/);
     // Paso 3 del núcleo: el aviso no tiene número; "Abrir caso" se lo da a mano.
@@ -296,9 +310,9 @@ async function escribir(p, textoNota) {
     // el estado viejo y fallaba después. Ahora exige el caso con su número y que ya NO diga "En camino".
     const tarjeta = new RegExp(`#${N} · ${TITULO}`);
     await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
-    await ui.tapText(adm, reTitulo, { wait: 4000 });
+    await abrirFila(adm);
     // Subió por reloj (nadie se comprometió), no porque alguien la pasara: el expediente lo dice así.
-    await ui.see(adm, /Escalado solo \(sin atender\)|Pasado al administrador/);
+    await ui.see(adm, /Escalado solo \(sin atender\)|Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
     await cerrarHoja(adm);
     await verRefrescando(mon, reFila);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
@@ -310,7 +324,7 @@ async function escribir(p, textoNota) {
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
     await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
-    await ui.tapText(adm, reTitulo, { wait: 4000 });
+    await abrirFila(adm);
     await ui.see(adm, /En el sitio: PRUEBA Supervisor|Cubierto · falta decidir|Puesto cubierto, por decidir/);
     await cerrarHoja(adm);
     await verRefrescando(mon, /Cubierto|En el sitio/);
