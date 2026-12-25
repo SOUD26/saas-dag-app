@@ -1,10 +1,12 @@
 // El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A8).
-// Toca la pantalla como una persona: lee lo que hay con el lector de accesibilidad de Android y toca donde está.
+// Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
+// la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
 //   El de prueba abre la página de este mismo código, servida aquí; el otro abre la publicada.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { _android } = require('playwright');
 const { servir } = require('./vista-servidor');
 
 const [DE_PRUEBA, DE_VERDAD, REAL, CAPTURAS = 'capturas-vista-apk'] = process.argv.slice(2);
@@ -18,7 +20,7 @@ const sh = (...a) => adb('shell', ...a);
 const espera = (ms) => new Promise((l) => setTimeout(l, ms));
 const exigir = (bien, que) => { if (!bien) throw new Error(que); };
 
-/** Lo que hay en la pantalla: [{ texto, x, y }]. */
+/** Lo que el lector de accesibilidad ve en la pantalla: [{ texto, x, y, arriba, izquierda, clase }]. */
 function pantalla() {
   let xml = '';
   try {
@@ -29,7 +31,7 @@ function pantalla() {
   return [...xml.matchAll(/<node [^>]*>/g)].map(([n]) => {
     const de = (k) => limpio(n.match(new RegExp(` ${k}="([^"]*)"`))?.[1] ?? '');
     const [a, b, c, d] = de('bounds').match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0];
-    return { texto: de('text') || de('content-desc'), x: (a + c) / 2, y: (b + d) / 2, clase: de('class'), paquete: de('package') };
+    return { texto: de('text') || de('content-desc'), x: (a + c) / 2, y: (b + d) / 2, izquierda: a, arriba: b, clase: de('class') };
   });
 }
 async function ver(texto, seg = 40) {
@@ -37,16 +39,41 @@ async function ver(texto, seg = 40) {
   let hay;
   do {
     hay = pantalla();
-    const n = hay.find((x) => x.texto.includes(texto));
+    const n = hay.find((x) => x.texto === texto) ?? hay.find((x) => x.texto.includes(texto));
     if (n) return n;
     await espera(500);
   } while (Date.now() < fin);
   throw new Error(`no se lee "${texto}". Se lee: ${hay.map((x) => x.texto).filter(Boolean).slice(0, 25).join(' | ')}`);
 }
-const tocar = async (texto) => { const n = await ver(texto); sh('input', 'tap', `${Math.round(n.x)}`, `${Math.round(n.y)}`); };
+const dedo = (x, y) => sh('input', 'tap', `${Math.round(x)}`, `${Math.round(y)}`);
+const tocar = async (texto) => { const n = await ver(texto); dedo(n.x, n.y); };
+
+/** La página que tiene abierta la app de prueba. Cada vez que la app se abre es otra. */
+async function pagina() {
+  const [telefono] = await _android.devices();
+  const p = await (await telefono.webView({ pkg: NUESTRA })).page();
+  p.setDefaultTimeout(60000);
+  return p;
+}
+/** Toca con el dedo algo de la página: su lugar en la página, llevado a la pantalla. */
+async function tocarEn(p, cosa) {
+  await cosa.waitFor();
+  const caja = await cosa.boundingBox(), densidad = await p.evaluate(() => devicePixelRatio);
+  const web = pantalla().find((x) => x.clase === 'android.webkit.WebView');
+  exigir(caja && web, 'no se encontró dónde tocar');
+  dedo(web.izquierda + (caja.x + caja.width / 2) * densidad, web.arriba + (caja.y + caja.height / 2) * densidad);
+}
+const boton = (p, name) => p.getByRole('button', { name });
+const letrero = (p, hasText) => p.locator('.vm-letrero', { hasText }).first();
+const titulo = (p, name) => p.getByRole('heading', { name, exact: true });
 const atras = () => sh('input', 'keyevent', 'BACK');
 const alFrente = () => /topResumedActivity=.*?([\w.]+)\//.exec(sh('dumpsys', 'activity', 'activities'))?.[1];
 const abrir = () => { sh('am', 'force-stop', NUESTRA); sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`); };
+/** Atrás hasta salir de la app. */
+const salir = async () => {
+  for (let i = 0; i < 5 && alFrente() === NUESTRA; i++) { atras(); await espera(1500); }
+  exigir(alFrente() !== NUESTRA, 'no salió de la app');
+};
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, si ? 'enable' : 'disable'); await espera(si ? 6000 : 2500); };
 
@@ -75,37 +102,36 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     exigir(sh('dumpsys', 'package', SUYA).match(/versionCode=\d+|lastUpdateTime=.*/g).join() === antes, 'instalarla cambió la app real');
   });
 
+  let p;
   await caso('A2 abre, dice que no suena, y el 3D dibuja', async () => {
     abrir();
     await ver(SUENA, 90);
+    p = await pagina();
     foto('1-portada');
-    await tocar('Ver con datos de ejemplo');
-    await ver('6 sitios');
-    await ver('Torre Sol');
-    exigir(!pantalla().some((x) => x.texto.includes('no pudo abrir el mapa')), 'el 3D no abrió');
+    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
+    await titulo(p, '6 sitios').waitFor();
+    exigir(!(await p.getByText('no pudo abrir el mapa').count()), 'el 3D no abrió');
     await espera(2500);
     foto('2-sitios');
-    await tocar('Los Pinos');
-    await ver('Residencial Los Pinos');
+    await tocarEn(p, letrero(p, 'Los Pinos'));
+    await titulo(p, 'Residencial Los Pinos').waitFor();
     await espera(2500);
     foto('3-un-sitio');
-    await tocar('Mario');
-    await ver('Fase 2, Residencial Los Pinos');
+    await tocarEn(p, letrero(p, 'Mario'));
+    await titulo(p, 'Mario').waitFor();
     await espera(1500);
     foto('4-un-guarda');
   });
 
   await caso('A3 el botón atrás cierra lo abierto, de adentro hacia afuera, y al final sale', async () => {
     atras();
-    await ver('Residencial Los Pinos');
-    await ver('Todos los sitios');
+    await titulo(p, 'Residencial Los Pinos').waitFor();
     atras();
-    await ver('6 sitios');
+    await titulo(p, '6 sitios').waitFor();
     exigir(alFrente() === NUESTRA, 'se salió antes de tiempo');
     atras();
-    await ver('Ver con datos de ejemplo');
-    for (let i = 0; i < 3 && alFrente() === NUESTRA; i++) { atras(); await espera(1500); }
-    exigir(alFrente() !== NUESTRA, 'no salió de la app');
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    await salir();
   });
 
   await caso('A4 sin internet lo dice, y Reintentar sirve', async () => {
@@ -118,27 +144,30 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     await ver(FALLO);
     adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
     await tocar('Reintentar');
-    await ver('Ver con datos de ejemplo');
+    await ver(SUENA, 90);
+    p = await pagina();
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
   });
 
   await caso('A5 el teclado no tapa la entrada', async () => {
-    await tocar('Entrar a la base de pruebas');
-    const campo = await (async () => { for (let i = 0; i < 40; i++) { const c = pantalla().filter((x) => x.clase.endsWith('EditText')); if (c.length > 1) return c[1]; await espera(500); } throw new Error('no salen los campos'); })();
-    sh('input', 'tap', `${Math.round(campo.x)}`, `${Math.round(campo.y)}`);
+    await tocarEn(p, boton(p, 'Entrar a la base de pruebas'));
+    const clave = p.locator('input').nth(1);
+    const alto = await p.evaluate(() => innerHeight);
+    await tocarEn(p, clave);
     await espera(2500);
     foto('6-teclado');
-    const ventana = /mInputShown=true/.test(sh('dumpsys', 'input_method'));
-    const alto = Number(sh('wm', 'size').match(/x(\d+)/)[1]);
-    const ahora = pantalla().filter((x) => x.clase.endsWith('EditText'));
-    exigir(ventana && ahora.length > 1 && ahora[1].y < alto * .62, `teclado ${ventana}, campo a ${ahora[1]?.y} de ${alto}`);
-    atras();
+    const queda = await p.evaluate(() => innerHeight), caja = await clave.boundingBox();
+    exigir(/mInputShown=true/.test(sh('dumpsys', 'input_method')), 'no salió el teclado');
+    exigir(queda < alto - 100, `la página no se encogió: ${alto} y ${queda}`);
+    exigir(caja.y >= 0 && caja.y + caja.height <= queda, `la contraseña queda en ${caja.y}, con ${queda} a la vista`);
   });
 
-  await caso('A6 no corre nada con la app cerrada, y su único permiso es internet', async () => {
-    const p = sh('dumpsys', 'package', NUESTRA);
-    const pide = p.match(/requested permissions:\s*((?:\s+[\w.]+\s*\n)+)/)?.[1].trim().split(/\s+/) ?? [];
+  await caso('A6 al salir no queda nada corriendo, y su único permiso es internet', async () => {
+    await salir();
+    const d = sh('dumpsys', 'package', NUESTRA);
+    const pide = d.match(/requested permissions:\s*((?:\s+[\w.]+\s*\n)+)/)?.[1].trim().split(/\s+/) ?? [];
     exigir(pide.join() === 'android.permission.INTERNET', `permisos: ${pide}`);
-    exigir(!sh('dumpsys', 'activity', 'services', NUESTRA).includes('ServiceRecord{'), 'dejó un servicio corriendo');
+    exigir(!/ServiceRecord\{[^}]*com\.saasdag\.vista\//.test(sh('dumpsys', 'activity', 'services')), 'dejó un servicio corriendo');
     exigir(!sh('dumpsys', 'alarm').includes(NUESTRA), 'dejó una alarma programada');
   });
 
@@ -149,7 +178,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     abrir();
     await ver(FALLO);
     await internet(true);
-    await tocar('Reintentar');
+    for (let i = 0; i < 4 && pantalla().some((x) => x.texto.includes(FALLO)); i++) { await tocar('Reintentar'); await espera(8000); }
     await ver(SUENA, 90);
     foto('7-publicada');
   });

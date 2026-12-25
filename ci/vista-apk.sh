@@ -18,7 +18,7 @@ mkdir -p build "$T/gen/com/saasdag/vista" "$T/clases"
 
 MANIFIESTO=vista_android/AndroidManifest.xml
 if [[ "$URL" == http://* ]]; then
-  sed 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFIESTO" > "$T/AndroidManifest.xml"
+  sed 's/<application/<application android:usesCleartextTraffic="true" android:debuggable="true"/' "$MANIFIESTO" > "$T/AndroidManifest.xml"
   MANIFIESTO="$T/AndroidManifest.xml"
 fi
 echo "package com.saasdag.vista; final class Direccion { static final String URL = \"$URL\"; }" > "$T/gen/com/saasdag/vista/Direccion.java"
@@ -45,4 +45,5 @@ ARBOL="$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$SALIDA")"
 grep -q "^package: name='com.saasdag.vista' versionCode='$VERSION'" <<< "$DICE"
 [ "$(grep -oE "^uses-permission[^ ]*: name='[^']+'" <<< "$DICE")" = "uses-permission: name='android.permission.INTERNET'" ]
 if grep -E "E: (service|receiver|provider)" <<< "$ARBOL"; then echo "::error::El APK de la vista no puede traer servicios."; exit 1; fi
+if [[ "$URL" == https://* ]] && grep -q "^application-debuggable" <<< "$DICE"; then echo "::error::El APK que se publica no puede ser depurable."; exit 1; fi
 ls -l "$SALIDA"

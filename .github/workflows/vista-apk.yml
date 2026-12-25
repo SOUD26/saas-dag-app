@@ -39,6 +39,10 @@ jobs:
           VISTA_URL=http://localhost:8787/ ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-prueba.apk
           ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-verdad.apk
           curl -fsSL -o /tmp/real.apk https://saas-dag.pages.dev/descargas/saas-dag.apk
+      - name: Playwright, para leer la página dentro de la app
+        run: npm install --prefix e2e --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - name: Activar la aceleración del emulador
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
