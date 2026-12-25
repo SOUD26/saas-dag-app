@@ -105,10 +105,14 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
       console.log(`bien  ${nombre}`);
     } catch (e) {
       mal++;
+      conectar(PUERTO); // que la falla de un caso no arrastre a los siguientes
       console.log(`::error::${nombre}: ${e.message}`);
-      foto(`falla-${nombre.slice(0, 2)}`);
-      // Si la app se cayó, aquí dice dónde y por qué.
-      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|libc|am_(crash|proc_died|kill|anr|finish_activity)|wm_(finish|set_resumed)/.test(l) && !/am_(kill|proc_died).*com\.(google|android)/.test(l)).slice(-60).join('\n'));
+      foto(`falla-${nombre.split(' ')[0]}`);
+      // Si la app se cayó o Android la volvió a armar, aquí dice cuándo y por qué. Lo completo queda con las capturas.
+      const registro = adb('logcat', '-d', '-b', 'all', '-v', 'threadtime');
+      fs.writeFileSync(path.join(CAPTURAS, `falla-${nombre.split(' ')[0]}.log`), registro);
+      console.log(registro.split('\n').filter((l) => l.includes(NUESTRA) && /am_|wm_(finish|relaunch|restart)|Killing|FATAL/.test(l)).slice(-25).join('\n'));
+      console.log(sh('dumpsys', 'activity', 'exit-info', NUESTRA).split('\n').slice(0, 30).join('\n'));
     }
   };
 
