@@ -21,13 +21,14 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 
 | Método | Ruta | Para qué |
 |---|---|---|
-| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans` | leer esas cinco tablas, con columnas por nombre. El código de los QR nunca se pide |
+| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans`, `/rest/v1/site_log` | leer esas seis tablas, con columnas por nombre. El código de los QR nunca se pide. De la bitácora, solo los incidentes (`vista-foto-e-incidentes.md`) |
+| `GET` | `/storage/v1/object/avatars/<uuid>/<archivo>`, sin parámetros | la foto de un guarda; ningún otro archivo |
 | `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status` | cuatro funciones que solo leen |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
 
-Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben.
+Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, los demás archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben.
 
 **Segundo cierre, en el navegador.** El JavaScript del mapa y las conexiones en vivo no pasan por ese cliente. Por eso la página se publica con una política (CSP) cuyo `connect-src` solo permite la propia página, el servidor de staging por https y `https://tiles.openfreemap.org`. Sin `wss:`, así que tampoco hay conexiones en vivo. Los archivos de Flutter, el mapa y la letra van en la propia página, para no abrir más direcciones.
 
@@ -157,6 +158,6 @@ Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde.
 - Datos de ejemplo dentro de la app, en lugar de sembrar turnos en staging.
 - Mapa con MapLibre y OpenFreeMap, en lugar del 3D dibujado a mano del diseño. OpenFreeMap no promete disponibilidad: para una prueba alcanza, y antes del cambio definitivo se decide de nuevo.
 - Entrada solo con correo y contraseña; Google pide registrar la dirección nueva.
-- Sin fotos de las personas: van las iniciales.
+- Sin fotos de las personas: van las iniciales. (Después Isaac pidió la foto: `vista-foto-e-incidentes.md`.)
 - Dirección pública: quien no tenga cuenta solo puede ver el ejemplo.
 - La fecha límite del 28 de febrero de 2027.

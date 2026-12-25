@@ -1,3 +1,5 @@
+import 'dart:ui' as ui show Image;
+
 import 'package:flutter/material.dart';
 
 import '../screens/supervisor/site_board.dart' show SiteLevel;
@@ -63,7 +65,7 @@ class Parte extends StatelessWidget {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.only(top: 16, bottom: 8),
-          child: Semantics(header: true, child: ConEtiqueta(titulo, etiqueta, estilo: kFuerte)),
+          child: Semantics(header: true, container: true, child: ConEtiqueta(titulo, etiqueta, estilo: kFuerte)),
         ),
         ...hijos,
       ]);
@@ -142,15 +144,21 @@ class Renglon extends StatelessWidget {
 
 /// Una hora a la izquierda y lo que pasó al lado.
 class RenglonHora extends StatelessWidget {
-  const RenglonHora(this.hora, this.texto, this.detalle, {super.key, this.ancho = 72, this.apagado = false, this.fuerte = true});
+  const RenglonHora(this.hora, this.texto, this.detalle, {super.key, this.ancho = 72, this.apagado = false, this.fuerte = true, this.renglones});
   final String hora;
+  final int? renglones; // más largo que esto, se corta y se abre al tocarlo
   final String texto;
   final String? detalle;
   final double ancho;
   final bool apagado; // la hora en gris: un hecho, no un cambio de turno
   final bool fuerte;
   @override
-  Widget build(BuildContext context) => Linea(
+  Widget build(BuildContext context) {
+    final estilo = fuerte ? kFuerte.copyWith(height: 1.25) : const TextStyle(color: kTinta, fontSize: 15, height: 1.45);
+    // Cada renglón se lee aparte: sin esto, el lector de pantalla lee toda la parte de corrido, como si fuera su título.
+    return Semantics(
+      container: true,
+      child: Linea(
         alto: apagado ? 0 : 56,
         child: Row(crossAxisAlignment: apagado ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
           SizedBox(
@@ -160,12 +168,57 @@ class RenglonHora extends StatelessWidget {
           SizedBox(width: apagado ? 8 : 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(texto, style: fuerte ? kFuerte.copyWith(height: 1.25) : const TextStyle(color: kTinta, fontSize: 15, height: 1.45)),
+              if (renglones case final r?) TextoLargo(texto, r, estilo: estilo) else Text(texto, style: estilo),
               if (detalle != null) Text(detalle!, style: kChico.copyWith(height: apagado ? 1.45 : 1.25)),
             ]),
           ),
         ]),
-      );
+      ),
+    );
+  }
+}
+
+/// Un texto que, si pasa de tantos renglones, se corta y se abre entero al tocarlo.
+class TextoLargo extends StatefulWidget {
+  const TextoLargo(this.texto, this.renglones, {super.key, required this.estilo});
+  final String texto;
+  final int renglones;
+  final TextStyle estilo;
+  @override
+  State<TextoLargo> createState() => _TextoLargoState();
+}
+
+class _TextoLargoState extends State<TextoLargo> {
+  bool _abierto = false;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        final medida = TextPainter(
+          text: TextSpan(text: widget.texto, style: DefaultTextStyle.of(context).style.merge(widget.estilo)),
+          maxLines: widget.renglones,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: c.maxWidth);
+        final largo = medida.didExceedMaxLines;
+        medida.dispose();
+        if (!largo) return Text(widget.texto, style: widget.estilo);
+        return Semantics(
+          container: true,
+          button: true,
+          expanded: _abierto,
+          child: InkWell(
+            onTap: () => setState(() => _abierto = !_abierto),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.texto,
+                  style: widget.estilo, maxLines: _abierto ? null : widget.renglones, overflow: _abierto ? null : TextOverflow.ellipsis),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(_abierto ? 'Ver menos' : 'Ver completo', style: kChico.copyWith(color: kTinta, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
+        );
+      });
 }
 
 /// Un dato: su nombre a la izquierda y su valor a la derecha.
@@ -301,18 +354,36 @@ Path dibujo(String d) {
   return p;
 }
 
-/// El retrato de un guarda. En el ejemplo es un dibujo; en un sitio de verdad esta vista no lee la foto, así que va una figura
-/// lisa con su color.
+/// El retrato de un guarda: en el ejemplo, un dibujo; con cuenta, su foto con un borde de su color, que la une con su figura en la
+/// maqueta. Sin foto va una figura lisa de ese color.
 class Retrato extends StatelessWidget {
-  const Retrato({super.key, required this.color, this.persona, this.grande = false});
+  const Retrato({super.key, required this.color, this.persona, this.foto, this.nombre, this.grande = false});
   final Color color;
   final MuestraPersona? persona;
+  final ui.Image? foto;
+  final String? nombre;
   final bool grande;
   @override
   Widget build(BuildContext context) {
     final lado = grande ? 84.0 : 44.0;
+    final esquina = BorderRadius.circular(grande ? 20 : 12);
+    if (foto case final f?) {
+      return Semantics(
+        label: nombre == null ? 'Foto' : 'Foto de $nombre',
+        image: true,
+        container: true,
+        child: Container(
+          width: lado,
+          height: lado,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(color: color, borderRadius: esquina),
+          foregroundDecoration: BoxDecoration(border: Border.all(color: color, width: grande ? 4 : 3), borderRadius: esquina),
+          child: RawImage(image: f, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+        ),
+      );
+    }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(grande ? 20 : 12),
+      borderRadius: esquina,
       child: persona == null
           ? Container(
               width: lado,

@@ -5,10 +5,11 @@ import '../widgets/load_state.dart';
 import 'muestra.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
+import 'vista_ficha.dart';
 import 'vista_piezas.dart';
 
 /// Lo que la ficha de un guarda de verdad todavía no trae.
-const kLoQueNoTrae = 'Esta vista todavía no trae su foto, su batería, sus faltas, sus documentos ni los incidentes que reportó.';
+const kLoQueNoTrae = 'Esta vista todavía no trae su batería, sus faltas, sus documentos ni las fotos de sus incidentes.';
 
 /// "Sin reportes" solo se dice con el dato confirmado.
 String? reporteDe(VistaEstado e, GuardaVista g) =>
@@ -64,7 +65,7 @@ class FichaGuarda extends StatelessWidget {
           const Padding(padding: EdgeInsets.only(top: 16), child: NoneText('Ya no está de turno en este sitio.'))
         else ...[
           _Encabezado(
-            Retrato(color: e.colorDe(g.id), persona: p, grande: true),
+            RetratoDe(e, g, grande: true),
             g.nombre,
             donde: '${g.puesto}, ${s.nombre}',
             detalle: p?.desde ?? (g.desde == null ? null : 'De turno desde ${fmtWhen(g.desde!)}'),
@@ -128,15 +129,13 @@ class FichaGuarda extends StatelessWidget {
   static List<Widget> _deVerdad(VistaEstado e, GuardaVista g) {
     final leidas = e.ficha.leidasDe(g.id), reporte = reporteDe(e, g), turno = horario(g, fmtWhen);
     return [
+      if (avisoDeFoto(e, g) case final a?) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(a, style: kChico)),
       if (g.cubriendo) Dato('Cubre', g.cubreA ?? 'El puesto'),
       if (turno != null) Dato('Horario', turno),
       if (g.relevo != null) Dato('Lo releva', '${g.relevo}${g.relevoEmpieza == null ? '' : ', ${fmtWhen(g.relevoEmpieza!)}'}'),
       if (reporte != null) Linea(alto: 0, child: Text(reporte, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45))),
-      if (e.falloFicha.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: StaleStrip.card(since: e.cargaFicha.at, what: e.falloFicha.join(', '), onRetry: e.reintentarFicha),
-        ),
+      FranjaFicha(e),
+      Incidentes(e, guarda: g.id, key: ValueKey('incidentes-${g.id}')),
       Parte('Su ronda, últimas 24 horas', [
         if (e.quien?.esMonitoreo ?? false)
           const Text('A monitoreo la base no le da los puntos de ronda.', style: kChico)

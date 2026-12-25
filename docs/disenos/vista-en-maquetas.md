@@ -57,7 +57,7 @@ En reposo no abre alertas, porque los relojes que las abren están apagados en s
 
 ## Qué dice la ficha del guarda
 - **Ejemplo:** la del boceto, con retrato dibujado, dónde está, horario, relevo, última señal, batería, cámara que lo ve, faltas, documentos, recorrido e incidentes.
-- **Staging:** nombre, puesto, desde cuándo, horario, relevo, a quién cubre, último reporte con su hora y lecturas de ronda. Al final, "Lo que falta". Foto e incidentes los pidió Isaac: necesitan que el servidor los entregue y no caben en la lista cerrada de esta vista. Se le dice al entregar.
+- **Staging:** nombre, puesto, desde cuándo, horario, relevo, a quién cubre, último reporte con su hora y lecturas de ronda. Al final, "Lo que falta". Su foto y los incidentes que reportó: `docs/disenos/vista-foto-e-incidentes.md`.
 
 ## En qué se aparta del boceto
 | Qué | Por qué |
@@ -111,7 +111,7 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 | El mapa público no trae edificios ahí | Ficha | "El mapa público no tiene edificios dibujados en este lugar." | Nada |
 | Sitio de staging con guardas | Ficha | "Los guardas van en fila, afuera: no se sabe en qué punto están." | Nada |
 | Ficha de un sitio de staging | Ficha | "La base todavía no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta." | Nada |
-| Ficha de un guarda de staging | Ficha | "Esta vista todavía no trae su foto, su batería, sus faltas, sus documentos ni los incidentes que reportó." | Nada |
+| Ficha de un guarda de staging | Ficha | "Esta vista todavía no trae su batería, sus faltas, sus documentos ni las fotos de sus incidentes." | Nada |
 | El guarda abierto salió de turno | Ficha | "Ya no está de turno en este sitio." | Nada |
 
 ## Casos
@@ -153,7 +153,6 @@ Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde. Se
 - Todo lo de "En qué se aparta del boceto".
 - En staging, guardas en fila fuera de la maqueta y "2 guardas de turno" sin "de cuántos".
 - Los edificios de los sitios verdaderos salen del mapa público, sin dibujarlos a mano.
-- En staging la ficha del guarda no trae foto ni incidentes, y lo dice.
 - El ejemplo está detenido a las 4:12 PM, la hora del boceto.
 - Un punto de ronda lejos del sitio no se dibuja; la ficha dice cuál.
 - Los edificios de los primeros 40 sitios, y los demás al abrirlos.
