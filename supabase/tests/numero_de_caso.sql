@@ -5,6 +5,7 @@
 -- completa: al terminarla corre lo que la base deja para el final.
 \set ON_ERROR_STOP on
 \o /dev/null
+\ir dos_conexiones/comun/cupo_de_dos.sql
 begin;
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio

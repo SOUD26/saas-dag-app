@@ -1,6 +1,7 @@
 -- Prueba (contrato de turnos R15): el administrador cierra el turno abandonado cuando YA había un caso del puesto
 -- (el relevo no inició, "No entregó el puesto", una persona ya lo cerró). El puesto queda solo: siempre hay un caso rojo
 -- abierto que dice la verdad, suena una vez más y se cierra al llegar el relevo. Se deshace sola (INFORME). Todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
