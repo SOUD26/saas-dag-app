@@ -46,22 +46,31 @@ El contrato lista, por regla, la única función dueña y todo lo que debe llama
 - En cambios de CI, el revisor dice qué pasos NO corren en el PR.
 
 ## 9. Diseño aprobado antes de programar (Isaac, 2026-12-24)
-Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, porque el revisor veía el trabajo ya hecho. Vale para todo PR que cambie una regla de la base, alertas, pánico o turnos.
+Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, porque el revisor veía el trabajo ya hecho. El diseño de este candado está en `docs/disenos/candado-del-diseno.md`.
+
+**A qué PR se le pide:** a todo el que toque `supabase/`, `android/` o `lib/`. Quedan libres solo las pruebas, los documentos, `lib/theme.dart` y el PR **sin migración** cuya "Función dueña" es solo "Ninguna: motivo" (textos, aspecto). Una migración siempre lo pide, aunque solo agregue una columna: basta un diseño de pocos renglones, con dueña "Ninguna: motivo".
 
 **Pasos**
 1. El constructor copia `docs/disenos/PLANTILLA.md` a `docs/disenos/<tema>.md`, lo llena y sube **solo eso** (el repo es público: sin datos reales). Abre el PR en borrador.
-2. Pide al coordinador un revisor independiente, que lee el diseño y el contrato completo. Si lo aprueba, comenta en el PR un renglón exacto: `Diseño: PASA docs/disenos/<tema>.md <huella>`. La huella sale de `git rev-parse HEAD:docs/disenos/<tema>.md`. Si no, escribe la lista de lo que falta.
+2. Pide al coordinador un revisor independiente, que lee el diseño y el contrato completo. Si lo aprueba, comenta en el PR **solo** este renglón, sin nada más (la firma automática no estorba): `Diseño: PASA docs/disenos/<tema>.md <huella>`. Las observaciones van en otro comentario. La huella sale de `git rev-parse HEAD:docs/disenos/<tema>.md`. Si no, escribe la lista de lo que falta.
 3. El constructor pone en la descripción la sección "Diseño aprobado" con la ruta y el enlace al comentario, y recién entonces programa.
-4. Si al programar aparece algo que el diseño no dice, se detiene, cambia el diseño y pide otra aprobación. La descripción conserva el enlace de la primera y agrega la nueva.
+4. Si al programar aparece algo que el diseño no dice, se detiene, cambia el diseño y pide otra aprobación. La descripción conserva el enlace de la primera y agrega la nueva. Un PASA se retira borrando o editando su comentario.
 5. El revisor del PR terminado (punto 2) compara el código con el diseño. No repite la discusión del diseño.
 
-**Qué comprueba `barrera` sola** (`ci/barrera/diseno_aprobado.py`): que el diseño exista y traiga causa, dueña, qué se borra y casos; que cada caso lleve su número y ese número aparezca en la prueba que nombra; que toda función, política, restricción, disparador o índice único que tocan las migraciones esté nombrado en el diseño, y que lo que dice borrar se toque; que el comentario exista, sea de alguien con permiso en el repo y apruebe ese texto exacto (una letra distinta pide otra aprobación); y que la primera aprobación sea anterior al primer commit que toca la regla.
+**Qué comprueba `barrera` sola** (`ci/barrera/diseno_aprobado.py`):
+- Este PR agrega o cambia el diseño, y trae causa, dueña, qué se borra y casos. El de otro PR ya publicado no sirve.
+- Cada caso lleva número, dice qué tiene que pasar y su número aparece en la prueba que nombra.
+- Cada objeto que tocan las migraciones está nombrado en dueña, qué se borra o qué más cambia, y lo que dice borrar se toca.
+- El comentario es de este PR, de alguien con permiso, no dice nada más y aprueba ese texto exacto (una letra distinta pide otra aprobación).
+- Todo se programó después de la primera aprobación de un diseño completo, y cada objeto, después de la primera que ya lo nombraba.
 
 **Qué NO puede ver, y el revisor del PR tiene que comprobar siempre** (si falla uno, NO PASA):
 - Que quien aprobó no sea quien construyó: todos los hilos escriben en GitHub con la misma cuenta.
 - Que el diseño sea bueno y no falten casos, y que cada prueba compruebe de verdad el caso que nombra.
 - Que las horas de los commits no estén cambiadas.
-- Que un PR que solo toca la app, el servidor o el teléfono y dice "Ninguna" no cambie una regla. Tampoco se ve sola una condición agregada dentro de una función que el diseño sí nombra, ni un objeto creado con nombre armado al vuelo.
-- Una regla en las carpetas de la app que el chequeo deja fuera (`APP_FUERA`: tema, piezas de pantalla, legal, actualización, condominio, garita y súper admin).
+- Que un PR sin migración que dice "Ninguna" no cambie una regla.
+- Qué cambia por dentro de un objeto ya nombrado. Una política, restricción o disparador se ve por el nombre de su tabla, no por el suyo.
+- Las filas que escribe una migración (`alert_rules`, `cron`, `permissions`), lo creado con nombre armado al vuelo, `alter routine`, `create rule`, `alter index` y dar un rol a otro: el diseño se pide igual, pero esos nombres no se comparan.
+- Código de la app o del servidor agregado después de ampliar el diseño: solo se compara con la primera aprobación.
 
 Los PR 224, 225 y 226 ya estaban programados: necesitan el diseño aprobado igual, pero no se les mira el orden. Esa lista no crece.

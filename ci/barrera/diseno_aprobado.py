@@ -4,32 +4,26 @@
 Por qué (Isaac, 2026-12-24: "para que nunca más pase esto"): el PR 225 dio siete vueltas de revisión, cuatro por la misma
 causa, porque el revisor veía el trabajo ya hecho. Aquí el diseño se revisa primero.
 
-A QUÉ PR APLICA (función `exige`):
-  - una migración del PR crea, cambia o borra una función, política, restricción o disparador; o
-  - toca el servidor (`supabase/functions/`), el código nativo (`android/`) o la app (`lib/`, menos `APP_FUERA`) y la
-    sección "Función dueña de la regla" de la descripción nombra alguna dueña (no es solo "Ninguna: motivo").
+El diseño de este candado, con sus casos (C1 a C20): docs/disenos/candado-del-diseno.md.
+
+A QUÉ PR APLICA (función `exige`): a todo el que toque la base, el servidor, el código nativo o la app. Quedan libres
+las pruebas, los documentos, el tema de colores, y el PR SIN migración cuya "Función dueña" es solo "Ninguna: motivo".
 
 CÓMO SE HACE: se sube a la rama solo el diseño, `docs/disenos/<tema>.md` (plantilla: `docs/disenos/PLANTILLA.md`). El
-revisor lo lee y comenta en el PR un renglón `Diseño: PASA <ruta> <huella>`; la huella la da
+revisor lo lee y comenta en el PR solo este renglón: `Diseño: PASA <ruta> <huella>`; la huella la da
 `git rev-parse HEAD:docs/disenos/<tema>.md`. Después se programa. La descripción lleva la sección "Diseño aprobado" con la
 ruta del diseño y el enlace a cada comentario de aprobación.
 
 QUÉ COMPRUEBA:
-  1. El diseño existe y trae causa, función dueña, qué se borra y casos, con las mismas exigencias de la descripción.
-  2. Cada caso tiene número (C1, C2…) y nombra un archivo de prueba que existe Y donde aparece ese número.
-  3. Cada función, política, restricción, disparador o índice único que las migraciones del PR crean, cambian o borran está
-     nombrado en el diseño. Lo que el diseño dice que se borra se borra, o se reescribe, en este PR.
-  4. El comentario enlazado existe en este repositorio, lo escribió alguien con permiso en él y dice PASA para ESE texto:
-     si el diseño cambia una letra, su huella cambia y hay que aprobarlo otra vez.
-  5. La primera aprobación es anterior al primer commit que toca la regla. Un comentario editado cuenta desde que se editó.
+  1. Este PR agrega o cambia el diseño, que trae causa, dueña, qué se borra y casos con las exigencias de la descripción.
+  2. Cada caso tiene número (C1, C2…), dice qué tiene que pasar y nombra una prueba que existe y donde sale ese número.
+  3. Cada objeto que tocan las migraciones (lo dice `.github/scripts/candado-objetos.py`, el único lector) está nombrado
+     en dueña, qué se borra o qué más cambia. Lo que el diseño dice que se borra se borra, o se reescribe, en este PR.
+  4. El comentario es de ESTE PR, de alguien con permiso, no dice nada más, y aprueba el texto actual del diseño.
+  5. Todo se programó después de la primera aprobación de una versión completa, y cada objeto, después de la primera que
+     ya lo nombraba. Un comentario editado cuenta desde que se editó.
 
-QUÉ NO PUEDE VER, y queda como revisión obligatoria del revisor:
-  - Quién aprobó: todos los hilos escriben en GitHub con la misma cuenta, así que un comentario del propio constructor se ve igual.
-  - Si el diseño es bueno, si faltan casos o si la prueba comprueba de verdad el caso que nombra.
-  - La hora de un commit la pone quien lo hace y se puede falsear.
-  - Una regla que cambia solo en la app, el servidor o el código nativo y se declara "Ninguna": fuera de la base no hay
-    cómo reconocerla. Tampoco una condición agregada dentro de una función que el diseño sí nombra, ni lo que se crea con
-    un nombre armado al vuelo (`execute format(…)`).
+QUÉ NO PUEDE VER, y queda como revisión obligatoria del revisor: la lista está en docs/contrato-y-revision.md, sección 9.
 
 Todo lo que se lee (descripción, diseño, comentario) es texto ajeno: no se ejecuta ni se imprime tal cual.
 
@@ -38,6 +32,7 @@ Uso: diseno_aprobado.py --descripcion <archivo.md> --archivos <lista> --base <ra
 """
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -48,26 +43,22 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import descripcion_pr as d  # noqa: E402
 
-# De la app, lo que no es regla de alertas, pánico o turnos. Se dice qué queda fuera: una carpeta nueva entra sola.
-APP_FUERA = ("lib/theme.dart", "lib/widgets/", "lib/legal/", "lib/update/", "lib/condominio/", "lib/screens/condo/",
-             "lib/screens/gate/", "lib/screens/super/")
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_lector = importlib.util.spec_from_file_location("candado_objetos", os.path.join(RAIZ, ".github/scripts/candado-objetos.py"))
+lector = importlib.util.module_from_spec(_lector)
+_lector.loader.exec_module(lector)
+
 # PR que ya estaban programados cuando nació esta regla: necesitan el diseño aprobado, pero no se les exige el punto 5.
 YA_PROGRAMADOS = (224, 225, 226)
 REPO = "SOUD26/saas-dag-app"
 DISENO = re.compile(r"docs/disenos/[\w.\-]+\.md")
 COMENTARIO = re.compile(r"https://github\.com/soud26/saas-dag-app/(?:pull|issues)/\d+#issuecomment-(\d+)", re.I)
-PASA = re.compile(r"^[\s>*_`-]*dise[nñ]o:[\s*_`]*pasa\b[\s*_`:]*(docs/disenos/[\w.\-]+\.md)[\s*_`:]+([0-9a-f]{40})[\s*_`.]*$", re.I | re.M)
+PASA = re.compile(r"\s*Diseño: PASA (docs/disenos/[\w.\-]+\.md) ([0-9a-f]{40})\s*"
+                  r"(?:---\s*_Generated by \[Claude Code\]\(https://claude\.(?:ai|com)/[^)\s]*\)_\s*)?")
 CASO = re.compile(r"\b[Cc]\d+[a-z]?\b")
-_N = r"(?:\"([^\"]+)\"|([a-z_][\w$]*))"
-FUNCION = re.compile(r"\b(create|alter|drop)\s+(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+exists\s+)?"
-                     r"(?:\"?([a-z_]\w*)\"?\s*\.\s*)?\"?([a-z_][\w$]*)\"?")
-OTRAS = [re.compile(p) for p in (
-    r"\b(?:create|alter|drop)\s+policy\s+(?:if\s+exists\s+)?" + _N,
-    r"\b(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+(?:if\s+exists\s+)?" + _N,
-    r"\b(?:add|drop|alter)\s+constraint\s+(?:if\s+exists\s+)?" + _N,
-    r"\bcreate\s+unique\s+index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?" + _N + r"\s+on\b")]
 SECCIONES = [("causa", "Causa raíz", "causa raiz"), ("duena", "Función dueña de la regla", "funcion duena"),
              ("borra", "Qué se borra", "que se borra"), ("casos", "Casos", "casos")]
+MAS = "que mas cambia"  # la única sección que puede faltar
 
 
 def partes(texto):
@@ -98,54 +89,44 @@ def renglones(lista_o_tabla):
     return filas + lista, suelto
 
 
-def cambios_de_la_base(tocados, raiz):
-    """Lo que las migraciones del PR crean, cambian o borran: (funciones 'esquema.nombre', las borradas, lo demás)."""
-    funciones, borradas, otras = set(), set(), set()
-    for t in tocados:
-        if not (t.startswith("supabase/migrations/") and t.endswith(".sql")):
-            continue
-        sql = d.leer_sql(os.path.join(raiz, t))
-        for verbo, esquema, nombre in FUNCION.findall(sql):
-            if esquema != "pg_temp":
-                funciones.add(f"{esquema or 'public'}.{nombre}")
-                if verbo == "drop":
-                    borradas.add(f"{esquema or 'public'}.{nombre}")
-        otras |= {a or b for p in OTRAS for a, b in p.findall(sql)}
-    return funciones, borradas, otras
+def de_regla(archivos):
+    """Los archivos donde puede vivir una regla: los que piden diseño."""
+    return [a for a in archivos if d.toca_reglas([a])]
 
 
-def de_regla(tocados):
-    """Los archivos del PR donde puede vivir una regla (los que obligan a tener el diseño antes)."""
-    return [t for t in tocados if t.startswith(d.REGLAS) and not t.startswith(d.FUERA + d.ASPECTO + APP_FUERA)
-            and not t.lower().endswith(".md")]
+def es_migracion(archivo):
+    return archivo.startswith("supabase/migrations/") and archivo.endswith(".sql")
 
 
-def declara_ninguna(descripcion):
-    """True si la descripción dice que el PR no toca ninguna regla ("Ninguna: motivo" y ningún otro renglón)."""
-    duena = d.secciones(descripcion).get("duena") or []
-    puntos, suelto = renglones(duena)
-    todo = puntos + suelto
-    return bool(todo) and bool(re.match(r"(?:no toca )?ninguna(?: regla)?\s*:", d.llano(re.sub(r"[*`]", "", todo[0])))) and len(puntos) <= 1
-
-
-def exige(tocados, descripcion, raiz):
-    if d.cambia_regla_en_la_base(tocados, raiz):
+def exige(tocados, descripcion):
+    if any(map(es_migracion, tocados)):
         return True
-    return bool(de_regla(tocados)) and not declara_ninguna(descripcion)
+    return bool(de_regla(tocados)) and not d.motivo_de_ninguna(d.secciones(descripcion).get("duena") or [])
+
+
+def objetos(sql):
+    """Lo que toca una migración, sin lo temporal; `x` y `public.x` son el mismo nombre."""
+    return {re.sub(r"^public\.", "", n) for n in lector.objetos(sql) if not n.startswith("pg_temp.")}
 
 
 def nombrado(nombre, texto):
-    return re.search(r"(?<![\w$])" + re.escape(nombre) + r"(?![\w$])", texto) is not None
+    return re.search(r"(?<![\w$.])(?:public\.)?" + re.escape(nombre) + r"(?![\w$])", texto) is not None
 
 
-def revisar_casos(lineas, raiz):
+def nombra(texto):
+    """La parte del diseño donde nombrar algo cuenta: dueña, qué se borra y qué más cambia."""
+    halladas = partes(texto)
+    return "\n".join(r for n in (SECCIONES[1][2], SECCIONES[2][2], MAS) for r in seccion(halladas, n) or []).lower()
+
+
+def revisar_casos(lineas, raiz, existe):
     puntos, _ = renglones(lineas)
     if not puntos:
         return ['Diseño, "Casos": tiene que ser una lista o tabla, un caso por renglón, con su número (C1, C2…) y su prueba.']
     fallas, vistos = [], set()
     for i, p in enumerate(puntos, 1):
-        numero = CASO.search(p)
-        pruebas = [x for x in d.RUTA.findall(p.replace("\\", "/")) if d.es_prueba(x, raiz)]
+        numero, rutas = CASO.search(p), [x.rstrip(".") for x in d.RUTA.findall(p.replace("\\", "/"))]
+        pruebas = [x for x in rutas if (d.es_prueba(x, raiz) if existe else x.startswith(d.PRUEBAS) or d.PRUEBA_DE_CI.match(x))]
         n = numero.group(0) if numero else ""
         if not numero:
             fallas.append(f'Diseño, "Casos", renglón {i} ("{d.muestra(p)}…"): le falta su número (C1, C2…).')
@@ -153,36 +134,33 @@ def revisar_casos(lineas, raiz):
             fallas.append(f'Diseño, "Casos", renglón {i}: el número {n} está repetido.')
         elif not pruebas:
             fallas.append(f'Diseño, caso {n}: no nombra un archivo de prueba que exista (su ruta completa).')
-        elif not any(nombrado(n, open(os.path.join(raiz, x.rstrip(".")), encoding="utf-8", errors="replace").read()) for x in pruebas):
+        elif d.palabras(d.RUTA.sub(" ", p)) < 2:
+            fallas.append(f"Diseño, caso {n}: no dice qué tiene que pasar.")
+        elif existe and not any(re.search(rf"\b{n}\b", open(os.path.join(raiz, x), encoding="utf-8", errors="replace").read()) for x in pruebas):
             fallas.append(f"Diseño, caso {n}: la prueba nombrada no menciona {n}. El caso tiene que estar en la prueba, con su número.")
         vistos.add(n.lower())
     return fallas
 
 
-def revisar_diseno(texto, tocados, raiz):
-    halladas, fallas = partes(texto), []
+def revisar_texto(texto, raiz, regla_en_la_base, existe=True):
+    """Las cuatro secciones llenas. `existe=False`, para una versión anterior: la función y la prueba nuevas aún no están."""
+    halladas = partes(texto)
     lineas = {clave: seccion(halladas, llano) for clave, _, llano in SECCIONES}
-    for clave, nombre, _ in SECCIONES:
-        if lineas[clave] is None or d.palabras(" ".join(lineas[clave])) < 1:
-            fallas.append(f'El diseño no trae la sección "## {nombre}", o está vacía.')
-    if fallas:
-        return fallas
-    fallas += ["Diseño, " + f for f in d.revisar_causa(lineas["causa"]) + d.revisar_duena(lineas["duena"], raiz, True)
-               + d.revisar_borro(lineas["borra"])]
-    fallas += revisar_casos(lineas["casos"], raiz)
-    funciones, _, otras = cambios_de_la_base(tocados, raiz)
-    visible = re.sub(r"<!--.*?-->", "", texto, flags=re.S).lower()
-    for n in sorted(funciones) + sorted(otras):
-        if not nombrado(n, visible):
-            fallas.append(f"Una migración del PR toca `{d.muestra(n) if ' ' in n else n}` y el diseño aprobado no lo nombra. "
-                          "Lo que no está en el diseño se agrega ahí y se aprueba antes de programarlo.")
-    borra = " ".join(lineas["borra"]).lower()
-    for e, f in sorted(set(d.FUNCION_SQL.findall(borra))):
-        if f"{e}.{f}" not in funciones:
-            fallas.append(f"El diseño dice que `{e}.{f}` se borra o se quita, y ninguna migración de este PR la toca.")
-    for ruta in sorted({x.rstrip(".") for x in d.RUTA.findall(" ".join(lineas["borra"])) if x.startswith(d.CODIGO)}):
-        if ruta not in tocados:
-            fallas.append(f"El diseño dice que se quita algo de `{ruta}`, y este PR no toca ese archivo.")
+    vacias = [f'El diseño no trae la sección "## {nombre}", o está vacía.' for clave, nombre, _ in SECCIONES
+              if lineas[clave] is None or d.palabras(" ".join(lineas[clave])) < 1]
+    return vacias or ["Diseño, " + f for f in d.revisar_causa(lineas["causa"]) + d.revisar_borro(lineas["borra"])
+                      + d.revisar_duena(lineas["duena"], raiz, regla_en_la_base, existe)] + revisar_casos(lineas["casos"], raiz, existe)
+
+
+def revisar_alcance(texto, tocados, tocan):
+    """El código no se sale del diseño, y lo que el diseño dice que se borra se toca."""
+    fallas = [f"Una migración del PR toca `{n}` y el diseño aprobado no lo nombra en dueña, qué se borra o qué más cambia. "
+              "Se agrega ahí y se aprueba antes de programarlo." for n in sorted(tocan) if not nombrado(n, nombra(texto))]
+    borra = " ".join(seccion(partes(texto), SECCIONES[2][2]) or [])
+    for f in sorted({re.sub(r"^public\.", "", ".".join(x)) for x in d.FUNCION_SQL.findall(borra.lower())} - tocan):
+        fallas.append(f"El diseño dice que `{f}` se borra o se quita, y ninguna migración de este PR la toca.")
+    for ruta in sorted({x.rstrip(".") for x in d.RUTA.findall(borra) if x.startswith(d.CODIGO)} - set(tocados)):
+        fallas.append(f"El diseño dice que se quita algo de `{ruta}`, y este PR no toca ese archivo.")
     return fallas
 
 
@@ -207,37 +185,50 @@ def leer_comentario(numero, carpeta):
     raise SystemExit("::error::GitHub no entregó el comentario de aprobación; repetir el chequeo.")
 
 
-def revisar_aprobacion(lineas, ruta, tocados, o):
+def revisar_aprobacion(lineas, ruta, tocan, regla_en_la_base, o):
     ids = list(dict.fromkeys(COMENTARIO.findall(" ".join(lineas))))
     if not ids:
         return ['"Diseño aprobado": falta el enlace al comentario del revisor en GitHub (…/pull/N#issuecomment-…).']
     huella = git(o.raiz, "rev-parse", f"HEAD:{ruta}")
-    # Todas las versiones de ese diseño en la rama: una aprobación vieja vale para saber cuándo se aprobó por primera vez.
-    versiones = {git(o.raiz, "rev-parse", f"{c}:{ruta}") for c in git(o.raiz, "log", "--format=%H", "HEAD", "--", ruta).split()}
-    aprobadas, fallas = [], []
+    # Las versiones del diseño subidas en ESTE PR: las que ya estaban en la rama base no cuentan.
+    versiones = {git(o.raiz, "rev-parse", f"{c}:{ruta}") for c in git(o.raiz, "log", "--format=%H", f"{o.base}..HEAD", "--", ruta).split()}
+    aprobadas = []  # (hora, huella, lo que esa versión nombraba)
     for n in ids:
         c = leer_comentario(n, o.comentarios)
         if c is None:
-            fallas.append(f"El comentario {n} no existe en este repositorio.")
-        elif c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
-            fallas.append(f"El comentario {n} es de alguien sin permiso en el repositorio: no vale como aprobación.")
-        else:
-            aprobadas += [(h.lower(), hora(c["updated_at"])) for r, h in PASA.findall(c.get("body") or "")
-                          if r == ruta and h.lower() in versiones]
-    if fallas:
-        return fallas
-    if not any(h == huella for h, _ in aprobadas):
-        return [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor escribe en un renglón: "
+            return [f"El comentario {n} no existe en este repositorio."]
+        if not (c.get("issue_url") or "").endswith(f"/issues/{o.numero}"):
+            return [f"El comentario {n} es de otro PR: la aprobación tiene que ser de este."]
+        if c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            return [f"El comentario {n} es de alguien sin permiso en el repositorio: no vale como aprobación."]
+        m = PASA.fullmatch(c.get("body") or "")
+        if m and m.group(1) == ruta and m.group(2) in versiones:
+            texto = git(o.raiz, "cat-file", "blob", m.group(2))
+            if not revisar_texto(texto, o.raiz, regla_en_la_base, existe=False):
+                aprobadas.append((hora(c["updated_at"]), m.group(2), nombra(texto)))
+    if not any(h == huella for _, h, _ in aprobadas):
+        return [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor comenta solo este renglón, sin nada más: "
                 f"Diseño: PASA {ruta} {huella}"]
-    if o.numero in YA_PROGRAMADOS:
-        return []
-    fechas = git(o.raiz, "log", "--no-merges", "--format=%aI", f"{o.base}..HEAD", "--", *de_regla(tocados)).split()
-    primera = min((hora(f) for f in fechas), default=None)
-    aprobado = min(h for _, h in aprobadas)
+    return [] if o.numero in YA_PROGRAMADOS else revisar_orden(aprobadas, tocan, o)
+
+
+def revisar_orden(aprobadas, tocan, o):
+    """Nada se programó antes de la primera aprobación, ni un objeto antes de la primera que ya lo nombraba."""
+    primera, por_objeto = None, {}
+    for c in git(o.raiz, "log", "--no-merges", "--format=%H", f"{o.base}..HEAD").split():
+        archivos = de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff-tree", "--no-commit-id", "--name-only", "-r", c).split("\n"))
+        if not archivos:
+            continue
+        cuando = hora(git(o.raiz, "show", "-s", "--format=%aI", c))
+        primera = min(primera or cuando, cuando)
+        for n in {n for a in archivos if es_migracion(a) for n in objetos(git(o.raiz, "show", f"{c}:{a}"))} & tocan:
+            por_objeto[n] = min(por_objeto.get(n, cuando), cuando)
+    aprobado = min(h for h, _, _ in aprobadas)
     if primera and primera < aprobado:
         return [f"Se programó antes de aprobar el diseño: el primer commit que toca la regla es de {primera.isoformat()} y la "
                 f"primera aprobación es de {aprobado.isoformat()}."]
-    return []
+    return [f"`{n}` se programó antes de aprobar un diseño que lo nombrara." for n, cuando in sorted(por_objeto.items())
+            if not any(h <= cuando and nombrado(n, texto) for h, _, texto in aprobadas)]
 
 
 def main():
@@ -251,19 +242,25 @@ def main():
     o = a.parse_args()
     tocados = [r.strip() for r in open(o.archivos, encoding="utf-8", errors="replace") if r.strip()]
     descripcion = d.leer_descripcion(o.descripcion)
-    if not exige(tocados, descripcion, o.raiz):
-        print("Diseño aprobado: no aplica (el PR no cambia una regla de la base ni declara una en la app o el servidor).")
+    if not exige(tocados, descripcion):
+        print("Diseño aprobado: no aplica (no toca la base, el servidor ni la app, o declara sin migración que no cambia ninguna regla).")
         return 0
     lineas = seccion(partes(descripcion), "diseno aprobado")
     rutas = list(dict.fromkeys(DISENO.findall(" ".join(lineas or []))))
     if lineas is None or len(rutas) != 1:
-        fallas = ['Este PR cambia una regla: la descripción necesita la sección "## Diseño aprobado" con la ruta de UN diseño '
-                  "(docs/disenos/<tema>.md) y el enlace al comentario del revisor que lo aprobó antes de programar."]
+        fallas = ['Este PR toca la base, el servidor o la app: la descripción necesita la sección "## Diseño aprobado" con la ruta de UN diseño '
+                  "(docs/disenos/<tema>.md) y el enlace al comentario del revisor que lo aprobó antes de programar. Si no cambia ninguna regla y no trae migración, \"Función dueña\" dice \"Ninguna: motivo\"."]
     elif rutas[0].endswith("/PLANTILLA.md") or not os.path.isfile(os.path.join(o.raiz, rutas[0])):
         fallas = [f"El diseño {rutas[0]} no existe en la rama."]
+    elif rutas[0] not in tocados:
+        fallas = [f"El diseño {rutas[0]} ya estaba publicado: este PR tiene que traer el suyo (nuevo, o ese mismo cambiado) y su aprobación."]
     else:
         texto = open(os.path.join(o.raiz, rutas[0]), encoding="utf-8", errors="replace").read()
-        fallas = revisar_diseno(texto, tocados, o.raiz) + revisar_aprobacion(lineas, rutas[0], tocados, o)
+        regla = d.cambia_regla_en_la_base(tocados, o.raiz)
+        rutas_sql = [os.path.join(o.raiz, t) for t in filter(es_migracion, tocados)]
+        tocan = {n for r in rutas_sql if os.path.isfile(r) for n in objetos(open(r, encoding="utf-8", errors="replace").read())}
+        fallas = (revisar_texto(texto, o.raiz, regla) or revisar_alcance(texto, tocados, tocan)) + \
+            revisar_aprobacion(lineas, rutas[0], tocan, regla, o)
     for f in fallas:
         print(f"::error::{f}")
     if fallas:

@@ -14,7 +14,7 @@ name: barrera
 #   7. Descripción del PR (salvo que el PR solo toque pruebas o documentos): trae las reglas del contrato con su prueba, los
 #      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
 #      las listas existan, no que sean verdad: eso sigue siendo del revisor.
-#   8. Diseño aprobado: un PR que cambia una regla trae su diseño (docs/disenos/), aprobado por un revisor antes de
+#   8. Diseño aprobado: un PR que toca la base, el servidor o la app trae su diseño (docs/disenos/), aprobado por un revisor antes de
 #      programar, y el código no se sale de él. No ve quién lo aprobó: todos escriben con la misma cuenta.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
 # ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
@@ -83,7 +83,7 @@ jobs:
           python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
 
       # El comentario de aprobación también es texto ajeno: lo lee el guion, no se pega en un comando.
-      - name: Diseño aprobado antes de programar (si el PR cambia una regla)
+      - name: Diseño aprobado antes de programar (si el PR toca la base, el servidor o la app)
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -140,6 +140,8 @@ caso "dos reglas, la segunda sin dueña: frena y dice cuál" 1 "renglón 2" <<<"
 - Quién puede mandar: en varias pantallas')"
 caso "«Ninguna: motivo» seguido de una regla sin dueña: frena" 1 "Función dueña" <<<"$(con_d '- Ninguna: solo cambia un texto de ayuda.
 - Quién puede mandar: en varias pantallas')"
+caso "C14 «Ninguna: motivo» con otra regla en el renglón de abajo, pegado: frena" 1 "Función dueña" <<<"$(con_d 'Ninguna: solo cambia un texto de ayuda.
+Ahora el supervisor manda a cualquiera desde tres pantallas.')"
 caso "«Ninguna: motivo»: pasa" 0 <<<"$(con_d 'Ninguna: solo cambia un texto de ayuda.')"
 caso "«- Ninguna: motivo» en lista: pasa" 0 <<<"$(con_d '- **Ninguna:** solo cambia un texto de ayuda.')"
 caso "la dueña es un archivo de la app: pasa" 0 <<<"$(con_d '- Qué dice la tarjeta: `lib/alerts/alert_engine.dart`')"

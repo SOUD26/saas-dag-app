@@ -284,16 +284,24 @@ def revisar_causa(renglones):
     return ["Causa raíz: tiene que decir cuál es la causa y qué otras fallas salen de ella, no solo un título."]
 
 
-def revisar_duena(renglones, raiz, regla_en_la_base):
-    filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
-    lista, suelto = renglones_de_lista([r for r in renglones if not FILA.match(r)])
-    solo = lista[0] if len(lista) == 1 and not suelto else " ".join(suelto) if not lista and un_parrafo(renglones) else ""
+def motivo_de_ninguna(renglones):
+    """El motivo, si la sección entera es un solo renglón "Ninguna: motivo"; si no, None."""
+    todo = [r for r in renglones if r.strip()]
+    solo = PUNTO.sub(r"\1", todo[0]) if len(todo) == 1 else ""
     m = re.match(r"(?:no toca )?ninguna(?: regla)?\s*:(.*)", llano(solo.replace("*", "").replace("`", "")))
-    if m and not filas:
+    return m.group(1) if m else None
+
+
+def revisar_duena(renglones, raiz, regla_en_la_base, existe=True):
+    """`existe=False`: basta con que cada renglón nombre una dueña, aunque todavía no esté creada (un diseño)."""
+    motivo = motivo_de_ninguna(renglones)
+    if motivo is not None:
         if regla_en_la_base:
             return ['Función dueña: "Ninguna" no vale: una migración de este PR crea, cambia o borra una función, política, '
                     "restricción o disparador. Nombre la dueña de esa regla."]
-        return [] if palabras(m.group(1)) >= 3 else ['Función dueña: "Ninguna" tiene que decir por qué (Ninguna: motivo).']
+        return [] if palabras(motivo) >= 3 else ['Función dueña: "Ninguna" tiene que decir por qué (Ninguna: motivo).']
+    filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
+    lista, suelto = renglones_de_lista([r for r in renglones if not FILA.match(r)])
     if suelto:
         return [f'Función dueña: hay texto fuera de la lista ("{muestra(suelto[0])}…"). Cada regla va en su renglón con su '
                 'dueña; si el PR no toca ninguna, la sección es solo "Ninguna: motivo".']
@@ -301,22 +309,19 @@ def revisar_duena(renglones, raiz, regla_en_la_base):
 
     def nombra_duena(renglon):
         r = renglon.lower()
+        rutas = [x.rstrip(".") for x in RUTA.findall(renglon.replace("\\", "/")) if x.startswith(CODIGO) and ".." not in x]
+        if not existe:
+            return bool(rutas or FUNCION_SQL.search(r) or re.search(r'[a-z0-9$]_[\w$]|"[^"]+"', r))
         if any(f"{e}.{f}" in funciones for e, f in FUNCION_SQL.findall(r)):
             return True
         # Un nombre corriente ("visitas") no cuenta: tiene que llevar guion bajo, o ir entre comillas si lleva espacios.
         if any(n in otras for n in re.findall(r"[a-z0-9$]*_[\w$]*", r)) or any(n in otras for n in re.findall(r'"([^"]+)"', r)):
             return True
-        rutas = [x.rstrip(".") for x in RUTA.findall(renglon.replace("\\", "/"))]
-        return any(".." not in x and x.startswith(CODIGO) and os.path.isfile(os.path.join(raiz, x)) for x in rutas)
+        return any(os.path.isfile(os.path.join(raiz, x)) for x in rutas)
     que = ("no nombra una dueña que exista: una función (p. ej. `private.cover_excess`), restricción, política o disparador "
            "que cree alguna migración, o un archivo de la app o del servidor (su ruta completa)")
     return [f'Función dueña, renglón {i} ("{muestra(r)}…"): {que}.'
             for i, r in enumerate(filas + lista, 1) if not nombra_duena(r)]
-
-
-def un_parrafo(renglones):
-    """True si todo el texto va seguido, sin renglones en blanco en medio."""
-    return "\n\n" not in "\n".join(r.strip() for r in renglones).strip()
 
 
 def revisar_borro(renglones):
