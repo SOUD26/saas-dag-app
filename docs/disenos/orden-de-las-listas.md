@@ -41,9 +41,11 @@ En las dos que pueden empatar, el desempate es obligatorio: sin él, dos filas i
 | Guardas, sitios, clientes, personal, supervisores, empresas y países (`admin_data.dart` cinco veces, `super_data.dart` dos, `vista_datos.dart`, `client_form.dart`, `guard_assign.dart`, `site_supervisors_card.dart`) | `alfabetico` por el nombre | |
 | Permisos por clave (`admin_data.dart`) y lugares por `id` (`vista_datos.dart`) | `alfabetico` | |
 
-De las 28 que ya decían el sentido, 27 son `primeroLoMasNuevo` y una, los turnos de hoy en adelante, es `primeroLoMasViejo` con desempate `id`.
+De las 28 que ya decían el sentido, 27 son `primeroLoMasNuevo` y una, los turnos de hoy en adelante, es `primeroLoMasViejo` con desempate `shift_id`, que es como se llama el identificador en la vista `shift_log`.
 
 Es el único archivo de `lib/` que llama a `.order(`. Una prueba lee el código y falla si aparece en otro lado, también con el sentido escrito, para que la regla no vuelva a repartirse. La misma prueba lleva la tabla de las 59 consultas (archivo, tabla de la base, columna, forma y desempate) y falla si una cambia, sobra o falta: así tampoco pasa una forma mal elegida, como pedir la licencia más vieja en vez de la vigente.
+
+Una base de mentira acepta cualquier columna, y la de verdad rechaza la consulta entera si la columna no existe o si la persona no tiene permiso de leerla. Por eso las columnas de esa tabla se escriben en `supabase/tests/orden_de_las_listas.sql`, que las busca en la base que arman las migraciones; la prueba de la app lee ese mismo archivo y falla si no coincide con el código. Hay una sola lista.
 
 ## Qué se borra
 - Las llamadas directas a `.order(` de las 59 consultas de `lib/` (31 sin sentido y 28 con él), en 25 archivos. Todas pasan a la dueña. Las 28 que ya decían el sentido salen igual que hoy.
@@ -58,6 +60,8 @@ Es el único archivo de `lib/` que llama a `.order(`. Una prueba lee el código 
 **Lo ya guardado no se toca.** Al publicar, el administrador ve el mismo orden que hoy ve el guarda, porque el del guarda sale del servidor, y ya no se vuelve a mover solo.
 
 Un guardado viejo pudo dejar una lista volteada o revuelta: con Garita, Ronda y Parqueo, agregar Lobby la dejaba en Parqueo, Ronda, Garita, Lobby. Se contó en la base real el 25 de diciembre, solo leyendo: ninguna lista con más de un elemento está así, de modo que no hay nada que reparar. Como hasta publicar se puede seguir guardando al revés, el conteo se repite justo antes de publicar y, si aparece alguna, se avisa cuál es antes de tocarla.
+
+Cómo se hace el conteo, solo leyendo: se listan los sitios que tienen más de un puesto, punto de ronda, punto de foto o casa por nivel, o más de un número de emergencia del mismo tipo, con sus nombres en el orden guardado y la hora en que se creó cada uno. Está volteado o revuelto si algo creado después va antes. Lo creado en un mismo guardado tiene la misma hora, así que esas listas se miran por nombre, una por una.
 
 ## Fuera de alcance
 - **Botones para subir y bajar** puestos, puntos y números de emergencia. Hoy no existen: esas listas quedan en el orden en que se crearon, y solo las casas se acomodan, porque se escriben como texto. Es una función nueva, no parte de esta falla, y no hace falta para reparar nada. Queda anotada para que Isaac decida.
@@ -85,3 +89,4 @@ Las pruebas de pantalla usan una base de mentira que **obedece el orden que se l
 | C13 | Súper admin sin empresa elegida, en el panel y en la vista de prueba: se abre la primera por nombre; si ya eligió una, se respeta | `test/orden_de_listas_test.dart` |
 | C14 | Lo que ya iba del más nuevo al más viejo (alertas, bitácora, pánicos, chat, licencia vigente) sigue igual | `test/orden_de_listas_test.dart` |
 | C15 | Dos contactos creados en el mismo guardado, con la misma hora: salen siempre en el mismo orden, por nombre | `test/orden_de_listas_test.dart` |
+| C16 | Cada columna de orden y de desempate de las 59 consultas existe en su tabla o vista, y quien entra a la app puede leerla | `supabase/tests/orden_de_las_listas.sql` |
