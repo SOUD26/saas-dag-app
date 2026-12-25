@@ -28,6 +28,7 @@ module.exports = async (aud) => {
   const escribe = async (p, casilla, valor, cual = 0) => {
     await toca(p, p.page.getByRole('textbox', { name: casilla }).nth(cual), 500);
     await p.page.keyboard.press('Control+A'); await p.page.keyboard.type(valor, { delay: 25 });
+    await p.page.keyboard.press('Tab'); // sale del campo: tocar dos veces seguidas el mismo, con la capa de lectura, lo deja sin teclado
     await p.page.waitForTimeout(700);
   };
   let S = null;
@@ -43,7 +44,7 @@ module.exports = async (aud) => {
       await noLee(adm, /Guardas a la vez|Plantilla del puesto/);
     });
     await paso('C321b "Personalizado" deja las mismas horas y no avisa; con turnos de 10 avisa, y con 12 se quita', [adm], async () => {
-      await toca(adm, adm.page.getByText(/24x24/).first(), 1500); await toca(adm, adm.page.getByText(/^Personalizado$/).last(), 1500);
+      await toca(adm, adm.page.getByText(/24x24/).first(), 1500); await toca(adm, adm.page.getByRole('menuitem', { name: /^Personalizado$/ }).first(), 1500);
       await lee(adm, 'Si "Desde" y "Hasta" son iguales, el puesto cubre 24 horas.');
       await noLee(adm, /El puesto cubre \d/);
       await escribe(adm, /Horas\/turno/, '10');
