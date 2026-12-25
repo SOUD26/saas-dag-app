@@ -77,6 +77,14 @@ SQL
 sql 20270115193000_condo_permiso_por_columnas.sql <<'SQL'
 grant update (status, closed_at) on table public.condo_y, public.alerts to authenticated;
 SQL
+sql 20270116193000_condo_texto_con_guiones.sql <<'SQL'
+create table public.condo_v (id uuid primary key, nota text default 'a -- b'); revoke all on public.alerts from authenticated;
+SQL
+sql 20270117193000_condo_comentario_con_apostrofo.sql <<'SQL'
+create table public.condo_u (id uuid primary key); -- it's nuestra
+revoke all on public.alerts from authenticated;
+-- it's el final
+SQL
 caso "Seguridad sola, rama cualquiera: no aplica"                 claude/x false 0 lib/screens/guard/guard_home.dart supabase/migrations/20270101193000_turnos.sql
 caso "Condominios solo lo suyo, rama cualquiera"                  claude/x false 0 lib/condominio/unidades.dart "$M" supabase/tests/condo_unidades.sql
 caso "Condominios + Seguridad, rama SIN nombre condo (H-35)"      claude/x false 1 "$M" lib/screens/guard/guard_home.dart
@@ -117,6 +125,10 @@ caso "truncate de varias tablas, la segunda de Seguridad: frena"              cl
 nombra public.shifts
 caso "Tiempo real sobre una tabla de Seguridad: frena"                        claude/x false 1 $D/20270114193000_condo_tiempo_real.sql
 caso "grant por columnas sobre una tabla de Seguridad: frena"                 claude/x false 1 $D/20270115193000_condo_permiso_por_columnas.sql
+nombra public.alerts
+caso "C15 un «--» dentro de un texto no esconde el revoke que sigue: frena"   claude/x false 1 $D/20270116193000_condo_texto_con_guiones.sql
+nombra public.alerts
+caso "C15 un comentario con apóstrofo tampoco lo esconde: frena"              claude/x false 1 $D/20270117193000_condo_comentario_con_apostrofo.sql
 nombra public.alerts
 caso "Migración borrada del PR (ya no existe el archivo): no revienta"        claude/x false 0 supabase/migrations/20270109193000_que_no_existe.sql
 caso "PR vacío"                                                   claude/x false 0 ""

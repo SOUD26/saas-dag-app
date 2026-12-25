@@ -14,6 +14,8 @@ name: barrera
 #   7. Descripción del PR (salvo que el PR solo toque pruebas o documentos): trae las reglas del contrato con su prueba, los
 #      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
 #      las listas existan, no que sean verdad: eso sigue siendo del revisor.
+#   8. Diseño aprobado: un PR que toca la base, el servidor o la app trae su diseño (docs/disenos/), aprobado por un revisor antes de
+#      programar, y el código no se sale de él. No ve quién lo aprobó: todos escriben con la misma cuenta.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
 # ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
 # trabajos, que la real reciba todas las funciones de servidor y que una fusión nueva no cancele una publicación en marcha.
@@ -50,6 +52,7 @@ jobs:
           bash ci/barrera/candado-condominio-prueba.sh
           bash ci/barrera/publicacion_prueba.sh
           bash ci/barrera/descripcion_pr_prueba.sh
+          bash ci/barrera/diseno_aprobado_prueba.sh
           bash ci/android-simulado-prueba.sh
 
       # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
@@ -78,6 +81,16 @@ jobs:
           bash ci/barrera/archivos_tocados.sh "origin/${{ github.base_ref }}" > "$RUNNER_TEMP/tocados.txt"
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMERO}" --jq '.body // ""' > "$RUNNER_TEMP/descripcion.md"
           python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
+
+      # El comentario de aprobación también es texto ajeno: lo lee el guion, no se pega en un comando.
+      - name: Diseño aprobado antes de programar (si el PR toca la base, el servidor o la app)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.event.pull_request.number }}
+        run: |
+          python3 ci/barrera/diseno_aprobado.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt" \
+            --base "origin/${{ github.base_ref }}" --numero "$NUMERO"
 
       - name: Funciones SQL reescritas y migraciones ya aplicadas
         if: ${{ !cancelled() }}

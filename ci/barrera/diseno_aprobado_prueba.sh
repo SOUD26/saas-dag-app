@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Prueba de ci/barrera/diseno_aprobado.py en un repositorio de juguete, con comentarios guardados en archivos.
+# Uso: bash ci/barrera/diseno_aprobado_prueba.sh   (GUION=otra/ruta.py para probar otra versión)
+set -u
+G="$(cd "$(dirname "${GUION:-ci/barrera/diseno_aprobado.py}")" && pwd)/$(basename "${GUION:-ci/barrera/diseno_aprobado.py}")"
+RAIZ="$(pwd)"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mal=0; n=0; NUM=300; RUTA=docs/disenos/puesto.md
+R="$T/repo"; C="$T/com"; mkdir -p "$C"
+g() { git -C "$R" "$@" >/dev/null 2>&1; }
+# guarda <hora> : commit de todo lo que haya, con esa hora
+guarda() { g add -A; GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git -C "$R" commit -qm x; }
+# comenta <id> <hora de edición> <texto> [asociación] (PR=n para que sea de otro PR; por defecto, el que se prueba)
+comenta() { python3 -c 'import json,sys; json.dump({"body":sys.argv[3],"updated_at":sys.argv[2],"author_association":sys.argv[4],"issue_url":"https://api.github.com/repos/SOUD26/saas-dag-app/issues/"+sys.argv[6]}, open(sys.argv[5]+"/"+sys.argv[1]+".json","w"))' "$1" "$2" "$3" "${4:-OWNER}" "$C" "${PR:-$NUM}"; }
+enlace() { echo "https://github.com/SOUD26/saas-dag-app/pull/300#issuecomment-$1"; }
+huella() { git -C "$R" rev-parse "HEAD:$RUTA"; }
+SQL='create or replace function private.quien_esta(p uuid) returns int language sql as $$ select 1 $$;
+drop function private.copia_vieja(uuid);'
+DISENO='# Diseño: puesto
+## Causa raíz
+El sistema nunca guarda quién tiene el puesto: lo deduce de tres tablas distintas.
+## Función dueña de la regla
+- Quién está en el puesto: `private.quien_esta`.
+## Qué se borra
+- `private.copia_vieja`, que respondía lo mismo.
+## Casos
+| Caso | Qué tiene que pasar | Prueba |
+|---|---|---|
+| C1 | Beto entrega y llega Juan | `supabase/tests/puesto.sql` |
+| C2 | Nadie llega | `supabase/tests/puesto.sql` |'
+# monta: base, luego el diseño (10:00), aprobado (11:00) y el código (12:00)
+monta() {
+  rm -rf "$R" "$C"; mkdir -p "$R/supabase/migrations" "$R/supabase/tests" "$R/docs/disenos" "$R/lib/panic" "$R/lib/widgets" "$C"
+  git init -q "$R"; g config user.email a@b.c; g config user.name a
+  echo 'create function private.copia_vieja(p uuid) returns int language sql as $$ select 2 $$;' > "$R/supabase/migrations/1_a.sql"
+  echo a > "$R/lib/panic/panic.dart"; echo a > "$R/lib/widgets/ds.dart"; guarda 2026-01-01T09:00:00Z; g branch base
+  printf '%s\n' "${1:-$DISENO}" > "$R/$RUTA"; guarda 2026-01-01T10:00:00Z
+  comenta 1 2026-01-01T11:00:00Z "Diseño: PASA $RUTA $(huella)"
+  printf '%s\n' "${2:-$SQL}" > "$R/supabase/migrations/2_b.sql"; printf '%s\n' '-- C1 y C2' > "$R/supabase/tests/puesto.sql"
+  guarda 2026-01-01T12:00:00Z
+}
+APRUEBA="## Diseño aprobado
+- $RUTA: $(enlace 1)"
+DUENA='## Función dueña de la regla
+- Quién suena: `lib/panic/panic.dart`'
+# caso <nombre> <salida esperada> <texto que debe salir> <descripción>
+caso() {
+  n=$((n+1)); printf '%s\n' "$4" > "$T/d.md"
+  git -C "$R" diff --no-renames --name-only base...HEAD > "$T/tocados"
+  python3 "$G" --descripcion "$T/d.md" --archivos "$T/tocados" --base base --numero "$NUM" --raiz "$R" --comentarios "$C" > "$T/salida" 2>&1; local dio=$?
+  if [ "$dio" != "$2" ] || ! grep -q -- "$3" "$T/salida"; then
+    echo "MAL  $1: salió $dio (se esperaba $2 con «$3»)"; sed 's/^/       /' "$T/salida"; mal=1
+  else echo "ok   $1"; fi
+}
+
+echo "--- El camino bueno"
+monta; caso "diseño, aprobación y después código: pasa" 0 "existe, está aprobado" "$APRUEBA"
+
+echo "--- A qué PR aplica"
+caso "una migración cambia una función y no hay sección: frena" 1 "necesita la sección" "hola"
+caso "«Ninguna» no libra a quien cambia la base" 1 "necesita la sección" "## Función dueña de la regla
+Ninguna: solo cambia un texto de ayuda."
+caso "sección con cualquier texto, sin diseño ni enlace: frena" 1 "necesita la sección" "## Diseño aprobado
+Sí, lo aprobó el revisor en la primera vuelta."
+monta "" 'alter table public.t add column nota text;'
+caso "C8 una migración que solo agrega una columna, con «Ninguna»: pide diseño" 1 "necesita la sección" "## Función dueña de la regla
+Ninguna: solo agrega una nota."
+solo() { monta; g checkout -q -B solo base; mkdir -p "$R/$(dirname "$1")"; echo b > "$R/$1"; guarda 2026-01-01T12:00:00Z; }
+solo lib/panic/panic.dart
+caso "la app cambia una regla del pánico: frena" 1 "necesita la sección" "$DUENA"
+caso "la app sin sección de dueña: aplica (no se da por «Ninguna»)" 1 "necesita la sección" "hola"
+caso "la app y declara «Ninguna: motivo»: no aplica" 0 "no aplica" "## Función dueña de la regla
+- **Ninguna:** solo cambia un texto de ayuda."
+caso "«Ninguna» y debajo una dueña: aplica" 1 "necesita la sección" "## Función dueña de la regla
+- Ninguna: solo cambia un texto.
+- Quién suena: lib/panic/panic.dart"
+NINGUNA="## Función dueña de la regla
+Ninguna: solo cambia un texto de ayuda."
+for q in 'grant execute on function private.quien_esta(uuid) to anon;' 'create view public.v as select 1;' "update public.alert_rules set seen_by = '{}';" \
+  "select cron.schedule('x', '* * * * *', 'select 1');" 'drop table public.t;'; do
+  monta "" "$q"; caso "C8 migración con solo «${q:0:40}» y «Ninguna»: pide diseño" 1 "necesita la sección" "$NINGUNA"
+done
+for a in lib/widgets/ds.dart lib/screens/gate/g.dart lib/screens/super/s.dart; do
+  solo "$a"; caso "C10 $a con una dueña: pide diseño" 1 "necesita la sección" "$DUENA"; caso "C10 $a con «Ninguna: motivo»: libre" 0 "no aplica" "$NINGUNA"
+done
+solo lib/theme.dart; caso "C11 solo el tema de colores: libre" 0 "no aplica" "hola"
+solo supabase/tests/x.sql; caso "C11 solo pruebas: libre" 0 "no aplica" "hola"
+solo docs/x.md; caso "C11 solo documentos: libre" 0 "no aplica" "hola"
+
+echo "--- La aprobación"
+con_comentario() { monta; comenta 1 "$1" "$2" "${3:-OWNER}"; }
+monta; caso "sin enlace: frena" 1 "falta el enlace" "## Diseño aprobado
+- $RUTA, aprobado"
+caso "enlace a un comentario que no existe: frena" 1 "no existe en este repositorio" "## Diseño aprobado
+- $RUTA: $(enlace 99)"
+caso "enlace a otro repositorio: frena" 1 "falta el enlace" "## Diseño aprobado
+- $RUTA: https://github.com/otro/repo/pull/1#issuecomment-1"
+con_comentario 2026-01-01T11:00:00Z "Diseño: NO PASA $RUTA $(huella)"; caso "el comentario dice NO PASA: frena" 1 "Ningún comentario" "$APRUEBA"
+con_comentario 2026-01-01T11:00:00Z "Me gusta, pasa."; caso "comentario sin la huella: frena" 1 "Ningún comentario" "$APRUEBA"
+con_comentario 2026-01-01T11:00:00Z "Diseño: PASA docs/disenos/otro.md $(huella)"; caso "aprueba otro diseño: frena" 1 "Ningún comentario" "$APRUEBA"
+monta; H=$(huella); con_comentario 2026-01-01T11:00:00Z "Diseño: PASA $RUTA $H" NONE; caso "lo escribió un extraño: frena" 1 "sin permiso" "$APRUEBA"
+con_comentario 2026-01-01T13:00:00Z "Diseño: PASA $RUTA $H"; caso "aprobado (o editado) después de programar: frena" 1 "Se programó antes" "$APRUEBA"
+for NUM in 224 225 226; do con_comentario 2026-01-01T13:00:00Z "Diseño: PASA $RUTA $H"
+caso "C16 PR $NUM, ya programado cuando nació la regla: no se mira el orden" 0 "existe, está aprobado" "$APRUEBA"
+caso "C16 PR $NUM sin diseño: frena igual" 1 "necesita la sección" "hola"; done; NUM=300
+con_comentario 2026-01-01T06:00:00-05:00 "Diseño: PASA $RUTA $H"; caso "otra zona horaria: pasa" 0 "existe, está aprobado" "$APRUEBA"
+RENGLON="Diseño: PASA $RUTA $H"
+con_comentario 2026-01-01T11:00:00Z "$RENGLON
+
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_"; caso "C4 el renglón y la firma automática: pasa" 0 "existe, está aprobado" "$APRUEBA"
+for t in "> $RENGLON
+No, NO PASA: faltan casos." "> $RENGLON" "\`\`\`
+$RENGLON
+\`\`\`" "$RENGLON
+Diseño: NO PASA $RUTA $H" "Revisado, me gusta.
+$RENGLON" "**$RENGLON**"; do
+  con_comentario 2026-01-01T11:00:00Z "$t"; caso "C3 el renglón dentro de «$(tr '\n' ' ' <<<"${t:0:22}")…»: frena" 1 "Ningún comentario" "$APRUEBA"
+done
+PR=299 con_comentario 2026-01-01T11:00:00Z "$RENGLON"; caso "C2 el comentario es de otro PR: frena" 1 "es de otro PR" "$APRUEBA"
+monta; echo "- C3: otro guarda recibe. supabase/tests/puesto.sql" >> "$R/$RUTA"; guarda 2026-01-01T13:00:00Z
+caso "el diseño cambió después de aprobarse: frena" 1 "como está ahora" "$APRUEBA"
+echo '-- C3' >> "$R/supabase/tests/puesto.sql"; guarda 2026-01-01T13:30:00Z
+comenta 2 2026-01-01T14:00:00Z "Diseño: PASA $RUTA $(huella)"
+caso "el cambio aprobado de nuevo, con las dos aprobaciones: pasa" 0 "existe, está aprobado" "$APRUEBA y $(enlace 2)"
+caso "solo la segunda aprobación: parece programado antes, frena" 1 "Se programó antes" "## Diseño aprobado
+- $RUTA: $(enlace 2)"
+
+# amplia <texto en vez de «## Casos»> <hora> <hora del PASA>: cambia el diseño, lo sube y lo aprueba con el comentario 2
+amplia() { python3 - "$R/$RUTA" "$1" <<'PY'
+import sys
+t = open(sys.argv[1]).read(); open(sys.argv[1], "w").write(t.replace("## Casos", sys.argv[2] + "\n## Casos"))
+PY
+  guarda "$2"; comenta 2 "$3" "Diseño: PASA $RUTA $(huella)"; }
+nueva() { echo 'create function private.nueva() returns int language sql as $$ select 1 $$;' > "$R/supabase/migrations/3_c.sql"; guarda "$1"; }
+MAS='## Qué más cambia
+- `private.nueva`, para avisar.'
+monta; nueva 2026-01-01T12:30:00Z; amplia "$MAS" 2026-01-01T13:00:00Z 2026-01-01T14:00:00Z
+caso "C6 función programada, y el diseño que la nombra aprobado después: frena" 1 "private.nueva. se programó antes" "$APRUEBA y $(enlace 2)"
+monta; amplia "$MAS" 2026-01-01T13:00:00Z 2026-01-01T14:00:00Z; nueva 2026-01-01T15:00:00Z
+caso "C7 diseño ampliado, aprobado y después programada: pasa" 0 "existe, está aprobado" "$APRUEBA y $(enlace 2)"
+# temprano <diseño flojo>: se aprueba a las 11, se programa a las 12, y el bueno se aprueba a las 14
+temprano() { monta "$1"; printf '%s\n' "$DISENO" > "$R/$RUTA"; guarda 2026-01-01T13:00:00Z; comenta 2 2026-01-01T14:00:00Z "Diseño: PASA $RUTA $(huella)"; }
+temprano '# vacio'; caso "C5 aprobado un diseño vacío y el bueno después de programar: frena" 1 "Se programó antes" "$APRUEBA y $(enlace 2)"
+temprano '## Causa raíz
+causa
+## Función dueña de la regla
+dueña
+## Qué se borra
+nada
+## Casos
+casos'; caso "C19 aprobada una palabra por sección y el bueno después: frena" 1 "Se programó antes" "$APRUEBA y $(enlace 2)"
+# H2: una función escrita dentro del commit que une app-login, antes de aprobar el diseño que la nombra.
+une() { g branch -f otra base; g checkout -q otra; echo b > "$R/otro.md"; guarda 2026-01-01T09:30:00Z; g branch -f base; g checkout -q -; g merge -q --no-ff --no-commit otra; }
+rama() { g checkout -q -B rama; }
+monta; rama; une; nueva 2026-01-01T12:30:00Z; amplia "$MAS" 2026-01-01T13:00:00Z 2026-01-01T14:00:00Z
+caso "H2 función escrita en un commit de unión antes de aprobarse: frena" 1 "private.nueva. se programó antes" "$APRUEBA y $(enlace 2)"
+monta; rama; une; guarda 2026-01-01T10:30:00Z; caso "H2 una unión limpia antes del PASA no cuenta como programar: pasa" 0 "existe, está aprobado" "$APRUEBA"
+# Otro PR ya publicó el diseño y su código; este vuelve a cambiar la misma función sin diseño nuevo.
+monta; g branch -f base; echo 'create or replace function private.quien_esta(p uuid) returns int language sql as $$ select 9 $$;
+drop function private.copia_vieja(uuid);' > "$R/supabase/migrations/4_d.sql"; guarda 2026-02-01T12:00:00Z
+caso "C1 diseño y PASA de un PR ya fusionado: frena" 1 "ya estaba publicado" "$APRUEBA"
+
+echo "--- El código no se sale del diseño"
+extra() { monta "" "$SQL
+$1"; }
+for q in 'create function private.otra() returns int language sql as $$ select 1 $$;' 'create function suelta() returns int language sql as $$ select 1 $$;' \
+  'grant select on public.permisos to anon;' 'create view public.v as select 1;' 'drop table public.permisos;' 'drop function private.quien_esta(uuid), private.otra();' \
+  'drop function if exists private.otra();' 'create policy leer on public.t for select using (true);' 'drop policy "ver todo" on public.t;' \
+  'create trigger avisar before insert on public.t for each row execute function private.x();' 'alter table public.t add constraint uno_solo check (a > 0);' \
+  'create unique index uno_abierto on public.t (a);'; do
+  extra "$q"; caso "C9 la migración trae «${q:0:45}» y el diseño no lo nombra: frena" 1 "el diseño aprobado no lo nombra" "$APRUEBA"
+done
+extra '-- create function private.comentada() returns int
+create function pg_temp.ayuda() returns int language sql as $$ select 1 $$;'; caso "lo comentado y lo temporal no cuentan: pasa" 0 "existe, está aprobado" "$APRUEBA"
+extra 'create function private.quien_esta_ya() returns int language sql as $$ select 1 $$;'; caso "C12 un nombre que solo empieza igual no cuenta como nombrado: frena" 1 "no lo nombra" "$APRUEBA"
+NOTA="${DISENO/lo deduce/no se toca \`private.otra\`; lo deduce}"; monta "$NOTA" "$SQL
+create function private.otra() returns int language sql as \$\$ select 1 \$\$;"; caso "C12 «no se toca private.otra» en la causa no cuenta como nombrarla: frena" 1 "no lo nombra" "$APRUEBA"
+monta "${DISENO/\#\# Casos/## Qué más cambia
+- \`public.suelta\`, para avisar.
+## Casos}" "$SQL
+create function suelta() returns int language sql as \$\$ select 1 \$\$;
+create function pg_temp.ayuda() returns int language sql as \$\$ select 1 \$\$;"; caso "C20 suelta y public.suelta son el mismo nombre, y pg_temp no cuenta: pasa" 0 "existe, está aprobado" "$APRUEBA"
+CORTO='## Causa raíz
+La ficha del sitio no tiene dónde guardar una nota.
+## Función dueña de la regla
+Ninguna: solo agrega una columna sin condiciones.
+## Qué se borra
+Nada: no hay otra nota en la base.
+## Qué más cambia
+- La tabla `public.t`, columna `nota`.
+## Casos
+- C1: la nota se guarda y se lee. `supabase/tests/puesto.sql`'
+monta "$CORTO" 'alter table public.t add column nota text;'; caso "C18 solo agrega una columna, con diseño corto aprobado: pasa" 0 "existe, está aprobado" "$APRUEBA"
+FILAS="update public.alert_rules set seen_by = '{}' where kind = 'x';"
+monta "$CORTO" "$FILAS"; caso "C17 solo escribe filas, después del PASA: pasa" 0 "existe, está aprobado" "$APRUEBA"
+monta "$CORTO" 'alter table public.t add column nota text;'; printf '%s\n' "$DISENO" "## Qué más cambia
+- La tabla \`public.t\`, columna \`nota\`." > "$R/$RUTA"; guarda 2026-01-01T13:00:00Z
+comenta 2 2026-01-01T14:00:00Z "Diseño: PASA $RUTA $(huella)"; printf '%s\n' "$SQL" > "$R/supabase/migrations/3_c.sql"; guarda 2026-01-01T15:00:00Z
+caso "H3 empezó con «Ninguna» y una columna, y amplió bien su diseño: pasa" 0 "existe, está aprobado" "$APRUEBA y $(enlace 2)"
+monta "${DISENO/- Quién está/- **Quién está**}" "$SQL
+grant select on all tables in schema public to anon;"; caso "H1 permiso a todo el esquema, y el diseño solo trae asteriscos: frena" 1 "toca .public" "$APRUEBA"
+monta "$CORTO" "$FILAS"
+comenta 1 2026-01-01T13:00:00Z "Diseño: PASA $RUTA $(huella)"; caso "C17 solo escribe filas, antes del PASA: frena" 1 "Se programó antes" "$APRUEBA"
+monta "" "${SQL%%$'\n'*}"; caso "el diseño dice que se borra y nadie lo toca: frena" 1 "se borra o se quita" "$APRUEBA"
+monta "${DISENO/, que respondía lo mismo./ y la copia de \`lib/panic/panic.dart\`.}"; caso "dice que quita algo de un archivo que el PR no toca: frena" 1 "no toca ese archivo" "$APRUEBA"
+
+echo "--- El diseño"
+sin() { monta "$(printf '%s' "$DISENO" | sed "s/^## $1.*/## Otra cosa/")"; caso "sin la sección $1: frena" 1 'no trae la sección' "$APRUEBA"; }
+sin "Causa"; sin "Función"; sin "Qué se borra"; sin "Casos"
+cambia() { monta "${DISENO/"$1"/"$2"}"; }
+cambia '`private.quien_esta`' 'la de siempre'; caso "la dueña no existe: frena" 1 "Función dueña" "$APRUEBA"
+cambia '| C2 |' '| Otro |'; caso "caso sin número: frena" 1 "le falta su número" "$APRUEBA"
+cambia '| C2 |' '| C1 |'; caso "número repetido: frena" 1 "repetido" "$APRUEBA"
+cambia '| C2 |' '| C9 |'; caso "la prueba no menciona el caso: frena" 1 "no menciona C9" "$APRUEBA"
+cambia '| C2 | Nadie llega |' '| C2 | |'; caso "C13 un caso que no dice qué tiene que pasar: frena" 1 "caso C2: no dice" "$APRUEBA"
+cambia 'Nadie llega | `supabase/tests/puesto.sql`' 'Nadie llega | se prueba a mano'; caso "caso sin prueba: frena" 1 "caso C2: no nombra" "$APRUEBA"
+cambia 'Nadie llega | `supabase/tests/puesto.sql`' 'Nadie llega | `supabase/tests/no.sql`'; caso "prueba que no existe: frena" 1 "caso C2: no nombra" "$APRUEBA"
+monta "$(cat "$RAIZ/docs/disenos/PLANTILLA.md")"; caso "la plantilla sin llenar: frena" 1 "o está vacía" "$APRUEBA"
+
+echo "--- Texto ajeno"
+monta "$DISENO"; caso "una ruta que se sale del repositorio: frena" 1 "necesita la sección" "## Diseño aprobado
+- docs/disenos/../../../etc/passwd.md $(enlace 1)"
+cambia '| C2 |' '| ::error::x $(touch '"$T"'/ejecutado) |'; caso "órdenes dentro del diseño: no se ejecutan" 1 "le falta su número" "$APRUEBA"
+n=$((n+1)); if [ -e "$T/ejecutado" ] || grep -v '^::error::' "$T/salida" | grep -q '^::'; then echo "MAL  se ejecutó o se repitió una orden"; mal=1; else echo "ok   nada se ejecutó ni se repitió"; fi
+
+[ "$mal" = 0 ] && echo "Diseño aprobado: los $n casos como se esperaba."
+exit "$mal"
