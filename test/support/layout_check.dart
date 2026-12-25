@@ -43,7 +43,8 @@ List<String> narrowTexts(WidgetTester tester) {
     if (o is RenderParagraph && o.hasSize) {
       final text = o.text.toPlainText();
       final longest = o.getMinIntrinsicWidth(double.infinity);
-      if (text.trim().length > 1 && o.size.width + 0.5 < longest) {
+      // Un ícono es una sola letra de su fuente (aunque ocupe dos posiciones): no se parte.
+      if (text.trim().runes.length > 1 && o.size.width + 0.5 < longest) {
         out.add('«${text.replaceAll('\n', ' ')}» (${o.size.width.toStringAsFixed(0)} px de ${longest.toStringAsFixed(0)})');
       }
     }

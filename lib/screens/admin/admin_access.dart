@@ -135,6 +135,16 @@ class _PersonnelViewState extends State<PersonnelView> {
                                     : (x.login ?? roleLabels[x.role] ?? x.role),
                             style: const TextStyle(color: AppColors.muted, fontSize: 13),
                           ),
+                          // Debajo del nombre: al lado no cabe en un teléfono.
+                          if (x.active && x.role == 'guard' && !repeat.contains(x.id))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: today.contains(x.id)
+                                  ? const Pill('Verificado en turno de hoy', kOk)
+                                  : d.checksKnown
+                                      ? const Pill('Sin verificar en turno de hoy', kWarn)
+                                      : const Pill('Verificación: $kNoData', AppColors.muted),
+                            ),
                         ],
                       ),
                     ),
@@ -151,11 +161,7 @@ class _PersonnelViewState extends State<PersonnelView> {
                     if (!x.active)
                       const Pill('Inactivo', AppColors.muted)
                     else if (x.role == 'guard' && repeat.contains(x.id))
-                      const Pill('Reincidente', AppColors.danger)
-                    else if (x.role == 'guard' && today.contains(x.id))
-                      const Pill('Verificado hoy', kOk)
-                    else if (x.role == 'guard')
-                      const Pill('Sin verificar hoy', kWarn),
+                      const Pill('Reincidente', AppColors.danger),
                   ],
                 ),
               ),
