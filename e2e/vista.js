@@ -958,6 +958,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
         await bajarA(p, boton);
         await boton.click();
         await p.locator('.vm-ahora').waitFor();
+        // Una ronda en curso se reproduce sola al abrirla, y entre un paso y otro la escena también está quieta.
+        await p.getByRole('button', { name: 'Repetir' }).waitFor({ timeout: 60000 });
         await quieto(p);
       };
       await entrar(p);
