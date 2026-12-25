@@ -48,16 +48,20 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         listenable: widget.estado,
         builder: (context, _) {
           final e = widget.estado;
-          return Scaffold(
-            body: SafeArea(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (e.paso != PasoVista.termino) const _Franja(Icons.visibility_outlined, kFranjaPrueba, oscura: true),
-                if (e.esEjemplo)
-                  _Franja(Icons.auto_awesome_mosaic_outlined, kFranjaEjemplo, salir: ('Salir del ejemplo', e.salir))
-                else if (e.paso == PasoVista.tablero)
-                  _Franja(Icons.apartment_rounded, (e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? '', salir: ('Salir', e.salir)),
-                Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
-              ]),
+          return PopScope(
+            canPop: e.atras == null,
+            onPopInvokedWithResult: (salio, _) => salio ? null : e.atras?.call(),
+            child: Scaffold(
+              body: SafeArea(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (e.paso != PasoVista.termino) const _Franja(Icons.visibility_outlined, kFranjaPrueba, oscura: true),
+                  if (e.esEjemplo)
+                    _Franja(Icons.auto_awesome_mosaic_outlined, kFranjaEjemplo, salir: ('Salir del ejemplo', e.salir))
+                  else if (e.paso == PasoVista.tablero)
+                    _Franja(Icons.apartment_rounded, (e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? '', salir: ('Salir', e.salir)),
+                  Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
+                ]),
+              ),
             ),
           );
         },

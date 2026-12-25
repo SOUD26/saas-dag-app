@@ -511,6 +511,23 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     });
   }
 
+  caso('C65 atrás del navegador cierra lo abierto, de adentro hacia afuera, sin salir de la página', async (abre) => {
+    const p = await abre(TELEFONO);
+    await ejemplo(p);
+    await p.locator('.vm-sitio[data-k=spinos]').click();
+    await quieto(p);
+    await enEscena(p, 'Mario').click();
+    await p.getByRole('button', { name: 'Los Pinos', exact: true }).waitFor();
+    for (const queda of ['Todos los sitios', '6 sitios', 'Ver con datos de ejemplo']) {
+      await p.evaluate(() => history.back());
+      await p.getByText(queda).first().waitFor();
+    }
+    exigir(p.url().startsWith(servido.url), `salió de la página: ${p.url()}`);
+    // Lo que usa el APK: con algo abierto hay a dónde volver; sin nada, termina saliendo.
+    const antes = await p.evaluate(() => history.length);
+    exigir(antes <= 4, `el historial creció a ${antes}`);
+  });
+
   caso('C51 "Ver plano" pone el norte arriba, y vuelve', async (abre) => {
     const p = await abre(PC);
     await escena(p, { ...VACIA, sitios: [deSitio('1', { lat: LUGAR.lat, lng: LUGAR.lng })], elegido: '1',

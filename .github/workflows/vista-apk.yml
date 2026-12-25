@@ -1,0 +1,65 @@
+name: vista-apk
+
+# El APK de la vista de prueba (docs/disenos/vista-apk.md) en un emulador, instalado junto al APK real que está publicado. No
+# publica nada, no usa secretos y no toca ninguna base: quien publica el APK es vista.yml, con la página.
+on:
+  pull_request:
+    paths:
+      - 'vista_android/**'
+      - 'ci/vista-apk.sh'
+      - 'e2e/vista-apk.js'
+      - '.github/workflows/vista-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vista-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vista-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la página, los dos APK y bajar el real
+        run: |
+          flutter pub get
+          ./ci/vista.sh
+          VISTA_URL=http://localhost:8787/ ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-prueba.apk
+          ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-verdad.apk
+          curl -fsSL -o /tmp/real.apk https://saas-dag.pages.dev/descargas/saas-dag.apk
+      - name: Activar la aceleración del emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # google_apis: trae traductor de ARM, que el APK real necesita para instalarse en un emulador x86.
+      - name: Recorrerlo en el teléfono
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -memory 3072 -cores 3 -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: node e2e/vista-apk.js /tmp/de-prueba.apk /tmp/de-verdad.apk /tmp/real.apk capturas-vista-apk
+      - name: Guardar capturas
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vista-apk-capturas-${{ github.run_number }}
+          path: capturas-vista-apk
+          retention-days: 3
+          if-no-files-found: ignore

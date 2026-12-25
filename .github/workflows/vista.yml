@@ -23,6 +23,8 @@ on:
       - 'test/vista/**'
       - 'e2e/vista*.js'
       - 'e2e/package*.json'
+      - 'vista_android/**'
+      - 'ci/vista-apk.sh'
       - 'assets/**'
       - 'pubspec.yaml'
       - 'ci/vista.sh'
@@ -78,6 +80,24 @@ jobs:
           path: capturas-vista
           retention-days: 3
           if-no-files-found: ignore
+
+      # Pesa menos de 100 kB: va con la página, en /descargas/vista-de-prueba.apk. Firmado con la llave de la empresa, para que
+      # cada versión se instale encima de la anterior.
+      - name: APK de la vista
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VERSION: ${{ github.run_number }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "::error::Falta la llave de firma: no se publica el APK de la vista."; exit 1; fi
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vista.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          ./ci/vista-apk.sh
+          mkdir -p build/vista/descargas
+          cp build/vista-de-prueba.apk build/vista/descargas/
 
       - name: Publicar en su propia dirección
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}

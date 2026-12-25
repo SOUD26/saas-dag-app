@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nombre">Vista de prueba</string>
+    <string name="titulo_fallo">No se pudo abrir la vista</string>
+    <string name="sin_memoria">El teléfono la cerró por falta de memoria. Toque Reintentar.\n\nEsta app es solo para mirar. Si hay una emergencia, use la app de siempre.</string>
+    <string name="sin_internet">Revise su internet y toque Reintentar.\n\nEsta app es solo para mirar. Si hay una emergencia, use la app de siempre.</string>
+    <string name="reintentar">Reintentar</string>
+    <string name="abriendo">Abriendo la vista…</string>
+
+    <color name="fondo">#ECF2F8</color>
+    <color name="tinta">#15171C</color>
+    <color name="apagado">#5B6472</color>
+
+    <style name="Tema" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:colorAccent">@color/tinta</item>
+        <item name="android:statusBarColor">@color/tinta</item>
+        <item name="android:navigationBarColor">@color/tinta</item>
+    </style>
+</resources>
