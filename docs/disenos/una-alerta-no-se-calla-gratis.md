@@ -34,6 +34,7 @@ De esa misma causa salen estas fallas:
 18. `private.duty_end` creía que alguien iba porque la columna decía "en camino", aunque le hubieran cancelado el turno: un puesto vacío quedaba en amarillo.
 19. Con alguien en camino, una naranja que pasaba a roja por tiempo no subía: `private.presence_check` solo sube lo que está pintado de naranja, y estaba pintado de amarillo.
 20. Quien ya había corrido la hora podía cambiar de tipo de promesa, o alternar "Voy" y "Llegué", y empezar la cuenta de nuevo.
+21. Al guarda enviado se le decía "Ya no vaya" y quedaba libre, pero el caso por decidir seguía diciendo "En camino": `private.cover_alert_sync` solo corregía la copia de las alertas abiertas.
 
 ## Función dueña de la regla
 
@@ -114,7 +115,8 @@ Las dos llamadas comparten una sola vez por silencio. Si el teléfono vuelve y s
 | La cambian por alguien que llega a la misma hora o antes | Quien la cambia | No | No |
 | Llega al sitio | Su GPS, su botón o el QR | No | No. Las promesas de los demás que iban en camino terminan y se les dice que ya no hace falta ir. En un puesto, quién sobra lo sigue diciendo `private.cover_excess` (R17) |
 | El teléfono del guarda vuelve a reportar (solo la llamada) | El latido | No | No |
-| El hecho termina, o se cierra la alerta | La base o una persona | No | No |
+| Le dicen "Ya no vaya" | Quien termina la cobertura (R17) | No | No |
+| El hecho termina, o se cierra la alerta: terminan todas las promesas que queden, esté abierto o por decidir el caso | La base o una persona | No | No |
 | "No puedo llegar" | La persona, con motivo | Sí | Según la cuenta de caídas |
 | Llega su hora y no cumplió | `private.attend_tick` | Sí | Según la cuenta de caídas |
 | Le cancelan el turno, le quitan el sitio o la desactivan | `private.attend_tick`, en el minuto siguiente | No: no falló la persona | Sí, a la gente del paso en que va la alerta, que vuelve a tener su tiempo completo |
@@ -466,3 +468,4 @@ Además, dos correcciones que ya estaban aprobadas en N3 y que hoy no se cumplen
 | C360 | Quién llama | Va alguien a cubrir y luego falla: la administración deja de leer "Ya hay alguien cubriendo el puesto" y ve a quién llamar | `test/una_alerta_no_se_calla_gratis_test.dart` |
 | C361 | Desactivada | Desactivan a quien iba: no se le promete ningún aviso, y el caso dice que la llamen | `supabase/tests/una_alerta_no_se_calla_gratis.sql` |
 | C362 | El hecho | Quien cubría llega y se va a los 3 minutos, y el servidor se entera de las dos cosas después (sin señal): el hecho no terminó y la alerta sigue subiendo | `supabase/tests/quien_va_en_camino.sql` |
+| C363 | El compromiso | A quien iba le dicen "Ya no vaya" y el caso queda por decidir la falta: ni la lista, ni el expediente, ni la app anterior dicen "En camino" | `supabase/tests/quien_va_en_camino.sql` |
