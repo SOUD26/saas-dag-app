@@ -5,3 +5,5 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: geolocation=(), camera=(), microphone=()
   Cache-Control: no-cache
+/descargas/*.apk
+  Content-Type: application/vnd.android.package-archive

@@ -11,7 +11,8 @@ const TIPOS = {
 
 function cabeceras(raiz) {
   const r = {};
-  for (const l of fs.readFileSync(path.join(raiz, '_headers'), 'utf8').split('\n')) {
+  // Solo las de toda la página (`/*`, el primer bloque): las de una ruta llegan después de un renglón que empieza con `/`.
+  for (const l of fs.readFileSync(path.join(raiz, '_headers'), 'utf8').split(/\n(?=\/)/)[0].split('\n')) {
     const m = l.match(/^\s+([\w-]+):\s*(.+)$/);
     if (m) r[m[1]] = m[2];
   }

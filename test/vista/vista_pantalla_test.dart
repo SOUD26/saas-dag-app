@@ -398,6 +398,41 @@ void main() {
     await cerrarVista(t, e);
   });
 
+  testWidgets('C65 el botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión', (t) async {
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio')]);
+    final e = await abrirVista(t, tamano: const Size(360, 800));
+    Future<bool> atras() async {
+      final cerro = await t.binding.handlePopRoute();
+      await asentar(t);
+      return cerro;
+    }
+
+    unawaited(e.verEjemplo());
+    await asentar(t);
+    unawaited(e.elegir(e.sitios.first.id));
+    await asentar(t);
+    e.ponerMapaCompleto(true);
+    e.elegirGuarda(e.sitio!.guardas.first.id);
+    await asentar(t);
+    expect((await atras(), e.guardaElegido, e.mapaCompleto), (true, null, true));
+    expect((await atras(), e.mapaCompleto, e.elegido != null), (true, false, true));
+    expect((await atras(), e.elegido, e.paso), (true, null, PasoVista.tablero));
+    expect((await atras(), e.paso), (true, PasoVista.portada));
+    expect(e.atras, isNull, reason: 'en la portada no queda nada que cerrar: se sale');
+
+    unawaited(e.verStaging());
+    await asentar(t);
+    expect(e.paso, PasoVista.entrar);
+    expect((await atras(), e.paso), (true, PasoVista.portada));
+
+    unawaited(e.verStaging());
+    await asentar(t);
+    unawaited(e.entrar('persona@prueba.local', 'x'));
+    await asentar(t);
+    expect((e.paso, e.elegido, e.atras), (PasoVista.tablero, null, null), reason: 'con una cuenta, atrás no cierra la sesión');
+    await cerrarVista(t, e);
+  });
+
   testWidgets('C39 un día antes funciona; ese día solo dice que terminó y no pide nada', (t) async {
     const fin = 'La vista de prueba terminó. Use la app de siempre.';
     contestar(sitios: [Respuesta.sitio('s', 'Sitio')]);

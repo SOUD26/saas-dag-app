@@ -511,6 +511,48 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     });
   }
 
+  caso('C65 atrás del navegador cierra lo abierto, de adentro hacia afuera, sin salir de la página', async (abre) => {
+    const p = await abre(TELEFONO);
+    await ejemplo(p);
+    await p.locator('.vm-sitio[data-k=spinos]').click();
+    await quieto(p);
+    await enEscena(p, 'Mario').click();
+    await p.getByRole('button', { name: 'Los Pinos', exact: true }).waitFor();
+    for (const queda of ['Todos los sitios', '6 sitios', 'Ver con datos de ejemplo']) {
+      await p.evaluate(() => history.back());
+      await p.getByText(queda).first().waitFor();
+    }
+    exigir(p.url().startsWith(servido.url), `salió de la página: ${p.url()}`);
+  });
+
+  caso('C65 en la portada, sin página de antes, atrás no hace nada y el botón sigue sirviendo', async (abre) => {
+    const p = await abre(TELEFONO);
+    await p.goto(`${servido.url}NOTICES`);
+    await (await p.context().newCDPSession(p)).send('Page.resetNavigationHistory');
+    await p.evaluate((u) => location.replace(u), servido.url); // ahora la vista es lo primero del historial, como en una pestaña nueva
+    await p.getByRole('button', { name: 'Ver con datos de ejemplo' }).waitFor();
+    for (let i = 0; i < 3; i++) { await p.evaluate(() => history.back()); await p.waitForTimeout(500); }
+    exigir((await p.evaluate(() => vistaAtras())) === false, 'en la portada dice que cerró algo');
+    await ejemplo(p);
+    await p.locator('.vm-sitio[data-k=spinos]').click();
+    await p.getByRole('button', { name: 'Todos los sitios' }).waitFor();
+    await p.evaluate(() => history.back());
+    await p.getByText('6 sitios').first().waitFor();
+    // La app de Android no usa el historial: le pregunta a la página, y la página contesta si cerró algo.
+    exigir((await p.evaluate(() => vistaAtras())) === true, 'con el ejemplo abierto dice que no cerró nada');
+    await p.getByRole('button', { name: 'Ver con datos de ejemplo' }).waitFor();
+    exigir((await p.evaluate(() => history.length)) <= 4, 'el historial creció');
+  });
+
+  caso('C65 si había una página antes, un solo atrás en la portada vuelve a ella', async (abre) => {
+    const p = await abre(TELEFONO);
+    await p.goto(`${servido.url}NOTICES`);
+    await p.goto(servido.url);
+    await p.getByRole('button', { name: 'Ver con datos de ejemplo' }).waitFor();
+    await p.evaluate(() => history.back());
+    await p.waitForURL(/NOTICES/);
+  });
+
   caso('C51 "Ver plano" pone el norte arriba, y vuelve', async (abre) => {
     const p = await abre(PC);
     await escena(p, { ...VACIA, sitios: [deSitio('1', { lat: LUGAR.lat, lng: LUGAR.lng })], elegido: '1',
