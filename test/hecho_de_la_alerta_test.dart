@@ -33,6 +33,8 @@ const _leenElTitulo = <String, (int, String)>{
 };
 
 void main() {
+  // C33, C34 y C35: qué botones salen con cada hecho, comparado con la app de antes (support/hecho_de_la_alerta.dart). Supervisor y
+  // monitoreo van en su propio archivo para que corran a la vez.
   pruebasDelHecho('admin');
 
   test('C31: ningún archivo nuevo lee el título de una alerta, ni uno conocido lo lee una vez más', () {
