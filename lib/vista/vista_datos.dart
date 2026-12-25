@@ -101,6 +101,12 @@ class SitioVista {
   String? get direccion => _f['address'] as String?;
   bool get enMapa => lat != null && lng != null;
 
+  /// Lo que se lee en su letrero de la escena: cuántos hay si todo está en orden; si no, la palabra de su estado.
+  String get letrero => nivel == SiteLevel.ok ? cuantos : palabra;
+
+  /// Nunca "de cuántos": el servidor manda los puestos, no los guardas que hacen falta, y un puesto puede pedir dos.
+  String get cuantos => guardas.isEmpty ? 'Nadie de turno' : '${guardas.length} guarda${guardas.length == 1 ? '' : 's'} de turno';
+
   SiteLevel get nivel => SiteLevels.of(_f);
   String get palabra => SiteLevels.word(nivel);
   String get detalle => SiteLevels.label(_f, nivel);
@@ -168,13 +174,20 @@ class PuntoVista {
 }
 
 class FichaVista {
-  const FichaVista({this.reportes = const {}, this.enCamino = const [], this.puntos = const [], this.lecturas = const []});
+  FichaVista({this.reportes = const {}, this.enCamino = const [], this.puntos = const [], this.leidas = const []});
   final Map<String, ReporteVista> reportes;
   final List<EnCaminoVista> enCamino;
   final List<PuntoVista> puntos;
 
-  /// La última de cada guarda en 24 h.
-  final List<PuntoVista> lecturas;
+  /// Las lecturas de QR de 24 h, de la más nueva a la más vieja.
+  final List<PuntoVista> leidas;
+  List<PuntoVista> leidasDe(String guarda) => [for (final l in leidas) if (l.guardaId == guarda) l];
+
+  /// La última de cada guarda.
+  late final List<PuntoVista> lecturas = () {
+    final vistos = <String?>{};
+    return [for (final l in leidas) if (vistos.add(l.guardaId)) l];
+  }();
 }
 
 /// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]) o los datos de ejemplo (`ejemplo.dart`), con la
@@ -223,7 +236,7 @@ class VistaDatos {
 
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
   Future<({FichaVista ficha, List<String> fallo})> ficha(String sitio, Quien quien, {FichaVista? antes}) async {
-    final ya = antes ?? const FichaVista();
+    final ya = antes ?? FichaVista();
     final mon = quien.esMonitoreo;
     final reportesF = loadPart(fuente.reportes(sitio));
     final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
@@ -243,7 +256,7 @@ class VistaDatos {
                   for (final g in _filas(p['going'])) EnCaminoVista((p['post_name'] as String?) ?? 'Puesto', g),
               ],
         puntos: puntos == null || !puntos.ok ? ya.puntos : _puntos(puntos.or(const [])),
-        lecturas: lecturas == null || !lecturas.ok ? ya.lecturas : _ultimas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
+        leidas: lecturas == null || !lecturas.ok ? ya.leidas : _leidas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
       ),
       fallo: [
         if (mal(reportes)) 'los reportes de los guardas',
@@ -259,21 +272,17 @@ class VistaDatos {
             PuntoVista(nombre: '${f['name']}', lat: _num(f['lat'])!, lng: _num(f['lng'])!),
       ];
 
-  /// Vienen de la más nueva a la más vieja: queda la primera de cada guarda.
-  static List<PuntoVista> _ultimas(List<Fila> filas, Map<String, String> nombres) {
-    final vistos = <String>{};
-    return [
-      for (final f in filas)
-        if (f['lat'] != null && f['lng'] != null && vistos.add('${f['guard_id']}'))
-          PuntoVista(
-            nombre: nombres['${f['point_id']}'] ?? 'un punto de ronda',
-            lat: _num(f['lat'])!,
-            lng: _num(f['lng'])!,
-            leido: _hora(f['scanned_at']),
-            guardaId: '${f['guard_id']}',
-          ),
-    ];
-  }
+  static List<PuntoVista> _leidas(List<Fila> filas, Map<String, String> nombres) => [
+        for (final f in filas)
+          if (f['lat'] != null && f['lng'] != null)
+            PuntoVista(
+              nombre: nombres['${f['point_id']}'] ?? 'un punto de ronda',
+              lat: _num(f['lat'])!,
+              lng: _num(f['lng'])!,
+              leido: _hora(f['scanned_at']),
+              guardaId: '${f['guard_id']}',
+            ),
+      ];
 }
 
 /// Cómo terminó un intento de entrar.

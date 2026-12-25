@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Color;
 
+import '../theme.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
 import 'ejemplo.dart';
@@ -13,6 +15,12 @@ final kVistaTermina = DateTime(2027, 2, 28);
 const kCadaCuanto = Duration(seconds: 60);
 
 enum PasoVista { portada, entrar, cargando, sinRespuesta, rechazo, tablero, termino }
+
+/// Colores de las personas. Ninguno es de estado (rojo, naranja, amarillo, verde) ni de entrada (verde, rojo, azul). Con más
+/// guardas que colores se repiten: a cada uno lo distingue su nombre.
+const kTintes = [
+  Color(0xFF6A3FC4), Color(0xFF0E7490), Color(0xFFB0358F), Color(0xFF6B4A36), Color(0xFF2E3A59), Color(0xFF8E7CC3), Color(0xFF5FA3B3), Color(0xFFCF7FB5), //
+];
 
 /// Todo lo que la vista tiene cargado, y cuándo se borra. Cambiar de ejemplo a staging, de cuenta o de empresa pasa siempre
 /// por [_limpiar]: nada de lo anterior queda, ni una respuesta que llegue tarde ([_vuelta]).
@@ -48,7 +56,32 @@ class VistaEstado extends ChangeNotifier {
   String? elegido;
   LoadState cargaFicha = LoadState();
   List<String> falloFicha = const [];
-  FichaVista ficha = const FichaVista();
+  FichaVista ficha = FichaVista();
+
+  String? _guarda; // a quién se le abrió la ficha, dentro del sitio elegido
+  String? get guardaElegido => _guarda;
+
+  /// Nulo también cuando ya no está de turno: la ficha lo dice.
+  GuardaVista? get guarda => sitio?.guardas.where((g) => g.id == _guarda).firstOrNull;
+
+  final Map<String, int> _tintes = {};
+
+  /// El color de cada persona, el mismo en la escena y en la ficha. Se reparte una vez: actualizar no lo cambia.
+  Color colorDe(String guarda) => _tintes.containsKey(guarda) ? kTintes[_tintes[guarda]! % kTintes.length] : AppColors.muted;
+
+  void _repartirTintes() {
+    for (final s in sitios) {
+      final usados = {for (final g in s.guardas) _tintes[g.id]};
+      for (final g in s.guardas) {
+        if (_tintes.containsKey(g.id)) continue;
+        var n = 0;
+        while (usados.contains(n)) {
+          n++;
+        }
+        usados.add(_tintes[g.id] = n);
+      }
+    }
+  }
 
   bool mapaCompleto = false;
   bool _visible = true;
@@ -76,15 +109,17 @@ class VistaEstado extends ChangeNotifier {
     carga = LoadState();
     conLugares = true;
     sitios = const [];
+    _tintes.clear();
     _limpiarFicha();
     Clock.setFromDb(null);
   }
 
   void _limpiarFicha() {
     elegido = null;
+    _guarda = null;
     cargaFicha = LoadState();
     falloFicha = const [];
-    ficha = const FichaVista();
+    ficha = FichaVista();
   }
 
   bool _terminar() {
@@ -227,6 +262,7 @@ class VistaEstado extends ChangeNotifier {
       final r = await datos.sitios(empresa: empresa?.id, antes: sitios);
       if (v != _vuelta) return;
       sitios = r.sitios;
+      _repartirTintes();
       conLugares = r.conLugares;
       r.completo && r.conLugares ? carga.ok(now: ahora()) : carga.fail();
       if (elegido != null && sitio == null) _limpiarFicha(); // ya no es suyo
@@ -258,6 +294,13 @@ class VistaEstado extends ChangeNotifier {
     elegido = id;
     notifyListeners();
     await _cargarFicha();
+  }
+
+  /// Abre la ficha de un guarda del sitio elegido, o vuelve a la del sitio (nulo).
+  void elegirGuarda(String? id) {
+    if (id == _guarda || sitio == null) return;
+    _guarda = id;
+    notifyListeners();
   }
 
   Future<void> reintentarFicha() => _cargarFicha();

@@ -7,10 +7,14 @@ import '../util/clock.dart';
 import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
-import 'vista_mapa.dart' show iniciales;
+import 'vista_mapa.dart' show iniciales, sinLugar;
 
 const _suave = TextStyle(color: AppColors.muted, fontSize: 14, height: 1.35);
 const _fuerte = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
+
+/// Lo que la escena no puede dibujar de un sitio verdadero.
+const kLoQueNoGuarda =
+    'La base no guarda las entradas ni las cámaras del sitio, ni en qué punto está cada guarda: se dibujan en fila, junto a la maqueta.';
 
 /// Lista de sitios: los que urgen primero.
 class ListaSitios extends StatelessWidget {
@@ -83,11 +87,8 @@ class Estado extends StatelessWidget {
       );
 }
 
-String _cuantos(SitioVista s) {
-  final n = s.guardas.length;
-  final guardas = n == 0 ? 'Nadie de turno' : '$n guarda${n == 1 ? '' : 's'} de turno';
-  return s.puestos == 0 ? guardas : '$guardas, ${s.puestos} puesto${s.puestos == 1 ? '' : 's'}';
-}
+String _cuantos(SitioVista s) =>
+    s.puestos == 0 ? s.cuantos : '${s.cuantos}, ${s.puestos} puesto${s.puestos == 1 ? '' : 's'}';
 
 class _Fila extends StatelessWidget {
   const _Fila({required this.sitio, required this.alTocar});
@@ -133,15 +134,7 @@ class FichaSitio extends StatelessWidget {
       key: ValueKey('ficha-${s.id}'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            style: TextButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.only(right: 12)),
-            onPressed: () => e.elegir(null),
-            icon: const Icon(Icons.arrow_back_rounded),
-            label: const Text('Todos los sitios'),
-          ),
-        ),
+        _Volver('Todos los sitios', () => e.elegir(null)),
         if (e.carga.failed) StaleStrip.card(since: e.carga.at, onRetry: e.cargar),
         Text(s.nombre, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2)),
         if (s.direccion != null) Text(s.direccion!, style: _suave),
@@ -149,10 +142,11 @@ class FichaSitio extends StatelessWidget {
         Align(alignment: Alignment.centerLeft, child: Estado(s)),
         const SizedBox(height: 8),
         Text(s.detalle, style: const TextStyle(fontSize: 15, height: 1.35)),
-        if (!s.enMapa && e.conLugares)
+        if (!s.enMapa) Padding(padding: const EdgeInsets.only(top: 8), child: Text(sinLugar(e), style: _suave)),
+        if (!e.esEjemplo)
           const Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('Este sitio no tiene ubicación guardada, por eso no sale en el mapa.', style: _suave),
+            child: Text(kLoQueNoGuarda, style: _suave),
           ),
         if (e.falloFicha.isNotEmpty)
           Padding(
@@ -161,7 +155,7 @@ class FichaSitio extends StatelessWidget {
           ),
         _Parte('De turno ahora', [
           if (s.guardas.isEmpty) LoadScope(good: e.carga.good, child: const NoneText('Nadie de turno.')),
-          for (final g in s.guardas) _Guarda(g, reporte: _reporte(g)),
+          for (final g in s.guardas) _Guarda(g, color: e.colorDe(g.id), reporte: reporteDe(e, g), alTocar: () => e.elegirGuarda(g.id)),
           if (s.cubre != null)
             Text('Cubre ${s.cubre}${s.cubreDesde == null ? '' : ' desde ${fmtWhen(s.cubreDesde!)}'}',
                 style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -189,7 +183,7 @@ class FichaSitio extends StatelessWidget {
             LoadScope(good: e.cargaFicha.good, child: const NoneText('Sin puntos de ronda con ubicación.'))
           else ...[
             if (e.ficha.puntos.isNotEmpty)
-              Text('${e.ficha.puntos.length} punto${e.ficha.puntos.length == 1 ? '' : 's'} con ubicación en el mapa.', style: _suave),
+              Text('${e.ficha.puntos.length} punto${e.ficha.puntos.length == 1 ? '' : 's'} con ubicación, con su número en la maqueta.', style: _suave),
             for (final l in e.ficha.lecturas)
               Text('${s.guardas.where((g) => g.id == l.guardaId).firstOrNull?.nombre ?? 'Un guarda'} leyó ${l.nombre}'
                   '${l.leido == null ? '' : ', ${fmtWhen(l.leido!)}'}'),
@@ -202,10 +196,65 @@ class FichaSitio extends StatelessWidget {
       ],
     );
   }
+}
 
-  /// "Sin reportes" solo se dice con el dato confirmado.
-  String? _reporte(GuardaVista g) =>
-      estado.ficha.reportes[g.id]?.texto ?? (estado.cargaFicha.good ? ReporteVista.sinReporte : null);
+/// "Sin reportes" solo se dice con el dato confirmado.
+String? reporteDe(VistaEstado e, GuardaVista g) =>
+    e.ficha.reportes[g.id]?.texto ?? (e.cargaFicha.good ? ReporteVista.sinReporte : null);
+
+/// Un guarda: lo mismo que se lee de él en la ficha del sitio, y las lecturas de su ronda.
+class FichaGuarda extends StatelessWidget {
+  const FichaGuarda({super.key, required this.estado});
+  final VistaEstado estado;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = estado, g = e.guarda, s = e.sitio;
+    if (s == null) return const SizedBox.shrink();
+    final leidas = g == null ? const <PuntoVista>[] : e.ficha.leidasDe(g.id);
+    return ListView(
+      key: ValueKey('guarda-${e.guardaElegido}'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      children: [
+        _Volver(s.nombre, () => e.elegirGuarda(null)),
+        if (e.carga.failed) StaleStrip.card(since: e.carga.at, onRetry: e.cargar),
+        if (g == null)
+          const NoneText('Ya no está de turno en este sitio.')
+        else ...[
+          _Guarda(g, color: e.colorDe(g.id), reporte: reporteDe(e, g), grande: true),
+          if (e.falloFicha.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: StaleStrip.card(since: e.cargaFicha.at, what: e.falloFicha.join(', '), onRetry: e.reintentarFicha),
+            ),
+          _Parte('Su ronda, últimas 24 horas', [
+            if (e.quien?.esMonitoreo ?? false)
+              const Text('A monitoreo la base no le da los puntos de ronda.', style: _suave)
+            else if (leidas.isEmpty)
+              LoadScope(good: e.cargaFicha.good, child: const NoneText('No ha leído ningún punto.'))
+            else
+              for (final l in leidas) Text('${l.leido == null ? '' : '${fmtWhen(l.leido!)}, '}${l.nombre}'),
+          ]),
+        ],
+      ],
+    );
+  }
+}
+
+class _Volver extends StatelessWidget {
+  const _Volver(this.a, this.alTocar);
+  final String a;
+  final VoidCallback alTocar;
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.only(right: 12)),
+          onPressed: alTocar,
+          icon: const Icon(Icons.arrow_back_rounded),
+          label: Text(a),
+        ),
+      );
 }
 
 class _Parte extends StatelessWidget {
@@ -223,22 +272,28 @@ class _Parte extends StatelessWidget {
 }
 
 class _Guarda extends StatelessWidget {
-  const _Guarda(this.g, {this.reporte});
+  const _Guarda(this.g, {required this.color, this.reporte, this.alTocar, this.grande = false});
   final GuardaVista g;
+  final Color color;
   final String? reporte;
+  final VoidCallback? alTocar;
+  final bool grande;
 
   @override
-  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) => InkWell(
+      onTap: alTocar,
+      borderRadius: BorderRadius.circular(12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         CircleAvatar(
           radius: 21,
-          backgroundColor: AppColors.navy,
+          backgroundColor: color,
           foregroundColor: Colors.white,
           child: ExcludeSemantics(child: Text(iniciales(g.nombre), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(g.nombre, style: _fuerte),
+            Text(g.nombre, style: grande ? const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.2) : _fuerte),
             Text(g.puesto + (g.desde == null ? '' : ', desde ${fmtWhen(g.desde!)}')),
             if (g.cubriendo) Text(g.cubreA == null ? 'Cubre el puesto' : 'Cubre a ${g.cubreA}', style: _suave),
             if (g.turnoEmpieza != null && g.turnoTermina != null)
@@ -248,5 +303,6 @@ class _Guarda extends StatelessWidget {
             if (reporte != null) Text(reporte!, style: _suave),
           ]),
         ),
-      ]);
+        if (alTocar != null) const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+      ]));
 }

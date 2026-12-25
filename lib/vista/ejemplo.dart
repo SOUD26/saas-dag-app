@@ -69,9 +69,9 @@ class EjemploVista implements FuenteVista {
               ],
               llegada: Respuesta.llegada('late', 'Karla Ejemplo', _hace(120), inicio: _hace(95), tarde: 25),
               proximo: ('Luis Ejemplo', _en(600))),
-          Respuesta.sitio('s5', 'Bodega Ejemplo Sur',
+          Respuesta.sitio('s5', 'Torre Ejemplo Sur',
               direccion: 'Dirección de ejemplo 5',
-              deTurno: [_guarda('g6', 'Mario Ejemplo', 'Portón', 300, relevo: 'Nora Ejemplo')],
+              deTurno: [_guarda('g6', 'Mario Ejemplo', 'Recepción', 300, relevo: 'Nora Ejemplo')],
               faltaEmergencia: 'Bomberos',
               llegada: Respuesta.llegada('on_time', 'Mario Ejemplo', _hace(300), inicio: _hace(301)),
               proximo: ('Nora Ejemplo', _en(420))),
@@ -89,13 +89,14 @@ class EjemploVista implements FuenteVista {
         ],
       );
 
+  // Todos chicos: así una casa de la maqueta (`vista_web/maquetas.js`) mide unos 12 m y un guarda sale a su escala.
   static const _lugares = {
-    's1': (0.0062, 0.0049, 170.0),
-    's2': (-0.0062, -0.0058, 90.0),
-    's3': (-0.0091, 0.0112, 120.0),
-    's4': (0.0004, -0.0031, 80.0),
-    's5': (-0.0198, -0.0102, 110.0),
-    's6': (0.0112, 0.0198, 100.0),
+    's1': (0.0062, 0.0049, 45.0),
+    's2': (-0.0062, -0.0058, 45.0),
+    's3': (-0.0091, 0.0112, 40.0),
+    's4': (0.0004, -0.0031, 40.0),
+    's5': (-0.0198, -0.0102, 40.0),
+    's6': (0.0112, 0.0198, 45.0),
   };
 
   static (double, double) _en2(String sitio, double norte, double este) {
@@ -113,14 +114,14 @@ class EjemploVista implements FuenteVista {
   @override
   Future<List<Fila>> reportes(String sitio) async => switch (sitio) {
         's1' => [
-            Respuesta.reporte('g1', _hace(1), dentro: true, metros: 12),
-            Respuesta.reporte('g2', _hace(2), dentro: true, metros: 96),
-            Respuesta.reporte('g3', _hace(1), dentro: true, metros: 140),
+            Respuesta.reporte('g1', _hace(1), dentro: true, metros: 33),
+            Respuesta.reporte('g2', _hace(2), dentro: true, metros: 28),
+            Respuesta.reporte('g3', _hace(1), dentro: true, metros: 42),
           ],
-        's3' => [Respuesta.reporte('g4', _hace(2), dentro: true, metros: 20)],
+        's3' => [Respuesta.reporte('g4', _hace(2), dentro: true, metros: 31)],
         's4' => [Respuesta.reporte('g5', _hace(14), dentro: false, metros: 230)],
         's5' => [Respuesta.reporte('g6', _hace(3))],
-        's6' => [Respuesta.reporte('g7', _hace(1), dentro: true, metros: 8)],
+        's6' => [Respuesta.reporte('g7', _hace(1), dentro: true, metros: 41)],
         _ => [],
       };
 
@@ -133,12 +134,13 @@ class EjemploVista implements FuenteVista {
           ]),
       ];
 
+  // En metros desde el centro (norte, este), sobre las calles de la maqueta.
   static const _puntos = [
-    ('p1', 'Garita', -120.0, 20.0),
-    ('p2', 'Portón norte', 130.0, -30.0),
-    ('p3', 'Área de juegos', 30.0, 90.0),
-    ('p4', 'Bomba de agua', 55.0, -105.0),
-    ('p5', 'Muro este', -45.0, 125.0),
+    ('p1', 'Garita', -41.0, 11.0),
+    ('p2', 'Portón norte', 31.0, 0.0),
+    ('p3', 'Rotonda', -5.0, 0.0),
+    ('p4', 'Bomba de agua', 31.0, 36.0),
+    ('p5', 'Muro este', -5.0, 29.0),
   ];
 
   @override
@@ -151,9 +153,9 @@ class EjemploVista implements FuenteVista {
   @override
   Future<List<Fila>> lecturas(String sitio) async => [
         if (sitio == 's1') ...[
-          Respuesta.lectura('g2', 'p3', _hace(6), _en2(sitio, 33, 84).$1, _en2(sitio, 33, 84).$2),
-          Respuesta.lectura('g2', 'p2', _hace(13), _en2(sitio, 127, -26).$1, _en2(sitio, 127, -26).$2),
-          Respuesta.lectura('g1', 'p1', _hace(41), _en2(sitio, -116, 17).$1, _en2(sitio, -116, 17).$2),
+          for (final (punto, minutos, norte, este) in [('p3', 6, -4.0, 1.0), ('p2', 13, 30.0, 1.0), ('p4', 19, 31.0, 34.0)])
+            Respuesta.lectura('g2', punto, _hace(minutos), _en2(sitio, norte, este).$1, _en2(sitio, norte, este).$2),
+          Respuesta.lectura('g1', 'p1', _hace(41), _en2(sitio, -40, 10).$1, _en2(sitio, -40, 10).$2),
         ],
       ];
 }

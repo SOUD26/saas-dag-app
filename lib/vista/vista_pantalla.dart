@@ -6,8 +6,8 @@ import 'vista_estado.dart';
 import 'vista_mapa.dart';
 import 'vista_sitios.dart';
 
-/// La vista de prueba completa: franjas siempre arriba, y debajo la puerta o el tablero. Nada se pinta encima del mapa: lo que
-/// va sobre él (acercar, mapa completo) lo dibuja el propio mapa.
+/// La vista de prueba completa: franjas siempre arriba, y debajo la puerta o el tablero. Nada se pinta encima de la escena:
+/// lo que va sobre ella (acercar, mapa completo) lo dibuja ella misma.
 class VistaPantalla extends StatefulWidget {
   const VistaPantalla({super.key, required this.estado});
   final VistaEstado estado;
@@ -59,24 +59,113 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
       );
 
   Widget _tablero(VistaEstado e) => LayoutBuilder(builder: (context, c) {
-        final ancho = c.maxWidth >= 840;
+        final pc = c.maxWidth >= 840;
         final completo = e.mapaCompleto && !_sinMapa;
-        final mapa = Column(key: const ValueKey('mapa'), children: [
-          if (!e.esEjemplo) const _Nota('En la base de pruebas los sitios están corridos de lugar a propósito.'),
-          Expanded(child: MapaVista(key: _mapa, estado: e, alFallar: _mapaFallo)),
-        ]);
+        final escena = MapaVista(key: _mapa, estado: e, alFallar: _mapaFallo);
         final panel = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (e.sitio == null) _Cabeza(estado: e),
           if (_sinMapa) const SinMapa(),
-          Expanded(child: e.sitio == null ? ListaSitios(estado: e) : FichaSitio(estado: e)),
+          Expanded(
+            child: e.sitio == null
+                ? ListaSitios(estado: e)
+                : e.guardaElegido == null
+                    ? FichaSitio(estado: e)
+                    : FichaGuarda(estado: e),
+          ),
         ]);
         if (_sinMapa) {
           return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: panel));
         }
-        if (completo) return Column(children: [Expanded(child: mapa), if (e.sitio != null) _Pie(estado: e)]);
-        if (ancho) return Row(children: [SizedBox(width: 400, child: panel), Expanded(child: mapa)]);
-        return Column(children: [SizedBox(height: c.maxHeight * 0.45, child: mapa), Expanded(child: panel)]);
+        if (completo) return Column(children: [Expanded(child: escena), if (e.sitio != null) _Pie(estado: e)]);
+        if (pc) return Row(children: [Expanded(child: escena), SizedBox(width: 400, child: panel)]);
+        return PanelQueSube(alto: c.maxHeight, escena: escena, tema: (e.elegido, e.guardaElegido), child: panel);
       });
+}
+
+/// En el teléfono: la escena arriba y el panel abajo, que sube y baja con el dedo o con su botón. Nunca tapa la escena: la achica.
+class PanelQueSube extends StatefulWidget {
+  const PanelQueSube({super.key, required this.alto, required this.escena, required this.tema, required this.child});
+  final double alto;
+  final Widget escena;
+
+  /// Qué enseña. Si cambia y el panel está abajo, sube a la mitad: tocar algo siempre deja ver su ficha.
+  final Object tema;
+  final Widget child;
+
+  @override
+  State<PanelQueSube> createState() => _PanelQueSubeState();
+}
+
+class _PanelQueSubeState extends State<PanelQueSube> {
+  static const _asa = 48.0;
+  static const _topes = [0.0, 0.46, 0.82]; // parte del alto: abajo, a la mitad y arriba
+  int _tope = 1;
+  double? _dedo; // alto mientras se arrastra
+
+  double _altoDe(int tope) => tope == 0 ? _asa : widget.alto * _topes[tope];
+
+  @override
+  void didUpdateWidget(PanelQueSube old) {
+    super.didUpdateWidget(old);
+    if (old.tema != widget.tema && _tope == 0) _tope = 1;
+  }
+
+  void _soltar(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0, h = _dedo ?? _altoDe(_tope);
+    var cerca = 0;
+    for (var i = 1; i < _topes.length; i++) {
+      if ((_altoDe(i) - h).abs() < (_altoDe(cerca) - h).abs()) cerca = i;
+    }
+    if (v.abs() > 400 && cerca == _tope) cerca = (_tope + (v < 0 ? 1 : -1)).clamp(0, _topes.length - 1);
+    setState(() {
+      _tope = cerca;
+      _dedo = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final arriba = _tope == _topes.length - 1;
+    return Column(children: [
+      Expanded(child: widget.escena),
+      SizedBox(
+        height: _dedo ?? _altoDe(_tope),
+        child: Material(
+          color: AppColors.bg,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragStart: (_) => setState(() => _dedo = _altoDe(_tope)),
+              onVerticalDragUpdate: (d) => setState(() => _dedo = (_dedo! - d.delta.dy).clamp(_asa, _altoDe(_topes.length - 1))),
+              onVerticalDragEnd: _soltar,
+              onVerticalDragCancel: () => setState(() => _dedo = null),
+              child: SizedBox(
+                height: _asa,
+                child: Row(children: [
+                  const SizedBox(width: 48),
+                  Expanded(
+                    child: Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(color: AppColors.muted, borderRadius: BorderRadius.circular(9)),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: arriba ? 'Bajar el panel' : 'Subir el panel',
+                    onPressed: () => setState(() => _tope = arriba ? 0 : _tope + 1),
+                    icon: Icon(arriba ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded),
+                  ),
+                ]),
+              ),
+            ),
+            Expanded(child: widget.child),
+          ]),
+        ),
+      ),
+    ]);
+  }
 }
 
 const kFranjaPrueba = 'Vista de prueba: solo para mirar y no suena. Si hay una emergencia, use la app de siempre.';
@@ -101,18 +190,6 @@ class _Franja extends StatelessWidget {
       ]),
     );
   }
-}
-
-class _Nota extends StatelessWidget {
-  const _Nota(this.texto);
-  final String texto;
-  @override
-  Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        color: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Text(texto, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
-      );
 }
 
 /// Quién mira y la salida.
@@ -144,23 +221,23 @@ class _Cabeza extends StatelessWidget {
   }
 }
 
-/// Mapa completo con un sitio elegido: su resumen y cómo abrir la ficha.
+/// Mapa completo con un sitio o un guarda elegido: su resumen y cómo abrir la ficha.
 class _Pie extends StatelessWidget {
   const _Pie({required this.estado});
   final VistaEstado estado;
 
   @override
   Widget build(BuildContext context) {
-    final s = estado.sitio!;
+    final s = estado.sitio!, g = estado.guarda;
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(s.nombre, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Text(g?.nombre ?? s.nombre, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            Estado(s),
+            g == null ? Estado(s) : Text(g.puesto),
           ]),
         ),
         const SizedBox(width: 12),
