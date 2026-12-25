@@ -5,7 +5,6 @@ import * as X from './three/three.module.min.js';
 import { MAQUETAS } from './maquetas.js';
 import { plano } from './plano_publico.js';
 
-const PASO = 26, PASO_Z = 32; // de una maqueta a la siguiente; más hondo, para que quepa el letrero
 const MEDIA = 10; // media base
 const SUELO = .82, INCLINA = .94;
 const FILA = 13.1; // delante de la base: ahí se forman los guardas de los que no se sabe el punto
@@ -25,7 +24,7 @@ const MARCAS = {
 };
 const PUESTO_OK = '#23a45c';
 const FONDO = '#d3d9de', FONDO_PLANO = '#e6ebf0';
-const CREDITO = '© OpenStreetMap, OpenFreeMap';
+const CREDITO = '©\u00a0OpenStreetMap, OpenFreeMap';
 const NOTA_PUBLICO = 'Edificios del mapa público, con alturas aproximadas. Algunos sitios de prueba están corridos de lugar: pueden no ser los suyos.';
 const NOTA_VACIO = 'El mapa público no tiene edificios dibujados en este lugar.';
 const CAIDO = 'No se pudieron cargar los edificios', OTRA_VEZ = 'Se vuelven a pedir solos cada minuto.';
@@ -137,18 +136,19 @@ function levantar(formas) {
 
 export { puntosCiegos }; // para las pruebas
 
-/** `avisar(qué, valor)`: 'sitio' id, 'guarda' id, 'marca' número, 'completo' y 'plano' sí o no, 'ciegos' no, 'zona' número. */
+/** `avisar(qué, valor)`: 'nota' texto, 'sitio' id, 'guarda' id, 'marca' número, 'completo' y 'plano' sí o no, 'ciegos' no, 'zona' número. */
 export function crear(caja, avisar, alFallar) {
   const raiz = el('div', 'vm');
-  const letreros = el('div', 'vm-letreros'), nota = el('div', 'vm-nota'), credito = el('div', 'vm-credito', CREDITO);
+  const letreros = el('div', 'vm-letreros'), credito = el('div', 'vm-credito', CREDITO);
   const titulo = el('div', 'vm-titulo'), chips = el('div', 'vm-zonas');
   titulo.append(el('strong'), el('span'));
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', 'Ir a');
   chips.hidden = true;
-  nota.setAttribute('role', 'status');
-  nota.hidden = credito.hidden = true;
-  const hoja = el('div', 'vm-hoja');
+  credito.hidden = true;
+  const hoja = el('div', 'vm-hoja'), medidor = el('div', 'vm-medidor');
+  medidor.setAttribute('aria-hidden', 'true');
+  medidor.inert = true;
   let datos, encuadre, foco, quitado = false, R, malla, camara, sol, suelo3d, abierta = null;
   const base = new Map(); // id del sitio → { grupo, x, z, publico }
   let dibujos = 0, turno = 0, tanda = 0;
@@ -312,6 +312,8 @@ export function crear(caja, avisar, alFallar) {
         b.grupo.add(g);
       }
       b.publico = !p ? 'caido' : p.edificios.length ? 'listo' : 'vacio';
+      b.altura = Math.max(0, ...(p?.edificios ?? []).map((q) => q.y1));
+      if (!elegido() && !movido && todos) recolocar();
     } catch (e) {
       console.warn('Edificios rotos:', e);
       vaciar(g); // a medias no queda nada: el próximo intento empieza limpio
@@ -332,7 +334,7 @@ export function crear(caja, avisar, alFallar) {
     borde.scale.set(1.06, .8, 1.06);
     grupo.add(borde, losa, quietos, gente);
     malla.add(grupo);
-    const b = { borde, losa, todo: grupo, grupo: quietos, gente, publico: null };
+    const b = { borde, losa, todo: grupo, grupo: quietos, gente, publico: null, altura: m && altura(s) };
     if (m) deEjemplo(quietos, m); else if (s.lat != null) circulo(quietos, s);
     return b;
   }
@@ -484,16 +486,68 @@ export function crear(caja, avisar, alFallar) {
     camara.updateMatrixWorld();
   }
 
-  /** Medio ancho y medio fondo de todas las maquetas juntas. */
-  let campo = [24, 37];
-  /** Alto que ocupa el aviso de arriba en el teléfono cuando hay sitios de verdad (llega después que el encuadre). */
-  const deNota = () => (datos.pc || datos.sitios.every((s) => s.maqueta) ? 0 : 66);
-  /** Cuánto hay que alejarse para que quepan, con sus letreros. */
+  /** Lo que el título y los mandos dejan libre de la escena, en píxeles desde cada orilla. */
+  const orillas = () => (datos.pc ? { arriba: 78, abajo: 68, lado: 70 } : { arriba: 70, abajo: 84, lado: 2 });
+  /** En la computadora el ejemplo va como se armó a mano, con cada nombre sobre su sitio. */
+  const aMano = () => datos.pc && datos.sitios.every((s) => MAQUETAS[s.maqueta]);
+  const CAMPO = [24, 37]; // medio ancho y medio fondo de lo armado a mano
+  /** Cuánto hay que alejarse para que quepa lo armado a mano, con sus letreros. */
   const cabe = ([a, b], az) => {
-    const s = Math.abs(Math.sin(az)), c = Math.abs(Math.cos(az)), pc = datos.pc, margen = pc ? 90 : 86 + deNota(), h = Math.max(200, alto());
-    const libre = Math.max(80, pc ? ancho() + PANEL - 390 : ancho() - 16) / (h - margen);
-    return (Math.max((a * s + b * c) * .59 + (pc ? 11 : 6) * .41, (a * c + b * s) / libre) / .2309) * (h / (h - margen));
+    const s = Math.abs(Math.sin(az)), c = Math.abs(Math.cos(az)), h = Math.max(200, alto()), libre = Math.max(80, ancho() + PANEL - 390) / (h - 90);
+    return (Math.max((a * s + b * c) * .59 + 4.5, (a * c + b * s) / libre) / .2309) * (h / (h - 90));
   };
+
+  const BORDE = 11.3, SEPARA = 8; // media base con su borde de color; píxeles entre un sitio y otro
+  /** Cuánto ocupa un sitio en la pantalla alrededor de su centro, en unidades: a los lados, hacia arriba y hacia abajo. */
+  function silueta(s, az) {
+    const c = Math.cos(az), n = Math.sin(az), hondo = arriba ? 1 : Math.cos(INCLINA), sube = arriba ? 0 : Math.sin(INCLINA), m = BORDE * (c + n);
+    const fila = lugares(s).some((l) => l[1] === FILA) ? (9.5 * n + (FILA + 1.4) * c) * hondo : 0;
+    return { lado: m, arriba: m * hondo + (SUELO + Math.max(base.get(s.id).altura ?? 0, 2.6)) * sube, abajo: Math.max(m * hondo, fila) };
+  }
+  /**
+   * Reparte los sitios en filas de la pantalla, cada uno con su nombre debajo, para que ni un nombre, ni el título, ni un botón
+   * tape un sitio u otro nombre. Prueba cuántos van por fila y se queda con lo que los deja más grandes. Si son tantos que saldrían
+   * diminutos, no los achica más: los primeros quedan a la vista y los demás se alcanzan arrastrando.
+   */
+  function repartir() {
+    const az = arriba ? 0 : giroDe('t'), o = orillas(), W = ancho() - 2 * o.lado, H = alto() - o.arriba - o.abajo, n = datos.sitios.length;
+    const figuras = datos.sitios.map((s) => silueta(s, az)), lado = Math.max(...figuras.map((f) => f.lado));
+    medidor.replaceChildren(...datos.sitios.map(letreroDeSitio));
+    medidor.classList.add('vm-angosto');
+    const palabra = Math.max(...[...medidor.children].map((e) => e.offsetWidth)); // la palabra más larga no se parte
+    medidor.classList.remove('vm-angosto');
+    const por = (c) => {
+      const celda = W / c, filas = [];
+      raiz.style.setProperty('--vm-letrero', `${Math.min(220, Math.floor(celda - SEPARA))}px`);
+      const altos = [...medidor.children].map((e) => e.offsetHeight);
+      for (let i = 0; i < n; i += c) {
+        const quienes = figuras.slice(i, i + c);
+        filas.push({ desde: i, van: quienes.length, arriba: Math.max(...quienes.map((f) => f.arriba)), abajo: Math.max(...quienes.map((f) => f.abajo)), letrero: Math.max(...altos.slice(i, i + c)) + 4 + SEPARA });
+      }
+      const fijo = filas.reduce((t, f) => t + f.letrero, 0), suma = filas.reduce((t, f) => t + f.arriba + f.abajo, 0);
+      return { c, celda, filas, fijo, suma, e: Math.min((celda - SEPARA) / (2 * lado), (H - fijo) / suma, 16) };
+    };
+    const MENOR = 48 / (2 * lado), tope = Math.max(1, Math.min(n, Math.floor(W / Math.max(84, palabra + SEPARA))));
+    let r = por(1);
+    for (let c = 2; c <= tope; c++) { const otro = por(c); if (otro.e > r.e) r = otro; }
+    if (r.e < MENOR) { r = por(tope); r.e = MENOR; } else if (r.c !== tope) por(r.c); // el ancho de los letreros es el de lo elegido
+    medidor.replaceChildren();
+    const { e, celda, filas } = r, cos = Math.cos(az), sen = Math.sin(az), hondo = arriba ? 1 : Math.cos(INCLINA);
+    /** De un punto de la pantalla, contado desde el centro de lo libre, a uno del suelo. */
+    const suelo = (px, py) => { const a = px / e, b = py / e / hondo; return [a * cos + b * sen, b * cos - a * sen]; };
+    let y = Math.max(0, (H - r.fijo - r.suma * e) / 2) - H / 2;
+    for (const f of filas) {
+      for (let i = 0; i < f.van; i++) {
+        const [x, z] = suelo((i - (f.van - 1) / 2) * celda, y + f.arriba * e), s = datos.sitios[f.desde + i], b = base.get(s.id);
+        b.todo.position.set(x, 0, z);
+        b.pie = figuras[f.desde + i].abajo;
+      }
+      y += (f.arriba + f.abajo) * e + f.letrero;
+    }
+    const [x, z] = suelo(0, (o.abajo - o.arriba) / 2);
+    todos = { x, z, alto: 0, d: alto() / (e * VISTA) };
+  }
+  let todos = null; // desde dónde se ven, ya repartidos
 
   /** La parte del sitio grande que hay que enseñar: [x, z, ancho, fondo], o [x, z, 0, 0, d]. Va en unidades de verdad, sin reducir. */
   function parte(s, m) {
@@ -513,8 +567,9 @@ export function crear(caja, avisar, alFallar) {
   function meta() {
     const s = elegido(), pc = datos.pc, w = ancho(), h = alto(), asp = w / h, util = pc ? w - 20 : w;
     if (!s) {
-      const d = arriba ? Math.max(campo[1] * 2 + (pc ? 14 : 18), (campo[0] * 2 + (pc ? 6 : 4)) / (util / h)) / VISTA : cabe(campo, ojo.az);
-      return { x: 0, z: 0, alto: arriba ? 0 : (pc ? 3.5 : 1) + (deNota() / 2 / h) * d * VISTA, d };
+      if (todos) return { ...todos };
+      const d = arriba ? Math.max(CAMPO[1] * 2 + 14, (CAMPO[0] * 2 + 6) / (util / h)) / VISTA : cabe(CAMPO, ojo.az);
+      return { x: 0, z: 0, alto: arriba ? 0 : 3.5, d };
     }
     const o = base.get(s.id).todo.position, m = MAQUETAS[s.maqueta], k = m?.grande;
     if (k) {
@@ -532,7 +587,7 @@ export function crear(caja, avisar, alFallar) {
       alto: 0, d: Math.max(n, n / Math.min(1, ((pc ? w + PANEL : w) / h) * (pc ? .62 : 1))) / VISTA }; }
     const i = s.guardas.findIndex((g) => g.id === datos.guarda), g = s.guardas[i], q = g && m ? lugares(s)[i] : null;
     if (q && !m.rondas?.[g.puesto]) return { x: o.x + q[0], z: o.z + q[1], alto: 1.5, d: 34 * ajuste() ** .8 };
-    if (!m) return { x: o.x, z: o.z + 1, alto: 1.5 + deNota() / 40, d: 70 * ajuste() }; // con la fila de guardas
+    if (!m) return { x: o.x, z: o.z + 1, alto: pc || !s.guardas.length ? 1.5 : -3, d: 70 * ajuste() }; // en el teléfono los nombres de la fila van debajo, y la base sube para dejarles lugar
     return { x: o.x, z: o.z, alto: 1.5, d: 62 * ajuste() };
   }
   /** Cuánto falta de ancho para que quepa una base: 1 si sobra. */
@@ -633,27 +688,31 @@ export function crear(caja, avisar, alFallar) {
   const enBase = (s, en) => en && en.map((v) => v * porMetro(s));
   let rotulos = []; // { e, x, y, z, como, evita, sube }
   const altura = (s) => Math.max(3, ...(MAQUETAS[s.maqueta]?.cajas ?? []).map(([, , , , h, , y = 0]) => h + y));
+  function letreroDeSitio(s) {
+    const e = boton('vm-letrero vm-sitio', null, () => avisar('sitio', s.id));
+    e.append(el('b', null, s.nombre), document.createTextNode(s.estado));
+    if (s.tinta) llenar(e, s);
+    e.setAttribute('aria-label', `${s.nombre}. ${s.estado}`);
+    return e;
+  }
+  const llenar = (e, c) => { e.style.setProperty('--color', c.tono); e.style.setProperty('--tinta', c.tinta); e.classList.add('vm-lleno'); };
   function rotular() {
     const antes = document.activeElement?.dataset?.k;
     rotulos = [];
-    const poner = (e, k, como, x, y, z, mas) => { e.dataset.k = k; rotulos.push({ e, como, x, y: arriba ? SUELO : y, z, ...mas }); };
-    const lleno = (e, c) => { e.style.setProperty('--color', c.tono); e.style.setProperty('--tinta', c.tinta); e.classList.add('vm-lleno'); };
+    const poner = (e, k, como, x, y, z, mas) => { e.dataset.k = k; rotulos.push({ e, como, x, y: arriba && como !== 'debajo' ? SUELO : y, z, ...mas }); };
     const uno = elegido();
     if (!uno) {
       for (const s of datos.sitios) {
-        const p = base.get(s.id).todo.position, m = MAQUETAS[s.maqueta], e = boton('vm-letrero vm-sitio', null, () => avisar('sitio', s.id));
-        e.append(el('b', null, s.nombre), document.createTextNode(s.estado));
-        if (s.tinta) lleno(e, s);
-        e.setAttribute('aria-label', `${s.nombre}. ${s.estado}`);
-        const y = !m ? SUELO + altura(s) + .6 : altura(s) > 12 ? 19 : 6;
-        poner(e, `s${s.id}`, 'letrero', p.x, y, p.z, { evita: !m, pie: [p.x, 0, p.z + (base.get(s.id).fila ? FILA + 1.5 : 11)] });
+        const b = base.get(s.id), p = b.todo.position, e = letreroDeSitio(s);
+        if (todos) poner(e, `s${s.id}`, 'debajo', p.x, 0, p.z, { evita: true, pie: b.pie });
+        else poner(e, `s${s.id}`, 'letrero', p.x, altura(s) > 12 ? 19 : 6, p.z);
       }
     } else {
       const b = base.get(uno.id), p = b.todo.position, m = MAQUETAS[uno.maqueta], k = m?.grande ?? 1, r = ronda(uno), g3 = (y) => SUELO + (y - SUELO) * k;
       uno.guardas.forEach((g, i) => {
         if (r && g.id !== datos.guarda) return;
         const e = boton('vm-letrero vm-guarda', null, () => avisar('guarda', g.id));
-        if (g.aviso) { e.append(el('b', null, `${g.nombre}, ${g.puesto}`), document.createTextNode(g.aviso.texto)); lleno(e, g.aviso); } else {
+        if (g.aviso) { e.append(el('b', null, `${g.nombre}, ${g.puesto}`), document.createTextNode(g.aviso.texto)); llenar(e, g.aviso); } else {
           const punto = el('i');
           punto.style.background = g.color;
           e.append(el('b', null, g.puesto), punto, document.createTextNode(g.nombre));
@@ -734,11 +793,12 @@ export function crear(caja, avisar, alFallar) {
     const orden = rotulos.map((_, i) => i).sort((a, b) => turnoDe(rotulos[a]) - turnoDe(rotulos[b]));
     for (const i of orden) {
       const r = rotulos[i], [w, h] = medidas[i], [px, y0] = enPantalla(r.x, r.y + (r.de && !arriba ? altoGuarda(r.de) * 1.15 : 0), r.z), py = y0 - (r.sube ?? 0);
-      const fuera = px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity);
+      const fuera = r.como !== 'debajo' && (px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity));
       const ajusta = ([x, y]) => [dentroDe(x, 8, Math.max(8, W - w - 8)), dentroDe(y, pc ? 66 : 58, H - h - (pc ? 64 : 8))];
       const choca = ([x, y], con) => con.some(([a, b, c, d]) => x < a + c + 2 && x + w + 2 > a && y < b + d + 2 && y + h + 2 > b);
       let sitios;
       if (r.como === 'centro') sitios = [[px - w / 2, py - h / 2]];
+      else if (r.como === 'debajo') sitios = [[px - w / 2, py + r.pie * ojo.esc + 4]];
       else if (r.como === 'puerta') sitios = [[dentroDe(px - w / 2, 4, W - w - 4), py + 10]];
       else if (r.como === 'lado') sitios = [[px + 20, py - h / 2], [px - w - 20, py - h / 2]].map(ajusta); // al lado del número de su punto
       else {
@@ -749,12 +809,12 @@ export function crear(caja, avisar, alFallar) {
           if (!numeros.some((q) => Math.abs(q[0] - px) < w / 2 + 15 && q[1] > y - 15 && q[1] < y + h + 15)) break;
         }
         sitios = [[px - w / 2, y]];
-        if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], ...[0, 1, 2].map((n) => [px - w / 2, py + 34 + n * (h + 6)]));
-        if (r.pie) { const [qx, qy] = enPantalla(...r.pie); sitios.push([qx - w / 2, qy - h / 2], [qx - w / 2, qy - h - 12]); }
+        if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], ...[0, 1, 2].flatMap((n) => [0, w / 2 + 4, -w / 2 - 4].map((a) => [px - w / 2 + a, py + 34 + n * (h + 6)])));
         sitios = sitios.map(ajusta);
         // El nombre de la fila nunca va encima del mapa del sitio: se leería como su lugar. Si no cabe, queda su figura y la lista.
         if (r.de) sitios = sitios.filter((q) => !maqueta(...q, w, h) && !choca(q, pies));
       }
+      if (r.como === 'debajo') sitios = sitios.filter(([x, y]) => x >= 0 && y >= 0 && x + w <= W && y + h <= H); // entero o nada: su base se sigue tocando
       const donde = r.evita ? sitios.find((p) => !choca(p, puestos)) : sitios[0];
       const [x, y] = donde ?? [px, py];
       r.e.style.visibility = fuera || !donde ? 'hidden' : 'visible';
@@ -763,6 +823,8 @@ export function crear(caja, avisar, alFallar) {
     }
   }
 
+  let dicho = '';
+  /** Lo que hay que saber del mapa se lee en la ficha: encima de la escena taparía los sitios. */
   function notas() {
     const s = elegido(), b = s && base.get(s.id), deCalle = vistos().filter(delMapa), van = (cual) => deCalle.filter((q) => base.get(q.id).publico === cual).length;
     const caidos = van('caido'), publicos = van('listo') + van('vacio') > 0;
@@ -772,9 +834,15 @@ export function crear(caja, avisar, alFallar) {
       caidos && `${CAIDO} de ${caidos} de ${deCalle.length} ${deCalle.length === 1 ? 'sitio' : 'sitios'}. ${OTRA_VEZ}`,
       deCalle.length > JUNTOS && `Los edificios de los demás sitios (${deCalle.length - JUNTOS}) salen al abrir cada uno.`,
     ].filter(Boolean).join(' ');
-    nota.textContent = s ? { listo: NOTA_PUBLICO, vacio: NOTA_VACIO, caido: NOTA_CAIDO }[b.publico] ?? s.nota ?? '' : deTodos();
-    if (b?.fila) nota.textContent = `${nota.textContent} ${datos.textoFila}`.trim();
-    nota.hidden = !nota.textContent;
+    const dice = [s ? { listo: NOTA_PUBLICO, vacio: NOTA_VACIO, caido: NOTA_CAIDO }[b.publico] : deTodos(), b?.fila && datos.textoFila].filter(Boolean).join(' ');
+    if (dice !== dicho) avisar('nota', dicho = dice);
+  }
+
+  /** Vuelve a repartir y a encuadrar todos los sitios, sin vuelo: cambió lo que ocupa uno, la letra o cómo se miran. */
+  function recolocar() {
+    acomodarBases();
+    rotular();
+    ir(false);
   }
 
   // ---------- mandos y gestos ----------
@@ -799,13 +867,14 @@ export function crear(caja, avisar, alFallar) {
       arriba = !arriba;
       avisar('plano', arriba);
       if (!datos) return;
+      acomodarBases();
       for (const s of datos.sitios) ponerGente(s, base.get(s.id));
       aplanar();
       ponerPlano();
       escalados = 0;
       rotular();
       sombra();
-      if (movido) { ojo.alto = arriba ? 0 : meta().alto; pintar(); } else ir(false);
+      if (movido && elegido()) { ojo.alto = arriba ? 0 : meta().alto; pintar(); } else { seMovio(false); ir(false); }
     });
     const giro = (cual, nombre, g) => deIcono(abajo, cual, nombre, () => { if (datos) { seMovio(true); ir(true, { x: ojo.x, z: ojo.z, d: ojo.d, alto: ojo.alto }, ojo.az + g); } });
     const fila = el('div', 'vm-dos');
@@ -918,27 +987,24 @@ export function crear(caja, avisar, alFallar) {
 
   // ---------- lo que llega ----------
   function acomodarBases() {
-    const n = datos.sitios.length;
-    if (!n) return;
-    if (datos.sitios.every((s) => MAQUETAS[s.maqueta])) {
-      for (const s of datos.sitios) { const [x, z] = MAQUETAS[s.maqueta].en; base.get(s.id).todo.position.set(x, 0, z); }
-      campo = [24, 37];
-    } else {
-      // Las columnas con que las maquetas salen más grandes en este espacio.
-      const de = (c) => [((c - 1) / 2) * PASO + 11, ((Math.ceil(n / c) - 1) / 2) * PASO_Z + 14], cuanto = (c) => cabe(de(c), giroDe('t'));
-      let col = 1;
-      for (let c = 2; c <= n; c++) if (cuanto(c) < cuanto(col)) col = c;
-      const filas = Math.ceil(n / col);
-      campo = de(col);
-      datos.sitios.forEach((s, i) => base.get(s.id).todo.position.set(((i % col) - (col - 1) / 2) * PASO, 0, (Math.floor(i / col) - (filas - 1) / 2) * PASO_Z));
-    }
-    tope = Math.max(420, cabe(campo, giroDe('t')) * 1.6);
+    if (!datos.sitios.length) return;
+    const uno = elegido() && base.get(elegido().id).todo.position, antes = uno?.clone();
+    todos = null;
+    if (aMano()) for (const s of datos.sitios) { const [x, z] = MAQUETAS[s.maqueta].en; base.get(s.id).todo.position.set(x, 0, z); } else repartir();
+    if (uno) { ojo.x += uno.x - antes.x; ojo.z += uno.z - antes.z; } // lo que se está mirando no se mueve de su lugar
+    // Repartidos, no se alejan más: los nombres no se achican y se encimarían.
+    tope = todos ? todos.d : Math.max(420, cabe(CAMPO, giroDe('t')) * 1.6);
   }
 
   function actualizar() {
     if (!R || !datos) return;
     const nuevo = datos.encuadre !== encuadre, firma = (s) => [s.maqueta, s.lat, s.lng, s.radio].join();
     if (nuevo) tanda++;
+    raiz.classList.toggle('vm-completo', datos.completo);
+    raiz.classList.toggle('vm-pc', datos.pc);
+    raiz.classList.toggle('vm-a-mano', aMano());
+    // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
+    raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     for (const [id, b] of base) {
       const s = datos.sitios.find((q) => q.id === id);
       if (nuevo || !s || b.firma !== firma(s)) { vaciar(b.todo); malla.remove(b.todo); base.delete(id); }
@@ -962,11 +1028,7 @@ export function crear(caja, avisar, alFallar) {
     for (const s of vistos().filter(delMapa).slice(0, JUNTOS)) dePublico(base.get(s.id), s, uno && !foco?.startsWith(`${uno.id}|`));
     titulo.firstChild.textContent = datos.titulo;
     titulo.lastChild.textContent = datos.subtitulo;
-    raiz.classList.toggle('vm-completo', datos.completo);
-    raiz.classList.toggle('vm-pc', datos.pc);
     hoja.classList.toggle('vm-al-lado', datos.pc);
-    // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
-    raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     mandos.completo.setAttribute('aria-label', datos.completo ? 'Salir del mapa completo' : 'Ver el mapa completo');
     mandos.completo.setAttribute('aria-pressed', datos.completo);
     mandos.completo.replaceChildren(icono(datos.completo ? 'salir' : 'completo'));
@@ -981,11 +1043,13 @@ export function crear(caja, avisar, alFallar) {
     foco = mira;
   }
 
+  const letra = () => (datos && !elegido() && !movido ? recolocar() : pintar());
   const medir = new ResizeObserver(() => {
     if (!R || quitado || !raiz.clientWidth || !raiz.clientHeight) return;
     R.setSize(ancho(), alto(), false);
     if (!datos) return;
     acomodarBases();
+    rotular();
     if (!movido) ir(false);
     // Aquí mismo: esperar al siguiente cuadro dejaría un parpadeo vacío mientras el panel sube.
     cuadro();
@@ -996,7 +1060,7 @@ export function crear(caja, avisar, alFallar) {
     quitado = true;
     cancelAnimationFrame(turno);
     medir.disconnect();
-    document.fonts.removeEventListener('loadingdone', pintar);
+    document.fonts.removeEventListener('loadingdone', letra);
     for (const b of base.values()) vaciar(b.todo);
     base.clear();
     for (const x of [...Object.values(M), ...Object.values(G), ...parejos.values()]) x.dispose();
@@ -1013,8 +1077,8 @@ export function crear(caja, avisar, alFallar) {
     lienzo.setAttribute('aria-hidden', 'true');
     lienzo.addEventListener('webglcontextlost', (e) => { e.preventDefault(); caer('se perdió el 3D'); });
     const cabeza = el('div', 'vm-cabeza');
-    cabeza.append(titulo, nota);
-    raiz.append(lienzo, letreros, cabeza, chips, credito);
+    cabeza.append(titulo);
+    raiz.append(lienzo, letreros, medidor, cabeza, chips, credito);
     caja.style.position = 'relative';
     caja.style.overflow = 'hidden';
     caja.append(raiz, hoja);
@@ -1038,7 +1102,7 @@ export function crear(caja, avisar, alFallar) {
     gestos();
     R.setSize(ancho(), alto(), false);
     medir.observe(raiz);
-    document.fonts.addEventListener('loadingdone', pintar); // con su letra cada letrero mide otra cosa: se vuelven a acomodar
+    document.fonts.addEventListener('loadingdone', letra); // con su letra cada letrero mide otra cosa: se vuelven a acomodar
     actualizar();
   }
 

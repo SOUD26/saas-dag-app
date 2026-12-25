@@ -17,10 +17,13 @@ class HojaQueSube extends StatefulWidget {
   final Widget child;
 
   static const asa = 30.0;
+
+  /// Lo que ocupa la ficha a la mitad: la otra mitad es del mapa.
+  static const mitad = .5;
   static double altoDe(double alto, int tope, {bool mini = false}) => switch (tope) {
-        0 => mini ? asa : 150.0.clamp(asa, alto * .55),
-        1 => (alto * .55).roundToDouble(),
-        _ => (alto - 56).clamp(alto * .55, alto),
+        0 => mini ? asa : 150.0.clamp(asa, alto * mitad),
+        1 => (alto * mitad).roundToDouble(),
+        _ => (alto - 56).clamp(alto * mitad, alto),
       };
 
   @override
