@@ -271,7 +271,7 @@ void main() {
       await toca(t, 'Patio');
       await toca(t, 'Muro');
       await toca(t, 'Quitar');
-      dice(t, ['Sin puntos nadie tendrá que hacer ronda aquí. Si hay una en curso, se cancela sin alerta.', 'Este puesto no tiene recorrido.']);
+      dice(t, ['Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará.', 'Este puesto no tiene recorrido.']);
       await toca(t, 'Volver a poner');
       dice(t, ['1 punto'], ['Sin puntos nadie']);
       await cerrarVista(t, e);

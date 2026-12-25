@@ -194,7 +194,7 @@ class PanelRecorridos extends StatelessWidget {
         if (x.recorrido.isEmpty && x.ajustes.encendidas)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text('Sin puntos nadie tendrá que hacer ronda aquí. Si hay una en curso, se cancela sin alerta.', style: kChico.copyWith(color: kTinta, fontWeight: FontWeight.w700)),
+            child: Text('Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará.', style: kChico.copyWith(color: kTinta, fontWeight: FontWeight.w700)),
           ),
         const SizedBox(height: 8),
         _Boton('Deshacer', x.editable ? x.deshacer : null),

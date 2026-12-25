@@ -10,8 +10,7 @@ La vista nació solo para mirar, así que no puede guardar nada: esa es la funci
 - **Un punto nuevo no trae su propio id.** Si la respuesta se pierde y se vuelve a guardar, sale repetido.
 - **Un solo lugar por punto, el del GPS.** La base mide contra él si el guarda estuvo ahí (30 m) y, si queda lejos, la lectura no cuenta y se abre una alerta. Un dedo sobre el mapa se equivoca por varios metros: guardarlo ahí haría que el sistema acuse a quien sí llegó. Dejarlo sin lugar tampoco sirve: sin él se mide contra el centro del sitio, y en un sitio grande un punto lejano nunca contaría (H2 del contrato).
 
-Y dos más, que hoy casi no se ven porque editar es raro y con el mapa pasa a ser fácil:
-- **Una ronda abierta que se queda sin puntos se da por no hecha** y abre "Ronda no hecha · 0 de 0 puntos".
+Y uno más, que hoy casi no se ve porque editar es raro y con el mapa pasa a ser fácil:
 - **Una ronda cerrada guarda qué puntos tenía, pero no dónde estaban.** Si después se mueven, "Ver su ronda" dibujaría al guarda donde no estuvo.
 
 Y uno de la vista: la línea del recorrido viene dibujada de antes dentro del modelo del sitio, con los puntos de ese día. Al mover un punto, seguiría pasando por el lugar viejo.
@@ -23,7 +22,7 @@ Y uno de la vista: la línea del recorrido viene dibujada de antes dentro del mo
 - Hasta qué distancia del sitio puede quedar un punto: `private.patrol_check_place`
 - Dónde se dibuja un punto y si ya está confirmado: `private.patrol_point_spot`
 - Contra qué se mide una lectura, y si cuenta: `private.patrol_record` (ya existe; cambia para los puntos sin confirmar)
-- Cuándo se cancela, se cumple o se vence una ronda abierta: `private.patrol_tick` (ya existe; cambia para la que se queda sin puntos)
+- Cuándo se cancela, se cumple o se vence una ronda abierta: `private.patrol_tick` (ya existe, no se toca)
 - Dónde estaba cada punto de una ronda, abierta o cerrada: `private.patrol_round_point_spot`
 - Foto o QR, encender y apagar, y si va por puesto: `public.save_patrol_settings` (ya existe, no se toca)
 - Quién puede editar los recorridos de un sitio: `private.photo_manages_site` (ya existe, no se toca)
@@ -70,7 +69,7 @@ Con el paso 3, un envío repetido, o uno cuya respuesta se perdió, termina en "
 
 **Una ronda conserva sus lugares.** El disparador que al cerrarse anota sus puntos (`private.trg_patrol_round_points`) anota también dónde estaba cada uno, en `patrol_rounds.point_spots`. `private.patrol_round_point_spot` contesta con lo anotado, o con el lugar de hoy si sigue abierta. De una cerrada antes de este cambio no se sabe: usa el de hoy, y si el punto se movió después, la ficha lo dice.
 
-**Una ronda abierta sin puntos se cancela sin alerta,** en `private.patrol_tick`, donde ya se cancela la de un sitio apagado o un puesto quitado. Lo hace antes de mirar las vencidas, así que no alcanza a abrir la alerta.
+**Una ronda abierta que se queda sin puntos sigue como hoy:** al vencer sale "Ronda no hecha" con su alerta. Cancelarla en silencio serviría para tapar una ronda que nadie hizo quitándole los puntos. La vista lo avisa antes de guardar.
 
 **Quitar es apagar.** `active = false`: su historia queda. Los quitados salen en una lista aparte, con "Volver a poner".
 
@@ -100,7 +99,7 @@ Con el paso 3, un envío repetido, o uno cuya respuesta se perdió, termina en "
 - `lib/vista/vista_ronda.dart`: con las rondas apagadas ya no manda a otra app, porque ahora se encienden en la vista.
 - Documentos: `docs/disenos/vista-de-prueba.md` (lo que puede salir y la franja), `docs/disenos/vista-sitios-modelados.md` (el modelo sin recorridos), `docs/disenos/vista-ver-su-ronda.md` (los lugares de una ronda y el mensaje de rondas apagadas), `docs/guarda-y-rondas.md` y `docs/mapa-de-pantallas.md`.
 
-La migración llega también a la base real. Ahí `map_lat` queda vacío hasta que una pantalla lo use, así que ninguna lectura se mide distinto. Lo único que cambia es que una ronda abierta sin puntos se cancela en vez de abrir una alerta de "0 de 0", y que las que se cierren anotan sus lugares.
+La migración llega también a la base real. Ahí `map_lat` queda vacío hasta que una pantalla lo use, así que ninguna lectura se mide distinto. Lo único que cambia es que las rondas que se cierren anotan dónde estaban sus puntos. Lo que suena, y a quién, queda igual.
 
 ## Cómo se ve
 Igual que en el artefacto. En la ficha del guarda, bajo el recorrido de su puesto: **Cambiar el recorrido** o **Crear su recorrido**. En la ficha del sitio: **Editar recorridos**. Solo le salen a quien puede.
@@ -126,7 +125,7 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Punto confirmado | "Confirmado con GPS. Se acepta a 30 m o menos." |
 | Se mueve uno confirmado | "Lo movió: hay que confirmarlo otra vez con GPS. El QR sigue siendo el mismo." |
 | Se quita uno | "Se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse." Con Deshacer |
-| Quita el último, con las rondas encendidas | "Sin puntos nadie tendrá que hacer ronda aquí. Si hay una en curso, se cancela sin alerta." |
+| Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará." |
 | Hay una ronda en curso ahí | "Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo." |
 | Cambia entre foto y QR, o el modo por puesto, con las rondas encendidas | "La ronda en curso se cancela sin alerta. La siguiente ya sale con el cambio." Cambiar o Cancelar |
 | Pasa a foto | "El guarda toma una foto en cada punto. No hay nada que imprimir." |
@@ -174,7 +173,7 @@ La vista puede salir unos minutos antes que la migración en staging. En ese rat
 | C115 | `site_rounds` da el lugar del mapa, y el del GPS cuando lo hay; nunca el código, a ningún rol | `supabase/tests/vista_editar_recorridos.sql` |
 | C116 | Ronda cerrada y después se mueve un punto: la ronda lo da donde estaba. Una cerrada antes de este cambio: donde está hoy, y dice que se movió | `supabase/tests/vista_editar_recorridos.sql` |
 | C117 | Quitar uno: sale de la ronda siguiente, su QR ya no se acepta y sus lecturas siguen. Volver a ponerlo: mismo código | `supabase/tests/vista_editar_recorridos.sql` |
-| C118 | Se quitan todos los puntos con una ronda abierta, por puesto y con una sola por sitio: se cancela sin alerta, también si ya había vencido. Si queda uno, la ronda sigue | `supabase/tests/vista_editar_recorridos.sql` |
+| C118 | Se quitan todos los puntos con una ronda abierta, por puesto y con una sola por sitio: no se cancela; al vencer sale como no hecha, con su alerta, igual que hoy. Si queda uno, la ronda sigue. En `audit_log` queda quién los quitó y cuándo | `supabase/tests/vista_editar_recorridos.sql` |
 | C119 | Con 60 activos: agregar uno se rechaza; quitar uno y agregar otro entra; volver a poner uno quitado se rechaza | `supabase/tests/vista_editar_recorridos.sql` |
 | C120 | Módulo apagado: no guarda y lo dice | `supabase/tests/vista_editar_recorridos.sql` |
 | C121 | Queda en `audit_log` cuántos se crearon, movieron y quitaron, sin coordenadas | `supabase/tests/vista_editar_recorridos.sql` |
@@ -203,10 +202,10 @@ Van desde C101 para que ninguno se confunda con los de los otros diseños de la 
 ## Decidido por Claude
 Ninguno cambia quién puede, a quién le suena ni quién responde.
 - El lugar puesto con el dedo no exige los 30 m hasta confirmarlo con GPS: mientras tanto se acepta dentro del radio del sitio o a esa misma distancia del lugar puesto. Se le muestra a Isaac antes de fusionar, porque pidió los QR "en relación con las coordenadas".
-- Una ronda abierta que se queda sin puntos se cancela sin alerta.
 - Confirmar con GPS, cambiar el código de un QR y los horarios siguen en Rondas, en la app de pruebas; la vista no pide la ubicación del teléfono.
 - Si dos editan a la vez, entra el primero; el otro conserva lo suyo y decide.
 - La vista deja de ser solo para mirar en esto y en nada más.
 
 ## Fuera de este diseño
+- Apagar las rondas de un sitio, o cambiar entre foto y QR, cancela sin alerta la ronda abierta (`public.save_patrol_settings`). Existe hoy en la app de siempre y puede tapar una ronda no hecha. Va en su propio PR, y lo decide Isaac.
 - Si se quita un punto ya leído con la ronda abierta, el reloj de rondas (`private.patrol_tick`) puede darla por hecha con otro sin leer. Existe hoy con la app de siempre y va en su propio PR. Aquí se avisa que hay una ronda en curso.

@@ -244,8 +244,10 @@ begin
   e := pg_temp.guarda(sup, s, pg_temp.cambia(pg_temp.lista(s), a, '{"active": false}'), pg_temp.abre(sup, s) ->> 'marca');
   update public.patrol_rounds set due_at = due_at - interval '3 hours', expires_at = expires_at - interval '3 hours' where id = rr; -- y ya había vencido
   perform private.patrol_tick();
-  r := pg_temp.t(r, 'C118 sin puntos se cancela sin alerta, aunque ya hubiera vencido (por puesto) ' || e, e = '' and (select status from public.patrol_rounds where id = rr) = 'cancelled'
-    and (select count(*) from public.alerts where company_id = co) = n);
+  r := pg_temp.t(r, 'C118 sin puntos no se cancela: al vencer sale como no hecha, con su alerta (por puesto) ' || e, e = '' and (select status from public.patrol_rounds where id = rr) = 'missed'
+    and (select count(*) from public.alerts where company_id = co) = n + 1);
+  r := pg_temp.t(r, 'C118 queda escrito quién quitó los puntos y cuándo', exists (select 1 from public.audit_log
+    where company_id = co and actor = sup and action = 'patrol_points_saved' and detail like s::text || '%quitados 1%' and at is not null));
   -- Con una sola ronda por sitio hace falta alguien de turno, o se cancelaría por eso.
   g := pg_temp.mk('guard', co, 'Guarda del único');
   insert into public.guard_sites (guard_id, site_id, company_id, post_id) values (g, uno, co, v);
@@ -257,8 +259,8 @@ begin
   update public.patrol_points set active = false where site_id = uno;
   update public.patrol_rounds set expires_at = now() - interval '2 hours' where id = rr;
   perform private.patrol_tick();
-  r := pg_temp.t(r, 'C118 lo mismo con una sola ronda por sitio (antes ' || e || ')', e = 'pending' and (select status from public.patrol_rounds where id = rr) = 'cancelled'
-    and (select count(*) from public.alerts where company_id = co) = n);
+  r := pg_temp.t(r, 'C118 lo mismo con una sola ronda por sitio (antes ' || e || ')', e = 'pending' and (select status from public.patrol_rounds where id = rr) = 'missed'
+    and (select count(*) from public.alerts where company_id = co) = n + 1);
 
   -- ===== C110: la marca =====
   r2 := '';
