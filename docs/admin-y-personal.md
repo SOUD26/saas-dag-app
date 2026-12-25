@@ -21,3 +21,6 @@
 - El administrador ve "Este guarda está en turno en …" antes de confirmar (`guard_duty_for_admin`).
 - El pánico de una cuenta desactivada se rechaza siempre (Isaac, 2026-12-18).
 - Prueba: `supabase/tests/cuenta_desactivada.sql`.
+
+## Foto de perfil: quién la ve (2026-12-25)
+**Datos personales** (para `registro-datos-legal`): la foto de perfil de un guarda activo la ve ahora también quien está de monitoreo en su empresa, mientras el módulo Monitoreo esté encendido, para reconocerlo en una emergencia. No se recolecta nada nuevo ni se comparte fuera de la empresa.

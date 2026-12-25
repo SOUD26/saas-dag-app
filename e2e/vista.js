@@ -631,6 +631,26 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     });
   }
 
+  caso('foto C14 entrando como monitoreo se ve la foto del guarda, sin pedir su fila de profiles', async (abre) => {
+    const ana = '00000000-0000-0000-0000-0000000000a1', archivo = `${ana}/foto.png`;
+    const p = await abre(TELEFONO, { base: {
+      rol: 'monitoreo', sitios: [sitio('s1', 'Bodega de prueba', { on_duty: [guarda(ana, 'Ana Apellido Largo', 'Garita principal')] })],
+      'rpc/person_photos': (_, { p_ids: ids }) => ids.map((id) => ({ id, avatar_path: archivo })),
+      [`avatars/${archivo}`]: fs.readFileSync(path.join(RAIZ, 'favicon.png')),
+    } });
+    await entrar(p);
+    await p.locator('.vm-sitio').click();
+    await p.getByRole('button', { name: 'Subir la ficha' }).click();
+    await p.getByRole('img', { name: 'Foto de Ana Apellido Largo' }).waitFor();
+    await p.getByRole('button', { name: /Ana Apellido Largo/ }).first().click();
+    await p.getByText('Sin reportes en las últimas 24 horas.').waitFor();
+    await p.getByRole('img', { name: 'Foto de Ana Apellido Largo' }).waitFor();
+    await quieto(p);
+    await foto(p, 'monitoreo-foto-del-guarda');
+    exigir(!p.pedidas.some((u) => /profiles\?/.test(u) && u.includes(ana)), 'pidió la fila del guarda en profiles');
+    exigir(p.errores.length === 0, `errores: ${p.errores.join(' | ')}`);
+  });
+
   for (const [equipo, tamano] of [['telefono', TELEFONO], ['pc', PC]]) {
     caso(`F2, F12 y F13 ${equipo}: la foto se ve con la política de la página, y un incidente de 2,000 letras se corta y se abre`, async (abre) => {
       const ana = '00000000-0000-0000-0000-0000000000a1', archivo = `${ana}/foto.png`;
@@ -639,11 +659,10 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       const p = await abre(tamano, { base: {
         rol: 'company_admin', sitios: [sitio('s1', 'Bodega de prueba', { on_duty: [guarda(ana, 'Ana Apellido Largo', 'Garita principal')] })],
         site_log: [incidente('i1', largo, { client_visible: true }), ...[2, 3, 4, 5, 6].map((n) => incidente(`i${n}`, `Incidente ${n}`))],
+        'rpc/person_photos': [{ id: ana, avatar_path: archivo }],
         [`avatars/${archivo}`]: fs.readFileSync(path.join(RAIZ, 'favicon.png')),
       } });
       await entrar(p);
-      // Al entrar se lee el perfil propio; las fichas de los guardas se piden al abrir el sitio.
-      await p.context().route(/profiles\?.*avatar_path/, (r) => r.fulfill({ json: [{ id: ana, full_name: 'Ana Apellido Largo', avatar_path: archivo }], headers: { 'access-control-allow-origin': '*' } }));
       await p.locator('.vm-sitio').click();
       if (tamano === TELEFONO) await p.getByRole('button', { name: 'Subir la ficha' }).click();
       await p.getByRole('img', { name: 'Foto de Ana Apellido Largo' }).waitFor();
