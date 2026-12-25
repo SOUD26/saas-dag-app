@@ -131,6 +131,11 @@ begin
   update public.shifts set cancelled = true where id = turno;
   select id into turno from public.shifts where company_id = demo and starts_at > now() order by starts_at limit 1;
   update public.shifts set cancelled = true where id = turno;
+  -- Con alguien en un puesto el sitio no se apaga (turnos R20): primero se cierra su turno, como lo pide la app.
+  perform private.duty_end(g.reception_id, 'admin_closed', (select p.id from public.profiles p where p.company_id = demo and p.role = 'company_admin' order by p.id limit 1),
+      now(), 'Cierre de la prueba', 'se cerró su turno para apagar el sitio')
+     from public.site_posts sp cross join lateral private.post_guards(sp.id) g
+    where sp.site_id = 'de300000-0000-4000-8000-000000000013' and g.reception_id is not null;
   update public.sites set active = false where id = 'de300000-0000-4000-8000-000000000013';
   delete from public.shifts where site_id = 'de300000-0000-4000-8000-000000000013' and starts_at > now();
   perform demo.poner_al_dia();
