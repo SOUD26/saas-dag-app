@@ -25,7 +25,7 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 |---|---|---|
 | `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans`, `/rest/v1/site_log` | leer esas seis tablas, con columnas por nombre. El código de los QR nunca se pide. De la bitácora, solo los incidentes (`vista-foto-e-incidentes.md`) |
 | `GET` | `/storage/v1/object/avatars/<uuid>/<archivo>`, sin parámetros | la foto de un guarda; ningún otro archivo |
-| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status` | cuatro funciones que solo leen |
+| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos` | cinco funciones que solo leen. La última dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
