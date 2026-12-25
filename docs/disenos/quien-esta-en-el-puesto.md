@@ -294,7 +294,7 @@ Se corrieron las 123 pruebas existentes de base contra el prototipo: 114 pasan s
 | `supabase/tests/rondas_contrato.sql` | Ponía a un mismo guarda en dos sitios en el mismo instante, que ya no puede pasar. Con la hora en que pasa de un sitio al otro, pasa |
 | `supabase/tests/una_regla_quien_tiene_el_puesto.sql` | Simulaba un teléfono callado cambiando solo la hora en que entró el reporte. Tiene que cambiar también la hora en que se hizo. Así pasa |
 | `supabase/tests/la_causa_termino.sql` | Borraba a mano un acta de entrega, cosa que la app no puede hacer. Si el guarda vuelve a recibir, como en la vida real, pasa |
-| `supabase/tests/quien_va_en_camino.sql`, `supabase/tests/turno_doble_y_supervisor_cubre.sql`, `supabase/tests/sin_sitio_no_hay_cobertura.sql` | Atrasaban las horas de un solo sitio, y una misma persona quedaba llegando a un sitio antes de salir del anterior. Con las horas en orden, pasan las tres |
+| `supabase/tests/quien_va_en_camino.sql`, `supabase/tests/turno_doble_y_supervisor_cubre.sql`, `supabase/tests/sin_sitio_no_hay_cobertura.sql` | Atrasaban las horas de un solo sitio, y una misma persona quedaba llegando a un sitio antes de salir del anterior. Con las horas en orden, pasan las tres. La primera, además, simulaba en C30 a un guarda que vuelve cambiando a mano su último reporte, sin guardar el reporte; se guarda, y pasa |
 | `supabase/tests/cubrir_por_puesto.sql` | K4m guardaba a mano el cierre de un acta que ya no era la vigente. Se reescribe con los hechos en orden |
 
 Para esa corrida, un ayudante que no va en la migración volvía a calcular las estancias cuando una prueba cambiaba a mano la hora de un acta. Al programar, las pruebas usarán una sola función de apoyo para adelantar el tiempo de todos los hechos juntos.
