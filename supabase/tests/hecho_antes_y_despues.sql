@@ -13,10 +13,10 @@ set client_min_messages = info; set track_functions = 'all';
 --   · Los textos se ordenan con collate "C": la base de los chequeos y la de una máquina ordenan distinto los corchetes.
 --   · Las tablas de la prueba van sin limpieza automática, como todas las de la réplica (replica/correr_todo.sh lo vigila).
 --   · Cada caso se deshace solo; las bases de esta prueba son copias que se borran.
+\ir dos_conexiones/comun/cupo_de_dos.sql
 -- >>> SITIO DE PRUEBA (supabase/tests/hecho_de_la_alerta.sql usa este mismo pedazo, hasta "<<< SITIO DE PRUEBA")
 set client_min_messages = error;
 set track_functions = 'all';
-\ir dos_conexiones/comun/cupo_de_dos.sql
 create schema prueba;
 grant usage on schema prueba to authenticated;
 

@@ -42,7 +42,8 @@ Si el horario no son horas completas (11 horas y media) ningún número cuadra: 
 - En `lib/screens/sites/site_data.dart`: el dato `guardsOnDuty`. La app deja de leerlo y de mandarlo.
 - En `lib/screens/sites/site_detail.dart`: el cupo del encabezado de cada puesto.
 
-**Lo que no se borra aquí.** En la base quedan ocho funciones que leen el cupo: `private.post_holders`, `private.handover_displace`, `private.post_short_tick`, `private.cover_gap_text`, `private.cover_excess`, `private.cover_to_replace`, `private.submit_handover_do` y `public.post_occupancy`. Con el valor siempre en 1 se portan como hoy en un puesto de uno. Las borra el PR 224, acordado con quien lo construye: `private.post_holders` en su etapa 1; las demás, "Falta un guarda en el puesto" y por último la columna, en la etapa 2. Este PR no las toca. En el teléfono del guarda, "Libre · lleva 1 guarda" sale de `public.post_occupancy`: con 1 dice la verdad, y se va con ella.
+## Lo que se queda hasta el PR 224
+En la base quedan ocho funciones que leen el cupo: `private.post_holders`, `private.handover_displace`, `private.post_short_tick`, `private.cover_gap_text`, `private.cover_excess`, `private.cover_to_replace`, `private.submit_handover_do` y `public.post_occupancy`. Con el valor siempre en 1 se portan como hoy en un puesto de uno. Las borra el PR 224, acordado con quien lo construye: `private.post_holders` en su etapa 1; las demás, "Falta un guarda en el puesto" y por último la columna, en la etapa 2. Este PR no las toca. En el teléfono del guarda, "Libre · lleva 1 guarda" sale de `public.post_occupancy`: con 1 dice la verdad, y se va con ella.
 
 ## Qué más cambia
 - `public.save_site`: pasa el número tal como llega y deja que la dueña decida. Si no viene (app nueva), el puesto conserva el suyo y uno nuevo nace con 1, como hoy.
