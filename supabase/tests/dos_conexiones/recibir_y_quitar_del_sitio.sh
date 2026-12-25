@@ -103,7 +103,7 @@ cubre() {
     -c "insert into public.supervisor_sites (supervisor_id, site_id, company_id) values ('$SUP', '$S', '$CO')" \
     -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$titular', '$S', '$CO')" \
     -c "insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values ('$SH', '$CO', '$S', '$GARITA', '$titular', now() - interval '1 hour', now() + interval '7 hours')" \
-    -c "insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail) values ('$CO', '$S', '$GARITA', '$titular', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba')" >/dev/null
+    -c "insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind) values ('$CO', '$S', '$GARITA', '$titular', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda')" >/dev/null
   TIT="$titular"
   como "$SUP" "select public.shift_cover('$SH', '$W', null, 'voy', now() + interval '10 minutes') is null;" 0 >/dev/null
 }
@@ -163,7 +163,7 @@ libre() {
     -c "insert into public.site_posts (id, company_id, site_id, name, guards_required) values ('$GARITA', '$CO', '$S', 'Garita', 1)" \
     -c "insert into public.supervisor_sites (supervisor_id, site_id, company_id) values ('$SUPL', '$S', '$CO')" \
     -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$VIEJO', '$S', '$CO'), ('$BETO', '$S', '$CO')" \
-    -c "insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail) values ('$CO', '$S', '$GARITA', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba')" >/dev/null
+    -c "insert into public.alerts (company_id, site_id, post_id, source, source_id, severity, title, detail, kind) values ('$CO', '$S', '$GARITA', 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda')" >/dev/null
 }
 # Una orden como esa persona, tras una espera de centésimas, en su propia conexión. Sale "ok" o el error.
 ya() {  # quién, orden

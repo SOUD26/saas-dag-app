@@ -38,8 +38,8 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (u_sup, s, co);
   insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
   values (pe, co, s, u_guard, 'guard', 'Guarda Emergencia', now());
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title)
-  values (co, s, u_guard, 'panic', pe, 'red', 'PÁNICO') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (co, s, u_guard, 'panic', pe, 'red', 'PÁNICO', 'panic') returning id into a;
   perform pg_temp.as_user(u_sup);
   perform public.save_site_emergency(s, '[{"kind":"police","label":"PNC Subestación","phone":"2369-0000"},{"kind":"client","label":"Administración","phone":"5555 1234"}]');
   r := pg_temp.t(r, 'E1 el supervisor guarda los números', (select count(*) from public.site_emergency_numbers where site_id = s and active) = 2);

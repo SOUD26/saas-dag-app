@@ -35,8 +35,8 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
   insert into public.panic_events (id, company_id, site_id, sender_id, sender_role, sender_name, happened_at)
   select x, co, s, u_guard, 'guard', 'Guarda Parte', now() from unnest(array[p1, p2, p3]) x;
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title)
-  select co, s, u_guard, 'panic', x, 'red', 'PÁNICO' from unnest(array[p1, p2, p3]) x;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  select co, s, u_guard, 'panic', x, 'red', 'PÁNICO', 'panic' from unnest(array[p1, p2, p3]) x;
   update public.alerts set resolved_at = now() where source_id in (p1, p2);
   select id into a1 from public.alerts where source_id = p1;
 

@@ -22,9 +22,9 @@ begin
     (g, co, 'guard', 'Guarda Uno', null, 'guarda_disputa');
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Casa', 14.6, -90.5);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup2, s, co);
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title) values
-    (a1, co, s, g, 'other', 'red', 'PÁNICO'),
-    (a2, co, s, g, 'other', 'orange', 'Alerta viva');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, kind) values
+    (a1, co, s, g, 'other', 'red', 'PÁNICO', 'otro'),
+    (a2, co, s, g, 'other', 'orange', 'Alerta viva', 'otro');
 
   -- El supervisor cierra como falta y decide la consecuencia
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);

@@ -18,12 +18,12 @@ begin
 end $f$;
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text) returns uuid
+create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_kind text) returns uuid
 language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title)
-  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title);
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, p_kind);
   return v;
 end $f$;
 create function pg_temp.st(p uuid) returns text language sql as $f$
@@ -36,10 +36,10 @@ create function pg_temp.cnt(p_co uuid, p_role text, p_user uuid, p_col text) ret
                                 when 'por_decidir' then c.por_decidir end), 0)::int
     from private.alert_counts(p_co, p_role, p_user) c $f$;
 
-create function pg_temp.fake(p_src text, p_title text) returns public.alerts language plpgsql as $f$
+create function pg_temp.fake(p_src text, p_title text, p_kind text) returns public.alerts language plpgsql as $f$
 declare a public.alerts;
 begin
-  a.source := p_src; a.title := p_title; a.severity := 'red'; a.case_state := 'open';
+  a.source := p_src; a.title := p_title; a.kind := p_kind; a.severity := 'red'; a.case_state := 'open';
   return a;
 end $f$;
 
@@ -84,32 +84,32 @@ begin
   select count(*) into n from public.alert_rules r2 where r2.alarm and not exists (select 1 from public.alert_alarm_steps s where s.kind = r2.kind);
   r := pg_temp.t(r, 'C4 todo tipo con alarma tiene su escalera', n = 0);
   select count(*) into n from (values
-      ('relief', 'Puesto sin guarda', 'puesto_sin_guarda'), ('relief', 'El relevo no llegó (1 hora sin decisión)', 'relevo_no_llego'),
-      ('late_start', 'El puesto sigue sin guarda (30 min)', 'puesto_sigue_sin_guarda'), ('late_start', 'El guarda no ha iniciado su turno', 'no_inicio_turno'),
-      ('presence', 'Sin señales del guarda', 'sin_senales'), ('presence', 'Guarda fuera del puesto', 'fuera_del_puesto'),
-      ('presence', 'Guarda sin ubicación', 'sin_ubicacion'), ('handover', 'Relevo sin entrega · Garita', 'relevo_sin_entrega'),
-      ('photo', 'Foto pedida: Puerta', 'foto_pedida'), ('photo', 'El guarda no pudo tomar la foto: x', 'foto_no_tomada'),
-      ('verification', 'Inicio de turno', 'verificacion_inicio'), ('works', 'Permiso de obra por aprobar', 'permiso_obra'),
-      ('other', 'Registro no aceptado: Inicio de turno', 'registro_no_aceptado'), ('other', 'Incidente reportado', 'incidente'),
-      ('other', 'Parte del incidente', 'incidente'), ('other', 'Supervisor sin actividad: Juan', 'supervisor_sin_actividad'),
-      ('other', 'Sin monitoreo', 'sin_monitoreo'), ('other', 'Sitio sin números de emergencia', 'sitio_sin_emergencia'),
-      ('other', 'Ubicación imprecisa', 'ubicacion_imprecisa'), ('other', 'Teléfono sin permiso «No molestar»', 'telefono_no_molestar'),
-      ('panic', 'PÁNICO', 'panic'), ('other', 'Algo nuevo', 'otro')) v(src, ttl, k)
-   where private.alert_kind(pg_temp.fake(v.src, v.ttl)) is distinct from v.k;
-  r := pg_temp.t(r, 'C5 cada título que existe hoy en la base cae en su tipo (y lo desconocido en "otro")', n = 0);
+      ('relief', 'Puesto sin guarda', 'puesto_sin_guarda', 'puesto_sin_guarda'), ('relief', 'El relevo no llegó (1 hora sin decisión)', 'relevo_sin_decision', 'relevo_no_llego'),
+      ('late_start', 'El puesto sigue sin guarda (30 min)', 'puesto_sigue_sin_guarda', 'puesto_sigue_sin_guarda'), ('late_start', 'El guarda no ha iniciado su turno', 'no_inicio_turno', 'no_inicio_turno'),
+      ('presence', 'Sin señales del guarda', 'sin_senales', 'sin_senales'), ('presence', 'Guarda fuera del puesto', 'fuera_del_puesto', 'fuera_del_puesto'),
+      ('presence', 'Guarda sin ubicación', 'sin_ubicacion', 'sin_ubicacion'), ('handover', 'Relevo sin entrega · Garita', 'relevo_sin_entrega', 'relevo_sin_entrega'),
+      ('photo', 'Foto pedida: Puerta', 'foto_pedida', 'foto_pedida'), ('photo', 'El guarda no pudo tomar la foto: x', 'foto_no_tomada', 'foto_no_tomada'),
+      ('verification', 'Inicio de turno', 'verificacion_inicio', 'verificacion_inicio'), ('works', 'Permiso de obra por aprobar', 'permiso_obra', 'permiso_obra'),
+      ('other', 'Registro no aceptado: Inicio de turno', 'registro_no_aceptado', 'registro_no_aceptado'), ('other', 'Incidente reportado', 'incidente', 'incidente'),
+      ('other', 'Parte del incidente', 'incidente', 'incidente'), ('other', 'Supervisor sin actividad: Juan', 'supervisor_sin_actividad', 'supervisor_sin_actividad'),
+      ('other', 'Sin monitoreo', 'sin_monitoreo', 'sin_monitoreo'), ('other', 'Sitio sin números de emergencia', 'sitio_sin_emergencia', 'sitio_sin_emergencia'),
+      ('other', 'Ubicación imprecisa', 'ubicacion_imprecisa', 'ubicacion_imprecisa'), ('other', 'Teléfono sin permiso «No molestar»', 'telefono_no_molestar', 'telefono_no_molestar'),
+      ('panic', 'PÁNICO', 'panic', 'panic'), ('other', 'Algo nuevo', 'otro', 'otro')) v(src, ttl, hecho, k)
+   where private.alert_kind(pg_temp.fake(v.src, v.ttl, v.hecho)) is distinct from v.k;
+  r := pg_temp.t(r, 'C5 cada hecho cae en su tipo (y lo desconocido en "otro")', n = 0);
 
   -- ── Estado único ──
-  n1 := pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda');            -- nueva
-  n2 := pg_temp.al(co, s1, g, 'other', 'orange', 'Incidente reportado');               -- "Entendido" = Recibido
-  n3 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                  -- "Voy en camino" con hora
-  n4 := pg_temp.al(co, s1, null, 'works', 'yellow', 'Permiso de obra por aprobar');    -- cuando se pueda
-  n5 := pg_temp.al(co, s1, g, 'other', 'orange', 'Registro no aceptado: x');           -- pasada al admin
-  n6 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno'); -- por decidir
-  n7 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                  -- cerrada sin "revisada" (#1922)
-  n8 := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto');           -- vieja (30 días), sigue abierta
-  n9 := pg_temp.al(co, s2, null, 'other', 'red', 'Sitio sin números de emergencia');   -- sitio sin supervisor
-  n10 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                 -- compromiso vencido
-  n11 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado');                 -- llegó al sitio
+  n1 := pg_temp.al(co, s1, g, 'presence', 'red', 'Sin señales del guarda', p_kind => 'sin_senales');            -- nueva
+  n2 := pg_temp.al(co, s1, g, 'other', 'orange', 'Incidente reportado', p_kind => 'incidente');               -- "Entendido" = Recibido
+  n3 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                  -- "Voy en camino" con hora
+  n4 := pg_temp.al(co, s1, null, 'works', 'yellow', 'Permiso de obra por aprobar', p_kind => 'permiso_obra');    -- cuando se pueda
+  n5 := pg_temp.al(co, s1, g, 'other', 'orange', 'Registro no aceptado: x', p_kind => 'registro_no_aceptado');           -- pasada al admin
+  n6 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno', p_kind => 'no_inicio_turno'); -- por decidir
+  n7 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                  -- cerrada sin "revisada" (#1922)
+  n8 := pg_temp.al(co, s1, g, 'presence', 'red', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');           -- vieja (30 días), sigue abierta
+  n9 := pg_temp.al(co, s2, null, 'other', 'red', 'Sitio sin números de emergencia', p_kind => 'sitio_sin_emergencia');   -- sitio sin supervisor
+  n10 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                 -- compromiso vencido
+  n11 := pg_temp.al(co, s1, g, 'other', 'red', 'Incidente reportado', p_kind => 'incidente');                 -- llegó al sitio
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = n5;
   update public.alerts set review_pending = true, resolved_at = now() where id = n6;
   update public.alerts set case_state = 'closed', closed_at = now() where id = n7;
@@ -205,7 +205,7 @@ begin
   r := pg_temp.t(r, 'I5 el catálogo sigue cerrado a la app (se abre en el paso 2)', ok);
 
   -- ── Paso 0: sombra del pánico con tiempos reales ──
-  p1 := pg_temp.al(co, s1, g, 'panic', 'red', 'PÁNICO');
+  p1 := pg_temp.al(co, s1, g, 'panic', 'red', 'PÁNICO', p_kind => 'panic');
   select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
   r := pg_temp.t(r, 'P1 pánico al instante: supervisor Y monitoreo a la vez', aud = 'supervisor,monitoreo');
   r := pg_temp.t(r, 'P2 ... y pasan al admin a los 2 min',
@@ -213,7 +213,7 @@ begin
   update public.alerts set created_at = now() - interval '150 seconds' where id = p1;
   select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
   r := pg_temp.t(r, 'P3 a los 2,5 min sin atender suena al admin', aud = 'admin');
-  p2 := pg_temp.al(co, s2, null, 'panic', 'red', 'PÁNICO');  -- Bodega: sin supervisor
+  p2 := pg_temp.al(co, s2, null, 'panic', 'red', 'PÁNICO', p_kind => 'panic');  -- Bodega: sin supervisor
   select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p2);
   r := pg_temp.t(r, 'P4 sitio sin supervisor: monitoreo al instante y admin a los 2 min',
                  aud = 'monitoreo' and (select due_at from private.alert_alarm_plan(p2)) = (select created_at from public.alerts where id = p2) + interval '2 minutes');
@@ -229,7 +229,7 @@ begin
   perform private.alert_ladder_tick();
   select string_agg(audience, ',' order by step) into aud from public.alert_ladder_shadow where alert_id = p1;
   r := pg_temp.t(r, 'P7 el reloj de la sombra anota a los dos que suenan a la vez', aud = 'supervisor,monitoreo');
-  p3 := pg_temp.al(co, s1, null, 'relief', 'red', 'Puesto sin guarda');
+  p3 := pg_temp.al(co, s1, null, 'relief', 'red', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   select string_agg(audience || ':' || extract(epoch from due_at - (select created_at from public.alerts where id = p3))::int / 60, ',') into aud
     from private.alert_alarm_plan(p3);
   r := pg_temp.t(r, 'P8 la escalera de "Puesto sin guarda" no cambió (supervisor 15 min)', aud = 'supervisor:15');

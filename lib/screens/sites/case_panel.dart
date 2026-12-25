@@ -851,7 +851,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
             ),
           ),
-        if (isAdmin && state != 'closed' && a['source'] == 'other' && (((a['title'] as String?) ?? '').startsWith('No se guardó:') || ((a['title'] as String?) ?? '').startsWith('Teléfono no registrado:') || ((a['title'] as String?) ?? '').startsWith('Registro no aceptado')))
+        if (isAdmin && state != 'closed' && AlertCard.parse(a['alert_card']).phoneGrant == true)
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         // En pausa: se espera al guarda. Quien quiera resolverla ya, abre las acciones.
         if (waiting && !_actNow)
