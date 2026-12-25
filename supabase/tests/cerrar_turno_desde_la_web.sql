@@ -1,5 +1,6 @@
 -- Prueba (contrato de turnos R15): el administrador cierra desde la web el turno de un guarda que se fue sin entregar.
 -- Antes no existía: el puesto seguía "ocupado" hasta vencer. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

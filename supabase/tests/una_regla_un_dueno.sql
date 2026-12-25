@@ -62,6 +62,7 @@
 --      private.can_see_rounds, que solo suma lo que digan private.photo_manages_site y private.monitor_company con el módulo, y
 --      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al cerrarse
 --      (patrol_rounds.point_ids) los escribe solo private.trg_patrol_round_points.
+--   R17 "¿Cuántos guardas a la vez lleva un puesto?" (25 dic): uno; dueña private.site_post_one_guard.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -122,6 +123,18 @@ create function pg_temp.numeran() returns text language sql as $f$
         (5, 'decide si es un caso', '\mfault_type\s+is\s+not\s+null', array['private.alert_is_case']),
         (6, 'nombra el caso', '#''\s*\|\|', array['private.case_ref', 'private.hand_cut_note', 'public.alert_case_open'])) l(n, que, patron, duenas)) x
    where quien is not null $f$;
+-- R17: quién lee cuántos guardas a la vez lleva un puesto (función o vista), qué restricción lo limita, y quién sobra en la lista.
+create function pg_temp.deciden_cupo(lista text[]) returns text language sql as $f$
+  with leen as (
+    select n.nspname || '.' || p.proname as quien from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mguards_on_duty\M'
+    union select schemaname || '.' || viewname from pg_views where schemaname in ('public', 'private') and definition ~ '\mguards_on_duty\M')
+  select string_agg(x, '; ' order by n) from (
+    select 1, 'lee: ' || string_agg(quien, ', ' order by quien) from leen where quien <> all (lista)
+    union all select 2, 'limita: ' || string_agg(c.conname, ', ' order by c.conname) from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+               where c.conrelid = 'public.site_posts'::regclass and a.attname = 'guards_on_duty' and c.contype <> 'n'
+    union all select 3, 'ya no lee y sigue en la lista: ' || string_agg(l, ', ' order by l) from unnest(lista) l where l not in (select quien from leen)) y(n, x)
+   where x is not null $f$;
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
@@ -335,6 +348,9 @@ declare
                                           'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do',
                                           'public.shift_cover_arrive', 'private.register_verification_do',
                                           'public.shift_cover_leave', 'private.cover_arrive_lock'];
+  -- R17: las ocho que leen el cupo se borran con el PR 224 (post_holders en su etapa 1). La lista solo se achica.
+  leen_cupo constant text[] := array['private.site_post_one_guard', 'public.save_site', 'private.post_holders', 'private.handover_displace',
+    'private.post_short_tick', 'private.cover_gap_text', 'private.cover_excess', 'private.cover_to_replace', 'private.submit_handover_do', 'public.post_occupancy'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -723,6 +739,16 @@ begin
   r := pg_temp.t(r, 'S14 C27 detecta a quien pide un número, lo pone, manda a ponerlo, decide si es un caso o lo nombra por su cuenta  [' || coalesce(v, 'nada') || ']',
     v = 'pide un número: private.zz_pide; pone un número: private.zz_pone; manda a numerar: private.zz_numera; pregunta si es un caso: private.zz_pregunta; '
         || 'decide si es un caso: private.zz_decide; nombra el caso: private.zz_nombra');
+
+  -- R17 (C311 de docs/disenos/un-puesto-un-guarda-en-la-ficha.md): cuántos guardas a la vez lleva un puesto lo decide private.site_post_one_guard.
+  v := pg_temp.deciden_cupo(leen_cupo);
+  r := pg_temp.t(r, 'R17 C311 un puesto, un guarda: nadie más lee ni limita cuántos a la vez' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_cupo(p uuid) returns boolean language sql as $f$ select guards_on_duty > 1 from public.site_posts where id = p $f$;
+  alter table public.site_posts add constraint zz_tope check (guards_on_duty <= 3);
+  v := pg_temp.deciden_cupo(leen_cupo);
+  r := pg_temp.t(r, 'S17 C311 detecta una función nueva que lee el cupo y otra restricción sobre esa columna  [' || coalesce(v, 'nada') || ']',
+    v = 'lee: private.zz_cupo; limita: zz_tope');
+  drop function private.zz_cupo(uuid); alter table public.site_posts drop constraint zz_tope;
 
   raise exception E'\nINFORME:%', r;
 end $$;

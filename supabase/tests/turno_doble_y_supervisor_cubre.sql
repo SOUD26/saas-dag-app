@@ -1,6 +1,7 @@
 -- Prueba (contrato de turnos v1.7, R16 y R17 + avisos de configuración). Turno doble: el mismo guarda encadena dos turnos en el
 -- mismo puesto. Supervisor que cubre: cuenta como el guarda del puesto hasta que se va. Con dos puestos, con cada persona que
 -- puede llegar, repitiendo la misma acción, y antes y después de que nazca la alerta. Se deshace sola (INFORME). Todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

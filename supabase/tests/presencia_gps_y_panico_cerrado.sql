@@ -1,5 +1,6 @@
 -- Prueba: alertas de presencia del guarda (GPS apagado, fuera del perímetro, sin señales) con su ciclo completo
 -- sin duplicar, y pánico que se cierra junto con su caso. Se deshace al final. Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 do $$
 declare
   co uuid := gen_random_uuid();

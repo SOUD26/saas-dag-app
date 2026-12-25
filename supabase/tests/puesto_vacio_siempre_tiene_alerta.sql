@@ -3,6 +3,7 @@
 -- Se recorre cada forma de quedar vacío: sin entregar, liberado por el sistema, entregado sin relevo, se fue quien cubría, salida
 -- a mitad de turno y el puesto sin turno donde nunca ha entrado nadie. now() no avanza dentro de la prueba: "pasan N minutos" corre hacia atrás lo ya ocurrido.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.mk(p_role text, p_co uuid, p_name text) returns uuid language plpgsql as $f$

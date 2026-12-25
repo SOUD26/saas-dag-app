@@ -69,7 +69,6 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (b, s, co), (baja, s, co);
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 2);
-  update public.site_posts set guards_on_duty = 2 where id = garita;
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
   values (co, s, a, now() - interval '1 hour', now() + interval '7 hours');
   insert into private.panic_tickets (token_hash, guard_id, company_id)

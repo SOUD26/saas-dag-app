@@ -2,6 +2,7 @@
 -- un guarda "fantasma" (recibió hace 6 días y nunca entregó) y el guarda real con el teléfono mudo pasadas sus horas.
 -- Antes: el fantasma contaba como "otro guarda" y la roja no salía; los avisos de los dos se mezclaban en uno.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
