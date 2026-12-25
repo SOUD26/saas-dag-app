@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../util/orden.dart';
 import 'emergency_calls.dart';
 import 'panic_alarm_rows.dart';
 import 'panic_lane.dart';
@@ -633,7 +634,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           .select('*, sites(name, lat, lng)')
           .isFilter('attended_at', null)
           .gt('created_at', since)
-          .order('created_at', ascending: false).limit(kMaxRows);
+          .primeroLoMasNuevo('created_at').limit(kMaxRows);
       if (!mounted) return;
       // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
       // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
@@ -696,7 +697,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           .eq('attended_by', me)
           .isFilter('closed_at', null)
           .gt('created_at', since)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kMaxRows);
       if (!mounted) return;
       final ids = <String>{};
@@ -731,7 +732,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           .from('panic_events')
           .select('*, sites(name)') // toda la fila: sigue sirviendo si la base aún no tiene una columna nueva
           .isFilter('closed_at', null)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(20);
       if (!mounted) return;
       setState(() => _banner = PanicOpenBanner.sortForBanner(List<Map<String, dynamic>>.from(rows as List)));
@@ -793,7 +794,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
           .from('panic_responders')
           .select('event_id, user_name, responded_at')
           .inFilter('event_id', ids.toList())
-          .order('responded_at')
+          .primeroLoMasViejo('responded_at', desempate: 'user_name')
           .limit(kMaxRows);
       if (!mounted) return;
       final by = <String, List<Map<String, dynamic>>>{};
@@ -939,7 +940,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         .select('kind, label, phone')
         .eq('site_id', siteId)
         .eq('active', true)
-        .order('sort_order').limit(kMaxRows)
+        .ordenDeLaEmpresa(desempate: 'id').limit(kMaxRows)
         .then((rows) {
       if (!mounted) return;
       setState(() => _siteNums[siteId] = [for (final r in rows) EmergencyNumber.fromMap(r)]);

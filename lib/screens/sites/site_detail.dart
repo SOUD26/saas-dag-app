@@ -1,3 +1,4 @@
+import '../../util/orden.dart';
 import '../../widgets/phone.dart';
 import 'dart:async';
 
@@ -133,7 +134,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   'id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
                   'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
               .eq('site_id', widget.siteId)
-              .order('entered_at', ascending: false)
+              .primeroLoMasNuevo('entered_at')
               .limit(30));
       final logF = optional(
           s.approved,
@@ -145,7 +146,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   // incidente): hay que decir cuál. Sin decirlo el servidor no entrega nada.
                   'author:profiles!site_log_author_id_fkey(full_name)')
               .eq('site_id', widget.siteId)
-              .order('happened_at', ascending: false)
+              .primeroLoMasNuevo('happened_at')
               .limit(20));
       // El mismo estado que la tarjeta de la lista: resumen y avisos sin respuesta.
       final ovF = !s.approved

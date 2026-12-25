@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
 
@@ -104,7 +105,7 @@ Future<Set<String>?> editGuardSites(
         if (!sites.any((s) => s.$1 == c['site_id']))
           (c['site_id'] as String, ((c['sites'] as Map?)?['name'] as String?) ?? 'Sitio'),
     ];
-    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).order('sort_order').limit(kMaxRows);
+    posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
     return null;
@@ -178,8 +179,8 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
           .select('id, full_name, active, phone')
           .eq('company_id', widget.companyId)
           .eq('role', 'guard')
-          .order('full_name').limit(kMaxRows);
-      final p = await supabase.from('site_posts').select('id, name').eq('site_id', widget.siteId).eq('active', true).order('sort_order').limit(kMaxRows);
+          .alfabetico('full_name').limit(kMaxRows);
+      final p = await supabase.from('site_posts').select('id, name').eq('site_id', widget.siteId).eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
       final a = await supabase.from('guard_sites').select('guard_id, post_id').eq('site_id', widget.siteId).eq('active', true).limit(kMaxRows);
       if (!mounted) return;
       setState(() {

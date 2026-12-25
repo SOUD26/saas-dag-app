@@ -1,3 +1,4 @@
+import '../../util/orden.dart';
 import '../../widgets/phone.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -134,7 +135,7 @@ Future<List<ImplType>> loadImplTypes({String? companyId}) async {
       .from('implement_types')
       .select('id, company_id, name, category, severity, tracking, needs_weapon_license, active, sort_order');
   if (companyId != null) q = q.eq('company_id', companyId);
-  final rows = await q.order('sort_order').order('name').limit(kMaxRows);
+  final rows = await q.ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
   return [
     for (final r in rows)
       ImplType(
@@ -386,19 +387,19 @@ Future<SiteFull> loadSiteFull(String id) async {
       .select('*')
       .eq('site_id', id)
       .eq('active', true)
-      .order('sort_order').limit(kMaxRows));
+      .ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows));
   final implF = runOnce(supabase
       .from('site_implements')
       .select('id, post_id, type_id, label, serial, quantity, status, status_note, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at').limit(kMaxRows));
+      .primeroLoMasViejo('created_at', desempate: 'id').limit(kMaxRows));
   final contactsF = runOnce(supabase
       .from('site_contacts')
       .select('id, full_name, job_title, phone, email, is_admin, trained_at, created_at')
       .eq('site_id', id)
       .eq('active', true)
-      .order('created_at').limit(kMaxRows));
+      .primeroLoMasViejo('created_at', desempate: 'full_name').limit(kMaxRows));
   // El rol que no ve las asignaciones recibe una lista vacía. Un fallo no puede pasar por "sin guardas": el formulario
   // guardaría el sitio sin nadie asignado.
   final assignF = runOnce(supabase
@@ -698,7 +699,7 @@ Future<List<String>> loadSiteUnits(String siteId) async {
       .select('label')
       .eq('site_id', siteId)
       .eq('active', true)
-      .order('sort_order').limit(kMaxRows);
+      .ordenDeLaEmpresa(desempate: 'label').limit(kMaxRows);
   return [for (final r in rows) r['label'] as String];
 }
 

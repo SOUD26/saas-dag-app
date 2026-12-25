@@ -236,7 +236,7 @@ class Dato extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, c) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: c.maxWidth * .66),
+                constraints: BoxConstraints(maxWidth: c.maxWidth * .72),
                 child: ConEtiqueta(nombre, etiqueta, estilo: const TextStyle(color: kApagado, fontSize: 15, height: 1.45)),
               ),
               const SizedBox(width: 12),

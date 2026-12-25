@@ -67,8 +67,8 @@ begin
   -- E8 ronda ya vencida: escaneo completo tardío NO resuelve la alerta ni escribe "Sistema"
   insert into public.patrol_rounds (id, company_id, site_id, due_at, expires_at, status, closed_at)
   values (rd2, co, s, now() - interval '90 minutes', now() - interval '60 minutes', 'missed', now());
-  insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail)
-  values (co, s, 'round', rd2, 'orange', 'Ronda no hecha', 'Ronda de prueba');
+  insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail, kind)
+  values (co, s, 'round', rd2, 'orange', 'Ronda no hecha', 'Ronda de prueba', 'ronda_no_hecha');
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;
   j := public.patrol_scan(sc4, 'CODIGOPRUEBA00001', 14.6, -90.5, now() - interval '70 minutes', null, 8, false);

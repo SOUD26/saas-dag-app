@@ -9,9 +9,9 @@
 --      los nombre falla; una de la lista que ya no los nombre también falla (hay que tacharla: la lista solo se achica).
 --   R2 Cola de avisos al teléfono: dueña private.push_enqueue. Solo ella inserta en push_outbox (dedupe, vencimiento,
 --      teléfono del puesto). Nadie más, nunca.
---   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits; private.alert_kind lo clasifica y
---      private.patrol_tick lo lee. Una función nueva que escriba ese título entre comillas falla: para un aviso nuevo de
---      esta familia se agrega a la lista a propósito y se dice en el PR por qué no cabe en presence_limits.
+--   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits. Una función nueva que escriba ese
+--      título entre comillas falla: para un aviso nuevo de esta familia se agrega a la lista a propósito y se dice en el PR por
+--      qué no cabe en presence_limits. Nadie decide con él: qué pasó lo dice alerts.kind (R13).
 --   R4 Crear un pánico: dueña private.panic_create. Solo ella inserta en panic_events (idempotente por id, rechazo de cuenta
 --      desactivada, alerta y bitácora). Las puertas (trigger_panic, panic_lane, trigger_panic_ticket) la llaman.
 --   R5 A quién va el SMS de respaldo del pánico: dueña private.panic_sms_chain (la misma gente que suena al reabrir).
@@ -42,13 +42,21 @@
 --      nadie por el estado del turno, por su cuenta, que lo cubre (shift_state ... then perform private.shift_cover_do). No ve lo que calcule la app.
 --   R11 "Puesto sin guarda" (R19: un puesto vacío siempre tiene su roja, una sola): la abre y la repite private.post_empty_check, que
 --      le pregunta a private.post_empty si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
---      cierra un turno. Nadie más inserta ese título.
+--      cierra un turno. Nadie más crea una alerta con ese hecho.
 --   R12 "¿Quién toma la fila de un puesto o de un sitio, y cómo?" (docs/disenos/candado-del-puesto.md, K1 y K7; casos C119 y C120):
 --      dueñas private.posts_lock y private.site_rows_lock, siempre "for no key update" y en orden fijo. Nadie más las toma, de ningún
 --      modo, ni toma con "for update" una persona o una empresa: ese modo frena a quien solo la menciona, como un SOS. El reloj de los
 --      permisos temporales (private.temp_assign_tick) conserva sus cuatro pasos en orden. El orden entre candados y el camino de cada
 --      función los mira dos_conexiones/orden_de_candados.sh.
---   R13 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
+--   R13 "¿Qué hecho es esta alerta?" (docs/disenos/que-hecho-es-una-alerta.md, casos C30, C32 y C42): lo guarda alerts.kind. Solo
+--      private.alert_open crea alertas y solo private.alert_fact les cambia el hecho o el título. El título es para mostrarlo:
+--      toda función que nombra uno está en la lista cerrada pg_temp.titulos, con cuántas veces y por qué. Para decidir, lea el
+--      hecho o la tabla private.alert_kinds.
+--   R14 "¿Esta alerta es un caso, y con qué número?" (docs/disenos/numero-de-caso.md, C27): si lo es, lo dice private.alert_is_case, y si
+--      nace siéndolo, private.alert_born_case con la tabla private.alert_kinds; las dos las pregunta private.alert_number_last, al
+--      final de la acción. El número lo pone private.alert_number. El pánico, que no puede esperar, lo pide al nacer
+--      (private.alert_assign_case_no) y en su segundo tiempo (private.panic_finish). Cómo se nombra: private.case_ref.
+--   R15 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
 --      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
@@ -69,7 +77,153 @@ create function pg_temp.sobran(patron text, lista text[]) returns text language 
      and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                       where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
 
--- R13: políticas que dejan LEER archivos de avatars y no son exactamente "este bucket y lo que diga la dueña". Las que dejan leer sin
+-- R13: el código sin comentarios.
+create function pg_temp.limpio(src text) returns text language sql as $f$
+  select regexp_replace(regexp_replace(src, '/\*.*?\*/', ' ', 'g'), '--[^\n]*', ' ', 'g') $f$;
+-- R13: ¿alguna orden de cambio sobre las alertas escribe el hecho o el título? Mira solo lo que va entre "set" y su "from", "where" o
+-- "returning" (fuera de paréntesis y de comillas), de a una columna o varias a la vez, y lo que un disparador le pone a la fila nueva.
+create function pg_temp.cambia_hecho(src text, disparador boolean) returns boolean language plpgsql as $f$
+declare s text; m text[]; c text; d int; parte text; izq text;
+begin
+  s := regexp_replace(pg_temp.limpio(src), '''(?:[^'']|'''')*''', '''''', 'g');
+  if disparador and s ~* '\mnew\.(title|kind)\s*:?=(?!=)' and s !~* '\mif\M[^;]*\mnew\.(title|kind)\s*=[^;]*\mthen\M' then return true; end if;
+  if disparador and s ~* '\mnew\.(title|kind)\s*:=' then return true; end if;
+  if s ~* '\mmerge\s+into\s+(only\s+)?(public\.)?"?alerts\M' then return true; end if;
+  for m in select regexp_matches(s, '\mupdate\s+(?:only\s+)?(?:public\.)?"?alerts"?\M(?:\s+(?:as\s+)?(?!set\M)\w+)?\s+set\s+(.*?)(?=\mupdate\s+(?:only\s+)?(?:public\.)?"?alerts|$)', 'gi') loop
+    parte := ''; d := 0;
+    for i in 1..length(m[1]) loop
+      c := substr(m[1], i, 1);
+      if c = '(' then d := d + 1; elsif c = ')' then d := d - 1; end if;
+      exit when d < 0 or c = ';' or (d = 0 and substr(m[1], i) ~* '^(from|where|returning)\M' and substr(m[1], greatest(i - 1, 1), 1) ~ '\s');
+      parte := parte || c;
+      -- Lo que queda a la izquierda de cada "=" de primer nivel: una columna, o varias entre paréntesis.
+      if c = ',' and d = 0 then parte := left(parte, -1) || E'\n'; end if;
+    end loop;
+    foreach izq in array string_to_array(parte, E'\n') loop
+      if split_part(izq, '=', 1) ~* '\m(title|kind)\M' then return true; end if;
+    end loop;
+  end loop;
+  return false;
+end $f$;
+-- R14: quién hace por su cuenta algo del número de caso, y qué.
+create function pg_temp.numeran() returns text language sql as $f$
+  select string_agg(que || ': ' || quien, '; ' order by n) from (
+    select n, que, (select string_agg(s.nspname || '.' || p.proname, ', ' order by s.nspname, p.proname) from pg_proc p join pg_namespace s on s.oid = p.pronamespace
+                     where s.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* patron and s.nspname || '.' || p.proname <> all (duenas)) as quien
+      from (values
+        (1, 'pide un número', '\mnext_case_no"?\s*\(', array['private.alert_assign_case_no', 'private.alert_number', 'private.panic_finish']),
+        (2, 'pone un número', '(\mset|,)\s*case_no\s*=|\mnew\.case_no\s*:?=(?!=)', array['private.alert_assign_case_no', 'private.alert_number', 'private.panic_finish']),
+        (3, 'manda a numerar', '\malert_number"?\s*\(', array['private.alert_number_last', 'private.alert_number_tick', 'public.alert_case_open']),
+        (4, 'pregunta si es un caso', '\malert_(is|born)_case"?\s*\(|\mborn_case\M', array['private.alert_number_last', 'private.alert_born_case', 'private.panic_finish']),
+        (5, 'decide si es un caso', '\mfault_type\s+is\s+not\s+null', array['private.alert_is_case']),
+        (6, 'nombra el caso', '#''\s*\|\|', array['private.case_ref', 'private.hand_cut_note', 'public.alert_case_open'])) l(n, que, patron, duenas)) x
+   where quien is not null $f$;
+-- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
+create temp table titulos (funcion text primary key, veces int not null, razon text not null);
+insert into pg_temp.titulos values
+    ('private.alert_auto_escalate', 2, 'solo lo muestra'),
+    ('private.alert_cause_resume', 4, 'solo lo muestra'),
+    ('private.alert_fact', 2, 'dueña: cambia el título junto con el hecho'),
+    ('private.alert_notify', 1, 'solo lo muestra'),
+    ('private.alert_one_case', 6, 'copia el título a los avisos juntados y al historial del caso, y lo pasa a la dueña'),
+    ('private.alert_open', 2, 'dueña: crea la alerta con el título que le dan'),
+    ('private.alert_post_name', 1, 'mira si el título ya nombra el puesto, para no escribirlo dos veces'),
+    ('private.alert_return_case', 1, 'solo lo muestra'),
+    ('private.alert_return_join', 1, 'solo lo muestra'),
+    ('private.alert_return_settle', 1, 'solo lo muestra'),
+    ('private.alert_ring', 2, 'solo lo muestra'),
+    ('private.attend_tick', 6, 'solo lo muestra'),
+    ('private.cover_alert_sync', 1, 'otro título: no es el de una alerta'),
+    ('private.cover_arrival_tick', 1, 'dice el título que se verá'),
+    ('private.cover_arrived_apply', 3, 'solo lo muestra'),
+    ('private.cover_link', 2, 'solo lo muestra'),
+    ('private.cover_notify', 2, 'otro título: no es el de una alerta'),
+    ('private.duty_end', 9, 'dice el título que se verá y lo copia a los avisos juntados'),
+    ('private.duty_fault_case', 2, 'dice el título que se verá'),
+    ('private.duty_phone_check', 2, 'dice el título que se verá'),
+    ('private.emergency_gap_tick', 1, 'dice el título que se verá'),
+    ('private.entry_alert_open', 3, 'dice el título que se verá'),
+    ('private.entry_insert', 1, 'dice el título que se verá'),
+    ('private.hand_cut_after_close', 2, 'dice el título que se verá'),
+    ('private.location_flag', 2, 'dice el título que se verá'),
+    ('private.monitor_gap_tick', 1, 'dice el título que se verá'),
+    ('private.outside_to_case', 1, 'solo lo muestra'),
+    ('private.overstay_tick', 2, 'dice el título que se verá'),
+    ('private.panic_create', 3, 'dice el título que se verá'),
+    ('private.panic_message_notify', 1, 'solo lo muestra'),
+    ('private.panic_ring', 10, 'otro título: no es el de una alerta'),
+    ('private.patrol_missed_alert', 5, 'dice el título que se verá'),
+    ('private.patrol_record', 5, 'dice el título que se verá'),
+    ('private.phone_sleep_check', 1, 'dice el título que se verá'),
+    ('private.photo_request_alert', 1, 'dice el título que se verá'),
+    ('private.photo_request_guard_msg', 1, 'solo lo muestra'),
+    ('private.photo_request_outcome', 7, 'dice el título que se verá'),
+    ('private.photo_tick', 3, 'dice el título que se verá'),
+    ('private.post_empty_check', 2, 'dice el título que se verá'),
+    ('private.post_guard_back', 3, 'dice el título que se verá'),
+    ('private.post_no_shift_tick', 1, 'dice el título que se verá'),
+    ('private.post_short_tick', 1, 'dice el título que se verá'),
+    ('private.presence_check', 3, 'dice el título que se verá'),
+    ('private.presence_just_track', 4, 'lo copia a la justificación y arma la llave que evita dos avisos iguales en un turno'),
+    ('private.presence_rule', 1, 'otro título: no es el de una alerta'),
+    ('private.push_enqueue', 2, 'otro título: no es el de una alerta'),
+    ('private.relief_tick', 2, 'dice el título que se verá'),
+    ('private.shift_end_close', 1, 'copia el título a los avisos juntados'),
+    ('private.shift_end_tick', 1, 'dice el título que se verá'),
+    ('private.shift_location_tick', 2, 'dice el título que se verá'),
+    ('private.start_tick', 2, 'dice el título que se verá'),
+    ('private.submit_handover_do', 6, 'dice el título que se verá'),
+    ('private.supervisor_idle_tick', 3, 'dice el título que se verá'),
+    ('private.verification_alert', 1, 'dice el título que se verá'),
+    ('public.add_log_entry', 1, 'dice el título que se verá'),
+    ('public.alert_arrive', 2, 'solo lo muestra'),
+    ('public.alert_case_open', 1, 'solo lo muestra'),
+    ('public.alert_reply', 2, 'solo lo muestra'),
+    ('public.alert_respond', 2, 'solo lo muestra'),
+    ('public.alert_unread', 3, 'solo lo muestra'),
+    ('public.case_consequence_answer', 1, 'solo lo muestra'),
+    ('public.case_consequence_set', 1, 'solo lo muestra'),
+    ('public.case_change', 1, 'solo lo muestra'),
+    ('public.case_close', 2, 'solo lo muestra'),
+    ('public.case_escalate', 1, 'solo lo muestra'),
+    ('public.case_files', 2, 'solo lo muestra'),
+    ('public.case_reopen', 1, 'solo lo muestra'),
+    ('public.close_shift_absence', 1, 'dice el título que se verá'),
+    ('public.fault_reply', 1, 'solo lo muestra'),
+    ('public.guard_alert_threads', 2, 'solo lo muestra'),
+    ('public.guard_context', 2, 'solo lo muestra'),
+    ('public.guard_faults', 2, 'solo lo muestra'),
+    ('public.guard_phone_claim', 1, 'dice el título que se verá'),
+    ('public.my_notices', 2, 'otro título: no es el de una alerta'),
+    ('public.novelty_to_incident', 1, 'dice el título que se verá'),
+    ('public.photo_cannot_leave', 1, 'dice el título que se verá'),
+    ('public.photo_submit', 1, 'dice el título que se verá'),
+    ('public.publish_notice', 8, 'otro título: no es el de una alerta'),
+    ('public.report_phone_setup', 3, 'dice el título que se verá'),
+    ('public.report_rejected_op', 5, 'dice el título que se verá'),
+    ('public.request_works_permit', 1, 'dice el título que se verá'),
+    ('public.save_site', 4, 'otro título: no es el de una alerta'),
+    ('public.site_alert_timing_history', 1, 'otro título: no es el de una alerta'),
+    ('public.site_alert_timings', 1, 'otro título: no es el de una alerta'),
+    ('public.site_alerts_off', 1, 'otro título: no es el de una alerta'),
+    ('public.site_notices_admin', 2, 'otro título: no es el de una alerta'),
+    ('public.submit_incident_report', 1, 'dice el título que se verá'),
+    ('public.supervisor_file', 4, 'solo lo muestra'),
+    ('public.web_listen', 2, 'otro título: no es el de una alerta');
+create function pg_temp.titulos_de_mas() returns text language sql as $f$
+  select string_agg(coalesce(h.f, t.funcion) || ' (' || coalesce(h.n, 0) || ' veces, en la lista ' || coalesce(t.veces::text, 'no está') || ')', ', ' order by coalesce(h.f, t.funcion))
+    from (select n.nspname || '.' || p.proname as f, sum((select count(*) from regexp_matches(pg_temp.limpio(p.prosrc), 'title', 'gi')))::int as n
+            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') group by 1) h
+    full join pg_temp.titulos t on t.funcion = h.f
+   where coalesce(h.n, 0) <> coalesce(t.veces, 0) $f$;
+create function pg_temp.cambian_hecho() returns text language sql as $f$
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and p.prokind in ('f', 'p')
+     and pg_temp.cambia_hecho(p.prosrc, exists (select 1 from pg_trigger g where g.tgfoid = p.oid and g.tgrelid = 'public.alerts'::regclass)) $f$;
+-- C42: las reglas de la copia sin datos personales. La prueba corre desde la raíz del repositorio.
+\set reglas `cat ci/anonimizar-reglas.tsv`
+select set_config('prueba.reglas', :'reglas', false) \g /dev/null
+-- R15: políticas que dejan LEER archivos de avatars y no son exactamente "este bucket y lo que diga la dueña". Las que dejan leer sin
 -- nombrar ningún bucket también abren avatars.
 create function pg_temp.deciden_foto() returns text language sql as $f$
   select string_agg(policyname, ', ' order by policyname) from pg_policies
@@ -130,7 +284,7 @@ declare
   duenas_cola constant text[] := array['private.push_enqueue'];
   -- R3
   pat_senales constant text := '''Sin se.ales';
-  duenas_senales constant text[] := array['private.presence_limits', 'private.alert_kind', 'private.patrol_tick',
+  duenas_senales constant text[] := array['private.presence_limits',
     -- Excepción a propósito (PR 184): es OTRO aviso ("Sin señales · teléfono": el teléfono dejó de mandar latidos y
     -- volvió), con su propia regla de apertura (>= 6 min o 3 en 1 h) y un texto neutro. No cabe en presence_limits,
     -- que es del guarda sin latido.
@@ -145,8 +299,11 @@ declare
   pat_causa constant text := '\mcause_(hold|ended_at)\M';
   duenas_causa constant text[] := array['private.alert_cause_end', 'private.alert_cause_resume', 'private.alert_cause_thaw',
     'private.alert_cause_over', 'private.alert_cause_ended',
-    -- Crea el caso de un corte a mano que se supo después de cerrar la alerta: nace con la causa ya terminada.
-    'private.hand_cut_after_close'];
+    -- Crea la alerta con lo que le dicen; quién puede decirle que nace con la causa ya terminada lo mira la línea de abajo.
+    'private.alert_open'];
+  -- El caso de un corte a mano que se supo después de cerrar la alerta: nace con la causa ya terminada.
+  pat_causa_al_nacer constant text := '\mp_cause_(hold|ended_at)\M';
+  duenas_causa_al_nacer constant text[] := array['private.alert_open', 'private.hand_cut_after_close'];
   -- R7: private.shift_double y shift_double_gap miden la pausa entre los dos turnos de un turno doble (R16), otra regla.
   duenas_ventana constant text[] := array['private.arrival_from', 'private.shift_double', 'private.shift_double_gap'];
   -- R8
@@ -168,8 +325,8 @@ declare
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
     'private.cover_arrived_apply', 'private.panic_case_to_admin'];
-  -- R11 (sin ; de por medio: el título va en el mismo insert)
-  pat_vacio constant text := 'insert into public\.alerts\M[^;]*''Puesto sin guarda''|v_title := ''Puesto sin guarda''';
+  -- R11 (sin ; de por medio: el hecho va en la misma llamada)
+  pat_vacio constant text := '\malert_open\s*\([^;]*''puesto_sin_guarda''';
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
@@ -221,6 +378,8 @@ begin
   r := pg_temp.t(r, 'R6 "la causa terminó" solo la escriben y la leen sus dueñas: use private.alert_cause_over' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran(pat_causa, duenas_causa);
   r := pg_temp.t(r, 'R6 la lista de dueñas de "la causa terminó" no tiene funciones que ya no la usan' || coalesce(' (' || v || ')', ''), v is null);
+  v := concat_ws(', ', pg_temp.usan(pat_causa_al_nacer, duenas_causa_al_nacer), pg_temp.sobran(pat_causa_al_nacer, duenas_causa_al_nacer));
+  r := pg_temp.t(r, 'R6 solo el corte a mano que se supo tarde crea una alerta con la causa ya terminada' || coalesce(' (' || nullif(v, '') || ')', ''), v = '');
   r := pg_temp.t(r, 'R6 la escalera y el estado le preguntan a la dueña (case_escalate_tick, alert_escalate_unreachable, alert_status)',
     (select count(*) = 3 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('case_escalate_tick', 'alert_escalate_unreachable', 'alert_status')
@@ -267,8 +426,9 @@ begin
   r := pg_temp.t(r, 'S5 detecta una copia de crear el pánico', pg_temp.usan(pat_panico, duenas_panico) like '%zz_copia_panico%');
   create function private.zz_copia_causa() returns int language sql as $f$ select count(*)::int from public.alerts a where a.cause_hold $f$;
   r := pg_temp.t(r, 'S6 detecta a quien decide por su cuenta si la causa terminó', pg_temp.usan(pat_causa, duenas_causa) like '%zz_copia_causa%');
-  create function private.zz_copia_vacio() returns void language sql as $f$ insert into public.alerts (company_id, source, severity, title) values (null, 'relief', 'red', 'Puesto sin guarda') $f$;
+  create function private.zz_copia_vacio() returns void language sql as $f$ select private.alert_open(p_kind => 'puesto_sin_guarda', p_company_id => null, p_source => 'relief', p_source_id => null, p_severity => 'red', p_title => 'x') $f$;
   r := pg_temp.t(r, 'S12 detecta a quien abre "Puesto sin guarda" por su cuenta', pg_temp.usan(pat_vacio, duenas_vacio) like '%zz_copia_vacio%');
+  drop function private.zz_copia_vacio();
   -- La regla de cubrir un turno, copiada de las tres formas en que estaba antes.
   foreach v in array array[
     $f$private.cover_allowed(sh.site_id, private.shift_post(sh.id), sh.guard_id) and sh.ends_at > now() - interval '1 hour'$f$,
@@ -462,13 +622,46 @@ begin
     and not pg_temp.pasos(regexp_replace(w, '(if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;)(.*?for update skip locked;)', '\2 \1'))
     and not pg_temp.pasos(replace(w, 'if not exists (select 1 from public.guard_temp_assignments o', 'if not exists (select 1 from public.guard_sites o')));
 
-  -- R13 (foto C13)
+  -- R13: qué hecho es una alerta.
+  v := pg_temp.usan('(?i)\minsert\s+into\s+(public\.)?"?alerts\M', array['private.alert_open']);
+  r := pg_temp.t(r, 'R13 C32 solo private.alert_open crea alertas' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.cambian_hecho();
+  r := pg_temp.t(r, 'R13 C32 solo private.alert_fact cambia el hecho o el título (lo cambian: ' || coalesce(v, 'nadie') || ')', v = 'private.alert_fact');
+  v := pg_temp.titulos_de_mas();
+  r := pg_temp.t(r, 'R13 C30 solo nombran un título las funciones de la lista cerrada, y las mismas veces' || coalesce(' (' || v || ')', ''), v is null);
+  select string_agg(c.table_schema || '.' || c.table_name || '.' || c.column_name, ', ') into v from information_schema.columns c
+   where c.data_type = 'text' and ((c.table_schema, c.table_name) = ('private', 'alert_kinds') or (c.table_schema, c.table_name, c.column_name) = ('public', 'alerts', 'kind'))
+     and not exists (select 1 from regexp_split_to_table(current_setting('prueba.reglas'), E'\n') l
+                      where l = c.table_schema || '.' || c.table_name || E'\t' || c.column_name || E'\tkeep');
+  r := pg_temp.t(r, 'R13 C42 la copia de pruebas conserva el hecho de cada alerta y la tabla de hechos' || coalesce(' (falta en ci/anonimizar-reglas.tsv: ' || v || ')', ''),
+    v is null and current_setting('prueba.reglas') like '%public.alerts%');
+  -- Funciones falsas, una por cada cosa que no puede pasar.
+  create function private.zz_abre() returns void language sql as $f$ insert into public.alerts (company_id) values (null) $f$;
+  r := pg_temp.t(r, 'S13 C32 detecta a quien crea una alerta por su cuenta',
+    pg_temp.usan('(?i)\minsert\s+into\s+(public\.)?"?alerts\M', array['private.alert_open']) = 'private.zz_abre');
+  create function private.zz_cambia_1(p uuid) returns void language plpgsql as $f$ begin update public.alerts a set severity = 'red', title = 'x' where a.id = p; end $f$;
+  create function private.zz_cambia_2(p uuid) returns void language plpgsql as $f$ begin update public.alerts set (severity, kind) = ('red', 'otro') where id = p; end $f$;
+  create function private.zz_cambia_3(p uuid) returns void language plpgsql as $f$
+  begin UPDATE only alerts as a SET detail = (select 'x; where' from public.sites s where s.id = a.site_id limit 1), Title = 'x' from public.sites t where a.id = p; end $f$;
+  create function private.zz_cambia_no(p uuid) returns void language plpgsql as $f$
+  begin update public.alerts set detail = 'title = x' where id = p and kind = 'otro' and title = 'x'; end $f$;
+  create function private.zz_cambia_4() returns trigger language plpgsql as $f$ begin new.kind := 'otro'; return new; end $f$;
+  create trigger zz before insert on public.alerts for each row execute function private.zz_cambia_4();
+  v := pg_temp.cambian_hecho();
+  r := pg_temp.t(r, 'S13 C32 detecta a quien cambia el hecho o el título, solo o junto con el color, y no a quien nada más lo compara  [' || coalesce(v, 'nada') || ']',
+    v = 'private.alert_fact, private.zz_cambia_1, private.zz_cambia_2, private.zz_cambia_3, private.zz_cambia_4');
+  v := pg_temp.titulos_de_mas();
+  r := pg_temp.t(r, 'S13 C30 detecta a quien nombra un título sin estar en la lista, lo escriba como lo escriba',
+    v like '%private.zz_cambia_1 (1 veces, en la lista no está)%' and v like '%private.zz_cambia_3 (1 veces%' and v not like '%private.alert_ring%');
+  update pg_temp.titulos set veces = veces - 1 where funcion = 'private.alert_ring';
+  r := pg_temp.t(r, 'S13 C30 detecta una mención más en una función de la lista', pg_temp.titulos_de_mas() like '%private.alert_ring%');
+  -- R15 (foto C13)
   v := pg_temp.deciden_foto();
-  r := pg_temp.t(r, 'R13 foto C13 quién ve la foto de una persona solo lo decide private.can_view_person' || coalesce(' (' || v || ')', ''), v is null
+  r := pg_temp.t(r, 'R15 foto C13 quién ve la foto de una persona solo lo decide private.can_view_person' || coalesce(' (' || v || ')', ''), v is null
     and exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and cmd = 'SELECT' and qual ~ 'can_view_person'));
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'person_photos';
-  r := pg_temp.t(r, 'R13 foto C13 person_photos le pregunta a la dueña', pg_temp.foto_pregunta(w));
-  r := pg_temp.t(r, 'S13 foto C13 detecta si person_photos deja de preguntar o suma a alguien',
+  r := pg_temp.t(r, 'R15 foto C13 person_photos le pregunta a la dueña', pg_temp.foto_pregunta(w));
+  r := pg_temp.t(r, 'S15 foto C13 detecta si person_photos deja de preguntar o suma a alguien',
     not pg_temp.foto_pregunta(replace(w, ' and private.can_view_person(p.id)', ''))
     and not pg_temp.foto_pregunta(replace(w, 'private.can_view_person(p.id);', 'private.can_view_person(p.id) or p.role = ''guard'';')));
   foreach v in array array[
@@ -476,9 +669,24 @@ begin
     $f$bucket_id = 'avatars' and (private.can_view_person(private.try_uuid((storage.foldername(name))[1])) or private.monitor_company() is not null)$f$,
     $f$private.monitor_company() is not null$f$] loop
     execute 'create policy zz_copia_foto on storage.objects for select to authenticated using (' || v || ')';
-    r := pg_temp.t(r, 'S13 foto C13 detecta una política que decide por su cuenta: ' || v, pg_temp.deciden_foto() = 'zz_copia_foto');
+    r := pg_temp.t(r, 'S15 foto C13 detecta una política que decide por su cuenta: ' || v, pg_temp.deciden_foto() = 'zz_copia_foto');
     drop policy zz_copia_foto on storage.objects;
   end loop;
+
+
+  -- R14: el número de caso.
+  v := pg_temp.numeran();
+  r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_pide(p uuid) returns void language plpgsql as $f$ begin perform private.next_case_no(p); end $f$;
+  create function private.zz_pone(p uuid) returns void language plpgsql as $f$ begin update public.alerts set severity = 'red', case_no = 7 where id = p; end $f$;
+  create function private.zz_numera(p uuid) returns void language plpgsql as $f$ begin perform private.alert_number(p); end $f$;
+  create function private.zz_pregunta(a public.alerts) returns boolean language sql as $f$ select private.alert_is_case(a) $f$;
+  create function private.zz_decide(a public.alerts) returns boolean language sql as $f$ select a.case_state = 'escalated' or (a.case_state = 'closed' and a.fault_type is not null) $f$;
+  create function private.zz_nombra(a public.alerts) returns text language sql as $f$ select 'el caso #' || a.case_no $f$;
+  v := pg_temp.numeran();
+  r := pg_temp.t(r, 'S14 C27 detecta a quien pide un número, lo pone, manda a ponerlo, decide si es un caso o lo nombra por su cuenta  [' || coalesce(v, 'nada') || ']',
+    v = 'pide un número: private.zz_pide; pone un número: private.zz_pone; manda a numerar: private.zz_numera; pregunta si es un caso: private.zz_pregunta; '
+        || 'decide si es un caso: private.zz_decide; nombra el caso: private.zz_nombra');
 
   raise exception E'\nINFORME:%', r;
 end $$;

@@ -184,8 +184,8 @@ begin
     r := pg_temp.t(r, 'A0 existe panic_events.attended_role', false);
   end if;
 
-  insert into public.alerts (company_id, site_id, source, source_id, title, severity)
-  values (co, s, 'panic', p5, 'PÁNICO', 'red');
+  insert into public.alerts (company_id, site_id, source, source_id, title, severity, kind)
+  values (co, s, 'panic', p5, 'PÁNICO', 'red', 'panic');
   -- ===== 4b. El aviso al guarda: monitoreo atiende a distancia, supervisor y administración van =====
   foreach quien in array array[mon, sup, adm] loop
     update public.panic_events set attended_by = null, attended_name = null, attended_at = null where id = p5;

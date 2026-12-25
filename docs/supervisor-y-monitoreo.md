@@ -13,5 +13,5 @@
 
 ## Monitoreo ve la foto de los guardas (2026-12-25)
 - Isaac dijo que sí: en un pánico hay que reconocer a quién se busca. Ve la foto de los guardas **activos** de su empresa, con el módulo Monitoreo encendido. El supervisor también, solo mientras cubre monitoreo. No ve la de supervisores, administradores ni otros operadores, y sigue sin leer `profiles` ni RR. HH.
-- Dueña: `private.can_view_person` (política "avatars: ver"). La ruta del archivo la da `public.person_photos(ids)`, que solo le pregunta a la dueña. Prueba: `supabase/tests/foto_para_monitoreo.sql`; la vigila R13 de `una_regla_un_dueno.sql`.
+- Dueña: `private.can_view_person` (política "avatars: ver"). La ruta del archivo la da `public.person_photos(ids)`, que solo le pregunta a la dueña. Prueba: `supabase/tests/foto_para_monitoreo.sql`; la vigila R15 de `una_regla_un_dueno.sql`.
 - Hoy la muestra la vista de prueba. **Pendiente:** la app real, en la tarjeta del sitio (`lib/screens/supervisor/site_board.dart`) y en la pantalla del pánico; ahí se decide qué pasa si desactivan a un guarda con su pánico abierto.

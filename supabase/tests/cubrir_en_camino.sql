@@ -101,7 +101,7 @@ begin
   r := r || ' | C13 marcar dos veces no duplica: ' || case when (select count(*) from public.shift_events where shift_id = sh and event = 'cover_arrived') = 1 then 'ok' else 'FALLA' end;
 
   -- C14 sitio sin turnos: se crea un turno de cobertura, cubre otro guarda, queda en camino
-  insert into public.alerts (company_id, site_id, source, severity, title, detail) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió');
+  insert into public.alerts (company_id, site_id, source, severity, title, detail, kind) values (co, s2, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', 'puesto_sin_guarda');
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
   sh2 := public.site_cover_open(s2, g2, now() + interval '4 hours', 'Nadie llegó al puesto');
@@ -126,8 +126,9 @@ begin
 
   -- S1 supervisor sin actividad: un solo caso, con motivo, sitio y enlace
   update public.sites set active = true where id = s;
-  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at)
-  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours');
+  insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
+  values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours', 'puesto_sin_guarda');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   insert into public.supervisor_activity (user_id, company_id, last_seen_at) values (sup, co, now() - interval '2 hours')
   on conflict (user_id) do update set last_seen_at = now() - interval '2 hours';
   update public.alert_messages set created_at = now() - interval '3 hours' where author_id = sup;  -- mandar a cubrir también es actividad

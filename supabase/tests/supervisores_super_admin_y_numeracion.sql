@@ -61,10 +61,10 @@ begin
   -- M1 apagar la exigencia cierra el hueco y la alerta "Sin monitoreo" (y solo esa)
   update public.companies set monitoring_required = true where id = co;
   insert into public.monitor_gaps (company_id) values (co);
-  insert into public.alerts (id, company_id, source, source_id, severity, title)
-  values (gen_random_uuid(), co, 'other', (select id from public.monitor_gaps where company_id = co and ended_at is null), 'red', 'Sin monitoreo');
-  insert into public.alerts (company_id, source, source_id, severity, title)
-  values (co, 'other', gen_random_uuid(), 'red', 'Otra alerta roja');
+  insert into public.alerts (id, company_id, source, source_id, severity, title, kind)
+  values (gen_random_uuid(), co, 'other', (select id from public.monitor_gaps where company_id = co and ended_at is null), 'red', 'Sin monitoreo', 'sin_monitoreo');
+  insert into public.alerts (company_id, source, source_id, severity, title, kind)
+  values (co, 'other', gen_random_uuid(), 'red', 'Otra alerta roja', 'otro');
   perform pg_temp.as_user(u_admin);
   perform public.set_monitoring(co, false, 20);
   reset role;
@@ -77,8 +77,8 @@ begin
   r := r || E'\nM3 otra alerta no se toca: ' || case when st <> 'closed' then 'ok' else 'FALLA' end;
 
   -- M4 encender la exigencia no cierra nada
-  insert into public.alerts (company_id, source, source_id, severity, title)
-  values (co, 'other', gen_random_uuid(), 'red', 'Sin monitoreo');
+  insert into public.alerts (company_id, source, source_id, severity, title, kind)
+  values (co, 'other', gen_random_uuid(), 'red', 'Sin monitoreo', 'sin_monitoreo');
   perform pg_temp.as_user(u_admin);
   perform public.set_monitoring(co, true, 20);
   reset role;
@@ -86,19 +86,22 @@ begin
   r := r || E'\nM4 encender la exigencia no cierra avisos: ' || case when k = 1 then 'ok' else 'FALLA k=' || k end;
 
   -- N1 numeración: un aviso repetido que se descarta no gasta número
-  insert into public.alerts (company_id, source, source_id, severity, title)
-  values (co2, 'other', src, 'yellow', 'Aviso repetido') returning id into a1;
+  insert into public.alerts (company_id, source, source_id, severity, title, kind)
+  values (co2, 'other', src, 'yellow', 'Aviso repetido', 'otro') returning id into a1;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n1 from public.company_case_counter where company_id = co2;
   for k in 1..5 loop
-    insert into public.alerts (company_id, source, source_id, severity, title)
-    values (co2, 'other', src, 'yellow', 'Aviso repetido') on conflict (source, source_id) do nothing;
+    insert into public.alerts (company_id, source, source_id, severity, title, kind)
+    values (co2, 'other', src, 'yellow', 'Aviso repetido', 'otro') on conflict (source, source_id) do nothing;
   end loop;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n2 from public.company_case_counter where company_id = co2;
   r := r || E'\nN1 5 intentos repetidos no gastan números (' || n1 || ' → ' || n2 || '): ' || case when n1 = n2 then 'ok' else 'FALLA' end;
   select count(*) into k from public.alerts where company_id = co2 and title = 'Aviso repetido';
   r := r || E'\nN2 sigue habiendo un solo aviso: ' || case when k = 1 then 'ok' else 'FALLA k=' || k end;
-  insert into public.alerts (company_id, source, source_id, severity, title)
-  values (co2, 'other', gen_random_uuid(), 'yellow', 'Aviso nuevo');
+  insert into public.alerts (company_id, source, source_id, severity, title, kind)
+  values (co2, 'other', gen_random_uuid(), 'yellow', 'Aviso nuevo', 'otro');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n2 from public.company_case_counter where company_id = co2;
   r := r || E'\nN3 un aviso nuevo sí toma el siguiente número (' || n1 || ' → ' || n2 || '): ' || case when n2 = n1 + 1 then 'ok' else 'FALLA' end;
 
@@ -107,8 +110,8 @@ begin
   insert into public.site_units (id, company_id, site_id, label) values (unit, co, site, 'Casa 1');
   insert into public.works_permits (id, company_id, site_id, unit_id, description, starts_on, ends_on)
   values (wp, co, site, unit, 'Pintura', current_date, current_date + 3);
-  insert into public.alerts (company_id, site_id, source, source_id, severity, title)
-  values (co, site, 'works', wp, 'yellow', 'Permiso de obra por aprobar');
+  insert into public.alerts (company_id, site_id, source, source_id, severity, title, kind)
+  values (co, site, 'works', wp, 'yellow', 'Permiso de obra por aprobar', 'permiso_obra');
   perform pg_temp.as_user(u_admin);
   perform public.cancel_works_permit(wp);
   reset role;
