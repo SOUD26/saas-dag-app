@@ -105,7 +105,7 @@ Siguen los de `docs/disenos/vista-de-prueba.md`, menos los dos que aquí dicen q
 |---|---|---|
 | C40 | Ejemplo, en teléfono y PC: una maqueta y un letrero por sitio, las franjas siempre a la vista, y ninguna petición sale de la propia página | `e2e/vista.js` |
 | C41 | En staging el letrero dice "2 guardas de turno", nunca "de cuántos", y la palabra de `SiteLevels` cuando no está en orden, con su color | `test/vista/vista_datos_test.dart` |
-| C42 | 6 y 30 sitios con nombres largos y dos rojos, y un sitio con cinco guardas a 360 px: ningún letrero encima de otro ni cortado; el rojo sin letrero conserva su color; a los cinco guardas se les puede tocar | `e2e/vista.js` |
+| C42 | 6 y 30 sitios con nombres largos y dos rojos, y un sitio con cinco guardas a 360 px: ningún letrero encima de otro ni cortado; el rojo sin letrero conserva su color; a los cinco guardas se les puede tocar; si la letra llega tarde, se vuelven a acomodar | `e2e/vista.js` |
 | C43 | Tocar un guarda en la escena o en la ficha del sitio abre la misma ficha, y "atrás" vuelve al sitio | `e2e/vista.js` |
 | C44 | Un guarda de staging con lectura de QR sale una sola vez, y la lectura con su hora | `e2e/vista.js` |
 | C45 | Sitio de staging: a la escena no le llegan entradas, cámaras, posiciones ni recorrido, y la ficha dice qué falta | `test/vista/vista_datos_test.dart`, `test/vista/vista_pantalla_test.dart` |

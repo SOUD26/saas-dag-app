@@ -255,7 +255,10 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     const a = await quieto(p), asa = () => p.getByRole('button', { name: 'Subir la ficha' }).boundingBox();
     const ficha = await asa(), pagina = () => p.evaluate(() => [scrollX, scrollY, document.scrollingElement.scrollTop].join()), alto = await pagina();
     await dedos(p, [[90, 440]], [[130, 380]]);
-    const b = await quieto(p), [k] = Object.keys(a).filter((x) => b[x]);
+    // Un letrero arrimado a la orilla se queda ahí y no dice cuánto se movió la escena: se mide con uno suelto.
+    const suelto = ([x, , w]) => x > 12 && x + w < 348;
+    const b = await quieto(p), [k] = Object.keys(a).filter((x) => b[x] && suelto(a[x]) && suelto(b[x]));
+    exigir(k, `todos los letreros quedaron en la orilla: ${JSON.stringify([a, b])}`);
     exigir(cerca(b[k][0] - a[k][0], 40, 4) && cerca(b[k][1] - a[k][1], -60, 6), `la escena no siguió al dedo: ${a[k]} → ${b[k]}`);
     exigir((await asa()).y === ficha.y && (await pagina()) === alto, 'arrastrar la escena movió la página o la ficha');
     const centrar = p.getByRole('button', { name: 'Volver a encuadrar' });
@@ -307,6 +310,21 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       exigir(l.s0, `${n} sitios: se escondió el primero`);
       exigir((await pintados(p, 'rojo')) > 150, `${n} sitios: las bases en rojo no se ven`);
     }
+  });
+
+  caso('C42 la letra llega tarde: los letreros se vuelven a acomodar', async (abre) => {
+    const p = await abre(TELEFONO), datos = { ...VACIA, sitios: [deSitio('1', { nombre: 'Residencial de nombre largo' })] };
+    let soltar;
+    const tarde = new Promise((l) => { soltar = l; });
+    await p.context().route(/\.ttf$/, async (r) => { await tarde; await r.continue(); });
+    await escena(p, datos);
+    const antes = await quieto(p);
+    soltar();
+    await p.evaluate(() => document.fonts.ready);
+    const l = await quieto(p);
+    await cambiar(p, datos);
+    exigir(l.s1[2] !== antes.s1[2], 'la letra no cambió: el caso no prueba nada');
+    exigir(JSON.stringify(await quieto(p)) === JSON.stringify(l), 'los letreros quedaron acomodados con la letra anterior');
   });
 
   caso('C42 y A5 cinco guardas a 360 px: ningún nombre encima de otro y a todos se les puede tocar', async (abre) => {

@@ -996,6 +996,7 @@ export function crear(caja, avisar, alFallar) {
     quitado = true;
     cancelAnimationFrame(turno);
     medir.disconnect();
+    document.fonts.removeEventListener('loadingdone', pintar);
     for (const b of base.values()) vaciar(b.todo);
     base.clear();
     for (const x of [...Object.values(M), ...Object.values(G), ...parejos.values()]) x.dispose();
@@ -1037,6 +1038,7 @@ export function crear(caja, avisar, alFallar) {
     gestos();
     R.setSize(ancho(), alto(), false);
     medir.observe(raiz);
+    document.fonts.addEventListener('loadingdone', pintar); // con su letra cada letrero mide otra cosa: se vuelven a acomodar
     actualizar();
   }
 
