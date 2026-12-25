@@ -24,6 +24,8 @@ declare v uuid := gen_random_uuid();
 begin
   insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, kind)
   values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, p_kind);
+  -- El número se da al final de la acción (docs/disenos/numero-de-caso.md): aquí cada orden cuenta como una acción completa.
+  set constraints all immediate; set constraints all deferred;
   return v;
 end $f$;
 
@@ -56,7 +58,7 @@ begin
   a2 := pg_temp.al(co, s1, g, 'panic', 'red', 'Pánico', p_kind => 'panic');
   a3 := pg_temp.al(co, s1, g, 'other', 'orange', 'Incidente reportado', p_kind => 'incidente');
   a4 := pg_temp.al(co, s1, g, 'round', 'orange', 'Ronda no hecha', p_kind => 'ronda_no_hecha');
-  a5 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin señales del guarda', p_kind => 'sin_senales');
+  a5 := pg_temp.al(co, s1, g, 'late_start', 'orange', 'El guarda no ha iniciado su turno', p_kind => 'no_inicio_turno');
   a6 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin ubicación', p_kind => 'vieja_presencia');
   b1 := pg_temp.al(off, so, null, 'presence', 'orange', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');
 
@@ -65,13 +67,13 @@ begin
   r := pg_temp.t(r, 'N3 incidente nace con número', (select case_no is not null from public.alerts where id = a3));
   r := pg_temp.t(r, 'N4 empresa con motor apagado: numera al nacer (como hoy)', (select case_no is not null from public.alerts where id = b1));
 
-  update public.alerts set case_state = 'escalated' where id = a4;
+  update public.alerts set case_state = 'escalated' where id = a4; set constraints all immediate; set constraints all deferred;
   r := pg_temp.t(r, 'N5 pasar al administrador le da número', (select case_no is not null from public.alerts where id = a4));
 
-  update public.alerts set review_pending = true, resolved_at = now() where id = a5;
-  r := pg_temp.t(r, 'N6 quedar por decidir le da número', (select case_no is not null from public.alerts where id = a5));
+  update public.alerts set review_pending = true, resolved_at = now() where id = a5; set constraints all immediate; set constraints all deferred;
+  r := pg_temp.t(r, 'N6 una tardanza que termina y queda por decidir le da número', (select case_no is not null from public.alerts where id = a5));
 
-  update public.alerts set case_state = 'closed', closed_at = now() where id = a6;
+  update public.alerts set case_state = 'closed', closed_at = now() where id = a6; set constraints all immediate; set constraints all deferred;
   r := pg_temp.t(r, 'N7 cerrarse sin falta NO le da número', (select case_no is null from public.alerts where id = a6));
 
   perform pg_temp.as_user(sup);

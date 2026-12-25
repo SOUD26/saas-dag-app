@@ -26,6 +26,8 @@ begin
     (a1, co, s, g, 'other', 'red', 'PÁNICO', 'otro'),
     (a2, co, s, g, 'other', 'orange', 'Alerta viva', 'otro');
 
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
+
   -- El supervisor cierra como falta y decide la consecuencia
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;

@@ -20,7 +20,7 @@ void main() {
     }
   }
 
-  Future<void> tapOpen(WidgetTester t, Map<String, Object?>? answer) async {
+  Future<void> tapOpen(WidgetTester t, Map<String, Object?>? answer, {Map<String, Object?>? failure}) async {
     final at = DateTime.now().toUtc().toIso8601String();
     FakeSupabase.answers.addAll({
       'profiles': [
@@ -34,7 +34,7 @@ void main() {
       ],
       'rpc/alert_case_open': answer,
     });
-    if (answer == null) FakeSupabase.failures['rpc/alert_case_open'] = {'code': 'XX000', 'message': 'deadlock detected'};
+    if (answer == null) FakeSupabase.failures['rpc/alert_case_open'] = failure ?? {'code': 'XX000', 'message': 'deadlock detected'};
     t.view.physicalSize = const Size(360, 1400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -69,6 +69,15 @@ void main() {
     await tapOpen(t, null);
     expect(find.textContaining('No se pudo abrir el caso'), findsOneWidget);
     expect(find.textContaining('deadlock'), findsNothing);
+    await close(t);
+  });
+
+  // docs/disenos/numero-de-caso.md, C33.
+  testWidgets('la numeración está ocupada: dice qué pasó y qué hacer, como lo escribió el servidor', (t) async {
+    const said = 'No se pudo abrir el caso porque el sistema está ocupado en este momento. No cambió nada: espere unos segundos y tóquelo otra vez.';
+    await tapOpen(t, null, failure: {'code': '22023', 'message': said});
+    expect(find.text(said), findsOneWidget);
+    expect(t.takeException(), isNull);
     await close(t);
   });
 }

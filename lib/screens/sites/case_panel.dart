@@ -114,6 +114,9 @@ Future<String> currentCaseRole() async {
 
 String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
 
+/// Por qué no se abrió el caso. 22023 lo escribe el servidor para la persona: qué pasó y qué hacer. Lo demás es un texto técnico.
+String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intenta de nuevo.';
+
 /// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
 class _CloseResult {
   _CloseResult(this.outcome, this.fault, this.note);
@@ -571,7 +574,7 @@ class _CasePanelState extends State<CasePanel> {
       return true;
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso. Intenta de nuevo.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_openCaseError(e)), duration: const Duration(seconds: 6)));
       }
       return false;
     }
