@@ -80,6 +80,11 @@ begin
     values (cid, t.site_id, t.post_id, 'reception', t.guarda, t.turno, t.llego, t.llego);
   end loop;
 
+  -- Supervisor Demo cuenta como activo: nadie lo cuida, y sin esto la app avisa "Supervisor sin actividad" con razón.
+  insert into public.supervisor_activity (user_id, company_id, last_seen_at)
+  select p.id, cid, now() from public.profiles p where p.id = 'de300000-0000-4000-8000-000000000042' and p.company_id = cid and p.active
+  on conflict (user_id) do update set last_seen_at = greatest(supervisor_activity.last_seen_at, excluded.last_seen_at);
+
   -- El teléfono de quien está de turno reporta desde adentro del sitio; la batería baja con las horas.
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, accuracy_m, inside_site, distance_m, battery_pct, charging)
   select g.id, cid, s.id, now(), now(), s.lat + .00012, s.lng + .0001, 9, true, 17,

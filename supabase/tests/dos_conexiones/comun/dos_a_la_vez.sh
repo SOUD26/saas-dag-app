@@ -4,11 +4,12 @@ q -f "$COMUN/montaje.sql" >/dev/null || { echo "INFORME: FALLA no se pudo prepar
 
 DE() { echo "from cruces.caso c where c.pareja = '$P' and c.i = 1"; }
 v() { q -c "select $1 $(DE)"; }                       # un dato de cómo quedó el caso
-monta() { P="$1:$BASHPID$RANDOM"; q -c "select cruces.montar('$P', 1)" >/dev/null || echo "no se pudo montar $P: FALLA"; }
+# Cada caso lleva un nombre que no se repite: con un número al azar de 0 a 32767, unos 250 casos chocaban en 1 de cada 7 corridas.
+monta() { local e; P="$1:$(cat /proc/sys/kernel/random/uuid)"; e="$(q -c "select cruces.montar('$P', 1)")" || echo "no se pudo montar $P ($(grep -m1 ERROR <<< "$e")): FALLA"; }
 # Los relojes recorren todos los sitios encendidos: antes de medir uno se apagan los de los casos ya hechos (si no, tarda por lento).
 solo() { q -c "set session_replication_role = replica" -c "update public.sites set active = false where id in (select s from cruces.caso union select s2 from cruces.caso)" \
   -c "update public.alerts set case_state = 'closed', resolved_at = coalesce(resolved_at, now()) where case_state <> 'closed'" >/dev/null; monta "$1"; }
-arma() { q -c "set session_replication_role = replica" -c "$1" >/dev/null || echo "no se pudo armar $P: FALLA"; }
+arma() { local e; e="$(q -c "set session_replication_role = replica" -c "$1")" || echo "no se pudo armar $P ($(grep -m1 ERROR <<< "$e")): FALLA"; }
 # Lo que toca una persona. Quién: un nombre de cruces.caso (c.beto) o "" = el servidor. Qué: "select …" sobre el caso c.
 hace() { echo "select cruces.hace(c, '$1')"; }
 quien() { local x; x="$(q -c "select cruces.quien(c, '$1') $(DE)")"; echo "${x:+'$x'}"; }

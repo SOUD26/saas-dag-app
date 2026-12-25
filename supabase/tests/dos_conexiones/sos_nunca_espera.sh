@@ -3,7 +3,7 @@
 # Mientras otra persona o un reloj está a medio guardar (1,2 s sin confirmar), cuatro personas aprietan el SOS: el guarda que
 # está en su puesto, el que no ha recibido, el que no tiene ningún sitio y el supervisor. Los cuatro se aceptan en menos de 300 ms
 # y le suenan a alguien. Las acciones son las de la matriz (orden_de_candados_por_parejas.sh, que se queja si falta una); los relojes
-# se leen de la base y de las migraciones: uno nuevo entra solo.
+# se leen de la base, donde los dejan programados las migraciones: uno nuevo entra solo.
 # Uso: sos_nunca_espera.sh <url de la base de pruebas>. Escribe datos de verdad: SOLO en la réplica local de pruebas.
 #   SOLO="recibe private.relief_tick"  solo esos
 set -u

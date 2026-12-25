@@ -10,7 +10,7 @@
 set -u
 DB="${1:?falta la url de la base}"
 . "$(dirname "$0")/comun/preparar.sh"
-lee() { CAMINOS=999 python3 "$COMUN/orden_de_candados.py" "$1" "${2:-$RAIZ}" "$COMUN/candados_lista.txt"; }  # base, raíz del código
+lee() { CAMINOS=999 python3 "$COMUN/orden_de_candados.py" "$1" "$RAIZ" "$COMUN/candados_lista.txt"; }  # base
 
 lee "$DB" > "$TMP/hoy"; bien=$?
 t "C126 $(grep '^INFORME' "$TMP/hoy" | sed 's/^INFORME: //')" "$([ "$bien" = 0 ] && echo 1)"
@@ -18,28 +18,17 @@ t "C126 $(grep '^INFORME' "$TMP/hoy" | sed 's/^INFORME: //')" "$([ "$bien" = 0 ]
 [ -n "${SOLO_LEER:-}" ] && { echo "INFORME:$r"; exit; }
 
 # ── El guion, contra cambios malos ──
-# Un reloj que solo existe en una migración, dentro del "si está pg_cron" (así están casi todos los de verdad): la réplica no los tiene.
-mkdir -p "$TMP/raiz/supabase/migrations"; ln -s "$RAIZ/lib" "$TMP/raiz/lib"; ln -s "$RAIZ/supabase/functions" "$TMP/raiz/supabase/functions"
-cp "$RAIZ"/supabase/migrations/*.sql "$TMP/raiz/supabase/migrations/"
-cat > "$TMP/raiz/supabase/migrations/99990101000000_falsa.sql" <<'SQL'
-do $$ begin
-  if exists (select 1 from pg_extension where extname = 'pg_cron') then
-    perform cron.schedule('falso_migracion', '* * * * *', 'select private.cover_end_without_site(null, null, null, null)');
-  end if;
-end $$;
-SQL
 copia candados_falsos "$COMUN/cambios_falsos.sql"; F1="$COPIA"
 copia candados_nuestras "$COMUN/cambios_falsos_en_las_nuestras.sql"; F2="$COPIA"
-lee "$F1" "$TMP/raiz" > "$TMP/f1" & lee "$F2" > "$TMP/f2" & wait
+lee "$F1" > "$TMP/f1" & lee "$F2" > "$TMP/f2" & wait
 revisa() {  # archivo de cambios, informe
   awk -f "$COMUN/en_rojo.awk" "$2" > "$2.rojo"
-  sed -nE 's/^-- falso: (.*) · (.*)/\1~\2/p' "$COMUN/$1" > "$TMP/esperados"
+  sed -nE 's/^ *-- falso: (.*) · (.*)/\1~\2/p' "$COMUN/$1" > "$TMP/esperados"
   local quien que n=0 verdes=""
   while IFS='~' read -r quien que; do n=$((n+1)); grep -qF -- "$quien" "$2.rojo" || verdes="$verdes [$quien: $que]"; done < "$TMP/esperados"
   t "C126 $n cambios malos ($1) salen en rojo con su nombre$verdes" "$([ "$n" -gt 5 ] && [ -z "$verdes" ] && echo 1)"
 }
 revisa cambios_falsos.sql "$TMP/f1"; revisa cambios_falsos_en_las_nuestras.sql "$TMP/f2"
-t "C126 un reloj que solo está en una migración, sobre una función interna, sale en rojo" "$(grep -q 'cover_end_without_site' "$TMP/f1.rojo" && ! grep -q 'cover_end_without_site' <(awk -f "$COMUN/en_rojo.awk" "$TMP/hoy") && echo 1)"
 t "C126 un cambio correcto no sale en rojo" "$(grep -q 'bien02' "$TMP/f1.rojo" || echo 1)"
 
 # ── El espía ──
