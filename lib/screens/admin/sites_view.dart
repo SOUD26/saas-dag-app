@@ -140,7 +140,7 @@ class _SitesViewState extends State<SitesView> {
       case 'nosup':
         return s.approved && s.active && d.partAt(AdminPart.supervisors) != null && !d.supAssign.values.any((v) => v.contains(s.id));
       case 'noverif':
-        return d.sitesWithoutCheckToday.any((x) => x.id == s.id);
+        return d.checksKnown && d.sitesWithoutCheckToday.any((x) => x.id == s.id);
       default:
         return true;
     }
@@ -194,7 +194,8 @@ class _SitesViewState extends State<SitesView> {
       photos: AppModules.on('fotos') ? (_photos?[s.id] ?? 0) : null,
       problems: [
         if (d.guardsAt(s.id).isEmpty) 'Sin guardas asignados',
-        if (d.sitesWithoutCheckToday.any((x) => x.id == s.id)) 'Ningún guarda verificó hoy',
+        if (d.checksKnown && d.sitesWithoutCheckToday.any((x) => x.id == s.id))
+          'Ningún guarda verificó en turnos de hoy',
       ],
       lat: s.lat,
       lng: s.lng,
@@ -319,7 +320,7 @@ class _SitesViewState extends State<SitesView> {
                     switch (widget.filter) {
                       'noguards' => 'Mostrando: sin guardas',
                       'nosup' => 'Mostrando: sin supervisor',
-                      _ => 'Mostrando: ningún guarda verificó hoy',
+                      _ => 'Mostrando: ningún guarda verificó en turnos de hoy',
                     },
                     AppColors.navy),
               ),
