@@ -90,6 +90,8 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
       mal++;
       console.log(`::error::${nombre}: ${e.message}`);
       foto(`falla-${nombre.slice(0, 2)}`);
+      // Si la app se cayó, aquí dice dónde y por qué.
+      console.log(adb('logcat', '-d', '-b', 'crash,events', '-v', 'time', '-t', '400').split('\n').filter((l) => /AndroidRuntime|DEBUG|am_(crash|proc_died|kill|anr|finish_activity)|wm_finish/.test(l) && !/com\.google|com\.android\.(?!webview)/.test(l)).slice(-60).join('\n'));
     }
   };
 
