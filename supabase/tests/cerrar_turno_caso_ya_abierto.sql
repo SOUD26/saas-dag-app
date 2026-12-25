@@ -128,8 +128,8 @@ begin
   x := pg_temp.sitio(co, sup, 60);
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
   select id into ra from public.post_handovers where actor_id = x.a;
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-  values (co, x.s, x.p, x.a, 'relief', md5(ra::text || '|left')::uuid, 'red', 'Puesto sin guarda', 'Portón: ya no reporta.') returning id into uid;
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, x.s, x.p, x.a, 'relief', md5(ra::text || '|left')::uuid, 'red', 'Puesto sin guarda', 'Portón: ya no reporta.', 'puesto_sin_guarda') returning id into uid;
   update public.alerts set reviewed_at = now(), reviewed_by = adm, review_outcome = 'justified', review_note = 'Lo revisé' where id = uid;
   j := pg_temp.cierra(adm, x.s, x.a);
   select * into al from public.alerts where site_id = x.s and id <> uid;
@@ -146,8 +146,8 @@ begin
   update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.p;
   perform pg_temp.recibe(x.c, x.p);
   select id into ra from public.post_handovers where actor_id = x.a;
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-  values (co, x.s, x.p, x.a, 'relief', md5(ra::text || '|noentrego')::uuid, 'yellow', 'No entregó el puesto', 'Portón.') returning id into uid;
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, x.s, x.p, x.a, 'relief', md5(ra::text || '|noentrego')::uuid, 'yellow', 'No entregó el puesto', 'Portón.', 'puesto_no_entregado') returning id into uid;
   update public.alerts set reviewed_at = now(), reviewed_by = adm, review_outcome = 'justified', review_note = 'Lo revisé' where id = uid;
   j := pg_temp.cierra(adm, x.s, x.a);
   r := pg_temp.t(r, 'Q1 la web sabe que ese caso ya estaba cerrado y no se inventa otro',

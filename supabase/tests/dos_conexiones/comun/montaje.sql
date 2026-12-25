@@ -40,8 +40,8 @@ begin
     insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values
       (c.sh, v_co, c.s, c.p1, c.titular, now() - interval '1 hour', now() + interval '7 hours'),
       (c.sh_ana, v_co, c.s, c.p2, c.ana, now() - interval '1 hour', now() + interval '7 hours');
-    insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-    values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+    insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+    values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
     if p_pareja ~ '^estricto:' then  -- con inicio estricto, para recibir hay que haber iniciado turno: Ana y Nuevo ya lo hicieron
       perform set_config('session_replication_role', 'replica', true);
       insert into public.shift_verifications (id, company_id, site_id, guard_id, kind, method, within_perimeter, location_state, created_at)
@@ -60,9 +60,9 @@ begin
       insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (c.sup, c.s2, v_co), (c.sup2, c.s2, v_co);
       insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
       values (c.sh2, v_co, c.s2, v_q, cruces.persona(v_co, 'guard', 'Luis'), now() - interval '1 hour', now() + interval '7 hours');
-      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-      values (v_co, c.s2, v_q, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba'),
-             (v_co, c.s, c.p2, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+      values (v_co, c.s2, v_q, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda'),
+             (v_co, c.s, c.p2, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
       if p_pareja ~ 'cruza' then
         v_sh := gen_random_uuid();
         insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
@@ -94,8 +94,8 @@ begin
     end if;
     if p_pareja ~ 'reabre_caso' then
       perform set_config('session_replication_role', 'replica', true);
-      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, case_state, case_outcome, case_note, closed_at, resolved_at)
-      values (v_co, c.s, c.p2, c.ana, 'relief', gen_random_uuid(), 'orange', 'Caso cerrado', 'prueba', 'closed', 'justified', 'prueba', now(), now());
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, case_state, case_outcome, case_note, closed_at, resolved_at, kind)
+      values (v_co, c.s, c.p2, c.ana, 'relief', gen_random_uuid(), 'orange', 'Caso cerrado', 'prueba', 'closed', 'justified', 'prueba', now(), now(), 'viejo_relevo');
       perform set_config('session_replication_role', 'origin', true);
     end if;
     if p_pareja ~ '^estricto:.*relojes' then  -- el permiso de Beto ya venció: el reloj se lo quita en el cruce
@@ -143,8 +143,8 @@ begin
       update public.alerts set case_no = null, case_state = 'open', escalated_at = null, escalated_name = null, escalated_auto = false, guard_id = c.titular where company_id = v_co and site_id = c.s and case_state <> 'closed';
       update public.alerts set case_no = null where company_id = v_co and site_id = c.s;
       if p_pareja !~ '^numera:\w+_caso:\w+_caso$' then
-        insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, created_at)
-        values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'otra', now() + interval '1 second');
+        insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+        values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'otra', now() + interval '1 second', 'puesto_sin_guarda');
       end if;
       perform set_config('session_replication_role', 'origin', true);
     end if;
@@ -162,8 +162,8 @@ begin
     if p_pareja ~ '(^|:)marca(:|$)' then  -- Nuevo entra a Fase 1 y no ha llegado: su aviso está abierto, y Ana sigue en el puesto
       insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
       values (cruces.tarde(c), v_co, c.s, c.p2, c.nuevo, now() - interval '25 minutes', now() + interval '7 hours');
-      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-      values (v_co, c.s, c.p2, c.nuevo, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba')
+      insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+      values (v_co, c.s, c.p2, c.nuevo, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba', 'no_inicio_turno')
       on conflict do nothing;
     end if;
     insert into cruces.caso select c.*;

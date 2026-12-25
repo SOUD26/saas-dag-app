@@ -100,9 +100,9 @@ begin
     (sh_porton, co, bodega, porton, falta, now() - interval '1 hour', now() + interval '7 hours');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values
     (co, norte, carlos, now() - interval '5 minutes', now() + interval '8 hours');
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail) values
-    (co, portal, garita, viejo, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba'),
-    (co, bodega, porton, falta, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba');
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind) values
+    (co, portal, garita, viejo, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda'),
+    (co, bodega, porton, falta, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
 
   -- ══════════ G. Quien cubre y ya llegó cuenta como "tiene puesto" (R19, R20, N1 a N3) ══════════
   -- El supervisor cubre Portón y ya está adentro.
