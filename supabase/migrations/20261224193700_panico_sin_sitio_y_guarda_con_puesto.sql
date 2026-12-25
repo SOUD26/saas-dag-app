@@ -1689,6 +1689,7 @@ begin
 end $function$;
 
 -- Igual que en 20261219153700, más el candado del sitio después de su fila, que ahora se toma "for no key update".
+-- barrera: quita líneas de public.save_site: la fila del sitio la toma su dueña, private.site_rows_lock; el id de un sitio nuevo se decide antes de guardar, para tomar su candado primero, y ya no se lee de vuelta
 create or replace function public.save_site(p_site_id uuid, p_payload jsonb, p_submit boolean DEFAULT false)
  RETURNS uuid
  LANGUAGE plpgsql
@@ -2925,6 +2926,7 @@ language sql stable security definer set search_path = '' as $$
     from public.sites s left join public.profiles p on p.id = s.approved_by where s.id = p_site
 $$;
 revoke all on function private.site_review_gone(uuid) from public, anon, authenticated;
+-- barrera: quita líneas de public.approve_site: la fila del sitio la toma su dueña nueva, private.site_rows_lock
 create or replace function public.approve_site(p_site uuid, p_client uuid DEFAULT NULL::uuid, p_new_client_name text DEFAULT NULL::text)
  RETURNS void
  LANGUAGE plpgsql
@@ -2971,6 +2973,7 @@ begin
   values (v.company_id, (select auth.uid()), 'site_approved', v.proposed_by, v.name);
 end $function$;
 
+-- barrera: quita líneas de public.return_site: la fila del sitio la toma su dueña nueva, private.site_rows_lock
 create or replace function public.return_site(p_site uuid, p_note text)
  RETURNS void
  LANGUAGE plpgsql
@@ -2996,6 +2999,7 @@ begin
   values (v.company_id, (select auth.uid()), 'site_returned', v.proposed_by, v.name);
 end $function$;
 
+-- barrera: quita líneas de public.site_entry_qr_new: la fila del sitio la toma su dueña nueva, private.site_rows_lock
 create or replace function public.site_entry_qr_new(p_site uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3057,6 +3061,7 @@ language sql stable security definer set search_path to '' as $$
     from public.site_posts sp where sp.id = p_post
 $$;
 revoke all on function private.relief_gone(uuid) from public, anon, authenticated;
+-- barrera: quita líneas de public.relief_ack: abrir el tramo de quien se quedó lo hace su dueña nueva, private.relief_stay_open
 create or replace function public.relief_ack(p_post uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3098,6 +3103,7 @@ begin
   return jsonb_build_object('acked', true);
 end $function$;
 
+-- barrera: quita líneas de public.relief_decide: abrir el tramo de quien se quedó lo hace su dueña nueva, private.relief_stay_open
 create or replace function public.relief_decide(p_post uuid, p_mode text, p_note text DEFAULT NULL::text, p_replace boolean DEFAULT false)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3190,6 +3196,7 @@ begin
   return jsonb_build_object('mode', p_mode);
 end $function$;
 
+-- barrera: quita líneas de private.relief_tick: abrir el tramo de quien se quedó lo hace su dueña nueva, private.relief_stay_open
 create or replace function private.relief_tick()
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3515,6 +3522,7 @@ begin
 end $function$;
 
 -- "Recibir" sin haber tocado "Llegué" es la llegada: se marca donde se recibe, no donde también pasa el inicio de turno.
+-- barrera: quita líneas de private.cover_release: "recibirlo es su llegada" pasa a private.cover_release_from_handover, que corre al recibir
 create or replace function private.cover_release(p_guard uuid, p_site uuid, p_ref uuid)
  RETURNS integer
  LANGUAGE plpgsql
@@ -3925,5 +3933,6 @@ end $$;
 revoke all on function public.alert_case_open(uuid) from public, anon;
 grant execute on function public.alert_case_open(uuid) to authenticated;
 -- La app y el APK anteriores esperan solo el número.
+-- barrera: quita líneas de public.alert_open_case: el trabajo lo hace public.alert_case_open; esta queda para las apps ya instaladas y devuelve solo el número
 create or replace function public.alert_open_case(p_alert uuid) returns int
 language sql security definer set search_path = '' as $$ select (public.alert_case_open(p_alert) ->> 'case_no')::int $$;
