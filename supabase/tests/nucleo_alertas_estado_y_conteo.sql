@@ -240,6 +240,7 @@ begin
                                 and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
                                                       'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado', 'alert_group', 'alert_card', 'alarm_repeats',
                                                       'alert_engine_on', 'counts_role', 'alert_born_case',
+                                                      'site_rounds', -- pantalla: si la alerta de una ronda sigue abierta (docs/disenos/vista-ver-su-ronda.md)
                                                       'alarm_repeat_tick') -- PR 2 del plan: el reloj que repite las rojas usa el estado único
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));
 

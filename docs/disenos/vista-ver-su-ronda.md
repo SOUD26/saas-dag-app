@@ -76,7 +76,7 @@ Son iguales para administrador, supervisor, monitoreo y súper admin, salvo dond
 | Cuándo | Qué se lee |
 |---|---|
 | Siempre, con una ronda abierta en pantalla | "La línea une los puntos que leyó. No es el camino exacto: la app no guarda por dónde caminó." |
-| La lleva otro (dos guardas en un puesto, o una sola ronda por sitio) | "La ronda de este puesto la lleva Pedro." o "La ronda de todo el sitio la lleva Pedro.", con el botón |
+| La lleva otro (dos guardas en un puesto, o una sola ronda por sitio) | "La ronda de Garita la lleva Pedro." o "La ronda de todo el sitio la lleva Pedro."; si ya terminó, "la llevó". Con el botón |
 | Ninguna ronda suya, y ni su puesto ni el sitio tienen puntos | Por puesto: "Este puesto no tiene recorrido." Una sola por sitio: "Este sitio no tiene puntos de ronda." Sin botón |
 | Hay puntos y ninguna ronda suya en 24 horas | "No tiene rondas en las últimas 24 horas." Sin botón |
 | Las rondas del sitio están apagadas | "Las rondas de este sitio están apagadas." A quien puede encenderlas (administrador, súper admin, supervisor de ese sitio): "Se encienden en Rondas, en la ficha del sitio de la app." A monitoreo y a quien lo cubre: "Pídale al administrador que las encienda." Si hizo alguna antes de apagarlas, el botón sigue |
@@ -139,7 +139,7 @@ La vista puede salir unos minutos antes que la migración en staging. En ese rat
 | C20 | Se ve entero a 360, 392 y 1280 px, en la escena 3D y en el plano, y entrando como monitoreo | `e2e/vista.js` |
 | C21 | En Demo, los guardas inventados hacen sus rondas completas y a tiempo, y no nace ninguna alerta: solo con `demo-viva` (seguido, parado 1 hora y parado 3 horas a media ronda) y con todos los relojes (seguido y parado 1 hora). Tras una parada larga ningún puesto se queda sin ronda. Una persona que toma un puesto tiene su ronda, nadie la lee por ella, y al vencer el puesto vuelve a tener otra. Si alguien las apaga, no se vuelven a encender | `supabase/tests/demo_viva.sql` |
 | C22 | Para cada rol y cada sitio: quien lee las tablas de rondas también pasa `private.can_see_rounds`, y lo único que se suma es monitoreo en su empresa | `supabase/tests/rondas_para_la_vista.sql` |
-| C23 | Con una sola ronda para todo el sitio, trae los puntos de todos los puestos y quién la lleva, y `by_post` lo dice. `manages` es verdadero solo para quien puede encenderlas | `supabase/tests/rondas_para_la_vista.sql` |
+| C23 | Con una sola ronda para todo el sitio, trae los puntos de todos los puestos y quién la lleva, y `by_post` lo dice. Con rondas por puesto, cada una dice el nombre del suyo; la que no tiene puesto es la de todo el sitio y trae solo sus puntos. `manages` es verdadero solo para quien puede encenderlas | `supabase/tests/rondas_para_la_vista.sql` |
 
 ## Qué queda distinto del artefacto
 - La figura no camina minuto a minuto: va de punto leído a punto leído. En el artefacto se ve una posición por minuto, que la base no guarda.
