@@ -1,0 +1,89 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+
+import '../util/timed_http.dart';
+
+/// Única base con la que habla la vista de prueba: staging. Va fija aquí y no llega de la compilación, porque los valores
+/// de fábrica de la app (`lib/config.dart`) son los de la base real.
+const kVistaServidor = 'https://vculwfdymwjfekrhwiwj.supabase.co';
+
+/// La vista intentó algo que no es mirar. Se corta aquí, sin salir a la red.
+class SalidaCortada implements Exception {
+  const SalidaCortada(this.que);
+  final String que;
+  @override
+  String toString() => 'La vista de prueba es solo para mirar y no puede pedir: $que';
+}
+
+/// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
+///
+/// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale.
+class SoloMirar extends http.BaseClient {
+  SoloMirar({http.Client? red, this.tope = const Duration(seconds: 25)}) : _red = TimedClient(inner: red, limit: tope);
+
+  final http.Client _red;
+
+  /// Tope para entrar y renovar: `TimedClient` solo cubre las consultas (`/rest/v1/`).
+  final Duration tope;
+
+  /// Cerrada mientras se ven los datos de ejemplo o la portada: ni la renovación automática de la sesión sale.
+  bool abierta = false;
+
+  static const _tablas = {
+    '/rest/v1/profiles',
+    '/rest/v1/companies',
+    '/rest/v1/sites',
+    '/rest/v1/patrol_points',
+    '/rest/v1/patrol_scans',
+  };
+  static const _funciones = {
+    '/rest/v1/rpc/supervisor_overview',
+    '/rest/v1/rpc/sites_attention',
+    '/rest/v1/rpc/site_guard_presence',
+    '/rest/v1/rpc/relief_status',
+  };
+
+  static bool permite(String metodo, Uri u) {
+    if (u.origin != kVistaServidor || u.userInfo.isNotEmpty) return false;
+    return switch (metodo.toUpperCase()) {
+      'GET' => u.path == '/auth/v1/user' || (_tablas.contains(u.path) && _columnasPorNombre(u)),
+      'POST' => _funciones.contains(u.path) ||
+          u.path == '/auth/v1/logout' ||
+          (u.path == '/auth/v1/token' && const {'password', 'refresh_token'}.contains(_unico(u, 'grant_type'))),
+      _ => false,
+    };
+  }
+
+  static String? _unico(Uri u, String clave) {
+    final v = u.queryParametersAll[clave];
+    return v != null && v.length == 1 ? v.single : null;
+  }
+
+  /// Nunca "todas las columnas", ni el código de los QR de ronda, ni otra tabla colgada de la que se pide: PostgREST deja
+  /// escribir `sites?select=id,alerts(title)`, y eso sería leer una tabla que no está en la lista.
+  static bool _columnasPorNombre(Uri u) {
+    final pide = _unico(u, 'select');
+    if (pide == null || pide.isEmpty || pide.contains('*') || RegExp(r'\bcode\b').hasMatch(pide)) return false;
+    return pide.split('(').length - 1 == RegExp(r'\bcompanies\(').allMatches(pide).length && !pide.contains(RegExp('[!:.>]'));
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (!permite(request.method, request.url)) {
+      throw SalidaCortada('${request.method} ${request.url.origin}${request.url.path}');
+    }
+    if (!abierta) throw SalidaCortada('${request.url.path} con la base de pruebas cerrada');
+    if (!request.url.path.startsWith('/auth/v1/')) return _red.send(request);
+    // La respuesta de la sesión es corta: se espera entera dentro del mismo tope.
+    return () async {
+      final r = await http.Response.fromStream(await _red.send(request));
+      return http.StreamedResponse(Stream.value(r.bodyBytes), r.statusCode,
+          contentLength: r.contentLength, request: request, headers: r.headers, reasonPhrase: r.reasonPhrase);
+    }()
+        .timeout(tope, onTimeout: () => throw TimeoutException('La base de pruebas tardó más de ${tope.inSeconds} s', tope));
+  }
+
+  @override
+  void close() => _red.close();
+}

@@ -1,0 +1,35 @@
+@font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-SemiBold.ttf); font-weight: 500 600; }
+@font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-Bold.ttf); font-weight: 700; }
+
+.vm { position: absolute; inset: 0; font: 600 14px/1.25 InstrumentSans, system-ui, sans-serif; color: #14213d; background: #eef1f4; }
+.vm .maplibregl-map { font: inherit; }
+.vm button { font: inherit; color: inherit; cursor: pointer; }
+.vm button:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+
+.vm-sitio { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; min-width: 44px; border: 0; background: none; }
+.vm-disco { display: grid; place-items: center; width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; background: #fff;
+  border: 5px solid var(--color); box-shadow: 0 2px 6px rgb(20 33 61 / .28); font-weight: 700; font-size: 16px; }
+.vm-rotulo { display: none; max-width: 168px; padding: 4px 9px; border-radius: 10px; background: #fff; box-shadow: 0 1px 4px rgb(20 33 61 / .22); text-align: center; }
+.vm-rotulo span { display: block; font-weight: 500; font-size: 13px; color: #4a5568; }
+.vm-cerca .vm-rotulo, .vm-sitio:hover .vm-rotulo, .vm-sitio:focus-visible .vm-rotulo { display: block; }
+/* Elegido: su nombre ya está en la ficha; aquí taparía los puntos de ronda. */
+.vm .vm-elegido .vm-rotulo { display: none; }
+.vm-elegido .vm-disco { box-shadow: 0 0 0 4px rgb(255 255 255 / .9), 0 4px 12px rgb(20 33 61 / .4); }
+.vm-guardas { display: none; gap: 3px; }
+.vm-elegido .vm-guardas { display: flex; }
+.vm-guardas i, .vm-lectura { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #14213d; color: #fff;
+  border: 2px solid #fff; box-sizing: border-box; font: 700 11px/1 InstrumentSans, system-ui, sans-serif; }
+
+.vm-punto { display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
+.vm-punto b { width: 14px; height: 14px; border-radius: 4px; background: #1d4ed8; border: 2px solid #fff; box-sizing: border-box; }
+.vm-punto span { display: none; max-width: 130px; padding: 1px 6px; border-radius: 6px; background: rgb(255 255 255 / .92); font-size: 12px; text-align: center; }
+.vm-dentro .vm-punto span { display: block; }
+
+.vm-mandos { position: absolute; z-index: 2; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.vm-mandos button { min-width: 44px; height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: #fff; box-shadow: 0 1px 5px rgb(20 33 61 / .3); }
+.vm-mandos .vm-icono { padding: 0; font-size: 22px; font-weight: 500; }
+.vm-mandos svg { display: block; margin: auto; }
+
+.vm .maplibregl-ctrl-attrib { font-size: 11px; font-weight: 500; }
+/* En el teléfono se acerca con dos dedos; los botones vuelven en el mapa completo, donde caben. */
+@media (max-width: 700px) { .vm:not(.vm-completo) .vm-mandos .vm-zoom { display: none; } }
