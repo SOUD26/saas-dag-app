@@ -38,6 +38,17 @@
 /* Se ven chicos, pero se tocan en 44 px. */
 .vm-punto { z-index: 5; width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #fff; border: 2.5px solid #59636e !important; font-size: 14px !important; font-weight: 700 !important; line-height: 1 !important; }
 .vm-punto::after, .vm-puerta::after { content: ''; position: absolute; inset: -9px; }
+.vm-punto.vm-leido { background: #1a7a44; border-color: #1a7a44 !important; color: #fff !important; }
+.vm-punto.vm-noLoLeyo { background: #f58a1f; border-color: #f58a1f !important; color: #1d1206 !important; }
+.vm .vm-ahora { z-index: 6; background: #14171b; color: #fff; pointer-events: none; }
+.vm-leyenda { position: absolute; z-index: 6; left: 14px; bottom: 84px; display: flex; gap: 10px; align-items: center; min-height: 32px; padding: 0 10px; border-radius: 12px; background: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
+.vm-pc .vm-leyenda { left: 50%; bottom: 20px; min-height: 44px; padding: 0 12px; gap: 12px; transform: translateX(-50%); }
+.vm-leyenda span { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.vm-leyenda i { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: #1a7a44; }
+.vm-leyenda .vm-falta { background: #fff; border: 2.5px solid #59636e; }
+.vm-leyenda .vm-noLoLeyo { background: #f58a1f; }
+.vm-leyenda .vm-linea { width: 22px; height: 0; border-radius: 0; background: none; border-top: 4px dotted #14171b; }
+.vm-chico .vm-leyenda { display: none; }
 .vm-camara { z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: #2b5fb3; color: #fff !important; }
 .vm-camara::after { content: ''; position: absolute; inset: -12px; }
 .vm-camara svg { width: 13px; height: 13px; stroke-width: 2.6; }

@@ -23,4 +23,4 @@
 - Prueba: `supabase/tests/cuenta_desactivada.sql`.
 
 ## Foto de perfil: quién la ve (2026-12-25)
-**Datos personales** (para `registro-datos-legal`): la foto de perfil de un guarda activo la ve ahora también quien está de monitoreo en su empresa, mientras el módulo Monitoreo esté encendido, para reconocerlo en una emergencia. No se recolecta nada nuevo ni se comparte fuera de la empresa.
+**Datos personales** (para `registro-datos-legal`): la foto de perfil de un guarda activo la ve ahora también quien está de monitoreo en su empresa, mientras el módulo Monitoreo esté encendido, para reconocerlo en una emergencia. No se recolecta nada nuevo ni se comparte fuera de la empresa. También ve las rondas de cada guarda de las últimas 24 horas: qué punto leyó, a qué hora, y si no contó, por qué (`public.site_rounds`). Son datos que ya se guardaban.

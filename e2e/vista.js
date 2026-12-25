@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { servir } = require('./vista-servidor');
 const { LUGAR, CUADRO, mapaFalso, baseFalsa, guarda, sitio, en } = require('./vista-falsos');
-const { residencial, bodegas, casiVacio, demoFalsa, lejos } = require('./vista-modelos');
+const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, lejos } = require('./vista-modelos');
 
 const RAIZ = path.resolve(__dirname, '../build/vista');
 const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
@@ -19,7 +19,7 @@ const SIN_MAPA = 'Este equipo no pudo abrir el mapa. La lista de sitios sigue co
 const PUBLICO = 'Edificios del mapa público, con alturas aproximadas.';
 const TELEFONO = { width: 360, height: 780 };
 const PC = { width: 1366, height: 768 };
-const VACIA = { encuadre: 'x', carga: 0, elegido: null, guarda: null, marca: null, completo: false, ciegos: false, pc: false, fondo: 0, titulo: 'T', subtitulo: 'S', textoFila: 'Fila.', sitios: [], puntos: [], lecturas: [] };
+const VACIA = { encuadre: 'x', carga: 0, elegido: null, guarda: null, marca: null, completo: false, ciegos: false, pc: false, fondo: 0, titulo: 'T', subtitulo: 'S', textoFila: 'Fila.', sitios: [], puntos: [], ronda: null, lecturas: [] };
 const deSitio = (id, mas) => ({ id, nombre: `Sitio ${id}`, estado: '1 de turno', tono: '#1f8a4c', tinta: null, radio: 100, alcance: 100, guardas: [], nota: 'Sin ubicación.', ...mas });
 
 const exigir = (bien, que) => {
@@ -97,7 +97,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.mouse.move(width - 100, height - 100);
     for (let i = 0; i < 40; i++) {
       const c = await que.boundingBox({ timeout: 300 }).catch(() => null);
-      if (c && c.y > 60 && c.y + c.height < height - 16) return;
+      if (c && c.y > 60 && c.y + c.height <= height - 16) return;
       await p.mouse.wheel(0, 120);
       await quieto(p);
     }
@@ -520,7 +520,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   const cuadrosDe = (p) => p.pedidas.filter((u) => u.startsWith('https://tiles.openfreemap.org/'));
   caso('C44, C47 y C18 sitio de staging: edificios con su crédito, el guarda una vez, y actualizar no mueve nada ni pide otra vez el mapa', async (abre) => {
     const base = { sitios: [sitio('a', 'Sitio A', { on_duty: [guarda('g1', 'Ana', 'Garita')] })],
-      patrol_points: [{ id: 'p', name: 'Portón', ...LUGAR }], patrol_scans: [{ guard_id: 'g1', point_id: 'p', scanned_at: en(-1), ...LUGAR }] };
+      'rpc/site_rounds': { ...SIN_RONDAS, puntos: [{ id: 'p', name: 'Portón', post_id: null, ...LUGAR }], lecturas: [{ guard_id: 'g1', name: 'Portón', scanned_at: en(-1), ...LUGAR }] } };
     const p = await abre(TELEFONO, { base });
     await entrar(p);
     await p.locator('.vm-sitio').click();
@@ -945,6 +945,81 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir(ronda.length === 7 && ronda.every((x, i) => cerca(x, ronda2[i], 2)), `los puntos cambiaron entre sí: ${ronda} y ${ronda2}`);
     exigir(Math.abs(separa - separa2) > 5, `los puntos se movieron con el sitio: ${separa} y ${separa2}`);
   });
+
+  for (const [equipo, tamano] of [['telefono', TELEFONO], ['pc', PC]]) {
+    caso(`C19 y C20 ${equipo}: "Ver su ronda" abre la ronda en la escena, se reproduce y al cerrarla todo vuelve`, async (abre) => {
+      const p = await abre(tamano), cuenta = (que) => p.locator(que).count();
+      const abrirRonda = async (guarda) => {
+        await enEscena(p, guarda).click();
+        await p.getByRole('heading', { name: guarda, exact: true }).waitFor();
+        await quieto(p);
+        if (tamano === TELEFONO) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+        const boton = p.getByRole('button', { name: 'Ver su ronda' });
+        await bajarA(p, boton);
+        await boton.click();
+        await p.locator('.vm-ahora').waitFor();
+        await quieto(p);
+      };
+      await entrar(p);
+      await p.locator('.vm-sitio[data-k=ss1]').click();
+      await quieto(p);
+      const antes = JSON.stringify(await lugares(p));
+      await abrirRonda('Noemí');
+      await foto(p, `${equipo}-9-ronda-en-curso`);
+      exigir((await cuenta('.vm-punto')) === 7 && (await cuenta('.vm-punto.vm-leido')) === 3, 'la ronda en curso no enseña 3 de 7 leídos');
+      exigir((await cuenta('.vm-ahora')) === 1 && /Noemí.*leyó/.test(await p.locator('.vm-ahora').innerText().then((t) => t.replace(/\n/g, ' '))), 'no se dice quién leyó el último punto');
+      exigir((await p.locator('.vm-leyenda').innerText()).replace(/\s+/g, ' ') === 'Leído Falta Estimado', 'la leyenda no dice lo que hay');
+      sinEncimar(Object.fromEntries(Object.entries(await lugares(p)).filter(([k]) => /^(p|g|ronda)/.test(k))), [tamano.width, tamano.height], 'ronda abierta');
+      // La barra va al comienzo, y de ahí se reproduce sola hasta el final.
+      const barra = p.getByRole('slider');
+      const caja = await barra.boundingBox();
+      await p.mouse.click(22, caja.y + caja.height / 2);
+      await p.waitForFunction(() => !document.querySelector('.vm-punto.vm-leido'));
+      await p.getByRole('button', { name: 'Reproducir' }).click();
+      await p.getByRole('button', { name: 'Pausar' }).waitFor();
+      await p.getByRole('button', { name: 'Repetir' }).waitFor({ timeout: 60000 });
+      exigir((await cuenta('.vm-punto.vm-leido')) === 3, 'al terminar no quedaron los 3 leídos');
+      await p.evaluate(() => vistaAtras());
+      await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
+      await quieto(p);
+      exigir((await cuenta('.vm-ahora, .vm-punto.vm-leido')) === 0 && !(await p.locator('.vm-leyenda').isVisible()), 'la ronda se quedó dibujada');
+      await p.evaluate(() => vistaAtras());
+      await quieto(p);
+      if (tamano === TELEFONO) { await p.getByRole('button', { name: 'Bajar la ficha' }).click(); await quieto(p); }
+      exigir(JSON.stringify(await lugares(p)) === antes, 'al cerrar la ronda la escena no volvió a como estaba');
+      // Un punto que no contó, y otra ronda elegida de la lista.
+      await abrirRonda('Óscar');
+      await foto(p, `${equipo}-9-ronda-con-falta`);
+      exigir((await cuenta('.vm-punto.vm-noLoLeyo')) === 1 && (await p.locator('.vm-leyenda').innerText()).includes('No contó'), 'no se marca el punto que falta');
+      exigir(await p.getByText('no contó').first().isVisible(), 'no se dice que ese punto no contó');
+      exigir(!p.pedidas.some((u) => /patrol_(points|scans|rounds)/.test(u)), 'leyó las rondas por fuera de su consulta');
+    });
+  }
+
+  for (const [equipo, tamano] of [['telefono', { width: 392, height: 851 }], ['pc', { width: 1280, height: 720 }]]) {
+    caso(`C20 ${equipo}: monitoreo ve la ronda entera, en 3D y en plano, y la línea va por el camino`, async (abre) => {
+      const p = await abre(tamano, { base: { ...demoFalsa(), rol: 'monitoreo' } });
+      await entrar(p);
+      await p.locator('.vm-sitio[data-k=ss1]').click();
+      await quieto(p);
+      await enEscena(p, 'Noemí').click();
+      await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
+      await quieto(p);
+      if (tamano.width < 700) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+      const boton = p.getByRole('button', { name: 'Ver su ronda' });
+      await bajarA(p, boton);
+      await boton.click();
+      await p.getByRole('button', { name: 'Repetir' }).waitFor({ timeout: 60000 });
+      for (const como of ['3d', 'plano']) {
+        if (como === 'plano') await p.locator('.vm-plano').click();
+        await quieto(p);
+        const l = Object.fromEntries(Object.entries(await lugares(p)).filter(([k]) => /^(p|g|ronda)/.test(k)));
+        sinEncimar(l, [tamano.width, tamano.height], como);
+        exigir(Object.keys(l).filter((k) => /^p\d/.test(k)).length === 7 && l.ronda, `${como}: no salen los 7 puntos y quién leyó`);
+        await foto(p, `${equipo}-10-ronda-monitoreo-${como}`);
+      }
+    });
+  }
 
   // De a tres: cada caso tiene sus propias páginas y no comparte nada.
   const fila = casos.filter(([n]) => !SOLO || n.includes(SOLO));
