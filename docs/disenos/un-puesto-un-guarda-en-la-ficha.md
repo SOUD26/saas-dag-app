@@ -26,13 +26,13 @@ De lo mismo salen otras tres cosas:
 - En `lib/screens/sites/site_data.dart`: el dato `guardsOnDuty`. La app deja de leerlo y de mandarlo.
 - En `lib/screens/sites/site_detail.dart`: el cupo del encabezado de cada puesto.
 
-**Lo que no se borra aquí.** En la base quedan funciones que leen el cupo: `private.post_holders`, `private.handover_displace`, `private.post_short_tick`, `private.cover_excess`, `private.cover_to_replace`, `private.submit_handover_do` y `public.post_occupancy`. Con el valor siempre en 1 se portan como hoy en un puesto de uno. Las borra el PR 224, que cambia esas mismas funciones; al final se quita también la columna. Este PR no las toca.
+**Lo que no se borra aquí.** En la base quedan funciones que leen el cupo: `private.post_holders`, `private.handover_displace`, `private.post_short_tick`, `private.cover_excess`, `private.cover_to_replace`, `private.submit_handover_do` y `public.post_occupancy`. Con el valor siempre en 1 se portan como hoy en un puesto de uno. Las borra el PR 224, acordado con quien lo construye: `private.post_holders` en su etapa 1; las demás, "Falta un guarda en el puesto" y por último la columna, en la etapa 2. Este PR no las toca.
 
 ## Qué más cambia
 - `public.save_site`: pasa el número tal como llega y deja que la dueña decida. Si no viene (app nueva), el puesto conserva el suyo y uno nuevo nace con 1, como hoy.
-- `site_posts`: gana el disparador `site_post_one_guard`.
+- `site_posts`: gana el disparador `site_post_one_guard`. Corre solo al crear un puesto o al escribir `guards_on_duty`: apagar un puesto o editar sus consignas no pasa por él.
 - `supabase/tests/una_regla_un_dueno.sql`: vigila la regla. Falla si una función nueva lee `guards_on_duty` o si aparece otra restricción sobre esa columna. La lista de excepciones son las funciones de arriba y solo se achica.
-- **Pruebas que arman un puesto de dos.** Miden código que sigue vivo hasta el PR 224, así que no se borran ni se saltan: apagan el disparador en su propia base de prueba con una línea común, marcada para irse con el cupo.
+- **Pruebas que arman un puesto de dos.** Miden código que sigue vivo hasta la etapa 2 del PR 224, así que no se borran ni se saltan: apagan el disparador en su propia base de prueba con una línea común, marcada para irse con el cupo.
 - `docs/guarda-y-rondas.md` y `docs/modulos-y-turnos.md`: dicen la regla nueva.
 
 ## Mensajes
@@ -44,12 +44,12 @@ De lo mismo salen otras tres cosas:
 | Los mismos | Los turnos no caben exactos | "El puesto cubre 10 horas (7:00 AM a 5:00 PM) y con turnos de 4 quedan 2 horas sin turno. Ponga 2 o 5 en «Horas/turno», o cambie el horario. Puede guardarlo así, pero…" |
 | Los mismos | El horario no son horas completas | "El puesto cubre 11 horas y 30 minutos (7:00 AM a 6:30 PM) y los turnos se cuentan en horas completas. Cambie «Desde» o «Hasta». Puede guardarlo así, pero…" |
 | Quien guarda 2 con un APK viejo | Al tocar Guardar | "El puesto «Garita» lleva un solo guarda a la vez. Deje «Guardas a la vez» en 1. Si necesita dos guardas al mismo tiempo, agregue otro puesto, por ejemplo Garita 1 y Garita 2." No se guarda nada a medias. |
-| Administrador, supervisor y monitoreo | "De turno ahora", con varios puestos y uno sin nadie | "Sin guarda", en naranja como hoy. Con alguien, su nombre debajo, sin contar cupo. |
+| Administrador, supervisor y monitoreo | "De turno ahora", con varios puestos y uno sin nadie | "Sin guarda", con el mismo color de hoy. Con alguien, su nombre debajo, sin contar cupo. Cuándo sale en naranja según el horario lo resuelve el PR 224; aquí cambia solo el texto. |
 
 Las horas siguen el formato de la empresa (12 o 24 horas).
 
 ## Al publicar
-- **Si algún puesto tiene más de uno, la migración se cancela** y dice cuántos son. No los baja sola: ese sitio necesita otro puesto y eso lo decide una persona. En la base real, mirada en solo lectura el 25 dic, todos tienen 1. Se vuelve a mirar antes de fusionar.
+- **Si algún puesto tiene más de uno, la migración se cancela** y dice cuántos son. No los baja sola: ese sitio necesita otro puesto y eso lo decide una persona. En la base real, mirada en solo lectura el 25 dic, todos tienen 1. Se vuelve a mirar antes de fusionar, también en staging: el CI la migra primero, y cancelarse ahí detendría la publicación de todos.
 - **Lo que ya había empezado.** Un guardado a medias con el texto viejo de `public.save_site` termina bien: el recorte viejo y el disparador nuevo se llevan. Con 1 o sin número entra; con 2 sale el mensaje. No hay mezcla posible, así que va en una sola migración.
 - **Tomar la tabla.** Quitar la restricción detiene un instante a quien lee los puestos. Se pide con 2 segundos de límite y se vuelve a intentar, para que nadie haga fila detrás.
 - **App vieja con base nueva:** funciona; solo recibe el mensaje si alguien sube el número. **App nueva con base vieja:** no manda el número y el puesto conserva el suyo.
@@ -62,7 +62,7 @@ Las horas siguen el formato de la empresa (12 o 24 horas).
 | C303 | Un APK viejo manda 2 en un puesto que ya existe: no se guarda nada del sitio, y el mensaje nombra el puesto y dice qué hacer | `supabase/tests/un_puesto_un_guarda.sql` |
 | C304 | Lo mismo en un puesto nuevo, y en el segundo de dos puestos: nombra el que es | `supabase/tests/un_puesto_un_guarda.sql` |
 | C305 | Escribir 2, 0 o vacío directo en la tabla, como administrador de la empresa o como dueño de la base: tampoco entra | `supabase/tests/un_puesto_un_guarda.sql` |
-| C306 | Cambiar otra cosa del puesto (nombre, horario, consignas) no se estorba | `supabase/tests/un_puesto_un_guarda.sql` |
+| C306 | Cambiar el nombre, el horario o las consignas, o apagar un puesto, no pasa por el disparador | `supabase/tests/un_puesto_un_guarda.sql` |
 | C307 | Un supervisor propone un sitio con 2: el mismo mensaje | `supabase/tests/un_puesto_un_guarda.sql` |
 | C308 | Dos puestos en el mismo sitio, Garita 1 y Garita 2, uno por guarda: se guarda y cada uno pide el suyo | `supabase/tests/un_puesto_un_guarda.sql` |
 | C309 | `guards_required` sigue igual: 0 no pide guarda, 3 se turnan tres | `supabase/tests/un_puesto_un_guarda.sql` |
