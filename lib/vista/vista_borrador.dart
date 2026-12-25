@@ -77,9 +77,16 @@ class Borrador {
   bool porPuesto;
   List<PuntoEditado> _l;
 
-  /// Todo lo que se mandó alguna vez sin saber si entró, y la lista del último envío: la respuesta se perdió.
-  final Map<String, PuntoEditado> _mandados = {};
-  List<PuntoEditado> _ultimo = const [];
+  /// Los envíos de los que no se sabe si entraron, del más viejo al más nuevo: la respuesta no llegó. Cualquiera puede entrar tarde, así que
+  /// solo se olvidan al leer lo que quedó en la base, que da otro borrador. Una lista vacía también es un envío.
+  final List<List<PuntoEditado>> _dudosos = [];
+  bool get dudoso => _dudosos.isNotEmpty;
+
+  /// Lo último que se mandó de cada punto.
+  Map<String, PuntoEditado> get _mandados => {for (final l in _dudosos) for (final p in l) p.id: p};
+
+  /// Si hace falta Guardar, y preguntar antes de salir. Con un envío dudoso, aunque lo escrito sea igual a lo que había.
+  bool get porGuardar => dudoso || cambios > 0;
 
   /// El último que se quitó, y dónde iba. Con otro cambio encima ya no se ofrece.
   (PuntoEditado, int)? _quitado;
@@ -181,69 +188,92 @@ class Borrador {
   /// Qué se manda: los activos de todo el sitio, en su orden, y después los que se quitaron aquí. Los que ya estaban quitados no van.
   List<PuntoEditado> get envio => [
         ...activos,
-        for (final p in _l) if (!p.activo && ((_deBase(p.id)?.activo ?? false) || (_mandados[p.id]?.activo ?? false))) p,
+        for (final p in _l) if (!p.activo && (_deBase(p.id)?.activo ?? false)) p,
       ];
 
-  /// Se mandó [envio]. Hasta saber si entró, la próxima lectura puede traer lo suyo ya guardado.
-  void mandado() => _mandados.addAll({for (final p in _ultimo = envio) p.id: p});
+  /// Sale [envio]. Desde aquí es dudoso, hasta que la base conteste.
+  List<PuntoEditado> mandar() {
+    final l = envio;
+    _dudosos.add(l);
+    return l;
+  }
 
-  /// Lo que hay en la base es el último envío: entró, y nadie más cambió nada.
+  /// La base contestó que no: ese último no entró.
+  void rechazado() => _dudosos.removeLast();
+
+  /// Lo que hay en la base es uno de los envíos dudosos: entró, y nadie más cambió nada.
   bool esLoMandado(List<PuntoEditado> leido) {
-    final hay = [for (final p in leido) if (p.activo) p], mio = [for (final p in _ultimo) if (p.activo) p];
-    return mio.isNotEmpty && hay.length == mio.length && Iterable.generate(hay.length).every((i) => hay[i].id == mio[i].id && _dice(hay[i], mio[i]));
+    final hay = [for (final p in leido) if (p.activo) p];
+    return _dudosos.any((l) {
+      final mio = [for (final p in l) if (p.activo) p];
+      return hay.length == mio.length && Iterable.generate(hay.length).every((i) => hay[i].id == mio[i].id && _dice(hay[i], mio[i]));
+    });
   }
 
   /// Hay algo guardado en la base que un guarda pueda recorrer.
   bool get hayGuardados => _base.any((p) => p.activo);
 
-  /// Lo mío sobre lo que hay ahora en la base ([leido]), que otra persona cambió. Cada dato que la persona cambió queda como ella lo puso, y
-  /// lo demás como lo dejó la otra. [perdidos]: los puntos que la otra quitó y donde lo de ella ya no cabe.
+  /// Lo mío sobre lo que hay ahora en la base ([leido]): lo cambió otra persona, o entró un envío mío dudoso. Cada dato que la persona cambió
+  /// queda como ella lo puso, y lo demás como está en la base. [perdidos]: los puntos que la otra quitó y donde lo de ella ya no cabe.
   ({Borrador borrador, List<String> perdidos}) sobre(List<PuntoEditado> leido, {required Set<String> vivos}) {
-    final ahora = {for (final p in leido) p.id: p}, antes = {for (final p in _base) p.id: p};
+    final ahora = {for (final p in leido) p.id: p}, antes = {for (final p in _base) p.id: p}, mandados = _mandados;
     final perdidos = <String>[], hechos = <String, PuntoEditado>{};
     for (final mio in _l) {
-      final suyo = ahora[mio.id], base = antes[mio.id];
+      final suyo = ahora[mio.id], base = antes[mio.id], mande = mandados[mio.id];
       if (suyo == null) {
         if (mio.nuevo) hechos[mio.id] = mio.con(puestoId: () => vivos.contains(mio.puestoId) ? mio.puestoId : null);
         continue;
       }
-      // Uno que yo agregué y ya está en la base: entró con el envío cuya respuesta se perdió.
-      final de = base ?? _mandados[mio.id] ?? mio;
-      if (!suyo.activo && de.activo) {
-        final cambie = !mio.activo ? false : base == null ? !_dice(mio, de) : !mio.igualA(de);
-        if (cambie) perdidos.add(suyo.nombre);
+      // Contra qué se mira si cambié un dato: contra lo que mandé, si es lo que quedó en la base; si no, contra lo que leí al abrir.
+      bool cambie(Object? Function(PuntoEditado) dato) {
+        final entro = mande != null && (base == null || dato(suyo) == dato(mande));
+        return dato(mio) != dato(entro ? mande : base ?? mio);
+      }
+
+      final nombre = cambie((p) => p.nombre.trim()), instrucciones = cambie((p) => (p.instrucciones ?? '').trim()), puesto = cambie((p) => p.puestoId);
+      final activo = cambie((p) => p.activo), lugar = mio.conLugar && cambie(_lugar);
+      if (!suyo.activo && mio.activo && !activo) {
+        if (nombre || instrucciones || puesto || lugar) perdidos.add(suyo.nombre);
         continue;
       }
       var p = suyo;
-      if (mio.nombre.trim() != de.nombre.trim()) p = p.con(nombre: mio.nombre);
-      if ((mio.instrucciones ?? '').trim() != (de.instrucciones ?? '').trim()) p = p.con(instrucciones: () => mio.instrucciones);
-      if (mio.activo != de.activo) p = p.con(activo: mio.activo);
-      if (mio.puestoId != de.puestoId) p = p.con(puestoId: () => vivos.contains(mio.puestoId) ? mio.puestoId : null);
-      final movi = mio.conLugar && (base == null ? mio.lat != de.lat || mio.lng != de.lng : mio.movido);
-      if (movi) p = p.con(lugar: (mio.lat!, mio.lng!));
+      if (nombre) p = p.con(nombre: mio.nombre);
+      if (instrucciones) p = p.con(instrucciones: () => mio.instrucciones);
+      if (activo) p = p.con(activo: mio.activo);
+      if (puesto) p = p.con(puestoId: () => vivos.contains(mio.puestoId) ? mio.puestoId : null);
+      if (lugar) p = p.con(lugar: (mio.lat!, mio.lng!));
       hechos[mio.id] = p;
     }
     // Uno que agregué, se mandó y después quité: si entró, se quita.
-    for (final p in _mandados.values) {
+    for (final p in mandados.values) {
       if (_donde(p.id) < 0 && !antes.containsKey(p.id) && (ahora[p.id]?.activo ?? false)) hechos[p.id] = ahora[p.id]!.con(activo: false);
     }
 
     final lista = [for (final p in leido) hechos[p.id] ?? p];
     final nuevos = [for (final p in _l) if (!ahora.containsKey(p.id) && hechos.containsKey(p.id)) hechos[p.id]!];
-    final orden = _ordene ? _conMiOrden(lista, nuevos) : _conSuOrden(lista, nuevos);
+    final orden = _ordene(leido) ? _conMiOrden(lista, nuevos) : _conSuOrden(lista, nuevos);
     final b = Borrador(leido, vivos: vivos, porPuesto: porPuesto).._l = orden;
     return (borrador: b, perdidos: perdidos);
   }
 
+  static (double?, double?) _lugar(PuntoEditado p) => (p.lat, p.lng);
   static bool _dice(PuntoEditado a, PuntoEditado b) =>
-      a.nombre.trim() == b.nombre.trim() && (a.instrucciones ?? '').trim() == (b.instrucciones ?? '').trim() && a.puestoId == b.puestoId && a.lat == b.lat && a.lng == b.lng;
+      a.nombre.trim() == b.nombre.trim() && (a.instrucciones ?? '').trim() == (b.instrucciones ?? '').trim() && a.puestoId == b.puestoId && _lugar(a) == _lugar(b);
 
-  /// La persona cambió el orden de los que ya estaban.
-  bool get _ordene {
-    final a = [for (final p in _base) if (p.activo && (punto(p.id)?.activo ?? false)) p.id];
-    final b = [for (final p in _l) if (p.activo && (_deBase(p.id)?.activo ?? false)) p.id];
-    return Iterable.generate(a.length).any((i) => a[i] != b[i]);
+  /// Los activos de [l] que también lo están en [en], en el orden de [l].
+  static List<String> _comunes(List<PuntoEditado> l, List<PuntoEditado> en) {
+    final otros = {for (final p in en) if (p.activo) p.id};
+    return [for (final p in l) if (p.activo && otros.contains(p.id)) p.id];
   }
+
+  static bool _mismoOrden(List<PuntoEditado> a, List<PuntoEditado> b) {
+    final x = _comunes(a, b), y = _comunes(b, a);
+    return Iterable.generate(x.length).every((i) => x[i] == y[i]);
+  }
+
+  /// La persona cambió el orden de los que ya estaban: contra el que mandó, si es el que quedó en la base; si no, contra el que leyó al abrir.
+  bool _ordene(List<PuntoEditado> leido) =>
+      !_mismoOrden(_l, _dudosos.reversed.where((l) => _comunes(l, leido).isNotEmpty && _mismoOrden(l, leido)).firstOrNull ?? _base);
 
   /// Vale el mío; lo que agregó la otra va al final.
   List<PuntoEditado> _conMiOrden(List<PuntoEditado> lista, List<PuntoEditado> nuevos) {

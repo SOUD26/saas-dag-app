@@ -143,6 +143,10 @@ begin
   r := pg_temp.t(r, 'C104 C105 con uno mal en la lista no se guarda ninguno, y el de otro sitio no cambia' || r2, r2 = '');
   r := pg_temp.t(r, 'C105 el que queda muy lejos dice a cuánto: ' || e2, e2 = '22023 Ese lugar queda a 2,400 m del sitio. Póngalo más cerca.');
 
+  f := pg_temp.foto(s);
+  e := pg_temp.haz(sup, format('select public.patrol_point_locate(%L, %s, -90.5, 5)', b, 14.6 + 2400 / 111194.93));
+  r := pg_temp.t(r, 'C105 y confirmarlo parado muy lejos tampoco se puede: ' || e, e like '22023 Ese lugar queda a 2400 m del sitio.%' and pg_temp.foto(s) = f);
+
   -- ===== C106 =====
   select code into cod from public.patrol_points where id = b;
   e := pg_temp.haz(sup, format('select public.patrol_point_locate(%L, %s, -90.5, 5)', b, 14.6 + 20 / 111194.93));
@@ -195,6 +199,8 @@ begin
   perform pg_temp.lee(g, a, 300); perform pg_temp.lee(g, b, 0); perform pg_temp.lee(g, c, 0);
   r := pg_temp.t(r, 'C116 al cerrarse anota dónde estaba cada punto, también el que no tenía lugar', (select status = 'done' and point_spots ->> b::text = '[14.6, -90.5]'
     and point_spots ->> c::text = '[null, null]' and point_spots ? a::text from public.patrol_rounds where id = rr));
+  r := pg_temp.t(r, 'C116 y el que solo se puso en el mapa, donde se puso', (select p.lat is null and pr.point_spots -> a::text = jsonb_build_array(p.map_lat, p.map_lng) and p.map_lat is not null
+    from public.patrol_rounds pr, public.patrol_points p where pr.id = rr and p.id = a));
   insert into public.patrol_rounds (company_id, site_id, post_id, zoned, guard_id, due_at, expires_at, points_total, status, closed_at, point_ids)
   values (co, s, garita, true, g, now() - interval '90 minutes', now() - interval '60 minutes', 3, 'missed', now() - interval '55 minutes', array[a, b, c]) returning id into r1;
   update public.patrol_points set map_at = now() - interval '2 hours', located_at = case when located_at is not null then now() - interval '2 hours' end where site_id = s and map_at is not null;
@@ -269,6 +275,7 @@ begin
   r := pg_temp.t(r, 'C110 los dos empezaron con la lista vacía: entra uno, y al otro se le dice: ' || e2, e = '' and e2 = 'RP001 Otra persona cambió los puntos de este sitio mientras usted editaba.'
     and (select count(*) from public.patrol_points where site_id = vacio) = 1);
   insert into public.patrol_points (id, company_id, site_id, name, code, sort_order) values (gen_random_uuid(), co, vacio, 'El segundo', 'EDITARPRUEBA0005', 2) returning id into v;
+  insert into public.site_posts (company_id, site_id, name) values (co, vacio, 'Caseta');
   for e, e2 in
     select * from (values
       ('agregó', 'insert into public.patrol_points (company_id, site_id, name, code, sort_order) select company_id, site_id, ''Otro'', private.patrol_new_code(), 9 from public.patrol_points where id = %L'),
@@ -276,6 +283,8 @@ begin
       ('cambió qué revisar', 'update public.patrol_points set instructions = ''Otra cosa'' where id = %L'),
       ('movió', 'update public.patrol_points set map_lat = 14.6001, map_lng = -90.5, map_at = now() where id = %L'),
       ('ordenó', 'update public.patrol_points set sort_order = 7 where id = %L'),
+      ('cambió de puesto', 'update public.patrol_points p set post_id = (select sp.id from public.site_posts sp where sp.site_id = p.site_id) where id = %L'),
+      ('cambió el radio', 'update public.patrol_points set radius_m = radius_m + 5 where id = %L'),
       ('confirmó', 'update public.patrol_points set lat = 14.6, lng = -90.5 where id = %L'),
       ('cambió un código', 'update public.patrol_points set code = private.patrol_new_code() where id = %L'),
       ('quitó', 'update public.patrol_points set active = false where id = %L')) x
@@ -326,6 +335,16 @@ begin
   r := pg_temp.t(r, 'C119 volver a poner uno quitado también', e2 like '22023%' and pg_temp.foto(s) = f);
   e2 := pg_temp.guarda(adm, s, jsonb_set(l, '{0,active}', 'false') || '[{"name": "El cambio"}]', m);
   r := pg_temp.t(r, 'C119 y quitar uno y agregar otro sí entra ' || e2, e2 = '' and (select count(*) from public.patrol_points where site_id = s and active) = 60);
+
+  update public.patrol_points set active = true where site_id = s;
+  select count(*) into n from public.patrol_points where site_id = s and active;
+  l := pg_temp.lista(s);
+  e := pg_temp.guarda(adm, s, jsonb_set(l, '{0,name}', '"Corregido"'), pg_temp.abre(adm, s) ->> 'marca');
+  r := pg_temp.t(r, 'C119 un sitio que ya tenía ' || n || ' puede corregir un nombre ' || e, n > 60 and e = '' and exists (select 1 from public.patrol_points where site_id = s and name = 'Corregido'));
+  l := pg_temp.lista(s); f := pg_temp.foto(s);
+  e := pg_temp.guarda(adm, s, l || '[{"name": "Uno más"}]', pg_temp.abre(adm, s) ->> 'marca');
+  r := pg_temp.t(r, 'C119 pero no agregar', e = '22023 Un sitio puede tener hasta 60 puntos.' and pg_temp.foto(s) = f);
+  update public.patrol_points set active = false where site_id = s and id in (select id from public.patrol_points where site_id = s and active order by sort_order desc, id limit n - 60);
 
   -- ===== C121 =====
   l := pg_temp.cambia(pg_temp.lista(s), (pg_temp.lista(s) -> 3 ->> 'id')::uuid, pg_temp.pone('Movido', 9) - 'active');

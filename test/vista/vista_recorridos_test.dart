@@ -60,6 +60,8 @@ class Base {
   }
 }
 
+const kNoSabemos = 'No sabemos si se guardó: la base de pruebas no respondió. Lo suyo sigue aquí; toque Guardar otra vez para confirmarlo.';
+
 /// Editar los recorridos desde el mapa (docs/disenos/vista-editar-recorridos.md): cada mensaje en su momento, y lo que se manda.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -383,7 +385,7 @@ void main() {
       await escribe(t, 0, 'Reja');
       Nube.caidas.add('rpc/save_patrol_points');
       await toca(t, 'Guardar');
-      dice(t, ['No se guardó: la base de pruebas no respondió. Sus cambios siguen aquí; toque Guardar otra vez.', 'Reja']);
+      dice(t, [kNoSabemos, 'Reja']);
       Nube.caidas.clear();
       await toca(t, 'Guardar');
       dice(t, ['Guardado. 2 puntos en Garita.']);
@@ -401,11 +403,138 @@ void main() {
         return http.Response('{}', 504, headers: {'content-type': 'application/json'});
       };
       await toca(t, 'Guardar');
-      dice(t, ['No se guardó: la base de pruebas no respondió.']);
+      dice(t, [kNoSabemos], ['No se guardó']);
       Nube.respuestas['rpc/save_patrol_points'] = base.guardar;
       await toca(t, 'Guardar');
       dice(t, ['Guardado. 2 puntos en Garita.'], ['Otra persona']);
       expect(base.puntos, hasLength(3));
+      await cerrarVista(t, e);
+    });
+
+    /// Entra en la base, y la respuesta se pierde.
+    void entraSinRespuesta() => Nube.respuestas['rpc/save_patrol_points'] = (http.Request q) {
+          base.guardar(q);
+          return http.Response('{}', 504, headers: {'content-type': 'application/json'});
+        };
+
+    testWidgets('agregué uno, entró sin respuesta y lo quité: sigue Guardar, salir pregunta, y al guardar se quita de la base', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Poner puntos');
+      await mapa(t, e, 'ponerPunto', [10, -10]);
+      final nuevo = e.edicion!.recorrido.last;
+      entraSinRespuesta();
+      if (e.edicion!.elegido != nuevo.id) e.edicion!.elegir(nuevo.id);
+      await asentar(t);
+      await toca(t, 'Guardar');
+      expect(base.puntos, hasLength(4));
+      await toca(t, 'Quitar');
+      expect(e.edicion!.cambios, 0);
+      dice(t, ['Guardar'], ['Salir sin guardar']);
+      await toca(t, 'Salir');
+      dice(t, ['No sabemos si se guardó lo último que mandó. Para confirmarlo, siga editando y toque Guardar.', 'Salir así'], ['Tiene cambios sin guardar']);
+      await toca(t, 'Seguir editando');
+      dar();
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 2 puntos en Garita.'], ['Otra persona']);
+      expect([for (final p in base.puntos) if (p['active'] == true) p['name']], ['Cisterna', 'Portón', 'Muro']);
+      expect(e.edicion!.porGuardar, isFalse);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('cambié un nombre, entró sin respuesta y lo dejé como estaba: al guardar vuelve el de antes', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await escribe(t, 0, 'Reja');
+      entraSinRespuesta();
+      await toca(t, 'Guardar');
+      expect(base.puntos[1]['name'], 'Reja');
+      await escribe(t, 0, 'Portón');
+      dar();
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 2 puntos en Garita.'], ['Otra persona']);
+      expect(base.puntos[1]['name'], 'Portón');
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('quité el último del sitio y entró sin respuesta: Guardar otra vez lo confirma y no culpa a nadie', (t) async {
+      base.puntos = [punto('b', 'Portón')];
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      entraSinRespuesta();
+      await toca(t, 'Guardar');
+      dar();
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 0 puntos en Garita.'], ['Otra persona']);
+      expect(base.puntos.single['active'], false);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('entró sin respuesta y otra persona guardó después: se dice, y no se guarda nada', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await escribe(t, 0, 'Reja');
+      entraSinRespuesta();
+      await toca(t, 'Guardar');
+      base
+        ..puntos[0]['name'] = 'Tanque'
+        ..version = 9;
+      dar();
+      final antes = base.guardados.length;
+      await toca(t, 'Guardar');
+      dice(t, ['Otra persona cambió los puntos de este sitio mientras usted editaba.']);
+      expect(base.guardados, hasLength(antes));
+      await toca(t, 'Poner lo mío sobre lo nuevo');
+      dice(t, ['Lo suyo ya estaba guardado.', 'Tanque', 'Reja']);
+      expect(e.edicion!.porGuardar, isFalse);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('el envío sin respuesta entra tarde, mientras viaja el segundo: no culpa a otra persona', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await escribe(t, 0, 'Reja');
+      late http.Request primero;
+      Nube.respuestas['rpc/save_patrol_points'] = (http.Request q) {
+        primero = q;
+        return http.Response('{}', 504, headers: {'content-type': 'application/json'});
+      };
+      await toca(t, 'Guardar');
+      await escribe(t, 0, 'Verja');
+      var falta = true;
+      Nube.respuestas['rpc/save_patrol_points'] = (http.Request q) {
+        if (falta) base.guardar(primero);
+        falta = false;
+        return base.guardar(q);
+      };
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 2 puntos en Garita.'], ['Otra persona']);
+      expect(base.puntos[1]['name'], 'Verja');
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('mientras guarda no se puede cambiar nada: se perdería al volver a leer', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await escribe(t, 0, 'Reja');
+      final x = e.edicion!, va = x.guardar();
+      expect(x.ocupada, isTrue);
+      x
+        ..renombrar('Verja')
+        ..quitar()
+        ..pasar(-1)
+        ..mover('b', (14.7, -90.6))
+        ..poner(true);
+      expect((x.punto!.nombre, x.punto!.activo, x.punto!.lat, x.recorrido.first.id, x.poniendo), ('Reja', true, 14.6, 'a', false));
+      await asentar(t);
+      await va;
+      expect(base.puntos[1]['name'], 'Reja');
       await cerrarVista(t, e);
     });
 
@@ -417,7 +546,7 @@ void main() {
       Nube.caidas.add('rpc/patrol_editor');
       await toca(t, 'Guardar');
       dice(t, ['Guardado. No se pudo volver a leer el recorrido.'], ['Salir sin guardar']);
-      expect(e.edicion!.editable, isFalse);
+      expect((e.edicion!.editable, e.edicion!.porGuardar), (false, false), reason: 'ya está guardado: salir no pregunta');
       Nube.caidas.clear();
       await toca(t, 'Reintentar');
       expect(e.edicion!.editable, isTrue);
@@ -436,6 +565,11 @@ void main() {
         ..version = 9;
       await toca(t, 'Guardar');
       dice(t, ['Otra persona cambió los puntos de este sitio mientras usted editaba. Lo suyo sigue aquí, sin guardar.', 'Reja', 'Cisterna'], ['Tanque']);
+      final van = base.guardados.length;
+      unawaited(e.edicion!.guardar());
+      await asentar(t);
+      expect(base.guardados, hasLength(van), reason: 'primero se escoge qué hacer con lo de la otra persona');
+      expect(e.edicion!.borrador.dudoso, isFalse, reason: 'la base contestó que no entró');
       return e;
     }
 

@@ -143,7 +143,7 @@ void main() {
     test('se perdió la respuesta de mi envío y ella guardó después: lo mío no entra dos veces, y lo que cambié luego sigue', () {
       final b = de([p('a')]);
       final n = b.agregar('garita', (14.7, -90.6))!;
-      b.mandado();
+      b.mandar();
       b.renombrar(n.id, 'Cisterna');
       final guardado = PuntoEditado(id: n.id, nombre: n.nombre, puestoId: 'garita', codigo: 'puesto-por-la-base', lat: 14.7, lng: -90.6);
       expect(b.esLoMandado([p('a'), guardado]), isTrue);
@@ -157,10 +157,79 @@ void main() {
       final b = de([p('a')]);
       final n = b.agregar('garita', (14.7, -90.6))!;
       b
-        ..mandado()
+        ..mandar()
         ..quitar(n.id);
       final r = sobre(b, [p('a'), PuntoEditado(id: n.id, nombre: n.nombre, puestoId: 'garita', lat: 14.7, lng: -90.6)]).borrador;
       expect([ids(r.activos), [for (final x in r.envio) (x.id, x.activo)]], [['a'], [('a', true), (n.id, false)]]);
+    });
+
+    test('entró sin respuesta y después dejé todo como estaba: sigue habiendo qué guardar, y al leer lo que entró vuelve a lo mío', () {
+      final leido = [p('a'), p('b'), p('c', activo: false)];
+      final b = de(leido)
+        ..renombrar('a', 'Cisterna')
+        ..instruir('a', 'La bomba')
+        ..pasar('b', -1, 'garita')
+        ..volverAPoner('c');
+      expect((b.dudoso, b.porGuardar), (false, true));
+      b
+        ..mandar()
+        ..renombrar('a', 'Punto a')
+        ..instruir('a', '')
+        ..pasar('b', 1, 'garita')
+        ..quitar('c');
+      expect((b.cambios, b.dudoso, b.porGuardar), (0, true, true));
+      final entro = [p('b'), p('a', nombre: 'Cisterna', revisar: 'La bomba'), p('c')];
+      expect(b.esLoMandado(entro), isTrue);
+      final r = sobre(b, entro).borrador;
+      expect([for (final x in r.envio) (x.id, x.nombre, x.instrucciones, x.activo)], [('a', 'Punto a', null, true), ('b', 'Punto b', null, true), ('c', 'Punto c', null, false)]);
+      expect((r.dudoso, r.porGuardar), (false, true));
+      // Si no entró, no hay nada de lo mío que poner.
+      final nada = sobre(b, leido).borrador;
+      expect((nada.cambios, nada.dudoso, nada.porGuardar), (0, false, false));
+    });
+
+    test('quité uno, entró sin respuesta, y lo volví a poner: vuelve', () {
+      final b = de([p('a'), p('b')])
+        ..quitar('a')
+        ..mandar()
+        ..deshacer();
+      expect((b.cambios, b.porGuardar), (0, true));
+      expect(ids(sobre(b, [p('b'), p('a', activo: false)]).borrador.activos), unorderedEquals(['a', 'b']));
+    });
+
+    test('no haber mandado nada no es haber mandado una lista vacía', () {
+      final b = de([p('a')]);
+      expect(b.esLoMandado(const []), isFalse);
+      b
+        ..quitar('a')
+        ..mandar();
+      expect([b.esLoMandado([p('a', activo: false)]), b.esLoMandado([p('a')])], [true, false]);
+    });
+
+    test('es lo mandado solo si dice lo mismo: nombre, qué revisar, puesto y lugar', () {
+      final b = de([p('a')])
+        ..renombrar('a', 'Cisterna')
+        ..mandar();
+      expect(b.esLoMandado([p('a', nombre: 'Cisterna')]), isTrue);
+      expect([
+        b.esLoMandado([p('a')]),
+        b.esLoMandado([p('a', nombre: 'Cisterna', revisar: 'La bomba')]),
+        b.esLoMandado([p('a', nombre: 'Cisterna', puesto: 'patio')]),
+        b.esLoMandado([p('a', nombre: 'Cisterna', lat: 14.65)]),
+      ], [false, false, false, false]);
+    });
+
+    test('la base dijo que no: ese envío no cuenta, pero uno anterior sin respuesta sigue en duda', () {
+      final b = de([p('a')])
+        ..renombrar('a', 'Cisterna')
+        ..mandar();
+      b
+        ..renombrar('a', 'Tanque')
+        ..mandar()
+        ..rechazado();
+      expect([b.dudoso, b.esLoMandado([p('a', nombre: 'Cisterna')]), b.esLoMandado([p('a', nombre: 'Tanque')])], [true, true, false]);
+      b.rechazado();
+      expect(b.dudoso, isFalse);
     });
 
     test('mi punto era de un puesto que ella cerró: queda como de todo el sitio', () {

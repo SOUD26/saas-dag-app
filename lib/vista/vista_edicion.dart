@@ -67,13 +67,15 @@ class EdicionRecorridos {
   bool ocupada = false; // se está mandando algo
   bool conflicto = false; // otra persona cambió los puntos
   bool sinReleer = false; // se guardó, y no se sabe cómo quedó
-  bool _dudoso = false; // el último envío no tuvo respuesta
   Aviso? aviso;
   Pregunta? pregunta;
 
   bool get lista => paso == PasoEdicion.lista;
   bool get editable => lista && !ocupada && !sinReleer;
   int get cambios => lista ? borrador.cambios : 0;
+
+  /// Hay algo que mandar o que confirmar: Guardar está a la vista y salir pregunta.
+  bool get porGuardar => lista && !sinReleer && borrador.porGuardar;
   List<PuntoEditado> get recorrido => lista ? borrador.de(puesto) : const [];
   PuestoVista? get deQuien => lista ? ajustes.puestos.where((p) => p.id == puesto).firstOrNull : null;
 
@@ -122,7 +124,7 @@ class EdicionRecorridos {
     ajustes = l.ajustes;
     _marca = l.marca;
     borrador = Borrador(l.puntos, vivos: _vivos, porPuesto: ajustes.porPuesto);
-    conflicto = sinReleer = _dudoso = false;
+    conflicto = sinReleer = false;
   }
 
   Set<String> get _vivos => {for (final p in ajustes.puestos) p.id};
@@ -226,20 +228,30 @@ class EdicionRecorridos {
     _alCambiar();
     final eran = recorrido.length, de = ajustes.porPuesto ? deQuien?.nombre : null;
     try {
-      if (_dudoso) await _verSiEntro();
-      if (!_viva) return;
-      borrador.mandado();
-      await datos.guardarPuntos(id, borrador.envio, _marca);
+      await _mandar();
     } catch (e) {
       return _noGuardo(e);
     }
     if (!_viva) return;
-    _dudoso = false;
     unawaited(_alGuardar());
     await _releer('Guardado. ${eran == 1 ? '1 punto' : '$eran puntos'} en ${de ?? 'todo el sitio'}.');
   }
 
-  /// El envío anterior no tuvo respuesta. Si entró, y nadie más tocó nada, lo de ahora va encima de él.
+  Future<void> _mandar() async {
+    for (var vuelta = 1;; vuelta++) {
+      if (borrador.dudoso) await _verSiEntro();
+      if (!_viva) return;
+      final antes = borrador.dudoso; // uno anterior sigue sin aclararse, y puede entrar mientras viaja este
+      try {
+        return await datos.guardarPuntos(id, borrador.mandar(), _marca);
+      } on Rechazo catch (e) {
+        borrador.rechazado();
+        if (e is! OtraPersona || !antes || vuelta == 2) rethrow;
+      }
+    }
+  }
+
+  /// Hay envíos sin respuesta. Si uno entró, y nadie más tocó nada, lo de ahora va encima de él.
   Future<void> _verSiEntro() async {
     final l = await datos.editor(id);
     if (!_viva || l.marca == _marca) return;
@@ -268,8 +280,7 @@ class EdicionRecorridos {
         }
         aviso = (texto: porque, mal: true);
       default:
-        _dudoso = true;
-        aviso = (texto: 'No se guardó: la base de pruebas no respondió. Sus cambios siguen aquí; toque Guardar otra vez.', mal: true);
+        aviso = (texto: 'No sabemos si se guardó: la base de pruebas no respondió. Lo suyo sigue aquí; toque Guardar otra vez para confirmarlo.', mal: true);
     }
     _alCambiar();
   }
@@ -334,7 +345,7 @@ class EdicionRecorridos {
   }
 
   void descartarLoMio() => preguntar(Pregunta(
-        cambios == 1 ? 'Se pierde el punto que cambió.' : 'Se pierden los $cambios puntos que cambió.',
+        cambios == 0 ? 'Verá el recorrido como está ahora en la base.' : cambios == 1 ? 'Se pierde el punto que cambió.' : 'Se pierden los $cambios puntos que cambió.',
         'Descartar',
         'Cancelar',
         () {

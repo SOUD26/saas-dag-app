@@ -201,9 +201,9 @@ class PanelRecorridos extends StatelessWidget {
       ],
       if (x.ocupada)
         const Padding(padding: EdgeInsets.only(top: 8), child: _Boton('Guardando…', null))
-      else if (x.cambios > 0) ...[
+      else if (x.porGuardar) ...[
         if (aviso.isNotEmpty || ultimo != null) const SizedBox(height: 8),
-        dos(_Boton('Salir sin guardar', e.salirDeEditar), _Boton('Guardar', x.guardar, fuerte: true)),
+        dos(_Boton(x.borrador.dudoso ? 'Salir' : 'Salir sin guardar', e.salirDeEditar), _Boton('Guardar', x.guardar, fuerte: true)),
       ],
     ];
   }

@@ -63,6 +63,12 @@ Con el paso 3, un envío repetido, o uno cuya respuesta se perdió, termina en "
 - **Los otros tres que escriben puntos** (`public.patrol_point_locate`, `public.patrol_regenerate_code` y `private.trg_site_post_deactivate`) no toman el turno: tocan la fila, y Guardar ya las tiene tomadas. El que llega durante un Guardar espera y se aplica encima, sobre lo recién guardado. El que llegó antes cambia la marca, y Guardar lo dice. Quitar un puesto mientras alguien le pone un punto: Guardar espera, ve el puesto quitado y lo rechaza.
 - La app de siempre no manda la marca y sigue como hoy: manda lo último.
 
+**Un envío sin respuesta queda en duda, y lo sabe el borrador.** Que la base no conteste no dice si guardó. `Borrador` recuerda cada envío desde que sale hasta que la base contesta:
+- Mientras haya uno en duda, **Guardar** sigue a la vista y salir pregunta, aunque lo escrito sea igual a lo que había al abrir: lo mandado puede estar ya en la base.
+- El siguiente Guardar primero lee. Si lo que hay es uno de sus propios envíos, también una lista vacía, lo de ahora va encima de él: lo que la persona deshizo después de mandarlo se deshace también en la base. Si hay algo más, es que otra persona guardó, y se dice.
+- Un envío en duda puede entrar tarde, mientras viaja el siguiente. Antes de decir que fue otra persona, se vuelve a mirar una vez si era suyo.
+- Si la base contesta que no, ese envío no entró y deja de estar en duda.
+
 **Lo suyo no se pierde.** Cuando otra persona cambió algo, la vista lee lo nuevo y deja escoger:
 - **Poner lo mío sobre lo nuevo:** los datos que la persona cambió quedan como ella los puso, y lo demás como lo dejó la otra. Lo que ella agregó se agrega; lo que quitó, se quita. Un punto que la otra quitó queda quitado. Si ella cambió el orden, vale el suyo y lo nuevo de la otra va al final. No se guarda solo: lo ve en el mapa y toca Guardar.
 - **Descartar lo mío:** pide confirmar.
@@ -135,7 +141,8 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Encender sin haber elegido | "Elija primero cómo se marca cada punto: foto o QR." |
 | Encender sin puntos guardados | "Ponga y guarde al menos un punto antes de encender las rondas." |
 | Guardado | "Guardado. 5 puntos en Fase 1." |
-| No contestó la base | "No se guardó: la base de pruebas no respondió. Sus cambios siguen aquí; toque Guardar otra vez." |
+| No contestó la base | "No sabemos si se guardó: la base de pruebas no respondió. Lo suyo sigue aquí; toque Guardar otra vez para confirmarlo." |
+| Sale sin haberlo confirmado | "No sabemos si se guardó lo último que mandó. Para confirmarlo, siga editando y toque Guardar." Seguir editando o Salir así |
 | Otra persona cambió los puntos | "Otra persona cambió los puntos de este sitio mientras usted editaba. Lo suyo sigue aquí, sin guardar." Poner lo mío sobre lo nuevo, o Descartar lo mío |
 | Toca Descartar lo mío | "Se pierden los 5 puntos que cambió." Descartar o Cancelar |
 | Puso lo suyo sobre lo nuevo | "Revise el recorrido en el mapa y toque Guardar." Si algo suyo ya no cabe: "Quitaron Cisterna: su cambio ahí no se puede poner." |
@@ -165,16 +172,16 @@ La vista puede salir unos minutos antes que la migración en staging. En ese rat
 | C107 | Sitio de 100 m de radio y punto a 300 m del centro, sin confirmar, leído ahí: cuenta y no abre alerta. Leído a 300 m del otro lado: no cuenta | `supabase/tests/vista_editar_recorridos.sql` |
 | C108 | El mismo punto confirmado y después movido 20 m en el mapa: leído donde estaba, cuenta. Confirmado y sin mover, leído a 60 m: no cuenta, como hoy | `supabase/tests/vista_editar_recorridos.sql` |
 | C109 | Un punto sin ningún lugar se mide igual que hoy, dentro y fuera del radio del sitio | `supabase/tests/vista_editar_recorridos.sql` |
-| C110 | La marca ya no es la misma porque otro agregó, renombró, movió, ordenó, confirmó, quitó o cambió un código, y lo enviado cambia algo: no guarda nada. También si los dos empezaron con la lista vacía | `supabase/tests/vista_editar_recorridos.sql` |
+| C110 | La marca ya no es la misma porque otro agregó, renombró, movió, ordenó, confirmó, quitó, o cambió el puesto, el radio o un código, y lo enviado cambia algo: no guarda nada. También si los dos empezaron con la lista vacía | `supabase/tests/vista_editar_recorridos.sql` |
 | C111 | Dos que guardan en el mismo instante: entra uno solo, y el otro lo sabe | `supabase/tests/dos_conexiones/editar_recorrido.sh` |
 | C112 | En medio de un Guardar llega una confirmación por GPS, un código nuevo o alguien quita el puesto: ninguno se pierde, no queda un punto en un puesto quitado y ninguno espera sin fin | `supabase/tests/dos_conexiones/editar_recorrido.sh` |
 | C113 | La llamada de la app de siempre (dos parámetros, sin id en los nuevos, sin lugar): igual que hoy, y no toca el lugar | `supabase/tests/vista_editar_recorridos.sql`, `supabase/tests/rondas_contrato.sql` |
 | C114 | Administrador de la empresa, supervisor del sitio y súper admin editan. Monitoreo, supervisor de otro sitio (también si cubre monitoreo), guarda, cliente, residente y otra empresa: no leen `patrol_editor` ni guardan. Sin sesión ninguna de las dos se puede llamar | `supabase/tests/vista_editar_recorridos.sql` |
 | C115 | `site_rounds` da el lugar del mapa, y el del GPS cuando lo hay; nunca el código, a ningún rol | `supabase/tests/vista_editar_recorridos.sql` |
-| C116 | Ronda cerrada y después se mueve un punto: la ronda lo da donde estaba. Una cerrada antes de este cambio: donde está hoy, y dice que se movió | `supabase/tests/vista_editar_recorridos.sql` |
+| C116 | Ronda cerrada y después se mueve un punto: la ronda lo da donde estaba. El que solo se puso en el mapa, donde se puso. Una cerrada antes de este cambio: donde está hoy, y dice que se movió | `supabase/tests/vista_editar_recorridos.sql` |
 | C117 | Quitar uno: sale de la ronda siguiente, su QR ya no se acepta y sus lecturas siguen. Volver a ponerlo: mismo código | `supabase/tests/vista_editar_recorridos.sql` |
 | C118 | Se quitan todos los puntos con una ronda abierta, por puesto y con una sola por sitio: no se cancela; al vencer sale como no hecha, con su alerta, igual que hoy. Si queda uno, la ronda sigue. En `audit_log` queda quién los quitó y cuándo | `supabase/tests/vista_editar_recorridos.sql` |
-| C119 | Con 60 activos: agregar uno se rechaza; quitar uno y agregar otro entra; volver a poner uno quitado se rechaza | `supabase/tests/vista_editar_recorridos.sql` |
+| C119 | Con 60 activos: agregar uno se rechaza; quitar uno y agregar otro entra; volver a poner uno quitado se rechaza. Un sitio que ya tenía más de 60 puede corregir un nombre, pero no agregar | `supabase/tests/vista_editar_recorridos.sql` |
 | C120 | Módulo apagado: no guarda y lo dice | `supabase/tests/vista_editar_recorridos.sql` |
 | C121 | Queda en `audit_log` cuántos se crearon, movieron y quitaron, sin coordenadas | `supabase/tests/vista_editar_recorridos.sql` |
 | C122 | Una sola dueña para cada regla nueva | `supabase/tests/una_regla_un_dueno.sql` |
@@ -187,7 +194,7 @@ La vista puede salir unos minutos antes que la migración en staging. En ese rat
 | C129 | Un modelo con `ruta`, uno solo con `camino` y uno sin ninguno se abren, y la vigilancia de las cámaras da lo mismo que hoy | `test/vista/vista_modelo_test.dart` |
 | C130 | Pasa un minuto editando: el borrador sigue igual. Cambiar de cuenta o de empresa lo borra | `test/vista/vista_recorridos_test.dart` |
 | C131 | Cada mensaje de la tabla, en su momento, con cada rol. Ninguno manda a la app de siempre | `test/vista/vista_recorridos_test.dart` |
-| C132 | Falla al guardar: el borrador queda y Guardar otra vez sirve. Guardó y no pudo volver a leer: lo dice y no deja editar hasta leer | `test/vista/vista_recorridos_test.dart` |
+| C132 | Falla al guardar: el borrador queda, no afirma que no se guardó y Guardar otra vez sirve. Entró y se perdió la respuesta, y después la persona quitó lo que agregó, dejó un nombre como estaba o había quitado el último: Guardar sigue a la vista, salir pregunta, y al guardar la base queda como la pantalla sin culpar a otra persona. Si otra persona guardó en medio, se dice y no se guarda nada. El envío perdido entra tarde: tampoco culpa a nadie. Mientras guarda no se cambia nada. Guardó y no pudo volver a leer: lo dice, no deja editar hasta leer, y salir no pregunta | `test/vista/vista_recorridos_test.dart` |
 | C133 | Otra persona cambió los puntos: lo suyo sigue en pantalla, y descartarlo pide confirmar | `test/vista/vista_recorridos_test.dart` |
 | C134 | Foto o QR, encender y por puesto: se manda solo ese dato, al confirmarlo, y los puntos sin guardar siguen en el borrador | `test/vista/vista_recorridos_test.dart` |
 | C135 | A monitoreo y al supervisor de otro sitio no les salen los botones | `test/vista/vista_recorridos_test.dart` |

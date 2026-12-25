@@ -212,11 +212,14 @@ class VistaEstado extends ChangeNotifier {
     );
   }
 
-  /// Sale de editar. Con cambios sin guardar, pregunta.
+  /// Sale de editar. Con cambios sin guardar, o sin saber si se guardaron, pregunta.
   void salirDeEditar() {
     final x = edicion;
     if (x == null || x.ocupada) return;
-    x.cambios > 0 ? x.preguntar(Pregunta('Tiene cambios sin guardar.', 'Salir sin guardar', 'Seguir editando', _cerrarEdicion)) : _cerrarEdicion();
+    if (!x.porGuardar) return _cerrarEdicion();
+    x.preguntar(x.borrador.dudoso
+        ? Pregunta('No sabemos si se guardó lo último que mandó. Para confirmarlo, siga editando y toque Guardar.', 'Salir así', 'Seguir editando', _cerrarEdicion)
+        : Pregunta('Tiene cambios sin guardar.', 'Salir sin guardar', 'Seguir editando', _cerrarEdicion));
   }
 
   void _cerrarEdicion() {

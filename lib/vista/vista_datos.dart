@@ -428,23 +428,28 @@ class FichaVista {
   }();
 }
 
-/// La base contestó, y dijo que no: quien mira no puede ver eso.
-class SinPermiso implements Exception {
+/// La base contestó, y dijo que no: lo que se mandó no entró. Cualquier otra falla no dice si entró.
+sealed class Rechazo implements Exception {
+  const Rechazo();
+}
+
+/// Quien mira no puede ver eso.
+class SinPermiso extends Rechazo {
   const SinPermiso();
 }
 
 /// La empresa no tiene el módulo Rondas.
-class SinModulo implements Exception {
+class SinModulo extends Rechazo {
   const SinModulo();
 }
 
 /// Otra persona cambió los puntos del sitio desde que se leyeron: no se guardó nada.
-class OtraPersona implements Exception {
+class OtraPersona extends Rechazo {
   const OtraPersona();
 }
 
 /// La base no aceptó lo que se mandó, y dijo por qué. [punto]: cuál, si es de uno.
-class NoAceptado implements Exception {
+class NoAceptado extends Rechazo {
   const NoAceptado(this.porque, {this.punto});
   final String porque;
   final String? punto;
