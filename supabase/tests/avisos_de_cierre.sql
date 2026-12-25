@@ -35,10 +35,10 @@ begin
   insert into public.sites (id, company_id, name, lat, lng) values (s, co, 'Sitio Cierre', 14.6, -90.5);
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s, co);
 
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'precisión 300 m', now() - interval '30 hours') returning id into y;
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s, u_guard, 'other', gen_random_uuid(), 'orange', 'Parte del incidente', 'algo pasó', now()) returning id into o;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'precisión 300 m', now() - interval '30 hours', 'ubicacion_imprecisa') returning id into y;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s, u_guard, 'other', gen_random_uuid(), 'orange', 'Parte del incidente', 'algo pasó', now(), 'incidente') returning id into o;
 
   perform pg_temp.as_user(u_admin);
   perform public.case_close(y, 'justified', null, 'revisada por administración');
@@ -50,10 +50,10 @@ begin
   -- Desde 2026-12-18 (Isaac): un cierre justificado no le pide nada al guarda: no se le avisa.
   r := pg_temp.t(r, 'C2 cerrar un caso naranja justificado NO avisa al guarda', v is null);
 
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'vieja', now() - interval '30 hours') returning id into y;
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'reciente', now() - interval '2 hours') returning id into o;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'vieja', now() - interval '30 hours', 'ubicacion_imprecisa') returning id into y;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  values (co, s, u_guard, 'other', gen_random_uuid(), 'yellow', 'Ubicación imprecisa', 'reciente', now() - interval '2 hours', 'ubicacion_imprecisa') returning id into o;
   perform private.location_marks_tick();
   r := pg_temp.t(r, 'C3 la marca de más de 24 h se cierra sola', (select case_state from public.alerts where id = y) = 'closed'
                   and (select closed_role from public.alerts where id = y) = 'system');

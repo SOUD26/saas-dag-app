@@ -144,8 +144,8 @@ begin
   reset role;
 
   -- Rechazar.
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (c1, s1, u_guard, 'other', gen_random_uuid(), 'orange', 'Registro no aceptado: Inicio de turno', 'Motivo: teléfono no registrado')
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (c1, s1, u_guard, 'other', gen_random_uuid(), 'orange', 'Registro no aceptado: Inicio de turno', 'Motivo: teléfono no registrado', 'registro_no_aceptado')
   returning id into al4;
   perform pg_temp.as_user(u_admin);
   perform public.phone_grant_decide(al4, 'reject', 1, 'no lo conozco');

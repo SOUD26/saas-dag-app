@@ -41,12 +41,12 @@ begin
   return n;
 exception when insufficient_privilege then return 0;
 end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_ago interval)
+create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_ago interval, p_kind text)
 returns uuid language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, created_at)
-  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, now() - p_ago);
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, created_at, kind)
+  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, now() - p_ago, p_kind);
   return v;
 end $f$;
 create function pg_temp.log(p_co uuid, p_site uuid, p_author uuid, p_cat text, p_body text, p_client boolean default false)
@@ -120,15 +120,15 @@ begin
   values (g_bod, co, bodega, now(), now(), 14.7, -90.6, true, 5);
 
   -- Alertas viejas y de todo tipo (las ventanas de 48 h / 7 días ya no deben esconder nada).
-  a_vieja := pg_temp.al(co, casa, g_real, 'presence', 'red', 'Guarda sin ubicación', interval '10 days');
-  a_cerrada := pg_temp.al(co, casa, g_real, 'other', 'red', 'Incidente reportado', interval '3 days');
+  a_vieja := pg_temp.al(co, casa, g_real, 'presence', 'red', 'Guarda sin ubicación', interval '10 days', p_kind => 'sin_ubicacion');
+  a_cerrada := pg_temp.al(co, casa, g_real, 'other', 'red', 'Incidente reportado', interval '3 days', p_kind => 'incidente');
   update public.alerts set case_state = 'closed', closed_at = now() - interval '2 days',
          reviewed_at = now() - interval '2 days', review_outcome = 'justified' where id = a_cerrada;
-  a_admin := pg_temp.al(co, casa, null, 'other', 'orange', 'Supervisor sin actividad: x', interval '1 day');
+  a_admin := pg_temp.al(co, casa, null, 'other', 'orange', 'Supervisor sin actividad: x', interval '1 day', p_kind => 'supervisor_sin_actividad');
   update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true where id = a_admin;
-  a_amarilla := pg_temp.al(co, casa, null, 'works', 'yellow', 'Permiso de obra por aprobar', interval '5 days');
-  a_bodega := pg_temp.al(co, bodega, g_bod, 'presence', 'red', 'Sin señales del guarda', interval '20 minutes');
-  a_panico := pg_temp.al(co, casa, g_real, 'panic', 'red', 'PÁNICO', interval '2 hours');
+  a_amarilla := pg_temp.al(co, casa, null, 'works', 'yellow', 'Permiso de obra por aprobar', interval '5 days', p_kind => 'permiso_obra');
+  a_bodega := pg_temp.al(co, bodega, g_bod, 'presence', 'red', 'Sin señales del guarda', interval '20 minutes', p_kind => 'sin_senales');
+  a_panico := pg_temp.al(co, casa, g_real, 'panic', 'red', 'PÁNICO', interval '2 hours', p_kind => 'panic');
   update public.alerts set attend_state = 'en_camino', attend_eta = now() + interval '15 minutes', attend_since = now() where id = a_panico;
 
   -- Cuaderno del sitio: trabajo del guarda, nota del admin, línea del pánico (sistema), novedades visibles / no visibles al cliente.

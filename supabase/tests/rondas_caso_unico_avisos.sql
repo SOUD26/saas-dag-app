@@ -111,8 +111,8 @@ begin
                and dedupe_key like 'case_closed:' || (select alert_id from public.patrol_rounds where id = x4.id) || '%'));
 
   -- ===== Respuestas rápidas: solo en alertas del guarda =====
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, g, 'round', gen_random_uuid(), 'orange', 'Ronda no hecha', 'prueba') returning id into inc;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, g, 'round', gen_random_uuid(), 'orange', 'Ronda no hecha', 'prueba', 'ronda_no_hecha') returning id into inc;
   perform pg_temp.como(sup);
   perform public.alert_respond(inc, 'ack');
   r := pg_temp.t(r, 'G3 "Entendido" en una alerta que el sistema creó sobre él: NO le llega',
@@ -120,8 +120,8 @@ begin
   perform public.alert_respond(inc, 'text', 'Despiértese y haga la ronda');
   r := pg_temp.t(r, 'G4 un mensaje escrito para él: SÍ le llega',
      exists (select 1 from public.push_outbox where user_id = g and dedupe_key like 'alert_resp:' || inc || ':text:%'));
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, g, 'other', gen_random_uuid(), 'orange', 'Incidente reportado', 'Ruido en bodega') returning id into inc;
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, g, 'other', gen_random_uuid(), 'orange', 'Incidente reportado', 'Ruido en bodega', 'incidente') returning id into inc;
   perform public.alert_respond(inc, 'on_way', null, now() + interval '15 minutes');
   r := pg_temp.t(r, 'G5 "Voy en camino" en el incidente que él reportó: SÍ le llega',
      exists (select 1 from public.push_outbox where user_id = g and dedupe_key like 'alert_resp:' || inc || ':on_way:%'));

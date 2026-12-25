@@ -27,10 +27,10 @@ begin
     (co, g, s, 'random_check', 'face', true, false, null, now() - interval '4 hours'),
     (co, g, s, 'random_check', 'face', true, false, null, now() - interval '6 hours');
   -- 2 alertas en el turno y 1 de antes (la verificación marcada abre una 3.ª, ahora mismo)
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at) values
-    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A1', 'prueba', now() - interval '2 hours'),
-    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A2', 'prueba', now() - interval '1 hour'),
-    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A0', 'prueba', now() - interval '5 hours');
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind) values
+    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A1', 'prueba', now() - interval '2 hours', 'otro'),
+    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A2', 'prueba', now() - interval '1 hour', 'otro'),
+    (co, s, g, 'other', gen_random_uuid(), 'yellow', 'A0', 'prueba', now() - interval '5 hours', 'otro');
 
   -- 1 admin de la empresa: mismos números que la vista vieja (checks 3; flags = mayor entre 1 verificación marcada y 3 alertas)
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
