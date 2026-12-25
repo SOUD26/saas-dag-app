@@ -2,9 +2,10 @@
 -- Variable (psql -v): accion = prender | vigilante | apagar | igual
 --   prender    para una prueba: todos menos `cron-watch` (el que le escribe al vigilante externo).
 --   vigilante  como prender, y además `cron-watch`. Solo lo usa el flujo vigilante-prueba.
---   apagar     al terminar: solo quedan los diarios (limpiezas de madrugada, casi no gastan).
+--   apagar     al terminar: solo quedan los diarios (limpiezas de madrugada, casi no gastan) y `demo-viva`.
 --   igual      repone lo último que se pidió. Va tras migrar: una migración vuelve a crear relojes prendidos.
 -- Sin nada pedido (staging nuevo) = apagados.
+-- `demo-viva` (supabase/staging/demo-viva.sql) no se apaga: mueve solo los cuatro puestos inventados de la empresa Demo.
 \set ON_ERROR_STOP on
 set statement_timeout = '90s';
 set client_min_messages = warning;
@@ -36,6 +37,7 @@ begin
   perform cron.alter_job(q.jobid, active := q.prendido)
      from (select j.jobid, j.active,
                   case when j.jobname = 'staging-relojes' then true              -- este mismo: nunca se apaga
+                       when j.jobname = 'demo-viva' then true                    -- la empresa Demo se mira a cualquier hora
                        when j.schedule ~ '^\d+ \d+ \* \* \*$' then true          -- diario
                        when j.jobname = 'cron-watch' then v_modo = 'vigilante'
                        else v_modo <> 'apagar' end as prendido

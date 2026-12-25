@@ -90,6 +90,7 @@ void main() {
         'lib/screens/admin/sites_view.dart': (1, 'motivo del nivel "Sin actualizar" en la tarjeta del sitio'),
         'lib/screens/sites/site_detail.dart': (1, 'título del nivel "Sin actualizar"; la franja va arriba'),
         'lib/screens/sites/photo_reports.dart': (1, 'renglón de la tarjeta; la franja va al lado'),
+        'lib/vista/vista_mapa.dart': (1, 'letrero dentro de la escena 3D, por qué su maqueta está vacía; la franja va en la ficha'),
         'lib/screens/sites/alert_chat.dart': (2, 'una foto que no abre, dentro de un caso que sí cargó'),
         'lib/screens/sites/case_panel.dart': (2, 'una foto que no abre, dentro de un caso que sí cargó'),
       },

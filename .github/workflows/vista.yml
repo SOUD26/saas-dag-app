@@ -1,0 +1,146 @@
+name: vista
+
+# Vista de prueba, solo para mirar, sobre STAGING (docs/disenos/vista-de-prueba.md). Aparte de build.yml: nadie espera a este
+# flujo, así que su falla no atrasa la web, el APK ni las migraciones. No migra ni escribe en ninguna base.
+#   - PR que toca la vista: compila, la recorre con los datos de ejemplo y guarda las capturas. Sin secretos y sin publicar.
+#   - app-login: lo mismo y, si todo pasa, publica en su propia dirección, https://saas-dag-vista.pages.dev
+on:
+  pull_request:
+    paths:
+      # Solo la vista: un rojo aquí no puede frenar un arreglo de pánico o turnos que toque el resto de lib/.
+      - 'lib/vista/**'
+      - 'lib/main_vista.dart'
+      - 'vista_web/**'
+      - 'test/vista/**'
+      - 'e2e/vista*.js'
+      - 'ci/vista.sh'
+      - '.github/workflows/vista.yml'
+  push:
+    branches: [app-login]
+    paths: # aquí sí todo lo que entra en la página: se vuelve a publicar con lo que cambió
+      - 'lib/**'
+      - 'vista_web/**'
+      - 'test/vista/**'
+      - 'e2e/vista*.js'
+      - 'e2e/package*.json'
+      - 'vista_android/**'
+      - 'ci/vista-apk.sh'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'ci/vista.sh'
+      - '.github/workflows/vista.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vista-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Aparte y sin instalar nada de internet: aquí se abre la llave con que se firma la app real. Pesa menos de 100 kB. Con la llave de
+  # la empresa, cada versión se instala encima de la anterior.
+  apk:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Armar y firmar el APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VERSION: ${{ github.run_number }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "::error::Falta la llave de firma: no se publica la vista."; exit 1; fi
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vista.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          ./ci/vista-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vista-apk-firmado
+          path: build/vista-de-prueba.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  vista:
+    needs: apk # en un PR no corre, y eso no frena esto
+    if: ${{ !cancelled() && needs.apk.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Dependencias
+        run: |
+          flutter pub get
+          cd e2e
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Compilar
+        env:
+          VISTA_KEY: ${{ github.event_name == 'push' && secrets.STAGING_SUPABASE_ANON_KEY || '' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$VISTA_KEY" ]; then
+            echo "::error::Falta STAGING_SUPABASE_ANON_KEY: la vista se publicaría sin poder entrar a la base de pruebas."; exit 1
+          fi
+          ./ci/vista.sh
+
+      - name: Recorrerla con los datos de ejemplo
+        run: node e2e/vista.js capturas-vista
+
+      - name: Guardar capturas
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vista-capturas-${{ github.run_number }}
+          path: capturas-vista
+          retention-days: 3
+          if-no-files-found: ignore
+
+      # Va con la página, en /descargas/vista-de-prueba.apk.
+      - name: Traer el APK ya firmado
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: vista-apk-firmado
+          path: build/vista/descargas
+
+      - name: Publicar en su propia dirección
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+        run: |
+          set -o pipefail
+          ocultar() { sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g'; }
+          # Ya existe desde la primera vez: crear otra vez responde error y no importa. Si de verdad faltara, falla el siguiente.
+          npx --yes wrangler@3 pages project create saas-dag-vista --production-branch main 2>&1 | ocultar || true
+          npx --yes wrangler@3 pages deploy build/vista --project-name saas-dag-vista --branch main 2>&1 | ocultar
+
+      - name: Comprobar que el APK se puede bajar
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        run: |
+          for i in $(seq 1 20); do
+            TIPO="$(curl -fsSL -o /tmp/bajado.apk -w '%{content_type}' https://saas-dag-vista.pages.dev/descargas/vista-de-prueba.apk || true)"
+            if cmp -s /tmp/bajado.apk build/vista/descargas/vista-de-prueba.apk && [ "$TIPO" = application/vnd.android.package-archive ]; then
+              echo "Se baja el que se acaba de publicar."; exit 0
+            fi
+            sleep 6 # la dirección tarda unos segundos en cambiar a lo recién publicado
+          done
+          echo "::error::En dos minutos, /descargas/vista-de-prueba.apk no es el que se publicó (tipo: $TIPO)."; exit 1

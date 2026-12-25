@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../supabase.dart';
 import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
+import 'shift_day.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
@@ -272,20 +273,26 @@ const kShiftHistoryDays = 30;
 /// Tope de turnos que trae una consulta del historial; si se llega, la pantalla lo dice (nunca se corta en silencio).
 const kShiftHistoryLimit = 500;
 
-/// Turnos ya pasados (antes de [before]), del más reciente al más viejo. El panel solo carga hoy y próximos;
-/// esto se pide al abrir el Historial o la ficha de un guarda. [companyId] acota al súper administrador a la
-/// empresa que está mirando (a los demás ya los acota la base).
-/// Desde [from] (sin él, los últimos [kShiftHistoryDays] días).
-Future<List<AShift>> loadShiftLog({required DateTime before, DateTime? from, String? companyId, String? guardId}) async {
-  var q = supabase
-      .from('shift_log')
-      .select(kShiftLogCols)
-      .gte('starts_at', (from ?? before.subtract(const Duration(days: kShiftHistoryDays))).toIso8601String())
-      .lt('starts_at', before.toIso8601String());
+/// Turnos de días pasados, del más reciente al más viejo (los que terminaron en los últimos [kShiftHistoryDays] días).
+/// El panel solo carga hoy y próximos; esto se pide al abrir el Historial o la ficha de un guarda. [companyId] acota
+/// al súper administrador a la empresa que está mirando (a los demás ya los acota la base).
+Future<List<AShift>> loadPastShifts({String? companyId, String? guardId}) async {
+  var q = ShiftDay.today().onlyPast(supabase.from('shift_log').select(kShiftLogCols), days: kShiftHistoryDays);
   if (companyId != null) q = q.eq('company_id', companyId);
   if (guardId != null) q = q.eq('guard_id', guardId);
   final rows = await q.order('starts_at', ascending: false).limit(kShiftHistoryLimit);
   return [for (final r in rows) AShift.fromRow(r)];
+}
+
+/// Turnos de hoy en adelante (hasta 30 días), del más cercano al más lejano: si son más que el tope [kMaxRows], lo que
+/// falta es lo lejano, nunca el turno en marcha.
+Future<List<Map<String, dynamic>>> loadShiftsFromToday({String? companyId, String? guardId}) {
+  var q = ShiftDay.today()
+      .onlyFromToday(supabase.from('shift_log').select(kShiftLogCols))
+      .lte('starts_at', DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String());
+  if (companyId != null) q = q.eq('company_id', companyId);
+  if (guardId != null) q = q.eq('guard_id', guardId);
+  return runOnce(q.order('starts_at', ascending: true).limit(kMaxRows));
 }
 
 /// Persona de la empresa (cualquier rol menos súper admin) para el panel de accesos.
@@ -385,6 +392,16 @@ enum AdminPart {
   final String label;
 }
 
+/// Lo que le falta a un sitio: sale contado en el Panel y, al tocar la tarjeta, Sitios muestra solo esos.
+enum SiteGap {
+  guards('sin guardas'),
+  supervisor('sin supervisor'),
+  check('ningún guarda verificó en turnos de hoy');
+
+  const SiteGap(this.label);
+  final String label;
+}
+
 class AdminData {
   AdminData({
     required this.companyId,
@@ -396,6 +413,7 @@ class AdminData {
     this.companies = const [],
     this.isSuper = false,
     this.shifts = const [],
+    this.moreShifts = false,
     this.stale = const {},
     DateTime? loadedAt,
     this.staff = const [],
@@ -470,8 +488,11 @@ class AdminData {
     return null;
   }
 
-  /// Turnos de los últimos 30 días y los próximos 30 (con su resultado).
+  /// Turnos de hoy y los próximos 30 días (con su resultado), del más cercano al más lejano.
   final List<AShift> shifts;
+
+  /// La consulta llegó al tope: hay turnos más lejanos que no vinieron y la lista lo dice.
+  final bool moreShifts;
 
   /// Hora de esta carga.
   final DateTime loadedAt;
@@ -549,22 +570,48 @@ class AdminData {
   int flagCount(String guardId) =>
       verifs.where((v) => v.flagged && v.guardId == guardId).length;
 
-  Set<String> get verifiedTodayGuards {
-    final t = todayStartUtc();
-    return {
-      for (final v in verifs)
-        if (v.guardId != null && !v.createdAt.isBefore(t)) v.guardId!,
-    };
-  }
+  /// Turnos de hoy en adelante, no cancelados, a los que su guarda ya llegó. La llegada la dice la base.
+  Iterable<AShift> _arrivedFromToday(ShiftDay day) =>
+      shifts.where((x) => !x.cancelled && x.arrivedAt != null && day.isFromToday(x));
 
-  List<ASite> get sitesWithoutCheckToday {
-    final t = todayStartUtc();
+  /// Guardas verificados en turnos de hoy: quien se verificó hoy y quien ya llegó a un turno de hoy en adelante, siga
+  /// en marcha o haya terminado (el de noche se verificó ayer y no por eso deja de contar a medianoche).
+  Set<String> verifiedGuards(ShiftDay day) => {
+        for (final v in verifs)
+          if (v.guardId != null && !v.createdAt.isBefore(day.dayStart)) v.guardId!,
+        for (final x in _arrivedFromToday(day)) x.guardId,
+      };
+  Set<String> get verifiedTodayGuards => verifiedGuards(ShiftDay.today());
+
+  /// Sitios donde ningún guarda verificó en turnos de hoy, con la misma cuenta.
+  List<ASite> sitesWithoutCheck(ShiftDay day) {
     final covered = {
       for (final v in verifs)
-        if (v.siteId != null && !v.createdAt.isBefore(t)) v.siteId!,
+        if (v.siteId != null && !v.createdAt.isBefore(day.dayStart)) v.siteId!,
+      for (final x in _arrivedFromToday(day)) x.siteId,
     };
     return sites.where((s) => s.active && s.approved && !covered.contains(s.id)).toList();
   }
+
+  /// Sitios activos con un faltante, y si se sabe con certeza. Única respuesta para el Panel y para la lista de Sitios.
+  /// Lo que se alcanzó a ver se cuenta; una lista vacía solo quiere decir "ninguno" cuando [known] es verdadero.
+  ({List<ASite> sites, bool known}) sitesMissing(SiteGap gap) {
+    final live = sites.where((s) => s.active && s.approved);
+    switch (gap) {
+      case SiteGap.guards:
+        return (sites: live.where((s) => guardsAt(s.id).isEmpty).toList(), known: true);
+      case SiteGap.supervisor:
+        final covered = {for (final v in supAssign.values) ...v};
+        final seen = partAt(AdminPart.supervisors) != null;
+        final out = seen ? live.where((s) => !covered.contains(s.id)).toList() : const <ASite>[];
+        return (sites: out, known: out.isNotEmpty || fresh(AdminPart.supervisors));
+      case SiteGap.check:
+        return (sites: checksKnown ? sitesWithoutCheck(ShiftDay.today()) : const [], known: checksKnown);
+    }
+  }
+
+  /// Sin los turnos no se sabe quién sigue desde anoche: "nadie verificó" sería falso.
+  bool get checksKnown => fresh(AdminPart.shifts);
 
   int pendingAt(String siteId) => pendingAlertsAt(siteId);
 
@@ -611,7 +658,6 @@ double? _num(dynamic v) => v == null ? null : (v as num).toDouble();
 Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) async {
   final uid = supabase.auth.currentUser!.id;
   final since = DateTime.now().toUtc().subtract(const Duration(days: 7));
-  final nowUtc = DateTime.now().toUtc();
 
   // Todas las consultas del panel salen a la vez y UNA sola vez (ver runOnce): las que no dependen de la empresa
   // arrancan ya, mientras se averigua quién entró. Las tres opcionales no tumban el panel si fallan.
@@ -654,15 +700,6 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .order('created_at', ascending: false)
       .limit(1000));
-  final shiftF = loadPart(runOnce(supabase
-      .from('shift_log')
-      .select(
-          kShiftLogCols)
-      // Solo hoy y próximos: el Historial y la bitácora de cada guarda se piden al abrirlos (loadShiftLog).
-      .gte('starts_at', todayStartUtc().toIso8601String())
-      .lte('starts_at', nowUtc.add(const Duration(days: 30)).toIso8601String())
-      .order('starts_at', ascending: false)
-      .limit(2000)));
   // Estas y los turnos son opcionales: si fallan (p. ej. los turnos se pasan de tiempo), el panel y las alertas
   // cargan igual y se dice cuál es vieja (AdminData.stale).
   final supF = loadPart(runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)));
@@ -688,6 +725,9 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
     }
     return (isSuper: isSuper, cid: cid, companies: companies);
   }();
+  // Solo hoy y próximos: el Historial y la bitácora de cada guarda se piden al abrirlos (loadPastShifts). Espera a saber
+  // la empresa porque con ella la base usa el índice y para al llegar al tope: con 3.600 turnos, 1 s en vez de 4.
+  final shiftF = loadPart(whoF.then((w) => loadShiftsFromToday(companyId: w.cid)));
   final docF = loadPart(whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)));
 
   // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
@@ -720,7 +760,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
   final guardRows = guardRowsAll.where(mine).toList();
   final guardIds = {for (final r in guardRows) r['id'] as String};
   final siteIds = {for (final r in siteRows) r['id'] as String};
-  final shiftRows = shiftPart.or(const []).where(mine).toList();
+  final shiftRows = shiftPart.or(const []);
 
   final assign = <String, Set<String>>{};
   for (final r in assignRows) {
@@ -873,6 +913,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       if (!shiftPart.ok) AdminPart.shifts: seen?.partAt(AdminPart.shifts),
     },
     shifts: shiftPart.ok ? [for (final r in shiftRows) AShift.fromRow(r)] : seen?.shifts ?? const [],
+    moreShifts: shiftPart.ok ? shiftRows.length >= kMaxRows : seen?.moreShifts ?? false,
     verifs: [
       for (final r in verifRows.where((r) => !isSuper || siteIds.contains(r['site_id'])))
         AVerif(

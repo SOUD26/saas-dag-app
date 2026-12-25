@@ -8,6 +8,7 @@ import 'admin_data.dart';
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'shift_entry_scans.dart';
+import 'shift_day.dart';
 import 'shift_face_photo.dart';
 import '../sites/close_duty.dart' show ShiftClosureSection;
 import '../supervisor/shift_cover.dart';
@@ -78,6 +79,10 @@ String _dayTitle(DateTime t) {
   return '${_weekdays[l.weekday - 1]} ${fmtDay(t)}';
 }
 
+/// "jue 24/12 18:00 → vie 25/12 06:00".
+String _daysAndHours(AShift x) =>
+    '${_dayTitle(x.startsAt)} ${fmtTime(x.startsAt)} → ${_dayTitle(x.endsAt)} ${fmtTime(x.endsAt)}';
+
 // ───────────────────────── Pestaña Turnos ─────────────────────────
 
 class ShiftsView extends StatefulWidget {
@@ -89,10 +94,10 @@ class ShiftsView extends StatefulWidget {
   State<ShiftsView> createState() => _ShiftsViewState();
 }
 
-/// "Hoy y próximos" solo lleva lo que sigue en pie: turnos de hoy en adelante que NO se cancelaron.
-/// Los cancelados y los de días pasados van en "Historial" (no se borra nada). Antes los cancelados de hoy
-/// llenaban la lista y el turno que importa quedaba al fondo, fuera de la vista.
-bool shiftIsUpcoming(AShift x, DateTime todayStart) => !x.cancelled && !x.startsAt.isBefore(todayStart);
+/// Une lo que trajo el panel con lo que se pidió aparte, sin repetir un turno: si la medianoche pasó entre una carga y
+/// la otra, el mismo turno viene en las dos (vale la fila más nueva, la de [later]).
+List<AShift> _joined(List<AShift> first, List<AShift> later) =>
+    {for (final x in [...first, ...later]) x.id: x}.values.toList();
 
 class _ShiftsViewState extends State<ShiftsView> {
   bool _upcoming = true;
@@ -107,7 +112,7 @@ class _ShiftsViewState extends State<ShiftsView> {
     _histAsked = true;
     final req = ++_histReq;
     try {
-      final h = await loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId);
+      final h = await loadPastShifts(companyId: widget.d.companyId);
       if (!mounted || req != _histReq) return;
       setState(() {
         _history = h;
@@ -142,7 +147,7 @@ class _ShiftsViewState extends State<ShiftsView> {
     if (_upcoming) return _page(context, d.shifts, good: d.fresh(AdminPart.shifts));
     return _page(
       context,
-      [...d.shifts, ..._history],
+      _joined(d.shifts, _history),
       good: d.fresh(AdminPart.shifts) && _histState.good,
       history: true,
     );
@@ -150,9 +155,10 @@ class _ShiftsViewState extends State<ShiftsView> {
 
   Widget _page(BuildContext context, List<AShift> all, {required bool good, bool history = false}) {
     final d = widget.d;
-    final t0 = todayStartUtc();
+    final day = ShiftDay.today();
     final list = all
-        .where((x) => shiftIsUpcoming(x, t0) == _upcoming)
+        // Los cancelados y los de días pasados van en "Historial" (no se borra nada).
+        .where((x) => (day.isFromToday(x) && !x.cancelled) == _upcoming)
         .toList()
       ..sort((a, b) => _upcoming
           ? a.startsAt.compareTo(b.startsAt)
@@ -223,19 +229,28 @@ class _ShiftsViewState extends State<ShiftsView> {
     } else {
       String? lastDay;
       for (final x in list) {
-        final day = _dayTitle(x.startsAt);
-        if (day != lastDay) {
-          lastDay = day;
+        final earlier = _upcoming && day.startedEarlier(x);
+        final title = earlier ? 'Empezaron antes de hoy' : _dayTitle(x.startsAt);
+        if (title != lastDay) {
+          lastDay = title;
           children.add(Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 6),
-            child: Text(day,
+            child: Text(title,
                 style: const TextStyle(
                     fontWeight: FontWeight.w800, color: AppColors.navy)),
           ));
         }
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: ShiftTile(d: d, x: x, reload: _reload),
+          child: ShiftTile(d: d, x: x, reload: _reload, bothDays: earlier),
+        ));
+      }
+      if (_upcoming && d.moreShifts) {
+        children.add(const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+              'Hay más turnos cargados. Aquí ve los más próximos; los más lejanos aparecen al acercarse su fecha.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13)),
         ));
       }
       if (history && _history.length >= kShiftHistoryLimit) {
@@ -261,11 +276,15 @@ class ShiftTile extends StatelessWidget {
     required this.x,
     required this.reload,
     this.showGuard = true,
+    this.bothDays = false,
   });
   final AdminData d;
   final AShift x;
   final Reload reload;
   final bool showGuard;
+
+  /// Dice el día en que empezó y el día en que termina (turno que viene de un día anterior).
+  final bool bothDays;
 
   @override
   Widget build(BuildContext context) {
@@ -289,7 +308,7 @@ class ShiftTile extends StatelessWidget {
                 ),
                 Text(
                   showGuard
-                      ? '${_hours(x)} · ${d.siteName(x.siteId)}${x.doubleShift ? ' · Turno doble' : ''}'
+                      ? '${bothDays ? _daysAndHours(x) : _hours(x)} · ${d.siteName(x.siteId)}${x.doubleShift ? ' · Turno doble' : ''}'
                       : '${_dayTitle(x.startsAt)} · ${_hours(x)}${x.doubleShift ? ' · Turno doble' : ''}',
                   style: const TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
@@ -353,12 +372,10 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
 
   Future<void> _loadToday() async {
     try {
-      // La bitácora solo muestra los que ya empezaron.
-      final t = await loadShiftLog(
-          from: todayStartUtc(), before: DateTime.now().toUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+      final t = await loadShiftsFromToday(companyId: widget.d.companyId, guardId: widget.guardId);
       if (!mounted) return;
       setState(() {
-        _today = t;
+        _today = [for (final r in t) AShift.fromRow(r)];
         _todayState.ok();
       });
     } catch (_) {
@@ -368,7 +385,7 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
 
   Future<void> _load() async {
     try {
-      final h = await loadShiftLog(before: todayStartUtc(), companyId: widget.d.companyId, guardId: widget.guardId);
+      final h = await loadPastShifts(companyId: widget.d.companyId, guardId: widget.guardId);
       if (!mounted) return;
       setState(() {
         _history = h;
@@ -397,8 +414,8 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
   Widget _body(BuildContext context, List<AShift> history) {
     final d = widget.d;
     final now = DateTime.now().toUtc();
-    // Los de hoy vienen con el panel; los de días pasados, de la consulta de arriba.
-    final past = [..._today, ...history]
+    // Los de hoy vienen con el panel; los de días pasados, de la consulta de arriba. Solo los que ya empezaron.
+    final past = _joined(_today, history)
         .where((x) => !x.cancelled && x.startsAt.isBefore(now))
         .toList()
       ..sort((a, b) => b.startsAt.compareTo(a.startsAt));

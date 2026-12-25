@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Una maqueta: base blanca, dos edificios y el punto de un guarda. Nada del escudo de la app real. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#C9D3DE" android:pathData="M54,82 L26,68 L26,64 L54,50 L82,64 L82,68 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54,78 L26,64 L54,50 L82,64 Z" />
+    <path android:fillColor="#8E9BAC" android:pathData="M50,34 L62,40 L62,63 L50,69 Z" />
+    <path android:fillColor="#B9C5D2" android:pathData="M38,40 L50,46 L50,69 L38,63 Z" />
+    <path android:fillColor="#E9EEF4" android:pathData="M50,34 L62,40 L50,46 L38,40 Z" />
+    <path android:fillColor="#8E9BAC" android:pathData="M50,46 L62,40 L62,63 L50,69 Z" />
+    <path android:fillColor="#1F8A4C" android:pathData="M69,59 m-5,0 a5,3 0 1,0 10,0 a5,3 0 1,0 -10,0" />
+    <path android:fillColor="#7C5CFC" android:pathData="M66.5,50 h5 v9 h-5 Z M69,46.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+</vector>

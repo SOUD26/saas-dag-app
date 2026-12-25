@@ -1,0 +1,500 @@
+import 'dart:async';
+import 'dart:ui' show Color;
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../auth/session_guard.dart';
+import '../models/profile.dart';
+import '../screens/supervisor/site_board.dart';
+import '../supabase.dart';
+import '../util/clock.dart';
+import '../util/run_once.dart';
+import '../widgets/load_state.dart' show PartResult, loadPart;
+import 'muestra.dart';
+import 'solo_mirar.dart';
+
+// Lo único de la vista de prueba que habla con el servidor o conoce los nombres de sus campos. Si una respuesta cambia, se
+// corrige aquí y en ningún otro archivo de `lib/vista/` (docs/disenos/vista-de-prueba.md, punto 3).
+//
+// No decide nada: el color y la palabra del sitio son de `SiteLevels`; quién está, quién cubre y quién va, del servidor.
+
+typedef Fila = Map<String, dynamic>;
+
+DateTime? _hora(Object? v) => DateTime.tryParse('${v ?? ''}')?.toLocal();
+double? _num(Object? v) => (v as num?)?.toDouble();
+List<Fila> _filas(Object? v) => [for (final x in (v as List? ?? const [])) Fila.from(x as Map)];
+
+/// Quién entró.
+class Quien {
+  const Quien({required this.nombre, required this.rol, required this.activo, this.empresa});
+
+  final String nombre;
+  final AppRole? rol;
+  final bool activo;
+  final Empresa? empresa; // nula en el súper admin
+
+  bool get esSuper => rol == AppRole.superAdmin;
+
+  /// A monitoreo la base no le da quién va en camino ni los puntos de ronda.
+  bool get esMonitoreo => rol == AppRole.monitoreo;
+  bool get puedeMirar =>
+      const {AppRole.superAdmin, AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(rol);
+
+  /// Sin ficha, desactivada o con la empresa desactivada (en los tres casos la base no le da nada).
+  static Quien? deFila(Fila? f) {
+    if (f == null) return null;
+    final rol = parseRole(f['role'] as String?);
+    final e = f['companies'] as Map?;
+    return Quien(
+      nombre: (f['full_name'] as String?) ?? '',
+      rol: rol,
+      activo: f['active'] == true && (rol == AppRole.superAdmin || (e != null && e['active'] == true)),
+      empresa: e == null ? null : Empresa.deFila({...e, 'id': f['company_id']}),
+    );
+  }
+}
+
+class Empresa {
+  const Empresa({required this.id, required this.nombre, this.formatoHora});
+  factory Empresa.deFila(Fila f) =>
+      Empresa(id: '${f['id']}', nombre: (f['name'] as String?) ?? 'Empresa', formatoHora: f['time_format'] as String?);
+  final String id;
+  final String nombre;
+  final String? formatoHora;
+}
+
+/// Un guarda de turno, tal como lo da `supervisor_overview`.
+class GuardaVista {
+  GuardaVista(this._f);
+  final Fila _f;
+  Map get _turno => (_f['duty'] as Map?)?['shift'] as Map? ?? const {};
+  Map get _relevo => (_f['duty'] as Map?)?['relief'] as Map? ?? const {};
+  Map? get _cubre => (_f['duty'] as Map?)?['covering'] as Map?;
+
+  String get id => '${_f['guard_id']}';
+  String get nombre => (_f['name'] as String?) ?? 'Guarda';
+  String get puesto => (_f['post'] as String?) ?? 'Puesto';
+  DateTime? get desde => _hora(_f['since']);
+  DateTime? get turnoEmpieza => _hora(_turno['starts_at']);
+  DateTime? get turnoTermina => _hora(_turno['ends_at']);
+  String? get relevo => _relevo['name'] as String?;
+  DateTime? get relevoEmpieza => _hora(_relevo['starts_at']);
+  bool get cubriendo => _cubre != null;
+  String? get cubreA => _cubre?['for_name'] as String?;
+}
+
+/// Un sitio con lo que el servidor contesta de él.
+class SitioVista {
+  SitioVista(this._f, {Fila? lugar})
+      : _lugar = lugar,
+        lat = _num(lugar?['lat']),
+        lng = _num(lugar?['lng']),
+        radio = _num(lugar?['radius_m']) ?? 100;
+
+  final Fila _f;
+  final Fila? _lugar;
+  final double? lat;
+  final double? lng;
+  final double radio;
+
+  String get id => '${_f['id']}';
+  String get nombre => (_f['name'] as String?) ?? 'Sitio';
+  String? get direccion => _f['address'] as String?;
+  bool get enMapa => lat != null && lng != null;
+
+  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos hay, en corto:
+  /// en el teléfono el letrero no puede ser más ancho que su sitio.
+  /// Un sitio sin confirmar dice eso y nada más.
+  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel != SiteLevel.ok ? palabra : guardas.isEmpty ? cuantos : '${guardas.length} de turno');
+
+  int get alertas => (_f['pending_alerts'] as num?)?.toInt() ?? 0;
+  String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}';
+
+  /// Nunca "de cuántos": el servidor manda los puestos, no los guardas que hacen falta, y un puesto puede pedir dos.
+  String get cuantos => guardas.isEmpty ? 'Nadie de turno' : '${guardas.length} guarda${guardas.length == 1 ? '' : 's'} de turno';
+
+  SiteLevel get nivel => SiteLevels.of(_f);
+  String get palabra => SiteLevels.word(nivel);
+  String get detalle => SiteLevels.label(_f, nivel);
+  Color get color => SiteLevels.colors(nivel).$1;
+  Color get fondo => SiteLevels.colors(nivel).$2;
+
+  int get puestos => (_f['posts'] as num?)?.toInt() ?? 0;
+  late final List<GuardaVista> guardas = [for (final g in _filas(_f['on_duty'])) GuardaVista(g)];
+
+  String? get proximo => (_f['next_shift'] as Map?)?['name'] as String?;
+  DateTime? get proximoEmpieza => _hora((_f['next_shift'] as Map?)?['starts_at']);
+
+  Map? get _llegada => _f['punctuality'] as Map?;
+
+  /// La línea de llegada que ya usa la app (`PunctualityLine`). Sin la de "en camino": esa trae un solo nombre, y quién va
+  /// lo dice [FichaVista.enCamino].
+  Map? get llegada => const {'covered_way', 'covered'}.contains(_llegada?['status']) ? null : _llegada;
+
+  /// Alguien cubre y ya está (nulo si no, o si todavía va en camino).
+  String? get cubre => _llegada?['status'] == 'covered' ? (_llegada?['covered_by'] as String?) ?? 'otra persona' : null;
+  DateTime? get cubreDesde => _hora(_llegada?['cover_arrived_at'] ?? _llegada?['covered_from']);
+
+  static int comparar(SitioVista a, SitioVista b) => SiteLevels.compare(a._f, b._f);
+}
+
+/// Último reporte del teléfono de un guarda (`site_guard_presence`, hasta 24 h). Siempre en pasado y con su hora: la vista no
+/// decide cuánto es "reciente".
+class ReporteVista {
+  ReporteVista(this._f);
+  final Fila _f;
+  String get guardaId => '${_f['guard_id']}';
+
+  String get texto {
+    final a = _hora(_f['seen_at']);
+    final m = (_f['distance_m'] as num?)?.round();
+    final donde = switch (_f['inside_site']) {
+      true => 'dentro del sitio${m == null ? '' : ', a $m m del centro'}',
+      false => 'fuera del sitio${m == null ? '' : ', a $m m del centro'}',
+      _ => 'sin ubicación',
+    };
+    return 'Último reporte ${a == null ? '' : fmtWhen(a)}: $donde.';
+  }
+
+  static const sinReporte = 'Sin reportes en las últimas 24 horas.';
+}
+
+/// Alguien que va en camino a un puesto (`relief_status`, lista `going`).
+class EnCaminoVista {
+  EnCaminoVista(this.puesto, this._f);
+  final String puesto;
+  final Fila _f;
+  String get nombre => (_f['name'] as String?) ?? 'Alguien';
+  bool get tarde => _f['late'] == true;
+  DateTime? get llega => _hora(_f['eta']);
+}
+
+/// Punto de ronda, o lectura de su QR: lo único con una coordenada propia dentro del sitio.
+class PuntoVista {
+  PuntoVista({required this.nombre, required this.lat, required this.lng, this.leido, this.guardaId});
+  final String nombre;
+  final double lat;
+  final double lng;
+  final DateTime? leido;
+  final String? guardaId;
+}
+
+class FichaVista {
+  FichaVista({this.reportes = const {}, this.enCamino = const [], this.puntos = const [], this.leidas = const []});
+  final Map<String, ReporteVista> reportes;
+  final List<EnCaminoVista> enCamino;
+  final List<PuntoVista> puntos;
+
+  /// Las lecturas de QR de 24 h, de la más nueva a la más vieja.
+  final List<PuntoVista> leidas;
+  List<PuntoVista> leidasDe(String guarda) => [for (final l in leidas) if (l.guardaId == guarda) l];
+
+  /// La última de cada guarda.
+  late final List<PuntoVista> lecturas = () {
+    final vistos = <String?>{};
+    return [for (final l in leidas) if (vistos.add(l.guardaId)) l];
+  }();
+}
+
+/// Lo que contesta el servidor, sin tocar. Lo da staging ([ServidorVista]) o los datos de ejemplo (`ejemplo.dart`), con la
+/// misma forma: de ahí en adelante todo pasa por el mismo código.
+abstract class FuenteVista {
+  Future<Fila?> quien();
+  Future<List<Fila>> empresas();
+
+  /// Los sitios con sus avisos ya unidos ([loadSiteBoard]).
+  Future<({List<Fila> sites, bool complete})> tablero();
+  Future<List<Fila>> lugares(String? empresa);
+  Future<List<Fila>> reportes(String sitio);
+  Future<List<Fila>> relevos(String sitio);
+  Future<List<Fila>> puntos(String sitio);
+  Future<List<Fila>> lecturas(String sitio);
+
+  /// Lo que la base todavía no guarda. Solo el ejemplo lo trae.
+  MuestraVista? get muestra;
+}
+
+/// Lee una fuente y la convierte en lo que pinta la vista.
+class VistaDatos {
+  VistaDatos(this.fuente);
+  final FuenteVista fuente;
+
+  Future<Quien?> quien() async => Quien.deFila(await fuente.quien());
+  Future<List<Empresa>> empresas() async => [for (final f in await fuente.empresas()) Empresa.deFila(f)];
+
+  /// La lista sale SOLO de `supervisor_overview`: `sites` agrega la coordenada y la empresa a los que vinieron ahí, nunca suma
+  /// uno. Si esa parte falla quedan las coordenadas de [antes]. [empresa]: la que eligió el súper admin, que recibe los sitios de todas.
+  Future<({List<SitioVista> sitios, bool completo, bool conLugares})> sitios({String? empresa, List<SitioVista> antes = const []}) async {
+    final lugaresF = loadPart(fuente.lugares(empresa));
+    final t = await fuente.tablero();
+    final lugares = await lugaresF;
+    // Sin saber de qué empresa es cada sitio no se puede enseñar el de una sola: la carga falla, no se mezclan.
+    if (empresa != null && !lugares.ok) throw StateError('No se supo de qué empresa es cada sitio');
+    final por = lugares.ok
+        ? {for (final l in lugares.or(const [])) '${l['id']}': l}
+        : {for (final s in antes) if (s._lugar != null) s.id: s._lugar};
+    final lista = [
+      for (final s in t.sites)
+        if (empresa == null || por['${s['id']}']?['company_id'] == empresa) SitioVista(s, lugar: por['${s['id']}']),
+    ]..sort(SitioVista.comparar);
+    return (sitios: lista, completo: t.complete, conLugares: lugares.ok);
+  }
+
+  /// La carga falló: lo que se veía se conserva, pero ningún sitio queda en verde.
+  void sinConfirmar(List<SitioVista> sitios) => markUnsure([for (final s in sitios) s._f]);
+
+  /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
+  Future<({FichaVista ficha, List<String> fallo})> ficha(String sitio, Quien quien, {FichaVista? antes}) async {
+    final ya = antes ?? FichaVista();
+    final mon = quien.esMonitoreo;
+    final reportesF = loadPart(fuente.reportes(sitio));
+    final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
+    final puntosF = mon ? null : loadPart(fuente.puntos(sitio));
+    final lecturasF = mon ? null : loadPart(fuente.lecturas(sitio));
+    final reportes = await reportesF, relevos = await relevosF, puntos = await puntosF, lecturas = await lecturasF;
+    bool mal(PartResult<Object?>? p) => p != null && !p.ok;
+    return (
+      ficha: FichaVista(
+        reportes: reportes.ok
+            ? {for (final f in reportes.or(const [])) '${f['guard_id']}': ReporteVista(f)}
+            : ya.reportes,
+        enCamino: relevos == null || !relevos.ok
+            ? ya.enCamino
+            : [
+                for (final p in relevos.or(const []))
+                  for (final g in _filas(p['going'])) EnCaminoVista((p['post_name'] as String?) ?? 'Puesto', g),
+              ],
+        puntos: puntos == null || !puntos.ok ? ya.puntos : _puntos(puntos.or(const [])),
+        leidas: lecturas == null || !lecturas.ok ? ya.leidas : _leidas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
+      ),
+      fallo: [
+        if (mal(reportes)) 'los reportes de los guardas',
+        if (mal(relevos)) 'quién va en camino',
+        if (mal(puntos) || mal(lecturas)) 'la ronda',
+      ],
+    );
+  }
+
+  static List<PuntoVista> _puntos(List<Fila> filas) => [
+        for (final f in filas)
+          if (f['lat'] != null && f['lng'] != null)
+            PuntoVista(nombre: '${f['name']}', lat: _num(f['lat'])!, lng: _num(f['lng'])!),
+      ];
+
+  static List<PuntoVista> _leidas(List<Fila> filas, Map<String, String> nombres) => [
+        for (final f in filas)
+          if (f['lat'] != null && f['lng'] != null)
+            PuntoVista(
+              nombre: nombres['${f['point_id']}'] ?? 'un punto de ronda',
+              lat: _num(f['lat'])!,
+              lng: _num(f['lng'])!,
+              leido: _hora(f['scanned_at']),
+              guardaId: '${f['guard_id']}',
+            ),
+      ];
+}
+
+/// Cómo terminó un intento de entrar.
+enum Entrada { bien, claveMala, sinRespuesta }
+
+/// Staging. Todo sale por [SoloMirar].
+class ServidorVista implements FuenteVista {
+  ServidorVista({SoloMirar? salida, this.llave = const String.fromEnvironment('SUPABASE_KEY')}) : salida = salida ?? SoloMirar();
+
+  final SoloMirar salida;
+  final String llave;
+
+  @override
+  MuestraVista? get muestra => null;
+  static bool _listo = false;
+
+  /// Hay una sesión que nadie pidió cerrar: solo entonces su cierre es noticia. El aviso de la librería llega después de salir.
+  bool _dentro = false;
+
+  /// El servidor cerró la sesión, o ya no se pudo renovar. Quedarse sin señal nunca llega aquí (`SessionGuard`).
+  final _cerrada = StreamController<void>.broadcast();
+  Stream<void> get cerrada => _cerrada.stream;
+
+  /// Abre la salida y dice si ya había una sesión en este navegador.
+  Future<bool> abrir() async {
+    salida.abierta = true;
+    if (!_listo) {
+      await Supabase.initialize(
+        url: kVistaServidor,
+        publishableKey: llave,
+        httpClient: salida,
+        debug: false,
+        // Un reintento automático multiplicaría por cuatro el tope de 25 s y la carga de staging.
+        postgrestOptions: const PostgrestClientOptions(retryEnabled: false),
+        authOptions: const FlutterAuthClientOptions(detectSessionInUri: false),
+      );
+      _listo = true;
+    }
+    _oir();
+    return _dentro = supabase.auth.currentSession != null;
+  }
+
+  StreamSubscription<AuthState>? _sub;
+  void _oir() => _sub ??= supabase.auth.onAuthStateChange.listen((e) {
+        if (e.event != AuthChangeEvent.signedOut || !_dentro) return;
+        _dentro = false;
+        if (salida.abierta) _cerrada.add(null);
+      }, onError: (Object _) {/* sin señal: la sesión se sigue teniendo y la carga ya dice que falló */});
+
+  void cerrar() => salida.abierta = false;
+
+  Future<Entrada> entrar(String correo, String clave) async {
+    try {
+      await supabase.auth.signInWithPassword(email: correo.trim(), password: clave);
+      SessionGuard.revoked.value = false;
+      _dentro = true;
+      return Entrada.bien;
+    } on AuthRetryableFetchException {
+      return Entrada.sinRespuesta;
+    } on AuthException catch (e) {
+      // Solo el servidor puede decir que la clave está mal. Lo demás (límite de intentos, fallo) no se le achaca a la persona.
+      return e.code == 'invalid_credentials' || e.code == 'validation_failed' ? Entrada.claveMala : Entrada.sinRespuesta;
+    }
+  }
+
+  Future<void> salir() async {
+    _dentro = false;
+    try {
+      await supabase.auth.signOut(scope: SignOutScope.local);
+    } on AuthException {
+      // Sin señal: la sesión de este navegador ya se borró, que es lo que se pidió.
+    }
+  }
+
+  /// ¿Sigue viva la sesión? La regla es de `SessionGuard`; si la cerraron, avisa por [cerrada].
+  Future<void> verificar() => SessionGuard.verify(isGuard: false);
+
+  @override
+  Future<Fila?> quien() => supabase
+      .from('profiles')
+      .select('role, full_name, active, company_id, companies(name, active, time_format)')
+      .eq('id', supabase.auth.currentUser!.id)
+      .maybeSingle();
+
+  @override
+  Future<List<Fila>> empresas() =>
+      supabase.from('companies').select('id, name, time_format').eq('active', true).order('name').limit(kMaxRows);
+
+  @override
+  Future<({List<Fila> sites, bool complete})> tablero() => loadSiteBoard();
+
+  @override
+  Future<List<Fila>> lugares(String? empresa) {
+    final q = supabase.from('sites').select('id, company_id, lat, lng, radius_m');
+    return runOnce((empresa == null ? q : q.eq('company_id', empresa)).order('id').limit(kMaxRows));
+  }
+
+  @override
+  Future<List<Fila>> reportes(String sitio) async =>
+      _filas(await supabase.rpc('site_guard_presence', params: {'p_site': sitio}));
+
+  @override
+  Future<List<Fila>> relevos(String sitio) async => _filas(await supabase.rpc('relief_status', params: {'p_site': sitio}));
+
+  @override
+  Future<List<Fila>> puntos(String sitio) => supabase
+      .from('patrol_points')
+      .select('id, name, lat, lng')
+      .eq('site_id', sitio)
+      .eq('active', true)
+      .order('sort_order')
+      .limit(kMaxRows);
+
+  @override
+  Future<List<Fila>> lecturas(String sitio) => supabase
+      .from('patrol_scans')
+      .select('guard_id, point_id, scanned_at, lat, lng')
+      .eq('site_id', sitio)
+      .gte('scanned_at', DateTime.now().toUtc().subtract(const Duration(hours: 24)).toIso8601String())
+      .order('scanned_at', ascending: false)
+      .limit(kHistoryRows);
+}
+
+/// Arma filas con la misma forma que las del servidor, para los datos de ejemplo y las pruebas. Está en este archivo para que
+/// los nombres de los campos se cambien en un solo lugar.
+abstract final class Respuesta {
+  static String _iso(DateTime d) => d.toUtc().toIso8601String();
+
+  static Fila persona({required String nombre, required String rol, bool activo = true, Fila? empresa, bool empresaActiva = true}) => {
+        'role': rol,
+        'full_name': nombre,
+        'active': activo,
+        'company_id': empresa?['id'],
+        'companies': empresa == null ? null : {...empresa, 'active': empresaActiva},
+      };
+
+  static Fila empresa(String id, String nombre, {String horas = '12h'}) => {'id': id, 'name': nombre, 'time_format': horas};
+
+  static Fila lugar(String sitio, String empresa, double? lat, double? lng, {double radio = 100}) =>
+      {'id': sitio, 'company_id': empresa, 'lat': lat, 'lng': lng, 'radius_m': radio};
+
+  static Fila sitio(
+    String id,
+    String nombre, {
+    String? direccion,
+    int puestos = 1,
+    List<Fila> deTurno = const [],
+    Fila? llegada,
+    int alertas = 0,
+    int rojas = 0,
+    int sinRespuesta = 0,
+    int minutos = 0,
+    String? faltaEmergencia,
+    (String, DateTime)? proximo,
+  }) =>
+      {
+        'id': id,
+        'name': nombre,
+        'address': direccion,
+        'posts': puestos,
+        'on_duty': deTurno,
+        'punctuality': llegada,
+        'pending_alerts': alertas,
+        'pending_red': rojas,
+        'unanswered': sinRespuesta,
+        'unanswered_min': minutos,
+        'missing_emergency': faltaEmergencia,
+        'next_shift': proximo == null ? null : {'name': proximo.$1, 'starts_at': _iso(proximo.$2)},
+      };
+
+  static Fila guarda(String id, String nombre, String puesto, DateTime desde,
+          {(DateTime, DateTime)? turno, (String, DateTime)? relevo, (String?, DateTime)? cubre}) =>
+      {
+        'guard_id': id,
+        'name': nombre,
+        'post': puesto,
+        'since': _iso(desde),
+        'duty': {
+          'shift': turno == null ? null : {'starts_at': _iso(turno.$1), 'ends_at': _iso(turno.$2)},
+          'relief': relevo == null ? null : {'name': relevo.$1, 'starts_at': _iso(relevo.$2)},
+          'covering': cubre == null ? null : {'for_name': cubre.$1, 'since': _iso(cubre.$2)},
+        },
+      };
+
+  /// [estado]: on_time, late, missing, covered_way, covered… (`private.site_punctuality`).
+  static Fila llegada(String estado, String nombre, DateTime turno, {DateTime? inicio, int tarde = 0, String? cubre, DateTime? cubreDesde}) => {
+        'status': estado,
+        'name': nombre,
+        'scheduled': _iso(turno),
+        'started_at': inicio == null ? null : _iso(inicio),
+        'late_min': tarde,
+        'covered_by': cubre,
+        'cover_arrived_at': cubreDesde == null ? null : _iso(cubreDesde),
+      };
+
+  static Fila reporte(String guarda, DateTime hora, {bool? dentro, int? metros}) =>
+      {'guard_id': guarda, 'seen_at': _iso(hora), 'inside_site': dentro, 'distance_m': metros};
+
+  static Fila relevos(String puesto, List<Fila> van) => {'post_name': puesto, 'going': van};
+  static Fila va(String nombre, DateTime? llega, {bool tarde = false}) =>
+      {'name': nombre, 'eta': llega == null ? null : _iso(llega), 'late': tarde};
+
+  static Fila punto(String id, String nombre, double lat, double lng) => {'id': id, 'name': nombre, 'lat': lat, 'lng': lng};
+  static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
+      {'guard_id': guarda, 'point_id': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
+}
