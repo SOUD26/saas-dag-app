@@ -89,6 +89,7 @@ function correrPrimero() {
   require('child_process').execFileSync('psql', [db, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', `select private.${cual}_tick()`], { stdio: ['ignore', 'ignore', 'inherit'] });
   console.log(`  corrió primero el reloj ${cual}_tick`);
 }
+const diaGT = (ms) => new Date(ms - 6 * 3600e3).toISOString().slice(0, 10); // el día en Guatemala (UTC-6)
 const cuenta = (txt, re) => (txt.match(re) || []).length;
 
 // Mira la pantalla de alguien hasta que aparezca lo que debe verse. El administrador y monitoreo
@@ -323,6 +324,7 @@ async function escribir(p, textoNota) {
   // ---------- Fase B: el guarda llega tarde (un solo aviso; el supervisor lo marca "Visto") ----------
   await paso('6. Guarda llega 20 min tarde: el supervisor lo ve UNA vez, lo marca "Visto" y el administrador ve la tardanza', [sup, adm], async () => {
     await setup.reset();
+    const empieza6 = Date.now() - 20 * 60e3;
     await setup.createShift(20);
     await api.rpc('guard', 'record_verification', {
       p_client_id: api.uuid(), p_site_id: api.SITE, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
@@ -353,7 +355,11 @@ async function escribir(p, textoNota) {
     }
     if (/Guarda llegó tarde/.test(despues)) throw new Error('Después de "Visto" la tardanza sigue pidiendo atención al supervisor');
     await ui.tap(adm, /Turnos/, { wait: 3000 });
+    // C16: entre las 00:00 y las 00:20 de Guatemala este turno empezó ayer; sigue en "Hoy y próximos", con sus dos días.
     await verRefrescando(adm, /E2E Guarda[^\n]*PRUEBA Sitio B\s+Tarde \d+ min/);
+    if (diaGT(empieza6) !== diaGT(Date.now())) {
+      await ui.see(adm, /Empezaron antes de hoy[\s\S]*E2E Guarda\s+[^\n]*→[^\n]*PRUEBA Sitio B/, { timeout: 10000 });
+    }
   });
 
   // ---------- Fase C: pánico y "nadie responde" ----------

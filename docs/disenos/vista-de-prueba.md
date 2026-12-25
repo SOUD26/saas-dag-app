@@ -37,16 +37,16 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 
 **5. Quién va en camino.** El nombre sale **solo** de `relief_status` (`going`), que trae a todos los que van y si van tarde. Nunca de `cover_name` de la alerta, que guarda uno solo y puede ser el reemplazado. Esa función hoy trae solo los puestos que esperan relevo o tienen una cobertura abierta, y a monitoreo no se la da. En esos dos casos queda la palabra que ya da `SiteLevels` ("Alguien va en camino a cubrir"), sin nombre, en vez de buscarlo en otro lado.
 
-**6. Lo que no se sabe se dice.**
+**6. Lo que no se sabe se dice.** _(Cambió: ver `docs/disenos/vista-en-maquetas.md`.)_
 - El servidor contesta si el guarda está dentro del sitio y a cuántos metros del centro, pero **no su punto exacto**. La vista no lo inventa: pone a los guardas en una fila sobre su sitio.
 - El último reporte puede tener hasta 24 h. Siempre va con su hora y en pasado: "Último reporte 3:05 PM: dentro del sitio". La vista no decide cuánto es "reciente".
 - Un punto en el mapa solo sale de una lectura de QR de ronda, que sí trae coordenada, y con su hora.
 - No deduce qué puesto está vacío: el servidor da quiénes están y cuántos puestos hay, no el nombre del que falta. Ese nombre lo trae la alerta, y llega con la segunda entrega.
 - Entradas y cámaras no existen en la base y no se dibujan.
 
-**7. Mapa.** MapLibre GL JS 6.23.1 (licencia BSD), servido desde nuestra página, con calles y edificios en 3D de OpenFreeMap (datos de OpenStreetMap, sin clave, con su crédito a la vista). Al servicio de mapas solo le llega qué zona se mira; nunca nombres ni datos. Gestos: un dedo mueve; dos dedos acercan, giran e inclinan; la página no se mueve con el dedo sobre el mapa. Los nombres se escriben como texto, nunca como HTML. Sin WebGL2, o si el mapa no carga, se avisa y queda la lista completa.
+**7. Mapa.** _(Cambió: ver `docs/disenos/vista-en-maquetas.md`.)_ MapLibre GL JS 6.23.1 (licencia BSD), servido desde nuestra página, con calles y edificios en 3D de OpenFreeMap (datos de OpenStreetMap, sin clave, con su crédito a la vista). Al servicio de mapas solo le llega qué zona se mira; nunca nombres ni datos. Gestos: un dedo mueve; dos dedos acercan, giran e inclinan; la página no se mueve con el dedo sobre el mapa. Los nombres se escriben como texto, nunca como HTML. Sin WebGL2, o si el mapa no carga, se avisa y queda la lista completa.
 
-**8. En staging los sitios están corridos de lugar.** `ci/anonimizar.sql` mueve las coordenadas entre 1 y 4 grados (más de 100 km). Es a propósito, por privacidad, y la vista no intenta deshacerlo: los sitios caerán en otra ciudad o en el mar, y la pantalla lo dice. **El mapa se juzga con los datos de ejemplo**; staging sirve para juzgar los datos y los roles.
+**8. En staging los sitios están corridos de lugar.** _(Cambió: ver `docs/disenos/vista-en-maquetas.md`.)_ `ci/anonimizar.sql` mueve las coordenadas entre 1 y 4 grados (más de 100 km). Es a propósito, por privacidad, y la vista no intenta deshacerlo: los sitios caerán en otra ciudad o en el mar, y la pantalla lo dice. **El mapa se juzga con los datos de ejemplo**; staging sirve para juzgar los datos y los roles.
 
 **9. Datos de ejemplo.** Respuestas inventadas, guardadas en la app con la misma forma que las del servidor. Se abren sin entrar, no tocan staging y sirven también para las pruebas.
 - Todo inventado: cada sitio, empresa y persona lleva la palabra "Ejemplo"; los teléfonos son `0000 0000`; el centro del mapa es un punto público de Ciudad de Guatemala que no es de ningún cliente ni del boceto anterior, escrito una sola vez, y todos los sitios quedan a menos de 5 km de él.
@@ -143,7 +143,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | C29 | Empresa en 12 h y en 24 h: todas las horas salen en su formato | `test/vista/vista_pantalla_test.dart` |
 | C30 | A 360 y 1280 px, con nombres largos, muchos sitios y ninguno: nada se corta ni se sale | `test/vista/vista_pantalla_test.dart` |
 | C31 | Sitio sin coordenadas: está en la lista, no en el mapa, y dice por qué | `test/vista/vista_datos_test.dart` |
-| C32 | Todo sitio, empresa y persona del ejemplo lleva "Ejemplo", los teléfonos son `0000 0000` y cada coordenada cae a menos de 5 km del centro inventado | `test/vista/ejemplo_test.dart` |
+| C32 | _Cambió, ver `vista-en-maquetas.md`._ Todo sitio, empresa y persona del ejemplo lleva "Ejemplo", los teléfonos son `0000 0000` y cada coordenada cae a menos de 5 km del centro inventado | `test/vista/ejemplo_test.dart` |
 | C33 | Ejemplo: cero peticiones a staging, y la franja a la vista en la lista, la ficha y el mapa completo | `e2e/vista.js` |
 | C34 | Pasar de ejemplo a staging y al revés: no queda nada de lo anterior | `test/vista/vista_datos_test.dart` |
 | C35 | Tocar un sitio en el mapa o en la lista abre la misma ficha | `e2e/vista.js` |
