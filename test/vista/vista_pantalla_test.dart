@@ -54,14 +54,14 @@ void main() {
     contestar(sitios: [Respuesta.sitio('s', 'Sitio rojo', alertas: 1, rojas: 1)]);
     final e = await entrarVista(t, tamano: const Size(360, 800));
     expect(find.text('1 alerta'), findsWidgets);
-    expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
+    expect(find.text(kFranjaCorta).hitTestable(), findsOneWidget);
     unawaited(e.elegir('s'));
     await asentar(t);
     expect(find.text('Todos los sitios'), findsOneWidget);
-    expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
+    expect(find.text(kFranjaCorta).hitTestable(), findsOneWidget);
     e.ponerMapaCompleto(true);
     await asentar(t);
-    expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
+    expect(find.text(kFranjaCorta).hitTestable(), findsOneWidget);
     await cerrarVista(t, e);
   });
 
@@ -394,7 +394,7 @@ void main() {
     await t.tapAt(t.getCenter(find.bySemanticsLabel('Subir la ficha')));
     await quieta();
     expect(e.hoja, 1);
-    expect(find.text(kFranjaPrueba).hitTestable(), findsOneWidget);
+    expect(find.text(kFranjaCorta).hitTestable(), findsOneWidget);
     await cerrarVista(t, e);
   });
 

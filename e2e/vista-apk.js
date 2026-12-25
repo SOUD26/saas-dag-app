@@ -1,4 +1,4 @@
-// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A13).
+// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A14).
 // Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
 // la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
@@ -250,6 +250,20 @@ const internet = (si) => {
     atras();
     await boton(p, 'Ver con datos de ejemplo').waitFor();
     exigir(alFrente() === NUESTRA, 'se salió antes de tiempo');
+    await salir();
+  });
+
+  await caso('A14 con la página ocupada, atrás espera y no cierra la app', async () => {
+    abrir();
+    await ver(SUENA, 90);
+    p = await pagina();
+    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
+    await titulo(p, '6 sitios').waitFor();
+    await espera(2500);
+    await p.evaluate(() => { setTimeout(() => { const fin = Date.now() + 3000; while (Date.now() < fin); }, 0); });
+    atras();
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    exigir(alFrente() === NUESTRA, 'un atrás con la página ocupada cerró la app');
     await salir();
   });
 

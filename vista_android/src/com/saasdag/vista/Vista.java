@@ -43,7 +43,7 @@ public final class Vista extends Activity {
     private LinearLayout aviso;
     private TextView titulo, detalle;
     private Button reintentar;
-    private boolean fallo;
+    private boolean fallo, dibuja;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -70,6 +70,7 @@ public final class Vista extends Activity {
 
     private void abrir() {
         fallo = false;
+        dibuja = false;
         soltar();
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.fondo));
@@ -103,8 +104,9 @@ public final class Vista extends Activity {
      * pero no la corta: con señal lenta, cuando termina de llegar se abre sola.
      */
     private void esperar() {
-        preguntar("!!document.querySelector('flutter-view')", dibuja -> {
-            if (!dibuja) return;
+        preguntar("!!document.querySelector('flutter-view')", si -> {
+            if (!si) return;
+            dibuja = true;
             reloj.removeCallbacksAndMessages(null);
             aviso.setVisibility(View.GONE);
         });
@@ -137,7 +139,8 @@ public final class Vista extends Activity {
 
     /**
      * La página cierra lo que tenga abierto, de adentro hacia afuera, y dice si cerró algo (`vistaAtras`, en lib/vista/vista_atras_web.dart).
-     * Si no quedaba nada, o no hay página que conteste en un segundo, se sale de la app.
+     * Si no quedaba nada, se sale de la app. También si no contesta: en un segundo mientras abre, y en cinco si ya estaba abierta, porque
+     * un teléfono lento tarda más de un segundo en dibujar un sitio y ese atrás no puede cerrarla.
      */
     private void atras() {
         if (fallo) {
@@ -145,7 +148,7 @@ public final class Vista extends Activity {
             return;
         }
         Runnable salir = this::finish;
-        reloj.postDelayed(salir, 1000);
+        reloj.postDelayed(salir, dibuja ? 5000 : 1000);
         preguntar("window.vistaAtras ? vistaAtras() : false", cerro -> {
             reloj.removeCallbacks(salir);
             if (!cerro) finish();

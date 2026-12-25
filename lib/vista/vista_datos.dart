@@ -102,9 +102,10 @@ class SitioVista {
   String? get direccion => _f['address'] as String?;
   bool get enMapa => lat != null && lng != null;
 
-  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos hay.
+  /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos hay, en corto:
+  /// en el teléfono el letrero no puede ser más ancho que su sitio.
   /// Un sitio sin confirmar dice eso y nada más.
-  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel == SiteLevel.ok ? cuantos : palabra);
+  String get letrero => nivel == SiteLevel.unknown ? palabra : avisos ?? (nivel != SiteLevel.ok ? palabra : guardas.isEmpty ? cuantos : '${guardas.length} de turno');
 
   int get alertas => (_f['pending_alerts'] as num?)?.toInt() ?? 0;
   String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}';

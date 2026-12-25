@@ -46,7 +46,7 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
           'tono': _css(atencion(x.nivel)?.$1 ?? x.color),
           'tinta': switch (atencion(x.nivel)) { final a? => _css(a.$2), _ => null },
           if (m != null) 'maqueta': x.id,
-          if (x.enMapa) ...{'lat': x.lat, 'lng': x.lng, 'radio': x.radio, 'alcance': alcance(x)} else 'nota': sinLugar(e),
+          if (x.enMapa) ...{'lat': x.lat, 'lng': x.lng, 'radio': x.radio, 'alcance': alcance(x)},
           'guardas': [
             for (final g in x.guardas)
               {

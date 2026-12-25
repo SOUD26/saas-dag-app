@@ -51,6 +51,7 @@ Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su ro
 | A11 | Con señal pero sin respuesta, avisa a los 25 segundos; Reintentar vuelve a esperar; si llega, se abre sola | `e2e/vista-apk.js` |
 | A12 | Mientras abre, atrás sale | `e2e/vista-apk.js` |
 | A13 | Al girar el teléfono, o si Android cambia sus colores o su barra, sigue abierto lo que estaba | `e2e/vista-apk.js` |
+| A14 | Con la página ocupada tres segundos, atrás espera y no cierra la app | `e2e/vista-apk.js` |
 | C65 | El botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión; en la portada vuelve a la página de antes, y si no hay, sigue sirviendo | `test/vista/vista_pantalla_test.dart`, `e2e/vista.js` |
 
 Lo que el emulador no prueba: un teléfono Xiaomi verdadero, que se mira en el de Isaac, y Android 12 o anterior, donde el botón atrás entra por `onBackPressed` a la misma función. De Android 13 en adelante entra siempre por el camino nuevo, que es el que se prueba.
