@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color;
@@ -14,6 +15,9 @@ import 'vista_modelo.dart' show FallaModelo;
 final kVistaTermina = DateTime(2027, 2, 28);
 
 const kCadaCuanto = Duration(seconds: 60);
+
+/// Lo que tarda cada paso al reproducir una ronda.
+const kPasoRonda = Duration(milliseconds: 950);
 
 enum PasoVista { entrar, cargando, sinRespuesta, rechazo, tablero, termino }
 
@@ -77,14 +81,111 @@ class VistaEstado extends ChangeNotifier {
   }
 
   /// Quién reportó un incidente. Nulo si la base no dio su nombre.
-  String? autorDe(IncidenteVista i) =>
-      sitio?.guardas.where((g) => g.id == i.autorId).firstOrNull?.nombre ?? ficha.nombres[i.autorId];
+  String? autorDe(IncidenteVista i) => nombreDe(i.autorId);
 
   String? _guarda; // a quién se le abrió la ficha, dentro del sitio elegido
   String? get guardaElegido => _guarda;
 
   /// Nulo también cuando ya no está de turno: la ficha lo dice.
   GuardaVista? get guarda => sitio?.guardas.where((g) => g.id == _guarda).firstOrNull;
+
+  /// Cómo se llama alguien, si está de turno o la base dio su nombre.
+  String? nombreDe(String? id) => sitio?.guardas.where((g) => g.id == id).firstOrNull?.nombre ?? ficha.nombres[id];
+
+  // ─────────── La ronda abierta ───────────
+
+  String? _ronda;
+  String? get rondaElegida => _ronda;
+
+  /// Nula también cuando ya no llega: la ficha lo dice.
+  RondaVista? get ronda => _ronda == null ? null : ficha.rondas?.rondas.where((r) => r.id == _ronda).firstOrNull;
+
+  /// Hasta qué momento se está viendo. Nulo: hasta el final, que en una abierta es ahora.
+  DateTime? _mira;
+  Timer? _corre;
+  bool get reproduciendo => _corre != null;
+  int _hojaAntes = 0;
+
+  /// De cuándo a cuándo se reproduce: del comienzo a su última lectura, o a ahora si sigue abierta. Nulo si no hay nada que recorrer.
+  (DateTime, DateTime)? get tramoRonda {
+    final r = ronda;
+    if (r == null) return null;
+    final primera = r.leidos.firstOrNull?.leido, ultima = r.leidos.lastOrNull?.leido;
+    final desde = primera != null && primera.isBefore(r.empieza) ? primera : r.empieza;
+    final ya = ahora(), hasta = !r.abierta ? ultima : ultima != null && ultima.isAfter(ya) ? ultima : ya;
+    return hasta == null || !hasta.isAfter(desde) ? null : (desde, hasta);
+  }
+
+  /// El momento que se está viendo. El final es de verdad el final: una lectura de ese mismo minuto ya cuenta.
+  DateTime get miraRonda {
+    final t = tramoRonda;
+    if (t == null) return ahora();
+    return _mira == null || _mira!.isAfter(t.$2) ? t.$2 : _mira!;
+  }
+
+  bool get rondaAlFinal => _mira == null || !miraRonda.isBefore(tramoRonda?.$2 ?? miraRonda);
+
+  /// Abre una ronda del guarda elegido: una abierta empieza a reproducirse; una terminada sale completa.
+  void elegirRonda(String? id) {
+    if (id == _ronda || (id != null && _guarda == null)) return;
+    if (_ronda == null) {
+      _hojaAntes = hoja;
+      hoja = 0; // la escena, primero
+    } else if (id == null) {
+      hoja = _hojaAntes;
+    }
+    _pararRonda();
+    _mira = null;
+    _ronda = id;
+    if (ronda?.abierta ?? false) return reproducir();
+    notifyListeners();
+  }
+
+  void _pararRonda() {
+    _corre?.cancel();
+    _corre = null;
+  }
+
+  void _soltarRonda() {
+    _pararRonda();
+    _ronda = null;
+    _mira = null;
+  }
+
+  /// Cada paso dura [kPasoRonda] y avanza un minuto; en una ronda larga, más, para que nunca pase de unos 30 pasos.
+  void reproducir() {
+    final t = tramoRonda;
+    _pararRonda();
+    if (t != null) {
+      if (rondaAlFinal) _mira = t.$1;
+      final paso = Duration(minutes: math.max(1, (t.$2.difference(t.$1).inMinutes / 30).ceil()));
+      _corre = Timer.periodic(kPasoRonda, (_) {
+        final fin = tramoRonda?.$2, sigue = miraRonda.add(paso);
+        if (fin == null || !sigue.isBefore(fin)) {
+          _pararRonda();
+          _mira = null;
+        } else {
+          _mira = sigue;
+        }
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  void pausar() {
+    _pararRonda();
+    notifyListeners();
+  }
+
+  /// Lleva la ronda a esa parte de su tiempo (0 a 1) y la deja ahí.
+  void moverRonda(double parte) {
+    final t = tramoRonda;
+    if (t == null) return;
+    _pararRonda();
+    _mira = parte >= 1 ? null : t.$1.add(t.$2.difference(t.$1) * math.max(0, parte));
+    notifyListeners();
+  }
 
   int? _marca; // la entrada o la cámara abierta del modelo del sitio
   int? get marca => _marca;
@@ -169,6 +270,7 @@ class VistaEstado extends ChangeNotifier {
   void _limpiarFicha() {
     elegido = null;
     _guarda = _marca = null;
+    _soltarRonda();
     ciegos = false;
     cargaFicha = LoadState();
     falloFicha = const {};
@@ -327,6 +429,7 @@ class VistaEstado extends ChangeNotifier {
     final r = await datos.ficha(id, q, deTurno: [for (final g in sitio?.guardas ?? const <GuardaVista>[]) g.id], antes: ficha);
     if (v != _vuelta || id != elegido) return;
     ficha = r.ficha;
+    if (ronda == null) _pararRonda(); // ya no llega: la ficha lo dice
     falloFicha = r.fallo;
     r.fallo.isEmpty ? cargaFicha.ok(now: ahora()) : cargaFicha.fail();
     notifyListeners();
@@ -355,6 +458,7 @@ class VistaEstado extends ChangeNotifier {
     if (sitio == null || (guarda == _guarda && marca == _marca)) return;
     _guarda = guarda;
     _marca = marca;
+    _soltarRonda();
     notifyListeners();
   }
 
@@ -401,6 +505,7 @@ class VistaEstado extends ChangeNotifier {
         notifyListeners();
       case 'zona': // va a una parte del sitio: se cierra lo abierto y la ficha baja
         _guarda = _marca = null;
+        _soltarRonda();
         hoja = 0;
         notifyListeners();
     }
@@ -423,6 +528,7 @@ class VistaEstado extends ChangeNotifier {
   VoidCallback? get atras => switch (this) {
         _ when paso == PasoVista.rechazo => salir,
         _ when paso != PasoVista.tablero => null,
+        _ when _ronda != null => () => elegirRonda(null),
         _ when conDetalle => () => elegirGuarda(null),
         _ when mapaCompleto => () => ponerMapaCompleto(false),
         _ when elegido != null => () => elegir(null),
@@ -452,6 +558,7 @@ class VistaEstado extends ChangeNotifier {
   void dispose() {
     _vuelta++;
     _reloj.cancel();
+    _pararRonda();
     fotos.limpiar();
     unawaited(_oye.cancel());
     super.dispose();

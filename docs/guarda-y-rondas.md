@@ -48,6 +48,8 @@
 - Push `patrol` al abrir la ronda y a la mitad del plazo (`private.patrol_notify`, `patrol_rounds.notified_at`/`reminded_at`).
 - R10: ronda vencida con "Sin señales" abierta del guarda a cargo = espera (`held_at`, nota una vez en esa alerta, tope 12 h); si al volver todos los puntos llegaron, queda hecha sin alerta.
 - Cliente: `client_patrol_day(p_site, p_day)`. Prueba `supabase/tests/rondas_contrato.sql`.
+- Una ronda cerrada conserva sus puntos (2026-12-25): al dejar de estar abierta, el disparador `patrol_round_points` anota en `patrol_rounds.point_ids` lo que en ese momento dice `private.patrol_round_point_ids`, y desde ahí esa función contesta con lo guardado. Quitar o mover un punto después no la cambia. Las cerradas antes no lo tienen y se leen con los puntos de hoy.
+- Ver las rondas de un sitio, solo lectura: `public.site_rounds(p_site)`; quién puede, `private.can_see_rounds` (`docs/disenos/vista-ver-su-ronda.md`).
 - NO incluido: ronda no hecha dentro de la cadena de "nadie responde" (PR 2, con el núcleo de alertas), foto de referencia del punto, monitoreo, condómino.
 
 ## El puesto manda e identidad estable del teléfono (2026-12-18)

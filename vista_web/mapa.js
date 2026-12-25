@@ -2,7 +2,7 @@
 // `lib/vista/vista_mapa.dart` y devuelve toques: no consulta al servidor ni decide colores, palabras o quién está. Todo texto
 // entra con textContent, nunca como HTML.
 import * as X from './three/three.module.min.js';
-import { SUELO, abanico, construir, pasos, preparar, vigilancia } from './modelo.js';
+import { SUELO, abanico, construir, entre, pasos, preparar, vigilancia } from './modelo.js';
 import { plano } from './plano_publico.js';
 
 const MEDIA = 10; // media base
@@ -91,7 +91,8 @@ function levantar(formas) {
 export function crear(caja, avisar, alFallar) {
   const raiz = el('div', 'vm');
   const letreros = el('div', 'vm-letreros'), credito = el('div', 'vm-credito', CREDITO);
-  const titulo = el('div', 'vm-titulo'), chips = el('div', 'vm-zonas');
+  const titulo = el('div', 'vm-titulo'), chips = el('div', 'vm-zonas'), leyenda = el('div', 'vm-leyenda');
+  leyenda.hidden = true;
   titulo.append(el('strong'), el('span'));
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', 'Ir a');
@@ -289,8 +290,11 @@ export function crear(caja, avisar, alFallar) {
   function lugares(s) {
     const m = mod(s), k = escala(s), en = {};
     const sabe = (g) => (m && !g.fuera ? (g.aviso ? m.en(g.aviso.en) : m.puestos[g.puesto]) ?? null : null);
-    const sueltos = s.guardas.filter((g) => !sabe(g)), paso = Math.min(3.4, 17.5 / Math.max(1, sueltos.length));
+    const r = abiertaDe(s), leyo = (g) => (r && g.id === r.quien ? andado(r).en : null);
+    const sueltos = s.guardas.filter((g) => !leyo(g) && !sabe(g)), paso = Math.min(3.4, 17.5 / Math.max(1, sueltos.length));
     return s.guardas.map((g) => {
+      const ya = leyo(g);
+      if (ya) return ya;
       const p = sabe(g);
       if (!p) return [(sueltos.indexOf(g) - (sueltos.length - 1) / 2) * paso, fila(s)];
       const van = g.aviso ? 0 : (en[g.puesto] = (en[g.puesto] ?? -1) + 1);
@@ -314,13 +318,88 @@ export function crear(caja, avisar, alFallar) {
     if (tramo !== b.tramo) ponerRonda(s, b);
     R.shadowMap.needsUpdate = true;
   }
+  // ---------- la ronda abierta ----------
+  const kDesliza = 800; // lo que tarda la figura en ir de un punto al que sigue
+  let desliza = null, enCurso = 0; // { via, t0 }: la figura va por ahí
+  /** Los puntos de la ronda abierta en la escena, y por dónde pasa la línea que une los leídos. */
+  function abiertaDe(s) {
+    const r = s && datos.elegido === s.id ? datos.ronda : null, m = mod(s);
+    if (!r) return null;
+    const puntos = r.puntos.map((p) => ({ ...p, c: p.en && (m ? m.desdePin(p.en) : enBase(s, p.en)) })), leidos = r.leidos.map((i) => puntos[i]).filter((p) => p.c);
+    /** De un punto leído al que leyó después: por el camino del puesto si van seguidos; si se saltó alguno, recta. */
+    const via = (a, b) => {
+      const suyos = puntos.filter((p) => p.puesto === a.puesto), camino = a.puesto && a.puesto === b.puesto && m?.caminos[a.puesto], i = suyos.indexOf(a);
+      return camino && suyos[i + 1] === b && suyos.slice(0, i + 2).every((p) => p.c) ? entre(camino, suyos.map((p) => p.c), i) : [a.c, b.c];
+    };
+    return { ...r, puntos, leidos, vias: leidos.slice(1).map((b, i) => via(leidos[i], b)), ultimo: leidos.at(-1) ?? null };
+  }
+  const largoDe = (via) => via.slice(1).reduce((t, b, i) => t + Math.hypot(b[0] - via[i][0], b[1] - via[i][1]), 0);
+  /** El punto de una línea que está a esa parte de su largo (0 a 1), y lo que lleva andado. */
+  function hasta(via, k) {
+    let falta = largoDe(via) * k;
+    const van = [via[0]];
+    for (let i = 1; i < via.length; i++) {
+      const a = via[i - 1], b = via[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (falta <= d) { const q = d ? falta / d : 1; van.push([a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q]); break; }
+      falta -= d;
+      van.push(b);
+    }
+    return van;
+  }
+  const avance = () => (desliza ? Math.min(1, Math.max(0, (performance.now() - desliza.t0) / kDesliza)) : 1);
+  /** Lo andado hasta ahora, y dónde está la figura. */
+  function andado(r) {
+    const k = avance(), vias = r.vias.slice();
+    if (desliza && k < 1 && vias.length) vias[vias.length - 1] = hasta(vias.at(-1), k);
+    return { vias, en: vias.at(-1)?.at(-1) ?? r.ultimo?.c ?? null };
+  }
+  function ponerLinea(s, b, d = ojo.d) {
+    const r = abiertaDe(s), k = mod(s) ? crece(d) : 1, alto = d * VISTA;
+    vaciar(b.ronda);
+    if (!r) return;
+    const t = arriba ? alto / 260 : .2 * k, van = andado(r).vias.flatMap((via) => pasos(via, arriba ? alto / 60 : .85 * k)).map(([x, z]) => [[x, arriba ? 22 : 1.02, z], [t, 1, t]]);
+    if (van.length) repetir(b.ronda, G.punto, liso(TINTES.piel), van).castShadow = false;
+  }
+  /** La figura y su nombre, en el lugar que les toca ahora. */
+  function llevarFigura(s, b) {
+    const r = abiertaDe(s), i = s.guardas.findIndex((g) => g.id === r?.quien), en = r && andado(r).en;
+    if (!en) return;
+    const p = b.todo.position;
+    if (i >= 0) { b.lugares[i] = en; b.figuras[i].todo.position.x = en[0]; b.figuras[i].todo.position.z = en[1]; }
+    const rotulo = rotulos.find((q) => q.e.dataset.k === 'ronda');
+    if (rotulo) { rotulo.x = p.x + en[0]; rotulo.z = p.z + en[1]; }
+  }
+  /** Avanzó la ronda y nada más cambió: no se vuelve a levantar la escena. */
+  function pasoDeRonda(antes) {
+    const s = elegido(), b = base.get(s.id), r = abiertaDe(s), n = datos.ronda.leidos.length;
+    desliza = null;
+    if (n === antes.leidos.length + 1 && r.vias.length && !quieto.matches) desliza = { t0: performance.now() };
+    if (antes.quien !== datos.ronda.quien || !n) ponerGente(s, b), aplanar();
+    ponerLinea(s, b);
+    aplanar();
+    rotular();
+    llevarFigura(s, b);
+    sombra();
+    const mio = ++enCurso, cuadroDe = () => {
+      if (mio !== enCurso || quitado || !desliza) return;
+      const fin = avance() >= 1;
+      if (fin) desliza = null;
+      ponerLinea(s, b);
+      aplanar();
+      llevarFigura(s, b);
+      if (fin) sombra(); else { pintar(); requestAnimationFrame(cuadroDe); }
+    };
+    if (desliza) requestAnimationFrame(cuadroDe);
+  }
+
   /** El recorrido del puesto del guarda elegido: el camino lo da el modelo; los puntos, la base. */
   function ronda(s) {
-    const g = s && datos.elegido === s.id && datos.rondas && s.guardas.find((q) => q.id === datos.guarda), m = mod(s), camino = g && m?.caminos[g.puesto];
+    const g = s && datos.elegido === s.id && !datos.ronda && s.guardas.find((q) => q.id === datos.guarda), m = mod(s), camino = g && m?.caminos[g.puesto];
     const puntos = camino ? datos.puntos.filter((p) => p.puesto === g.puesto && p.en) : [];
     return puntos.length ? { camino, color: g.color, puntos: puntos.map((p) => ({ nombre: p.nombre, c: m.desdePin(p.en) })) } : null;
   }
   function ponerRonda(s, b, d = ojo.d) {
+    if (datos.ronda) { b.tramo = Math.round(Math.log2(crece(d)) * 1.5); return ponerLinea(s, b, d); }
     const r = ronda(s), k = crece(d), alto = d * VISTA;
     vaciar(b.ronda);
     b.tramo = Math.round(Math.log2(k) * 1.5);
@@ -374,13 +453,13 @@ export function crear(caja, avisar, alFallar) {
       }
       todo.position.set(x, capa(5, SUELO + .12), z);
       b.gente.add(todo);
-      b.figuras.push({ disco, enPlano: plano });
+      b.figuras.push({ todo, disco, enPlano: plano });
     });
     if (m && aqui) {
       ponerMarcas(s, b, capa);
       if (datos.ciegos) repetir(b.gente, G.cubo, liso(TINTES.piel, { transparent: true, opacity: .42, depthWrite: false }), (b.vigila?.ciegos ?? []).map(([x, z, g, l, w]) => [[x, capa(1, SUELO + .18), z], [l, .02, w], g]));
       ponerRonda(s, b, d);
-    }
+    } else if (aqui && datos.ronda) ponerLinea(s, b, d);
     // Sin modelo no hay figura que marque el puesto con el problema: el borde de la base lleva el color, aunque su letrero quede
     // detrás de otro.
     b.borde.visible = !!s.tinta && !m;
@@ -490,7 +569,7 @@ export function crear(caja, avisar, alFallar) {
 
   /** La parte del sitio que hay que enseñar: [x, z, ancho, fondo], o [x, z, 0, 0, d]. */
   function parte(s, m) {
-    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? m.marcas[datos.marca] : null, r = ronda(s);
+    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? m.marcas[datos.marca] : null, con = abiertaDe(s)?.puntos.filter((q) => q.c), r = con?.length ? { puntos: con } : ronda(s);
     if (r) {
       const xs = r.puntos.map((q) => q.c[0]), zs = r.puntos.map((q) => q.c[1]), a = Math.min(...xs), b = Math.max(...xs), e = Math.min(...zs), f = Math.max(...zs);
       return [(a + b) / 2, (e + f) / 2, b - a, f - e];
@@ -651,9 +730,9 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `s${s.id}`, 'debajo', p.x, 0, p.z, { evita: true, pie: b.pie });
       }
     } else {
-      const b = base.get(uno.id), p = b.todo.position, m = mod(uno), r = ronda(uno);
+      const b = base.get(uno.id), p = b.todo.position, m = mod(uno), r = ronda(uno), ab = abiertaDe(uno);
       uno.guardas.forEach((g, i) => {
-        if (r && g.id !== datos.guarda) return;
+        if ((r && g.id !== datos.guarda) || (ab?.ultimo && g.id === ab.quien)) return;
         const e = boton('vm-letrero vm-guarda', null, () => avisar('guarda', g.id));
         if (g.aviso) { e.append(el('b', null, `${g.nombre}, ${g.puesto}`), document.createTextNode(g.aviso.texto)); llenar(e, g.aviso); } else {
           const punto = el('i');
@@ -664,7 +743,12 @@ export function crear(caja, avisar, alFallar) {
         e.setAttribute('aria-pressed', g.id === datos.guarda);
         poner(e, `g${g.id}`, 'letrero', p.x + b.lugares[i][0], m ? (g.aviso ? 2.6 : 1.9) : SUELO, p.z + b.lugares[i][1], { evita: true, de: m ? null : uno, sube: m ? 10 : 0 });
       });
-      if (!m) datos.lecturas.forEach((l, i) => {
+      if (ab?.ultimo) {
+        const e = el('div', 'vm-letrero vm-guarda vm-ahora');
+        e.append(el('b', null, ab.nombre), document.createTextNode(ab.hora));
+        poner(e, 'ronda', 'letrero', p.x + ab.ultimo.c[0], m ? 1.9 : SUELO, p.z + ab.ultimo.c[1], { evita: true, primero: true, sube: 18 });
+      }
+      if (!m && !ab) datos.lecturas.forEach((l, i) => {
         const q = enBase(uno, l.en);
         if (!q) return;
         const e = el('div', 'vm-lectura', l.hora);
@@ -675,18 +759,19 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `l${i}`, 'lado', p.x + q[0], SUELO + .2, p.z + q[1], { evita: true });
       });
       // Con modelo, los puntos del guarda elegido; sin él, todos los del sitio.
-      const puntos = r ? r.puntos : m ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
-      puntos.forEach(({ nombre, c }, i) => {
+      const puntos = ab ? ab.puntos : r ? r.puntos : m ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
+      puntos.forEach(({ nombre, c, estado, detalle }, i) => {
         if (!c) return;
         const e = boton('vm-punto', `${i + 1}`, () => { abierta = abierta === `p${i}` ? null : `p${i}`; rotular(); });
-        e.setAttribute('aria-label', `Punto ${i + 1}, ${nombre}`);
+        if (estado) e.classList.add(`vm-${estado}`);
+        e.setAttribute('aria-label', `Punto ${i + 1}, ${nombre}${detalle ? `. ${detalle}` : ''}`);
         e.title = nombre;
         poner(e, `p${i}`, 'centro', p.x + c[0], 1, p.z + c[1]);
-        if (abierta === `p${i}`) globo(nombre, 'Punto del recorrido', p.x + c[0], 1, p.z + c[1]);
+        if (abierta === `p${i}`) globo(nombre, detalle ?? 'Punto del recorrido', p.x + c[0], 1, p.z + c[1]);
       });
       m?.marcas.forEach((c, i) => {
         const cam = c.tipo === 'camara', sel = datos.marca === i;
-        if (r && !cam) return;
+        if ((r || ab) && !cam) return;
         const e = boton(cam ? 'vm-camara' : 'vm-puerta', cam ? null : c.nombre, () => avisar('marca', i));
         if (cam) e.append(icono('camara')); else e.style.background = MARCAS[c.tipo][1];
         e.setAttribute('aria-label', c.nombre);
@@ -727,17 +812,19 @@ export function crear(caja, avisar, alFallar) {
     letreros.hidden = titulo.hidden = chico;
     raiz.classList.toggle('vm-chico', chico);
     if (chico) return;
-    const conRonda = !!ronda(elegido()), numeros = conRonda ? rotulos.filter((r) => r.como === 'centro' && r.e.className === 'vm-punto').map((r) => enPantalla(r.x, r.y, r.z)) : [];
-    if (rotulos.some((r) => r.evita)) for (const q of ['.vm-mandos', '.vm-abajo', '.vm-cabeza', '.vm-credito']) { const c = raiz.querySelector(q); if (c) puestos.push([c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]); }
+    const conRonda = !!(datos.ronda || ronda(elegido())), numeros = conRonda ? rotulos.filter((r) => r.como === 'centro' && r.e.classList.contains('vm-punto')).map((r) => enPantalla(r.x, r.y, r.z)) : [];
+    if (rotulos.some((r) => r.evita)) for (const q of ['.vm-mandos', '.vm-abajo', '.vm-cabeza', '.vm-credito', '.vm-leyenda']) { const c = raiz.querySelector(q); if (c && !c.hidden) puestos.push([c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]); }
     const maqueta = rotulos.some((r) => r.de) && enLosa(elegido()), portones = [];
     // En la fila ningún nombre tapa la figura de otro, y el del guarda elegido va primero.
     const deFila = rotulos.filter((r) => r.de), pies = deFila.map((r) => { const [x, y] = enPantalla(r.x, SUELO + altoGuarda(r.de) / 2, r.z); return [x - 11, y - 11, 22, 22]; });
-    const turnoDe = (r) => (!r.evita ? 0 : r.e.getAttribute('aria-pressed') === 'true' ? 1 : 2);
+    // Con números de ronda a la vista, la cámara que cae encima de uno no sale.
+    const cede = (r) => numeros.length > 0 && r.e.classList.contains('vm-camara');
+    const turnoDe = (r) => (cede(r) ? 1 : !r.evita ? 0 : r.e.getAttribute('aria-pressed') === 'true' || r.primero ? 1 : 2);
     const orden = rotulos.map((_, i) => i).sort((a, b) => turnoDe(rotulos[a]) - turnoDe(rotulos[b]));
     for (const i of orden) {
       const r = rotulos[i], [w, h] = medidas[i], [px, y0] = enPantalla(r.x, r.y + (r.de && !arriba ? altoGuarda(r.de) * 1.15 : 0), r.z), py = y0 - (r.sube ?? 0);
       const fuera = r.como !== 'debajo' && (px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity));
-      const ajusta = ([x, y]) => [dentroDe(x, 8, Math.max(8, W - w - 8)), dentroDe(y, pc ? 66 : 58, H - h - (pc ? 64 : 8))];
+      const ajusta = ([x, y]) => [dentroDe(x, 8, Math.max(8, W - w - 8)), dentroDe(y, pc ? 66 : 58, H - h - (pc ? 64 : 26))];
       const choca = ([x, y], con) => con.some(([a, b, c, d]) => x < a + c + 2 && x + w + 2 > a && y < b + d + 2 && y + h + 2 > b);
       let sitios;
       if (r.como === 'centro') sitios = [[px - w / 2, py - h / 2]];
@@ -758,6 +845,12 @@ export function crear(caja, avisar, alFallar) {
           if (!numeros.some((q) => Math.abs(q[0] - px) < w / 2 + 15 && q[1] > y - 15 && q[1] < y + h + 15)) break;
         }
         sitios = [[px - w / 2, y]];
+        if (r.primero) {
+          // Quien leyó el último punto va pegado a él, por el lado que no tape otro número.
+          const libre = ([a, b]) => !numeros.some((q) => q[0] > a - 15 && q[0] < a + w + 15 && q[1] > b - 15 && q[1] < b + h + 15);
+          const pegado = [[-w / 2, -h], [16 - w, -h], [-16, -h], [20, 0], [-w - 20, 0], [-w / 2, 38]].map(([a, b]) => ajusta([px + a, py + b])).filter(libre);
+          sitios.unshift(...pegado);
+        }
         if (r.de) sitios.push([px + 14, py - h / 2 + 10], [px - w - 14, py - h / 2 + 10], ...[0, 1, 2].flatMap((n) => [0, w / 2 + 4, -w / 2 - 4].map((a) => [px - w / 2 + a, py + 34 + n * (h + 6)])));
         // Con modelo, junto a su guarda; si ahí hay otro nombre, al lado o debajo; y con dos en el mismo puesto, uno junto al otro.
         else sitios.push(...[[-w / 2, 0], [w / 2, 0], [0, h + 16], [-w / 2, h + 16], [w / 2, h + 16], [-w / 2 - 12, h / 2], [w / 2 + 12, h / 2], [w + 4, 0], [-w - 4, 0]].map(([a, b]) => [px - w / 2 + a, y + b]));
@@ -766,7 +859,7 @@ export function crear(caja, avisar, alFallar) {
         if (r.de) sitios = sitios.filter((q) => !maqueta(...q, w, h) && !choca(q, pies));
       }
       if (r.como === 'debajo') sitios = sitios.filter(([x, y]) => x >= 0 && y >= 0 && x + w <= W && y + h <= H); // entero o nada: su base se sigue tocando
-      const donde = r.evita ? sitios.find((p) => !choca(p, puestos)) : sitios[0];
+      const donde = r.evita || cede(r) ? sitios.find((p) => !choca(p, puestos)) : sitios[0];
       const [x, y] = donde ?? [px, py];
       r.e.style.visibility = fuera || !donde ? 'hidden' : 'visible';
       r.e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
@@ -838,13 +931,25 @@ export function crear(caja, avisar, alFallar) {
     abajo.append(mandos.ciegos, fila);
     raiz.append(c, abajo);
   }
+  /** Qué quiere decir cada marca de la ronda. */
+  function ponerLeyenda() {
+    const r = datos.ronda;
+    leyenda.hidden = !r;
+    if (!r) return;
+    const hay = (e) => r.puntos.some((p) => p.estado === e);
+    leyenda.replaceChildren(...[['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ['linea', 'Estimado', true]].filter((x) => x[2]).map(([clase, texto]) => {
+      const e = el('span');
+      e.append(el('i', `vm-${clase}`), document.createTextNode(texto));
+      return e;
+    }));
+  }
   function ponerPlano() {
     mandos.plano.textContent = arriba ? 'Ver en 3D' : 'Ver plano';
     raiz.classList.toggle('vm-desde-arriba', arriba);
   }
   /** En el teléfono, el sitio grande se recorre por zonas. */
   function ponerZonas() {
-    const m = mod(elegido()), hay = !datos.pc && !!m?.zonas.length, activa = zona && (datos.guarda != null || datos.marca != null || movido) ? -1 : zona;
+    const m = mod(elegido()), hay = !datos.pc && !datos.ronda && !!m?.zonas.length, activa = zona && (datos.guarda != null || datos.marca != null || movido) ? -1 : zona;
     chips.hidden = !hay;
     raiz.classList.toggle('vm-con-zonas', hay);
     if (!hay) return;
@@ -963,9 +1068,9 @@ export function crear(caja, avisar, alFallar) {
     }
     for (const s of datos.sitios) if (!base.has(s.id)) base.set(s.id, Object.assign(levantarMaqueta(s), { firma: firma(s) }));
     acomodarBases();
-    const uno = elegido(), hay = uno?.guardas.some((g) => g.id === datos.guarda), mira = uno && `${uno.id}|${hay ? datos.guarda : ''}|${mod(uno) && datos.marca != null ? datos.marca : ''}`;
+    const uno = elegido(), hay = uno?.guardas.some((g) => g.id === datos.guarda), mira = uno && `${uno.id}|${hay ? datos.guarda : ''}|${mod(uno) && datos.marca != null ? datos.marca : ''}|${datos.ronda?.id ?? ''}`;
     const otraClase = !uno ? 't' : mod(uno) ? `m${uno.id}` : 's', cambio = mira !== foco, giro = otraClase !== clase || nuevo ? giroDe(otraClase) : ojo.az;
-    if (cambio || nuevo) { abierta = null; seMovio(false); if (hay || datos.marca != null || otraClase !== clase) zona = 0; }
+    if (cambio || nuevo) { abierta = null; desliza = null; seMovio(false); if (hay || datos.marca != null || otraClase !== clase) zona = 0; }
     clase = otraClase;
     const antes = ojo.az;
     ojo.az = giro; // el encuadre se mide ya con su giro
@@ -988,6 +1093,7 @@ export function crear(caja, avisar, alFallar) {
     mandos.completo.setAttribute('aria-label', datos.completo ? 'Salir del mapa completo' : 'Ver el mapa completo');
     mandos.completo.setAttribute('aria-pressed', datos.completo);
     mandos.completo.replaceChildren(icono(datos.completo ? 'salir' : 'completo'));
+    ponerLeyenda();
     mandos.ciegos.hidden = !(mod(uno) && datos.ciegos);
     ponerZonas();
     escalados = 0;
@@ -1034,7 +1140,7 @@ export function crear(caja, avisar, alFallar) {
     lienzo.addEventListener('webglcontextlost', (e) => { e.preventDefault(); caer('se perdió el 3D'); });
     const cabeza = el('div', 'vm-cabeza');
     cabeza.append(titulo);
-    raiz.append(lienzo, letreros, medidor, cabeza, chips, credito);
+    raiz.append(lienzo, letreros, medidor, cabeza, chips, credito, leyenda);
     caja.style.position = 'relative';
     caja.style.overflow = 'clip'; // 'hidden' se deja correr al enfocar un letrero de la orilla
     caja.append(raiz, hoja);
@@ -1070,7 +1176,15 @@ export function crear(caja, avisar, alFallar) {
       modelos.delete(id);
       if (json) try { modelos.set(id, Object.assign(preparar(JSON.parse(json)), { version: ++versiones })); } catch (e) { console.warn('Modelo que no se pudo preparar:', e); contar('sinModelo', id); }
     },
-    datos(json) { datos = JSON.parse(json); try { actualizar(); } catch (e) { caer(e); } },
+    datos(json) {
+      const antes = datos;
+      datos = JSON.parse(json);
+      const sin = (d) => JSON.stringify({ ...d, ronda: d?.ronda?.id });
+      try {
+        // Mientras se reproduce una ronda solo cambia ella.
+        if (R && antes?.ronda && datos.ronda && base.size && sin(antes) === sin(datos)) { ponerLeyenda(); pasoDeRonda(antes.ronda); } else actualizar();
+      } catch (e) { caer(e); }
+    },
     quitar,
   };
 }
