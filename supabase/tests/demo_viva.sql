@@ -45,27 +45,22 @@ savepoint vacia;
 \ir ../staging/demo-viva.sql
 select todo as desde_vacia from retrato \gset
 rollback to savepoint vacia;
+create temp table desde_vacia as select :'desde_vacia'::jsonb as todo;
 
 -- Desde la Demo de los ocho guardas y tres sitios. Su reloj queda aparte, para ponerla como estaba a otra hora.
 \ir replica/demo-viva-2026-12-25.sql
 do $$ declare f record; begin
   for f in select replace(replace(pg_get_functiondef(p.oid), 'demo.guardas(', 'demo.guardas_antes('), 'demo.poner_al_dia(', 'demo.poner_al_dia_antes(') as sql
              from pg_proc p where p.pronamespace = 'demo'::regnamespace loop execute f.sql; end loop; end $$;
-savepoint antes;
-\ir ../staging/demo-viva.sql
-select todo as desde_antes from retrato \gset
-rollback to savepoint antes;
-insert into informe (linea) select 'M16 desde la Demo de hoy y desde una vacía se llega a lo mismo: ' || case when a = b then 'ok' else 'FALLA ' || a::text || ' <> ' || b::text end
-  from (select :'desde_antes'::jsonb as a, :'desde_vacia'::jsonb as b) x;
 
 -- Solo las funciones nuevas: se carga el archivo y se deshace lo que hizo con los datos.
 savepoint antes2;
 \ir ../staging/demo-viva.sql
-select string_agg(pg_get_functiondef(p.oid), E';\n') as funciones from pg_proc p where p.pronamespace = 'demo'::regnamespace and p.proname not like '%\_antes' \gset
+select string_agg(pg_get_functiondef(p.oid), E';\n' order by p.proname <> 'guardas') as funciones from pg_proc p where p.pronamespace = 'demo'::regnamespace and p.proname not like '%\_antes' \gset
 rollback to savepoint antes2;
 drop function demo.guardas();
 create table demo.pasos (nombre text primary key, hecho timestamptz not null default now());
-:funciones ;
+:funciones ; -- primero `guardas`, que otra función en SQL nombra
 
 -- Los relojes de alertas de verdad, una vuelta: cuántos corrieron, y qué hay abierto en la Demo.
 create function pg_temp.relojes() returns int language plpgsql as $$
@@ -81,55 +76,153 @@ create function pg_temp.abiertas(p_desde uuid[] default '{}') returns text langu
   select string_agg(s.name || ': ' || a.title, ', ') from public.alerts a left join public.sites s on s.id = a.site_id
    where a.company_id = 'de300000-0000-4000-8000-000000000001' and a.id <> all (p_desde) $$;
 
+-- La hora de la Demo. Los relojes de alertas solo saben la hora de este momento, así que no se mueve la hora: se mueve la zona de la Demo,
+-- para que ahora mismo ahí sea `p_h`.
+create function pg_temp.son_las(p_h time) returns void language plpgsql as $$
+declare
+  f record; zona text;
+  utc constant time := date_trunc('second', now() at time zone 'utc')::time;
+begin
+  zona := '<DEMO>' || case when p_h > utc then '-' else '+' end || to_char(greatest(p_h, utc) - least(p_h, utc), 'HH24:MI:SS');
+  for f in select replace(pg_get_functiondef(p.oid), 'America/Guatemala', zona) as sql from pg_proc p
+            where p.pronamespace = 'demo'::regnamespace and p.prosrc like '%America/Guatemala%' loop execute f.sql; end loop;
+  if to_char(now() at time zone zona, 'HH24:MI') <> to_char(p_h, 'HH24:MI') then raise exception 'no son las %', p_h; end if;
+end $$;
+-- La Demo de los tres sitios como la dejó su propio reloj, vuelta a vuelta, hasta `p_hasta`.
+create function pg_temp.la_de_antes(p_hasta timestamptz) returns void language plpgsql as $$
+declare x timestamptz;
+begin
+  delete from public.post_handovers where company_id = 'de300000-0000-4000-8000-000000000001';
+  delete from public.shifts where company_id = 'de300000-0000-4000-8000-000000000001';
+  for x in select generate_series(p_hasta - interval '13 hours', p_hasta - interval '90 minutes', interval '30 minutes')
+     union all select generate_series(p_hasta - interval '1 hour', p_hasta, interval '3 minutes') loop
+    perform demo.poner_al_dia_antes(x);
+  end loop;
+end $$;
+create function pg_temp.dado() returns boolean language sql as $$ select exists (select 1 from demo.pasos where nombre = 'dos-sitios') $$;
+-- Qué está mal en los puestos: son cuatro antes del paso y cinco después, cada uno con un solo guarda inventado.
+create function pg_temp.puestos_mal() returns text language sql as $$
+  select nullif(concat_ws(' ', case when count(*) <> case when pg_temp.dado() then 5 else 4 end then count(*) || ' puestos' end,
+           string_agg(p.post_id::text || '=' || p.guardas, ' ') filter (where p.guardas <> 1 or not p.inventados)), '') from puestos_ahora p $$;
+-- Vueltas del reloj desde `p_desde` hasta que se da el paso, y un día entero más.
+create function pg_temp.seguir(p_desde timestamptz, p_espera interval) returns text language plpgsql as $$
+declare x timestamptz := p_desde; que text := ''; i int;
+begin
+  while not pg_temp.dado() and x < p_desde + p_espera loop
+    x := x + interval '3 minutes';
+    perform demo.poner_al_dia(x);
+    if pg_temp.puestos_mal() is not null then return format(' a los %s: %s', x - p_desde, pg_temp.puestos_mal()); end if;
+  end loop;
+  if not pg_temp.dado() then return ' nunca se dio'; end if;
+  for i in 1..12 loop
+    perform demo.poner_al_dia(x + i * interval '2 hours');
+    if pg_temp.puestos_mal() is not null then return format(' %s h después: %s', i * 2, pg_temp.puestos_mal()); end if;
+  end loop;
+  return que;
+end $$;
+
 do $$
 declare
   demo constant uuid := 'de300000-0000-4000-8000-000000000001';
   id0 constant text := 'de300000-0000-4000-8000-0000000000';
   oficinas constant uuid := (id0 || '13')::uuid;
-  h text; t timestamptz; i int; n bigint; mal text := ''; esta text; que text; r text := '';
-  antes uuid; alertas uuid[]; f record; zona text;
+  garita constant uuid := (id0 || '21')::uuid;
+  persona constant uuid := (id0 || '45')::uuid;
+  c record; t timestamptz; x timestamptz; mal text := ''; que text;
+  antes uuid; alertas uuid[]; igual jsonb;
 begin
-  -- La Demo de hoy, el paso, y la vuelta siguiente del reloj, a cada hora del día. Los relojes de alertas solo saben la hora de este
-  -- momento, así que no se mueve la hora: se mueve la zona de la Demo, para que ahora mismo ahí sea `h`. El paso es de hace 3 minutos, y
-  -- los relojes corren antes de él, justo antes de la vuelta siguiente (lo más que un puesto puede esperar) y después de ella.
-  foreach h in array array['03:00', '06:50', '06:56', '07:10', '12:00', '18:50', '18:58', '19:10', '23:59'] loop
+  -- La Demo de antes se publica a las `sale` y los relojes de alertas corren a las `son`. Cuando es la misma hora, la publicación fue hace 3
+  -- minutos y los relojes corren antes y después de la vuelta siguiente; si no, con el cambio de turno siguiente recién pasado.
+  for c in select * from (values
+      ('03:00'::time, '03:00'::time, true), ('06:25', '06:25', true), ('07:35', '07:35', true), ('12:00', '12:00', true), ('18:25', '18:25', true),
+      ('19:35', '19:35', true), ('23:59', '23:59', true), ('06:25', '07:12', true), ('18:25', '19:12', true),
+      ('06:35', '06:35', false), ('06:50', '06:50', false), ('06:57', '06:57', false), ('07:01', '07:01', false), ('07:10', '07:10', false),
+      ('07:25', '07:25', false), ('18:50', '18:50', false), ('18:58', '18:58', false), ('19:10', '19:10', false)) v(sale, son, calma) loop
     begin
-      delete from public.post_handovers where company_id = demo;
-      delete from public.shifts where company_id = demo;
-      zona := '<DEMO>' || case when h::time > date_trunc('second', now() at time zone 'utc')::time then '-' else '+' end || to_char(greatest(h::time, date_trunc('second', now() at time zone 'utc')::time) - least(h::time, date_trunc('second', now() at time zone 'utc')::time), 'HH24:MI:SS');
-      for f in select replace(pg_get_functiondef(p.oid), 'America/Guatemala', zona) as sql from pg_proc p
-                where p.pronamespace = 'demo'::regnamespace and p.prosrc like '%America/Guatemala%' loop execute f.sql; end loop;
-      t := now() - interval '3 minutes';
       que := '';
-      if to_char(now() at time zone zona, 'HH24:MI') <> h then que := que || ' no son las ' || h; end if;
-      perform demo.poner_al_dia_antes(t - interval '12 hours'), demo.poner_al_dia_antes(t);
-      if pg_temp.relojes() < 10 then que := que || ' faltan relojes'; end if;
+      perform pg_temp.son_las(c.son);
+      t := now() - greatest(c.son - c.sale, interval '3 minutes');
+      perform pg_temp.la_de_antes(t);
       select coalesce(array_agg(id), '{}') into alertas from public.alerts where company_id = demo;
       select sh.id into antes from public.shifts sh where sh.site_id = oficinas and not sh.cancelled and sh.starts_at <= t and sh.ends_at > t;
-      perform demo.paso_dos_sitios(t), demo.poner_al_dia(t);
-      select string_agg(p.post_id::text || '=' || p.guardas, ' ') into esta from puestos_ahora p where p.guardas <> 1 or not p.inventados;
-      que := que || coalesce(' recién dado el paso ' || esta, '');
-      perform pg_temp.relojes();
-      que := que || coalesce(' antes de la vuelta siguiente abrió ' || pg_temp.abiertas(alertas), '');
-      perform demo.poner_al_dia(now()), pg_temp.relojes();
-      select string_agg(p.post_id::text || '=' || p.guardas, ' ') into esta from puestos_ahora p where p.guardas <> 1 or not p.inventados;
-      que := que || coalesce(' ' || esta, '');
-      if (select count(*) from puestos_ahora) <> 5 then que := que || ' no son cinco puestos'; end if;
-      if exists (select 1 from private.post_holders(oficinas)) or (select active from public.sites where id = oficinas) then que := que || ' el tercer sitio sigue'; end if;
-      if not exists (select 1 from public.shifts sh where sh.id = antes and sh.post_id = (id0 || '25')::uuid and not sh.cancelled) then que := que || ' el turno en curso no se mudó'; end if;
-      que := que || coalesce(' abrió ' || pg_temp.abiertas(alertas), '');
-      -- Y sigue: un día entero.
-      for i in 1..12 loop
-        perform demo.poner_al_dia(t + i * interval '2 hours');
-        if exists (select 1 from puestos_ahora p where p.guardas <> 1 or not p.inventados) then que := que || ' vacío ' || i * 2 || ' h después'; exit; end if;
+      perform demo.poner_al_dia(t);
+      if pg_temp.dado() <> c.calma then que := que || case when c.calma then ' no se dio' else ' se dio' end; end if;
+      que := que || coalesce(' recién publicada: ' || pg_temp.puestos_mal(), '');
+      if c.sale = c.son then
+        if pg_temp.relojes() < 10 then que := que || ' faltan relojes'; end if;
+        que := que || coalesce(' antes de la vuelta siguiente abrió ' || pg_temp.abiertas(alertas), '');
+      end if;
+      for x in select generate_series(t + interval '3 minutes', now() - interval '1 second', interval '3 minutes') union all select now() loop
+        perform demo.poner_al_dia(x);
       end loop;
+      perform pg_temp.relojes();
+      que := que || coalesce(' ' || pg_temp.puestos_mal(), '') || coalesce(' abrió ' || pg_temp.abiertas(alertas), '');
+      if c.calma then
+        if exists (select 1 from private.post_holders(oficinas)) or (select active from public.sites where id = oficinas) then que := que || ' el tercer sitio sigue'; end if;
+        if not exists (select 1 from public.shifts sh where sh.id = antes and sh.post_id = (id0 || '25')::uuid and not sh.cancelled) then que := que || ' el turno en curso no se mudó'; end if;
+      end if;
+      if c.sale = '12:00' then
+        select todo into igual from retrato;
+        if not exists (select 1 from public.shifts where notes = demo.despues()) then que := que || ' no guardó los turnos de más adelante'; end if;
+        if exists (select 1 from relevos_mal) then que := que || ' relevo ' || (select string_agg(r.que, '; ') from relevos_mal r); end if;
+      end if;
+      que := que || pg_temp.seguir(now(), interval '67 minutes');
       raise exception using errcode = 'P0001', message = 'deshacer';
     exception when raise_exception then
-      if sqlerrm <> 'deshacer' then que := ' ' || sqlerrm; end if;
-      if que <> '' then mal := mal || ' ' || h || ':' || que; end if;
+      if sqlerrm <> 'deshacer' then que := que || ' ' || sqlerrm; end if;
+      if que <> '' then mal := mal || format(' %s/%s:', to_char(c.sale, 'HH24:MI'), to_char(c.son, 'HH24:MI')) || que; end if;
     end;
   end loop;
-  insert into informe (linea) values ('M16 el paso a cualquier hora: siempre hay un guarda en cada puesto, el turno en curso sigue y los relojes no abren nada: ' || case when mal = '' then 'ok' else 'FALLA' || mal end);
+  insert into informe (linea) values ('M16 el paso espera a que no haya un cambio de turno: siempre hay un guarda en cada puesto, el turno en curso sigue y los relojes no abren nada: ' || case when mal = '' then 'ok' else 'FALLA' || left(mal, 1500) end);
+  insert into informe (linea) select 'M16 desde la Demo de antes y desde una vacía se llega a lo mismo: ' || case when igual = v.todo then 'ok' else 'FALLA ' || coalesce(igual::text, '-') || ' <> ' || v.todo::text end from desde_vacia v;
+
+  -- Las 12:00, con algo fuera de lo normal.
+  mal := '';
+  perform set_config('request.jwt.claims', '{}', true); -- al deshacer, la réplica no lee como sesión el texto vacío
+  begin -- una persona tiene la Garita: no se espera, y sigue siendo de ella
+    perform pg_temp.son_las('12:00'), pg_temp.la_de_antes(now() - interval '3 minutes');
+    perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
+    perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
+    perform demo.poner_al_dia(now());
+    if not pg_temp.dado() then mal := mal || ' con una persona no se dio'; end if;
+    perform demo.poner_al_dia(now() + interval '3 minutes');
+    if (select array_agg(h.guard_id) from private.post_holders((id0 || '11')::uuid) h where h.post_id = garita) is distinct from array[persona]
+       or (select count(*) from puestos_ahora p where p.guardas = 1 and p.inventados) <> 4 then mal := mal || ' con una persona, los puestos'; end if;
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  begin -- el turno en curso de la Garita se canceló a mano: espera a que ese guarda salga
+    perform pg_temp.son_las('12:00'), pg_temp.la_de_antes(now() - interval '3 minutes');
+    update public.shifts set cancelled = true where post_id = garita and starts_at <= now() and ends_at > now();
+    perform demo.poner_al_dia(now());
+    if pg_temp.dado() then mal := mal || ' con el turno cancelado se dio'; end if;
+    mal := mal || pg_temp.seguir(now(), interval '8 hours');
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  begin -- alguien cerró el turno de la Garita hace un minuto: el puesto está vacío hasta que el inventado vuelva
+    perform pg_temp.son_las('12:00'), pg_temp.la_de_antes(now() - interval '3 minutes');
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+    select demo, (id0 || '11')::uuid, garita, 'delivery', h.guard_id, now() - interval '1 minute', now() - interval '1 minute'
+      from private.post_holders((id0 || '11')::uuid) h where h.post_id = garita;
+    perform demo.poner_al_dia(now());
+    if pg_temp.dado() then mal := mal || ' con el puesto vacío se dio'; end if;
+    mal := mal || pg_temp.seguir(now(), interval '9 minutes');
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  begin -- el reloj estuvo parado desde las 6: la publicación pasa el relevo, y la vuelta siguiente da el paso
+    perform pg_temp.son_las('12:00'), pg_temp.la_de_antes(now() - interval '6 hours');
+    select coalesce(array_agg(id), '{}') into alertas from public.alerts where company_id = demo;
+    perform demo.poner_al_dia(now() - interval '3 minutes');
+    if pg_temp.dado() or pg_temp.puestos_mal() is not null then mal := mal || ' con el reloj parado, al publicar: ' || coalesce(pg_temp.puestos_mal(), 'se dio'); end if;
+    perform demo.poner_al_dia(now()), pg_temp.relojes();
+    if not pg_temp.dado() then mal := mal || ' con el reloj parado no se dio'; end if;
+    mal := mal || coalesce(' con el reloj parado abrió ' || pg_temp.abiertas(alertas), '') || pg_temp.seguir(now(), interval '3 minutes');
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  insert into informe (linea) values ('M16 el paso con una persona en un puesto, un turno cancelado a mano, un puesto vacío o el reloj parado: ' || case when mal = '' then 'ok' else 'FALLA' || left(mal, 900) end);
 
   -- Lo cambiado a mano antes del paso.
   mal := '';
@@ -140,6 +233,7 @@ begin
     update public.patrol_points set name = 'Portón azul' where id = (id0 || '32')::uuid;
     select sh.id into antes from public.shifts sh where sh.post_id = (id0 || '23')::uuid and sh.starts_at > now() order by sh.starts_at desc limit 1;
     update public.shifts set starts_at = starts_at + interval '1 hour', ends_at = ends_at + interval '1 hour' where id = antes;
+    insert into demo.pasos (nombre) values ('dos-sitios');
     perform demo.paso_dos_sitios(), demo.poner_al_dia(now() + interval '3 minutes');
     if (select full_name from public.profiles where id = (id0 || '52')::uuid) <> 'Otra persona' then mal := mal || ' el nombre'; end if;
     if not exists (select 1 from public.sites where id = oficinas and active) or exists (select 1 from public.site_posts where id = (id0 || '25')::uuid)
@@ -156,6 +250,15 @@ end $$;
 -- El paso de verdad, y desde aquí la Demo nueva.
 drop table demo.pasos;
 \ir ../staging/demo-viva.sql
+-- Si esta prueba corre en un cambio de turno, el paso queda pendiente: se repiten las vueltas del reloj desde hace 13 horas y lo da él.
+do $$
+declare t timestamptz;
+begin
+  if pg_temp.dado() then return; end if;
+  delete from public.post_handovers where company_id = 'de300000-0000-4000-8000-000000000001';
+  delete from public.shifts where company_id = 'de300000-0000-4000-8000-000000000001';
+  for t in select generate_series(now() - interval '13 hours', now(), interval '3 minutes') loop perform demo.poner_al_dia(t); end loop;
+end $$;
 create temp view conteo as
   select (select count(*) from public.profiles where company_id = c.id) personas, (select count(*) from public.shifts where company_id = c.id) turnos,
          (select count(*) from public.post_handovers where company_id = c.id) relevos, (select count(*) from public.patrol_scans where company_id = c.id) lecturas,
@@ -166,7 +269,7 @@ create temp table primera as select * from conteo;
 -- Tal como nace: al reloj de los números de emergencia no le queda nada que avisar.
 select private.emergency_gap_tick() \g /dev/null
 create temp table al_nacer as select (select string_agg(que, '; ') from relevos_mal) as relevos,
-  (select count(*) from public.shifts where notes = demo.despues()) as guardados, count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
+  count(*) as alertas from public.alerts where company_id = 'de300000-0000-4000-8000-000000000001';
 -- Entre una publicación y otra, a mano: un nombre, un horario, el tercer sitio prendido otra vez y dado de baja el guarda inventado de la
 -- Fase 3 que ahora no está de turno: dar de baja al que sí está deja el puesto vacío, y la app abre su alerta con razón.
 create temp table de_baja as
@@ -238,8 +341,8 @@ begin
     "Bodegas Demo": {"guardas": 1, "llegada": "on_time", "falta": null, "alertas": 0}}' then 'ok' else 'FALLA ' || x::text end;
 
   r := r || E'\nM16d a quien trabaja 12 h lo releva el otro ese mismo día, recién dado el paso y dos días después: ' ||
-    case when (select relevos from al_nacer) is null and not exists (select 1 from relevos_mal) and (select guardados from al_nacer) > 0
-         then 'ok' else 'FALLA ' || left(concat_ws(' / ', (select guardados from al_nacer), (select relevos from al_nacer), (select string_agg(que, '; ') from relevos_mal)), 400) end;
+    case when (select relevos from al_nacer) is null and not exists (select 1 from relevos_mal)
+         then 'ok' else 'FALLA ' || left(concat_ws(' / ', (select relevos from al_nacer), (select string_agg(que, '; ') from relevos_mal)), 400) end;
 
   -- Cada punto lo lee quien está en su puesto, siete veces por vuelta y en su orden; los de los otros puestos, nadie.
   select count(*) filter (where v.leidos <> 7 or not v.en_orden or v.nombre <> case v.post_id when 'de300000-0000-4000-8000-000000000022' then 'Uno' else 'Dos' end), count(*) into n, relojes
@@ -260,13 +363,13 @@ begin
 
   -- La estadía. En cada uno de sus siete días la app da al otro guarda y la fecha del cambio, y ese día el cambio ocurre.
   mal := '';
-  for dia in 0..7 loop
+  for dia in 0..7 loop -- el día en que el cambio ya está ocurriendo (quien releva llega unos minutos antes) no cuenta
     begin
       delete from public.post_handovers where post_id = porton;
       delete from public.shifts where post_id = porton;
       perform demo.estadias(now() - make_interval(days => dia - 1)); -- empezó hace `dia` días, a las 7
       select min(sh.starts_at) into inicio from public.shifts sh where sh.post_id = porton;
-      if inicio > now() or inicio + interval '7 days' <= now() then raise exception using errcode = 'P0001', message = 'deshacer'; end if;
+      if inicio > now() or inicio + interval '7 days' <= now() + interval '10 minutes' then raise exception using errcode = 'P0001', message = 'deshacer'; end if;
       perform demo.poner_al_dia();
       select h.guard_id, private.guard_duty(bodegas, h.guard_id, h.since) as duty into toca from private.post_holders(bodegas) h where h.post_id = porton;
       if (toca.duty -> 'relief' ->> 'starts_at')::timestamptz is distinct from inicio + interval '7 days'

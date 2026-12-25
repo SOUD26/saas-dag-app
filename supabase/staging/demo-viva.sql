@@ -14,17 +14,19 @@ create schema if not exists demo;
 revoke all on schema demo from public;
 create table if not exists demo.pasos (nombre text primary key, hecho timestamptz not null default now());
 
--- Quiénes son y cómo trabajan. Dónde está cada uno lo dice su asignación: es lo que se cambia a mano.
+-- Quiénes son y cómo trabajan. Dónde está cada uno lo dice su asignación: es lo que se cambia a mano. Los del Portón trabajan 12 h, de día
+-- y de noche, hasta que se da el paso a dos sitios; desde ahí se alternan por estadías.
 drop function if exists demo.guardas();
 create function demo.guardas() returns table (id uuid, post_id uuid, site_id uuid, de_noche boolean, estadia boolean, llega interval)
 language sql stable set search_path = '' as $$
-  select distinct on (gs.guard_id) gs.guard_id, gs.post_id, gs.site_id, g.de_noche, g.estadia, g.llega
+  select distinct on (gs.guard_id) gs.guard_id, gs.post_id, gs.site_id, g.de_noche,
+         g.estadia and exists (select 1 from demo.pasos p where p.nombre = 'dos-sitios'), g.llega
     from (values
       ('51', false, false, interval '-6 minutes'), ('55', true, false, interval '-5 minutes'),
       ('52', false, false, interval '-4 minutes'), ('56', true, false, interval '-7 minutes'),
       ('54', false, false, interval '-2 minutes'), ('58', true, false, interval '-3 minutes'),
       ('59', false, false, interval '-8 minutes'), ('60', true, false, interval '-6 minutes'),
-      ('53', false, true,  interval '-9 minutes'), ('57', false, true, interval '-3 minutes')) g(n, de_noche, estadia, llega)
+      ('53', false, true,  interval '-9 minutes'), ('57', true, true, interval '-3 minutes')) g(n, de_noche, estadia, llega)
     join public.guard_sites gs on gs.guard_id = ('de300000-0000-4000-8000-0000000000' || g.n)::uuid and gs.active and gs.post_id is not null
    order by gs.guard_id, gs.site_id
 $$;
@@ -91,6 +93,30 @@ end $$;
 -- La nota del turno que el paso canceló solo porque se creó con demasiada anticipación: se crea otra vez cuando le toca.
 create or replace function demo.despues() returns text language sql immutable set search_path = '' as $$ select 'Demo: se crea 12 horas antes de empezar' $$;
 
+-- Lo único que decide si ya se puede dar el paso: que no haya un cambio de turno cerca ni a medias. Una Demo vacía está en calma.
+create or replace function demo.en_calma(p_ahora timestamptz) returns boolean
+language sql stable set search_path = '' as $$
+  with turnos as (
+    select sh.guard_id, sh.site_id, sh.post_id, sh.starts_at, sh.ends_at
+      from demo.guardas() g
+      join public.shifts sh on sh.guard_id = g.id and sh.post_id = g.post_id and not sh.cancelled
+      join public.site_posts sp on sp.id = sh.post_id and sp.active
+      join public.sites s on s.id = sh.site_id and s.active
+      join public.profiles p on p.id = g.id and p.active),
+  en_curso as (select * from turnos where starts_at <= p_ahora and ends_at > p_ahora),
+  tienen as (
+    select h.guard_id, h.post_id, h.stale, h.guard_id in (select g.id from demo.guardas() g) as inventado
+      from (select distinct g.site_id from demo.guardas() g) s cross join lateral private.post_holders(s.site_id) h)
+  -- Ningún turno empieza ni termina cerca.
+  select not exists (select 1 from turnos t where t.starts_at between p_ahora - interval '30 minutes' and p_ahora + interval '30 minutes'
+                                               or t.ends_at between p_ahora - interval '30 minutes' and p_ahora + interval '30 minutes')
+     -- Quien lleva el turno en curso tiene su puesto, salvo que lo tenga una persona.
+     and not exists (select 1 from en_curso t where not exists (select 1 from tienen h
+                      where h.post_id = t.post_id and (h.guard_id = t.guard_id or not h.inventado and not h.stale)))
+     -- Y ningún inventado se quedó en un puesto sin su turno.
+     and not exists (select 1 from tienen h where h.inventado and not exists (select 1 from en_curso t where t.guard_id = h.guard_id and t.post_id = h.post_id))
+$$;
+
 -- `p_ahora` solo lo usa la prueba, para recorrer días enteros: quién tiene el puesto y el reporte del teléfono son siempre los de este momento.
 create or replace function demo.poner_al_dia(p_ahora timestamptz default now()) returns void
 language plpgsql set search_path = '' as $$
@@ -101,6 +127,12 @@ declare
   tiene record;
 begin
   perform pg_advisory_xact_lock(hashtext('demo-viva')); -- una vuelta a la vez: la del reloj y la de una publicación pueden coincidir
+
+  -- El paso a dos sitios, una sola vez y sin un cambio de turno cerca. Mientras no se pueda, esta misma vuelta atiende la Demo de antes.
+  if not exists (select 1 from demo.pasos where nombre = 'dos-sitios') and demo.en_calma(p_ahora) then
+    insert into demo.pasos (nombre) values ('dos-sitios');
+    perform demo.paso_dos_sitios(p_ahora);
+  end if;
 
   -- Los turnos de 12 h, desde los de ayer. Uno que ya existe no se toca: ni el cancelado ni el que se movió a mano.
   -- Cada uno se crea 12 h antes de empezar, y no con días de anticipación: la base junta los turnos de un guarda separados por menos de
@@ -205,8 +237,8 @@ begin
   on conflict do nothing;
 end $$;
 
--- De la Demo que haya (recién creada, o la de los ocho guardas y tres sitios) a la de dos sitios, una sola vez. Corre a cualquier hora:
--- quien está de turno sigue con su mismo turno. Cada renglón toca solo lo que sigue como lo creó la Demo. `p_ahora`, solo para la prueba.
+-- De la Demo que haya (recién creada, o la de los ocho guardas y tres sitios) a la de dos sitios. Cuándo se da lo decide
+-- `demo.en_calma`; quien está de turno sigue con su mismo turno. Cada renglón toca solo lo que sigue como lo creó la Demo. `p_ahora`, solo para la prueba.
 create or replace function demo.paso_dos_sitios(p_ahora timestamptz default now()) returns void
 language plpgsql set search_path = '' as $$
 declare
@@ -302,11 +334,10 @@ begin
   if not exists (select 1 from public.companies where id = 'de300000-0000-4000-8000-000000000001') then
     raise exception 'La empresa Demo no existe: primero va demo.sql';
   end if;
-  perform pg_advisory_xact_lock(hashtext('demo-viva')); -- que el reloj no corra a mitad del paso
-  insert into demo.pasos (nombre) values ('dos-sitios') on conflict do nothing;
-  if found then perform demo.paso_dos_sitios(); end if;
   perform demo.poner_al_dia();
   if not exists (select 1 from cron.job where jobname = 'demo-viva') then
     perform cron.schedule('demo-viva', '*/3 * * * *', 'select demo.poner_al_dia()');
   end if;
+  raise notice 'Demo, paso a dos sitios: %', case when exists (select 1 from demo.pasos where nombre = 'dos-sitios') then 'dado'
+    else 'PENDIENTE. Hay un cambio de turno cerca o un puesto cambiado a mano: lo da el reloj demo-viva cuando termine' end;
 end $$;
