@@ -415,7 +415,7 @@ const preparar = async () => {
     internet(true);
     await conInternet();
     await tocar('Reintentar');
-    await ver(SUENA, 90);
+    await ver('Entrar a la base de pruebas', 90); // la publicada es la de app-login: su aviso puede ser aún el anterior a este cambio
     foto('7-publicada');
   });
 

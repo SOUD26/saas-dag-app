@@ -1182,6 +1182,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.getByRole('button', { name: 'Seguir editando' }).click();
     await p.getByRole('button', { name: 'Guardar', exact: true }).waitFor();
     await p.evaluate(() => vistaAtras());
+    // Hasta que se vea la pregunta, "Salir sin guardar" es el botón de abajo, y en su lugar aparece "Seguir editando".
+    await p.getByRole('button', { name: 'Seguir editando' }).waitFor();
     await p.getByRole('button', { name: 'Salir sin guardar' }).click();
     await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
     exigir(base.guardados.length === 0, 'se guardó algo que se descartó');
