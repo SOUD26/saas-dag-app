@@ -77,8 +77,8 @@ const atras = () => sh('input', 'keyevent', 'BACK');
 const alFrente = () => /topResumedActivity=.*?([\w.]+)\//.exec(sh('dumpsys', 'activity', 'activities'))?.[1];
 const abrir = () => { sh('am', 'force-stop', NUESTRA); sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`); };
 /**
- * La página con su base simulada. Se pone con la página a la vista pero sin su programa, para que ni la primera petición salga a la base de
- * verdad. Tiene que haber llegado la página: el depurador no la entrega mientras no llegue, y con todo callado se esperan uno al otro.
+ * La página con su base simulada. Se pone antes de que arranque su programa, para que ni la primera petición salga a la base de verdad.
+ * La página sí tiene que haber terminado de cargar: el depurador no la entrega antes, y reteniéndola se esperarían uno al otro sin fin.
  */
 async function conBase() {
   const p = await pagina();
@@ -136,7 +136,7 @@ const salir = async () => {
 };
 /**
  * La red de la app de prueba, entre ella y la página: `sirve`, `calla` (acepta y no contesta; lo guardado se entrega al volver a servir),
- * `sin programa` (llega la página y calla todo lo que ella pide) o `corta`. Se cambia aquí y no con `adb reverse`, que con conexiones abiertas a veces tumba al propio adb.
+ * `sin programa` (la página carga entera, y su programa arranca cuando se vuelva a servir) o `corta`. Se cambia aquí y no con `adb reverse`, que con conexiones abiertas a veces tumba al propio adb.
  */
 const red = { modo: 'sirve', guardados: [], detras: '' };
 const pasar = (q, r) => http.get(red.detras + q.url.slice(1), (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); }).on('error', () => r.destroy());
@@ -144,7 +144,14 @@ const ponerRed = (modo) => { red.modo = modo; if (modo === 'sirve') red.guardado
 const abrirRed = (detras) => new Promise((listo) => {
   red.detras = detras;
   const callar = (...g) => red.guardados.push(g);
-  const modos = { sirve: pasar, calla: callar, 'sin programa': (q, r) => (q.url === '/' ? pasar : callar)(q, r), corta: (q) => q.socket.destroy() };
+  // En lugar del programa va uno que espera y pide el verdadero. Espera con `fetch`, que no deja la página a medio cargar.
+  const luego = "fetch('/luego').finally(() => { const s = document.createElement('script'); s.src = 'flutter_bootstrap.js?ya'; document.body.append(s); });";
+  const sinPrograma = (q, r) => {
+    if (q.url === '/luego') callar(q, r);
+    else if (q.url === '/flutter_bootstrap.js') r.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end(luego);
+    else pasar(q, r);
+  };
+  const modos = { sirve: pasar, calla: callar, 'sin programa': sinPrograma, corta: (q) => q.socket.destroy() };
   http.createServer((q, r) => modos[red.modo](q, r)).listen(PUERTO, '127.0.0.1', listo);
 });
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
