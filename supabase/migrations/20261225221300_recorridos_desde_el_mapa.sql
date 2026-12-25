@@ -507,6 +507,7 @@ end $$;
 -- si otra persona cambió algo mientras tanto no se guarda nada y se dice; y repetir un envío que ya entró contesta que sí. Sin ella (la app de
 -- siempre) manda lo último que llega.
 -- Los candados van siempre en este orden: el sitio, sus puestos y sus puntos. Quien quita un puesto toma el puesto y después sus puntos.
+-- barrera: quita líneas de public.save_patrol_points: si el punto sigue activo se lee una sola vez al empezar cada punto (v_active), y no dos
 drop function if exists public.save_patrol_points(uuid, jsonb);
 create or replace function public.save_patrol_points(p_site uuid, p_points jsonb, p_seen text default null)
 returns setof public.patrol_points
