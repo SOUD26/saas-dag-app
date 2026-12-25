@@ -151,6 +151,12 @@ dueña
 nada
 ## Casos
 casos'; caso "C19 aprobada una palabra por sección y el bueno después: frena" 1 "Se programó antes" "$APRUEBA y $(enlace 2)"
+# H2: una función escrita dentro del commit que une app-login, antes de aprobar el diseño que la nombra.
+une() { g branch -f otra base; g checkout -q otra; echo b > "$R/otro.md"; guarda 2026-01-01T09:30:00Z; g branch -f base; g checkout -q -; g merge -q --no-ff --no-commit otra; }
+rama() { g checkout -q -B rama; }
+monta; rama; une; nueva 2026-01-01T12:30:00Z; amplia "$MAS" 2026-01-01T13:00:00Z 2026-01-01T14:00:00Z
+caso "H2 función escrita en un commit de unión antes de aprobarse: frena" 1 "private.nueva. se programó antes" "$APRUEBA y $(enlace 2)"
+monta; rama; une; guarda 2026-01-01T10:30:00Z; caso "H2 una unión limpia antes del PASA no cuenta como programar: pasa" 0 "existe, está aprobado" "$APRUEBA"
 # Otro PR ya publicó el diseño y su código; este vuelve a cambiar la misma función sin diseño nuevo.
 monta; g branch -f base; echo 'create or replace function private.quien_esta(p uuid) returns int language sql as $$ select 9 $$;
 drop function private.copia_vieja(uuid);' > "$R/supabase/migrations/4_d.sql"; guarda 2026-02-01T12:00:00Z
@@ -189,6 +195,13 @@ Nada: no hay otra nota en la base.
 monta "$CORTO" 'alter table public.t add column nota text;'; caso "C18 solo agrega una columna, con diseño corto aprobado: pasa" 0 "existe, está aprobado" "$APRUEBA"
 FILAS="update public.alert_rules set seen_by = '{}' where kind = 'x';"
 monta "$CORTO" "$FILAS"; caso "C17 solo escribe filas, después del PASA: pasa" 0 "existe, está aprobado" "$APRUEBA"
+monta "$CORTO" 'alter table public.t add column nota text;'; printf '%s\n' "$DISENO" "## Qué más cambia
+- La tabla \`public.t\`, columna \`nota\`." > "$R/$RUTA"; guarda 2026-01-01T13:00:00Z
+comenta 2 2026-01-01T14:00:00Z "Diseño: PASA $RUTA $(huella)"; printf '%s\n' "$SQL" > "$R/supabase/migrations/3_c.sql"; guarda 2026-01-01T15:00:00Z
+caso "H3 empezó con «Ninguna» y una columna, y amplió bien su diseño: pasa" 0 "existe, está aprobado" "$APRUEBA y $(enlace 2)"
+monta "${DISENO/- Quién está/- **Quién está**}" "$SQL
+grant select on all tables in schema public to anon;"; caso "H1 permiso a todo el esquema, y el diseño solo trae asteriscos: frena" 1 "toca .public" "$APRUEBA"
+monta "$CORTO" "$FILAS"
 comenta 1 2026-01-01T13:00:00Z "Diseño: PASA $RUTA $(huella)"; caso "C17 solo escribe filas, antes del PASA: frena" 1 "Se programó antes" "$APRUEBA"
 monta "" "${SQL%%$'\n'*}"; caso "el diseño dice que se borra y nadie lo toca: frena" 1 "se borra o se quita" "$APRUEBA"
 monta "${DISENO/, que respondía lo mismo./ y la copia de \`lib/panic/panic.dart\`.}"; caso "dice que quita algo de un archivo que el PR no toca: frena" 1 "no toca ese archivo" "$APRUEBA"

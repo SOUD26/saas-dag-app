@@ -105,8 +105,8 @@ def exige(tocados, descripcion):
 
 
 def objetos(sql):
-    """Lo que toca una migración, sin lo temporal; `x` y `public.x` son el mismo nombre."""
-    return {re.sub(r"^public\.", "", n) for n in lector.objetos(sql) if not n.startswith("pg_temp.")}
+    """Lo que toca una migración, sin lo temporal; `x` y `public.x` son el mismo nombre (`public.*` queda entero)."""
+    return {re.sub(r"^public\.(?!\*)", "", n) for n in lector.objetos(sql) if not n.startswith("pg_temp.")}
 
 
 def nombrado(nombre, texto):
@@ -185,7 +185,7 @@ def leer_comentario(numero, carpeta):
     raise SystemExit("::error::GitHub no entregó el comentario de aprobación; repetir el chequeo.")
 
 
-def revisar_aprobacion(lineas, ruta, tocan, regla_en_la_base, o):
+def revisar_aprobacion(lineas, ruta, tocan, o):
     ids = list(dict.fromkeys(COMENTARIO.findall(" ".join(lineas))))
     if not ids:
         return ['"Diseño aprobado": falta el enlace al comentario del revisor en GitHub (…/pull/N#issuecomment-…).']
@@ -204,7 +204,7 @@ def revisar_aprobacion(lineas, ruta, tocan, regla_en_la_base, o):
         m = PASA.fullmatch(c.get("body") or "")
         if m and m.group(1) == ruta and m.group(2) in versiones:
             texto = git(o.raiz, "cat-file", "blob", m.group(2))
-            if not revisar_texto(texto, o.raiz, regla_en_la_base, existe=False):
+            if not revisar_texto(texto, o.raiz, False, existe=False):
                 aprobadas.append((hora(c["updated_at"]), m.group(2), nombra(texto)))
     if not any(h == huella for _, h, _ in aprobadas):
         return [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor comenta solo este renglón, sin nada más: "
@@ -215,8 +215,9 @@ def revisar_aprobacion(lineas, ruta, tocan, regla_en_la_base, o):
 def revisar_orden(aprobadas, tocan, o):
     """Nada se programó antes de la primera aprobación, ni un objeto antes de la primera que ya lo nombraba."""
     primera, por_objeto = None, {}
-    for c in git(o.raiz, "log", "--no-merges", "--format=%H", f"{o.base}..HEAD").split():
-        archivos = de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff-tree", "--no-commit-id", "--name-only", "-r", c).split("\n"))
+    for c in git(o.raiz, "log", "--format=%H", f"{o.base}..HEAD").split():
+        # `--cc`: de una unión solo lo que se escribió en ella; una unión limpia no trae nada.
+        archivos = de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r", c).split("\n"))
         if not archivos:
             continue
         cuando = hora(git(o.raiz, "show", "-s", "--format=%aI", c))
@@ -260,7 +261,7 @@ def main():
         rutas_sql = [os.path.join(o.raiz, t) for t in filter(es_migracion, tocados)]
         tocan = {n for r in rutas_sql if os.path.isfile(r) for n in objetos(open(r, encoding="utf-8", errors="replace").read())}
         fallas = (revisar_texto(texto, o.raiz, regla) or revisar_alcance(texto, tocados, tocan)) + \
-            revisar_aprobacion(lineas, rutas[0], tocan, regla, o)
+            revisar_aprobacion(lineas, rutas[0], tocan, o)
     for f in fallas:
         print(f"::error::{f}")
     if fallas:
