@@ -9,7 +9,8 @@
         android:icon="@mipmap/icono"
         android:theme="@style/Tema"
         android:allowBackup="false"
-        android:hasFragileUserData="false">
+        android:hasFragileUserData="false"
+        android:enableOnBackInvokedCallback="true">
         <!-- Girar o abrir el teclado no reinicia la página. -->
         <activity
             android:name=".Vista"

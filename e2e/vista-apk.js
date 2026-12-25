@@ -1,10 +1,11 @@
-// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A8).
+// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A12).
 // Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
 // la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
 //   El de prueba abre la página de este mismo código, servida aquí; el otro abre la publicada.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { _android } = require('playwright');
 const { servir } = require('./vista-servidor');
@@ -69,18 +70,28 @@ const titulo = (p, name) => p.getByRole('heading', { name, exact: true });
 const atras = () => sh('input', 'keyevent', 'BACK');
 const alFrente = () => /topResumedActivity=.*?([\w.]+)\//.exec(sh('dumpsys', 'activity', 'activities'))?.[1];
 const abrir = () => { sh('am', 'force-stop', NUESTRA); sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`); };
-/** Atrás hasta salir de la app. */
+/** Un solo atrás, y sale. */
 const salir = async () => {
-  for (let i = 0; i < 5 && alFrente() === NUESTRA; i++) { atras(); await espera(1500); }
-  exigir(alFrente() !== NUESTRA, 'no salió de la app');
+  atras();
+  for (let i = 0; i < 10 && alFrente() === NUESTRA; i++) await espera(300);
+  exigir(alFrente() !== NUESTRA, 'un toque de atrás no salió de la app');
 };
+/** Una red que acepta y no contesta: guarda lo que le piden y lo entrega cuando se suelta. */
+const callada = (puerto, detras) => new Promise((listo) => {
+  let suelta = false;
+  const guardados = [];
+  const pasar = (q, r) => http.get(detras + q.url.slice(1), (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); });
+  const s = http.createServer((q, r) => (suelta ? pasar(q, r) : guardados.push([q, r])));
+  s.listen(puerto, '127.0.0.1', () => listo({ soltar: () => { suelta = true; guardados.splice(0).forEach((g) => pasar(...g)); }, cerrar: () => { s.closeAllConnections(); s.close(); } }));
+});
+const conectar = (puerto) => { adb('reverse', '--remove-all'); if (puerto) adb('reverse', `tcp:${PUERTO}`, `tcp:${puerto}`); };
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
 const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, si ? 'enable' : 'disable'); await espera(si ? 6000 : 2500); };
 
 (async () => {
   fs.mkdirSync(CAPTURAS, { recursive: true });
   const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO);
-  adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
+  conectar(PUERTO);
   // La pantalla de inicio del emulador a veces se traba al arrancar y su aviso ("Pixel Launcher isn't responding") o ella misma se
   // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
   const inicio = sh('cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.HOME', '-a', 'android.intent.action.MAIN').trim().split('\n').pop().split('/')[0];
@@ -131,7 +142,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     foto('4-un-guarda');
   });
 
-  await caso('A3 el botón atrás cierra lo abierto, de adentro hacia afuera, y al final sale', async () => {
+  await caso('A3 el botón atrás cierra lo abierto, de adentro hacia afuera, y al final un solo toque sale', async () => {
     atras();
     await titulo(p, 'Residencial Los Pinos').waitFor();
     atras();
@@ -143,7 +154,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
   });
 
   await caso('A4 sin internet lo dice, y Reintentar sirve', async () => {
-    adb('reverse', '--remove', `tcp:${PUERTO}`);
+    conectar(null);
     abrir();
     await ver(FALLO);
     await ver('Si hay una emergencia, use la app de siempre');
@@ -156,7 +167,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
       await ver(FALLO, 20);
       exigir(sh('pidof', NUESTRA).trim() === viva, `la app se cayó en el toque ${i}`);
     }
-    adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
+    conectar(PUERTO);
     await tocar('Reintentar');
     await ver(SUENA, 90);
     p = await pagina();
@@ -177,12 +188,85 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
   });
 
   await caso('A6 al salir no queda nada corriendo, y su único permiso es internet', async () => {
+    atras(); // el teclado
+    await espera(1000);
+    atras(); // la entrada
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
     await salir();
     const d = sh('dumpsys', 'package', NUESTRA);
     const pide = d.match(/requested permissions:\s*((?:\s+[\w.]+\s*\n)+)/)?.[1].trim().split(/\s+/) ?? [];
     exigir(pide.join() === 'android.permission.INTERNET', `permisos: ${pide}`);
     exigir(!/ServiceRecord\{[^}]*com\.saasdag\.vista\//.test(sh('dumpsys', 'activity', 'services')), 'dejó un servicio corriendo');
     exigir(!sh('dumpsys', 'alarm').includes(NUESTRA), 'dejó una alarma programada');
+  });
+
+  await caso('A9 atrás en la portada sale al primer toque, y al volver a abrirla el botón sirve igual', async () => {
+    abrir();
+    await ver(SUENA, 90);
+    await salir();
+    sh('am', 'start', '-W', '-n', `${NUESTRA}/.Vista`);
+    await ver(SUENA, 90);
+    p = await pagina();
+    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
+    await titulo(p, '6 sitios').waitFor();
+    await espera(2500);
+    await tocarEn(p, letrero(p, 'Los Pinos'));
+    await titulo(p, 'Residencial Los Pinos').waitFor();
+    atras();
+    await titulo(p, '6 sitios').waitFor();
+    atras();
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    exigir(alFrente() === NUESTRA, 'se salió antes de tiempo');
+    await salir();
+  });
+
+  await caso('A10 si la página se cae, lo dice, y Reintentar la abre', async () => {
+    abrir();
+    await ver(SUENA, 90);
+    const viva = sh('pidof', NUESTRA).trim();
+    const paginas = sh('ps', '-A', '-o', 'PID,NAME').split('\n').filter((l) => l.includes('sandboxed_process')).map((l) => l.trim().split(/\s+/)[0]);
+    exigir(paginas.length, 'no se encontró el proceso de la página');
+    sh('su', '0', 'kill', '-9', ...paginas);
+    await ver(FALLO);
+    await ver('Se cerró de repente. Toque Reintentar.');
+    foto('8-se-cerro');
+    exigir(sh('pidof', NUESTRA).trim() === viva, 'la app se cayó con la página');
+    await tocar('Reintentar');
+    await ver(SUENA, 90);
+    await salir();
+  });
+
+  await caso('A11 con señal pero sin respuesta, avisa a los 25 segundos; Reintentar sirve, y si al fin llega se abre sola', async () => {
+    const red = await callada(PUERTO + 1, servido.url);
+    try {
+      conectar(PUERTO + 1);
+      const desde = Date.now();
+      abrir();
+      await ver('Abriendo la vista…');
+      await ver(FALLO, 45);
+      exigir(Date.now() - desde > 20000, 'avisó antes de tiempo');
+      await ver('Revise su internet y toque Reintentar');
+      await tocar('Reintentar');
+      await ver('Abriendo la vista…', 15);
+      await ver(FALLO, 45);
+      red.soltar();
+      await ver(SUENA, 90);
+      exigir(!pantalla().some((x) => x.texto.includes(FALLO)), 'el aviso sigue puesto');
+    } finally {
+      conectar(PUERTO);
+      red.cerrar();
+    }
+  });
+
+  await caso('A12 con la página sin contestar, atrás sale', async () => {
+    conectar(null);
+    const red = await callada(PUERTO + 1, servido.url);
+    conectar(PUERTO + 1);
+    abrir();
+    await ver('Abriendo la vista…');
+    await salir();
+    conectar(PUERTO);
+    red.cerrar();
   });
 
   await caso('A7 el APK como se publica: sin internet lo dice, y con internet abre la página publicada', async () => {

@@ -2,7 +2,7 @@
 <resources>
     <string name="nombre">Vista de prueba</string>
     <string name="titulo_fallo">No se pudo abrir la vista</string>
-    <string name="sin_memoria">El teléfono la cerró por falta de memoria. Toque Reintentar.\n\nEsta app es solo para mirar. Si hay una emergencia, use la app de siempre.</string>
+    <string name="se_cerro">Se cerró de repente. Toque Reintentar.\n\nEsta app es solo para mirar. Si hay una emergencia, use la app de siempre.</string>
     <string name="sin_internet">Revise su internet y toque Reintentar.\n\nEsta app es solo para mirar. Si hay una emergencia, use la app de siempre.</string>
     <string name="reintentar">Reintentar</string>
     <string name="abriendo">Abriendo la vista…</string>

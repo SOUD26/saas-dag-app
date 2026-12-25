@@ -8,6 +8,8 @@ on:
       - 'vista_android/**'
       - 'ci/vista-apk.sh'
       - 'e2e/vista-apk.js'
+      - 'e2e/vista-servidor.js'
+      - 'lib/vista/vista_atras*.dart'
       - '.github/workflows/vista-apk.yml'
   workflow_dispatch:
 

@@ -6,6 +6,8 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
@@ -24,11 +26,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
 
+import java.util.function.Consumer;
+
 /**
  * La vista de prueba como app: una ventana a su página y nada más (docs/disenos/vista-apk.md). No guarda, no avisa y no corre
  * con la pantalla apagada.
  */
 public final class Vista extends Activity {
+    /** Cuánto se espera a que la página aparezca antes de avisar: lo mismo que cualquier consulta de la app. */
+    private static final long TOPE_MS = 25_000;
+    private static final long CADA_MS = 500;
+
+    private final Handler reloj = new Handler(Looper.getMainLooper());
     private FrameLayout raiz;
     private WebView web;
     private LinearLayout aviso;
@@ -61,10 +70,7 @@ public final class Vista extends Activity {
 
     private void abrir() {
         fallo = false;
-        if (web != null) {
-            raiz.removeView(web);
-            web.destroy();
-        }
+        soltar();
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.fondo));
         WebSettings s = web.getSettings();
@@ -80,11 +86,48 @@ public final class Vista extends Activity {
         reintentar.setVisibility(View.GONE);
         aviso.setVisibility(View.VISIBLE);
         web.loadUrl(Direccion.URL);
+        reloj.postDelayed(() -> avisar(R.string.sin_internet), TOPE_MS);
+        esperar();
     }
 
+    private void soltar() {
+        reloj.removeCallbacksAndMessages(null);
+        if (web == null) return;
+        raiz.removeView(web);
+        web.destroy();
+        web = null;
+    }
+
+    /**
+     * El aviso se quita cuando la página ya dibuja, no cuando llegó su primer archivo. Si pasa el tope lo dice y ofrece Reintentar,
+     * pero no la corta: con señal lenta, cuando termina de llegar se abre sola.
+     */
+    private void esperar() {
+        preguntar("!!document.querySelector('flutter-view')", dibuja -> {
+            if (!dibuja) return;
+            reloj.removeCallbacksAndMessages(null);
+            aviso.setVisibility(View.GONE);
+        });
+        reloj.postDelayed(this::esperar, CADA_MS);
+    }
+
+    /** Le pregunta algo a la página que está abierta. Si mientras tanto se cayó o se volvió a abrir, la respuesta ya no cuenta. */
+    private void preguntar(String que, Consumer<Boolean> respuesta) {
+        WebView esta = web;
+        esta.evaluateJavascript(que, r -> {
+            if (esta == web && !fallo) respuesta.accept("true".equals(r));
+        });
+    }
+
+    /** La página ya no va a abrir: hay que reintentar. */
     private void fallar(int queHacer) {
         fallo = true;
-        web.setVisibility(View.GONE);
+        reloj.removeCallbacksAndMessages(null);
+        if (web != null) web.setVisibility(View.GONE);
+        avisar(queHacer);
+    }
+
+    private void avisar(int queHacer) {
         titulo.setText(R.string.titulo_fallo);
         detalle.setText(queHacer);
         detalle.setVisibility(View.VISIBLE);
@@ -92,10 +135,21 @@ public final class Vista extends Activity {
         aviso.setVisibility(View.VISIBLE);
     }
 
-    /** La página cierra lo que tenga abierto, de adentro hacia afuera; cuando ya no hay nada que cerrar, sale de la app. */
+    /**
+     * La página cierra lo que tenga abierto, de adentro hacia afuera, y dice si cerró algo (`vistaAtras`, en lib/vista/vista_atras_web.dart).
+     * Si no quedaba nada, o no hay página que conteste en un segundo, se sale de la app.
+     */
     private void atras() {
-        if (!fallo && web.canGoBack()) web.goBack();
-        else finish();
+        if (fallo) {
+            finish();
+            return;
+        }
+        Runnable salir = this::finish;
+        reloj.postDelayed(salir, 1000);
+        preguntar("window.vistaAtras ? vistaAtras() : false", cerro -> {
+            reloj.removeCallbacks(salir);
+            if (!cerro) finish();
+        });
     }
 
     @Override
@@ -106,20 +160,19 @@ public final class Vista extends Activity {
 
     @Override
     protected void onPause() {
-        web.onPause(); // tapada no pide nada
+        if (web != null) web.onPause(); // tapada no pide nada
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        web.onResume();
+        if (web != null) web.onResume();
     }
 
     @Override
     protected void onDestroy() {
-        raiz.removeView(web);
-        web.destroy();
+        soltar();
         super.onDestroy();
     }
 
@@ -132,11 +185,6 @@ public final class Vista extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest q) {
             return !esDeLaVista(q.getUrl()); // ninguna otra página se abre aquí
-        }
-
-        @Override
-        public void onPageFinished(WebView v, String url) {
-            if (v == web && !fallo) aviso.setVisibility(View.GONE);
         }
 
         @Override
@@ -157,7 +205,10 @@ public final class Vista extends Activity {
 
         @Override
         public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-            if (v == web) fallar(R.string.sin_memoria);
+            if (v == web) {
+                soltar(); // una página caída no se puede volver a usar
+                fallar(R.string.se_cerro);
+            }
             return true;
         }
 

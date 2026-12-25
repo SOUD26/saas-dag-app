@@ -13,17 +13,18 @@ Ninguna: es una ventana a la página publicada; no decide ni guarda nada.
 - **No es la app real.** Otro paquete (`com.saasdag.vista`; la real y la de staging son `com.saasdag.saas_dag_app`), otro nombre ("Vista de prueba") y otro ícono (una maqueta sobre fondo oscuro).
 - **Solo puede usar internet.** Sin GPS, cámara, avisos, SMS ni servicios: no puede seguir a nadie, sonar, iniciar un turno ni pedir auxilio. `ci/vista-apk.sh` se detiene si alguna vez pide otro permiso o trae un servicio.
 - **No abre otra dirección.** Un enlace a otro lugar no hace nada, y sin `https` verdadero no carga.
-- **Botón atrás.** Cierra lo que esté abierto, de adentro hacia afuera: guarda, mapa completo, sitio, ejemplo; después sale. Lo decide la página (`VistaEstado.atras`), así que en el navegador del teléfono funciona igual. No cierra la sesión de una cuenta: para eso está "Salir".
+- **Botón atrás.** Cierra lo que esté abierto, de adentro hacia afuera: guarda, mapa completo, sitio, ejemplo; después sale. Lo decide la página (`VistaEstado.atras`): la app le pregunta si cerró algo (`vistaAtras`, en `lib/vista/vista_atras_web.dart`) y, si no quedaba nada, sale ella, al primer toque. No usa el historial de la página: Flutter lo desarma al salir y dejaba el botón muerto cuando la página seguía abierta. En el navegador, sin nada que cerrar se vuelve a la página de antes; si no hay, no pasa nada y el botón sigue sirviendo. No cierra la sesión de una cuenta: para eso está "Salir".
+- **Nunca espera sin decirlo.** "Abriendo la vista…" se quita cuando la página ya dibuja. Si en 25 segundos no pasó, avisa y ofrece Reintentar, sin cortar la descarga: si con señal lenta termina de llegar, se abre sola.
 - **Sin librerías ni Gradle.** Se arma con las herramientas del SDK de Android. Pesa menos de 100 kB.
 
 ## Cómo se publica
-`vista.yml` lo arma al publicar la página, lo firma con la llave de la empresa y lo deja en https://saas-dag-vista.pages.dev/descargas/vista-de-prueba.apk. La misma llave que la app real solo sirve para que cada versión se instale encima de la anterior: con otro paquete, ninguna reemplaza a la otra. La app termina con la fecha límite de la vista, que ya lo dice.
+`vista.yml` lo arma y lo firma con la llave de la empresa en un trabajo aparte, que no instala nada de internet: esa llave es la de la app real, y ningún paquete de afuera corre donde se abre. El trabajo que publica la página recibe el archivo ya firmado, lo deja en https://saas-dag-vista.pages.dev/descargas/vista-de-prueba.apk y comprueba que se baja ese mismo. La misma llave que la app real solo sirve para que cada versión se instale encima de la anterior: con otro paquete, ninguna reemplaza a la otra. La app termina con la fecha límite de la vista, que ya lo dice.
 
 ## Qué se borra
 Nada.
 
 ## Qué cambia
-Nuevos `vista_android/`, `ci/vista-apk.sh`, `e2e/vista-apk.js` y `.github/workflows/vista-apk.yml`; un paso en `.github/workflows/vista.yml`; y el botón atrás en `lib/vista/vista_estado.dart` y `lib/vista/vista_pantalla.dart`. `android/`, el APK real, la web y las bases: nada.
+Nuevos `vista_android/`, `ci/vista-apk.sh`, `e2e/vista-apk.js` y `.github/workflows/vista-apk.yml`; un trabajo en `.github/workflows/vista.yml`; y el botón atrás en `lib/vista/vista_estado.dart`, `lib/vista/vista_pantalla.dart` y `lib/vista/vista_atras*.dart`. `android/`, el APK real, la web y las bases: nada.
 
 ## Mensajes
 Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su rol.
@@ -31,23 +32,27 @@ Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su ro
 | Cuándo | Qué se lee |
 |---|---|
 | Mientras abre | "Abriendo la vista…" |
-| Sin internet, o la página no contesta | "No se pudo abrir la vista. Revise su internet y toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
-| El teléfono cerró la página por falta de memoria | "No se pudo abrir la vista. El teléfono la cerró por falta de memoria. Toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
+| Sin internet, o la página no aparece en 25 segundos | "No se pudo abrir la vista. Revise su internet y toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
+| La página se cayó, por una falla o porque el teléfono la cerró | "No se pudo abrir la vista. Se cerró de repente. Toque Reintentar. Esta app es solo para mirar. Si hay una emergencia, use la app de siempre." |
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
 | A1 | Se instala junto al APK real publicado, y la real queda igual | `e2e/vista-apk.js` |
 | A2 | Abre, se lee que no suena, y el 3D dibuja los sitios, uno de ellos y un guarda | `e2e/vista-apk.js` |
-| A3 | El botón atrás cierra guarda, sitio y ejemplo, y al final sale | `e2e/vista-apk.js` |
+| A3 | El botón atrás cierra guarda, sitio y ejemplo, y al final sale con un toque | `e2e/vista-apk.js` |
 | A4 | Sin internet lo dice; Reintentar vuelve a decirlo, y con internet abre | `e2e/vista-apk.js` |
 | A5 | El teclado no tapa la contraseña | `e2e/vista-apk.js` |
 | A6 | Un solo permiso, y nada corre ni queda programado | `e2e/vista-apk.js`, `ci/vista-apk.sh` |
 | A7 | El APK tal como se publica: en modo sin internet lo dice, y con internet abre la página publicada | `e2e/vista-apk.js` |
 | A8 | Se quita sin tocar la real, y la real abre | `e2e/vista-apk.js` |
-| C65 | El botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión | `test/vista/vista_pantalla_test.dart`, `e2e/vista.js` |
+| A9 | En la portada, atrás sale al primer toque; al volver a abrirla el botón sirve igual | `e2e/vista-apk.js` |
+| A10 | Si la página se cae, lo dice y la app sigue; Reintentar la abre | `e2e/vista-apk.js` |
+| A11 | Con señal pero sin respuesta, avisa a los 25 segundos; Reintentar vuelve a esperar; si llega, se abre sola | `e2e/vista-apk.js` |
+| A12 | Mientras abre, atrás sale | `e2e/vista-apk.js` |
+| C65 | El botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión; en la portada vuelve a la página de antes, y si no hay, sigue sirviendo | `test/vista/vista_pantalla_test.dart`, `e2e/vista.js` |
 
-Lo que el emulador no prueba: un teléfono Xiaomi verdadero. Eso se mira en el de Isaac.
+Lo que el emulador no prueba: un teléfono Xiaomi verdadero, que se mira en el de Isaac, y Android 12 o anterior, donde el botón atrás entra por `onBackPressed` a la misma función. De Android 13 en adelante entra siempre por el camino nuevo, que es el que se prueba.
 
 ## Decidido por Claude
 Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde.

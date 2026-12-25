@@ -38,7 +38,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Aparte y sin instalar nada de internet: aquí se abre la llave con que se firma la app real. Pesa menos de 100 kB. Con la llave de
+  # la empresa, cada versión se instala encima de la anterior.
+  apk:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Armar y firmar el APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VERSION: ${{ github.run_number }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "::error::Falta la llave de firma: no se publica la vista."; exit 1; fi
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vista.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          ./ci/vista-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vista-apk-firmado
+          path: build/vista-de-prueba.apk
+          retention-days: 1
+          if-no-files-found: error
+
   vista:
+    needs: apk # en un PR no corre, y eso no frena esto
+    if: ${{ !cancelled() && needs.apk.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -81,23 +113,13 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-      # Pesa menos de 100 kB: va con la página, en /descargas/vista-de-prueba.apk. Firmado con la llave de la empresa, para que
-      # cada versión se instale encima de la anterior.
-      - name: APK de la vista
+      # Va con la página, en /descargas/vista-de-prueba.apk.
+      - name: Traer el APK ya firmado
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          VERSION: ${{ github.run_number }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "::error::Falta la llave de firma: no se publica el APK de la vista."; exit 1; fi
-          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vista.jks"
-          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
-          ./ci/vista-apk.sh
-          mkdir -p build/vista/descargas
-          cp build/vista-de-prueba.apk build/vista/descargas/
+        uses: actions/download-artifact@v4
+        with:
+          name: vista-apk-firmado
+          path: build/vista/descargas
 
       - name: Publicar en su propia dirección
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
@@ -110,3 +132,15 @@ jobs:
           # Ya existe desde la primera vez: crear otra vez responde error y no importa. Si de verdad faltara, falla el siguiente.
           npx --yes wrangler@3 pages project create saas-dag-vista --production-branch main 2>&1 | ocultar || true
           npx --yes wrangler@3 pages deploy build/vista --project-name saas-dag-vista --branch main 2>&1 | ocultar
+
+      - name: Comprobar que el APK se puede bajar
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        run: |
+          for i in $(seq 1 20); do
+            TIPO="$(curl -fsSL -o /tmp/bajado.apk -w '%{content_type}' https://saas-dag-vista.pages.dev/descargas/vista-de-prueba.apk || true)"
+            if cmp -s /tmp/bajado.apk build/vista/descargas/vista-de-prueba.apk && [ "$TIPO" = application/vnd.android.package-archive ]; then
+              echo "Se baja el que se acaba de publicar."; exit 0
+            fi
+            sleep 6 # la dirección tarda unos segundos en cambiar a lo recién publicado
+          done
+          echo "::error::En dos minutos, /descargas/vista-de-prueba.apk no es el que se publicó (tipo: $TIPO)."; exit 1
