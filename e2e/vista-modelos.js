@@ -106,6 +106,29 @@ function enElMundo(modelo, [x, z], pin = LUGAR) {
   return lejos(pin, a * c - b * s, a * s + b * c);
 }
 
+const SIN_RONDAS = { estado: 'encendidas', by_post: true, manages: true, puntos: [], rondas: [], lecturas: [] };
+/** Una ronda de esos puntos. `leidos`: minutos después de empezar, uno por punto; null si no lo leyó; un objeto cambia lo que haga falta. */
+function rondaFalsa(id, guarda, puesto, puntos, empieza, leidos, mas) {
+  const minuto = (m) => en(empieza + m / 60);
+  const points = puntos.map(({ post_id, ...p }, i) => {
+    const l = leidos[i] ?? null, dado = l && typeof l === 'object' ? l : { at: l };
+    return { ...p, by: dado.at == null ? null : guarda, method: dado.at == null ? null : 'qr', late: false, far: false, attempt: null, ...dado, at: dado.at == null ? null : minuto(dado.at) };
+  });
+  return { id, post_id: puntos[0].post_id, post: puesto, guard_id: guarda, due_at: en(empieza), expires_at: minuto(30), status: 'done', held: false, total: puntos.length, alert_open: null, points, ...mas };
+}
+/** Las de dos puestos: una a medias y otras que ya terminaron, cada una de una forma. */
+function rondasFalsas(puntos) {
+  const f1 = puntos.filter((p) => p.post_id === 'p2'), f2 = puntos.filter((p) => p.post_id === 'p3');
+  const seguidos = (l, cada = 3) => l.map((_, i) => 2 + i * cada), hasta = (l, n) => seguidos(l).map((m, i) => (i < n ? m : null));
+  const rondas = [
+    rondaFalsa('a1', 'g2', 'Fase 1', f1, -.2, hasta(f1, 3), { status: 'pending' }),
+    rondaFalsa('a2', 'g2', 'Fase 1', f1, -2, seguidos(f1)),
+    rondaFalsa('a3', 'g2', 'Fase 1', f1, -4, seguidos(f1).map((m, i) => (i === 1 ? null : m)), { status: 'missed', alert_open: true }),
+    rondaFalsa('b1', 'g3', 'Fase 2', f2, -1, seguidos(f2).map((m, i) => (i === 1 ? { at: null, attempt: { at: en(-.9), by: 'g3', why: 'lejos' } } : m)), { status: 'missed', alert_open: false }),
+  ];
+  return { ...SIN_RONDAS, puntos, rondas, lecturas: rondas[0].points.filter((p) => p.at).map((p) => ({ guard_id: 'g2', name: p.name, scanned_at: p.at, lat: p.lat, lng: p.lng })) };
+}
+
 /** Lo que contesta la base simulada: la empresa Demo con los dos sitios, cinco guardas, sus rondas y sus incidentes. */
 function demoFalsa({ grande = residencial(), chico = bodegas(), nombres = ['Villas del Encino', 'Bodega Norte'], gente = [['Garita', 'Hugo', 'Berta'], ['Fase 1', 'Noemí', 'Karla'], ['Fase 2', 'Óscar', 'Raúl'], ['Fase 3', 'Delia', 'Saúl'], ['Portón', 'Abner', 'Rufino']], direcciones = ['Km 40, carretera inventada', 'Zona 12, bodega 4'] } = {}) {
   const turno = (dias = 1) => ({ shift: { starts_at: en(-6), ends_at: en(6), block_end: en(6 + 24 * (dias - 1)), block_days: dias } });
@@ -122,10 +145,9 @@ function demoFalsa({ grande = residencial(), chico = bodegas(), nombres = ['Vill
     lugares: { s1: { radius_m: 600 }, s2: { radius_m: 100 } },
     modelos: { s1: grande, s2: chico },
     'rpc/site_guard_presence': (u, cuerpo) => q(5, (i) => ({ guard_id: `g${i + 1}`, inside_site: true, seen_at: en(-.01), battery: 80 - i * 6, charging: false, distance_m: 40 })).filter((_, i) => (cuerpo.p_site === 's1') === i < 4),
-    patrol_points: (u) => (u.searchParams.get('site_id') === 'eq.s1' ? puntos : []),
-    patrol_scans: (u) => (u.searchParams.get('site_id') === 'eq.s1' ? puntos.filter((p) => p.post_id === 'p2').slice(0, 3).map((p, i) => ({ guard_id: 'g2', point_id: p.id, scanned_at: en(-1 + i / 10), lat: p.lat, lng: p.lng })) : []),
+    'rpc/site_rounds': (u, cuerpo) => (cuerpo.p_site === 's1' ? rondasFalsas(puntos) : { ...SIN_RONDAS, estado: 'apagadas' }),
     site_log: (u) => (u.searchParams.get('site_id') === 'eq.s1' ? [{ id: 'i1', author_id: 'g2', body: 'Portón de una casa abierto, se avisó al dueño', happened_at: en(-2), client_visible: true }] : []),
   };
 }
 
-module.exports = { residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
+module.exports = { SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };

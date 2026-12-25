@@ -7,6 +7,7 @@ import 'vista_estado.dart';
 import 'vista_hoja.dart';
 import 'vista_mapa.dart';
 import 'vista_persona.dart';
+import 'vista_ronda.dart';
 import 'vista_sitios.dart';
 
 /// La vista de prueba completa: franjas siempre arriba, y debajo la puerta o el tablero. Nada se pinta encima de la escena:
@@ -77,7 +78,17 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         },
       );
 
+  /// La escena no cambia de lugar en el árbol cuando sale el reproductor: si cambiara, se volvería a levantar.
   Widget _tablero(VistaEstado e) => LayoutBuilder(builder: (context, c) {
+        final pc = c.maxWidth >= kAnchoPc;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (pc) Reproductor(estado: e, pc: true) else const SizedBox.shrink(),
+          Expanded(child: _escenaYFicha(e)),
+          if (!pc) Reproductor(estado: e, pc: false) else const SizedBox.shrink(),
+        ]);
+      });
+
+  Widget _escenaYFicha(VistaEstado e) => LayoutBuilder(builder: (context, c) {
         final pc = c.maxWidth >= kAnchoPc, h = c.maxHeight;
         final mini = e.mapaCompleto && !e.conDetalle; // el mapa completo se achica solo para enseñar lo que se tocó
         final fondo = e.plano ? kFondoPlano : kFondo3D;
@@ -85,6 +96,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         final escena = MapaVista(key: _mapa, estado: e, pc: pc, fondo: pc || _sinMapa ? 0 : h - abajo, alFallar: _mapaFallo);
         final panel = switch (e) {
           VistaEstado(sitio: null) => ListaSitios(estado: e),
+          VistaEstado(rondaElegida: _?) => FichaRonda(estado: e),
           VistaEstado(guardaElegido: _?) => FichaGuarda(estado: e),
           VistaEstado(marca: _?) => FichaDeMarca(estado: e),
           _ => FichaSitio(estado: e),

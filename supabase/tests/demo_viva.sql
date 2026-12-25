@@ -44,7 +44,9 @@ create temp table informe (n int generated always as identity, linea text);
 savepoint vacia;
 \ir ../staging/demo-viva.sql
 select todo as desde_vacia from retrato \gset
+-- Al deshacer, la réplica no lee como sesión el texto vacío: se vuelve a poner.
 rollback to savepoint vacia;
+select set_config('request.jwt.claims', '{}', true) \g /dev/null
 create temp table desde_vacia as select :'desde_vacia'::jsonb as todo;
 
 -- Desde la Demo de los ocho guardas y tres sitios. Su reloj queda aparte, para ponerla como estaba a otra hora.
@@ -58,6 +60,7 @@ savepoint antes2;
 \ir ../staging/demo-viva.sql
 select string_agg(pg_get_functiondef(p.oid), E';\n' order by p.proname <> 'guardas') as funciones from pg_proc p where p.pronamespace = 'demo'::regnamespace and p.proname not like '%\_antes' \gset
 rollback to savepoint antes2;
+select set_config('request.jwt.claims', '{}', true) \g /dev/null
 drop function demo.guardas();
 create table demo.pasos (nombre text primary key, hecho timestamptz not null default now());
 :funciones ; -- primero `guardas`, que otra función en SQL nombra
@@ -299,6 +302,10 @@ declare
   inicio timestamptz;
   relojes int := 0;
   abiertas text;
+  de_antes uuid[];
+  parado interval;
+  prendidos boolean;
+  puestos constant uuid[] := array['de300000-0000-4000-8000-000000000022', 'de300000-0000-4000-8000-000000000025']::uuid[];
   r text := '';
 begin
   select count(*) into n from public.profiles p join auth.users a on a.id = p.id
@@ -344,15 +351,88 @@ begin
     case when (select relevos from al_nacer) is null and not exists (select 1 from relevos_mal)
          then 'ok' else 'FALLA ' || left(concat_ws(' / ', (select relevos from al_nacer), (select string_agg(que, '; ') from relevos_mal)), 400) end;
 
-  -- Cada punto lo lee quien está en su puesto, siete veces por vuelta y en su orden; los de los otros puestos, nadie.
-  select count(*) filter (where v.leidos <> 7 or not v.en_orden or v.nombre <> case v.post_id when 'de300000-0000-4000-8000-000000000022' then 'Uno' else 'Dos' end), count(*) into n, relojes
-    from (select ps.guard_id, h.post_id, split_part(min(pp.name), ' ', 1) as nombre, count(*) as leidos,
-                 array_agg(pp.sort_order order by ps.scanned_at) = array[1, 2, 3, 4, 5, 6, 7]::smallint[] as en_orden
-            from public.patrol_scans ps join public.patrol_points pp on pp.id = ps.point_id
-            join public.shifts h on h.guard_id = ps.guard_id and ps.scanned_at between h.starts_at - interval '10 minutes' and h.ends_at
-           where ps.company_id = demo and pp.name ~ '^(Uno|Dos) ' and h.ends_at < now()
-           group by ps.guard_id, h.id, h.post_id, floor(extract(epoch from ps.scanned_at - h.starts_at + interval '10 minutes') / 10800)) v;
-  r := r || E'\nV11 las rondas: cada guarda lee los siete puntos de su puesto, en orden: ' || case when n = 0 and relojes > 10 then 'ok' else format('FALLA %s de %s', n, relojes) end;
+  -- Las rondas. La base solo sabe la hora de este momento: en vez de adelantar la hora, la ronda y sus lecturas se mueven 3 minutos atrás en
+  -- cada vuelta. En la vuelta 5 todo puede haber estado parado un rato. `prendidos`: los demás relojes también corren, como en las pruebas
+  -- de noche; si no, solo `demo-viva`, que es lo de siempre en staging.
+  mal := '';
+  select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;
+  for prendidos, parado in select * from unnest(array[false, false, false, true, true], array['3 minutes', '1 hour', '3 hours', '3 minutes', '1 hour']::interval[]) loop
+    begin
+      delete from public.patrol_scans where company_id = demo;
+      delete from public.patrol_rounds where company_id = demo;
+      -- La anterior fue hace tres horas: ya toca otra, tenga el puesto quien lo tenga desde hace poco.
+      insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
+      select demo, residencial, p, true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours' from unnest(puestos) p;
+      for i in 1..17 loop
+        if prendidos then perform pg_temp.relojes(); end if;
+        perform demo.poner_al_dia();
+        if i = 5 and exists (select 1 from public.patrol_rounds where company_id = demo and points_total > 0 and status <> 'pending') then
+          mal := mal || ' terminó antes de tiempo'; end if;
+        update public.patrol_rounds r set due_at = r.due_at - m.mueve, expires_at = r.expires_at - m.mueve, closed_at = r.closed_at - m.mueve
+          from (select case when i = 5 then parado else interval '3 minutes' end as mueve) m where r.company_id = demo;
+        update public.patrol_scans x set scanned_at = x.scanned_at - case when i = 5 then parado else interval '3 minutes' end where x.company_id = demo;
+      end loop;
+      select count(*) filter (where v.leidos is distinct from array[1, 2, 3, 4, 5, 6, 7]::smallint[] or not v.suyos or v.status <> 'done' or v.done_at > v.expires_at), count(*) into n, relojes
+        from (select r.id, r.status, r.done_at, r.expires_at, array_agg(pp.sort_order order by x.scanned_at) as leidos,
+                     bool_and(pp.post_id = r.post_id and p.username like 'inventado%') as suyos
+                from public.patrol_rounds r
+                left join public.patrol_scans x on x.round_id = r.id left join public.patrol_points pp on pp.id = x.point_id
+                left join public.profiles p on p.id = x.guard_id
+               where r.company_id = demo and r.points_total > 0 and r.status <> 'cancelled' group by r.id) v;
+      if n <> 0 or relojes <> 2 then mal := mal || format(' %s, %s de %s mal', case when prendidos then 'con todos los relojes' else 'solo' end || ' y parado ' || parado, n, relojes); end if;
+      if exists (select 1 from public.patrol_scans where company_id = demo and (round_id is null or time_review)) then mal := mal || ' lecturas que no cuentan'; end if;
+      mal := mal || coalesce(' abrió ' || pg_temp.abiertas(de_antes), '');
+      raise exception using errcode = 'P0001', message = 'deshacer';
+    exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+    end;
+    perform set_config('request.jwt.claims', '{}', true);
+  end loop;
+  -- Una persona entra como guarda, toma un puesto y no hace la ronda: es suya, nadie la lee por ella, y al vencer el puesto vuelve a tener otra.
+  begin
+    delete from public.patrol_scans where company_id = demo;
+    delete from public.patrol_rounds where company_id = demo;
+    insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
+    select demo, residencial, puestos[1], true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours';
+    perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
+    perform public.record_handover(gen_random_uuid(), puestos[1], 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
+    perform set_config('request.jwt.claims', '{}', true);
+    -- La app lo anota con la hora del reloj, que va delante de la de esta transacción.
+    update public.post_handovers set created_at = now() where actor_id = persona and created_at > now();
+    -- Tomar un puesto sin que se lo entreguen abre su aviso, como en cualquier empresa: aquí se miran solo los de la ronda.
+    select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;
+    perform demo.poner_al_dia();
+    select r.id into turno from public.patrol_rounds r where r.company_id = demo and r.post_id = puestos[1] and r.status = 'pending' and r.guard_id = persona;
+    if turno is null then mal := mal || ' la persona no tuvo su ronda'; end if;
+    update public.patrol_rounds set due_at = due_at - interval '1 hour', expires_at = expires_at - interval '1 hour' where id = turno;
+    perform demo.poner_al_dia();
+    if exists (select 1 from public.patrol_scans where round_id = turno) then mal := mal || ' leyeron por la persona'; end if;
+    update public.patrol_rounds set due_at = due_at - interval '2 hours', expires_at = expires_at - interval '2 hours' where id = turno;
+    perform demo.poner_al_dia();
+    if (select status from public.patrol_rounds where id = turno) <> 'cancelled'
+       or not exists (select 1 from public.patrol_rounds where company_id = demo and post_id = puestos[1] and status = 'pending' and id <> turno) then mal := mal || ' su puesto se quedó sin otra ronda'; end if;
+    mal := mal || coalesce(' con la persona abrió ' || pg_temp.abiertas(de_antes), '');
+    -- Vencida hace rato pero en espera, porque el teléfono no reporta: no se cancela. Al soltarla, sí.
+    select r.id into turno from public.patrol_rounds r where r.company_id = demo and r.post_id = puestos[1] and r.status = 'pending' and r.guard_id = persona;
+    update public.patrol_rounds set due_at = due_at - interval '3 hours', expires_at = expires_at - interval '3 hours', held_at = now() where id = turno;
+    perform demo.poner_al_dia();
+    if (select status from public.patrol_rounds where id = turno) is distinct from 'pending' then mal := mal || ' canceló la que está en espera'; end if;
+    update public.patrol_rounds set held_at = null where id = turno;
+    perform demo.poner_al_dia();
+    if (select status from public.patrol_rounds where id = turno) is distinct from 'cancelled' then mal := mal || ' no canceló la que dejó de esperar'; end if;
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  perform set_config('request.jwt.claims', '{}', true);
+  -- Si alguien las apaga, no se vuelven a encender.
+  begin
+    update public.patrol_settings set enabled = false where site_id = residencial;
+    perform demo.poner_al_dia();
+    if (select enabled from public.patrol_settings where site_id = residencial) then mal := mal || ' las encendió otra vez'; end if;
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  r := r || E'\nV11 y C21 de las rondas: cada guarda lee los siete puntos de su puesto, en orden, a tiempo y sin abrir alertas, con los relojes apagados o prendidos, también si todo estuvo parado; la de una persona es de ella, y la que está en espera no se cancela: ' ||
+    case when mal = '' then 'ok' else 'FALLA' || left(mal, 400) end;
   relojes := 0;
   select count(*) filter (where p.username is null or l.category <> 'incidente'), count(*) into n, relojes from public.site_log l
     left join public.profiles p on p.id = l.author_id and p.username like 'inventado%' where l.company_id = demo;

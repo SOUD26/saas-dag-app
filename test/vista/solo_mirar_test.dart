@@ -40,11 +40,11 @@ void main() {
   });
 
   test('C2 (foto C12) cada renglón de la lista cerrada pasa', () async {
-    for (final t in ['companies', 'sites', 'patrol_points', 'patrol_scans', 'site_log']) {
+    for (final t in ['companies', 'sites', 'site_log']) {
       await pasa('GET', '$rest/$t?select=id,name');
     }
     await pasa('GET', '$rest/profiles?select=role,companies(name,active,time_format)&id=eq.1');
-    for (final f in ['supervisor_overview', 'sites_attention', 'site_guard_presence', 'relief_status', 'person_photos']) {
+    for (final f in ['supervisor_overview', 'sites_attention', 'site_guard_presence', 'site_rounds', 'relief_status', 'person_photos']) {
       await pasa('POST', '$rest/rpc/$f');
     }
     await pasa('POST', '$auth/token?grant_type=password');
@@ -67,12 +67,20 @@ void main() {
     await corta('POST', '$kVistaServidor/graphql/v1');
   });
 
+  test('C13 las rondas se piden por su función, y sus tablas ya no', () async {
+    await pasa('POST', '$rest/rpc/site_rounds');
+    await corta('GET', '$rest/rpc/site_rounds');
+    for (final t in ['patrol_points', 'patrol_scans', 'patrol_rounds']) {
+      await corta('GET', '$rest/$t?select=id,name');
+    }
+  });
+
   test('M5c de `survey` solo sale el modelo, con su renglón exacto y solo de los sitios', () async {
     await pasa('GET', '$rest/sites?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}&id=in.(s)');
     for (final s in ['survey', 'id,survey', 'id,updated_at,modelo:survey', 'id,survey->modelo', 'id,updated_at,modelo:survey->contactos', '$kColumnasDelModelo,survey', '$kColumnasDelModelo,name']) {
       await corta('GET', '$rest/sites?select=${Uri.encodeQueryComponent(s)}');
     }
-    await corta('GET', '$rest/patrol_points?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}');
+    await corta('GET', '$rest/site_log?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}');
   });
 
   test('C3 ni otra tabla colgada de una permitida, ni todas las columnas, ni el código del QR', () async {
@@ -87,7 +95,7 @@ void main() {
       'id,x:code',
       '',
     ]) {
-      await corta('GET', '$rest/patrol_points?select=${Uri.encodeQueryComponent(s)}');
+      await corta('GET', '$rest/site_log?select=${Uri.encodeQueryComponent(s)}');
     }
     await corta('GET', '$rest/sites');
     await corta('GET', '$rest/sites?select=id&select=code');

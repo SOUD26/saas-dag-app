@@ -23,9 +23,9 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 
 | Método | Ruta | Para qué |
 |---|---|---|
-| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/patrol_points`, `/rest/v1/patrol_scans`, `/rest/v1/site_log` | leer esas seis tablas, con columnas por nombre. El código de los QR nunca se pide. De la bitácora, solo los incidentes (`vista-foto-e-incidentes.md`) |
+| `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/site_log` | leer esas cuatro tablas, con columnas por nombre. De la bitácora, solo los incidentes (`vista-foto-e-incidentes.md`) |
 | `GET` | `/storage/v1/object/avatars/<uuid>/<archivo>`, sin parámetros | la foto de un guarda; ningún otro archivo |
-| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos` | cinco funciones que solo leen. La última dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`) |
+| `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos`, `site_rounds` | seis funciones que solo leen. `person_photos` dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`); `site_rounds`, las rondas de un sitio, sin el código de los QR (`vista-ver-su-ronda.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
@@ -56,7 +56,7 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 **10. Carga de staging.** Al abrir y cada 60 s, solo con la página a la vista. La presencia y quién va se piden solo del sitio abierto. Cada consulta se corta a los 25 s con el mismo `TimedClient` de la app. Ese tope no alcanza a entrar y renovar (`/auth/v1/`), así que `solo_mirar.dart` les pone el suyo, también de 25 s, sin tocar `TimedClient`. Una renovación cortada cuenta como falta de señal. No se pide otra vuelta mientras la anterior siga.
 
 ## Quién entra
-Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de staging. Qué ve cada uno lo limita la base, igual que hoy: administrador y supervisor por `private.sees_site`; monitoreo por `private.monitor_company`. La lista de sitios sale **solo** de `supervisor_overview`; la tabla `sites` solo agrega coordenada y empresa a los que vinieron ahí, y nunca suma uno. Monitoreo no ve los puntos de ronda porque la base no se los da; la ficha lo dice.
+Administrador, supervisor, monitoreo y súper admin, con correo y contraseña de staging. Qué ve cada uno lo limita la base, igual que hoy: administrador y supervisor por `private.sees_site`; monitoreo por `private.monitor_company`. La lista de sitios sale **solo** de `supervisor_overview`; la tabla `sites` solo agrega coordenada y empresa a los que vinieron ahí, y nunca suma uno. Las rondas salen de `public.site_rounds`, también para monitoreo (`docs/disenos/vista-ver-su-ronda.md`).
 - **Supervisor que cubre monitoreo:** `supervisor_overview` le da solo los sitios que supervisa, aunque la tabla `sites` le deje leer todos. La vista enseña esos y lo dice; no lo arregla por su cuenta.
 - **Súper admin:** elige una empresa. Sitios y formato de hora son de esa empresa; al cambiar se borra todo lo anterior y se pregunta de nuevo.
 - **Al salir** o entrar con otra cuenta se borra todo lo cargado. La vista no usa lo que la app guarda en memoria sobre el rol (`currentCaseRole`), porque sobrevive al cambio de cuenta.
