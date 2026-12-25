@@ -117,7 +117,7 @@ module.exports = (aud) => {
     for (const g of guardas) {
       g.sinSenal();
       const v = await admin.rpc('duty_close_preview', { p_site: s.id, p_guard: g.id }).catch(() => null);
-      if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Fin de la prueba de Claude' }).catch((e) => aud.anota(`  - limpieza: ${e.message.slice(0, 150)}`));
+      if (v && v.reception_id) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Fin de la prueba de Claude' }).catch((e) => aud.anota(`  - limpieza: ${e.message.slice(0, 150)}`));
     }
     for (const t of await admin.get(`shifts?site_id=eq.${s.id}&cancelled=eq.false&select=id`)) {
       await admin.patch(`shifts?id=eq.${t.id}`, { cancelled: true }).catch((e) => aud.anota(`  - limpieza turno: ${e.message.slice(0, 150)}`));
