@@ -29,10 +29,15 @@ Este PR quita la causa. **No corrige las fallas 1 y 2**: darles número de caso 
 ## Qué más cambia
 
 - `alerts.kind` (columna nueva de la tabla `alerts`): obligatorio, sin valor de fábrica y atado a la tabla. Si alguien crea una alerta sin decir qué hecho es, la base la rechaza, y las pruebas lo ven antes de publicar.
-- `private.alert_open` recibe el hecho y lo mismo que hoy lleva cada alta. Devuelve la alerta, o nada si el aviso ya existía o se juntó a otro caso. Las funciones que preguntan hoy "¿entró?" justo después de insertar pasan a mirar esa respuesta. Las nueve altas que hoy fallan si el aviso se repite siguen fallando igual, el pánico entre ellas.
+- `private.alert_open` recibe el hecho y lo mismo que hoy lleva cada alta. Crea la alerta o no hace nada: nunca toca una que ya existe. Devuelve la alerta creada, o nada si el aviso ya existía o se juntó a otro caso. Las funciones que preguntan hoy "¿entró?" justo después de insertar pasan a mirar esa respuesta. Las nueve altas que hoy fallan si el aviso se repite siguen fallando igual, el pánico entre ellas.
+- **Quién suma al detalle si la alerta ya existía.** La función que avisa, no la dueña: sabe qué línea falta. Hoy lo hacen dos dentro del mismo `insert` (`on conflict do update`): `private.phone_sleep_check` y `private.patrol_record`. Cuando `private.alert_open` no les devuelve nada, cambian solo `detail` de la alerta con esa llave, y con la condición de hoy, letra por letra:
+  - `private.phone_sleep_check` agrega su línea al final (tope de 4000 letras) si la alerta no está revisada, resuelta ni cerrada y la línea no está ya escrita.
+  - `private.patrol_record` reemplaza el detalle por la lista completa de puntos si la alerta no está revisada ni resuelta. Hoy no mira si el caso está cerrado, y se deja así.
+  - Si dos envíos llegan a la vez, el segundo espera a que el primero termine de guardar y después cambia el detalle sobre lo que quedó escrito: no se pierde ninguna línea, igual que hoy.
 - `private.alert_fact` recibe el hecho, el título, el detalle y, si toca, la gravedad que hoy ya escribe esa función. No decide la gravedad: eso lo toma el PR 226.
 - El hecho que ve la app viaja en `public.alert_card`, que ya acompaña a cada alerta, abierta o cerrada: `kind`, `needs_cover` y `phone_grant`. La app no repite la tabla. Las condiciones completas, iguales a las de hoy:
   - `needs_cover`: tiene sitio, y es de inicio de turno (diga lo que diga) o es del relevo con un hecho al que le falta guarda. La app sigue mirando aparte si está abierta y si ya va alguien.
+  - **Sin el dato** (una fila que la app guardó antes de actualizar) hay tres respuestas, no dos: sí, no y "todavía no se sabe". Hoy "Voy en camino" y "Llegué al sitio" salen cuando la alerta **no** necesita que la cubran (`lib/screens/sites/alert_chat.dart` y `lib/screens/sites/site_alerts_card.dart`), así que tomar la falta del dato como un "no" los ofrecería en un puesto vacío. Sin el dato no sale ninguno de los tres botones ni la frase "se cierra sola cuando se corrige"; la app vuelve a pedir la alerta.
   - "A quién llamar" y "Conversación con el guarda que entregó": del relevo **y** `kind` = `puesto_sin_guarda`. Un caso de inicio de turno que ya dice "Puesto sin guarda" sigue sin mostrarlos. Las demás condiciones de esas dos líneas no cambian.
   - `phone_grant`: el hecho se resuelve aprobando el teléfono. La app sigue pidiendo que sea administrador y que el caso no esté cerrado; `public.phone_grant_info`, que haya un guarda.
 - **Quién lee la tabla.** `public.alert_card` corre con el permiso de quien mira, y nadie con sesión puede leer `private.alert_kinds` ni ejecutar `private.alert_kind`. Por eso pregunta a `private.alert_kind_card`, que corre con el permiso de la base, recibe una alerta que esa persona ya pudo leer y devuelve solo esas tres respuestas. Es la única función nueva que puede ejecutar una persona con sesión. La tabla queda cerrada a todos los roles.
@@ -42,9 +47,57 @@ Este PR quita la causa. **No corrige las fallas 1 y 2**: darles número de caso 
 - `ci/anonimizar-reglas.tsv`: `alerts.kind` y las columnas de texto de `private.alert_kinds` se conservan. No son datos personales.
 - Los títulos no cambian ni una letra. La app ya instalada los sigue comparando; hasta que todos los teléfonos tengan el APK nuevo, el texto de un título no se toca.
 
+## Qué hace cada alta si ya hay una
+
+Las 51 altas de las 39 funciones, leídas una por una. Nada de esto cambia. "Nada" quiere decir que no se crea otra ni se toca la que está. "Falla" es el error de hoy por aviso repetido.
+
+| Función | Altas | Si ya hay una abierta | Si ya está cerrada |
+|---|---|---|---|
+| `private.cover_arrival_tick` | 1 | nada; y si la cobertura nació de una alerta, no crea: esa misma vuelve a rojo | nada |
+| `private.duty_end` | 1 | la reemplaza: toma "Puesto sin guarda" y su detalle, y lo anterior queda en el historial | nace otra |
+| `private.duty_fault_case` | 1 | la reemplaza: toma "No entregó el puesto" y su detalle, y lo anterior queda en el historial | nada |
+| `private.duty_phone_check` | 2 | nada | nada |
+| `private.emergency_gap_tick` | 1 | no crea; reemplaza el detalle con lo que falta ahora | nada mientras siga faltando lo mismo; si se corrigió y vuelve a faltar, nace otra |
+| `private.entry_alert_open` | 1 | nada | nada |
+| `private.entry_insert` | 1 | falla | falla |
+| `private.hand_cut_after_close` | 1 | nada | nada |
+| `private.location_flag` | 2 | nada | nada |
+| `private.monitor_gap_tick` | 1 | no crea: una por cada vez que monitoreo queda solo | igual; la siguiente vez nace otra |
+| `private.overstay_tick` | 2 | nada | nada |
+| `private.panic_create` | 1 | falla | falla |
+| `private.patrol_missed_alert` | 1 | suma su línea al detalle de la abierta de ese puesto y le cambia el título si toca | nace otra |
+| `private.patrol_record` | 5 | "fuera del sitio": **reemplaza el detalle** con todos los puntos de la ronda; las otras cuatro, nada | nada |
+| `private.phone_sleep_check` | 1 | **suma una línea** al detalle | nace otra |
+| `private.photo_request_alert` | 1 | nada; devuelve la que está | nada; devuelve la que está |
+| `private.photo_tick` | 3 | nada | nada |
+| `private.post_empty_check` | 1 | se junta al caso del puesto; si ese caso se había quedado solo, reemplaza el detalle y vuelve a rojo | nace otra, pasado el plazo del sitio si la cerró una persona |
+| `private.post_no_shift_tick` | 1 | nada | nace otra; si la cerró una persona, a las 24 horas |
+| `private.post_short_tick` | 1 | nada | nada mientras dure la misma falta |
+| `private.presence_check` | 1 | no crea; reemplaza el detalle y, si toca, la pasa de naranja a roja | según el plazo de una alerta cerrada: nada, o nace otra enlazada |
+| `private.presence_just_track` | 1 | nada | nada |
+| `private.relief_tick` | 2 | nada, o se junta al caso del puesto | nada |
+| `private.shift_end_tick` | 1 | nada, o se junta al caso de ese guarda | nada |
+| `private.shift_location_tick` | 2 | nada; antes cierra la del inicio de turno, que pasa a ser esta | nada |
+| `private.start_tick` | 2 | nada, o se junta al caso del puesto | nada |
+| `private.submit_handover_do` | 1 | falla | falla |
+| `private.supervisor_idle_tick` | 1 | no crea: cuenta la repetición y la anota en el historial; reemplaza el detalle solo la primera vez que la enlaza a un aviso sin atender | nada por la misma falta de actividad; si es otra, nace otra |
+| `private.verification_alert` | 1 | falla | falla |
+| `public.add_log_entry` | 1 | falla | falla |
+| `public.close_shift_absence` | 1 | nada; enseguida cierra la que está | nada |
+| `public.guard_phone_claim` | 1 | nada | nada |
+| `public.novelty_to_incident` | 1 | nada; devuelve la que está | nada; devuelve la que está |
+| `public.photo_cannot_leave` | 1 | nada | nada |
+| `public.photo_submit` | 1 | nada | nada |
+| `public.report_phone_setup` | 1 | no crea | no crea hasta 24 horas después de la última; luego nace otra |
+| `public.report_rejected_op` | 1 | "Todavía no se guarda" la reemplaza "No se guardó", con su detalle; si se repite el mismo aviso, nada | nada |
+| `public.request_works_permit` | 1 | falla | falla |
+| `public.submit_incident_report` | 1 | nada si se repite el mismo informe; si el sitio tiene un pánico abierto, el informe se escribe en el historial de ese caso y no nace otra | nada si se repite el mismo informe; si es de un pánico suyo de las últimas 12 horas, se escribe en su historial y no nace otra |
+
+Las que son del puesto (procedencia `relief` o `late_start`) pasan antes por `private.alert_one_case`: si el puesto ya tiene un caso abierto, no nace otra ("Falta un guarda en el puesto" queda fuera de esto, y "No entregó el puesto" solo se junta al caso del mismo guarda). El aviso queda escrito en el historial de ese caso y, si es rojo y el caso no, o dice "Puesto sin guarda" y el caso no, el caso toma su hecho, título y detalle por `private.alert_fact`.
+
 ## Los hechos
 
-La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regla de cada alerta siga siendo la misma. La comparé con un guion, uno por uno.
+La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regla de cada alerta siga siendo la misma. La comparé con un guion, uno por uno. Los ocho últimos son solo para alertas ya guardadas: `private.alert_open` y `private.alert_fact` no los aceptan.
 
 | Hecho | Título de hoy | Regla | Puesto vacío | Le falta guarda | Aprobar teléfono | Avisa una sola vez | Se puede decir "voy" |
 |---|---|---|---|---|---|---|---|
@@ -113,9 +166,29 @@ La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regl
 | `llegada_no_cuadra` | La llegada no cuadra | `otro` |  |  |  | sí |  |
 | `llego_sin_qr` | Llegó sin leer el QR | `otro` |  |  |  | sí |  |
 | `justificaciones_repetidas` | Justificaciones repetidas | `otro` |  |  |  |  |  |
-| `otro` | Cualquier alerta vieja cuyo título ya nadie crea | `otro` |  |  |  |  |  |
+| `vieja_presencia` | Solo ya guardadas: de presencia, con un título que no se reconoce | `sin_ubicacion` |  |  |  |  |  |
+| `viejo_relevo` | Solo ya guardadas: del relevo, con un título que no se reconoce | `relevo_no_llego` |  |  |  |  |  |
+| `viejo_inicio` | Solo ya guardadas: de inicio de turno, con un título que no se reconoce | `no_inicio_turno` |  |  |  |  |  |
+| `vieja_entrega` | Solo ya guardadas: de una entrega, con un título que no se reconoce | `relevo_sin_entrega` |  |  |  |  |  |
+| `vieja_foto` | Solo ya guardadas: de una foto, con un título que no se reconoce | `foto_no_tomada` |  |  |  |  |  |
+| `vieja_verificacion` | Solo ya guardadas: de una verificación, con un título que no se reconoce | `verificacion_inicio` |  |  |  |  |  |
+| `vieja_obra` | Solo ya guardadas: de una obra, con un título que no se reconoce | `permiso_obra` |  |  |  |  |  |
+| `otro` | Solo ya guardadas: las demás, con un título que no se reconoce | `otro` |  |  |  |  |  |
 
-**Lo único que contesta distinto por dentro:** los casos de la falla 4, en los dos sentidos (uno de inicio de turno que toma un título del relevo, o al revés). Hoy la regla sale de quién abrió el caso; ahora sale de lo que el caso dice. No se ve: esas reglas tienen los mismos destinatarios, y lo demás solo lo usa `private.alert_ladder_tick`, que escribe una tabla de comparación que nadie lee.
+**Lo único que contesta distinto por dentro** son los casos de la falla 4, y solo en una pregunta: con qué regla va. Son seis cruces, porque un caso abierto por una procedencia puede tomar el título de la otra:
+
+| Procedencia | Título exacto | Regla hoy | Regla con el dato |
+|---|---|---|---|
+| `late_start` | "Puesto sin guarda" | `no_inicio_turno` | `puesto_sin_guarda` |
+| `late_start` | "El relevo no llegó" | `no_inicio_turno` | `relevo_no_llego` |
+| `late_start` | "El relevo no llegó (1 hora sin decisión)" | `no_inicio_turno` | `relevo_no_llego` |
+| `late_start` | "No entregó el puesto" | `no_inicio_turno` | `puesto_no_entregado` |
+| `relief` | "El puesto sigue sin guarda (30 min)" | `relevo_no_llego` | `puesto_sigue_sin_guarda` |
+| `relief` | "El relevo no llegó (30 min): " y lo que siga | `relevo_no_llego` | `puesto_sigue_sin_guarda` |
+
+Los otros dos cruces posibles ("Falta un guarda en el puesto" en un inicio de turno, "El guarda no ha iniciado su turno" en un caso del relevo) no los produce ninguna función: no están en la excepción y detienen la migración.
+
+No se ve en pantalla. Las cinco reglas tienen los mismos destinatarios (supervisor, monitoreo y administrador), y lo demás que sale de la regla solo lo usa `private.alert_ladder_tick`, que escribe una tabla de comparación que nadie lee.
 
 ## Qué se borra
 
@@ -125,6 +198,7 @@ La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regl
 | Cambios de título en `private.alert_one_case`, `private.duty_end`, `private.duty_fault_case`, `private.patrol_missed_alert`, `private.photo_request_outcome`, `private.post_guard_back`, `public.report_rejected_op` | cada `update` del título | llaman a `private.alert_fact` |
 | Comparaciones con el título en `private.alert_kind`, `private.case_post_empty`, `private.case_needs_guard`, `private.alert_escalate_unreachable`, `private.alert_one_case`, `private.case_escalate_tick`, `private.cover_allowed`, `private.cover_arrive_do`, `private.cover_end_without_site`, `private.cover_release`, `private.duty_end`, `private.emergency_gap_tick`, `private.emergency_numbers_changed`, `private.entry_scan_add`, `private.hand_cut_after_close`, `private.location_marks_tick`, `private.patrol_tick`, `private.post_no_shift_tick`, `private.post_short_tick`, `private.presence_check`, `private.shift_cover_do`, `private.shift_end_close`, `private.supervisor_idle_tick`, `public.phone_grant_decide`, `public.phone_grant_info`, `public.report_phone_setup`, `public.report_rejected_op`, `public.set_company_module`, `public.set_monitoring`, `public.shift_cover_arrive`, `public.supervisor_file`, `private.presence_just_track`, `private.alert_notify`, `private.alert_once`, `private.entry_alert`, `private.attend_applies`, `private.alert_case_sync` | todas | leen `alerts.kind` o la tabla |
 | `lib/screens/sites/alert_cover.dart` | los tres títulos que deciden si se ofrece cubrir | `needs_cover` del servidor |
+| `lib/screens/sites/alert_chat.dart` y `lib/screens/sites/site_alerts_card.dart` | la respuesta de sí o no al ofrecer "Voy en camino" y "Llegué al sitio" | la de tres respuestas |
 | `lib/screens/admin/alert_views.dart` | los títulos que deciden supervisor sin actividad, "Dijo que cubría", a quién llamar y la conversación con quien entregó | `kind` del servidor, con la procedencia donde hoy se mira |
 | `lib/screens/sites/case_panel.dart` | los tres títulos de registro no aceptado | `phone_grant` del servidor |
 
@@ -132,6 +206,7 @@ La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regl
 
 - El segundo encuentra 95 funciones y el primero las mismas 95. Ninguna aparece solo al cambiar el nombre.
 - El primero trae 13 más, que nombran otro título y no el de una alerta: `private.cover_alert_sync`, `private.cover_notify`, `private.panic_ring`, `private.presence_rule`, `private.push_enqueue`, `public.my_notices`, `public.publish_notice`, `public.save_site`, `public.site_alert_timing_history`, `public.site_alert_timings`, `public.site_alerts_off`, `public.site_notices_admin`, `public.web_listen`. Son títulos de avisos del teléfono, avisos de condominio, nombres de los tiempos por sitio y el cargo de un contacto.
+- La lista cerrada de la prueba incluye también esas 13, con su razón; si no, saldría en rojo desde el primer día.
 - De las 95, 68 crean, cambian o deciden, y están en la tabla de arriba. Las otras 27 solo lo muestran o lo copian a un mensaje, y son la lista de abajo.
 - Lo que ningún camino ve se buscó aparte: ninguna función arma consultas al vuelo, y ninguna política, índice, vista ni restricción usa el título.
 - La app, igual. Al cambiar el nombre del campo en `AAlert` se rompen nueve lugares, todos en `alert_views.dart`; los demás leen la fila directo y salen buscando `['title']`. Deciden `alert_views.dart`, `alert_cover.dart` y `case_panel.dart`.
@@ -151,17 +226,27 @@ La tercera columna es lo que contesta hoy `private.alert_kind`, para que la regl
 
 ## Alertas ya guardadas
 
-La migración llena el dato una sola vez, a partir de la procedencia y el título, y esa comparación se borra en la misma migración. Se llena reescribiendo la columna y no con una actualización: así no se dispara ningún aviso, no se escribe historial y los teléfonos abiertos no reciben cientos de cambios. Reconoce por el comienzo del título, porque varios llevan al final el puesto, el punto o los minutos.
+La migración llena el dato una sola vez, a partir de la procedencia y el título, y esa comparación se borra en la misma migración. Se llena reescribiendo la columna y no con una actualización: así no se dispara ningún aviso, no se escribe historial y los teléfonos abiertos no reciben cientos de cambios. Reconoce el título exacto; solo mira el comienzo en los que llevan algo al final (el puesto, el punto, un nombre o los minutos).
 
-Un título que no reconoce no queda como "otro" a ciegas: toma el hecho que hoy le da su procedencia (presencia, `sin_ubicacion`; relevo, `relevo_no_llego`; inicio de turno, `no_inicio_turno`; entrega, `relevo_sin_entrega`; foto, `foto_no_tomada`; verificación, `verificacion_inicio`; obra, `permiso_obra`; pánico, `panic`; las demás, `otro`). Después, en la misma migración y antes de borrar las comparaciones viejas, se le hacen a cada alerta las mismas preguntas con el dato y con el título. Si una sola contesta distinto, fuera de los casos de la falla 4, la migración se detiene entera y dice cuál.
+Un título que no reconoce no se adivina: la alerta queda como vieja de su procedencia (`vieja_presencia`, `viejo_relevo`, `viejo_inicio`, `vieja_entrega`, `vieja_foto`, `vieja_verificacion`, `vieja_obra`; un pánico siempre es `panic`; las demás, `otro`), con la regla que hoy le toca. La migración escribe en su resumen cuántas quedaron así, por procedencia, y después se pueden contar por el hecho.
 
-No se detiene solo por no reconocer un título, y es a propósito: en la copia de pruebas los títulos están reemplazados por "texto de prueba" para no llevar datos personales, y la migración pasa primero por ahí. Se detendría siempre. En la base real, leída sin escribir nada, los únicos sin reconocer son dos de prueba, cerrados, que hoy también son "otro".
+**La comparación.** En la misma migración, antes de borrar las comparaciones viejas, a cada alerta, abierta o cerrada, se le hacen las mismas preguntas con el título y con el dato. Se compara solo la parte que mira el título: el estado, el sitio y quién va quedan fuera, porque con ellos una alerta cerrada contesta "no" a todo y no se probaría nada. La lista de preguntas es cerrada:
+
+1. Las columnas de la tabla: con qué regla va, si dice que el puesto está vacío, si le falta un guarda, si se resuelve aprobando el teléfono, si avisa una sola vez y si se puede decir "voy".
+2. Cada hecho que una función o la app compara directo, con la procedencia donde hoy la mira: Puesto sin guarda; Falta un guarda en el puesto; No entregó el puesto; Dijo que cubría y no ha llegado; Supervisor sin actividad; Sin monitoreo; Sitio sin números de emergencia; Puesto sin turno programado; Llegó sin leer el QR; Llegó sin leer el QR o la llegada no cuadra; Ubicación imprecisa; Teléfono sin permiso «No molestar»; Sin señales del guarda; Sin señales, por el comienzo; Guarda fuera del puesto; Guarda sin ubicación; Ronda escaneada fuera del sitio; Escaneo de ronda sin ubicación.
+
+La migración se detiene entera, y dice qué alerta y qué pregunta, si una sola respuesta es distinta, salvo esta excepción: la pregunta es la de la regla **y** la procedencia y el título son uno de los seis cruces de arriba **y** las dos reglas son las de su renglón. Si un cruce difiere en otra pregunta, también se detiene.
+
+Ya corrí esa comparación en la base local con cada título y cada procedencia, cruzados: fuera de los que ninguna función produce, solo salieron esos seis, y solo en la regla. En la base real solo leí los títulos por procedencia, sin escribir nada: 1.025 alertas, ninguno de los cruces, y sin reconocer solo dos, las dos de procedencia `other`, de prueba y cerradas, que hoy también son "otro".
+
+No se detiene solo por no reconocer un título, y es a propósito: en la copia de pruebas los títulos están reemplazados por "texto de prueba" para no llevar datos personales, y la migración pasa primero por ahí. Se detendría siempre.
 
 Mientras corre la migración, la tabla queda ocupada: un pánico que entre en ese momento espera, y si tarda, el teléfono reintenta como hace hoy. Por eso todo lo pesado va antes de tomar la tabla, y la migración espera como mucho 2 segundos para tomarla. Si no puede, la suelta, deja pasar 3 segundos para que entre lo que hacía fila y vuelve a intentar, hasta 10 veces; si tampoco, falla entera sin cambiar nada. El teléfono corta a los 8 segundos, así que un pánico nunca pierde su intento por esta espera. Se mide cuánto la tiene ocupada con una copia del tamaño de la real antes de pedir la revisión.
 
 ## Publicación y encaje
 
 - Orden: 225, este, 226, 224. La lista ya se sacó con el 225 puesto, `private.cover_end_without_site` incluida. Al entrar a `app-login` se repiten los dos caminos por si cambió.
+- **Justo antes de fusionar se corre la comparación en la base real, solo lectura.** Staging no prueba que se reconozcan los títulos, porque allá todos dicen "texto de prueba": solo prueba la salida por procedencia, el tiempo y la espera de la tabla. Los títulos se prueban en la base local (cada uno con cada procedencia) y en la real con esa lectura. Si sale una diferencia fuera de los seis cruces, no se fusiona. El resultado, con cuántas quedaron sin reconocer y de qué procedencia, va en el PR.
 - Fecha de la migración: `20261224213700`, después de la del 225 (`20261224193700`) y antes de las del 226 (`20261224233700`) y el 224 (`20261224235100`). Ninguno de los otros tiene que cambiar la suya.
 - Para el 226, porque ese código solo existe allá: `lib/screens/sites/call_confirm.dart`, `private.alert_climb` y `private.alert_climbs` pasan al dato en ese PR.
 - Los PR 226 y 224 crean y cambian alertas solo por las dos dueñas. Si traen un `insert` viejo, la prueba los frena.
@@ -183,30 +268,38 @@ Ninguno nuevo y ninguno cambia. Administrador, supervisor, monitoreo y guarda le
 | C4 | Al nacer | Pánico con y sin sitio: nace igual, con número de caso, suena a los mismos y en el mismo orden | `supabase/tests/hecho_de_la_alerta.sql` |
 | C5 | Al nacer | Falla al guardar un pánico repetido: responde igual que hoy, no se calla el error | `supabase/tests/hecho_de_la_alerta.sql` |
 | C6 | Al nacer | Un aviso se junta al caso abierto del mismo puesto: no nace otra alerta y la función que lo mandó sigue igual que hoy | `supabase/tests/hecho_de_la_alerta.sql` |
-| C7 | Cambia | La naranja del puesto pasa a "Puesto sin guarda" al juntarse la roja: cambia el hecho a la vez que el título | `supabase/tests/hecho_de_la_alerta.sql` |
-| C8 | Cambia | El guarda se va y el caso abierto pasa a "Puesto sin guarda"; vuelve, y pasa a "El relevo no llegó": el hecho sigue al título en los dos pasos | `supabase/tests/hecho_de_la_alerta.sql` |
-| C9 | Cambia | La foto pedida pasa a "sin respuesta" o a "no pudo tomarla": cambia el hecho | `supabase/tests/hecho_de_la_alerta.sql` |
-| C10 | Cambia | "Todavía no se guarda" pasa a "No se guardó": cambia el hecho y sigue siendo la misma alerta | `supabase/tests/hecho_de_la_alerta.sql` |
-| C11 | Cambia | Ronda no hecha que se repite: pasa a "Rondas seguidas" sin abrir otra | `supabase/tests/hecho_de_la_alerta.sql` |
-| C12 | Ya guardadas | Todas las alertas anteriores quedan con su hecho, abiertas y cerradas; ninguna cambia de título, color, estado ni fecha | `supabase/tests/hecho_de_la_alerta.sql` |
-| C13 | Ya guardadas | Llenarlas no le suena a nadie, no escribe en ningún historial y no manda nada a los teléfonos abiertos | `supabase/tests/hecho_de_la_alerta.sql` |
-| C14 | Ya guardadas | Una alerta vieja con un título que ya nadie crea conserva la respuesta que hoy le da su procedencia: la de presencia sigue como "sin ubicación", la de relevo como "El relevo no llegó", y lo demás como "otro" | `supabase/tests/hecho_de_la_alerta.sql` |
-| C15 | Se decide igual | Con cada hecho, la respuesta a "¿dice que el puesto está vacío?" y "¿le falta un guarda?", "¿avisa una sola vez?", "¿vale decir voy?" y "¿se aprueba el teléfono?" es la de hoy | `supabase/tests/hecho_de_la_alerta.sql` |
-| C16 | Se decide igual | Un caso de "no inició turno" que ya dice "Puesto sin guarda" sigue tratándose como puesto vacío | `supabase/tests/hecho_de_la_alerta.sql` |
-| C17 | Se decide igual | Supervisor sin actividad, foto, ronda, módulo apagado, monitoreo encendido y sitio con números de emergencia: cada uno cierra solo su propio aviso | `supabase/tests/hecho_de_la_alerta.sql` |
-| C18 | Se decide igual | El administrador aprueba el teléfono desde "Teléfono no registrado", "No se guardó" y "Registro no aceptado"; en otra alerta no puede | `supabase/tests/hecho_de_la_alerta.sql` |
-| C19 | El título no manda | Se cambia a mano el título de una alerta de cada hecho: siguen igual la subida, la repetición, el aviso único, si vale decir "voy", la falta que se sugiere, el cierre, los botones y a quién le suena | `supabase/tests/hecho_de_la_alerta.sql` |
-| C20 | El título no manda | Una función que no está en la lista cerrada nombra el título, o una de la lista lo nombra una vez más: sale en rojo y dice cuál, sin importar cómo esté escrita la comparación | `supabase/tests/una_regla_un_dueno.sql` |
-| C21 | El título no manda | Un archivo de la app que no está en la lista cerrada lee el título de una alerta, o uno de la lista lo lee una vez más: sale en rojo y dice cuál | `test/hecho_de_la_alerta_test.dart` |
-| C22 | El título no manda | Una función distinta de `private.alert_open` crea una alerta, o una distinta de `private.alert_fact` cambia el hecho o el título, también si los cambia junto con el color en una sola asignación: sale en rojo | `supabase/tests/una_regla_un_dueno.sql` |
-| C23 | App | Administrador, supervisor y monitoreo ven "Voy a cubrir" o "Mandar a alguien" en las mismas alertas que hoy: en toda alerta de inicio de turno, diga lo que diga, y en las del relevo solo con un puesto al que le falta guarda; sin sitio, nunca | `test/hecho_de_la_alerta_test.dart` |
-| C24 | App | El botón de aprobar el teléfono le sale al administrador en los mismos tres avisos, y no con el caso cerrado | `test/hecho_de_la_alerta_test.dart` |
-| C25 | App | "A quién llamar" sale con "Puesto sin guarda" en un caso del relevo y no en uno de inicio de turno que dice lo mismo; supervisor sin actividad y "Dijo que cubría", igual que hoy | `test/hecho_de_la_alerta_test.dart` |
-| C26 | App | La fila llega sin el dato (la app la guardó antes de actualizar): no adivina por el título; vuelve a pedirla y mientras tanto no ofrece el botón | `test/hecho_de_la_alerta_test.dart` |
-| C27 | App ya instalada | La app anterior lee la alerta con los mismos títulos y las mismas columnas: ve los mismos botones | `supabase/tests/hecho_de_la_alerta.sql` |
-| C28 | App ya instalada | El guarda con la app anterior manda lo que tenía guardado sin señal: entra igual, porque ninguna función cambia de nombre ni de datos | `supabase/tests/hecho_de_la_alerta.sql` |
-| C29 | Permisos | Administrador, supervisor, monitoreo y guarda, cada uno con su sesión y no como dueño de la base, abren sus alertas: la tarjeta carga con el dato y ninguna contesta "permiso denegado" | `supabase/tests/hecho_de_la_alerta.sql` |
-| C30 | Ya guardadas | Una alerta guardada contestaría distinto con el dato nuevo: la migración se detiene entera y dice cuál; no queda nada a medias | `supabase/tests/hecho_de_la_alerta.sql` |
-| C31 | Ya guardadas | La tabla está ocupada al publicar: la migración la suelta y vuelve a intentar; un pánico que entra entre un intento y otro se guarda sin esperar | `supabase/tests/hecho_de_la_alerta.sql` |
-| C32 | Copia de pruebas | La copia sin datos personales conserva el hecho de cada alerta y no se detiene por una columna sin clasificar | `supabase/tests/una_regla_un_dueno.sql` |
-| C33 | Permisos | Nadie con sesión puede crear una alerta directo ni cambiarle el hecho; una empresa no ve el de otra | `supabase/tests/hecho_de_la_alerta.sql` |
+| C7 | Ya hay una | La app del guarda se durmió otra vez el mismo día y "Sin señales · teléfono" sigue abierta: la misma alerta, con una línea más. Si llega dos veces la misma línea, se escribe una | `supabase/tests/hecho_de_la_alerta.sql` |
+| C8 | Ya hay una | La app se durmió otra vez y esa alerta ya se cerró: la cerrada no cambia y nace otra | `supabase/tests/hecho_de_la_alerta.sql` |
+| C9 | Ya hay una | Otro punto de la misma ronda escaneado fuera del sitio, con la alerta abierta: la misma alerta, y su detalle dice todos los puntos | `supabase/tests/hecho_de_la_alerta.sql` |
+| C10 | Ya hay una | Otro punto de la misma ronda escaneado fuera del sitio, con la alerta ya revisada o resuelta: no cambia y no nace otra | `supabase/tests/hecho_de_la_alerta.sql` |
+| C11 | Ya hay una | Dos teléfonos o dos envíos a la vez del mismo aviso: queda una alerta y no se pierde ninguna línea del detalle | `supabase/tests/hecho_de_la_alerta.sql` |
+| C12 | Ya hay una | Las demás altas, una por una, con una alerta abierta igual y con una cerrada: pasa lo que dice la tabla "Qué hace cada alta si ya hay una" | `supabase/tests/hecho_de_la_alerta.sql` |
+| C13 | Cambia | La naranja del puesto pasa a "Puesto sin guarda" al juntarse la roja: cambia el hecho a la vez que el título | `supabase/tests/hecho_de_la_alerta.sql` |
+| C14 | Cambia | El guarda se va y el caso abierto pasa a "Puesto sin guarda"; vuelve, y pasa a "El relevo no llegó": el hecho sigue al título en los dos pasos | `supabase/tests/hecho_de_la_alerta.sql` |
+| C15 | Cambia | La foto pedida pasa a "sin respuesta" o a "no pudo tomarla": cambia el hecho | `supabase/tests/hecho_de_la_alerta.sql` |
+| C16 | Cambia | "Todavía no se guarda" pasa a "No se guardó": cambia el hecho y sigue siendo la misma alerta | `supabase/tests/hecho_de_la_alerta.sql` |
+| C17 | Cambia | Ronda no hecha que se repite: pasa a "Rondas seguidas" sin abrir otra | `supabase/tests/hecho_de_la_alerta.sql` |
+| C18 | Ya guardadas | Todas las alertas anteriores quedan con su hecho, abiertas y cerradas; ninguna cambia de título, color, estado ni fecha | `supabase/tests/hecho_de_la_alerta.sql` |
+| C19 | Ya guardadas | Llenarlas no le suena a nadie, no escribe en ningún historial y no manda nada a los teléfonos abiertos | `supabase/tests/hecho_de_la_alerta.sql` |
+| C20 | Ya guardadas | Una alerta vieja con un título que ya nadie crea queda marcada como vieja de su procedencia y contesta lo mismo que hoy a todas las preguntas; se cuenta cuántas quedaron así | `supabase/tests/hecho_de_la_alerta.sql` |
+| C21 | Ya guardadas | Una alerta nueva dice que es un hecho de los que solo valen para las ya guardadas: la base la rechaza | `supabase/tests/hecho_de_la_alerta.sql` |
+| C22 | Ya guardadas | Cada pregunta de la lista, con cada título y cada procedencia, contestada con el título y con el dato: solo difieren los seis cruces escritos, y solo en la regla | `supabase/tests/hecho_de_la_alerta.sql` |
+| C23 | Se decide igual | Con cada hecho, la respuesta a "¿dice que el puesto está vacío?" y "¿le falta un guarda?", "¿avisa una sola vez?", "¿vale decir voy?" y "¿se aprueba el teléfono?" es la de hoy | `supabase/tests/hecho_de_la_alerta.sql` |
+| C24 | Se decide igual | Un caso de "no inició turno" que ya dice "Puesto sin guarda" sigue tratándose como puesto vacío | `supabase/tests/hecho_de_la_alerta.sql` |
+| C25 | Se decide igual | Supervisor sin actividad, foto, ronda, módulo apagado, monitoreo encendido y sitio con números de emergencia: cada uno cierra solo su propio aviso | `supabase/tests/hecho_de_la_alerta.sql` |
+| C26 | Se decide igual | El administrador aprueba el teléfono desde "Teléfono no registrado", "No se guardó" y "Registro no aceptado"; en otra alerta no puede | `supabase/tests/hecho_de_la_alerta.sql` |
+| C27 | El título no manda | Se cambia a mano el título de una alerta de cada hecho: siguen igual la subida, la repetición, el aviso único, si vale decir "voy", la falta que se sugiere, el cierre, los botones y a quién le suena | `supabase/tests/hecho_de_la_alerta.sql` |
+| C28 | El título no manda | Una función que no está en la lista cerrada nombra un título (el de una alerta o cualquier otro), o una de la lista lo nombra una vez más: sale en rojo y dice cuál, sin importar cómo esté escrita la comparación | `supabase/tests/una_regla_un_dueno.sql` |
+| C29 | El título no manda | Un archivo de la app que no está en la lista cerrada lee el título de una alerta, o uno de la lista lo lee una vez más: sale en rojo y dice cuál | `test/hecho_de_la_alerta_test.dart` |
+| C30 | El título no manda | Una función distinta de `private.alert_open` crea una alerta, o una distinta de `private.alert_fact` cambia el hecho o el título, también si los cambia junto con el color en una sola asignación: sale en rojo | `supabase/tests/una_regla_un_dueno.sql` |
+| C31 | App | Administrador, supervisor y monitoreo ven "Voy a cubrir" o "Mandar a alguien" en las mismas alertas que hoy: en toda alerta de inicio de turno, diga lo que diga, y en las del relevo solo con un puesto al que le falta guarda; sin sitio, nunca | `test/hecho_de_la_alerta_test.dart` |
+| C32 | App | El botón de aprobar el teléfono le sale al administrador en los mismos tres avisos, y no con el caso cerrado | `test/hecho_de_la_alerta_test.dart` |
+| C33 | App | "A quién llamar" sale con "Puesto sin guarda" en un caso del relevo y no en uno de inicio de turno que dice lo mismo; supervisor sin actividad y "Dijo que cubría", igual que hoy | `test/hecho_de_la_alerta_test.dart` |
+| C34 | App | La fila llega sin el dato (la app la guardó antes de actualizar): no adivina por el título; vuelve a pedirla y mientras tanto no ofrece "Voy a cubrir", "Voy en camino" ni "Llegué al sitio", ni dice que se cierra sola | `test/hecho_de_la_alerta_test.dart` |
+| C35 | App ya instalada | La app anterior lee la alerta con los mismos títulos y las mismas columnas: ve los mismos botones | `supabase/tests/hecho_de_la_alerta.sql` |
+| C36 | App ya instalada | El guarda con la app anterior manda lo que tenía guardado sin señal: entra igual, porque ninguna función cambia de nombre ni de datos | `supabase/tests/hecho_de_la_alerta.sql` |
+| C37 | Permisos | Administrador, supervisor, monitoreo y guarda, cada uno con su sesión y no como dueño de la base, abren sus alertas: la tarjeta carga con el dato y ninguna contesta "permiso denegado" | `supabase/tests/hecho_de_la_alerta.sql` |
+| C38 | Ya guardadas | Una alerta guardada, abierta o cerrada, contestaría distinto con el dato nuevo fuera de los seis cruces: la migración se detiene entera y dice cuál y en qué pregunta; no queda nada a medias | `supabase/tests/hecho_de_la_alerta.sql` |
+| C39 | Ya guardadas | La tabla está ocupada al publicar: la migración la suelta y vuelve a intentar; un pánico que entra entre un intento y otro se guarda sin esperar | `supabase/tests/hecho_de_la_alerta.sql` |
+| C40 | Copia de pruebas | La copia sin datos personales conserva el hecho de cada alerta y no se detiene por una columna sin clasificar | `supabase/tests/una_regla_un_dueno.sql` |
+| C41 | Permisos | Nadie con sesión puede crear una alerta directo ni cambiarle el hecho; una empresa no ve el de otra | `supabase/tests/hecho_de_la_alerta.sql` |
