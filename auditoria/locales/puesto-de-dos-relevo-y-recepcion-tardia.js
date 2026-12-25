@@ -13,7 +13,7 @@ module.exports = async (aud) => {
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id, gc.id], [yoSup.id]);
   for (const x of await admin.get('sites?name=in.("PRUEBA Sitio A","PRUEBA Sitio B")&select=id')) { await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] }); await admin.patch(`sites?id=eq.${x.id}`, { active: false }).catch(() => {}); }
   const garita = S.puesto('Garita principal'), porton = S.puesto('Portón');
-  execFileSync('psql', [process.env.E2E_DB_URL, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `update public.site_posts set guards_on_duty = 2, guards_required = greatest(guards_required, 2) where id = '${garita}'`]);
+  execFileSync('psql', [process.env.E2E_DB_URL, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `alter table public.site_posts disable trigger site_post_one_guard; update public.site_posts set guards_on_duty = 2, guards_required = greatest(guards_required, 2) where id = '${garita}'`]);
   const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
   const nombre = (id) => (id === garita ? 'Garita principal' : 'Portón');
   const quien = async () => { const o = {}; for (const r of await gc.rpc('post_occupancy', { p_site: S.id })) o[nombre(r.post_id)] = `${(r.guards || []).map((g) => g.name).sort().join(' + ') || 'nadie'} (cupo ${r.cupo})`; return o; };

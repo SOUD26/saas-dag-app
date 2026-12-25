@@ -16,6 +16,7 @@ set client_min_messages = info; set track_functions = 'all';
 -- >>> SITIO DE PRUEBA (supabase/tests/hecho_de_la_alerta.sql usa este mismo pedazo, hasta "<<< SITIO DE PRUEBA")
 set client_min_messages = error;
 set track_functions = 'all';
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create schema prueba;
 grant usage on schema prueba to authenticated;
 

@@ -55,7 +55,6 @@ insert into public.sites (id, company_id, name, lat, lng, radius_m) select s, co
 insert into public.supervisor_sites (supervisor_id, site_id, company_id) select sup, s, co from x;
 insert into public.guard_sites (guard_id, site_id, company_id) select a, s, co from x union all select b, s, co from x;
 insert into public.site_posts (id, company_id, site_id, name, guards_required) select garita, co, s, 'Garita', 2 from x;
-update public.site_posts set guards_on_duty = 2 where id = (select garita from x);
 insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
 select co, s, a, now() - interval '1 hour', now() + interval '7 hours' from x;
 insert into private.panic_tickets (token_hash, guard_id, company_id)
