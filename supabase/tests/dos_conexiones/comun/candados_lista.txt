@@ -1,7 +1,7 @@
 # Excepciones escritas en docs/disenos/candado-del-puesto.md. Exacta: si entra o sale una, el chequeo sale rojo.
 # duena: el texto de cada función dueña de un candado; cambiarla es cambiar el diseño.
 # mide: el guion no puede saberlo leyendo; el espía lo midió al ejecutar (C133). Uno nuevo es rojo hasta medirlo.
-# numero: pide otra alerta con el número de caso ya tomado. resumen: junta el resumen de un turno con una alerta sin tener el puesto.
+# segunda: toma dos alertas en la misma acción (sin orden escrito todavía). resumen: junta el resumen de un turno con una alerta sin tener el puesto.
 duena private.cover_lock a1a95867f81258669bc99517a4fcba7a
 duena private.next_case_no 247f076a06b5d90ea4744cecd556f503
 duena private.posts_lock 75c36eebf98a840cf3bb62f02d2fb01b
@@ -69,53 +69,53 @@ mide turnos: relief_decide > site_cover_open > «trg_shifts_write_lock» > trg_s
 mide turnos: shift_cover_arrive > cover_keep > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: site_cover_open > shift_cover_do > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: site_cover_open > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
-numero private.alert_cause_end
-numero private.alert_cause_resume
-numero private.alert_cause_thaw
-numero private.alert_fact
-numero private.alert_first_response
-numero private.alert_return_join
-numero private.alert_return_settle
-numero private.cover_alert_sync
-numero private.cover_arrival_tick
-numero private.cover_arrive_do
-numero private.cover_arrived_apply
-numero private.cover_end_without_site
-numero private.cover_fills_post
-numero private.cover_release
-numero private.duty_end
-numero private.emergency_gap_tick
-numero private.emergency_numbers_changed
-numero private.entry_scan_add
-numero private.fault_to_decide
-numero private.late_start_close
-numero private.location_marks_tick
-numero private.monitor_gap_tick
-numero private.outside_to_case
-numero private.panic_arrive_do
-numero private.panic_case_to_admin
-numero private.panic_help_tick
-numero private.patrol_missed_alert
-numero private.patrol_record
-numero private.patrol_tick
-numero private.phone_sleep_check
-numero private.photo_request_alert
-numero private.photo_request_outcome
-numero private.post_case_filled
-numero private.post_empty_check
-numero private.post_no_shift_tick
-numero private.post_short_tick
-numero private.presence_check
-numero private.shift_cover_do
-numero private.shift_end_close
-numero private.shift_location_tick
-numero private.supervisor_idle_tick
-numero public.attend_panic
-numero public.case_close
-numero public.photo_submit
-numero public.record_verification
-numero public.relief_decide
-numero public.set_company_module
+segunda private.alert_cause_end
+segunda private.alert_cause_resume
+segunda private.alert_cause_thaw
+segunda private.alert_fact
+segunda private.alert_first_response
+segunda private.alert_return_join
+segunda private.alert_return_settle
+segunda private.cover_alert_sync
+segunda private.cover_arrival_tick
+segunda private.cover_arrive_do
+segunda private.cover_arrived_apply
+segunda private.cover_end_without_site
+segunda private.cover_fills_post
+segunda private.cover_release
+segunda private.duty_end
+segunda private.emergency_gap_tick
+segunda private.emergency_numbers_changed
+segunda private.entry_scan_add
+segunda private.fault_to_decide
+segunda private.late_start_close
+segunda private.location_marks_tick
+segunda private.monitor_gap_tick
+segunda private.outside_to_case
+segunda private.panic_arrive_do
+segunda private.panic_case_to_admin
+segunda private.panic_help_tick
+segunda private.patrol_missed_alert
+segunda private.patrol_record
+segunda private.patrol_tick
+segunda private.phone_sleep_check
+segunda private.photo_request_alert
+segunda private.photo_request_outcome
+segunda private.post_case_filled
+segunda private.post_empty_check
+segunda private.post_no_shift_tick
+segunda private.post_short_tick
+segunda private.presence_check
+segunda private.shift_cover_do
+segunda private.shift_end_close
+segunda private.shift_location_tick
+segunda private.supervisor_idle_tick
+segunda public.attend_panic
+segunda public.case_close
+segunda public.photo_submit
+segunda public.record_verification
+segunda public.relief_decide
+segunda public.set_company_module
 resumen public.case_close
 resumen public.close_shift_absence
 resumen public.mark_arrival

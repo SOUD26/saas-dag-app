@@ -32,10 +32,12 @@ begin
     (a2, co, s, g, 'other', 'orange', 'Dañó un equipo', 'otro'),
     (a3, co, s, g2, 'other', 'yellow', 'Otro caso', 'otro');
 
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   -- N1 números correlativos por empresa
   select count(distinct case_no) into n from public.alerts where company_id = co;
   r := r || 'N1 tres casos, tres números distintos: ' || case when n = 3 and (select min(case_no) from public.alerts where company_id = co) = 1 then 'ok' else 'FALLA' end;
   insert into public.alerts (company_id, source, severity, title, kind) values (co2, 'other', 'yellow', 'x', 'otro');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := r || ' | N2 otra empresa empieza en 1: ' || case when (select case_no from public.alerts where company_id = co2) = 1 then 'ok' else 'FALLA' end;
 
   -- Cierre como supervisor

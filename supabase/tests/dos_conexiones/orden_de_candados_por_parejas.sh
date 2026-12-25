@@ -6,7 +6,7 @@
 # Cuenta dos cosas: lo que recibió cada persona y el contador de la propia base (pg_stat_database.deadlocks), que ve
 # también los choques que un disparador atrapa y solo anota.
 # Casos de docs/disenos/candado-del-puesto.md: C117 (la matriz), C118 (una puerta nueva que falte), C132 y C137 (el latido que marca una
-# llegada, con su resultado) y C141 (las parejas de las dos excepciones).
+# llegada, con su resultado) y C141; y C22 de docs/disenos/numero-de-caso.md (las que chocaban por el número de caso).
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
 #   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto;
@@ -43,12 +43,10 @@ ESTRICTAS="manda abre relevo relojes"
 NUMERAN="sube_caso:sube_caso sube_caso:abre_caso sube_caso:cierra_caso abre_caso:abre_caso abre_caso:cierra_caso cierra_caso:cierra_caso
 abre_caso:responde abre_caso:escribe_caso abre_caso:reabre_caso sube_caso:reabre_caso cierra_caso:reabre_caso"
 
-# EXCEPCIÓN escrita en docs/disenos/candado-del-puesto.md: el número de caso se pide a mitad de la operación. Estas parejas SÍ pueden
-# chocar cuando el puesto tiene dos alertas abiertas. Se cruzan igual y se dice cuánto; no ponen la prueba en rojo. Cualquier otra, sí.
-# numera = va en camino un guarda; numera_sup = va en camino una supervisora. El PR del número de caso deja esta lista vacía.
-# resumen = "Marcar llegada" toma el resumen del turno y después el aviso de que no ha iniciado; recibir, iniciar turno o cerrar
-# ese aviso, al revés. Se cruzó con las otras 45 puertas y no choca con ninguna más.
-EXCEPCION="sube_caso:llega:40:numera cierra_caso:llega:40:numera sube_caso:latido:40:numera cierra_caso:latido:40:numera
+# Las que chocaban cuando el número de caso se pedía a mitad de la acción y el puesto tenía dos alertas abiertas, y las de "Marcar
+# llegada" cuando anotaba antes de cerrar la tardanza (docs/disenos/numero-de-caso.md, C22). Ya no son excepción: un choque es rojo.
+# numera = va en camino un guarda; numera_sup = va en camino una supervisora, y su ida tiene que terminar; resumen = llegó tarde.
+DEL_NUMERO="sube_caso:llega:40:numera cierra_caso:llega:40:numera sube_caso:latido:40:numera cierra_caso:latido:40:numera
 sube_caso:recibe:40:numera_sup cierra_caso:recibe:40:numera_sup abre_caso:recibe:40:numera_sup
 sube_caso:inicia:40:numera_sup cierra_caso:inicia:40:numera_sup abre_caso:inicia:40:numera_sup
 marca:recibe:40:resumen marca:cierra_tarde:40:resumen marca:inicia_tarde:40:resumen"
@@ -149,11 +147,9 @@ pareja() {  # a, b, cruces, estricto (vacío = apagado)
   lado "$p" "$1" "$n" "$ini" > "$TMP/a" & lado "$p" "$2" "$n" "$ini" b > "$TMP/b"; wait
   sleep 0.1; desp="$(choques)"; d=$((desp - antes)); s="$(cat "$TMP/a" "$TMP/b" | grep -cE "deadlock|lock timeout|permission denied|could not serialize|duplicate key|violates")"
   hechas=$((hechas+1)); cruces_total=$((cruces_total+n))
-  if [[ " ${EXCEPCION//$'\n'/ } " =~ \ $1:$2:[0-9]+:${4:-}\  && -n "${4:-}" ]]; then
+  if [ "${4:-}" = numera_sup ]; then
     local v; v="$(q -c "select count(*) from public.shift_events e join cruces.caso c on c.s = e.site_id and c.pareja = '$p' and c.sup2 = e.covered_by where e.event = 'covered' and private.cover_open(e.id)")"
-    r="$r"$'\n'"C141 $p: EXCEPCIÓN escrita en el diseño, $d choques en $n cruces ($s los recibió una persona)"
-    [ "$4" = numera_sup ] && r="$r; en $v la cobertura no terminó"
-    d=0; s=0
+    [ "$v" = 0 ] || { malas=$((malas+1)); r="$r"$'\n'"C22 $p: en $v la supervisora sigue en camino con el puesto ya recibido: FALLA"; }
   fi
   [ -n "${DETALLE:-}" ] && { echo "-- $p: choques $d"; sort "$TMP/a" | uniq -c | sed "s/^/   $1: /"; sort "$TMP/b" | uniq -c | sed "s/^/   $2: /"; }
   if [ "$d" != 0 ] || [ "$s" != 0 ]; then malas=$((malas+1)); r="$r"$'\n'"$p: FALLA $d choques en $n cruces ($s los recibió una persona)"; fi
@@ -184,7 +180,7 @@ else
   for a in $ESTRICTAS; do for b in "${L[@]}"; do lista[k % 10]+=" $a:$b:$CRUCES:estricto"; k=$((k+1)); done; done
   # Dos supervisores que se cambian de sitio en el mismo instante: cada llegada termina la cobertura del otro sitio.
   for a in $NUMERAN; do lista[k % 10]+=" $a:40:numera"; k=$((k+1)); done
-  for a in $EXCEPCION; do lista[k % 10]+=" $a"; k=$((k+1)); done
+  for a in $DEL_NUMERO; do lista[k % 10]+=" $a"; k=$((k+1)); done
   lista[k % 10]+=" cambia_sitio:cruza:40"; k=$((k+1))
   ADM="${DB%/*}/postgres"; pids=()
   for j in 0 1 2 3 4 5 6 7 8 9; do
@@ -194,7 +190,7 @@ else
   wait "${pids[@]}"
   for j in 0 1 2 3 4 5 6 7 8 9; do
     psql "$ADM" -qAt -c "drop database if exists cruces_$j with (force)" >/dev/null 2>&1
-    r="$r$(grep -E ": FALLA|: EXCEPC|^C1[0-9]+ |^-- |^   " "$TMP/parte$j" | sed '1s/^/\n/')"
+    r="$r$(grep -E ": FALLA|^C[12][0-9]+ |^-- |^   " "$TMP/parte$j" | sed '1s/^/\n/')"
     read -r h c m <<<"$(sed -n 's/^HECHAS //p' "$TMP/parte$j")"
     # Una parte que no llegó a su final cuenta como falla: nunca un verde por parejas que no se cruzaron.
     [ -n "${m:-}" ] || { r="$r"$'\n'"parte $j: FALLA no terminó"; h=0; c=0; m=1; }
