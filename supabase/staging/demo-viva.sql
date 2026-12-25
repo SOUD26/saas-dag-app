@@ -226,15 +226,15 @@ begin
   perform private.patrol_schedule(s.id) from public.sites s where s.company_id = cid and s.active and private.module_on(cid, 'rondas');
   sesion := coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}');
   for t in
-    select md5('demo-lee|' || r.id || '|' || pp.id)::uuid as id, pp.id as punto, h.guard_id as guarda, coalesce(l.lat, s.lat) as lat, coalesce(l.lng, s.lng) as lng, c.leido,
+    select md5('demo-lee|' || r.id || '|' || pp.id)::uuid as id, pp.id as punto, h.guard_id as guarda, coalesce(pp.en_lat, s.lat) as lat, coalesce(pp.en_lng, s.lng) as lng, c.leido,
            coalesce((select ps.method from public.patrol_settings ps where ps.site_id = r.site_id), 'qr') as como
       from public.patrol_rounds r
       join public.sites s on s.id = r.site_id
       join lateral private.post_holders(r.site_id) h on h.post_id = r.post_id
       join demo.guardas() g on g.id = h.guard_id
-      join lateral (select x.*, row_number() over (order by x.sort_order, x.created_at, x.id) - 1 as orden from public.patrol_points x
+      join lateral (select x.id, l.lat as en_lat, l.lng as en_lng, row_number() over (order by x.sort_order, x.created_at, x.id) - 1 as orden
+                      from public.patrol_points x cross join lateral private.patrol_point_spot(x) l
                      where x.id in (select private.patrol_round_point_ids(r.id))) pp on true
-     cross join lateral (select x.lat, x.lng from public.patrol_points p cross join lateral private.patrol_point_spot(p) x where p.id = pp.id) l
      cross join lateral (select greatest(r.due_at + interval '3 minutes' + pp.orden * interval '4 minutes', h.since + (pp.orden + 1) * interval '1 minute',
                                          now() - interval '110 minutes' + pp.orden * interval '1 minute') as leido) c
      where r.company_id = cid and r.status = 'pending' and c.leido <= least(now(), r.expires_at)

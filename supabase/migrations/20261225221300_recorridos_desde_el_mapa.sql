@@ -38,9 +38,10 @@ alter table public.patrol_rounds add column if not exists point_spots jsonb;
 comment on column public.patrol_rounds.point_spots is 'Dónde estaba cada punto al cerrarse: su id y [lat, lng]. Nulo: sigue abierta, o se cerró antes de que existiera esta columna.';
 
 -- Dueña de "dónde está un punto y si ya lo confirmó un teléfono".
+-- `rows 1`: contesta una sola fila. Sin decirlo, Postgres cuenta con mil y escoge un camino mucho más lento para quien la llama.
 create or replace function private.patrol_point_spot(p public.patrol_points)
 returns table (lat double precision, lng double precision, confirmed boolean)
-language sql immutable security definer set search_path = '' as $$
+language sql immutable rows 1 security definer set search_path = '' as $$
   select coalesce(p.lat, p.map_lat), coalesce(p.lng, p.map_lng), p.lat is not null
 $$;
 
@@ -48,7 +49,7 @@ $$;
 -- [moved] dice que desde que se cerró lo cambiaron de lugar, y que el de hoy puede no ser el de entonces.
 create or replace function private.patrol_round_point_spot(p_round uuid, p_point uuid)
 returns table (lat double precision, lng double precision, moved boolean)
-language sql stable security definer set search_path = '' as $$
+language sql stable rows 1 security definer set search_path = '' as $$
   select case when r.point_spots is null then s.lat else (r.point_spots -> p.id::text ->> 0)::double precision end,
          case when r.point_spots is null then s.lng else (r.point_spots -> p.id::text ->> 1)::double precision end,
          r.point_spots is null and r.status <> 'pending' and coalesce(greatest(p.map_at, p.located_at) > r.closed_at, false)
