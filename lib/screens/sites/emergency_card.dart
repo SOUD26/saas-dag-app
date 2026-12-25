@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../panic/emergency_calls.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 
@@ -55,7 +56,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
           .select('kind, label, phone')
           .eq('site_id', widget.siteId)
           .eq('active', true)
-          .order('sort_order').limit(kMaxRows);
+          .ordenDeLaEmpresa(desempate: 'id').limit(kMaxRows);
       if (!mounted) return;
       setState(() {
         _nums = [for (final r in rows) EmergencyNumber.fromMap(r)];
