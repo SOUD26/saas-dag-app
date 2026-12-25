@@ -52,6 +52,10 @@
 --      private.alert_open crea alertas y solo private.alert_fact les cambia el hecho o el título. El título es para mostrarlo:
 --      toda función que nombra uno está en la lista cerrada pg_temp.titulos, con cuántas veces y por qué. Para decidir, lea el
 --      hecho o la tabla private.alert_kinds.
+--   R14 "¿Esta alerta es un caso, y con qué número?" (docs/disenos/numero-de-caso.md, C27): si lo es, lo dice private.alert_is_case, y si
+--      nace siéndolo, private.alert_born_case con la tabla private.alert_kinds; las dos las pregunta private.alert_number_last, al
+--      final de la acción. El número lo pone private.alert_number. El pánico, que no puede esperar, lo pide al nacer
+--      (private.alert_assign_case_no) y en su segundo tiempo (private.panic_finish). Cómo se nombra: private.case_ref.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -99,6 +103,19 @@ begin
   end loop;
   return false;
 end $f$;
+-- R14: quién hace por su cuenta algo del número de caso, y qué.
+create function pg_temp.numeran() returns text language sql as $f$
+  select string_agg(que || ': ' || quien, '; ' order by n) from (
+    select n, que, (select string_agg(s.nspname || '.' || p.proname, ', ' order by s.nspname, p.proname) from pg_proc p join pg_namespace s on s.oid = p.pronamespace
+                     where s.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* patron and s.nspname || '.' || p.proname <> all (duenas)) as quien
+      from (values
+        (1, 'pide un número', '\mnext_case_no"?\s*\(', array['private.alert_assign_case_no', 'private.alert_number', 'private.panic_finish']),
+        (2, 'pone un número', '(\mset|,)\s*case_no\s*=|\mnew\.case_no\s*:?=(?!=)', array['private.alert_assign_case_no', 'private.alert_number', 'private.panic_finish']),
+        (3, 'manda a numerar', '\malert_number"?\s*\(', array['private.alert_number_last', 'private.alert_number_tick', 'public.alert_case_open']),
+        (4, 'pregunta si es un caso', '\malert_(is|born)_case"?\s*\(|\mborn_case\M', array['private.alert_number_last', 'private.alert_born_case', 'private.panic_finish']),
+        (5, 'decide si es un caso', '\mfault_type\s+is\s+not\s+null', array['private.alert_is_case']),
+        (6, 'nombra el caso', '#''\s*\|\|', array['private.case_ref', 'private.hand_cut_note', 'public.alert_case_open'])) l(n, que, patron, duenas)) x
+   where quien is not null $f$;
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
@@ -161,7 +178,9 @@ insert into pg_temp.titulos values
     ('public.alert_case_open', 1, 'solo lo muestra'),
     ('public.alert_reply', 2, 'solo lo muestra'),
     ('public.alert_respond', 2, 'solo lo muestra'),
-    ('public.alert_unread', 2, 'solo lo muestra'),
+    ('public.alert_unread', 3, 'solo lo muestra'),
+    ('public.case_consequence_answer', 1, 'solo lo muestra'),
+    ('public.case_consequence_set', 1, 'solo lo muestra'),
     ('public.case_change', 1, 'solo lo muestra'),
     ('public.case_close', 2, 'solo lo muestra'),
     ('public.case_escalate', 1, 'solo lo muestra'),
@@ -624,6 +643,21 @@ begin
     v like '%private.zz_cambia_1 (1 veces, en la lista no está)%' and v like '%private.zz_cambia_3 (1 veces%' and v not like '%private.alert_ring%');
   update pg_temp.titulos set veces = veces - 1 where funcion = 'private.alert_ring';
   r := pg_temp.t(r, 'S13 C30 detecta una mención más en una función de la lista', pg_temp.titulos_de_mas() like '%private.alert_ring%');
+
+
+  -- R14: el número de caso.
+  v := pg_temp.numeran();
+  r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_pide(p uuid) returns void language plpgsql as $f$ begin perform private.next_case_no(p); end $f$;
+  create function private.zz_pone(p uuid) returns void language plpgsql as $f$ begin update public.alerts set severity = 'red', case_no = 7 where id = p; end $f$;
+  create function private.zz_numera(p uuid) returns void language plpgsql as $f$ begin perform private.alert_number(p); end $f$;
+  create function private.zz_pregunta(a public.alerts) returns boolean language sql as $f$ select private.alert_is_case(a) $f$;
+  create function private.zz_decide(a public.alerts) returns boolean language sql as $f$ select a.case_state = 'escalated' or (a.case_state = 'closed' and a.fault_type is not null) $f$;
+  create function private.zz_nombra(a public.alerts) returns text language sql as $f$ select 'el caso #' || a.case_no $f$;
+  v := pg_temp.numeran();
+  r := pg_temp.t(r, 'S14 C27 detecta a quien pide un número, lo pone, manda a ponerlo, decide si es un caso o lo nombra por su cuenta  [' || coalesce(v, 'nada') || ']',
+    v = 'pide un número: private.zz_pide; pone un número: private.zz_pone; manda a numerar: private.zz_numera; pregunta si es un caso: private.zz_pregunta; '
+        || 'decide si es un caso: private.zz_decide; nombra el caso: private.zz_nombra');
 
   raise exception E'\nINFORME:%', r;
 end $$;

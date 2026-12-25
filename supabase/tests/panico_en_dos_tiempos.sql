@@ -6,6 +6,7 @@
 -- y, de respaldo, el reloj. Aquí pg_net es un anotador (net.llamadas): pg_temp.segundo hace la llamada que pg_net haría.
 -- Lo que necesita conexiones separadas (cuándo se confirma y cuándo ve otra conexión cada aviso, candado ocupado,
 -- llamada cortada) está en dos_conexiones/panico_con_la_base_ocupada.sh.
+-- D5 y las partes con la numeración ocupada son el caso C15 de docs/disenos/numero-de-caso.md.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -310,8 +311,9 @@ begin
   r := pg_temp.t(r, 'D7 la puerta del disparo tiene plazo propio (8 s) y no espera más de 2 s por un candado',
     (select p.proconfig @> array['statement_timeout=8s', 'lock_timeout=2s'] from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname = 'panic_finish_call'));
-  r := pg_temp.t(r, 'D5 una alerta que no es pánico sigue naciendo con número (espera como siempre)',
-    (select count(*) from pg_proc p where p.proname = 'alert_assign_case_no' and p.prosrc ~ 'new\.source <> ''panic''') = 1);
+  -- Desde docs/disenos/numero-de-caso.md, lo que no es pánico recibe su número al final de la acción (numero_de_caso.sql y numero_ocupado.sh).
+  r := pg_temp.t(r, 'D5 y C15 al nacer solo el pánico pide número, y sin esperar',
+    (select count(*) from pg_proc p where p.proname = 'alert_assign_case_no' and p.prosrc ~ 'new\.source = ''panic''' and p.prosrc ~ 'next_case_no\(new\.company_id, false\)') = 1);
 
   raise exception 'INFORME%', r;
 end $$;

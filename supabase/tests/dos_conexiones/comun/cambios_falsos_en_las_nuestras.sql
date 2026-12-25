@@ -27,3 +27,24 @@ select pg_temp.cambia('public.set_site_guards(uuid,jsonb)', 'perform private.sit
 
 -- falso: SIN CANDADO private.cover_release · un reloj programado sobre una función que solo es segura dentro de otra
 select cron.schedule('falso_interna', '* * * * *', 'select private.cover_release(null, null, null)');
+
+-- falso: OTRA ALERTA DESPUÉS DE NUMERAR private.alert_number_last · lo que corre al final toca otra alerta después del número
+-- falso: alert_number_last > «trg_shifts_write_lock» · y un turno
+create or replace function private.alert_number_last() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.alert_number(new.id);
+  update public.alerts set repeat_count = 0 where related_alert_id = new.id;
+  update public.shifts set cancelled = cancelled where guard_id = new.guard_id;
+  return null;
+end $$;
+
+-- falso: OTRA ALERTA DESPUÉS DE NUMERAR private.alert_first_response · la nota en la alerta vieja, escrita como si la contestara una persona
+select pg_temp.cambia('private.hand_cut_note()', '''system'', ''note''', '''staff'', ''note''');
+
+-- falso: private.alert_number_tick · el reloj del número espera a quien tiene la alerta
+select pg_temp.cambia('private.alert_number_tick()', 'where a.id = t.alert_id for no key update skip locked', 'where a.id = t.alert_id for no key update');
+
+-- falso: trg_alert_number · el disparador aceptado, sin esperar al final
+drop trigger trg_alert_number on public.alerts;
+create constraint trigger trg_alert_number after insert or update on public.alerts deferrable initially immediate
+  for each row when (new.case_no is null) execute function private.alert_number_last();

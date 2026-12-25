@@ -114,6 +114,7 @@ begin
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into ca from public.alerts where site_id = x.s;
   perform pg_temp.recibe(x.c, x.garita);
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select * into al from public.alerts where id = ca;
   r := pg_temp.t(r, 'G3a llega el relevo: deja de sonar pero no se perdona sola; queda por decidir, a nombre de A y con número',
     pg_temp.motor(ca) = 'por_decidir' and al.case_state = 'open' and al.guard_id = x.a and al.case_no is not null and al.case_outcome is null);

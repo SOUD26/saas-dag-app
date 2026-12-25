@@ -191,6 +191,24 @@ create function public.zz56(p uuid, s uuid) returns void language plpgsql securi
 -- falso: zz57 · puesto después de la alerta
 create function public.zz57(p uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $x$ begin update public.alerts set title = title where id = p; perform private.posts_lock(array[p]); end $x$;
 
+-- falso: zz60 · número de caso a mitad, y después otra alerta
+create function public.zz60(p uuid, q uuid) returns void language plpgsql security definer set search_path = '' as $x$ begin perform private.alert_number(p); update public.alerts set repeat_count = 0 where id = q; end $x$;
+
+-- falso: zz61 · número de caso a mitad, y después el sitio
+create function public.zz61(p uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $x$ begin perform private.alert_number(p); perform private.cover_lock(s); end $x$;
+
+-- falso: zz62 · adelanta lo que corre al final
+create function public.zz62() returns void language plpgsql security definer set search_path = '' as $x$ begin set constraints all immediate; end $x$;
+
+-- falso: zz63 · lo mismo, escondido en un execute
+create function public.zz63() returns void language plpgsql security definer set search_path = '' as $x$ begin perform set_config('x', 'y', true); execute 'set constraints all immediate'; end $x$;
+
+-- falso: zz64_al_final · otro disparador que corre al final, en la misma tabla
+create constraint trigger zz64_al_final after insert on public.alerts deferrable initially deferred for each row execute function private.alert_number_last();
+
+-- falso: trg_alert_number · el nombre aceptado, en otra tabla
+create constraint trigger trg_alert_number after update on public.shifts deferrable initially deferred for each row execute function private.alert_number_last();
+
 -- falso: zz58 · el candado lo pide otra función que no dice si lo consiguió
 create function private.zz58_i(s uuid) returns boolean language sql security definer set search_path = '' as $x$ select private.cover_lock(s, false) $x$;
 create function public.zz58(p uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $x$ begin perform private.zz58_i(s); update public.shift_coverages set ended_at = now() where id = p; end $x$;
