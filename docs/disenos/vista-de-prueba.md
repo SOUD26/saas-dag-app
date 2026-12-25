@@ -96,7 +96,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | Con datos de ejemplo, en todas las pantallas | "Datos de ejemplo: ni los sitios ni las personas existen." |
 | Entra un guarda, cliente o residente | "Esta vista es para administrador, supervisor y monitoreo. Use la app de siempre." |
 | Cuenta sin ficha, o cuenta o empresa desactivada | "Esta cuenta no está activa en la base de pruebas. Entre con otra o mire los datos de ejemplo." |
-| Entra un supervisor, sobre la lista | "Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás se ven en la app de siempre." |
+| Entra un supervisor, sobre la lista | "Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás no salen aquí." |
 | Supervisor sin sitios | "No tiene sitios asignados en la base de pruebas." |
 | Correo o contraseña mal | "El correo o la contraseña no coinciden. Aquí van los de la base de pruebas, no los de siempre." |
 | Staging caído o lento al entrar | "La base de pruebas no responde. No es su contraseña: intente en unos minutos o mire los datos de ejemplo." |
