@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 sys.setrecursionlimit(20000)
-PASO = {"primero": 0, "sitio": 1, "candado": 2, "puesto": 3, "turnos": 4, "foto": 4, "foto suelta": 4, "alerta": 6, "numeracion": 7}
+PASO = {"al final": -1, "primero": 0, "sitio": 1, "candado": 2, "puesto": 3, "turnos": 4, "foto": 4, "foto suelta": 4, "alerta": 6, "numeracion": 7}
 # Dueñas: lo único que toma cada candado. (tipo que queda tomado, posición del dato "esperar" o None)
 DUENAS = {"private.site_rows_lock": (["sitio"], None), "private.cover_lock": (["candado", "puesto"], 1),
           "private.sites_lock": (["candado", "puesto"], None), "private.posts_lock": (["puesto"], 1), "private.shift_write_lock": (["turnos"], None),
@@ -32,6 +32,8 @@ COBERTURA = ("covered", "cover_arrived", "cover_ended")  # los hechos de shift_e
 # Candados propios de otro tema: cada nombre lo pide UNA sola función, con su paso en el orden. "primero": antes que todo.
 TEMAS = {"door:": ("public.door_attempt", "primero"), "admin-action:": ("public.admin_action_attempt", "primero"), "dnd:": ("public.report_phone_setup", "primero"),
          "panic-ticket:": ("private.panic_by_ticket", "primero"), "shift_snapshot:": ("private.shift_snapshot_refresh", "foto")}
+# Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
+AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.
 AJENAS = {"auth.sessions", "cron.job_run_details"}
 Estado = collections.namedtuple("Estado", "puede debe")  # lo que PUEDE tener tomado / lo que SEGURO tiene tomado
@@ -311,7 +313,9 @@ class Formas:
             if x["e"] in ("public", "private"):
                 if x["p"]: self.no("es un procedimiento, o está en un lenguaje que no se lee")
             elif any(y.split(".")[0] in ("public", "private") or y.split(".")[-1] in VIGILADAS for y in lexico(x["s"] or "")): self.no("está fuera de public y private y toca sus tablas o funciones")
-        for x in self.b.q("select json_agg(tgname) from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where t.tgdeferrable and not t.tgisinternal and n.nspname in ('public', 'private')"): self.n = x; self.no("es un disparador que corre al final de la operación, no en su lugar")
+        for x in self.b.q("select json_agg(json_build_object('g', t.tgname, 'q', json_build_array(n.nspname || '.' || c.relname, t.tgfoid::regproc::text, t.tginitdeferred))) from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where t.tgdeferrable and not t.tgisinternal and n.nspname in ('public', 'private')"):
+            self.n = x["g"]
+            if x["q"] != [*AL_FINAL.get(x["g"], ()), True]: self.no("es un disparador que corre al final de la operación, no en su lugar")
         for x in self.b.q("select json_agg(json_build_object('n', rulename, 't', ev_class::regclass::text)) from pg_rewrite r join pg_class c on c.oid = r.ev_class join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'private') and r.ev_type <> '1'"): self.n = x["t"]; self.no("tiene una regla que reescribe órdenes", [x["n"]])
         for x in self.b.q("""select json_agg(json_build_object('n', n, 'x', x)) from (select 'política ' || polname n, coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '') x from pg_policy
                               union all select 'valor de fábrica de ' || adrelid::regclass, pg_get_expr(adbin, adrelid) from pg_attrdef union all select 'restricción ' || conname, pg_get_constraintdef(oid) from pg_constraint where contype = 'c'
@@ -421,7 +425,7 @@ class Guion:
         if tipo == "foto":  # el resumen de un turno: con su puesto tomado no se cruza con nadie; sin él, solo si no se junta con una alerta
             if not puesto and any(t in ("alerta", "numeracion") and k[0] != "propia" for t, k in st.puede): self.anota("RESUMEN DEL TURNO SIN EL PUESTO", (), camino)
             return Estado(st.puede | {("foto" if puesto else "foto suelta", clave)}, st.debe | {c})
-        if tipo in ("alerta", "numeracion") and espera and not puesto and clave[0] != "propia" and any(t == "foto suelta" for t, _ in st.puede): self.anota("RESUMEN DEL TURNO SIN EL PUESTO", (), camino)
+        if tipo == "alerta" and c not in st.debe and espera and not puesto and clave[0] != "propia" and any(t == "foto suelta" for t, _ in st.puede): self.anota("RESUMEN DEL TURNO SIN EL PUESTO", (), camino)
         if c in st.debe: return st
         # La numeración es UN solo candado: pedirlo otra vez no espera a nadie. Los demás son uno por sitio, por puesto o por empresa.
         if espera and tipo not in ("alerta", "numeracion") and any(t == tipo and k[0] != "propia" for t, k in st.debe) or espera and tipo == "puesto" and any(t == "candado" for t, _ in st.debe):
@@ -496,7 +500,7 @@ class Guion:
                 for _ in range(2):  # la segunda vuelta empieza con lo que dejó tomado la primera
                     x = self.cuerpo(s[2], st, e, cam); v = [y for y in [x, st] + e["sigue"] if y]
                     # lo que tomó esta vuelta es de otra fila en la siguiente, aunque se llame igual
-                    st = Estado(frozenset((c, k) if (c, k) in ini.puede or c == "numeracion" or k[0] in ("propia", "otra vuelta") else (c, ("otra vuelta", k))
+                    st = Estado(frozenset((c, k) if (c, k) in ini.puede or c in ("numeracion", "al final") or k[0] in ("propia", "otra vuelta") else (c, ("otra vuelta", k))
                                           for y in v for c, k in y.puede), ini.debe)
                     for k in list(e["v"]):
                         if any(self.toca(y, k) for y in s[2]) or (s[1][:1] in (["for"], ["foreach"]) and k.split(".")[0] == s[1][1] and k != s[1][1] + ".id"): e["v"].pop(k)
@@ -670,6 +674,7 @@ class Guion:
                 for c in set(re.findall(r"\b(?:old|new)\.(\w+)", json.dumps([x["w"]] + [y["s"] for y in self.b.f[x["f"]]]).lower())) - puestas - {"id"} - {k[4:] for k in nuevo if k.startswith("old.")}:
                     v["new." + c] = v["old." + c] = ("firme" if (tb, c) in self.b.lleno else "v", "fila", c)
             if x["w"] and self.cond(x["w"], e) is False: continue
+            if x["g"] in AL_FINAL: st = Estado(st.puede | {("al final", x["g"])}, st.debe); continue
             g.append((x, v))
             v["tg_fila"] = ("fila", s, v.get("new.id"), tuple(sorted((c[4:], w) for c, w in v.items() if c.startswith("new.") and w[0] == "=")))
         cl = nuevo.get("new.id", nuevo.get("old.id"))
@@ -691,17 +696,23 @@ class Guion:
             if not x["k"] & 2: st = self.func(x["f"], v, st, cam + [f"«{x['g']}»"])
         return st
 
+    def al_final(self, st, camino):
+        """Lo que se apuntó para el final corre aquí, con todo lo que la operación ya tomó. La alerta es una que ella misma escribió: la tiene."""
+        for g in sorted(k for t, k in (st.puede if st else ()) if t == "al final"):
+            c = ("alerta", ("v", "al final", "id")); f = AL_FINAL[g][1]
+            if f in self.b.f: st = self.func(f, {"new.id": c[1]}, Estado(st.puede | {c}, st.debe | {c}), camino + [f"«{g}» al final"])
+
     def todo(self):
         llamadas = {y for x in self.b.f.values() for z in x for y in lexico(z["s"]) if y in self.b.f and y != z["n"]}
         relojes = self.b.relojes()
         self.puertas = sorted(n for n, x in self.b.f.items() if not x[0]["t"] and (any(y["app"] and n.startswith("public.") for y in x) or n not in llamadas or n in relojes) and n not in DUENAS)
         cero = Estado(frozenset(), frozenset())
-        for n in self.puertas: self.func(n, {}, cero, [])
+        for n in self.puertas: self.al_final(self.func(n, {}, cero, []), [n])
         for tabla, op, cols in sorted(self.b.directo, key=str):
             for o in ({"upsert": ["insert", "update"]}.get(op, [op])):
                 nuevo = {"tg_op": ("=", o.upper())}; nuevo.update({"new." + c: ("?", "app", c) for c in cols})
                 if o != "insert": nuevo["new.id"] = nuevo["old.id"] = ("v", "app", "id")
-                self.dispara(o, "public." + tabla, tabla, nuevo, set(cols), cero, "app", [f"la app: {o} {tabla}"])
+                self.al_final(self.dispara(o, "public." + tabla, tabla, nuevo, set(cols), cero, "app", [f"la app: {o} {tabla}"]), [f"la app: {o} {tabla}"])
 
 
 if __name__ == "__main__":
@@ -713,10 +724,10 @@ if __name__ == "__main__":
     for k in sorted(g.fallas, key=str):
         cs = sorted(g.fallas[k], key=lambda c: (len(c), c)); print(*k, f"({len(cs)} caminos)")
         for c in cs[:int(os.environ.get("CAMINOS", 2))]: print("     ", " > ".join(x.split(".", 1)[-1] if "«" not in x else x for x in c))
-    NUMERO = ("OTRA ALERTA DESPUÉS DE NUMERAR", "SEGUNDA ALERTA"); RESUMEN = ("RESUMEN DEL TURNO SIN EL PUESTO",)
-    malas = len(b.ilegible) + sum(k[0] not in NUMERO + RESUMEN + ("SE MIDE",) for k in g.fallas)
+    SEGUNDA = ("SEGUNDA ALERTA",); RESUMEN = ("RESUMEN DEL TURNO SIN EL PUESTO",)
+    malas = len(b.ilegible) + sum(k[0] not in SEGUNDA + RESUMEN + ("SE MIDE",) for k in g.fallas)
     # Lo escrito a mano y con motivo en el diseño. Tiene que ser EXACTO: lo que entra es rojo y lo que sale también, para que se borre de la lista.
-    hoy = {"numero " + k[1] for k in g.fallas if k[0] in NUMERO} | {"resumen " + c[0].split("|")[0] for k in g.fallas if k[0] in RESUMEN for c in g.fallas[k]}
+    hoy = {"segunda " + k[1] for k in g.fallas if k[0] in SEGUNDA} | {"resumen " + c[0].split("|")[0] for k in g.fallas if k[0] in RESUMEN for c in g.fallas[k]}
     hoy |= {f"mide {k[2]}: " + " > ".join(x.split(".", 1)[-1] if "«" not in x else x for x in c) for k in g.fallas if k[0] == "SE MIDE" for c in g.fallas[k]}
     hoy |= {f"duena {n} {' '.join(h) or 'NO EXISTE'}" for n, h in formas.huellas.items()}
     if len(sys.argv) > 3:
@@ -726,5 +737,5 @@ if __name__ == "__main__":
         malas += len(hoy ^ antes)
     else: print(*sorted(hoy), sep="\n")
     n = collections.Counter(x.split()[0] for x in hoy)
-    print("INFORME:", f"fuera de orden, sin reconocer o distinto de la lista: {malas}; se miden al ejecutar: {n['mide']} caminos; número de caso a mitad: {n['numero']} funciones; resumen del turno sin el puesto: {n['resumen']} acciones")
+    print("INFORME:", f"fuera de orden, sin reconocer o distinto de la lista: {malas}; se miden al ejecutar: {n['mide']} caminos; toman una segunda alerta: {n['segunda']} funciones; resumen del turno sin el puesto: {n['resumen']} acciones")
     sys.exit(1 if malas else 0)

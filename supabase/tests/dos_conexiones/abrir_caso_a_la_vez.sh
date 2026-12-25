@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# "ABRIR CASO" A LA VEZ QUE OTRA ACCIÓN SOBRE LA MISMA ALERTA (docs/disenos/candado-del-puesto.md, C134).
+# "ABRIR CASO" A LA VEZ QUE OTRA ACCIÓN SOBRE LA MISMA ALERTA (docs/disenos/candado-del-puesto.md, C134;
+# docs/disenos/numero-de-caso.md, C12).
 # La alerta no tiene número todavía. En los dos órdenes: ningún error técnico, un solo número, y lo que lee quien tocó
 # "Abrir caso" es el número que quedó guardado. Antes (public.alert_open_case) la alerta se leía sin tomar su fila: con "Subir"
 # o "Cerrar" a la vez salía "deadlock detected", y con dos "Abrir caso" a uno le decía un número que no existía.
@@ -27,7 +28,7 @@ for otra in abre_caso sube_caso cierra_caso responde escribe_caso reabre_caso; d
     n="$(numero $C)"
     di "C134 \"Abrir caso\" $orden contra $otra: sin error, un solo número y lee el que quedó guardado (#$n: $LEYO)" \
       "$([ "$A$B" = okok ] && [ -n "$n" ] && [ "$(gastados)" = 1 ] && [[ "$LEYO" == *"caso #$n"* ]] && echo 1)" "gastados $(gastados), guardado $n"
-    [ $otra = abre_caso ] && di "C134 ... los dos leen el mismo número (el segundo: $RB)" "$([[ "$RA" == "Se abrió el caso #$n." && "$RB" == "El caso #$n ya estaba abierto: lo abrió "*"No se creó otro: siga en este mismo caso." ]] && echo 1)"
+    [ $otra = abre_caso ] && di "C134 y C12 ... los dos leen el mismo número (el segundo: $RB)" "$([[ "$RA" == "Se abrió el caso #$n." && "$RB" == "El caso #$n ya estaba abierto: lo abrió "*"No se creó otro: siga en este mismo caso." ]] && echo 1)"
   done
 done > "$TMP/fijo" 2>&1
 r="$r"$'\n'"$(cat "$TMP/fijo")"

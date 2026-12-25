@@ -128,6 +128,7 @@ begin
   update public.sites set active = true where id = s;
   insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
   values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '3 hours', 'puesto_sin_guarda');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   insert into public.supervisor_activity (user_id, company_id, last_seen_at) values (sup, co, now() - interval '2 hours')
   on conflict (user_id) do update set last_seen_at = now() - interval '2 hours';
   update public.alert_messages set created_at = now() - interval '3 hours' where author_id = sup;  -- mandar a cubrir también es actividad

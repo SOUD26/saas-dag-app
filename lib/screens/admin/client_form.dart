@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/date_field.dart';
@@ -84,7 +85,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
     }
     try {
       final r = await supabase.from('clients').select().eq('id', _id!).single();
-      final sites = await supabase.from('sites').select('id, name').eq('client_id', _id!).order('name').limit(kMaxRows);
+      final sites = await supabase.from('sites').select('id, name').eq('client_id', _id!).alfabetico('name').limit(kMaxRows);
       for (final k in _f.keys) {
         final v = r[k];
         if (k.startsWith('contract_')) {

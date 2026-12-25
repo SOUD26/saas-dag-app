@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import 'admin_data.dart';
 import 'admin_ui.dart';
@@ -46,7 +47,7 @@ class _CoveragePageState extends State<CoveragePage> {
           .gte('started_at', since);
       final cid = widget.d.companyId;
       if (cid != null) q = q.eq('company_id', cid);
-      final rows = await q.order('started_at', ascending: false).limit(500);
+      final rows = await q.primeroLoMasNuevo('started_at').limit(500);
       if (!mounted || days != _days) return; // ya se eligió otro período
       setState(() {
         _rows = [for (final r in rows) Map<String, dynamic>.from(r)];
