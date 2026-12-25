@@ -25,9 +25,9 @@ Este PR quita la causa. **No corrige las fallas 1 y 2**: darles número de caso 
 | Cambiar el hecho y el título de una que ya existe | `private.alert_fact` (nueva), la única que los actualiza |
 | Qué significa cada hecho (con qué regla va, si dice que el puesto está vacío, si le falta un guarda, si se resuelve aprobando el teléfono) | la tabla `private.alert_kinds` (nueva), un renglón por hecho; la leen `private.alert_kind`, `private.case_post_empty` y `private.case_needs_guard` |
 
-## Cómo queda
+## Qué más cambia
 
-- `alerts.kind`: obligatorio, sin valor de fábrica y atado a la tabla. Si alguien crea una alerta sin decir qué hecho es, la base la rechaza, y las pruebas lo ven antes de publicar.
+- `alerts.kind` (columna nueva de la tabla `alerts`): obligatorio, sin valor de fábrica y atado a la tabla. Si alguien crea una alerta sin decir qué hecho es, la base la rechaza, y las pruebas lo ven antes de publicar.
 - `private.alert_open` recibe el hecho y lo mismo que hoy lleva cada alta. Devuelve la alerta, o nada si el aviso ya existía o se juntó a otro caso. Las funciones que preguntan hoy "¿entró?" justo después de insertar pasan a mirar esa respuesta. Las nueve altas que hoy fallan si el aviso se repite siguen fallando igual, el pánico entre ellas.
 - `private.alert_fact` recibe el hecho, el título, el detalle y, si toca, la gravedad que hoy ya escribe esa función. No decide la gravedad: eso lo toma el PR 226.
 - El hecho que ve la app viaja en `public.alert_card`, que ya acompaña a cada alerta: `kind`, `needs_cover` y `phone_grant`. La app no repite la tabla.
