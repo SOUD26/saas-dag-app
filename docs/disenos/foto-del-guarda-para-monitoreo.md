@@ -24,7 +24,7 @@ Quedan fuera a propósito: la foto de supervisores, administradores y otros oper
 ## Qué se borra
 - La regla repetida en `lib/vista/vista_ficha.dart`: "A monitoreo no se le muestra la foto de los guardas".
 - La regla repetida en `lib/vista/vista_datos.dart`: no pedir las personas cuando quien mira es monitoreo.
-- El caso F3 de `test/vista/vista_ficha_test.dart`, que exige que monitoreo no vea la foto: lo reemplaza FM10. La parte de los incidentes de F3 se queda.
+- El caso F3 de `test/vista/vista_ficha_test.dart`, que exige que monitoreo no vea la foto: lo reemplaza C10. La parte de los incidentes de F3 se queda.
 
 ## Qué más cambia
 - `public.person_photos`: función nueva, solo lectura. Recibe hasta 200 personas y devuelve `id` y `avatar_path` de las que `private.can_view_person` permite. No decide nada por su cuenta. Quien no tiene foto sale con la ruta vacía; a quien no se puede ver, no sale. Así la pantalla distingue "no tiene foto" de "no puede verla". Solo la puede llamar quien tiene la sesión abierta.
@@ -53,22 +53,22 @@ La vista se publica por un camino aparte y puede salir unos minutos antes que la
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
-| FM1 | El operador de monitoreo ve el archivo y la ruta de un guarda activo de su empresa | `supabase/tests/foto_para_monitoreo.sql` |
-| FM2 | El operador de otra empresa no ve ni el archivo ni la ruta de ese guarda, y al revés | `supabase/tests/foto_para_monitoreo.sql` |
-| FM3 | El operador no ve la foto de un supervisor, de un administrador ni de otro operador; la suya sí | `supabase/tests/foto_para_monitoreo.sql` |
-| FM4 | El operador no ve la foto de un guarda desactivado | `supabase/tests/foto_para_monitoreo.sql` |
-| FM5 | Un operador desactivado, o de una empresa desactivada, no ve ninguna | `supabase/tests/foto_para_monitoreo.sql` |
-| FM6 | Un supervisor que no tiene asignado al guarda lo ve solo mientras cubre monitoreo: antes no, y al terminar la cobertura o al vencer, tampoco | `supabase/tests/foto_para_monitoreo.sql` |
-| FM7 | Siguen igual: administrador de la empresa, súper admin, supervisor de sus sitios y guarda con sus compañeros sí; cliente y condómino no | `supabase/tests/foto_para_monitoreo.sql` |
-| FM8 | El operador sigue sin poder subir, cambiar ni borrar la foto, y sin leer la fila del guarda en `profiles` | `supabase/tests/foto_para_monitoreo.sql` |
-| FM9 | `person_photos` sin sesión no se puede llamar; con más de 200 personas se niega y lo dice; quien no tiene foto sale con la ruta vacía y quien no se puede ver no sale | `supabase/tests/foto_para_monitoreo.sql` |
-| FM10 | En la vista, monitoreo ve la foto en la lista y en la ficha, y no sale ninguna petición a `profiles` por esas personas | `test/vista/vista_ficha_test.dart` |
-| FM11 | En la vista, cada mensaje de la tabla sale en su caso, también para administrador y supervisor | `test/vista/vista_ficha_test.dart` |
-| FM12 | La lista cerrada deja pasar `person_photos` y sigue frenando cualquier otra función | `test/vista/solo_mirar_test.dart` |
-| FM13 | Si alguien crea otra política de `avatars` que decide quién ve por su cuenta, o le quita la pregunta a `person_photos`, la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
-| FM14 | Entrando como monitoreo en el navegador se ve la foto del guarda | `e2e/vista.js` |
-| FM15 | Con el módulo Monitoreo apagado no ven la foto ni el operador ni el supervisor con la cobertura todavía abierta; al encenderlo, vuelven a verla | `supabase/tests/foto_para_monitoreo.sql` |
+| C1 | El operador de monitoreo ve el archivo y la ruta de un guarda activo de su empresa | `supabase/tests/foto_para_monitoreo.sql` |
+| C2 | El operador de otra empresa no ve ni el archivo ni la ruta de ese guarda, y al revés | `supabase/tests/foto_para_monitoreo.sql` |
+| C3 | El operador no ve la foto de un supervisor, de un administrador ni de otro operador; la suya sí | `supabase/tests/foto_para_monitoreo.sql` |
+| C4 | El operador no ve la foto de un guarda desactivado | `supabase/tests/foto_para_monitoreo.sql` |
+| C5 | Un operador desactivado, o de una empresa desactivada, no ve ninguna | `supabase/tests/foto_para_monitoreo.sql` |
+| C6 | Un supervisor que no tiene asignado al guarda lo ve solo mientras cubre monitoreo: antes no, y al terminar la cobertura o al vencer, tampoco | `supabase/tests/foto_para_monitoreo.sql` |
+| C7 | Siguen igual: administrador de la empresa, súper admin, supervisor de sus sitios y guarda con sus compañeros sí; cliente y condómino no | `supabase/tests/foto_para_monitoreo.sql` |
+| C8 | El operador sigue sin poder subir, cambiar ni borrar la foto, y sin leer la fila del guarda en `profiles` | `supabase/tests/foto_para_monitoreo.sql` |
+| C9 | `person_photos` sin sesión no se puede llamar; con más de 200 personas se niega y lo dice; quien no tiene foto sale con la ruta vacía y quien no se puede ver no sale | `supabase/tests/foto_para_monitoreo.sql` |
+| C10 | En la vista, monitoreo ve la foto en la lista y en la ficha, y no sale ninguna petición a `profiles` por esas personas | `test/vista/vista_ficha_test.dart` |
+| C11 | En la vista, cada mensaje de la tabla sale en su caso, también para administrador y supervisor | `test/vista/vista_ficha_test.dart` |
+| C12 | La lista cerrada deja pasar `person_photos` y sigue frenando cualquier otra función | `test/vista/solo_mirar_test.dart` |
+| C13 | Si alguien crea otra política de `avatars` que decide quién ve por su cuenta, o le quita la pregunta a `person_photos`, la prueba falla | `supabase/tests/una_regla_un_dueno.sql` |
+| C14 | Entrando como monitoreo en el navegador se ve la foto del guarda | `e2e/vista.js` |
+| C15 | Con el módulo Monitoreo apagado no ven la foto ni el operador ni el supervisor con la cobertura todavía abierta; al encenderlo, vuelven a verla | `supabase/tests/foto_para_monitoreo.sql` |
 
 ## Decidido por Claude
-- El supervisor que está cubriendo monitoreo también ve esas fotos, solo mientras cubre. Cambia quién puede: no se fusiona sin el sí de Isaac. Si dice que no, se quita FM6 y el caso exige el rol monitoreo.
+- El supervisor que está cubriendo monitoreo también ve esas fotos, solo mientras cubre. Cambia quién puede: no se fusiona sin el sí de Isaac. Si dice que no, se quita C6 y el caso exige el rol monitoreo.
 - El guarda desactivado no se ve. No cambia a quién le suena ni quién responde.
