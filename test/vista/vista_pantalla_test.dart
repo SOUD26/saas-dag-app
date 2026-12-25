@@ -234,8 +234,8 @@ void main() {
       ]);
       Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('a', tres, dentro: true, metros: 3)];
       Nube.respuestas['rpc/relief_status'] = [Respuesta.relevos('Ronda', [Respuesta.va('Caro', tres)])];
-      Nube.respuestas['patrol_points'] = [Respuesta.punto('p', 'Portón', 14.6, -90.5)];
-      Nube.respuestas['patrol_scans'] = [Respuesta.lectura('a', 'p', tres, 14.6, -90.5)];
+      Nube.respuestas['rpc/site_rounds'] =
+          Respuesta.rondas(puntos: [Respuesta.punto('p', 'Portón', 14.6, -90.5)], lecturas: [Respuesta.lectura('a', 'Portón', tres, 14.6, -90.5)]);
       final e = await entrarVista(t, tamano: const Size(1280, 2000));
       await t.tap(find.text('Sitio de horas').first);
       await asentar(t);

@@ -58,6 +58,10 @@
 --      (private.alert_assign_case_no) y en su segundo tiempo (private.panic_finish). Cómo se nombra: private.case_ref.
 --   R15 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
 --      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
+--   R16 "¿Quién puede ver las rondas de un sitio, y qué puntos tiene cada una?" (docs/disenos/vista-ver-su-ronda.md, C12): dueñas
+--      private.can_see_rounds, que solo suma lo que digan private.photo_manages_site y private.monitor_company con el módulo, y
+--      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al cerrarse
+--      (patrol_rounds.point_ids) los escribe solo private.trg_patrol_round_points.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -230,6 +234,18 @@ create function pg_temp.deciden_foto() returns text language sql as $f$
    where schemaname = 'storage' and tablename = 'objects' and permissive = 'PERMISSIVE' and cmd in ('SELECT', 'ALL')
      and (qual ~ 'avatars' or qual !~ 'bucket_id = ''[a-z_]+''::text')
      and regexp_replace(qual, '\s+', '', 'g') <> '((bucket_id=''avatars''::text)ANDprivate.can_view_person(private.try_uuid((storage.foldername(name))[1])))' $f$;
+-- R16: site_rounds pregunta primero y corta, y sus puntos son los de la dueña; can_see_rounds es esa cuenta y ninguna otra.
+create function pg_temp.rondas_pregunta(codigo text) returns boolean language sql as $f$
+  select pg_temp.limpio(codigo) ~ 'begin\s+if not private\.can_see_rounds\(p_site\) then\s+raise exception'
+     and pg_temp.limpio(codigo) ~ 'where p\.id in \(select private\.patrol_round_point_ids\(r\.id\)\)\) x\s'
+     and pg_temp.limpio(codigo) !~ 'point_ids\M(?!\()' $f$;
+create function pg_temp.rondas_decide(codigo text) returns boolean language sql as $f$
+  select regexp_replace(pg_temp.limpio(codigo), '\s+', '', 'g') = 'selectcoalesce((selectprivate.photo_manages_site(s.id)'
+    || 'or(s.company_id=private.monitor_company()andprivate.module_on(s.company_id,''monitoreo''))frompublic.sitesswheres.id=p_site),false)' $f$;
+-- R16: quién escribe los puntos que guarda una ronda, en un cambio de la tabla o en un disparador.
+create function pg_temp.escriben_puntos() returns text language sql as $f$
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* '(\mset|,)\s*"?point_ids"?\s*=|\mnew\."?point_ids"?\s*:?=(?!=)|insert\s+into\s+(public\.)?"?patrol_rounds"?\s*\([^)]*\mpoint_ids\M' $f$;
 -- Y person_photos: su único filtro es la lista que le piden y la dueña.
 create function pg_temp.foto_pregunta(codigo text) returns boolean language sql as $f$
   select codigo ~ 'where p\.id = any \(p_ids\) and private\.can_view_person\(p\.id\);' $f$;
@@ -674,6 +690,26 @@ begin
   end loop;
 
 
+  -- R16: las rondas.
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'site_rounds';
+  r := pg_temp.t(r, 'R16 C12 site_rounds le pregunta a sus dos dueñas', pg_temp.rondas_pregunta(w));
+  r := pg_temp.t(r, 'S16 C12 detecta si site_rounds deja de preguntar o elige los puntos por su cuenta',
+    not pg_temp.rondas_pregunta(replace(w, 'if not private.can_see_rounds(p_site) then', 'if false then'))
+    and not pg_temp.rondas_pregunta(replace(w, 'private.can_see_rounds(p_site) then', 'private.can_see_rounds(p_site) and auth.uid() is null then'))
+    and not pg_temp.rondas_pregunta(replace(w, 'where p.id in (select private.patrol_round_point_ids(r.id))) x', 'where p.site_id = r.site_id and p.active) x'))
+    and not pg_temp.rondas_pregunta(replace(w, 'where p.id in (select private.patrol_round_point_ids(r.id))) x', 'where p.id in (select private.patrol_round_point_ids(r.id)) or p.id = any (r.point_ids)) x')));
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'can_see_rounds';
+  r := pg_temp.t(r, 'R16 C12 quién ve las rondas lo suman photo_manages_site y monitor_company, y nadie más', pg_temp.rondas_decide(w));
+  r := pg_temp.t(r, 'S16 C12 detecta si can_see_rounds decide sola o suelta el módulo',
+    not pg_temp.rondas_decide(replace(w, 'private.photo_manages_site(s.id)', 'private.photo_manages_site(s.id) or private.current_role() = ''monitoreo'''))
+    and not pg_temp.rondas_decide(replace(w, ' and private.module_on(s.company_id, ''monitoreo'')', '')));
+  v := pg_temp.escriben_puntos();
+  r := pg_temp.t(r, 'R16 C12 solo private.trg_patrol_round_points escribe los puntos de una ronda (los escribe: ' || coalesce(v, 'nadie') || ')', v = 'private.trg_patrol_round_points');
+  create function private.zz_puntos_1(p uuid) returns void language plpgsql as $f$ begin update public.patrol_rounds set status = 'done', point_ids = '{}' where id = p; end $f$;
+  create function private.zz_puntos_2() returns trigger language plpgsql as $f$ begin new.point_ids := '{}'; return new; end $f$;
+  create function private.zz_puntos_no(p uuid) returns boolean language sql as $f$ select point_ids = '{}' from public.patrol_rounds where id = p $f$;
+  v := pg_temp.escriben_puntos();
+  r := pg_temp.t(r, 'S16 C12 detecta a quien los escribe por su cuenta, y no a quien los lee  [' || coalesce(v, 'nada') || ']', v = 'private.trg_patrol_round_points, private.zz_puntos_1, private.zz_puntos_2');
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);

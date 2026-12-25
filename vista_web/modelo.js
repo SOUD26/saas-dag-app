@@ -133,6 +133,39 @@ export function pasos(camino, cada) {
   return l;
 }
 
+/**
+ * Dónde cae cada punto sobre un camino, contado desde su comienzo. Van en orden: el que sigue nunca queda antes. Si el camino pasa dos
+ * veces por el mismo lugar, toma la primera.
+ */
+function sobre(camino, puntos) {
+  let piso = 0;
+  return puntos.map((p) => {
+    let l = 0, mejor = null;
+    for (let i = 1; i < camino.length; i++) {
+      const a = camino[i - 1], b = camino[i], d = largo(a, b);
+      if (d && l + d >= piso) {
+        const libre = Math.max(0, piso - l) / d;
+        const t = Math.min(1, Math.max(libre, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (d * d)));
+        const lejos = largo(p, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        if (!mejor || lejos < mejor.lejos - .05) mejor = { lejos, en: l + d * t };
+      }
+      l += d;
+    }
+    return (piso = mejor?.en ?? piso);
+  });
+}
+
+/** El pedazo de camino entre un punto y el que le sigue, con los dos incluidos. */
+export function entre(camino, puntos, i) {
+  const [desde, hasta] = sobre(camino, puntos.slice(0, i + 2)).slice(i), van = [puntos[i]];
+  let l = 0;
+  for (let k = 1; k < camino.length; k++) {
+    l += largo(camino[k - 1], camino[k]);
+    if (l > desde && l < hasta) van.push(camino[k]);
+  }
+  return [...van, puntos[i + 1]];
+}
+
 // ---------- el dibujo ----------
 /**
  * El sitio entero, a su tamaño. Lo que solo se ve de lado o solo en el plano lleva `userData.solo`; lo de afuera del sitio,
