@@ -2,47 +2,70 @@
 @font-face { font-family: InstrumentSans; src: url(assets/assets/fonts/InstrumentSans-Bold.ttf); font-weight: 700; }
 
 .vm { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
-  font: 600 14px/1.2 InstrumentSans, system-ui, sans-serif; color: #14171b; background: #d3d9de; }
+  font: 400 15px/1.5 InstrumentSans, system-ui, sans-serif; color: #14171b; background: #ecf2f8; }
 .vm:active { cursor: grabbing; }
 .vm canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
 .vm button { font: inherit; color: inherit; cursor: pointer; border: 0; touch-action: none; }
 .vm button:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 .vm [hidden] { display: none !important; }
-
-.vm-letreros > * { position: absolute; left: 0; top: 0; box-sizing: border-box; visibility: hidden; }
-.vm-sitio, .vm-guarda, .vm-globo { max-width: 148px; min-height: 44px; padding: 5px 10px; border-radius: 10px; background: #fff; text-align: left; font-size: 13px; }
-.vm-sitio b, .vm-guarda b, .vm-globo b { display: block; font-size: 14px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
-.vm-sitio span, .vm-guarda span, .vm-globo span { display: block; font-weight: 500; }
-.vm-sitio:not(.vm-lleno) span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; background: var(--color); }
-.vm-lleno { background: var(--color) !important; color: var(--tinta) !important; }
-.vm-fila { padding: 2px 8px; border-radius: 8px; background: rgb(255 255 255 / .9); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; }
-.vm-guarda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-.vm-guarda[aria-pressed=true] { background: #14171b; color: #fff; z-index: 3; }
-.vm-globo { background: #14171b; color: #fff; z-index: 5; min-height: 0; padding: 8px 12px; max-width: 200px; pointer-events: none; }
-
-/* El número se ve chico, pero se toca en 44 px. */
-.vm-punto { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: #fff; border: 2px solid #14171b !important; font-size: 13px !important; z-index: 1; }
-.vm-punto::after, .vm-camara::after, .vm-puerta::after { content: ''; position: absolute; inset: -9px; }
-.vm-lectura { padding: 2px 7px; border-radius: 8px; background: var(--color); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
-.vm-camara { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 9px; background: #fff; }
-.vm-camara svg { width: 18px; height: 18px; }
-.vm-puerta { padding: 4px 9px; border-radius: 8px; color: #fff !important; font-size: 12px !important; white-space: nowrap; }
 .vm svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
-.vm-mandos { position: absolute; z-index: 6; right: 12px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
-/* En el teléfono se acerca con dos dedos; esos dos botones vuelven en el mapa completo, donde caben. */
-@media (max-width: 700px) {
-  .vm-mandos { flex-direction: row; }
-  .vm:not(.vm-completo) .vm-zoom { display: none; }
-  .vm-sitio { max-width: 122px; padding: 4px 8px; font-size: 12px; border-radius: 9px; }
-  .vm-sitio b { font-size: 12.5px; }
-}
-.vm-abajo { position: absolute; z-index: 6; left: 12px; bottom: 14px; }
-.vm-mandos button, .vm-abajo button { min-width: 44px; height: 44px; border-radius: 12px; background: #fff; }
-.vm-icono { padding: 0; display: grid; place-items: center; }
+/* Arriba a la izquierda: qué se está viendo y, si falta algo del mapa, por qué. */
+.vm-cabeza { position: absolute; left: 18px; top: 16px; z-index: 6; max-width: calc(100% - 36px); pointer-events: none;
+  text-shadow: 0 0 5px #fff, 0 0 10px #fff, 0 0 2px #fff; }
+.vm-titulo strong { display: block; overflow: hidden; font-size: 25px; font-weight: 700; line-height: 1.02; letter-spacing: -.03em; text-overflow: ellipsis; white-space: nowrap; padding-bottom: 3px; margin-bottom: -3px; }
+.vm-pc .vm-titulo strong { font-size: 30px; }
+.vm-con-zonas .vm-titulo { display: none; }
+.vm-nota { max-width: 420px; box-sizing: border-box; margin-top: 6px; padding: 6px 10px; border-radius: 10px; background: rgb(255 255 255 / .94); font-size: 13px; line-height: 1.3; text-shadow: none; }
+
+.vm-letreros > * { position: absolute; left: 0; top: 0; box-sizing: border-box; visibility: hidden; }
+.vm-letrero { z-index: 2; min-height: 44px; max-width: 220px; padding: 4px 8px; border-radius: 10px; background: #fff; text-align: left; font-size: 13px !important; line-height: 1.15 !important; white-space: nowrap; }
+.vm-letrero b { display: block; overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; }
+.vm-pc .vm-letrero { padding: 5px 10px; font-size: 14px !important; }
+.vm-pc .vm-letrero b { font-size: 15px; }
+.vm-letrero i { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 50%; }
+.vm-lleno { z-index: 3; background: var(--color); color: var(--tinta) !important; }
+.vm-fila { padding: 2px 8px; border-radius: 8px; background: rgb(255 255 255 / .9); font-size: 12px; white-space: nowrap; pointer-events: none; }
+.vm-globo { z-index: 7; max-width: 200px; padding: 8px 12px; border-radius: 10px; background: #14171b; color: #fff; font-size: 13px; line-height: 1.2; pointer-events: none; }
+.vm-globo b, .vm-globo span { display: block; }
+.vm-globo b { font-size: 14px; }
+
+/* Se ven chicos, pero se tocan en 44 px. */
+.vm-punto { z-index: 5; width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #fff; border: 2.5px solid #59636e !important; font-size: 14px !important; font-weight: 700 !important; line-height: 1 !important; }
+.vm-punto::after, .vm-puerta::after { content: ''; position: absolute; inset: -9px; }
+.vm-camara { z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: #2b5fb3; color: #fff !important; }
+.vm-camara::after { content: ''; position: absolute; inset: -12px; }
+.vm-camara svg { width: 13px; height: 13px; stroke-width: 2.6; }
+.vm-puerta { z-index: 1; padding: 4px 8px; border-radius: 8px; color: #fff !important; font-size: 13px !important; font-weight: 700 !important; line-height: 1.1 !important; white-space: nowrap; }
+.vm-camara[aria-pressed=true], .vm-puerta[aria-pressed=true] { outline: 3px solid #14171b; outline-offset: 2px; }
+.vm-lectura { padding: 2px 7px; border-radius: 8px; background: var(--color); color: #fff; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; pointer-events: none; }
+
+/* En el teléfono la ficha monta 18 px sobre la escena: los mandos quedan arriba de ella. */
+.vm-mandos { position: absolute; z-index: 6; right: 14px; bottom: 32px; display: grid; gap: 8px; }
+.vm-abajo { position: absolute; z-index: 6; left: 14px; bottom: 32px; display: grid; justify-items: start; gap: 8px; }
+.vm-pc .vm-mandos { bottom: 20px; }
+.vm-pc .vm-abajo { bottom: 14px; }
+.vm-dos { display: flex; gap: 8px; }
+.vm-mandos button, .vm-abajo button { height: 44px; border-radius: 12px; background: #fff; font-weight: 600; }
+.vm-mandos button[aria-pressed=true] { background: #14171b; color: #fff; }
+.vm .vm-icono { width: 44px; padding: 0; display: grid; place-items: center; }
 .vm-icono svg { width: 22px; height: 22px; }
 .vm-plano { padding: 0 14px; font-size: 15px !important; }
+.vm-dos .vm-icono { display: none; }
+.vm-pc:not(.vm-desde-arriba) .vm-dos .vm-icono { display: grid; }
+.vm .vm-ciegos { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 10px; font-size: 14px; }
+.vm-ciegos i { width: 20px; height: 10px; border-radius: 3px; background: #6f767d; }
+.vm-chico :is(.vm-mandos, .vm-abajo, .vm-cabeza, .vm-zonas) { display: none; }
 
-.vm-nota { position: absolute; z-index: 4; left: 12px; top: 10px; max-width: min(420px, calc(100% - 24px)); box-sizing: border-box; padding: 6px 10px; border-radius: 10px;
-  background: rgb(255 255 255 / .94); font-weight: 500; font-size: 13px; pointer-events: none; }
-.vm-credito { position: absolute; z-index: 4; left: 50%; bottom: 0; transform: translateX(-50%); padding: 1px 6px; font-size: 11px; font-weight: 500; white-space: nowrap; pointer-events: none; }
+.vm-zonas { position: absolute; z-index: 6; left: 0; right: 0; top: 0; display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+.vm-zonas button { flex: 1 0 auto; min-height: 44px; padding: 0 11px; border-radius: 22px; background: #fff; font-size: 15px; font-weight: 600; box-shadow: 0 1px 4px #0002; touch-action: pan-x; }
+.vm-zonas button[aria-pressed=true] { background: #14171b; color: #fff; }
+
+.vm-credito { position: absolute; z-index: 4; right: 66px; bottom: 20px; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none; }
+.vm-pc .vm-credito { right: auto; left: 50%; bottom: 2px; transform: translateX(-50%); }
+
+/* El borde de la ficha, que en la app se dibuja aparte y no puede montar sobre la escena. */
+.vm-hoja { position: absolute; z-index: 8; left: 0; right: 0; bottom: 0; height: 18px; border-radius: 20px 20px 0 0; background: #fff; box-shadow: 0 -4px 18px #0002; pointer-events: none; }
+.vm-pc .vm-hoja { left: 100%; right: auto; top: 14px; bottom: 14px; width: 336px; height: auto; border-radius: 16px; box-shadow: 0 12px 34px #0003; }
+.vm-completo .vm-hoja { display: none; }
+.vm-completo:not(.vm-pc) :is(.vm-mandos, .vm-abajo) { bottom: 20px; }
