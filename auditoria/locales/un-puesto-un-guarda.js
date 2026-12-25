@@ -17,9 +17,16 @@ module.exports = async (aud) => {
   const corta = (t) => t.replace(/\s+/g, ' ');
   const lee = async (p, frase) => { for (let i = 0; i < 12; i++) { if (corta(await ui.text(p)).includes(frase)) return frase; await dormir(700); } throw mal(`no se lee "${frase}"`, await ui.text(p)); };
   const noLee = async (p, re) => { const t = await ui.text(p); if (re.test(t)) throw mal(`todavía se lee ${re}`, t); };
+  // En la ficha, la capa de lectura de Flutter tapa los campos y los botones: se tocan por su lugar en la pantalla, como un dedo.
+  const toca = async (p, cosa, espera = 1200) => {
+    await cosa.waitFor({ timeout: 15000 });
+    const b = await cosa.boundingBox();
+    await p.page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await p.page.waitForTimeout(espera);
+  };
+  const boton = (p, re) => p.page.getByRole('button', { name: re }).first();
   const escribe = async (p, casilla, valor, cual = 0) => {
-    await p.page.getByRole('textbox', { name: casilla }).nth(cual).click();
-    await p.page.waitForTimeout(400);
+    await toca(p, p.page.getByRole('textbox', { name: casilla }).nth(cual), 500);
     await p.page.keyboard.press('Control+A'); await p.page.keyboard.type(valor, { delay: 25 });
     await p.page.waitForTimeout(700);
   };
@@ -36,7 +43,7 @@ module.exports = async (aud) => {
       await noLee(adm, /Guardas a la vez|Plantilla del puesto/);
     });
     await paso('C321b "Personalizado" deja las mismas horas y no avisa; con turnos de 10 avisa, y con 12 se quita', [adm], async () => {
-      await ui.tapText(adm, /24x24/, { wait: 1500 }); await ui.tapText(adm, /^Personalizado$/, { wait: 1500 });
+      await toca(adm, adm.page.getByText(/24x24/).first(), 1500); await toca(adm, adm.page.getByText(/^Personalizado$/).last(), 1500);
       await lee(adm, 'Si "Desde" y "Hasta" son iguales, el puesto cubre 24 horas.');
       await noLee(adm, /El puesto cubre \d/);
       await escribe(adm, /Horas\/turno/, '10');
@@ -49,13 +56,13 @@ module.exports = async (aud) => {
     });
     await paso('C321c Se agrega un segundo puesto y se crea el sitio: se ven los dos, y en la base cada uno lleva un guarda a la vez', [adm], async () => {
       await escribe(adm, /Nombre del sitio/, SITIO);
-      await ui.tap(adm, /^Usar mi ubicación/, { wait: 5000 });
-      await ui.tap(adm, /^Agregar puesto/, { wait: 2000 });
+      await toca(adm, boton(adm, /Usar mi ubicación/), 5000);
+      await toca(adm, boton(adm, /Agregar puesto/), 2000);
       await escribe(adm, /Nombre del puesto/, 'Garita 1', 0);
       await escribe(adm, /Nombre del puesto/, 'Garita 2', 1);
       await aud.captura(adm, 'C321c-ficha-con-dos-puestos');
       const guardo = adm.page.waitForResponse((r) => /\/rpc\/save_site(\?|$)/.test(r.url()), { timeout: 30000 });
-      await ui.tap(adm, /^Crear sitio$/, { wait: 0 });
+      await toca(adm, boton(adm, /Crear sitio/), 0);
       const resp = await guardo; if (!resp.ok()) throw new Error(`guardar respondió ${resp.status()}: ${(await resp.text()).slice(0, 300)}`);
       if (/guards_on_duty/.test(resp.request().postData() || '')) throw new Error('la ficha todavía manda guards_on_duty');
       const [sitio] = await admin.get(`sites?name=eq.${encodeURIComponent(SITIO)}&select=id`);
