@@ -48,6 +48,7 @@ class ListaSitios extends StatelessWidget {
               padding: EdgeInsets.only(top: 6),
               child: Text('Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás no salen aquí.', style: kChico),
             ),
+          if (e.notaMapa.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(e.notaMapa, style: kChico)),
           const SizedBox(height: 14),
           for (final (i, s) in e.sitios.indexed)
             _Fila(key: ValueKey('sitio-${s.id}'), estado: e, sitio: s, primera: i == 0, alTocar: () => e.elegir(s.id)),
@@ -186,6 +187,7 @@ class FichaSitio extends StatelessWidget {
         else if (s.nivel != SiteLevel.ok)
           Text(s.detalle, style: const TextStyle(color: kTinta, fontSize: 15, height: 1.45)),
         if (!s.enMapa) Text(sinLugar(e), style: kChico),
+        if (e.notaMapa.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(e.notaMapa, style: kChico)),
         if (e.falloFicha.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
