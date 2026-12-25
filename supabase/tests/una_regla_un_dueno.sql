@@ -48,6 +48,8 @@
 --      modo, ni toma con "for update" una persona o una empresa: ese modo frena a quien solo la menciona, como un SOS. El reloj de los
 --      permisos temporales (private.temp_assign_tick) conserva sus cuatro pasos en orden. El orden entre candados y el camino de cada
 --      función los mira dos_conexiones/orden_de_candados.sh.
+--   R13 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
+--      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -66,6 +68,17 @@ create function pg_temp.sobran(patron text, lista text[]) returns text language 
    where exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname || '.' || p.proname = x)
      and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                       where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
+
+-- R13: políticas que dejan LEER archivos de avatars y no son exactamente "este bucket y lo que diga la dueña". Las que dejan leer sin
+-- nombrar ningún bucket también abren avatars.
+create function pg_temp.deciden_foto() returns text language sql as $f$
+  select string_agg(policyname, ', ' order by policyname) from pg_policies
+   where schemaname = 'storage' and tablename = 'objects' and permissive = 'PERMISSIVE' and cmd in ('SELECT', 'ALL')
+     and (qual ~ 'avatars' or qual !~ 'bucket_id = ''[a-z_]+''::text')
+     and regexp_replace(qual, '\s+', '', 'g') <> '((bucket_id=''avatars''::text)ANDprivate.can_view_person(private.try_uuid((storage.foldername(name))[1])))' $f$;
+-- Y person_photos: su único filtro es la lista que le piden y la dueña.
+create function pg_temp.foto_pregunta(codigo text) returns boolean language sql as $f$
+  select codigo ~ 'where p\.id = any \(p_ids\) and private\.can_view_person\(p\.id\);' $f$;
 
 -- R12: ¿Qué funciones toman filas de esta tabla, y con qué modo? Quita comentarios y mira frase por frase: "for update of x" solo
 -- cuenta si x es esa tabla. Vale para plpgsql y sql, con espera o sin ella.
@@ -448,6 +461,24 @@ begin
     and not pg_temp.pasos(regexp_replace(w, 'if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;', ''))
     and not pg_temp.pasos(regexp_replace(w, '(if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;)(.*?for update skip locked;)', '\2 \1'))
     and not pg_temp.pasos(replace(w, 'if not exists (select 1 from public.guard_temp_assignments o', 'if not exists (select 1 from public.guard_sites o')));
+
+  -- R13 (foto C13)
+  v := pg_temp.deciden_foto();
+  r := pg_temp.t(r, 'R13 foto C13 quién ve la foto de una persona solo lo decide private.can_view_person' || coalesce(' (' || v || ')', ''), v is null
+    and exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and cmd = 'SELECT' and qual ~ 'can_view_person'));
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'person_photos';
+  r := pg_temp.t(r, 'R13 foto C13 person_photos le pregunta a la dueña', pg_temp.foto_pregunta(w));
+  r := pg_temp.t(r, 'S13 foto C13 detecta si person_photos deja de preguntar o suma a alguien',
+    not pg_temp.foto_pregunta(replace(w, ' and private.can_view_person(p.id)', ''))
+    and not pg_temp.foto_pregunta(replace(w, 'private.can_view_person(p.id);', 'private.can_view_person(p.id) or p.role = ''guard'';')));
+  foreach v in array array[
+    $f$bucket_id = 'avatars' and private.monitor_company() is not null$f$,
+    $f$bucket_id = 'avatars' and (private.can_view_person(private.try_uuid((storage.foldername(name))[1])) or private.monitor_company() is not null)$f$,
+    $f$private.monitor_company() is not null$f$] loop
+    execute 'create policy zz_copia_foto on storage.objects for select to authenticated using (' || v || ')';
+    r := pg_temp.t(r, 'S13 foto C13 detecta una política que decide por su cuenta: ' || v, pg_temp.deciden_foto() = 'zz_copia_foto');
+    drop policy zz_copia_foto on storage.objects;
+  end loop;
 
   raise exception E'\nINFORME:%', r;
 end $$;

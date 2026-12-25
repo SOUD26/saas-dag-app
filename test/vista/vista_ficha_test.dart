@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,12 +25,17 @@ void main() {
   final ahora = DateTime.now();
   DateTime hace(Duration d) => ahora.subtract(d);
 
-  /// La sesión pide su propia ficha por la misma ruta: esa trae el rol. Como el servidor, solo da las fichas de quien se le pide.
-  void fichas(List<Map<String, dynamic>> filas) {
-    final propia = Nube.respuestas['profiles'];
+  /// Quién es cada uno y dónde está su foto. Como el servidor, solo contesta por quien se le pide.
+  ({String id, String? nombre, String? foto}) ficha(String id, String? nombre, {String? foto}) => (id: id, nombre: nombre, foto: foto);
+  void fichas(List<({String id, String? nombre, String? foto})> filas) {
+    final propia = Nube.respuestas['profiles']; // la sesión pide la suya por la misma ruta: esa trae el rol
     Nube.respuestas['profiles'] = (http.Request q) {
       final p = q.url.queryParameters;
-      return '${p['select']}'.contains('avatar_path') ? [for (final f in filas) if (p['id']!.contains('${f['id']}')) f] : propia;
+      return '${p['select']}'.contains('role') ? propia : [for (final f in filas) if (p['id']!.contains(f.id)) Respuesta.nombre(f.id, f.nombre)];
+    };
+    Nube.respuestas['rpc/person_photos'] = (http.Request q) {
+      final pide = (jsonDecode(q.body) as Map)['p_ids'] as List;
+      return [for (final f in filas) if (pide.contains(f.id)) Respuesta.foto(f.id, f.foto)];
     };
   }
 
@@ -51,7 +57,7 @@ void main() {
   }
 
   Finder foto() => find.byWidgetPredicate((w) => w is RawImage && w.image != null);
-  const mensajes = ['No tiene foto', 'No puede ver su foto', 'ya no está guardada', 'no se puede abrir', 'A monitoreo no se le muestra'];
+  const mensajes = ['No tiene foto', 'No puede ver su foto', 'ya no está guardada', 'no se puede abrir'];
   void soloDice(WidgetTester t, String? cual) {
     final todo = loEscrito(t);
     for (final m in mensajes) {
@@ -64,7 +70,7 @@ void main() {
     testWidgets('F2 $rol ve la foto y los incidentes, en la lista y en la ficha', (t) async {
       sitio(rol);
       if (rol == 'super_admin') Nube.respuestas['companies'] = [empresaUno];
-      fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+      fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
       Nube.respuestas[fotoAna] = Nube.foto;
       Nube.respuestas['site_log'] = [Respuesta.incidente('i', ana, hace(const Duration(hours: 1)), 'Portón abierto', cliente: true)];
       final e = await abrir(t, guarda: null);
@@ -82,21 +88,23 @@ void main() {
     });
   }
 
-  testWidgets('F3 monitoreo ve los incidentes; la foto ni se pide, y se dice por qué', (t) async {
+  testWidgets('F3 y foto C10 monitoreo ve los incidentes y la foto del guarda, en la lista y en la ficha, sin pedir su fila de profiles', (t) async {
     sitio('monitoreo');
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    Nube.respuestas[fotoAna] = Nube.foto;
     Nube.respuestas['site_log'] = [
       Respuesta.incidente('i', ana, hace(const Duration(hours: 1)), 'Portón abierto'),
       Respuesta.incidente('j', beto, hace(const Duration(hours: 2)), 'Lámpara quemada'),
     ];
     final e = await abrir(t, guarda: null);
     expect(find.text('Quien lo reportó no está de turno aquí ahora'), findsOneWidget);
+    expect(foto(), findsOneWidget);
     e.elegirGuarda(ana);
     await asentar(t);
-    soloDice(t,
-        'A monitoreo no se le muestra la foto de los guardas. Si necesita confirmar quién es, pídala a la administración o al supervisor del sitio.');
+    expect(foto(), findsOneWidget);
+    soloDice(t, null);
     expect(find.text('Portón abierto'), findsOneWidget);
     expect(find.text('Lámpara quemada'), findsNothing);
-    expect(Nube.pedidas.where((p) => p.startsWith('avatars')), isEmpty);
     expect(Nube.veces('profiles'), 1, reason: 'solo la suya, al entrar');
     await cerrarVista(t, e);
   });
@@ -108,8 +116,8 @@ void main() {
       'Su foto ya no está guardada. Súbala otra vez en su ficha, en la app de siempre.',
       'Su foto no se puede abrir. Súbala otra vez en su ficha, en la app de siempre.',
     ),
-    (
-      'supervisor',
+    for (final rol in ['supervisor', 'monitoreo']) (
+      rol,
       'No tiene foto. Pídale a la administración que la suba.',
       'Su foto ya no está guardada. Pídale a la administración que la suba otra vez.',
       'Su foto no se puede abrir. Pídale a la administración que la suba otra vez.',
@@ -120,9 +128,9 @@ void main() {
       ('F5b el archivo no está', Nube.sinFoto(400, 'not_found'), borrada),
       ('F9 el archivo está dañado', http.Response('esto no es una imagen', 200), danada),
     ]) {
-      testWidgets('$caso, $rol: su mensaje, la figura lisa, y no se vuelve a pedir', (t) async {
+      testWidgets('$caso (foto C11), $rol: su mensaje, la figura lisa, y no se vuelve a pedir', (t) async {
         sitio(rol);
-        fichas([Respuesta.ficha(ana, 'Ana', foto: contesta == null ? null : '$ana/uno.png')]);
+        fichas([ficha(ana, 'Ana', foto: contesta == null ? null : '$ana/uno.png')]);
         Nube.respuestas[fotoAna] = contesta;
         final e = await abrir(t);
         soloDice(t, mensaje);
@@ -136,13 +144,43 @@ void main() {
     }
   }
 
-  testWidgets('F4b supervisor: de quien la base no le da la ficha dice que no puede verla, no que no tiene', (t) async {
-    sitio('supervisor');
-    fichas([]);
-    final e = await abrir(t);
-    soloDice(t, 'No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración.');
-    await cerrarVista(t, e);
-  });
+  for (final (rol, mensaje) in [
+    ('supervisor', 'No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración.'),
+    ('monitoreo',
+      'No puede ver su foto: a monitoreo se le muestra solo la de los guardas activos, y con el módulo Monitoreo encendido. Pídala a la administración.'),
+    ('company_admin',
+      'No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno.'),
+  ]) {
+    testWidgets('F4b (foto C11) $rol: de quien la base no le muestra la foto dice que no puede verla, no que no tiene', (t) async {
+      sitio(rol);
+      fichas([]);
+      final e = await abrir(t);
+      soloDice(t, mensaje);
+      await cerrarVista(t, e);
+    });
+  }
+
+  for (final (caso, rol, caidas, dice) in [
+    ('monitoreo, que no pide nombres', 'monitoreo', ['rpc/person_photos'], 'las fotos'),
+    ('administrador, sin ninguna de las dos', 'company_admin', ['rpc/person_photos', 'nombres'], 'los nombres y las fotos'),
+    ('administrador, solo sin las fotos', 'company_admin', ['rpc/person_photos'], 'las fotos'),
+    ('administrador, solo sin los nombres', 'company_admin', ['nombres'], 'los nombres'),
+  ]) {
+    testWidgets('foto C11 si la base no contesta se dice qué faltó, con Reintentar, y nunca "No tiene foto": $caso', (t) async {
+      sitio(rol);
+      fichas([ficha(ana, 'Ana')]);
+      if (caidas.contains('nombres')) {
+        final buena = Nube.respuestas['profiles'] as Function;
+        Nube.respuestas['profiles'] = (http.Request q) => '${q.url.queryParameters['select']}'.contains('role') ? buena(q) : http.Response('{}', 500);
+      }
+      Nube.caidas.addAll(caidas);
+      final e = await abrir(t);
+      expect(loEscrito(t), contains('No se pudo actualizar: $dice.'));
+      expect(find.text('Reintentar'), findsOneWidget);
+      soloDice(t, caidas.contains('rpc/person_photos') ? null : 'No tiene foto. Se sube en su ficha, en la app de siempre.');
+      await cerrarVista(t, e);
+    });
+  }
 
   for (final (nombre, contesta) in [
     ('error del servidor', http.Response('<html>', 502)),
@@ -151,7 +189,7 @@ void main() {
   ]) {
     testWidgets('F5 la foto sin respuesta ($nombre): se dice, lo demás sigue, y Reintentar la trae', (t) async {
       sitio('company_admin');
-      fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+      fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
       Nube.respuestas[fotoAna] = contesta;
       final e = await abrir(t);
       if (nombre == 'muda') await t.pump(const Duration(seconds: 26));
@@ -176,7 +214,7 @@ void main() {
     void cuatro() {
       sitio('company_admin',
           deTurno: [for (final (id, nombre, _) in todos) Respuesta.guarda(id, nombre, 'Puesto de $nombre', hace(const Duration(hours: 2)))]);
-      fichas([for (final (id, nombre, _) in todos) Respuesta.ficha(id, nombre, foto: '$id/uno.png')]);
+      fichas([for (final (id, nombre, _) in todos) ficha(id, nombre, foto: '$id/uno.png')]);
       for (final (id, _, ancho) in todos) {
         Nube.respuestas[ruta(id)] = Nube.fotoDe(ancho);
       }
@@ -230,7 +268,7 @@ void main() {
       expect(loEscrito(t), contains('No se pudo actualizar: la foto.'));
       Nube.respuestas['avatars/$dina/dos.png'] = http.Response('<html>', 502);
       fichas([
-        for (final (id, nombre, _) in todos) Respuesta.ficha(id, nombre, foto: id == dina ? '$id/dos.png' : '$id/uno.png'),
+        for (final (id, nombre, _) in todos) ficha(id, nombre, foto: id == dina ? '$id/dos.png' : '$id/uno.png'),
       ]);
       e.elegirGuarda(null);
       await e.cargarYa(t);
@@ -242,21 +280,21 @@ void main() {
 
   testWidgets('F4b de quien acaba de entrar de turno no se afirma nada hasta que la base conteste', (t) async {
     sitio('supervisor');
-    fichas([Respuesta.ficha(ana, 'Ana')]);
+    fichas([ficha(ana, 'Ana')]);
     final e = await abrir(t);
     sitio('supervisor', deTurno: [
       Respuesta.guarda(ana, 'Ana', 'Garita', hace(const Duration(hours: 2))),
       Respuesta.guarda(beto, 'Beto', 'Portón', hace(Duration.zero)),
     ]);
     final tarde = Completer<Object?>();
-    Nube.respuestas['profiles'] = (http.Request _) => tarde.future;
+    Nube.respuestas['rpc/person_photos'] = (http.Request _) => tarde.future;
     unawaited(e.cargar());
     await asentar(t);
     e.elegirGuarda(beto);
     await asentar(t);
     expect(loEscrito(t), contains('Beto'));
     soloDice(t, null);
-    tarde.complete([Respuesta.ficha(ana, 'Ana'), Respuesta.ficha(beto, 'Beto')]);
+    tarde.complete([Respuesta.foto(ana, null), Respuesta.foto(beto, null)]);
     await asentar(t);
     soloDice(t, 'No tiene foto. Pídale a la administración que la suba.');
     await cerrarVista(t, e);
@@ -264,7 +302,7 @@ void main() {
 
   testWidgets('F5 Reintentar dice "Actualizando…" hasta que la foto termine; la actualización de cada minuto no la espera', (t) async {
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
     Nube.respuestas[fotoAna] = http.Response('<html>', 502);
     final e = await abrir(t);
     var tarde = Completer<Object?>();
@@ -304,19 +342,21 @@ void main() {
 
   testWidgets('F5 si no cargan las fichas no se afirma que no tiene foto, y lo ya visto se conserva', (t) async {
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png'), Respuesta.ficha(beto, 'Beto')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png'), ficha(beto, 'Beto')]);
     Nube.respuestas[fotoAna] = Nube.foto;
     Nube.respuestas['site_log'] = [Respuesta.incidente('i', beto, hace(const Duration(hours: 1)), 'Portón abierto')];
     final buena = Nube.respuestas['profiles'];
     Nube.respuestas['profiles'] =
-        (http.Request q) => '${q.url.queryParameters['select']}'.contains('avatar_path') ? http.Response('{}', 500) : (buena as Function)(q);
+        (http.Request q) => '${q.url.queryParameters['select']}'.contains('role') ? (buena as Function)(q) : http.Response('{}', 500);
+    Nube.caidas.add('rpc/person_photos');
     final e = await abrir(t);
     soloDice(t, null);
     expect(loEscrito(t), contains('No se pudo actualizar: los nombres y las fotos.'));
     Nube.respuestas['profiles'] = buena;
+    Nube.caidas.clear();
     await e.cargarYa(t);
     expect(foto(), findsOneWidget);
-    Nube.caidas.add('profiles');
+    Nube.caidas.addAll(['profiles', 'rpc/person_photos']);
     await e.cargarYa(t);
     expect(foto(), findsOneWidget);
     e.elegirGuarda(null);
@@ -371,7 +411,7 @@ void main() {
   for (final rol in ['company_admin', 'supervisor']) {
     testWidgets('F7c $rol: quien ya no está de turno sale con su nombre; si la base no lo da, se dice', (t) async {
       sitio(rol);
-      fichas([Respuesta.ficha(ana, 'Ana'), Respuesta.ficha(beto, 'Beto')]);
+      fichas([ficha(ana, 'Ana'), ficha(beto, 'Beto')]);
       Nube.respuestas['site_log'] = [
         Respuesta.incidente('i', beto, hace(const Duration(hours: 1)), 'Portón abierto'),
         Respuesta.incidente('j', caro, hace(const Duration(hours: 2)), 'Lámpara quemada'),
@@ -435,7 +475,7 @@ void main() {
 
   testWidgets('F10 y F11 la foto se pide una vez, otra si cambia, y se suelta al salir de turno y al salir de la cuenta', (t) async {
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
     Nube.respuestas[fotoAna] = Nube.foto;
     Nube.respuestas['avatars/$ana/dos.png'] = Nube.foto;
     Nube.respuestas['site_log'] = [Respuesta.incidente('i', ana, hace(const Duration(hours: 1)), 'Portón abierto')];
@@ -447,7 +487,7 @@ void main() {
     expect(Nube.veces('site_log'), greaterThan(3));
     expect(Nube.veces(fotoAna), 1);
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/dos.png')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/dos.png')]);
     await e.cargarYa(t);
     expect((Nube.veces(fotoAna), Nube.veces('avatars/$ana/dos.png')), (1, 1));
     expect(foto(), findsOneWidget);
@@ -459,20 +499,20 @@ void main() {
     expect(find.text('Portón abierto'), findsNothing);
 
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
     await e.cargarYa(t);
     expect(e.fotos.de(ana)?.imagen, isNotNull);
     unawaited(e.salir());
     await asentar(t);
     expect(e.fotos.de(ana), isNull);
-    expect((e.ficha.incidentes.length, e.ficha.personas.length), (0, 0));
+    expect((e.ficha.incidentes.length, e.ficha.nombres.length, e.ficha.fotos.length), (0, 0, 0));
     await cerrarVista(t, e);
   });
 
   testWidgets('F10 una foto que llega tarde, ya con otra empresa, no se queda', (t) async {
     sitio('super_admin');
     Nube.respuestas['companies'] = [empresaUno, Respuesta.empresa('e2', 'Empresa Dos')];
-    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    fichas([ficha(ana, 'Ana', foto: '$ana/uno.png')]);
     final tarde = Completer<Object?>();
     Nube.respuestas[fotoAna] = (http.Request _) => tarde.future;
     final e = await abrir(t);
@@ -487,7 +527,7 @@ void main() {
 
   testWidgets('F12 a 360 px un incidente de 2,000 letras se corta en cuatro renglones, se abre entero y nada se sale', (t) async {
     sitio('company_admin');
-    fichas([Respuesta.ficha(ana, 'Ana')]);
+    fichas([ficha(ana, 'Ana')]);
     final largo = 'Se encontró la puerta abierta. ' * 65;
     Nube.respuestas['site_log'] = [
       Respuesta.incidente('i', ana, hace(const Duration(days: 2)), largo, cliente: true),

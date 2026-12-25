@@ -10,7 +10,7 @@ Ninguna nueva. Quién ve cada dato lo deciden las políticas de hoy, y la vista 
 
 | Dato | Dónde está | Dueña del permiso | Administrador y súper admin | Supervisor | Monitoreo |
 |---|---|---|---|---|---|
-| Foto | `profiles.avatar_path` y bucket privado `avatars` | `profiles_select`; `private.can_view_person` | Sí | Sí, guardas de sus sitios | **No** |
+| Foto | `profiles.avatar_path` y bucket privado `avatars` | `profiles_select`; `private.can_view_person` | Sí | Sí, guardas de sus sitios | Sí, guardas activos de su empresa, desde el 25 dic (`foto-del-guarda-para-monitoreo.md`) |
 | Incidentes | Bitácora del sitio, `site_log` | `site_log_select`, `site_log_select_monitor` | Sí | Sí, en sus sitios | Sí |
 
 **Por qué la bitácora y no `incident_reports`.** Esa tabla solo guarda el informe que el guarda escribe desde la emergencia. El incidente que reporta desde su Bitácora va únicamente a `site_log`, y `submit_incident_report` también escribe ahí su copia. Leer solo `incident_reports` dejaría incidentes fuera sin decirlo; leer las dos los contaría dos veces.
@@ -33,7 +33,7 @@ Ninguna nueva. Quién ve cada dato lo deciden las políticas de hoy, y la vista 
 | El guarda no tiene foto | Supervisor | "No tiene foto. Pídale a la administración que la suba." |
 | La base no da la ficha de esa persona (cubre aquí un guarda de otro sitio, u otro supervisor) | Supervisor | "No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración." |
 | Lo mismo, algo que con los permisos de hoy no debería pasar | Administrador y súper admin | "No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno." |
-| Siempre | Monitoreo | "A monitoreo no se le muestra la foto de los guardas. Si necesita confirmar quién es, pídala a la administración o al supervisor del sitio." |
+| La foto del guarda, desde el 25 dic | Monitoreo | La ve. Sus mensajes están en `foto-del-guarda-para-monitoreo.md` |
 | Tiene foto anotada, pero el servidor contesta que el archivo no está | Administrador y súper admin | "Su foto ya no está guardada. Súbala otra vez en su ficha, en la app de siempre." Sin Reintentar |
 | Lo mismo | Supervisor | "Su foto ya no está guardada. Pídale a la administración que la suba otra vez." Sin Reintentar |
 | El servidor no contestó, o contestó otra cosa | Quien puede verla | "No se pudo actualizar: la foto.", con Reintentar (la franja de siempre) |
@@ -45,14 +45,14 @@ Ninguna nueva. Quién ve cada dato lo deciden las políticas de hoy, y la vista 
 | No hay de esta persona, pero se alcanzó el tope de filas | Todos | "Ninguno entre los más recientes del sitio." Nunca "Ninguno en 30 días" |
 | Lo que falta | Todos | "Esta vista todavía no trae su batería, sus faltas, sus documentos ni las fotos de sus incidentes." En la ficha del sitio: "Esta vista tampoco lee los ingresos ni las fotos de los incidentes." |
 
-A monitoreo no se le pide la foto al servidor: pediría algo que siempre vuelve vacío, y "no tiene foto" sería mentira.
+Desde el 25 dic la ruta de la foto se pide para todos los roles con `person_photos`, y a monitoreo solo se le dejan de pedir los nombres (`foto-del-guarda-para-monitoreo.md`).
 
 ## Cómo está hecho
 **La lista cerrada crece en dos renglones exactos:**
 1. `GET /rest/v1/site_log`, con la regla de hoy (columnas por nombre, sin otras tablas colgadas). Se pide `id, author_id, body, happened_at, client_visible`. **El filtro va en la petición, no en la pantalla:** `site_id` del sitio, `happened_at` de 30 días y `or=(category.eq.incidente,converted_at.not.is.null)`, del más nuevo al más viejo, con el tope de `kHistoryRows`. Así las demás anotaciones nunca gastan ese tope. No se pide `photo_path`: la foto del incidente no se muestra.
 2. `GET /storage/v1/object/avatars/<uuid>/<archivo>`: solo ese bucket, dos tramos (el primero, un uuid) y ningún parámetro (la librería puede dejar un "?" vacío al final: se mira que no haya contenido). Ningún otro bucket, ni listar, firmar o subir. La foto llega con la sesión de quien mira y no se crea ningún enlace que se pueda compartir.
 
-`profiles` ya está en la lista; se agrega pedir `id, full_name, avatar_path` de quienes están de turno en el sitio abierto y de los autores de sus incidentes. A monitoreo no se le pide.
+`profiles` ya está en la lista; se agrega pedir `id, full_name` de quienes están de turno en el sitio abierto y de los autores de sus incidentes. A monitoreo no se le pide. La ruta de la foto sale de `person_photos`, no de aquí.
 
 - El tope de 25 s de la entrada cubre también la foto: hoy solo cubre `/rest/` y `/auth/`.
 - "Reintentar" dice "Actualizando…" hasta que terminen las fotos que se están pidiendo, hasta 25 segundos si el servidor no contesta. La actualización de cada minuto no las espera.
@@ -80,7 +80,7 @@ Solo en staging, a mano y una vez; no entra en `demo.sql`, que no toca una Demo 
 |---|---|---|
 | F1 | La lista cerrada deja pasar solo esos dos renglones. No pasan: otro bucket, `sign`, `list`, `public`, `..` escrito de cualquier forma, tres tramos, un parámetro, otro método, `site_log` con `*` ni con otra tabla colgada | `test/vista/solo_mirar_test.dart` |
 | F2 | Administrador, súper admin y supervisor: foto e incidentes en la ficha | `test/vista/vista_ficha_test.dart`, `e2e/vista.js` |
-| F3 | Monitoreo: incidentes sí; foto no, con su mensaje, y no sale ninguna petición de foto | `test/vista/vista_ficha_test.dart` |
+| F3 | Monitoreo: incidentes sí. La foto también, desde el 25 dic: es C10 de `foto-del-guarda-para-monitoreo.md` | `test/vista/vista_ficha_test.dart` |
 | F4 | Sin foto: figura lisa y el mensaje de cada rol | `test/vista/vista_ficha_test.dart` |
 | F4b | Un guarda de otro sitio, u otro supervisor, que cubre aquí, visto por el supervisor: dice que no puede ver su foto, no que no tiene | `test/vista/vista_ficha_test.dart` y en vivo contra staging |
 | F5 | La foto no tiene respuesta (sin red, tardó, permiso malo, error del servidor): se dice, lo demás sigue, y Reintentar la vuelve a pedir y la trae | `test/vista/vista_ficha_test.dart` |
@@ -102,4 +102,4 @@ Ninguno cambia quién puede hacer algo, a quién le suena ni quién responde.
 - 30 días y cinco en la ficha del guarda; 24 horas en la del sitio.
 - Una novedad convertida en incidente cuenta como incidente de quien la escribió.
 - La foto que acompaña a un incidente no se muestra todavía, y se dice en pantalla.
-- Monitoreo no ve la foto porque es la regla de hoy. Isaac la pidió sin distinguir rol: se le dice al entregar, y si quiere que monitoreo la vea, es otro cambio.
+- Monitoreo no veía la foto porque era la regla de ese día. Isaac dijo que sí el 25 dic: `foto-del-guarda-para-monitoreo.md`.

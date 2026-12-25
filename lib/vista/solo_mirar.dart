@@ -46,6 +46,7 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/sites_attention',
     '/rest/v1/rpc/site_guard_presence',
     '/rest/v1/rpc/relief_status',
+    '/rest/v1/rpc/person_photos',
   };
 
   /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.
