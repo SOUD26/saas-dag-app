@@ -9,6 +9,7 @@ import '../widgets/load_state.dart' show LoadState;
 import 'ejemplo.dart';
 import 'muestra.dart';
 import 'vista_datos.dart';
+import 'vista_fotos.dart';
 
 /// Último día de la vista de prueba (docs/disenos/vista-de-prueba.md, "Cómo se acaba"). Alargarlo pide cambiar el diseño.
 final kVistaTermina = DateTime(2027, 2, 28);
@@ -65,8 +66,27 @@ class VistaEstado extends ChangeNotifier {
 
   String? elegido;
   LoadState cargaFicha = LoadState();
-  List<String> falloFicha = const [];
+  Set<ParteFicha> falloFicha = const {};
   FichaVista ficha = FichaVista();
+  late final FotosVista fotos = FotosVista(notifyListeners);
+
+  /// Esa parte de la ficha llegó bien la última vez: solo entonces se puede leer "ninguno" o "no tiene".
+  bool confirmada(ParteFicha p) => !cargaFicha.waiting && !falloFicha.contains(p);
+
+  /// Lo que no se pudo actualizar de la ficha abierta: la de un guarda solo habla de su propia foto.
+  String? get faltaFicha {
+    final sin = [for (final g in sitio?.guardas ?? const <GuardaVista>[]) if ((_guarda == null || g.id == _guarda) && fotos.sinRespuesta(g.id)) g.nombre];
+    final partes = [
+      for (final p in ParteFicha.values) if (falloFicha.contains(p)) p.nombre,
+      if (sin.length == 1) _guarda == null ? 'la foto de ${sin.single}' : 'la foto',
+      if (sin.length > 1) '${sin.length} fotos',
+    ];
+    return partes.isEmpty ? null : partes.join(', ');
+  }
+
+  /// Quién reportó un incidente. Nulo si la base no dio su nombre.
+  String? autorDe(IncidenteVista i) =>
+      sitio?.guardas.where((g) => g.id == i.autorId).firstOrNull?.nombre ?? ficha.personas[i.autorId]?.nombre;
 
   String? _guarda; // a quién se le abrió la ficha, dentro del sitio elegido
   String? get guardaElegido => _guarda;
@@ -137,6 +157,7 @@ class VistaEstado extends ChangeNotifier {
     carga = LoadState();
     conLugares = true;
     sitios = const [];
+    fotos.limpiar();
     _tintes.clear();
     _limpiarFicha();
     Clock.setFromDb(null);
@@ -147,7 +168,7 @@ class VistaEstado extends ChangeNotifier {
     _guarda = _marca = null;
     ciegos = false;
     cargaFicha = LoadState();
-    falloFicha = const [];
+    falloFicha = const {};
     ficha = FichaVista();
   }
 
@@ -295,6 +316,7 @@ class VistaEstado extends ChangeNotifier {
         final orden = [...m.sitios.keys];
         sitios.sort((a, b) => orden.indexOf(a.id).compareTo(orden.indexOf(b.id)));
       }
+      fotos.conservar({for (final s in sitios) for (final g in s.guardas) g.id});
       _repartirTintes();
       conLugares = r.conLugares;
       r.completo && r.conLugares ? carga.ok(now: ahora()) : carga.fail();
@@ -314,12 +336,17 @@ class VistaEstado extends ChangeNotifier {
     final id = elegido, datos = _datos, q = quien;
     if (id == null || datos == null || q == null) return;
     final v = _vuelta;
-    final r = await datos.ficha(id, q, antes: ficha);
+    final r = await datos.ficha(id, q, deTurno: [for (final g in sitio?.guardas ?? const <GuardaVista>[]) g.id], antes: ficha);
     if (v != _vuelta || id != elegido) return;
     ficha = r.ficha;
     falloFicha = r.fallo;
     r.fallo.isEmpty ? cargaFicha.ok(now: ahora()) : cargaFicha.fail();
     notifyListeners();
+    // La foto no detiene la actualización de lo demás.
+    fotos.traer({
+      for (final g in sitio?.guardas ?? const <GuardaVista>[])
+        if (ficha.personas.containsKey(g.id)) g.id: ficha.personas[g.id]?.foto,
+    }, datos.fuente.foto);
   }
 
   Future<void> elegir(String? id) async {
@@ -422,6 +449,7 @@ class VistaEstado extends ChangeNotifier {
   void dispose() {
     _vuelta++;
     _reloj.cancel();
+    fotos.limpiar();
     unawaited(_oye.cancel());
     super.dispose();
   }

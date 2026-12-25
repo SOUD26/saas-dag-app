@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import 'muestra.dart';
@@ -109,6 +110,14 @@ class EjemploVista implements FuenteVista {
   Future<List<Fila>> puntos(String sitio) async => const [];
   @override
   Future<List<Fila>> lecturas(String sitio) async => const [];
+
+  // Los incidentes y los retratos del ejemplo son dibujos y textos de [muestra].
+  @override
+  Future<List<Fila>> incidentes(String sitio) async => const [];
+  @override
+  Future<List<Fila>> personas(Set<String> ids) async => const [];
+  @override
+  Future<Uint8List?> foto(String ruta) async => null;
 
   @override
   MuestraVista? get muestra => _muestra;

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,6 +23,8 @@ import 'solo_mirar.dart';
 typedef Fila = Map<String, dynamic>;
 
 DateTime? _hora(Object? v) => DateTime.tryParse('${v ?? ''}')?.toLocal();
+const kDiasDeIncidentes = Duration(days: 30);
+
 double? _num(Object? v) => (v as num?)?.toDouble();
 List<Fila> _filas(Object? v) => [for (final x in (v as List? ?? const [])) Fila.from(x as Map)];
 
@@ -179,8 +183,67 @@ class PuntoVista {
   final String? guardaId;
 }
 
+/// Un incidente de la bitácora del sitio: el que se reportó como tal, o una novedad que alguien convirtió en incidente.
+class IncidenteVista {
+  IncidenteVista(this._f);
+  final Fila _f;
+  String get id => '${_f['id']}';
+  String? get autorId => _f['author_id'] as String?;
+  String get texto {
+    final t = ((_f['body'] as String?) ?? '').trim();
+    return t.isEmpty ? 'Sin descripción.' : t;
+  }
+
+  late final DateTime hora = _hora(_f['happened_at'])!;
+  bool get loVeCliente => _f['client_visible'] == true;
+}
+
+/// Lo que la ficha de una persona da a quien mira.
+class PersonaVista {
+  PersonaVista(this._f);
+  final Fila _f;
+  String get id => '${_f['id']}';
+  String? get nombre => _texto('full_name');
+
+  /// Dónde está su foto de perfil. Nulo: no tiene.
+  String? get foto => _texto('avatar_path');
+
+  String? _texto(String campo) {
+    final t = ((_f[campo] as String?) ?? '').trim();
+    return t.isEmpty ? null : t;
+  }
+}
+
+/// Las partes de la ficha de un sitio. Cada una se carga y falla por su cuenta.
+enum ParteFicha {
+  reportes('los reportes de los guardas'),
+  enCamino('quién va en camino'),
+  ronda('la ronda'),
+  incidentes('los incidentes'),
+  personas('los nombres y las fotos');
+
+  const ParteFicha(this.nombre);
+  final String nombre;
+}
+
 class FichaVista {
-  FichaVista({this.reportes = const {}, this.enCamino = const [], this.puntos = const [], this.leidas = const []});
+  FichaVista({
+    this.reportes = const {},
+    this.enCamino = const [],
+    this.puntos = const [],
+    this.leidas = const [],
+    this.incidentes = const [],
+    this.personas = const {},
+  });
+
+  /// Los de 30 días en el sitio, del más nuevo al más viejo, hasta [kHistoryRows].
+  final List<IncidenteVista> incidentes;
+
+  /// Por quiénes se preguntó. Con valor nulo: la base no le da esa ficha a quien mira.
+  final Map<String, PersonaVista?> personas;
+
+  /// La lista llegó hasta su tope: puede haber más viejos que no vinieron.
+  bool get conTope => incidentes.length >= kHistoryRows;
   final Map<String, ReporteVista> reportes;
   final List<EnCaminoVista> enCamino;
   final List<PuntoVista> puntos;
@@ -209,6 +272,11 @@ abstract class FuenteVista {
   Future<List<Fila>> relevos(String sitio);
   Future<List<Fila>> puntos(String sitio);
   Future<List<Fila>> lecturas(String sitio);
+  Future<List<Fila>> incidentes(String sitio);
+  Future<List<Fila>> personas(Set<String> ids);
+
+  /// La foto que dice [PersonaVista.foto]. Nulo: el servidor contestó que ese archivo no está. Sin respuesta, lanza.
+  Future<Uint8List?> foto(String ruta);
 
   /// Lo que la base todavía no guarda. Solo el ejemplo lo trae.
   MuestraVista? get muestra;
@@ -244,13 +312,19 @@ class VistaDatos {
   void sinConfirmar(List<SitioVista> sitios) => markUnsure([for (final s in sitios) s._f]);
 
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
-  Future<({FichaVista ficha, List<String> fallo})> ficha(String sitio, Quien quien, {FichaVista? antes}) async {
+  /// [deTurno]: quiénes están de turno en el sitio.
+  Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
+      {Iterable<String> deTurno = const [], FichaVista? antes}) async {
     final ya = antes ?? FichaVista();
     final mon = quien.esMonitoreo;
     final reportesF = loadPart(fuente.reportes(sitio));
     final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
     final puntosF = mon ? null : loadPart(fuente.puntos(sitio));
     final lecturasF = mon ? null : loadPart(fuente.lecturas(sitio));
+    final incidentesF = loadPart(fuente.incidentes(sitio));
+    // A monitoreo la base no le da la ficha de los guardas: no se pide lo que siempre vuelve vacío.
+    final personasF = mon ? null : loadPart(_personas(deTurno, incidentesF, ya));
+    final incidentes = await incidentesF, personas = await personasF;
     final reportes = await reportesF, relevos = await relevosF, puntos = await puntosF, lecturas = await lecturasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
     return (
@@ -266,13 +340,26 @@ class VistaDatos {
               ],
         puntos: puntos == null || !puntos.ok ? ya.puntos : _puntos(puntos.or(const [])),
         leidas: lecturas == null || !lecturas.ok ? ya.leidas : _leidas(lecturas.or(const []), {for (final p in puntos?.or(const []) ?? const <Fila>[]) '${p['id']}': '${p['name']}'}),
+        incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
+        personas: personas == null || !personas.ok ? ya.personas : personas.or(const {}),
       ),
-      fallo: [
-        if (mal(reportes)) 'los reportes de los guardas',
-        if (mal(relevos)) 'quién va en camino',
-        if (mal(puntos) || mal(lecturas)) 'la ronda',
-      ],
+      fallo: {
+        if (mal(reportes)) ParteFicha.reportes,
+        if (mal(relevos)) ParteFicha.enCamino,
+        if (mal(puntos) || mal(lecturas)) ParteFicha.ronda,
+        if (mal(incidentes)) ParteFicha.incidentes,
+        if (mal(personas)) ParteFicha.personas,
+      },
     );
+  }
+
+  /// Quienes están de turno y quienes reportaron los incidentes que se van a leer.
+  Future<Map<String, PersonaVista?>> _personas(Iterable<String> deTurno, Future<PartResult<List<Fila>>> incidentes, FichaVista ya) async {
+    final r = await incidentes;
+    final autores = r.ok ? [for (final f in r.or(const [])) f['author_id'] as String?] : [for (final i in ya.incidentes) i.autorId];
+    final ids = {...deTurno, ...autores.nonNulls};
+    final filas = ids.isEmpty ? const <Fila>[] : await fuente.personas(ids);
+    return {for (final id in ids) id: null, for (final f in filas) '${f['id']}': PersonaVista(f)};
   }
 
   static List<PuntoVista> _puntos(List<Fila> filas) => [
@@ -413,6 +500,42 @@ class ServidorVista implements FuenteVista {
       .gte('scanned_at', DateTime.now().toUtc().subtract(const Duration(hours: 24)).toIso8601String())
       .order('scanned_at', ascending: false)
       .limit(kHistoryRows);
+
+  /// El filtro va en la petición: las demás anotaciones de la bitácora nunca gastan el tope de filas.
+  @override
+  Future<List<Fila>> incidentes(String sitio) => supabase
+      .from('site_log')
+      .select('id, author_id, body, happened_at, client_visible')
+      .eq('site_id', sitio)
+      .gte('happened_at', DateTime.now().toUtc().subtract(kDiasDeIncidentes).toIso8601String())
+      .or('category.eq.incidente,converted_at.not.is.null')
+      .order('happened_at', ascending: false)
+      .limit(kHistoryRows);
+
+  @override
+  Future<List<Fila>> personas(Set<String> ids) =>
+      supabase.from('profiles').select('id, full_name, avatar_path').inFilter('id', [...ids]).limit(kMaxRows);
+
+  @override
+  Future<Uint8List?> foto(String ruta) async {
+    try {
+      return await supabase.storage.from('avatars').download(ruta);
+    } on StorageException catch (e) {
+      if (_noEsta(e)) return null;
+      rethrow;
+    }
+  }
+
+  /// Solo `not_found` es "ese archivo no está" (o esta persona no puede verlo). Un permiso vencido también llega como 404, con
+  /// `Bucket not found`. En una descarga la librería no lee la respuesta: la deja entera en `message`.
+  static bool _noEsta(StorageException e) {
+    try {
+      final v = jsonDecode(e.message);
+      return v is Map && v['error'] == 'not_found';
+    } on FormatException {
+      return false; // no contestó el servidor de fotos: se vuelve a pedir
+    }
+  }
 }
 
 /// Arma filas con la misma forma que las del servidor, para los datos de ejemplo y las pruebas. Está en este archivo para que
@@ -493,6 +616,10 @@ abstract final class Respuesta {
   static Fila relevos(String puesto, List<Fila> van) => {'post_name': puesto, 'going': van};
   static Fila va(String nombre, DateTime? llega, {bool tarde = false}) =>
       {'name': nombre, 'eta': llega == null ? null : _iso(llega), 'late': tarde};
+
+  static Fila incidente(String id, String? autor, DateTime hora, String? texto, {bool cliente = false}) =>
+      {'id': id, 'author_id': autor, 'happened_at': _iso(hora), 'body': texto, 'client_visible': cliente};
+  static Fila ficha(String id, String? nombre, {String? foto}) => {'id': id, 'full_name': nombre, 'avatar_path': foto};
 
   static Fila punto(String id, String nombre, double lat, double lng) => {'id': id, 'name': nombre, 'lat': lat, 'lng': lng};
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>

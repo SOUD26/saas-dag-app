@@ -52,14 +52,14 @@ class Nube {
   static int veces(String ruta) => pedidas.where((p) => p == ruta).length;
 
   static Future<http.Response> _contestar(http.Request q) async {
-    final ruta = q.url.path.replaceFirst('/rest/v1/', '').replaceFirst('/auth/v1/', 'auth/');
+    final ruta = q.url.path.replaceFirst('/rest/v1/', '').replaceFirst('/auth/v1/', 'auth/').replaceFirst('/storage/v1/object/', '');
     pedidas.add(ruta);
     http.Response dar(Object? v, int estado) => http.Response(jsonEncode(v), estado,
         headers: {'content-type': 'application/json; charset=utf-8'}, request: q);
     if (caidas.contains('*') || caidas.contains(ruta)) return dar({'message': 'caído'}, 500);
     var v = respuestas[ruta];
     if (v is Function) v = await v(q);
-    if (v is http.Response) return http.Response(v.body, v.statusCode, headers: v.headers, request: q);
+    if (v is http.Response) return http.Response.bytes(v.bodyBytes, v.statusCode, headers: v.headers, request: q);
     if (ruta == 'auth/token') return dar(v ?? _sesion(), 200);
     if (ruta == 'auth/user') return dar(v ?? _usuario, 200);
     if (ruta == 'auth/logout') return http.Response('', 204, request: q);
@@ -70,6 +70,14 @@ class Nube {
   static http.Response rechazo(int estado, String codigo) =>
       http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': codigo, 'msg': codigo}), estado,
           headers: {'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01'});
+
+  /// Lo que contesta el servidor de fotos por un archivo: una imagen de verdad, el rechazo medido en staging, o lo que sea.
+  static final foto = http.Response.bytes(
+      base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), 200,
+      headers: {'content-type': 'image/png'});
+  static http.Response sinFoto(int estado, String error) =>
+      http.Response(jsonEncode({'statusCode': '404', 'error': error, 'message': 'Object not found'}), estado,
+          headers: {'content-type': 'application/json'});
 
   static const _usuario = {
     'id': '00000000-0000-0000-0000-000000000001',

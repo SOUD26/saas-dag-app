@@ -606,6 +606,60 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     });
   }
 
+  for (const [equipo, tamano] of [['telefono', TELEFONO], ['pc', PC]]) {
+    caso(`F2, F12 y F13 ${equipo}: la foto se ve con la política de la página, y un incidente de 2,000 letras se corta y se abre`, async (abre) => {
+      const ana = '00000000-0000-0000-0000-0000000000a1', archivo = `${ana}/foto.png`;
+      const largo = `Vidrio roto en la garita. ${'Se revisó la cámara. '.repeat(94)}Fin del parte.`;
+      const incidente = (id, body, mas) => ({ id, author_id: ana, body, happened_at: en(-2), client_visible: false, ...mas });
+      const p = await abre(tamano, { base: {
+        rol: 'company_admin', sitios: [sitio('s1', 'Bodega de prueba', { on_duty: [guarda(ana, 'Ana Apellido Largo', 'Garita principal')] })],
+        site_log: [incidente('i1', largo, { client_visible: true }), ...[2, 3, 4, 5, 6].map((n) => incidente(`i${n}`, `Incidente ${n}`))],
+        [`avatars/${archivo}`]: fs.readFileSync(path.join(RAIZ, 'favicon.png')),
+      } });
+      await entrar(p);
+      // Al entrar se lee el perfil propio; las fichas de los guardas se piden al abrir el sitio.
+      await p.context().route(/profiles\?.*avatar_path/, (r) => r.fulfill({ json: [{ id: ana, full_name: 'Ana Apellido Largo', avatar_path: archivo }], headers: { 'access-control-allow-origin': '*' } }));
+      await p.locator('.vm-sitio').click();
+      if (tamano === TELEFONO) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+      await p.getByRole('img', { name: 'Foto de Ana Apellido Largo' }).waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-9-sitio-con-foto`);
+      await p.getByRole('button', { name: /Ana Apellido Largo/ }).first().click();
+      await p.getByText('Sin reportes en las últimas 24 horas.').waitFor();
+      await p.getByRole('img', { name: 'Foto de Ana Apellido Largo' }).waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-9-guarda-con-foto`);
+      // La ficha es un dibujo: se baja con la rueda hasta que lo buscado quede entero a la vista.
+      const bajarA = async (que) => {
+        await p.mouse.move(tamano.width - 100, tamano.height - 100);
+        for (let i = 0; i < 40; i++) {
+          const c = await que.boundingBox().catch(() => null);
+          if (c && c.y > 60 && c.y + c.height < tamano.height - 16) return;
+          await p.mouse.wheel(0, 120);
+          await quieto(p);
+        }
+        exigir(false, 'no se pudo bajar hasta ahí');
+      };
+      const parte = p.getByRole('button', { name: /Vidrio roto/ });
+      await bajarA(parte);
+      const antes = (await parte.boundingBox()).height;
+      await parte.click({ position: { x: 40, y: 20 } });
+      await quieto(p);
+      const despues = (await parte.boundingBox()).height;
+      exigir(antes < 140 && despues > antes + 40 && /Ver menos/.test(await parte.innerText()), `el parte largo mide ${antes} cortado y ${despues} abierto`);
+      await foto(p, `${equipo}-9-parte-abierto`);
+      await parte.click({ position: { x: 40, y: 20 } });
+      const otro = p.getByRole('button', { name: 'Ver el otro' });
+      await bajarA(otro);
+      await otro.click();
+      await p.getByText('Incidente 6').waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-9-incidentes`);
+      exigir(p.pedidas.filter((u) => u.includes('/storage/')).length === 1, 'la foto se pidió más de una vez');
+      exigir(p.errores.length === 0, `errores: ${p.errores.join(' | ')}`);
+    });
+  }
+
   caso('C65 atrás del navegador cierra lo abierto, de adentro hacia afuera, sin salir de la página', async (abre) => {
     const p = await abre(TELEFONO);
     await ejemplo(p);

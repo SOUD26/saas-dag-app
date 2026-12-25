@@ -70,7 +70,8 @@ async function baseFalsa(ctx, que) {
   await ctx.route(/\.supabase\.co\//, (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return r.fulfill({ headers: COORS });
-    let v = contesta(new URL(q.url()).pathname.replace('/rest/v1/', '').replace('/auth/v1/', 'auth/'));
+    let v = contesta(new URL(q.url()).pathname.replace('/rest/v1/', '').replace('/auth/v1/', 'auth/').replace('/storage/v1/object/', ''));
+    if (Buffer.isBuffer(v)) return r.fulfill({ body: v, contentType: 'image/png', headers: COORS });
     if ((q.headers().accept ?? '').includes('pgrst.object') && Array.isArray(v)) v = v[0];
     return r.fulfill({ json: v, headers: COORS });
   });

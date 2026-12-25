@@ -40,7 +40,7 @@ void main() {
   });
 
   test('C2 cada renglón de la lista cerrada pasa', () async {
-    for (final t in ['companies', 'sites', 'patrol_points', 'patrol_scans']) {
+    for (final t in ['companies', 'sites', 'patrol_points', 'patrol_scans', 'site_log']) {
       await pasa('GET', '$rest/$t?select=id,name');
     }
     await pasa('GET', '$rest/profiles?select=role,companies(name,active,time_format)&id=eq.1');
@@ -81,6 +81,40 @@ void main() {
     }
     await corta('GET', '$rest/sites');
     await corta('GET', '$rest/sites?select=id&select=code');
+  });
+
+  test('F1 de las fotos solo pasa el archivo de una persona, y de la bitácora solo columnas por nombre', () async {
+    const s = '$kVistaServidor/storage/v1/object', quien = '1b2c3d4e-0000-4000-8000-00000000000a', foto = '$s/avatars/$quien/cara_1.jpg';
+    await pasa('GET', foto);
+    for (final m in ['POST', 'PUT', 'DELETE', 'HEAD']) {
+      await corta(m, foto);
+    }
+    for (final u in [
+      '$s/visitor_docs/$quien/a.jpg',
+      '$s/photos/$quien/a.jpg',
+      '$s/sign/avatars/$quien/a.jpg',
+      '$s/public/avatars/$quien/a.jpg',
+      '$s/authenticated/avatars/$quien/a.jpg',
+      '$s/list/avatars',
+      '$s/avatars',
+      '$s/avatars/$quien',
+      '$s/avatars/$quien/',
+      '$s/avatars/otro/a.jpg',
+      '$s/avatars/$quien/b/a.jpg',
+      '$s/avatars/$quien/..',
+      '$s/avatars/$quien/../../visitor_docs/$quien/a.jpg',
+      '$s/avatars/$quien/%2e%2e%2fa.jpg',
+      '$s/avatars/$quien/..%2f..%2fvisitor_docs',
+      '$s/avatars/$quien/a%2fb.jpg',
+      '$foto?download=1',
+      '$foto?token=x',
+      '$kVistaServidor/storage/v1/render/image/authenticated/avatars/$quien/a.jpg',
+    ]) {
+      await corta('GET', u);
+    }
+    await corta('GET', '$rest/site_log?select=*');
+    await corta('GET', '$rest/site_log?select=id,profiles(full_name)');
+    await corta('POST', '$rest/site_log');
   });
 
   test('C4 otro servidor no recibe nada, aunque la ruta sea válida', () async {
