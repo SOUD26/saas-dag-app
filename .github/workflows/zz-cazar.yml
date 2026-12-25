@@ -1,0 +1,28 @@
+name: zz-cazar
+# TEMPORAL: repite C29 y C30 para ver con qué error dejan de esperar. Se borra antes de fusionar.
+on:
+  pull_request:
+    branches: [app-login]
+permissions:
+  contents: read
+jobs:
+  cazar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8] }
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: prueba }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          PGURL: postgresql://postgres:prueba@localhost:5432/postgres
+        run: bash cazar.sh
+      - if: always()
+        run: docker logs $(docker ps -q | head -1) 2>&1 | grep -iE "still waiting|deadlock|lock timeout|clock|canceling" | tail -150
