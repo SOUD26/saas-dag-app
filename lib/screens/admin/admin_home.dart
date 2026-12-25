@@ -60,7 +60,7 @@ class AdminHome extends StatefulWidget {
 class _AdminHomeState extends State<AdminHome> {
   int _tab = 0;
   String _flagFilter = 'pending';
-  String? _siteFilter; // nosup | noverif | noguards (viene de las tarjetas del panel)
+  SiteGap? _siteGap; // viene de las tarjetas del panel
   AdminData? _data;
   List<(String, String)> _companies = const []; // solo súper: se conserva para poder volver a otra empresa
   final LoadState _state = LoadState();
@@ -127,10 +127,10 @@ class _AdminHomeState extends State<AdminHome> {
     }
   }
 
-  void _go(int tab, {String? filter}) => setState(() {
+  void _go(int tab, {String? filter, SiteGap? gap}) => setState(() {
         _tab = tab;
         if (tab == 2) {
-          _siteFilter = filter; // desde el panel: solo los sitios con ese problema
+          _siteGap = gap; // desde el panel: solo los sitios con ese faltante
         } else if (filter != null) {
           _flagFilter = filter;
         }
@@ -324,8 +324,8 @@ class _AdminHomeState extends State<AdminHome> {
         return SitesView(
             d: d,
             reload: _load,
-            filter: _siteFilter,
-            onFilter: (f) => setState(() => _siteFilter = f));
+            gap: _siteGap,
+            onGap: (g) => setState(() => _siteGap = g));
       case 3:
         return PersonnelView(d: d, reload: _load);
       case 4:
@@ -356,7 +356,7 @@ class _Dashboard extends StatelessWidget {
   final AdminData d;
   final Profile profile;
   final Reload reload;
-  final void Function(int tab, {String? filter}) go;
+  final void Function(int tab, {String? filter, SiteGap? gap}) go;
 
   @override
   Widget build(BuildContext context) {
@@ -366,14 +366,12 @@ class _Dashboard extends StatelessWidget {
     final repeat = d.repeatGuards;
     final activeGuards = d.guards.where((g) => g.active).length;
     final verified = d.verifiedTodayGuards.length;
-    final uncovered = d.sitesWithoutCheckToday;
+    final uncovered = d.sitesMissing(SiteGap.check);
     final docUrgent = d.docAlerts.where((a) => a.urgent).length;
     final docSoon = d.docAlerts.length - docUrgent;
     // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
-    final live = d.sites.where((x) => x.active && x.status == 'approved').toList();
-    final noGuards = live.where((x) => d.guardsAt(x.id).isEmpty).length;
-    final supKnown = d.fresh(AdminPart.supervisors);
-    final noSup = d.partAt(AdminPart.supervisors) == null ? 0 : live.where((x) => !d.supAssign.values.any((v) => v.contains(x.id))).length;
+    final noGuards = d.sitesMissing(SiteGap.guards).sites.length;
+    final noSup = d.sitesMissing(SiteGap.supervisor);
 
     final reds = pending.where((a) => a.counts && a.shownSeverity == 'red').length;
     final kpis = [
@@ -398,16 +396,16 @@ class _Dashboard extends StatelessWidget {
           value: '$noGuards',
           icon: Icons.person_off_rounded,
           color: AppColors.danger,
-          onTap: () => go(2, filter: 'noguards'),
+          onTap: () => go(2, gap: SiteGap.guards),
         ),
-      if (noSup > 0 || !supKnown)
+      if (noSup.sites.isNotEmpty || !noSup.known)
         Kpi(
           label: 'Sitios sin supervisor',
-          value: '$noSup',
-          known: noSup > 0 || supKnown,
+          value: '${noSup.sites.length}',
+          known: noSup.known,
           icon: Icons.supervisor_account_rounded,
           color: kOrange,
-          onTap: () => go(2, filter: 'nosup'),
+          onTap: () => go(2, gap: SiteGap.supervisor),
         ),
       Kpi(
         label: 'Guardas reincidentes',
@@ -418,18 +416,20 @@ class _Dashboard extends StatelessWidget {
         onTap: () => go(1, filter: 'repeat'),
       ),
       Kpi(
-        label: 'Guardas verificados hoy',
+        label: 'Guardas verificados en turnos de hoy',
         value: '$verified de $activeGuards',
+        known: d.checksKnown,
         icon: Icons.how_to_reg_rounded,
         color: AppColors.navy,
         onTap: () => go(3),
       ),
       Kpi(
-        label: 'Sitios donde ningún guarda verificó hoy',
-        value: '${uncovered.length}',
+        label: 'Sitios donde ningún guarda verificó en turnos de hoy',
+        value: '${uncovered.sites.length}',
+        known: uncovered.known,
         icon: Icons.location_off_rounded,
-        color: uncovered.isEmpty ? kOk : kWarn,
-        onTap: () => go(2, filter: 'noverif'),
+        color: uncovered.sites.isEmpty ? kOk : kWarn,
+        onTap: () => go(2, gap: SiteGap.check),
       ),
       Kpi(
         label: docSoon > 0

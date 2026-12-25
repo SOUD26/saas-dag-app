@@ -23,13 +23,13 @@ import 'admin_ui.dart';
 /// Lista de Sitios del administrador (diseño aprobado 2026-12-12): tarjetas por sitio, buscador,
 /// botón Mapa y doble orden: arriba siempre "Con alertas", el resto por Mi orden, Supervisor o Provincia.
 class SitesView extends StatefulWidget {
-  const SitesView({super.key, required this.d, required this.reload, this.filter, this.onFilter});
+  const SitesView({super.key, required this.d, required this.reload, this.gap, this.onGap});
   final AdminData d;
   final Reload reload;
 
-  /// nosup | noverif | noguards: solo los sitios con ese problema (viene de las tarjetas del panel).
-  final String? filter;
-  final ValueChanged<String?>? onFilter;
+  /// Solo los sitios con ese faltante (viene de las tarjetas del panel).
+  final SiteGap? gap;
+  final ValueChanged<SiteGap?>? onGap;
 
   @override
   State<SitesView> createState() => _SitesViewState();
@@ -133,19 +133,6 @@ class _SitesViewState extends State<SitesView> {
     }
   }
 
-  bool _matches(ASite s) {
-    switch (widget.filter) {
-      case 'noguards':
-        return s.approved && s.active && d.guardsAt(s.id).isEmpty;
-      case 'nosup':
-        return s.approved && s.active && d.partAt(AdminPart.supervisors) != null && !d.supAssign.values.any((v) => v.contains(s.id));
-      case 'noverif':
-        return d.sitesWithoutCheckToday.any((x) => x.id == s.id);
-      default:
-        return true;
-    }
-  }
-
   String _supervisors(String siteId) {
     final names = <String>[
       for (final e in d.supAssign.entries)
@@ -194,7 +181,8 @@ class _SitesViewState extends State<SitesView> {
       photos: AppModules.on('fotos') ? (_photos?[s.id] ?? 0) : null,
       problems: [
         if (d.guardsAt(s.id).isEmpty) 'Sin guardas asignados',
-        if (d.sitesWithoutCheckToday.any((x) => x.id == s.id)) 'Ningún guarda verificó hoy',
+        if (d.sitesMissing(SiteGap.check).sites.contains(s))
+          'Ningún guarda verificó en turnos de hoy',
       ],
       lat: s.lat,
       lng: s.lng,
@@ -287,7 +275,9 @@ class _SitesViewState extends State<SitesView> {
   Widget build(BuildContext context) {
     final good = _state.good && LoadScope.of(context);
     final toApprove = d.sites.where((s) => s.status == 'pending').toList();
-    final approved = d.sites.where((s) => s.approved && _matches(s)).toList();
+    final gap = widget.gap;
+    final missing = gap == null ? null : d.sitesMissing(gap);
+    final approved = missing?.sites ?? d.sites.where((s) => s.approved).toList();
     final activeCards = [
       for (final s in approved)
         if (s.active) _info(s, good: good)
@@ -310,21 +300,15 @@ class _SitesViewState extends State<SitesView> {
         _searchRow(activeCards),
         const SizedBox(height: 10),
         _sortRow(canReorder),
-        if (widget.filter != null)
+        if (gap != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Row(children: [
               Flexible(
-                child: Pill(
-                    switch (widget.filter) {
-                      'noguards' => 'Mostrando: sin guardas',
-                      'nosup' => 'Mostrando: sin supervisor',
-                      _ => 'Mostrando: ningún guarda verificó hoy',
-                    },
-                    AppColors.navy),
+                child: Pill('Mostrando: ${gap.label}', AppColors.navy),
               ),
               const SizedBox(width: 8),
-              TextButton(onPressed: () => widget.onFilter?.call(null), child: const Text('Ver todos')),
+              TextButton(onPressed: () => widget.onGap?.call(null), child: const Text('Ver todos')),
             ]),
           ),
         if (toApprove.isNotEmpty) ...[
@@ -334,10 +318,21 @@ class _SitesViewState extends State<SitesView> {
           const SizedBox(height: 8),
           for (final s in toApprove) _tile(s),
         ],
-        if (approved.isEmpty)
+        // Una lista vacía dice por qué: no hay sitios, a ninguno le falta eso, o no se pudo saber (AllGood lo dice, y la
+        // franja de arriba dice qué parte no cargó y deja Reintentar).
+        if (!d.sites.any((s) => s.approved))
           const EmptyState(
             Icons.place_outlined,
             'Aún no hay sitios aprobados. Crea uno o aprueba la propuesta de un supervisor.',
+          )
+        else if (gap != null && approved.isEmpty)
+          LoadScope(
+            good: missing!.known && LoadScope.of(context),
+            child: switch (gap) {
+              SiteGap.guards => const AllGood('Todos los sitios activos tienen guardas asignados.'),
+              SiteGap.supervisor => const AllGood('Todos los sitios activos tienen supervisor.'),
+              SiteGap.check => const AllGood('En todos los sitios activos ya verificó un guarda en turnos de hoy.'),
+            },
           )
         else if (shown.isEmpty && activeCards.isNotEmpty)
           EmptyState(Icons.search_off_rounded, 'Ningún sitio coincide con «$_q».'),
