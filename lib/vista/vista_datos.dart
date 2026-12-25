@@ -10,6 +10,7 @@ import '../auth/session_guard.dart';
 import '../models/profile.dart';
 import '../screens/supervisor/site_board.dart';
 import '../supabase.dart';
+import '../util/orden.dart';
 import '../util/run_once.dart';
 import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'solo_mirar.dart';
@@ -555,7 +556,7 @@ class ServidorVista implements FuenteVista {
 
   @override
   Future<List<Fila>> empresas() =>
-      supabase.from('companies').select('id, name, time_format').eq('active', true).order('name').limit(kMaxRows);
+      supabase.from('companies').select('id, name, time_format').eq('active', true).alfabetico('name').limit(kMaxRows);
 
   @override
   Future<({List<Fila> sites, bool complete})> tablero() => loadSiteBoard();
@@ -563,7 +564,7 @@ class ServidorVista implements FuenteVista {
   @override
   Future<List<Fila>> lugares(String? empresa) {
     final q = supabase.from('sites').select('id, company_id, lat, lng, radius_m, updated_at');
-    return runOnce((empresa == null ? q : q.eq('company_id', empresa)).order('id').limit(kMaxRows));
+    return runOnce((empresa == null ? q : q.eq('company_id', empresa)).alfabetico('id').limit(kMaxRows));
   }
 
   /// Es el único renglón de `survey` que [SoloMirar] deja salir: ahí también están las respuestas de seguridad del levantamiento.
@@ -584,7 +585,7 @@ class ServidorVista implements FuenteVista {
       .select('id, name, post_id, lat, lng')
       .eq('site_id', sitio)
       .eq('active', true)
-      .order('sort_order')
+      .ordenDeLaEmpresa(desempate: 'created_at')
       .limit(kMaxRows);
 
   @override
@@ -593,7 +594,7 @@ class ServidorVista implements FuenteVista {
       .select('guard_id, point_id, scanned_at, lat, lng')
       .eq('site_id', sitio)
       .gte('scanned_at', DateTime.now().toUtc().subtract(const Duration(hours: 24)).toIso8601String())
-      .order('scanned_at', ascending: false)
+      .primeroLoMasNuevo('scanned_at')
       .limit(kHistoryRows);
 
   /// El filtro va en la petición: las demás anotaciones de la bitácora nunca gastan el tope de filas.
@@ -604,7 +605,7 @@ class ServidorVista implements FuenteVista {
       .eq('site_id', sitio)
       .gte('happened_at', DateTime.now().toUtc().subtract(kDiasDeIncidentes).toIso8601String())
       .or('category.eq.incidente,converted_at.not.is.null')
-      .order('happened_at', ascending: false)
+      .primeroLoMasNuevo('happened_at')
       .limit(kHistoryRows);
 
   @override

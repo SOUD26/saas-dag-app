@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
 import '../admin/staff_file.dart' show fmtDpi;
@@ -105,7 +106,7 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
           .eq('company_id', widget.companyId)
           .not('doc_photo_path', 'is', null);
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
-      final rows = await q.order('entered_at', ascending: false).limit(500);
+      final rows = await q.primeroLoMasNuevo('entered_at').limit(500);
       if (!mounted) return;
       setState(() {
         _rows = rows;

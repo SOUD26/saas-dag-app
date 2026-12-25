@@ -5,6 +5,7 @@ import '../screens/admin/admin_ui.dart' show Panel, kOk, kWarn;
 import '../screens/admin/staff_file.dart' show fmtDate;
 import '../supabase.dart';
 import '../theme.dart';
+import '../util/orden.dart';
 import '../widgets/load_state.dart';
 
 class TermsStatusPanel extends StatefulWidget {
@@ -31,7 +32,7 @@ class _TermsStatusPanelState extends State<TermsStatusPanel> {
           .from('terms_acceptances')
           .select('version, accepted_at, profiles(full_name)')
           .eq('company_id', widget.companyId)
-          .order('accepted_at', ascending: false)
+          .primeroLoMasNuevo('accepted_at')
           .limit(10);
       if (!mounted) return;
       setState(() {
