@@ -81,11 +81,13 @@ La única que no se guarda sin número es "Abrir caso", porque pedir el número 
 ## Qué más cambia
 
 - `private.alert_kinds` gana la columna `born_case`.
+- `public.alerts` gana `trg_alert_number` y `trg_hand_cut_note` y pierde `trg_alert_becomes_case`; `public.case_consequences` pierde `trg_consequence_case_no`. Ninguna de las dos gana, pierde ni cambia una columna ni un permiso.
 - `private.alert_number_last`, la función que corre `trg_alert_number`: hace las dos preguntas y llama a `private.alert_number`.
 - `private.alert_number_todo`, sin permiso para nadie con sesión, y el reloj `alert-number`, cada 20 segundos.
 - `private.hand_cut_after_close` escribe en la alerta vieja "Sigue en el caso #12, con el administrador" a mitad de la acción, cuando el número todavía no existe. Esa línea pasa a `private.hand_cut_note`, con su disparador `trg_hand_cut_note`: se escribe cuando la alerta nueva recibe su número. El texto es el mismo.
 - `public.mark_arrival` cierra la alerta de tardanza antes de anotar la llegada. Mismas líneas, otro orden.
-- Nombran el caso con `private.case_ref`: `private.supervisor_idle_tick`, `public.submit_incident_report`, `public.case_consequence_set`, `public.case_consequence_answer`, `public.alert_unread` y `private.alert_return_settle`. En `public.case_close` se borra "Se cerró el caso #…", que nunca se usaba: ese aviso solo sale con falta y ya tiene su propio texto.
+- Nombran el caso con `private.case_ref`: `private.supervisor_idle_tick`, `public.submit_incident_report`, `public.case_consequence_set`, `public.case_consequence_answer`, `public.alert_unread` y `private.alert_return_settle`. `public.alert_unread` corre con el permiso de quien la abre, así que quien tiene sesión puede ejecutar `private.case_ref`, que solo convierte un número en " #12"; las demás funciones nuevas, nadie. En `public.case_close` se borra "Se cerró el caso #…", que nunca se usaba: ese aviso solo sale con falta y ya tiene su propio texto.
+- `lib/screens/sites/case_panel.dart`: "Abrir caso" muestra el motivo que escribe el servidor para la persona. Un error técnico sigue saliendo como "No se pudo abrir el caso. Intenta de nuevo."
 - `docs/disenos/candado-del-puesto.md`: la forma aceptada nueva, K10, el paso 6 y las dos excepciones, que dejan de existir.
 - `supabase/tests/dos_conexiones/comun/orden_de_candados.py` conoce `trg_alert_number` por su nombre, su tabla y su función, y lo recorre al final de cada acción, con todo lo que ella ya tomó. "Tocar otra alerta después de numerar" deja de tener lista: siempre es rojo. En `candados_lista.txt`, los 47 renglones de "numero" pasan a llamarse "segunda": acciones que toman dos alertas, que es otra cosa y se ordena en el PR de la dueña única.
 - `orden_de_candados_por_parejas.sh` se queda sin lista de excepciones: un choque en esas 13 parejas pasa a ser rojo.
@@ -95,7 +97,7 @@ La única que no se guarda sin número es "Abrir caso", porque pedir el número 
 ## Cómo se publica
 Dos migraciones seguidas, como manda `docs/contrato-y-revision.md` §10. No necesita función de servidor ni APK nuevo: la app ya muestra el número cuando existe, y la anterior funciona igual.
 1. **La primera solo agrega.** La columna, la tabla, las funciones nuevas y el reloj. Las que nombran un caso aceptan que todavía no haya número. El número se sigue dando como hoy.
-2. **La segunda cambia quién numera.** Espera a que termine lo que venía de antes, toma la tabla (2 segundos como mucho, 10 intentos), quita los dos disparadores viejos y pone `trg_alert_number`.
+2. **La segunda cambia quién numera.** Espera a que termine lo que venía de antes, toma `alerts` y `case_consequences` juntas (0,8 segundos como mucho, 10 intentos: con más de 1, la base podría cortar la acción de la persona en vez de la publicación), quita los dos disparadores viejos y pone `trg_alert_number`.
 
 **Por qué dos.** Un latido con el teléfono cortado a mano que empieza antes de publicar usa el texto viejo de `private.hand_cut_after_close`, que busca el número a mitad de la acción. En un solo paso no lo encuentra, falla, y la alerta "Cortado a mano" no nace nunca. Medido así, con la tabla ya tomada: en un paso se pierde; en dos, nace con su número y la vieja dice una sola vez en qué caso sigue. La línea "Sigue en el caso" cambia de dueña en la segunda y no en la primera: si no, ese latido la escribiría dos veces.
 
@@ -108,6 +110,8 @@ Dos migraciones seguidas, como manda `docs/contrato-y-revision.md` §10. No nece
 | Supervisor, administrador, monitoreo (bitácora del sitio) | "Informe del guarda: …" en vez de "Informe del guarda (caso #?): …", si el pánico todavía no tiene número |
 | Guarda | "Sin señales del guarda · Llamada de atención verbal · …" en vez de "Caso # · Llamada de atención verbal · …", si el caso todavía no tiene número. Con número, lo mismo que hoy |
 | Quien toca "Abrir caso" y la numeración sigue ocupada a los 2 segundos | "No se pudo abrir el caso porque el sistema está ocupado en este momento. No cambió nada: espere unos segundos y tóquelo otra vez." Hoy sale un error técnico |
+| Quien toca "Abrir caso" y el número falla por otra cosa | "No se pudo abrir el caso por una falla del sistema. No cambió nada. Avise a soporte con este motivo: …" |
+| Quien toca "Abrir caso" en una alerta que ya no existe | "Esta alerta ya no existe. Vuelva a la lista de alertas y actualícela." |
 
 ## Límites
 
