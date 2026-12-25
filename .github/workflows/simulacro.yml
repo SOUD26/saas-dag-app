@@ -149,12 +149,12 @@ jobs:
         working-directory: e2e
         run: node fase-nueva.js
 
-      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       # Con todo su grupo (el guion, psql): así el archivo ya no cambia mientras se sube.
       - name: Parar la medición
         if: always() && steps.fila.outcome == 'success'
         run: kill -- "-$(cat "$RUNNER_TEMP/medir.pid")" || echo "La medición ya había terminado"
 
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
       - name: Apagar los relojes del staging
         timeout-minutes: 5
         if: always() && steps.fila.outcome == 'success'
