@@ -18,7 +18,7 @@ psql "$PGURL" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists replica_prueba
 q() { psql "$DB" -v ON_ERROR_STOP=1 -q "$@"; }
 q -f "$AQUI/stubs.sql" >/dev/null || { echo "ERROR: no se pudo preparar la réplica"; exit 2; }
 for f in "$RAIZ"/supabase/migrations/*.sql; do
-  # pg_cron y pg_net no existen en el Postgres del chequeo: sus funciones están en stubs.sql
+  # pg_cron y pg_net no existen en el Postgres del chequeo: sus funciones, y la constancia de que pg_cron está, están en stubs.sql
   sed -E '/create extension if not exists (pg_cron|pg_net)/d' "$f" | q -1 -f - >/dev/null 2>/tmp/mig.err \
     || { echo "ERROR migración $(basename "$f"): $(grep -m1 ERROR /tmp/mig.err)"; exit 2; }
 done

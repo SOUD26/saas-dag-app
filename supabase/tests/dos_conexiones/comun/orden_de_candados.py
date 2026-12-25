@@ -174,14 +174,9 @@ class Base:
 
     def relojes(self):
         """Toda función que corre un reloj. Un reloj entra solo: nadie le trae un candado ya tomado, aunque la función sea interna.
-        Se leen de la base y también de las migraciones: en la base de pruebas no está pg_cron, y las que preguntan por él ahí no los programan."""
-        r = {lexico(c)[1] for c in self.q("select json_agg(command) from cron.job")} if self.q("select to_json(to_regclass('cron.job') is not null)") else set()
-        d = os.path.join(self.raiz, "supabase/migrations")
-        for n in sorted(os.listdir(d)):
-            s = open(os.path.join(d, n), encoding="utf-8").read()
-            if "cron." not in s: continue
-            for m in re.finditer(r"'\s*select\s+((?:private|public)\.\w+)\s*\([^']*'|\$(\w*)\$\s*select\s+((?:private|public)\.\w+)\s*\([^$]*\$\2\$", s): r.add(m.group(1) or m.group(3))
-        return r & set(self.f)
+        Se leen de cron.job, donde las migraciones los dejan programados igual que en la base real (replica/stubs.sql). Que cada
+        comando sea una sola función y nada más lo mira Formas."""
+        return {x for c in self.q("select json_agg(command) from cron.job") for x in lexico(c) if x in self.f}
 
 
 # ───────── Lo único que se acepta ─────────
@@ -323,10 +318,9 @@ class Formas:
                               union all select 'vista ' || c.oid::regclass, pg_get_viewdef(c.oid) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('v', 'm') and n.nspname in ('public', 'private')) z"""):
             self.n = x["n"]
             if any(y in DUENAS or ADVISORY.fullmatch(y) for y in lexico(x["x"] or "")): self.no("pide un candado")
-        if self.b.q("select to_json(to_regclass('cron.job') is not null)"):
-            for c in self.b.q("select json_agg(command) from cron.job"):
-                t = lexico(c.rstrip("; \n")); self.n = "reloj"
-                if not (t[:1] == ["select"] and t[1] in self.b.f and t[2:3] == ["("] and cierre(t, 2) == len(t) - 1): self.no("corre algo que no es una sola función", [c])
+        for c in self.b.q("select json_agg(command) from cron.job"):
+            t = lexico(c.rstrip("; \n")); self.n = "reloj"
+            if not (t[:1] == ["select"] and len(t) == 4 and t[1] in self.b.f and t[2:] == ["(", ")"]): self.no("corre algo que no es una sola función sin datos", [c])
 
     def app(self):
         """La app y las funciones de servidor: la tabla se escribe con su nombre, en la misma orden."""
