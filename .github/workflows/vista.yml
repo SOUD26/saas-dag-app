@@ -1,0 +1,92 @@
+name: vista
+
+# Vista de prueba, solo para mirar, sobre STAGING (docs/disenos/vista-de-prueba.md). Aparte de build.yml: nadie espera a este
+# flujo, así que su falla no atrasa la web, el APK ni las migraciones. No migra ni escribe en ninguna base.
+#   - PR que toca la vista: compila, la recorre con los datos de ejemplo y guarda las capturas. Sin secretos y sin publicar.
+#   - app-login: lo mismo y, si todo pasa, publica en su propia dirección, https://saas-dag-vista.pages.dev
+on:
+  pull_request:
+    paths:
+      # Solo la vista: un rojo aquí no puede frenar un arreglo de pánico o turnos que toque el resto de lib/.
+      - 'lib/vista/**'
+      - 'lib/main_vista.dart'
+      - 'vista_web/**'
+      - 'test/vista/**'
+      - 'e2e/vista*.js'
+      - 'ci/vista.sh'
+      - '.github/workflows/vista.yml'
+  push:
+    branches: [app-login]
+    paths: # aquí sí todo lo que entra en la página: se vuelve a publicar con lo que cambió
+      - 'lib/**'
+      - 'vista_web/**'
+      - 'test/vista/**'
+      - 'e2e/vista*.js'
+      - 'e2e/package*.json'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'ci/vista.sh'
+      - '.github/workflows/vista.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vista-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vista:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Dependencias
+        run: |
+          flutter pub get
+          cd e2e
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Compilar
+        env:
+          VISTA_KEY: ${{ github.event_name == 'push' && secrets.STAGING_SUPABASE_ANON_KEY || '' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$VISTA_KEY" ]; then
+            echo "::error::Falta STAGING_SUPABASE_ANON_KEY: la vista se publicaría sin poder entrar a la base de pruebas."; exit 1
+          fi
+          ./ci/vista.sh
+
+      - name: Recorrerla con los datos de ejemplo
+        run: node e2e/vista.js capturas-vista
+
+      - name: Guardar capturas
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vista-capturas-${{ github.run_number }}
+          path: capturas-vista
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Publicar en su propia dirección
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+        run: |
+          set -o pipefail
+          ocultar() { sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g'; }
+          # Ya existe desde la primera vez: crear otra vez responde error y no importa. Si de verdad faltara, falla el siguiente.
+          npx --yes wrangler@3 pages project create saas-dag-vista --production-branch main 2>&1 | ocultar || true
+          npx --yes wrangler@3 pages deploy build/vista --project-name saas-dag-vista --branch main 2>&1 | ocultar
