@@ -1,4 +1,4 @@
-// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A13).
+// El APK de la vista de prueba en un emulador, instalado junto al APK real (docs/disenos/vista-apk.md, casos A1 a A14).
 // Toca la pantalla como una persona: busca dónde está cada cosa y manda el toque de Android a ese punto. Lo de la página se busca en
 // la página (el APK de prueba es depurable; el que se publica, no) y lo propio de la app, con el lector de accesibilidad.
 // Uso: node e2e/vista-apk.js <apk de prueba> <apk como se publica> <apk real> [carpeta de capturas]
@@ -15,6 +15,7 @@ const PUERTO = 8787;
 const NUESTRA = 'com.saasdag.vista', SUYA = 'com.saasdag.saas_dag_app';
 const GOOGLE = 'com.google.android.gms';
 const SUENA = 'Vista de prueba: solo para mirar y no suena.';
+const PUBLICADA = 'saas-dag-vista.pages.dev';
 const FALLO = 'No se pudo abrir la vista';
 
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -97,11 +98,44 @@ const internet = (si) => {
     }
   }
 };
+/** Espera a que el teléfono llegue de verdad a la página publicada. */
+const conInternet = async () => {
+  const fin = Date.now() + 120000;
+  do {
+    try {
+      sh(`nc -w 5 ${PUBLICADA} 443 </dev/null >/dev/null`);
+      return;
+    } catch { await espera(1000); }
+  } while (Date.now() < fin);
+  const como = ['device_provisioned', 'mobile_data', 'wifi_on'].map((k) => `${k}=${sh('settings', 'get', 'global', k).trim()}`).join(', ');
+  throw new Error(`el emulador no tiene internet tras 2 minutos: no llega a ${PUBLICADA} (${como}). La app no se probó.`);
+};
+/**
+ * Termina de preparar el teléfono. El emulador a veces se queda "en preparación", y Android le deja los datos apagados toda la prueba:
+ * nadie lo notaba hasta A7, el único caso que sale a internet. Un teléfono ya preparado, en cambio, pone su pantalla de bloqueo:
+ * se le quita, y no se empieza mientras siga a la vista.
+ */
+const preparar = async () => {
+  sh('locksettings', 'set-disabled', 'true');
+  sh('svc', 'power', 'stayon', 'true');
+  sh('settings', 'put', 'global', 'device_provisioned', '1');
+  sh('settings', 'put', 'secure', 'user_setup_complete', '1');
+  sh('svc', 'data', 'enable');
+  await conInternet();
+  const fin = Date.now() + 60000;
+  do {
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+    sh('wm', 'dismiss-keyguard');
+    await espera(1000);
+  } while (/KeyguardShowing=true/.test(sh('dumpsys', 'activity', 'activities')) && Date.now() < fin);
+  exigir(!/KeyguardShowing=true/.test(sh('dumpsys', 'activity', 'activities')), 'el emulador no quitó su pantalla de bloqueo en un minuto. La app no se probó.');
+};
 
 (async () => {
   fs.mkdirSync(CAPTURAS, { recursive: true });
   const servido = await servir(path.resolve(__dirname, '../build/vista'), PUERTO + 1);
   await abrirRed(servido.url);
+  await preparar();
   adb('reverse', `tcp:${PUERTO}`, `tcp:${PUERTO}`);
   // La pantalla de inicio del emulador a veces se traba al arrancar y su aviso ("Pixel Launcher isn't responding") o ella misma se
   // ponen encima de la app. Aquí no se prueba: se apaga y queda la de respaldo del sistema.
@@ -253,6 +287,20 @@ const internet = (si) => {
     await salir();
   });
 
+  await caso('A14 con la página ocupada, atrás espera y no cierra la app', async () => {
+    abrir();
+    await ver(SUENA, 90);
+    p = await pagina();
+    await tocarEn(p, boton(p, 'Ver con datos de ejemplo'));
+    await titulo(p, '6 sitios').waitFor();
+    await espera(2500);
+    await p.evaluate(() => { setTimeout(() => { const fin = Date.now() + 3000; while (Date.now() < fin); }, 0); });
+    atras();
+    await boton(p, 'Ver con datos de ejemplo').waitFor();
+    exigir(alFrente() === NUESTRA, 'un atrás con la página ocupada cerró la app');
+    await salir();
+  });
+
   await caso('A10 si la página se cae, lo dice, y Reintentar la abre', async () => {
     abrir();
     await ver(SUENA, 90);
@@ -300,6 +348,7 @@ const internet = (si) => {
     abrir();
     await ver(FALLO);
     internet(true);
+    await conInternet();
     await tocar('Reintentar');
     await ver(SUENA, 90);
     foto('7-publicada');

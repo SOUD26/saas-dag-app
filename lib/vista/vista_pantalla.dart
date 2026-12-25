@@ -65,11 +65,11 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
             child: Scaffold(
               body: SafeArea(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (e.paso != PasoVista.termino) const _Franja(Icons.visibility_outlined, kFranjaPrueba, oscura: true),
-                  if (e.esEjemplo)
-                    _Franja(Icons.auto_awesome_mosaic_outlined, kFranjaEjemplo, salir: ('Salir del ejemplo', e.salir))
-                  else if (e.paso == PasoVista.tablero)
-                    _Franja(Icons.apartment_rounded, (e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? '', salir: ('Salir', e.salir)),
+                  if (e.paso == PasoVista.tablero)
+                    _Franja(e.esEjemplo ? kFranjaEjemplo : 'Vista de prueba, ${(e.empresa ?? e.quien?.empresa)?.nombre ?? e.quien?.nombre ?? ''}',
+                        detalle: kFranjaCorta, salir: (e.esEjemplo ? 'Salir del ejemplo' : 'Salir', e.salir))
+                  else if (e.paso != PasoVista.termino)
+                    const _Franja(kFranjaPrueba),
                   Expanded(child: e.paso == PasoVista.tablero ? _tablero(e) : VistaPuerta(estado: e)),
                 ]),
               ),
@@ -121,32 +121,36 @@ const kAnchoPc = 840.0;
 const kFondo3D = Color(0xFFECF2F8), kFondoPlano = Color(0xFFE6EBF0);
 
 const kFranjaPrueba = 'Vista de prueba: solo para mirar y no suena. Si hay una emergencia, use la app de siempre.';
-const kFranjaEjemplo = 'Datos de ejemplo: ni los sitios ni las personas existen.';
+const kFranjaEjemplo = 'Ejemplo: nada de esto existe';
+const kFranjaCorta = 'No suena. Emergencias: la app de siempre.';
 
+/// Lo que siempre se lee arriba: que es una prueba, que no suena y, dentro, de quién son los datos y cómo salir. Es una sola para
+/// que el mapa tenga su espacio.
 class _Franja extends StatelessWidget {
-  const _Franja(this.icono, this.texto, {this.oscura = false, this.salir});
-  final IconData icono;
+  const _Franja(this.texto, {this.detalle, this.salir});
   final String texto;
-  final bool oscura;
+  final String? detalle;
   final (String, VoidCallback)? salir;
 
   @override
-  Widget build(BuildContext context) {
-    final tinta = oscura ? Colors.white : AppColors.ink;
-    return Container(
-      color: oscura ? AppColors.navy : AppColors.line,
-      padding: EdgeInsets.fromLTRB(14, salir == null ? 7 : 0, salir == null ? 14 : 4, salir == null ? 7 : 0),
-      child: Row(children: [
-        Icon(icono, size: 18, color: tinta),
-        const SizedBox(width: 10),
-        Expanded(child: Text(texto, style: TextStyle(color: tinta, fontSize: 13, height: 1.3, fontWeight: FontWeight.w600))),
-        if (salir != null)
-          TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 10)),
-            onPressed: salir!.$2,
-            child: Text(salir!.$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        color: AppColors.navy,
+        padding: EdgeInsets.fromLTRB(18, 6, salir == null ? 18 : 6, 6),
+        child: Row(children: [
+          Expanded(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(texto, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.25, fontWeight: FontWeight.w600)),
+              if (detalle != null) Text(detalle!, style: const TextStyle(color: Color(0xFFC3CCD5), fontSize: 13, height: 1.25)),
+            ]),
           ),
-      ]),
-    );
-  }
+          if (salir != null)
+            TextButton(
+              style: TextButton.styleFrom(
+                  foregroundColor: Colors.white, minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 12)),
+              onPressed: salir!.$2,
+              child: Text('Salir', semanticsLabel: salir!.$1, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+        ]),
+      );
 }

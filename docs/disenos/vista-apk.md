@@ -44,13 +44,14 @@ Los de la vista, y estos tres propios. Los lee quien la abra, sin importar su ro
 | A4 | Sin internet lo dice; Reintentar vuelve a decirlo, y con internet abre | `e2e/vista-apk.js` |
 | A5 | El teclado no tapa la contraseña | `e2e/vista-apk.js` |
 | A6 | Un solo permiso, y nada corre ni queda programado | `e2e/vista-apk.js`, `ci/vista-apk.sh` |
-| A7 | El APK tal como se publica: en modo sin internet lo dice, y con internet abre la página publicada | `e2e/vista-apk.js` |
+| A7 | El APK tal como se publica: sin internet lo dice, y con internet abre la página publicada. La prueba termina de preparar el emulador al inicio (a veces arranca con los datos apagados; ya preparado, se le quita la pantalla de bloqueo) y, antes de tocar Reintentar, confirma que el emulador ya llega a esa página | `e2e/vista-apk.js` |
 | A8 | Se quita sin tocar la real, y la real abre | `e2e/vista-apk.js` |
 | A9 | En la portada, atrás sale al primer toque; al volver a abrirla el botón sirve igual | `e2e/vista-apk.js` |
 | A10 | Si la página se cae, lo dice y la app sigue; Reintentar la abre | `e2e/vista-apk.js` |
 | A11 | Con señal pero sin respuesta, avisa a los 25 segundos; Reintentar vuelve a esperar; si llega, se abre sola | `e2e/vista-apk.js` |
 | A12 | Mientras abre, atrás sale | `e2e/vista-apk.js` |
 | A13 | Al girar el teléfono, o si Android cambia sus colores o su barra, sigue abierto lo que estaba | `e2e/vista-apk.js` |
+| A14 | Con la página ocupada tres segundos, atrás espera y no cierra la app | `e2e/vista-apk.js` |
 | C65 | El botón atrás cierra lo abierto, de adentro hacia afuera, y nunca la sesión; en la portada vuelve a la página de antes, y si no hay, sigue sirviendo | `test/vista/vista_pantalla_test.dart`, `e2e/vista.js` |
 
 Lo que el emulador no prueba: un teléfono Xiaomi verdadero, que se mira en el de Isaac, y Android 12 o anterior, donde el botón atrás entra por `onBackPressed` a la misma función. De Android 13 en adelante entra siempre por el camino nuevo, que es el que se prueba.

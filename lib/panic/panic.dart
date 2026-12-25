@@ -649,8 +649,25 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       // Cerrado, propio o todavía no subido a la administración: no es alarma para esta persona (panicAlarmRows).
       // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
       // la columna `closed_at`.
-      setState(() => _open = panicAlarmRows(List<Map<String, dynamic>>.from(rows as List),
-          me: supabase.auth.currentUser?.id, adminWave: admin));
+      // El SOS de un guarda que no está de turno: al supervisor le toca cuando el servidor lo dice (cubre monitoreo, o
+      // no hay nadie de monitoreo conectado). Solo se pregunta si hay alguno de esos en la lista.
+      final list = List<Map<String, dynamic>>.from(rows as List);
+      Set<String>? offDutyMine;
+      if (widget.profile.role == AppRole.supervisor) {
+        offDutyMine = <String>{};
+        if (list.any((e) => PanicRouteView(e).offDuty)) {
+          try {
+            offDutyMine = {for (final id in await supabase.rpc('panic_off_duty_mine') as List) '$id'};
+          } catch (_) {
+            // Sin respuesta del servidor no se sabe si le toca: se le muestra (de más, nunca de menos) y el pánico
+            // de un sitio que venga en la misma carga no se pierde. El sondeo vuelve a preguntar.
+            offDutyMine = null;
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _open = panicAlarmRows(list,
+          me: supabase.auth.currentUser?.id, adminWave: admin, offDutyMine: offDutyMine));
       // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
       for (final e in _open) {
         _mine.remove(e['id']);
@@ -1138,7 +1155,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   padding: const EdgeInsets.only(top: 6),
                   child: big(
                       _remote
-                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar a todos, y ahí el supervisor puede avisar que va.'
+                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar ${view.ringsAgain}. Ahí el supervisor puede avisar que va.'
                           : view.arriveHelp,
                       15, w: FontWeight.w600),
                 ),

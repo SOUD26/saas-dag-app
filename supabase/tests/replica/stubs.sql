@@ -18,10 +18,16 @@ create function storage.foldername(name text) returns text[] language sql immuta
 create function storage.filename(name text) returns text language sql immutable as $$ select (string_to_array(name,'/'))[array_length(string_to_array(name,'/'),1)] $$;
 alter table storage.objects enable row level security;
 create schema cron; create table cron.job(jobid serial primary key, jobname text, schedule text, command text, active boolean not null default true);
-create function cron.schedule(jobname text, schedule text, command text) returns bigint language sql as $$ insert into cron.job(jobname,schedule,command) values ($1,$2,$3) returning jobid $$;
+-- Las migraciones programan casi todos sus relojes dentro de un "si está pg_cron". Aquí consta como instalada, para que la réplica
+-- tenga los mismos relojes que la base real y las pruebas lean el comando completo de cada uno. Nadie los corre: es solo la tabla.
+insert into pg_extension(oid, extname, extowner, extnamespace, extrelocatable, extversion)
+  select 4100000001, 'pg_cron', 10, oid, false, '1.6' from pg_namespace where nspname = 'pg_catalog';
+-- Como pg_cron: programar otra vez con el mismo nombre cambia ese reloj, y quitarlo por su número lo quita.
+create unique index on cron.job(jobname);
+create function cron.schedule(jobname text, schedule text, command text) returns bigint language sql as $$ insert into cron.job(jobname,schedule,command) values ($1,$2,$3) on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command returning jobid $$;
 create function cron.schedule(schedule text, command text) returns bigint language sql as $$ insert into cron.job(schedule,command) values ($1,$2) returning jobid $$;
 create function cron.unschedule(jobname text) returns bool language sql as $$ delete from cron.job where cron.job.jobname=$1 returning true $$;
-create function cron.unschedule(job bigint) returns bool language sql as $$ select true $$;
+create function cron.unschedule(job bigint) returns bool language sql as $$ delete from cron.job where jobid=$1 returning true $$;
 -- net.http_post no sale a ningún lado: anota la llamada en net.llamadas para que las pruebas vean qué se habría mandado.
 create schema net; create table net.llamadas(id bigserial primary key, url text, body jsonb);
 create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql security definer as $$ insert into net.llamadas(url, body) values ($1, $2) returning id $$;

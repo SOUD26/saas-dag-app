@@ -13,13 +13,13 @@ const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
 const SOLO = process.argv[3];
 const A_LA_VEZ = 3;
 const SUENA = 'Vista de prueba: solo para mirar y no suena.';
-const EJEMPLO = 'Datos de ejemplo: ni los sitios ni las personas existen.';
+const EJEMPLO = 'Ejemplo: nada de esto existe', CORTA = 'No suena. Emergencias: la app de siempre.';
 const SIN_MAPA = 'Este equipo no pudo abrir el mapa. La lista de sitios sigue completa.';
 const PUBLICO = 'Edificios del mapa público, con alturas aproximadas.';
 const TELEFONO = { width: 360, height: 780 };
 const PC = { width: 1366, height: 768 };
 const VACIA = { encuadre: 'x', carga: 0, elegido: null, guarda: null, marca: null, completo: false, ciegos: false, pc: false, fondo: 0, titulo: 'T', subtitulo: 'S', textoFila: 'Fila.', sitios: [], puntos: [], lecturas: [] };
-const deSitio = (id, mas) => ({ id, nombre: `Sitio ${id}`, estado: '1 guarda de turno', tono: '#1f8a4c', tinta: null, radio: 100, alcance: 100, guardas: [], nota: 'Sin ubicación.', ...mas });
+const deSitio = (id, mas) => ({ id, nombre: `Sitio ${id}`, estado: '1 de turno', tono: '#1f8a4c', tinta: null, radio: 100, alcance: 100, guardas: [], nota: 'Sin ubicación.', ...mas });
 
 const exigir = (bien, que) => {
   if (!bien) throw new Error(que);
@@ -36,7 +36,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   /** Una página nueva con todo lo que pidió anotado, y cuántas veces dibujó. */
   async function abrir(ctxs, tamano, { mapa, base, sinWebgl } = {}) {
     const tel = tamano.width < 700;
-    const ctx = await navegador.newContext({ viewport: tamano, hasTouch: tel, isMobile: tel, deviceScaleFactor: 1 });
+    const ctx = await navegador.newContext({ viewport: tamano, hasTouch: tel, isMobile: tel, deviceScaleFactor: 1, colorScheme: 'dark' }); // la vista sale en claro igual
     ctxs.push(ctx);
     const p = await ctx.newPage();
     p.pedidas = [];
@@ -48,6 +48,16 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     if (base) await baseFalsa(ctx, base);
     await ctx.addInitScript((sinWebgl) => {
       window.dibujos = 0;
+      // Los cuadros que la página pidió: `faltan`, los que aún no dibuja, y `pedidos`, cuántos van.
+      const faltan = new Set(), pide = window.requestAnimationFrame.bind(window), suelta = window.cancelAnimationFrame.bind(window);
+      window.cuadros = { faltan, pedidos: 0 };
+      window.requestAnimationFrame = (f) => {
+        window.cuadros.pedidos++;
+        const n = pide((t) => { faltan.delete(n); f(t); });
+        faltan.add(n);
+        return n;
+      };
+      window.cancelAnimationFrame = (n) => { faltan.delete(n); suelta(n); };
       for (const q of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
         const era = WebGL2RenderingContext.prototype[q];
         WebGL2RenderingContext.prototype[q] = function (...a) { if (this.canvas.closest?.('.vm')) window.dibujos++; return era.apply(this, a); };
@@ -100,21 +110,55 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   const enLista = (p, nombre) => p.getByRole('button', { name: new RegExp(`^${nombre} `) });
   const foto = (p, nombre) => p.screenshot({ path: path.join(CAPTURAS, `${nombre}.png`) });
   const franjas = async (p, donde) => {
-    for (const t of [SUENA, EJEMPLO]) exigir(await p.getByText(t).first().isVisible(), `${donde}: no se lee "${t}"`);
+    for (const t of [CORTA, EJEMPLO]) exigir(await p.getByText(t).first().isVisible(), `${donde}: no se lee "${t}"`);
   };
   const lugares = (p) => p.locator('.vm-letreros > *').evaluateAll((l) =>
     Object.fromEntries(l.filter((x) => x.style.visibility !== 'hidden').map((x) => { const r = x.getBoundingClientRect(); return [x.dataset.k, [r.x, r.y, r.width, r.height]]; })));
-  /** La escena dejó de moverse: dónde quedó cada letrero. */
+  /**
+   * La escena dejó de moverse: dónde quedó cada letrero. Termina cuando la escena ya dibujó y la página pasa un cuarto de
+   * segundo sin pedir ni deber un cuadro. Comparar solo los letreros no basta: en una máquina lenta un cuadro tarda más que la espera, y a medio vuelo parecen quietos.
+   */
   const quieto = async (p) => {
-    let antes;
-    for (let i = 0; i < 60; i++) {
-      const ahora = await lugares(p);
-      if (antes && JSON.stringify(ahora) === JSON.stringify(antes)) return ahora;
-      antes = ahora;
-      await p.waitForTimeout(250);
-    }
-    throw new Error('la escena nunca se quedó quieta');
+    const llego = await p.evaluate(async () => {
+      const { cuadros } = window, tope = performance.now() + 60000;
+      while (performance.now() < tope) {
+        const van = cuadros.pedidos;
+        await new Promise((r) => { setTimeout(r, 250); });
+        if (window.dibujos > 0 && cuadros.pedidos === van && cuadros.faltan.size === 0) return true;
+      }
+      return false;
+    });
+    exigir(llego, 'la escena nunca se quedó quieta');
+    return lugares(p);
   };
+  /** Lo último que la escena sola pidió decir en la ficha. */
+  const nota = (p) => p.evaluate(() => window.avisos.filter(([q]) => q === 'nota').at(-1)?.[1] ?? '');
+  /** Dónde queda en la pantalla la base de cada sitio, por el color de su borde: { tono: [x, y, ancho, alto] }. */
+  const bases = async (p, tonos) => {
+    await p.locator('.vm-letreros, .vm-mandos, .vm-abajo, .vm-cabeza, .vm-credito').evaluateAll((l) => l.forEach((x) => { x.style.opacity = 0; }));
+    const png = (await p.locator('#escena').screenshot()).toString('base64');
+    await p.locator('.vm-letreros, .vm-mandos, .vm-abajo, .vm-cabeza, .vm-credito').evaluateAll((l) => l.forEach((x) => { x.style.opacity = ''; }));
+    return p.evaluate(async ([png, tonos]) => {
+      const i = new Image();
+      i.src = `data:image/png;base64,${png}`;
+      await i.decode();
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      [c.width, c.height] = [i.width, i.height];
+      g.drawImage(i, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data, cajas = {};
+      for (let k = 0; k < d.length; k += 4) {
+        const [r, v, a] = [d[k], d[k + 1], d[k + 2]], M = Math.max(r, v, a), m = Math.min(r, v, a);
+        if (M - m < 90) continue;
+        const h = (60 * (M === r ? (v - a) / (M - m) : M === v ? 2 + (a - r) / (M - m) : 4 + (r - v) / (M - m)) + 360) % 360;
+        const t = tonos.find((q) => Math.min(Math.abs(q - h), 360 - Math.abs(q - h)) < 9);
+        if (t === undefined) continue;
+        const x = (k / 4) % c.width, y = Math.floor(k / 4 / c.width), q = cajas[t] ??= [x, y, x, y];
+        cajas[t] = [Math.min(q[0], x), Math.min(q[1], y), Math.max(q[2], x), Math.max(q[3], y)];
+      }
+      return Object.fromEntries(Object.entries(cajas).map(([t, [a, b, c, d]]) => [t, [a, b, c - a + 1, d - b + 1]]));
+    }, [png, tonos]);
+  };
+  const seTocan = ([x, y, w, h], [a, b, c, d]) => x + 1 < a + c && a + 1 < x + w && y + 1 < b + d && b + 1 < y + h;
   const sinEncimar = (l, [ancho, alto], donde) => {
     const cajas = Object.entries(l);
     for (const [i, [k, [x, y, w, h]]] of cajas.entries()) {
@@ -243,6 +287,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir((await dice()) === guardaLista, 'fichas de guarda distintas');
     exigir((await p.locator('.vm-punto').count()) === 6, 'no salió su recorrido');
     await atras('Los Pinos');
+    await p.getByText('Carretera a El Salvador').waitFor();
     await quieto(p);
     exigir((await p.locator('.vm-punto').count()) === 0 && (await p.locator('.vm-guarda').count()) === 3, 'el recorrido se quedó dibujado');
     await p.locator('.vm-camara').first().click();
@@ -300,15 +345,64 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir(cerca(a.p0[0], b.p0[0], 3) && cerca(a.p0[1], b.p0[1], 3), `una vuelta entera no volvió al mismo lugar: ${a.p0} → ${b.p0}`);
   });
 
-  caso('C42 seis y treinta sitios: ningún letrero encima de otro ni cortado, y un rojo sin letrero conserva su color', async (abre) => {
+  caso('C66 de 1 a 7 sitios, en el teléfono y en PC, en 3D y en plano: cada nombre debajo de su sitio, y nada tapa un sitio ni un nombre', async (abre) => {
+    const p = await abre(TELEFONO), NOMBRES = ['Residencial Los Pinos', 'Bodega Norte', 'Colegio Monte Alto', 'Torre Sur', 'Plaza La Ceiba', 'Condominio Vista Hermosa', 'Oficinas Centrales'];
+    for (const [caja, van] of [[[392, 566], [1, 3, 7]], [[360, 560], [3, 7]], [[1366, 720], [3, 7]]]) {
+      for (const n of van) {
+        const tonos = NOMBRES.slice(0, n).map((_, i) => i * 51), pc = caja[0] > 800;
+        const sitios = tonos.map((t, i) => deSitio(`${i}`, { nombre: NOMBRES[i], tono: `hsl(${t}, 100%, 45%)`, tinta: '#ffffff', guardas: i % 2 ? [{ id: `g${i}`, nombre: 'Ana', puesto: 'Garita', color: `hsl(${t + 25}, 100%, 45%)` }] : [] }));
+        const conGuarda = tonos.filter((_, i) => i % 2).map((t) => t + 25);
+        await escena(p, { ...VACIA, pc, fondo: pc ? 0 : 18, titulo: 'Sitios', subtitulo: 'Toque un sitio', sitios }, caja);
+        for (const como of ['3D', 'plano']) {
+          if (como === 'plano') await p.locator('#escena').getByRole('button', { name: 'Ver plano' }).click();
+          const donde = `${n} sitios a ${caja[0]} px en ${como}`, l = await quieto(p), b = await bases(p, tonos);
+          exigir(Object.keys(l).length === n && Object.keys(b).length === n, `${donde}: se ven ${Object.keys(l).length} nombres y ${Object.keys(b).length} sitios`);
+          const fijos = await p.locator('#escena').locator('.vm-mandos, .vm-abajo, .vm-titulo, .vm-credito').evaluateAll((l) => l.filter((x) => x.checkVisibility()).map((x) => { const r = x.getBoundingClientRect(); return [x.className, [r.x, r.y, r.width, r.height]]; }));
+          sinEncimar({ ...l, ...Object.fromEntries(fijos) }, caja, donde);
+          const g = await bases(p, conGuarda);
+          exigir(Object.keys(g).length === conGuarda.length, `${donde}: se ven los guardas de ${Object.keys(g).length} sitios`);
+          for (const [q, c] of [...Object.entries(l), ...fijos]) exigir(!Object.values(g).some((x) => seTocan(x, c)), `${donde}: "${q}" tapa a un guarda`);
+          tonos.forEach((t, i) => {
+            const k = `s${i}`, [x, y, w, h] = b[t], medio = l[k][0] + l[k][2] / 2;
+            exigir(l[k][1] >= y + h - 1 && l[k][1] - y - h < 40 + w * .2 && cerca(medio, x + w / 2, 14), `${donde}: el nombre ${i} no está debajo de su sitio: ${l[k]} y ${b[t]}`);
+            for (const [q, c] of [...Object.entries(l), ...fijos]) exigir(!seTocan(b[t], c), `${donde}: "${q}" tapa el sitio ${i}`);
+            tonos.slice(i + 1).forEach((u) => exigir(!seTocan(b[t], b[u]), `${donde}: un sitio tapa a otro`));
+          });
+        }
+      }
+    }
+  });
+
+  caso('C67 con el teléfono en oscuro la vista sale en claro', async (abre) => {
+    const p = await abre(TELEFONO);
+    await ejemplo(p);
+    await quieto(p);
+    const claros = await p.evaluate(async (png) => {
+      const i = new Image();
+      i.src = `data:image/png;base64,${png}`;
+      await i.decode();
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      [c.width, c.height] = [i.width, i.height];
+      g.drawImage(i, 0, 0);
+      return [[3, 120], [180, i.height - 4]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3));
+    }, (await p.screenshot()).toString('base64'));
+    exigir(await p.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), 'el equipo de la prueba no está en oscuro');
+    exigir(claros.every((c) => c.every((v) => v > 220)), `la escena y la ficha: ${JSON.stringify(claros)}`);
+  });
+
+  caso('C42 seis y treinta sitios: ningún letrero encima de otro ni cortado, los que urgen a la vista y los demás arrastrando', async (abre) => {
     const p = await abre(TELEFONO);
     for (const [n, caja] of [[6, [360, 560]], [30, [360, 560]], [30, [1000, 700]]]) {
-      const sitios = Array.from({ length: n }, (_, i) => deSitio(`${i}`, { nombre: `Residencial de nombre largo ${i}`, ...(i > n - 3 ? { estado: '2 alertas', tono: '#e0222d', tinta: '#ffffff' } : {}) }));
+      const sitios = Array.from({ length: n }, (_, i) => deSitio(`${i}`, { nombre: `Residencial de nombre largo ${i}`, ...(i < 2 ? { estado: '2 alertas', tono: '#e0222d', tinta: '#ffffff' } : {}) }));
       await escena(p, { ...VACIA, pc: caja[0] > 800, sitios }, caja);
       const l = await quieto(p);
       sinEncimar(l, caja, `${n} sitios a ${caja[0]} px`);
-      exigir(l.s0, `${n} sitios: se escondió el primero`);
-      exigir((await pintados(p, 'rojo')) > 150, `${n} sitios: las bases en rojo no se ven`);
+      exigir(l.s0 && l.s1, `${n} sitios: se escondieron los que urgen`);
+      if (caja[0] < 800 && !l[`s${n - 1}`]) {
+        for (let i = 0; i < 12; i++) await dedos(p, [[180, 430]], [[180, 130]], 6);
+        exigir((await quieto(p))[`s${n - 1}`], `${n} sitios: al último no se llega arrastrando`);
+      }
+      exigir(n > 6 || (await pintados(p, 'rojo')) > 150, `${n} sitios: las bases en rojo no se ven`);
     }
   });
 
@@ -335,7 +429,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     const l = await quieto(p);
     sinEncimar(l, [360, 560], 'cinco guardas');
     exigir((await p.locator('.vm-guarda').count()) === 5, 'cada guarda sale una sola vez');
-    exigir((await p.locator('.vm-nota').innerText()).endsWith('Fila.'), 'no se dice que la fila no es su lugar');
+    exigir((await nota(p)).endsWith('Fila.'), 'no se dice que la fila no es su lugar');
     const tocados = await p.evaluate(() => {
       const r = document.querySelector('#escena .vm');
       for (let y = 100; y < 500; y += 12) for (let x = 10; x < 350; x += 12) r.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
@@ -406,8 +500,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await entrar(p);
     await p.locator('.vm-sitio').click();
     await p.locator('.vm-lectura', { hasText: 'QR' }).waitFor();
-    await p.locator('.vm-nota', { hasText: PUBLICO }).waitFor();
-    exigir((await p.locator('.vm-nota').innerText()).includes('no se sabe en qué punto están'), 'no se dice que la fila no es su lugar');
+    await p.getByText(PUBLICO).waitFor();
+    exigir(await p.getByText('no se sabe en qué punto están').first().isVisible(), 'no se dice que la fila no es su lugar');
     exigir(await p.locator('.vm-credito').isVisible(), 'falta el crédito del mapa');
     exigir((await p.locator('.vm-guarda').count()) === 1 && /Ana leyó Portón, \d+:\d\d [AP]M/.test(await p.locator('.vm-lectura').getAttribute('aria-label')), 'el guarda o su lectura');
     exigir((await p.locator('.vm-camara, .vm-puerta').count()) === 0, 'staging no tiene entradas ni cámaras');
@@ -438,7 +532,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       const p = await abre(TELEFONO, { mapa, base: { sitios: [sitio('a', 'Sitio A', { on_duty: [guarda('g1', 'Ana', 'Garita')] })] } });
       await entrar(p);
       await p.locator('.vm-sitio').click();
-      await p.locator('.vm-nota', { hasText: dice }).waitFor();
+      await p.getByText(dice).waitFor();
       await quieto(p);
       await enEscena(p, 'Ana').click();
       await p.getByRole('button', { name: 'Sitio A', exact: true }).waitFor();
@@ -449,12 +543,12 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   caso('C63 el mapa público falla y vuelve: se dice en todas partes, se pide solo y los edificios salen', async (abre) => {
     let mapa = 'caído';
     const base = { sitios: [sitio('a', 'Sitio A', { on_duty: [guarda('g1', 'Ana', 'Garita')] }), sitio('b', 'Sitio B')] };
-    const p = await abre(TELEFONO, { mapa: () => mapa, base }), nota = p.locator('.vm-nota');
+    const p = await abre(TELEFONO, { mapa: () => mapa, base });
     await entrar(p);
-    await nota.filter({ hasText: 'No se pudieron cargar los edificios de 2 de 2 sitios. Se vuelven a pedir solos cada minuto.' }).waitFor();
+    await p.getByText('No se pudieron cargar los edificios de 2 de 2 sitios. Se vuelven a pedir solos cada minuto.').waitFor();
     await foto(p, 'telefono-8-sin-edificios');
     await enEscena(p, 'Sitio A').click();
-    await nota.filter({ hasText: 'No se pudieron cargar los edificios de este sitio. Se vuelven a pedir solos cada minuto.' }).waitFor();
+    await p.getByText('No se pudieron cargar los edificios de este sitio. Se vuelven a pedir solos cada minuto.').waitFor();
     await quieto(p);
     const van = cuadrosDe(p).length;
     await enEscena(p, 'Ana').click();
@@ -463,29 +557,30 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir(cuadrosDe(p).length === van, 'cada toque vuelve a pedir el mapa');
     mapa = 'bien';
     await volver(p);
-    await nota.filter({ hasText: PUBLICO }).waitFor();
-    exigir(!(await nota.innerText()).includes('No se pud'), 'el aviso se quedó');
-    // El otro sitio sigue sin edificios: se piden al volver a verlos todos con el siguiente dato, o al abrirlo.
     await p.getByRole('button', { name: 'Sitio A', exact: true }).click();
+    await p.getByText(PUBLICO).waitFor();
+    exigir(!(await p.getByText('No se pud').count()), 'el aviso se quedó');
+    // El otro sitio sigue sin edificios: se piden al volver a verlos todos con el siguiente dato, o al abrirlo.
     await p.getByRole('button', { name: 'Todos los sitios' }).click();
     await p.locator('.vm-sitio').nth(1).waitFor();
     await volver(p);
-    for (let i = 0; i < 50 && (await nota.innerText()).includes('No se pud'); i++) await p.waitForTimeout(100);
-    exigir((await nota.innerText()).startsWith(PUBLICO) && !(await nota.innerText()).includes('No se pud'), `nota: ${await nota.innerText()}`);
+    await p.getByText('No se pud').waitFor({ state: 'detached' });
+    exigir(await p.getByText(PUBLICO).isVisible(), 'se fue también el aviso del mapa público');
     exigir(p.errores.length === 0, `errores: ${p.errores.join(' | ')}`);
   });
 
   caso('C63 abrir el sitio vuelve a pedir lo que falló, y con más de 40 sitios se dice cuáles faltan', async (abre) => {
     let mapa = 'caído';
-    const p = await abre(TELEFONO, { mapa: () => mapa }), nota = p.locator('#escena .vm-nota');
+    const p = await abre(TELEFONO, { mapa: () => mapa });
+    const llega = async (t) => { for (let i = 0; i < 100 && !(await nota(p)).includes(t); i++) await p.waitForTimeout(100); exigir((await nota(p)).includes(t), `no avisó "${t}": ${await nota(p)}`); };
     const sitios = [deSitio('1', { lat: LUGAR.lat, lng: LUGAR.lng })], datos = { ...VACIA, sitios };
     await escena(p, datos);
-    await nota.filter({ hasText: 'edificios de 1 de 1 sitio.' }).waitFor();
+    await llega('edificios de 1 de 1 sitio.');
     mapa = 'bien';
     await cambiar(p, { ...datos, elegido: '1' });
-    await nota.filter({ hasText: PUBLICO }).waitFor();
+    await llega(PUBLICO);
     await cambiar(p, { ...datos, encuadre: 'y', sitios: Array.from({ length: 43 }, (_, i) => ({ ...sitios[0], id: `${i}` })) });
-    await nota.filter({ hasText: 'Los edificios de los demás sitios (3) salen al abrir cada uno.' }).waitFor();
+    await llega('Los edificios de los demás sitios (3) salen al abrir cada uno.');
   });
 
   caso('C64 un edificio se levanta a la misma escala que el suelo', async (abre) => {

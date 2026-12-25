@@ -912,7 +912,8 @@ begin
   perform pg_temp.cubre(sup, uid);
   update public.shifts set cancelled = true where id = uid;
   begin j := pg_temp.llega(sup, uid); v := 'aceptó'; exception when others then v := sqlerrm; reset role; end;
-  r := pg_temp.t(r, 'S19d cancelado cuando iba en camino: no se marca llegada, y dice por qué', v like 'La administración canceló este turno%');
+  r := pg_temp.t(r, 'S19d cancelado cuando iba en camino: no se marca llegada, dice por qué y qué hacer (C122)  [' || v || ']',
+    v like 'Usted no está cubriendo este turno. La administración canceló el turno de %: ya no hay que cubrirlo. Si el puesto necesita guarda, tóquelo en la alerta con "Voy a cubrir" o llame a la administración.');
 
   -- S9: el administrador también puede cubrir, y otro supervisor no puede irse por él
   x := pg_temp.sitio(co, sup, 5, false);

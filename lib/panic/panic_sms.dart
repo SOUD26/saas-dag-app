@@ -42,6 +42,13 @@ String panicSmsText({
   return '$head$who en $place$tail';
 }
 
+/// Dónde dice el SMS del guarda que está: el sitio que tiene elegido, o lo último que el servidor le guardó al teléfono
+/// (`panic_lane_info`). Si el servidor dijo que no tiene ningún sitio (`off_duty`), se dice eso y no "su sitio".
+String panicGuardPlace({String? chosen, required Map<String, dynamic> info}) =>
+    chosen ??
+    (info['site_name'] as String?) ??
+    (info['off_duty'] == true ? 'ningun sitio (no esta de turno)' : 'su sitio');
+
 String _cut(String s, int max) => max <= 0 ? '' : (s.length <= max ? s : s.substring(0, max).trimRight());
 
 String _plain(String s) {

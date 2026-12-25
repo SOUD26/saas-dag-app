@@ -21,7 +21,7 @@ class VistaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'SaaS-DAG, vista de prueba',
         debugShowCheckedModeBanner: false,
-        theme: buildTheme(),
+        theme: buildTheme(), // siempre en claro, aunque el teléfono esté en oscuro (Isaac, 2026-12-25)
         locale: const Locale('es'),
         supportedLocales: const [Locale('es')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,

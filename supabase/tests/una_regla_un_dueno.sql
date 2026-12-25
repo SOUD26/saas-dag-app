@@ -3,10 +3,10 @@
 -- Se mira el CÓDIGO de las funciones tal como quedan tras TODAS las migraciones (no el historial de archivos).
 --
 -- Reglas vigiladas y su dueña:
---   R1 Quién está en cada puesto: se GUARDA en public.post_stays. Solo private.post_enter abre una estadía y solo private.post_leave
---      la cierra. Quién cuenta como presente lo contesta private.post_guards(puesto). Leer la tabla directo, o las actas
---      (post_handovers), solo lo hacen las funciones de cada lista, que no vuelven a deducir quién está. post_holder_ends es
---      historial: nadie la nombra. Una función nueva que lo decida por su cuenta falla; una lista con nombres de más, también.
+--   R1 Titular del puesto ("quién tiene el puesto y cuenta como presente"): dueña private.post_guards(puesto), sobre
+--      private.post_holders. Lo reemplazado, post_occupants y post_holders, solo lo pueden nombrar las funciones de la lista
+--      DEUDA_TITULAR (deuda conocida, docs/modulos-y-turnos.md "Pendiente (no unificado aún)"). Una función nueva que
+--      los nombre falla; una de la lista que ya no los nombre también falla (hay que tacharla: la lista solo se achica).
 --   R2 Cola de avisos al teléfono: dueña private.push_enqueue. Solo ella inserta en push_outbox (dedupe, vencimiento,
 --      teléfono del puesto). Nadie más, nunca.
 --   R3 Título "Sin señales...": la dueña de los textos y tiempos es private.presence_limits; private.alert_kind lo clasifica y
@@ -33,7 +33,8 @@
 --      private.cover_alert_sync, que lee de private.post_on_way. La persona anotada en la alerta es solo lo que se muestra.
 --      La llaman "No puedo llegar" y private.cover_alert_tick, que corre dentro del reloj de llegadas (tarea 'cover-arrival'): un solo reloj. Solo ella y el reloj de
 --      llegadas devuelven a rojo una alerta que estaba "en camino". Todo lo que cambia quién va toma el mismo candado,
---      en el mismo orden (private.cover_lock). La llegada tiene una sola dueña (private.cover_arrived_apply).
+--      en el mismo orden (private.cover_lock; la llegada, con private.cover_arrive_lock, que suma el sitio que deja; "Me voy", con
+--      private.sites_lock). La llegada tiene una sola dueña (private.cover_arrived_apply).
 --   R8 "¿Se puede cubrir ESTE TURNO ahora?" (corre, su estado lo admite y a su puesto le falta gente): dueña
 --      private.shift_cover_refusal. Nadie más escribe la lista de estados que admiten cubrir, ni los textos del rechazo, ni le
 --      pasa un turno a private.cover_allowed (que es la dueña de la pregunta por PUESTO). Los seis que antes tenían su copia
@@ -42,6 +43,11 @@
 --   R11 "Puesto sin guarda" (R19: un puesto vacío siempre tiene su roja, una sola): la abre y la repite private.post_empty_check, que
 --      le pregunta a private.post_empty si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
 --      cierra un turno. Nadie más inserta ese título.
+--   R12 "¿Quién toma la fila de un puesto o de un sitio, y cómo?" (docs/disenos/candado-del-puesto.md, K1 y K7; casos C119 y C120):
+--      dueñas private.posts_lock y private.site_rows_lock, siempre "for no key update" y en orden fijo. Nadie más las toma, de ningún
+--      modo, ni toma con "for update" una persona o una empresa: ese modo frena a quien solo la menciona, como un SOS. El reloj de los
+--      permisos temporales (private.temp_assign_tick) conserva sus cuatro pasos en orden. El orden entre candados y el camino de cada
+--      función los mira dos_conexiones/orden_de_candados.sh.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -61,6 +67,26 @@ create function pg_temp.sobran(patron text, lista text[]) returns text language 
      and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                       where n.nspname || '.' || p.proname = x and p.prosrc ~ patron) $f$;
 
+-- R12: ¿Qué funciones toman filas de esta tabla, y con qué modo? Quita comentarios y mira frase por frase: "for update of x" solo
+-- cuenta si x es esa tabla. Vale para plpgsql y sql, con espera o sin ella.
+create function pg_temp.toman(tabla text, modo text, permitidas text[]) returns text language sql as $f$
+  select string_agg(distinct n.nspname || '.' || p.proname, ', ')
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   cross join lateral regexp_split_to_table(regexp_replace(regexp_replace(lower(p.prosrc), '--[^\n]*', '', 'g'), '\s+', ' ', 'g'), ';') frase
+   cross join lateral regexp_matches(frase, '\mfor (no key update|key share|update|share)\M( of ([a-z0-9_]+(?: ?, ?[a-z0-9_]+)*))?', 'g') m
+   where n.nspname in ('public', 'private') and p.prokind = 'f' and m[1] ~ ('^(' || modo || ')$')
+     and (n.nspname || '.' || p.proname) <> all (permitidas)
+     and frase ~ ('\m(from|join|,) *(only )?(public\.)?' || tabla || '\M')
+     and (m[3] is null or exists (select 1 from regexp_split_to_table(m[3], ' *, *') x
+                                   where btrim(x) = tabla or frase ~ ('\m' || tabla || ' (as )?' || btrim(x) || '\M'))) $f$;
+
+-- R12 (C120): los cuatro pasos de private.temp_assign_tick, en su orden y cada uno con su salida.
+create function pg_temp.pasos(codigo text) returns boolean language sql as $f$
+  select regexp_replace(codigo, '--[^\n]*', '', 'g') ~ ('loop\s*if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;'
+    || '\s*perform 1 from public\.guard_sites g where [^;]*for update skip locked;\s*if not found and exists \([^;]*\) then\s*continue;\s*end if;'
+    || '\s*if exists \(select 1 from private\.guard_post_held\(t\.guard_id, t\.site_id\)\) then\s*continue;\s*end if;'
+    || '\s*if not exists \(select 1 from public\.guard_temp_assignments o[^;]*\) then.*update public\.guard_sites set active = false') $f$;
+
 -- R7: ¿alguna condición de este código junta el inicio de un turno con 2 horas? Quita comentarios, parte el código en condiciones
 -- (sin romper "between X and Y") y busca las dos cosas en la misma. Así no importa el orden ni cómo se escriban las 2 horas.
 create function pg_temp.copia_ventana(codigo text) returns boolean language sql as $f$
@@ -78,27 +104,14 @@ create function pg_temp.copian_ventana(permitidas text[]) returns text language 
 
 do $$
 declare
-  r text := ''; v text;
+  r text := ''; v text; w text;
   -- R1
-  pat_escribe constant text := '(insert\s+into|update|delete\s+from)\s+(public\.)?post_stays\M';
-  duenas_escribe constant text[] := array['private.post_enter', 'private.post_leave'];
-  pat_estadias constant text := '\mpost_stays\M';
-  lee_estadias constant text[] := array['private.post_enter', 'private.post_leave', 'private.post_guards', 'private.post_holders',
-    'private.post_held_since', 'private.guard_duty_posts', 'private.photo_duty', 'private.temp_assign_tick', 'private.relief_check',
-    'private.post_stay_from_handover', 'private.submit_handover_do', 'public.rotate_post', 'private.close_duty_on_deactivation',
-    -- Cómo terminó una estadía ya cerrada (motivo, quién, nota).
-    'private.duty_end', 'private.post_release_tick', 'private.duty_fault_case', 'private.case_admin_closed', 'private.post_empty',
-    'private.shift_double', 'private.guard_duty_lost', 'public.guard_duty_ended'];
-  pat_actas constant text := '\mpost_handovers\M';
-  lee_actas constant text[] := array[
-    -- Las escriben o devuelven el acta misma.
-    'private.submit_handover_do', 'public.record_handover', 'public.rotate_post', 'private.duty_end', 'public.duty_close_by_admin',
-    -- Cuentan qué pasó en el acta (hora, implementos, última acta del puesto).
-    'public.guard_context', 'private.patrol_tick', 'private.shift_end_close', 'private.post_empty', 'private.post_no_shift',
-    'private.relief_check', 'private.guard_duty_lost', 'public.guard_duty_ended',
-    -- DEUDA: todavía deducen del acta algo que ya está en post_stays. Solo se achica.
-    'private.patrol_record', 'private.post_manned_since', 'private.post_cover', 'private.cover_release', 'private.cover_was_first',
-    'private.shift_double'];
+  pat_titular constant text := '\m(post_occupants|post_holders)\M';
+  deuda_titular constant text[] := array[
+    'private.guard_duty_now', 'private.handover_displace', 'private.panic_peers',
+    'private.patrol_alarm_missed', 'private.patrol_people', 'private.photo_on_duty', 'private.post_guards',
+    'private.site_on_duty', 'private.trg_site_post_deactivate',
+    'private.submit_handover_do', 'public.post_occupancy', 'public.rotate_post'];
   -- R2
   pat_cola constant text := 'insert\s+into\s+(public\.|private\.)?push_outbox\M';
   duenas_cola constant text[] := array['private.push_enqueue'];
@@ -134,13 +147,14 @@ declare
   -- R10
   toman_candado constant text[] := array['private.shift_cover_do', 'public.relief_decide', 'public.site_cover_open', 'public.cover_cant_arrive', 'private.cover_keep',
                                           'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do',
-                                          'public.shift_cover_arrive', 'private.register_verification_do'];
+                                          'public.shift_cover_arrive', 'private.register_verification_do',
+                                          'public.shift_cover_leave', 'private.cover_arrive_lock'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
   pat_sube constant text := '''escalated'', *(escalated_at|now)|case_state\s*=\s*''escalated''\s*,';
   suben_sin_causa constant text[] := array['public.case_escalate', 'public.case_reopen', 'private.cover_release',
-    'private.cover_arrived_apply', 'private.panic_help_tick'];
+    'private.cover_arrived_apply', 'private.panic_case_to_admin'];
   -- R11 (sin ; de por medio: el título va en el mismo insert)
   pat_vacio constant text := 'insert into public\.alerts\M[^;]*''Puesto sin guarda''|v_title := ''Puesto sin guarda''';
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
@@ -150,16 +164,10 @@ begin
     (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname in ('post_guards', 'post_holders', 'push_enqueue', 'presence_limits')) >= 4);
 
-  v := pg_temp.usan(pat_escribe, duenas_escribe);
-  r := pg_temp.t(r, 'R1 solo post_enter y post_leave escriben quién está en un puesto' || coalesce(' (' || v || ')', ''), v is null);
-  v := pg_temp.usan(pat_estadias, lee_estadias);
-  r := pg_temp.t(r, 'R1 nadie nuevo lee las estadías directo: use private.post_guards' || coalesce(' (' || v || ')', ''), v is null);
-  v := pg_temp.usan(pat_actas, lee_actas);
-  r := pg_temp.t(r, 'R1 nadie nuevo deduce de las actas quién está' || coalesce(' (' || v || ')', ''), v is null);
-  v := concat_ws(', ', pg_temp.sobran(pat_estadias, lee_estadias), pg_temp.sobran(pat_actas, lee_actas), pg_temp.sobran(pat_escribe, duenas_escribe));
-  r := pg_temp.t(r, 'R1 las listas no tienen nombres de más' || case when v <> '' then ' (' || v || ')' else '' end, v = '');
-  v := pg_temp.usan('\mpost_holder_ends\M', array[]::text[]);
-  r := pg_temp.t(r, 'R1 post_holder_ends es historial: nadie decide con ella' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan(pat_titular, deuda_titular);
+  r := pg_temp.t(r, 'R1 nadie nuevo lee post_occupants/post_holders: use private.post_guards' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sobran(pat_titular, deuda_titular);
+  r := pg_temp.t(r, 'R1 la lista de deuda se achica: tache de deuda_titular' || coalesce(' (' || v || ')', ''), v is null);
 
   v := pg_temp.usan(pat_cola, duenas_cola);
   r := pg_temp.t(r, 'R2 solo private.push_enqueue escribe en push_outbox' || coalesce(' (' || v || ')', ''), v is null);
@@ -206,7 +214,7 @@ begin
         and p.prosrc ~ '\malert_cause_over\M'));
 
   -- Todo reloj que sube una alerta le pregunta a la dueña. Las excepciones no son relojes de la causa: las toca una persona
-  -- (case_escalate, case_reopen, cover_release, cover_arrived_apply) o son del pánico, que nunca se congela (panic_help_tick).
+  -- (case_escalate, case_reopen, cover_release, cover_arrived_apply) o son del pánico, que nunca se congela (panic_case_to_admin).
   v := (select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
          where n.nspname in ('public', 'private') and p.prosrc ~* pat_sube and p.prosrc !~ '\malert_cause_over\M'
            and (n.nspname || '.' || p.proname) <> all (suben_sin_causa));
@@ -236,15 +244,10 @@ begin
   r := pg_temp.t(r, 'R11 las dos dueñas la siguen abriendo' || coalesce(' (' || v || ')', ''), v is null);
 
   -- Que el vigilante SÍ muerde: tres funciones que copian cada regla (se deshacen con el INFORME).
-  -- La copia que ya nos pasó: deducir del último acta quién tiene el puesto. Y las otras dos: leer la tabla, y escribirla.
-  create function private.zz_copia_titular() returns uuid language sql as $f$
-    select h.actor_id from public.post_handovers h where h.kind = 'reception' order by h.created_at desc limit 1 $f$;
-  create function private.zz_copia_estadia() returns int language sql as $f$ select count(*)::int from public.post_stays $f$;
-  create function private.zz_copia_salida() returns void language sql as $f$ update public.post_stays set note = null $f$;
+  create function private.zz_copia_titular() returns int language sql as $f$ select count(*)::int from private.post_occupants(null) $f$;
   create function private.zz_copia_cola() returns void language sql as $f$ insert into public.push_outbox (user_id) values (null) $f$;
   create function private.zz_copia_senales() returns text language sql as $f$ select 'Sin señales del guarda'::text $f$;
-  r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_actas, lee_actas) like '%zz_copia_titular%'
-    and pg_temp.usan(pat_estadias, lee_estadias) like '%zz_copia_estadia%' and pg_temp.usan(pat_escribe, duenas_escribe) like '%zz_copia_salida%');
+  r := pg_temp.t(r, 'S1 detecta una copia de la regla del titular', pg_temp.usan(pat_titular, deuda_titular) like '%zz_copia_titular%');
   r := pg_temp.t(r, 'S2 detecta una copia de la cola de avisos', pg_temp.usan(pat_cola, duenas_cola) like '%zz_copia_cola%');
   r := pg_temp.t(r, 'S3 detecta una copia del título "Sin señales"', pg_temp.usan(pat_senales, duenas_senales) like '%zz_copia_senales%');
   create function private.zz_copia_panico() returns void language sql as $f$ insert into public.panic_events (id) values (null) $f$;
@@ -325,15 +328,15 @@ begin
     and (select p.prosrc !~* 'sin guarda' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
   r := pg_temp.t(r, 'R10 la dueña pregunta si el puesto todavía pide guarda (R19)',
     (select p.prosrc ~ '\mpost_needs_guard\s*\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_sync'));
-  v := pg_temp.sobran('\mcover_lock\s*\(', toman_candado);
+  v := pg_temp.sobran('\m(cover_lock|cover_arrive_lock|sites_lock)\s*\(', toman_candado);
   r := pg_temp.t(r, 'R10 todo lo que cambia quién va toma el candado' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('hashtextextended\s*\(\s*''cover:', array['private.cover_lock']);
   r := pg_temp.t(r, 'R10 y nadie lo toma por su cuenta, en otro orden' || coalesce(' (' || v || ')', ''), v is null);
   -- 6.ª vuelta: la llegada decide con el candado en la mano; cada sitio del reloj va aislado; el reloj no espera por un puesto.
   r := pg_temp.t(r, 'R10 la llegada vuelve a mirar que la cobertura siga en pie después de tomar el candado, y "Llegué" lo toma antes de leer quién cubre',
-    (select p.prosrc ~ 'cover_lock\([^;]*\);\s*end if;\s*if not private\.cover_open\(p_event\) then\s*return false;' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    (select p.prosrc ~ 'cover_arrive_lock\([^;]*\);\s*end if;\s*if not private\.cover_open\(p_event\) then\s*return false;' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_arrive_do')
-    and (select position('private.cover_lock(' in p.prosrc) between 1 and position('into cov from' in p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    and (select position('private.cover_arrive_lock(' in p.prosrc) between 1 and position('into cov from' in p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = 'shift_cover_arrive')
     and (select p.prosrc ~ 'if private\.cover_arrive_do\(' and p.prosrc !~ 'perform private\.cover_arrive_do\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_auto_arrive'));
@@ -353,15 +356,15 @@ begin
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_release'));
   -- La llegada solo deja de pedir el candado del sitio cuando la llama la recepción del puesto (que ya tiene tomada la fila del
   -- puesto). Nadie más puede saltárselo.
-  r := pg_temp.t(r, 'R10 la llegada sin candado solo la pide el guarda que recibe el puesto (cover_release); los demás caminos lo toman',
-    (select p.prosrc ~ 'if not p_holds_post then perform private\.cover_lock\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  r := pg_temp.t(r, 'R10 la llegada sin candado solo la pide el guarda que recibe el puesto (cover_release_from_handover); los demás caminos lo toman',
+    (select p.prosrc ~ 'if not p_holds_post then perform private\.cover_arrive_lock\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'private' and p.proname = 'cover_arrive_do')
     and not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                     where n.nspname in ('public', 'private') and p.proname <> 'cover_release'
+                     where n.nspname in ('public', 'private') and p.proname <> 'cover_release_from_handover'
                        and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'cover_arrive_do\([^;]*,\s*true\s*\)\s*(from|;)'
                        and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'cover_arrive_do\([^;]*''post''')
-    and (select p.prosrc ~ 'kind = ''reception''\) then\s*perform private\.cover_arrive_do\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname = 'private' and p.proname = 'cover_release'));
+    and (select p.prosrc ~ 'if new\.kind = ''reception'' .*perform private\.cover_arrive_do\(.*''post'', true\).*perform private\.cover_release\(' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'private' and p.proname = 'cover_release_from_handover'));
   r := pg_temp.t(r, 'R10 el supervisor que cubre o viene a cubrir un puesto solo queda libre si ya no cabe (la misma cuenta que el guarda)',
     (select regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'v_post is null or exists \(select 1 from private\.cover_excess\(p_site, v_post\) o where o\.event_id = e\.id\)'
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_release'));
@@ -389,8 +392,25 @@ begin
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_arrival_tick')
     and (select (select count(*) from regexp_matches(p.prosrc, 'exception when others then\s*perform private\.server_error\(', 'g')) >= 2
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_alert_tick'));
-  r := pg_temp.t(r, 'R10 el reloj no espera por la fila de un puesto',
-    (select p.prosrc ~ 'for key share nowait' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_lock'));
+  -- R12. Las filas de puestos y sitios (C119)
+  v := pg_temp.toman('site_posts', 'update|no key update|share|key share', array['private.posts_lock']);
+  r := pg_temp.t(r, 'R12 C119 solo private.posts_lock toma la fila de un puesto' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.toman('sites', 'update|no key update|share|key share', array['private.site_rows_lock']);
+  r := pg_temp.t(r, 'R12 C119 solo private.site_rows_lock toma la fila de un sitio' || coalesce(' (' || v || ')', ''), v is null);
+  v := concat_ws(', ', pg_temp.toman('site_posts', 'update', '{}'), pg_temp.toman('sites', 'update', '{}'),
+                       pg_temp.toman('profiles', 'update', '{}'), pg_temp.toman('companies', 'update', '{}'));
+  r := pg_temp.t(r, 'R12 C119 nadie toma con "for update" un puesto, un sitio, una persona o una empresa: frenaría un SOS' || coalesce(' (' || nullif(v, '') || ')', ''), v = '');
+  r := pg_temp.t(r, 'R12 C119 las dos dueñas van en orden fijo y sin frenar al SOS; la del reloj, sin esperar',
+    (select (select count(*) from regexp_matches(p.prosrc, 'order by sp\.site_id, sp\.id for no key update', 'g')) = 2
+            and p.prosrc ~ 'if p_wait then\s*perform [^;]*for no key update;' and p.prosrc ~ 'for no key update nowait;'
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'posts_lock')
+    and (select p.prosrc ~ 'order by s\.id for no key update;' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'private' and p.proname = 'site_rows_lock')
+    and (select p.prosrc !~ '\mfor (no key update|key share|update|share)\M'
+                and (select count(*) from regexp_matches(p.prosrc, 'private\.posts_lock\(', 'g')) = 2
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'cover_lock'));
+  r := pg_temp.t(r, 'R12 C120 el reloj de los permisos temporales conserva sus cuatro pasos y su orden: candado sin esperar, fila de la asignación, ¿tiene el puesto?, ¿hay otro envío?, y al final quita',
+    (select pg_temp.pasos(p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'temp_assign_tick'));
   v := pg_temp.sobran('\mcover_arrived_apply\s*\(', array['private.cover_arrived_alerts', 'private.cover_alert_sync']);
   r := pg_temp.t(r, 'R10 la llegada de quien cubre tiene una sola dueña, y la usan el disparador y el reloj' || coalesce(' (' || v || ')', ''), v is null);
   create function private.zz_copia_camino(p_site uuid) returns void language plpgsql as $f$
@@ -400,6 +420,34 @@ begin
     end if;
   end $f$;
   r := pg_temp.t(r, 'S11 detecta a quien rechaza "ya va alguien en camino" por su cuenta', pg_temp.usan('CV001', array['private.shift_cover_do']) like '%zz_copia_camino%');
+
+  -- R12: funciones falsas, una por cada cosa que no puede pasar.
+  create function private.zz_toma_puesto(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.site_posts x where x.id = p for no key update skip locked; end $f$;
+  create function private.zz_toma_puesto_sql(p uuid) returns setof uuid language sql as $f$
+    select x.id from public.sites s join public.site_posts x on x.site_id = s.id where s.id = p for update of x $f$;
+  create function private.zz_toma_sitio(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.sites where id = p for key share nowait; end $f$;
+  create function private.zz_toma_persona(p uuid) returns void language plpgsql as $f$
+  begin perform 1 from public.profiles pr where pr.id = p for update; end $f$;
+  create function private.zz_toma_empresa(p uuid) returns void language plpgsql as $f$
+  declare c public.companies%rowtype;
+  begin for c in select * from public.companies k where k.id = p for update of k loop null; end loop; end $f$;
+  v := pg_temp.toman('site_posts', 'update|no key update|share|key share', array['private.posts_lock']);
+  r := pg_temp.t(r, 'S12 C119 detecta a quien toma un puesto por su cuenta, también "skip locked" y en una función sql  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_puesto, private.zz_toma_puesto_sql');
+  v := pg_temp.toman('sites', 'update|no key update|share|key share', array['private.site_rows_lock']);
+  r := pg_temp.t(r, 'S12 C119 detecta a quien toma un sitio por su cuenta  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_sitio');
+  v := pg_temp.toman('profiles', 'update', '{}') || ' / ' || pg_temp.toman('companies', 'update', '{}');
+  r := pg_temp.t(r, 'S12 C119 detecta el "for update" sobre una persona y sobre una empresa  [' || coalesce(v, 'nada') || ']', v = 'private.zz_toma_persona / private.zz_toma_empresa');
+  -- C120: sin cada paso, o con el candado después de la fila, la comprobación se pone en rojo.
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'temp_assign_tick';
+  r := pg_temp.t(r, 'S12 C120 detecta si al reloj le falta un paso, si el candado espera o si cambian de orden',
+    not pg_temp.pasos(replace(w, 'cover_lock(t.site_id, false)', 'cover_lock(t.site_id, true)'))
+    and not pg_temp.pasos(replace(w, 'for update skip locked', 'for update'))
+    and not pg_temp.pasos(replace(w, 'private.guard_post_held(t.guard_id, t.site_id)', 'private.otra_cosa(t.guard_id)'))
+    and not pg_temp.pasos(regexp_replace(w, 'if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;', ''))
+    and not pg_temp.pasos(regexp_replace(w, '(if not private\.cover_lock\(t\.site_id, false\) then\s*continue;\s*end if;)(.*?for update skip locked;)', '\2 \1'))
+    and not pg_temp.pasos(replace(w, 'if not exists (select 1 from public.guard_temp_assignments o', 'if not exists (select 1 from public.guard_sites o')));
 
   raise exception E'\nINFORME:%', r;
 end $$;
