@@ -32,8 +32,8 @@ module.exports = async (aud) => {
     await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
     t.entrar(yoGuarda.email); await dormir(5000); t.foto('249-t2-inicio');
     t.maestro(`
-- scrollUntilVisible: { element: "(?s).*Informe del pánico.*", timeout: 60000 }
-- tapOn: "(?s).*Informe del pánico.*"
+- scrollUntilVisible: { element: "(?s).*(Llenar el informe del guarda|Informe del pánico).*", timeout: 60000 }
+- tapOn: "(?s).*(Llenar el informe del guarda|Informe del pánico).*"
 - extendedWaitUntil: { visible: "Enviar informe", timeout: 30000 }
 - tapOn: "(?s).*Ej. un veh.*"
 - inputText: "Un hombre intento entrar por la garita"
