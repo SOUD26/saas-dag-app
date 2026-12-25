@@ -87,7 +87,17 @@ const callada = (puerto, detras) => new Promise((listo) => {
 });
 const conectar = (puerto) => { adb('reverse', '--remove-all'); if (puerto) adb('reverse', `tcp:${PUERTO}`, `tcp:${puerto}`); };
 const foto = (n) => fs.writeFileSync(path.join(CAPTURAS, `${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 }));
-const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, si ? 'enable' : 'disable'); await espera(si ? 6000 : 2500); };
+/** Quita o devuelve el internet del teléfono, y espera a que de verdad se haya ido o vuelto: al emulador a veces no le vuelve a la primera. */
+const internet = async (si) => {
+  const llega = () => { try { sh('toybox', 'nc', '-w', '5', 'saas-dag-vista.pages.dev', '443', '</dev/null'); return true; } catch { return false; } };
+  for (let vez = 0; vez < 4; vez++) {
+    sh('cmd', 'connectivity', 'airplane-mode', si ? 'disable' : 'enable');
+    for (let i = 0; i < 10; i++) { if (llega() === si) return; await espera(3000); }
+    sh('cmd', 'connectivity', 'airplane-mode', si ? 'enable' : 'disable');
+    await espera(3000);
+  }
+  throw new Error(`el emulador no ${si ? 'recuperó' : 'soltó'} el internet`);
+};
 
 (async () => {
   fs.mkdirSync(CAPTURAS, { recursive: true });
@@ -214,7 +224,10 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     const d = sh('dumpsys', 'package', NUESTRA);
     const pide = d.match(/requested permissions:\s*((?:\s+[\w.]+\s*\n)+)/)?.[1].trim().split(/\s+/) ?? [];
     exigir(pide.join() === 'android.permission.INTERNET', `permisos: ${pide}`);
-    exigir(!/ServiceRecord\{[^}]*com\.saasdag\.vista\//.test(sh('dumpsys', 'activity', 'services')), 'dejó un servicio corriendo');
+    // Android tarda unos segundos en apagar el proceso donde se dibujaba la página.
+    const sigue = () => /ServiceRecord\{[^}]*com\.saasdag\.vista\//.test(sh('dumpsys', 'activity', 'services'));
+    for (let i = 0; i < 20 && sigue(); i++) await espera(1000);
+    exigir(!sigue(), 'dejó un servicio corriendo');
     exigir(!sh('dumpsys', 'alarm').includes(NUESTRA), 'dejó una alarma programada');
   });
 
@@ -294,7 +307,7 @@ const internet = async (si) => { for (const q of ['wifi', 'data']) sh('svc', q, 
     abrir();
     await ver(FALLO);
     await internet(true);
-    for (let i = 0; i < 4 && pantalla().some((x) => x.texto.includes(FALLO)); i++) { await tocar('Reintentar'); await espera(8000); }
+    await tocar('Reintentar');
     await ver(SUENA, 90);
     foto('7-publicada');
   });
