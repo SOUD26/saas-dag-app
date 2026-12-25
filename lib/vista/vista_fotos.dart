@@ -70,6 +70,18 @@ class FotosVista {
     for (final p in {..._fotos.keys, ..._quiero.keys, ..._pidiendo.keys}.difference(personas)) {
       _soltar(p);
     }
+    _avisarFin();
+  }
+
+  Completer<void>? _fin;
+
+  /// Cuando ya no quede ninguna por llegar, con respuesta o sin ella.
+  Future<void> terminar() => _nadaPendiente ? Future.value() : (_fin ??= Completer<void>()).future;
+  bool get _nadaPendiente => _quiero.isEmpty && _pidiendo.isEmpty;
+  void _avisarFin() {
+    if (!_nadaPendiente) return;
+    _fin?.complete();
+    _fin = null;
   }
 
   void limpiar() {
@@ -90,6 +102,7 @@ class FotosVista {
       final persona = _quiero.keys.first;
       unawaited(_una(persona, _quiero.remove(persona)!));
     }
+    _avisarFin();
   }
 
   Future<void> _una(String persona, String ruta) async {

@@ -32,7 +32,7 @@ Ninguna nueva. Quién ve cada dato lo deciden las políticas de hoy, y la vista 
 | El guarda no tiene foto | Administrador y súper admin | "No tiene foto. Se sube en su ficha, en la app de siempre." |
 | El guarda no tiene foto | Supervisor | "No tiene foto. Pídale a la administración que la suba." |
 | La base no da la ficha de esa persona (cubre aquí un guarda de otro sitio, u otro supervisor) | Supervisor | "No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración." |
-| Lo mismo, algo que con los permisos de hoy no debería pasar | Administrador y súper admin | "No puede ver su foto: la base no le da la ficha de esta persona." |
+| Lo mismo, algo que con los permisos de hoy no debería pasar | Administrador y súper admin | "No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno." |
 | Siempre | Monitoreo | "A monitoreo no se le muestra la foto de los guardas. Si necesita confirmar quién es, pídala a la administración o al supervisor del sitio." |
 | Tiene foto anotada, pero el servidor contesta que el archivo no está | Administrador y súper admin | "Su foto ya no está guardada. Súbala otra vez en su ficha, en la app de siempre." Sin Reintentar |
 | Lo mismo | Supervisor | "Su foto ya no está guardada. Pídale a la administración que la suba otra vez." Sin Reintentar |
@@ -55,6 +55,7 @@ A monitoreo no se le pide la foto al servidor: pediría algo que siempre vuelve 
 `profiles` ya está en la lista; se agrega pedir `id, full_name, avatar_path` de quienes están de turno en el sitio abierto y de los autores de sus incidentes. A monitoreo no se le pide.
 
 - El tope de 25 s de la entrada cubre también la foto: hoy solo cubre `/rest/` y `/auth/`.
+- "Reintentar" dice "Actualizando…" hasta que terminen las fotos que se están pidiendo, hasta 25 segundos si el servidor no contesta. La actualización de cada minuto no las espera.
 - La foto se pide al abrir el sitio, dos a la vez, y una sola vez por ruta si llegó o si el archivo no está. La que no tuvo respuesta se vuelve a pedir con Reintentar y con cada actualización. Vive en la memoria de la página y se suelta al salir de la cuenta, al cambiar de empresa y al cerrar la vista.
 - **"No está" y "no contestó" son distintos.** Medido en staging: si el archivo no está o la persona no puede verlo, llega `400` con `error: not_found`. Con un permiso malo también llega un 404, pero con `error: Bucket not found`. Solo `not_found` cuenta como "no está"; todo lo demás es "no contestó" y se reintenta.
 - **La copia del navegador.** La vista no guarda la foto, pero el navegador sí puede: medido en staging, llega con `private, max-age` igual a lo que le queda al permiso de entrada (5 minutos en staging). En ese rato la copia puede seguir en ese teléfono aunque la persona salga. Se acepta: es de quien ya podía verla, y la app de siempre la pide por el mismo servicio.

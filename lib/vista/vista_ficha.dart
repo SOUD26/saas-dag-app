@@ -51,7 +51,7 @@ String? avisoDeFoto(VistaEstado e, GuardaVista g) {
   if (p == null) {
     return supervisor
         ? 'No puede ver su foto: no es un guarda asignado a sus sitios. Pídala a la administración.'
-        : 'No puede ver su foto: la base no le da la ficha de esta persona.';
+        : 'No puede ver su foto: la base no le da la ficha de esta persona. Búsquela en Personal, en la app de siempre. Si no aparece ahí, no es de esta empresa: revise quién la puso de turno.';
   }
   final otraVez = supervisor ? 'Pídale a la administración que la suba otra vez.' : 'Súbala otra vez en su ficha, en la app de siempre.';
   if (p.foto == null) {

@@ -406,7 +406,11 @@ class VistaEstado extends ChangeNotifier {
     }
   }
 
-  Future<void> reintentarFicha() => _cargarFicha();
+  /// Quien toca Reintentar espera también a las fotos; la actualización de cada minuto, no.
+  Future<void> reintentarFicha() async {
+    await _cargarFicha();
+    await fotos.terminar();
+  }
 
   void ponerMapaCompleto(bool v) {
     mapaCompleto = v;

@@ -7,6 +7,7 @@ import 'package:saas_dag_app/supabase.dart' show kHistoryRows;
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
+import 'package:saas_dag_app/vista/vista_ficha.dart';
 import 'package:saas_dag_app/vista/vista_piezas.dart';
 
 import '../support/layout_check.dart';
@@ -23,10 +24,13 @@ void main() {
   final ahora = DateTime.now();
   DateTime hace(Duration d) => ahora.subtract(d);
 
-  /// La sesión pide su propia ficha por la misma ruta: esa trae el rol.
+  /// La sesión pide su propia ficha por la misma ruta: esa trae el rol. Como el servidor, solo da las fichas de quien se le pide.
   void fichas(List<Map<String, dynamic>> filas) {
     final propia = Nube.respuestas['profiles'];
-    Nube.respuestas['profiles'] = (http.Request q) => '${q.url.queryParameters['select']}'.contains('avatar_path') ? filas : propia;
+    Nube.respuestas['profiles'] = (http.Request q) {
+      final p = q.url.queryParameters;
+      return '${p['select']}'.contains('avatar_path') ? [for (final f in filas) if (p['id']!.contains('${f['id']}')) f] : propia;
+    };
   }
 
   void sitio(String rol, {List<Map<String, dynamic>>? deTurno}) => contestar(rol: rol, sitios: [
@@ -40,8 +44,7 @@ void main() {
 
   Future<VistaEstado> abrir(WidgetTester t, {String? guarda = ana, Size tamano = const Size(1280, 2400)}) async {
     final e = await entrarVista(t, tamano: tamano);
-    unawaited(e.elegir('s'));
-    await asentar(t);
+    await asentarHasta(t, e.elegir('s'));
     if (guarda != null) e.elegirGuarda(guarda);
     await asentar(t);
     return e;
@@ -165,6 +168,139 @@ void main() {
       await cerrarVista(t, e);
     });
   }
+
+  group('con cuatro de turno', () {
+    const dina = '1b2c3d4e-0000-4000-8000-00000000000d';
+    const todos = [(ana, 'Ana', 3), (beto, 'Beto', 4), (caro, 'Caro', 5), (dina, 'Dina', 6)];
+    String ruta(String id) => 'avatars/$id/uno.png';
+    void cuatro() {
+      sitio('company_admin',
+          deTurno: [for (final (id, nombre, _) in todos) Respuesta.guarda(id, nombre, 'Puesto de $nombre', hace(const Duration(hours: 2)))]);
+      fichas([for (final (id, nombre, _) in todos) Respuesta.ficha(id, nombre, foto: '$id/uno.png')]);
+      for (final (id, _, ancho) in todos) {
+        Nube.respuestas[ruta(id)] = Nube.fotoDe(ancho);
+      }
+    }
+
+    /// El ancho de la foto que se ve junto a esa persona. Nulo: la figura lisa.
+    int? junto(WidgetTester t, String id) {
+      final i = find.descendant(of: find.byWidgetPredicate((w) => w is RetratoDe && w.guarda.id == id), matching: find.byType(RawImage));
+      return i.evaluate().isEmpty ? null : t.widget<RawImage>(i).image?.width;
+    }
+
+    testWidgets('F2 cada quien con su foto, y se piden de dos en dos hasta la última', (t) async {
+      cuatro();
+      final sueltas = {for (final (id, _, _) in todos) id: Completer<Object?>()};
+      for (final (id, _, _) in todos) {
+        Nube.respuestas[ruta(id)] = (http.Request _) => sueltas[id]!.future;
+      }
+      List<String> pedidas() => [for (final (id, _, _) in todos) if (Nube.veces(ruta(id)) > 0) id];
+      final e = await abrir(t, guarda: null);
+      expect(pedidas(), [ana, beto]);
+      sueltas[beto]!.complete(Nube.fotoDe(4));
+      await asentar(t);
+      expect(pedidas(), [ana, beto, caro]);
+      expect((junto(t, ana), junto(t, beto)), (null, 4));
+      for (final (id, _, ancho) in todos) {
+        if (id != beto) sueltas[id]!.complete(Nube.fotoDe(ancho));
+      }
+      await asentar(t);
+      for (final (id, nombre, ancho) in todos) {
+        expect(junto(t, id), ancho, reason: '$nombre en la lista');
+      }
+      for (final (id, nombre, ancho) in todos) {
+        e.elegirGuarda(id);
+        await asentar(t);
+        expect(junto(t, id), ancho, reason: 'la ficha de $nombre');
+        expect(Nube.veces(ruta(id)), 1);
+      }
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('F5 la franja dice de quién falta la foto, o cuántas; la ficha de cada uno, solo la suya', (t) async {
+      cuatro();
+      Nube.respuestas[ruta(beto)] = http.Response('<html>', 502);
+      final e = await abrir(t, guarda: null);
+      expect(loEscrito(t), contains('No se pudo actualizar: la foto de Beto.'));
+      e.elegirGuarda(ana);
+      await asentar(t);
+      expect(find.text('Reintentar'), findsNothing);
+      e.elegirGuarda(beto);
+      await asentar(t);
+      expect(loEscrito(t), contains('No se pudo actualizar: la foto.'));
+      Nube.respuestas['avatars/$dina/dos.png'] = http.Response('<html>', 502);
+      fichas([
+        for (final (id, nombre, _) in todos) Respuesta.ficha(id, nombre, foto: id == dina ? '$id/dos.png' : '$id/uno.png'),
+      ]);
+      e.elegirGuarda(null);
+      await e.cargarYa(t);
+      expect(loEscrito(t), contains('No se pudo actualizar: 2 fotos.'));
+      expect(junto(t, dina), 6, reason: 'cambió su foto y la nueva no contesta: sigue la que se veía');
+      await cerrarVista(t, e);
+    });
+  });
+
+  testWidgets('F4b de quien acaba de entrar de turno no se afirma nada hasta que la base conteste', (t) async {
+    sitio('supervisor');
+    fichas([Respuesta.ficha(ana, 'Ana')]);
+    final e = await abrir(t);
+    sitio('supervisor', deTurno: [
+      Respuesta.guarda(ana, 'Ana', 'Garita', hace(const Duration(hours: 2))),
+      Respuesta.guarda(beto, 'Beto', 'Portón', hace(Duration.zero)),
+    ]);
+    final tarde = Completer<Object?>();
+    Nube.respuestas['profiles'] = (http.Request _) => tarde.future;
+    unawaited(e.cargar());
+    await asentar(t);
+    e.elegirGuarda(beto);
+    await asentar(t);
+    expect(loEscrito(t), contains('Beto'));
+    soloDice(t, null);
+    tarde.complete([Respuesta.ficha(ana, 'Ana'), Respuesta.ficha(beto, 'Beto')]);
+    await asentar(t);
+    soloDice(t, 'No tiene foto. Pídale a la administración que la suba.');
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('F5 Reintentar dice "Actualizando…" hasta que la foto termine; la actualización de cada minuto no la espera', (t) async {
+    sitio('company_admin');
+    fichas([Respuesta.ficha(ana, 'Ana', foto: '$ana/uno.png')]);
+    Nube.respuestas[fotoAna] = http.Response('<html>', 502);
+    final e = await abrir(t);
+    var tarde = Completer<Object?>();
+    Nube.respuestas[fotoAna] = (http.Request _) => tarde.future;
+    await t.tap(find.text('Reintentar'));
+    await asentar(t);
+    await t.pump(const Duration(seconds: 10));
+    expect((find.text('Actualizando…').evaluate().length, find.text('Reintentar').evaluate().length), (1, 0));
+    var lista = false;
+    unawaited(e.cargar().then((_) => lista = true));
+    await asentar(t);
+    expect(lista, isTrue);
+    expect(find.text('Actualizando…'), findsOneWidget);
+    // Si otra vez no contesta, se puede volver a tocar.
+    await t.pump(const Duration(seconds: 26));
+    await asentar(t);
+    expect(find.text('Reintentar'), findsOneWidget);
+    tarde = Completer<Object?>();
+    await t.tap(find.text('Reintentar'));
+    await asentar(t);
+    expect(find.text('Actualizando…'), findsOneWidget);
+    tarde.complete(Nube.foto);
+    await asentar(t);
+    expect((find.text('Actualizando…').evaluate().length, foto().evaluate().length), (0, 1));
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('El lector de pantalla lee el título de una parte solo, sin lo que trae debajo', (t) async {
+    final voz = t.ensureSemantics();
+    sitio('company_admin');
+    final e = await abrir(t);
+    const titulo = 'Incidentes que reportó en este sitio, últimos 30 días';
+    expect(t.getSemantics(find.text(titulo)).label, titulo);
+    await cerrarVista(t, e);
+    voz.dispose();
+  });
 
   testWidgets('F5 si no cargan las fichas no se afirma que no tiene foto, y lo ya visto se conserva', (t) async {
     sitio('company_admin');
@@ -377,8 +513,6 @@ void main() {
 
 extension on VistaEstado {
   Future<void> cargarYa(WidgetTester t) async {
-    unawaited(cargar());
-    await asentar(t);
-    await asentar(t);
+    await asentarHasta(t, cargar());
   }
 }
