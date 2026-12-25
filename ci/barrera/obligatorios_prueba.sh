@@ -212,7 +212,7 @@ jobs:
           [ "$PARTES" = success ] || { echo "no pasó ($PARTES)"; exit 1; }
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
-caso "Dos trabajos más atrás hay un continue-on-error: frena" 1 "sale verde igual" <<'YML'
+caso "Dos trabajos más atrás hay un continue-on-error: frena" 1 "No se acepta una cadena" <<'YML'
 on: pull_request
 jobs:
   previo: { runs-on: ubuntu-latest, needs: antes, steps: [{ run: "true" }] }
@@ -227,7 +227,7 @@ jobs:
           [ "$PARTES" = success ] || { echo "no pasó ($PARTES)"; exit 1; }
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
-caso "El de en medio corre aunque falle el anterior: frena" 1 "corre aunque" <<'YML'
+caso "El de en medio corre aunque falle el anterior: frena" 1 "No se acepta una cadena" <<'YML'
 on: pull_request
 jobs:
   previo: { runs-on: ubuntu-latest, needs: antes, if: "${{ !cancelled() }}", steps: [{ run: "true" }] }
@@ -242,7 +242,22 @@ jobs:
           [ "$PARTES" = success ] || { echo "no pasó ($PARTES)"; exit 1; }
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
-caso "El de en medio se salta si falla el anterior: pasa" 0 "Chequeos obligatorios OK" <<'YML'
+caso "El de en medio corre siempre con success() || true: frena" 1 "No se acepta una cadena" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, needs: antes, if: "${{ success() || true }}", steps: [{ run: "true" }] }
+  antes: { runs-on: ubuntu-latest, steps: [{ run: "false" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó ($PARTES)"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "Una cadena normal, aunque el de en medio se salte si falla el anterior: frena" 1 "No se acepta una cadena" <<'YML'
 on: pull_request
 jobs:
   previo: { runs-on: ubuntu-latest, needs: antes, steps: [{ run: "true" }] }

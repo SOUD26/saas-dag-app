@@ -32,7 +32,7 @@ PASOS_PERMITIDOS = {
 }
 # Un chequeo obligatorio puede depender de un trabajo que no lo es solo si toda falla de ese trabajo llega hasta él:
 #   1. el obligatorio corre SIEMPRE y su primer paso se cae cuando el otro no pasó, escrito de una sola forma (`exige_que_pase`);
-#   2. el otro trabajo, y los trabajos de los que ese dependa, no se tragan sus fallas (`por_que_no_llega`).
+#   2. el otro trabajo no se traga sus fallas ni depende a su vez de otro (`por_que_no_llega`): no hay cadena que revisar.
 SIEMPRE = "${{ always() }}"
 # Lo único que puede traer ese trabajo y ese primer paso. Todo lo demás (otro intérprete, contenedor, variables del trabajo…)
 # puede hacer que la orden no corra o no se caiga, así que se rechaza sin tener que adivinar cada truco.
@@ -115,20 +115,14 @@ def exige_que_pase(trabajo, necesita, flujo):
                 and re.fullmatch(r'\[ "\$' + var + r'" = success \] \|\| \{ ' + dentro + r"; exit 1; \}", str(pasos[0].get("run", "")).strip()))
 
 
-def por_que_no_llega(clave, flujo, vistos=()):
-    """Por qué una falla de `clave`, o de algo de lo que depende, podría no verse en el resultado de `clave`."""
+def por_que_no_llega(clave, flujo):
+    """Por qué una falla de `clave`, el trabajo del que depende un obligatorio, podría no verse en su resultado."""
     trabajo = (flujo.get("jobs") or {}).get(clave)
-    if clave in vistos:
-        return []
     if not isinstance(trabajo, dict) or "uses" in trabajo:
         return [f"`{clave}` no existe o llama a otro flujo: no se puede ver si sus fallas salen en rojo."]
     motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo)]
-    # Sin always(), failure() o cancelled(), si falla uno de los que necesita, este se salta y su resultado ya no es "success".
-    corre_igual = re.search(r"\b(always|failure|cancelled)\s*\(", str(trabajo.get("if", "")), re.I)
-    for n in como_lista(trabajo.get("needs")):
-        if corre_igual and not exige_que_pase(trabajo, n, flujo):
-            motivos.append(f"`{clave}` corre aunque `{n}` falle, y no se cae con él.")
-        motivos += por_que_no_llega(n, flujo, (*vistos, clave))
+    if "needs" in trabajo:
+        motivos.append(f"`{clave}`, que a su vez depende de otro (`needs`). No se acepta una cadena: el de en medio puede correr aunque falle el anterior y tapar esa falla. Quítale `needs`.")
     return motivos
 
 
