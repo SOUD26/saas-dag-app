@@ -2,14 +2,18 @@
 # Réplica local de la base + TODAS las pruebas SQL. Variable PGURL: base de administración, p. ej.
 #   postgresql://postgres:prueba@localhost:5432/postgres
 # Crea la base desde cero, aplica las migraciones en orden (queda como molde "replica_molde") y corre cada prueba de
-# supabase/tests/*.sql en una copia nueva del molde ("replica_pruebas").
+# supabase/tests (cuáles: repartir.py) en una copia nueva del molde ("replica_pruebas").
 # Una prueba pasa si termina con su INFORME, sin ninguna línea con "FALLA" y con al menos una línea "ok".
 # Una línea "PENDIENTE (ref)" es una falla real ya conocida: no rompe el chequeo y se cuenta en el resumen.
 # Las pruebas de supabase/tests/replica/omitidas.txt se saltan (con el motivo) y se anotan en el resumen.
+# PARTE=2/3 corre solo esa parte (en GitHub van tres a la vez, cada una con su base); sin PARTE, todas.
+# ANOTAR=<archivo> guarda qué corrió y cómo le fue, para el trabajo final.
 set -u
 PGURL="${PGURL:?falta PGURL}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"; RAIZ="$AQUI/../../.."
 BASE="${PGURL%/*}"; DB="$BASE/replica_pruebas"
+if [ -n "${PARTE:-}" ]; then PRUEBAS="$(python3 "$AQUI/repartir.py" parte "$PARTE")" || exit 2; else PRUEBAS="$(python3 "$AQUI/repartir.py" lista)" || exit 2; fi
+[ -n "${ANOTAR:-}" ] && : > "$ANOTAR"
 psql "$PGURL" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists replica_pruebas" -c "create database replica_pruebas" || exit 2
 q() { psql "$DB" -v ON_ERROR_STOP=1 -q "$@"; }
 q -f "$AQUI/stubs.sql" >/dev/null || { echo "ERROR: no se pudo preparar la réplica"; exit 2; }
@@ -41,43 +45,37 @@ nueva() {
 TOPE_PRUEBA_S="${TOPE_PRUEBA_S:-1200}"
 cortar() { psql "$PGURL" -qAt -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'replica_pruebas' and pid <> pg_backend_pid()" >/dev/null 2>&1; sleep 2; }
 fallas=0; pasan=0; omitidas=0; pendientes=0
-for t in "$RAIZ"/supabase/tests/*.sql; do
-  n="$(basename "$t")"
-  if grep -q "^$n" "$AQUI/omitidas.txt" 2>/dev/null; then echo "OMITIDA $n ($(grep -m1 "^$n" "$AQUI/omitidas.txt" | cut -d' ' -f2-))"; omitidas=$((omitidas+1)); continue; fi
+# Una prueba terminó: se dice en pantalla y se anota (nombre, segundos, cómo) para que el trabajo final compruebe que
+# corrieron todas, una sola vez (repartir.py revisar).
+termina() { [ -n "${ANOTAR:-}" ] && printf '%s\t%s\t%s\n' "$t" "$seg" "$1" >> "$ANOTAR"
+  case "$1" in PASA) pasan=$((pasan+1));; OMITIDA) omitidas=$((omitidas+1));; *) fallas=$((fallas+1));; esac; }
+# Las .sql se deshacen solas; las de dos_conexiones/ usan dos conexiones a la vez y guardan datos de verdad en su copia.
+for t in $PRUEBAS; do
+  seg=0; f="$RAIZ/supabase/tests/$t"
+  if grep -q "^$t" "$AQUI/omitidas.txt" 2>/dev/null; then echo "OMITIDA $t ($(grep -m1 "^$t" "$AQUI/omitidas.txt" | cut -d' ' -f2-))"; termina OMITIDA; continue; fi
   nueva; s0=$(date +%s)
-  out="$(timeout "$TOPE_PRUEBA_S" psql "$DB" -q -f "$t" 2>&1)"; rc=$?; seg=$(( $(date +%s) - s0 ))
-  if [ "$rc" -eq 124 ]; then
-    cortar; echo "FALLA   $n: pasó del tope de $TOPE_PRUEBA_S s y se cortó"; fallas=$((fallas+1)); continue
-  fi
-  if echo "$out" | grep -qE "INFORME|RESULTADO" && ! echo "$out" | grep -q "FALL" && echo "$out" | grep -qE ": ok|ok$"; then
+  case "$t" in
+    *.sql) out="$(timeout "$TOPE_PRUEBA_S" psql "$DB" -q -f "$f" 2>&1)";;
+    *)     out="$(DB="$DB" timeout "$TOPE_PRUEBA_S" bash "$f" "$DB" 2>&1)";;
+  esac; rc=$?; seg=$(( $(date +%s) - s0 ))
+  if [ "$rc" -eq 124 ]; then cortar; echo "FALLA   $t: pasó del tope de $TOPE_PRUEBA_S s y se cortó"; termina FALLA; continue; fi
+  bien=no
+  case "$t" in
+    replica/cruce_a_la_vez.sh) [ "$rc" -eq 0 ] && bien=si;;  # este dice cómo le fue con su salida, no con un INFORME
+    *) echo "$out" | grep -qE "INFORME|RESULTADO" && ! echo "$out" | grep -q "FALL" && echo "$out" | grep -qE ": ok|ok$" && bien=si;;
+  esac
+  if [ "$bien" = si ]; then
     np="$(echo "$out" | grep -c 'PENDIENTE (')"; pendientes=$((pendientes+np))
-    echo "PASA    $n ($(echo "$out" | grep -cE ': ok|ok$') ok, $seg s$( [ "$np" -gt 0 ] && echo ", $np pendientes conocidas"))"; pasan=$((pasan+1))
+    echo "PASA    $t ($(echo "$out" | grep -cE ': ok|ok$') ok, $seg s$( [ "$np" -gt 0 ] && echo ", $np pendientes conocidas"))"; termina PASA
   else
-    echo "FALLA   $n"; echo "$out" | grep -v "^CONTEXT" | head -8 | sed 's/^/   /'; fallas=$((fallas+1))
+    echo "FALLA   $t"; echo "$out" | grep -v "^CONTEXT" | head -8 | sed 's/^/   /'; termina FALLA
   fi
 done
-# Pruebas con dos conexiones a la vez (supabase/tests/dos_conexiones/*.sh). Guardan datos de verdad en esta réplica, por
-# eso van al final, cuando las pruebas .sql (que se deshacen solas) ya terminaron. Mismo criterio para pasar.
-for t in "$RAIZ"/supabase/tests/dos_conexiones/*.sh; do
-  [ -e "$t" ] || continue
-  n="dos_conexiones/$(basename "$t")"
-  nueva
-  out="$(timeout "$TOPE_PRUEBA_S" bash "$t" "$DB" 2>&1)"; rc=$?
-  if [ "$rc" -eq 124 ]; then cortar; echo "FALLA   $n: pasó del tope de $TOPE_PRUEBA_S s y se cortó"; fallas=$((fallas+1)); continue; fi
-  if echo "$out" | grep -q "INFORME" && ! echo "$out" | grep -q "FALL" && echo "$out" | grep -qE ": ok|ok$"; then
-    echo "PASA    $n ($(echo "$out" | grep -cE ': ok|ok$') ok)"; pasan=$((pasan+1))
-  else
-    echo "FALLA   $n"; echo "$out" | head -8 | sed 's/^/   /'; fallas=$((fallas+1))
-  fi
-done
-# Pruebas que necesitan dos conexiones a la vez (PR 218: cruce de puestos).
-nueva
-if DB="$DB" timeout "$TOPE_PRUEBA_S" bash "$AQUI/cruce_a_la_vez.sh"; then pasan=$((pasan+1)); else echo "FALLA   cruce_a_la_vez.sh (falló o pasó del tope de $TOPE_PRUEBA_S s)"; cortar; fallas=$((fallas+1)); fi
 # Vigilancia de la causa de arriba: si la limpieza automática tocó alguna copia de la réplica durante las pruebas, es FALLA.
 nueva
 if [ -z "$auto" ]; then echo "PASA    réplica sin limpieza automática a mitad de prueba"; pasan=$((pasan+1))
 else echo "FALLA   la limpieza automática tocó tablas de la réplica durante las pruebas:$auto"; fallas=$((fallas+1)); fi
 echo "RESUMEN: pasan=$pasan fallan=$fallas omitidas=$omitidas pendientes_conocidas=$pendientes"
 # Las PENDIENTE son fallas reales ya conocidas (con referencia en la prueba); se listan para que no se olviden.
-[ "$pendientes" -gt 0 ] && for t in "$RAIZ"/supabase/tests/*.sql; do grep -l "pg_temp.pend(" "$t" >/dev/null 2>&1 && echo "  ver PENDIENTE en $(basename "$t")"; done
+[ "$pendientes" -gt 0 ] && for t in $PRUEBAS; do case "$t" in *.sql) t="$RAIZ/supabase/tests/$t";; *) continue;; esac; grep -l "pg_temp.pend(" "$t" >/dev/null 2>&1 && echo "  ver PENDIENTE en $(basename "$t")"; done
 [ "$fallas" -eq 0 ]
