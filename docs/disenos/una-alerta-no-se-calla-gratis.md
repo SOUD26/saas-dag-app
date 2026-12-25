@@ -63,9 +63,9 @@ Todas las filas las contesta una sola función, `private.alert_commit`, con tres
 - **La llamada que confirma no es correr una hora:** repetirla sube un paso y calla hasta la hora nueva.
 - **El botón "Me atraso"** sale junto a "No puedo llegar" a quien va a cubrir, guarda, supervisor o administrador. Hoy no existe y solo corre la hora quien manda gente. Sale por la misma cola del teléfono, con su id y la hora del toque, y repetirlo no hace nada. Sin señal, la pantalla dice que el aviso no ha salido y que vale la hora de antes. Si entra cuando la alerta ya volvió a sonar, no la calla: queda en el caso como pedido para quien decide. Si entra cuando ya mandaron a otro, no cuenta y se le dice.
 
-**Si llega después de que le dijeron "Ya no vaya".** Lo preguntó Isaac y está decidido (24 dic, `cmsg_01TX43QbsF339eUqDUfQV4WuQLq5HBcyYBWYTGPm4L1CmR`; contrato de turnos, P4). **Este PR no lo cambia; lo cambia el PR 224**, y lo decide la única puerta de entrada al puesto de ese diseño, `private.post_enter`.
+**Si llega después de que le dijeron "Ya no vaya".** Lo preguntó Isaac y está decidido (24 dic, `cmsg_01TX43QbsF339eUqDUfQV4WuQLq5HBcyYBWYTGPm4L1CmR`; contrato de turnos, P4). **Este PR no lo cambia; lo cambia la etapa 2 del PR 224**, que tiene su propio diseño, y lo decide `private.post_may_enter`.
 
-| | Hoy, y con este PR | Con la regla P4 del PR 224 |
+| | Hoy, y con este PR | Con la regla P4 (etapa 2 del 224) |
 |---|---|---|
 | El puesto ya tiene guarda | "Llegué" no se le acepta como cobertura. Si aun así recibe el puesto, `public.record_handover` y `private.submit_handover_do` no miran que le dijeron "Ya no vaya", y `private.handover_displace` saca al que estaba | No entra. Lee "Garita ya la tiene [Persona B]. Llame a su supervisor" |
 | El puesto sigue vacío | Lo mismo: si lo recibe, nadie mira que le dijeron "Ya no vaya" | Entra si su GPS o el QR lo confirma ahí. A [Persona B], que venía, le sale "Ya no vaya", y el supervisor ve que cubrió [Persona A] |
