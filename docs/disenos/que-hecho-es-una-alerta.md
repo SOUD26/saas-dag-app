@@ -176,6 +176,8 @@ No se ve en pantalla. Las cinco reglas tienen los mismos destinatarios (supervis
 | `lib/screens/admin/alert_views.dart` | los títulos que deciden supervisor sin actividad, "Dijo que cubría", a quién llamar y la conversación con quien entregó | `kind` del servidor, con la procedencia donde hoy se mira |
 | `lib/screens/sites/case_panel.dart` | los tres títulos de registro no aceptado | `phone_grant` del servidor |
 
+## Cómo salió esta lista y qué sigue nombrando un título
+
 **Cómo salió esta lista: por dos caminos.** El primero busca la palabra "title" en el cuerpo de las 758 funciones de la base, con el PR 225 puesto. El segundo le cambia el nombre a la columna en una base local y revisa todas las sentencias de cada función contra esa base (`plpgsql_check`, y volver a crear las que son solo SQL): dice cuáles se rompen aunque ninguna prueba pase por ahí. Es más completo que ejecutarlas, porque ejecutar solo recorre un camino de cada una.
 
 - El segundo encuentra 95 funciones y el primero las mismas 95. Ninguna aparece solo al cambiar el nombre.
@@ -250,7 +252,7 @@ Ninguno nuevo y ninguno cambia. Administrador, supervisor, monitoreo y guarda le
 | C11 | Antes y después | Una persona cerró "Puesto sin guarda" y el puesto sigue vacío, o alguien volvió a tenerlo y se fue, antes y después del plazo: sale lo mismo que en la base de hoy | `supabase/tests/hecho_antes_y_despues.sql` |
 | C12 | Antes y después | El informe del guarda nombra un pánico suyo viejo, uno reciente ya cerrado, uno abierto, o ninguno: sale lo mismo que en la base de hoy | `supabase/tests/hecho_antes_y_despues.sql` |
 | C13 | Antes y después | La app del guarda se durmió otra vez, y otro punto de la misma ronda se escaneó fuera del sitio, con la alerta abierta y con la cerrada: el detalle queda igual que en la base de hoy | `supabase/tests/hecho_antes_y_despues.sql` |
-| C14 | Antes y después | Dos envíos a la vez del mismo aviso: queda una alerta y no se pierde ninguna línea del detalle | `supabase/tests/hecho_de_la_alerta.sql` |
+| C14 | Antes y después | Dos envíos a la vez del mismo aviso: queda una alerta y no se pierde ninguna línea del detalle | `supabase/tests/dos_conexiones/mismo_aviso_a_la_vez.sh` |
 | C15 | Cambia | La naranja del puesto pasa a "Puesto sin guarda" al juntarse la roja: cambia el hecho a la vez que el título | `supabase/tests/hecho_de_la_alerta.sql` |
 | C16 | Cambia | El guarda se va y el caso abierto pasa a "Puesto sin guarda"; vuelve, y pasa a "El relevo no llegó": el hecho sigue al título en los dos pasos | `supabase/tests/hecho_de_la_alerta.sql` |
 | C17 | Cambia | La foto pedida pasa a "sin respuesta" o a "no pudo tomarla": cambia el hecho | `supabase/tests/hecho_de_la_alerta.sql` |
@@ -277,6 +279,6 @@ Ninguno nuevo y ninguno cambia. Administrador, supervisor, monitoreo y guarda le
 | C38 | App ya instalada | El guarda con la app anterior manda lo que tenía guardado sin señal: entra igual, porque ninguna función cambia de nombre ni de datos | `supabase/tests/hecho_antes_y_despues.sql` |
 | C39 | Permisos | Administrador, supervisor, monitoreo y guarda, cada uno con su sesión y no como dueño de la base, abren sus alertas: la tarjeta carga con el dato y ninguna contesta "permiso denegado" | `supabase/tests/hecho_de_la_alerta.sql` |
 | C40 | Ya guardadas | Una alerta guardada, abierta o cerrada, contestaría distinto con el dato nuevo fuera de los seis cruces: la migración se detiene entera y dice cuál y en qué pregunta; no queda nada a medias | `supabase/tests/hecho_de_la_alerta.sql` |
-| C41 | Ya guardadas | La tabla está ocupada al publicar: la migración la suelta y vuelve a intentar; un pánico que entra entre un intento y otro se guarda sin esperar | `supabase/tests/hecho_de_la_alerta.sql` |
+| C41 | Ya guardadas | La tabla está ocupada al publicar: la migración la suelta y vuelve a intentar; un pánico que entra entre un intento y otro se guarda sin esperar | `supabase/tests/dos_conexiones/hecho_con_la_tabla_ocupada.sh` |
 | C42 | Copia de pruebas | La copia sin datos personales conserva el hecho de cada alerta y no se detiene por una columna sin clasificar | `supabase/tests/una_regla_un_dueno.sql` |
 | C43 | Permisos | Nadie con sesión puede crear una alerta directo ni cambiarle el hecho; una empresa no ve el de otra | `supabase/tests/hecho_de_la_alerta.sql` |
