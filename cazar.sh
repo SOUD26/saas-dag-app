@@ -2,6 +2,7 @@
 # TEMPORAL: repite C29 y C30 para ver con qué error dejan de esperar. Se borra antes de fusionar.
 set -u; A=supabase/tests/replica
 sed '/^# Las .sql se deshacen solas/,$d' $A/correr_todo.sh > $A/zz_molde.sh; echo 'nueva; echo molde listo' >> $A/zz_molde.sh
+sed -i 's#^NO_SON_PRUEBAS = {#NO_SON_PRUEBAS = { "replica/zz_molde.sh",#' $A/repartir.py
 bash $A/zz_molde.sh || exit 1
 DB="${PGURL%/*}/replica_pruebas"
 sed '/^# ── C31/,/^# ── C34/d' supabase/tests/dos_conexiones/numero_ocupado.sh | sed '/^nueva; ocupa 2/,/^t "C34 el reloj/d' > supabase/tests/dos_conexiones/zz_n.sh
