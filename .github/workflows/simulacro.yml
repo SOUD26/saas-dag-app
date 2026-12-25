@@ -118,6 +118,15 @@ jobs:
           nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
           for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
 
+      # Solo lectura y de fondo: qué se agota en la base mientras corre la prueba. Queda junto a las capturas.
+      - name: Medir la base mientras corre
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: |
+          mkdir -p "$E2E_OUT"
+          nohup bash ci/staging-medir.sh "$E2E_OUT/base-durante-la-prueba.txt" > /dev/null 2>&1 &
+
       - name: Correr el simulacro
         timeout-minutes: 40
         working-directory: e2e
