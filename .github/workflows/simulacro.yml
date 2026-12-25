@@ -125,7 +125,8 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
         run: |
           mkdir -p "$E2E_OUT"
-          nohup bash ci/staging-medir.sh "$E2E_OUT/base-durante-la-prueba.txt" > /dev/null 2>&1 &
+          setsid nohup bash ci/staging-medir.sh "$E2E_OUT/base-durante-la-prueba.txt" > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/medir.pid"
 
       - name: Correr el simulacro
         timeout-minutes: 40
@@ -141,6 +142,11 @@ jobs:
         run: node fase-nueva.js
 
       # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      # Con todo su grupo (el guion, psql): así el archivo ya no cambia mientras se sube.
+      - name: Parar la medición
+        if: always() && steps.fila.outcome == 'success'
+        run: kill -- "-$(cat "$RUNNER_TEMP/medir.pid")" || echo "La medición ya había terminado"
+
       - name: Apagar los relojes del staging
         if: always() && steps.fila.outcome == 'success'
         env:

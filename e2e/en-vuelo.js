@@ -26,24 +26,47 @@ function foto(pedidas, ahora) {
 
 function vigilar(p) {
   const esperan = new Map();
+  const g = { role: p.role, esperan, abierta: true, max: { total: 0, abandonadas: 0, vieja: 0 } };
   const cuenta = (r) => new URL(r.url()).pathname.startsWith('/rest/v1/') && r.method() !== 'OPTIONS';
-  p.page.on('request', (r) => { if (cuenta(r)) esperan.set(r, { url: r.url(), desde: Date.now() }); });
-  for (const fin of ['requestfinished', 'requestfailed']) p.page.on(fin, (r) => esperan.delete(r));
-  paginas.push({ role: p.role, esperan, max: { total: 0, abandonadas: 0, vieja: 0 } });
+  // Al recargar o cerrar, el navegador suelta las consultas sin avisar que terminaron: hay que vaciar la cuenta a mano, o las
+  // viejas se contarían para siempre. Se vacía cuando la página nueva reemplaza a la vieja; un cambio de ruta dentro de la app
+  // (sin petición de navegación) no suelta nada.
+  let recarga = null;
+  p.page.on('request', (r) => {
+    if (r.isNavigationRequest() && r.frame() === p.page.mainFrame()) recarga = r;
+    else if (cuenta(r)) esperan.set(r, { url: r.url(), desde: Date.now() });
+  });
+  p.page.on('framenavigated', (f) => { if (recarga && f === p.page.mainFrame()) { esperan.clear(); recarga = null; } });
+  p.page.on('requestfinished', (r) => esperan.delete(r));
+  p.page.on('requestfailed', (r) => { esperan.delete(r); if (r === recarga) recarga = null; });
+  p.page.on('close', () => { esperan.clear(); g.abierta = false; });
+  paginas.push(g);
   if (reloj) return;
-  fs.mkdirSync(OUT, { recursive: true });
   reloj = setInterval(anotar, 15000);
   reloj.unref(); // no mantiene viva la prueba
 }
 
+// Corre dentro de un reloj: un error aquí tumbaría la prueba entera. Si no se puede escribir, se dice y se sigue midiendo.
+let sinAnotar = null;
 function anotar() {
   const ahora = Date.now(); const hora = new Date(ahora).toISOString().slice(11, 19);
-  for (const g of paginas) {
+  let lineas = '';
+  for (const g of paginas.filter((x) => x.abierta)) {
     const f = foto([...g.esperan.values()], ahora);
     for (const k of Object.keys(g.max)) g.max[k] = Math.max(g.max[k], f[k]);
-    fs.appendFileSync(path.join(OUT, 'consultas-en-vuelo.txt'), `${hora} ${g.role} esperan ${f.total} abandonadas ${f.abandonadas} la más vieja ${f.vieja} s ${f.top}\n`);
+    lineas += `${hora} ${g.role} esperan ${f.total} abandonadas ${f.abandonadas} la más vieja ${f.vieja} s ${f.top}\n`;
+  }
+  try {
+    fs.mkdirSync(OUT, { recursive: true });
+    fs.appendFileSync(path.join(OUT, 'consultas-en-vuelo.txt'), lineas);
+  } catch (e) {
+    if (!sinAnotar) console.log(`Medición: no se pudo escribir consultas-en-vuelo.txt (${e.code}). La prueba sigue.`);
+    sinAnotar = e.code || 'error';
   }
 }
 
-const resumen = () => paginas.map((g) => `${g.role}: hasta ${g.max.total} a la vez, ${g.max.abandonadas} abandonadas, la más vieja ${g.max.vieja} s`);
-module.exports = { vigilar, resumen, foto };
+const resumen = () => [
+  ...paginas.map((g) => `${g.role}: hasta ${g.max.total} a la vez, ${g.max.abandonadas} abandonadas, la más vieja ${g.max.vieja} s`),
+  ...(sinAnotar ? [`El detalle quedó incompleto: no se pudo escribir el archivo (${sinAnotar})`] : []),
+];
+module.exports = { vigilar, anotar, resumen, foto };

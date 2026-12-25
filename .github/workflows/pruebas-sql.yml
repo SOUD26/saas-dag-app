@@ -118,5 +118,8 @@ jobs:
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
         run: bash ci/staging-relojes-prueba.sh
+      - name: Medición de la base durante el simulacro
+        env: { PGHOST: localhost, PGPORT: '5432', PGPASSWORD: prueba }
+        run: bash ci/staging-medir-prueba.sh
       - name: Fila de las pruebas del staging
         run: bash ci/fila-e2e-prueba.sh
