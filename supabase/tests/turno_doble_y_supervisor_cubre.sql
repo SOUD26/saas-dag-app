@@ -79,8 +79,8 @@ create function pg_temp.late(g uuid, s uuid, p_min int) returns void language sq
   select g, st.company_id, s, now() - make_interval(mins => p_min), now() - make_interval(mins => p_min), true from public.sites st where st.id = s $f$;
 -- Cubrir nace de una alerta (R17): si todavía no hay ninguna de ese puesto, la prueba la pone.
 create function pg_temp.falta(p_site uuid, p_post uuid, p_guard uuid default null) returns void language sql as $f$
-  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail)
-  select s.company_id, s.id, p_post, 'relief', 'red', 'Puesto sin guarda', 'Prueba' from public.sites s
+  insert into public.alerts (company_id, site_id, post_id, source, severity, title, detail, kind)
+  select s.company_id, s.id, p_post, 'relief', 'red', 'Puesto sin guarda', 'Prueba', 'puesto_sin_guarda' from public.sites s
    where s.id = p_site and not private.cover_allowed(p_site, p_post, p_guard) $f$;
 -- La cobertura se anota con la hora real en que se guarda (no la del inicio de la petición). Toda esta prueba corre en
 -- una sola petición, donde "ahora" no avanza: sin esto, lo que pasa después (llegar, latidos) quedaría antes que ella.

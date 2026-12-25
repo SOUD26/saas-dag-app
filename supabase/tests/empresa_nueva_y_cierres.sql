@@ -118,8 +118,8 @@ begin
     not exists (select 1 from public.alerts where source = 'relief' and source_id = md5(rec::text || '|noentrego')::uuid));
 
   -- ── C: un caso cerrado queda completo ──
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title)
-  values (co, s1, g1, 'photo', 'orange', 'El guarda no pudo tomar la foto: prueba') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, kind)
+  values (co, s1, g1, 'photo', 'orange', 'El guarda no pudo tomar la foto: prueba', 'foto_no_tomada') returning id into a;
   -- Cierre "de sistema" que solo pone case_state (como el encendido del motor el 17/12).
   update public.alerts set case_state = 'closed', case_outcome = 'justified', closed_at = now() - interval '1 hour',
          closed_name = 'Sistema', closed_role = 'system' where id = a;
@@ -135,8 +135,8 @@ begin
   reset role;
 
   -- ── V: versión del guarda, máximo 3 ──
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title)
-  values (co, s1, g1, 'other', 'orange', 'Falta de prueba') returning id into a;
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, kind)
+  values (co, s1, g1, 'other', 'orange', 'Falta de prueba', 'otro') returning id into a;
   perform pg_temp.as_user(u_sup);
   perform public.case_close(a, 'fault', 'other', 'Falta de prueba');
   reset role;

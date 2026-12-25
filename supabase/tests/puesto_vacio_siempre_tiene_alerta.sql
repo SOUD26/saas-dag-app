@@ -188,8 +188,8 @@ begin
   perform pg_temp.mueve(x.p, 'reception', x.a, 13 * 60 + 40);
   perform pg_temp.telefono(x.a, x.s, 1, 50);
   perform pg_temp.vuelta(x.s);
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at)
-  select co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: subida al administrador', now() - interval '40 minutes'
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
+  select co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: subida al administrador', now() - interval '40 minutes', 'fuera_del_puesto'
    where (pg_temp.fuera(x.a)).id is null;
   update public.alerts set case_state = 'escalated', escalated_at = now(), severity = 'red', reviewed_at = null, review_outcome = null where id = (pg_temp.fuera(x.a)).id;
   perform pg_temp.pasan(x.s, 55);
@@ -594,8 +594,8 @@ begin
   update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;
   perform pg_temp.mueve(x.p, 'reception', x.a, 15 * 60); perform pg_temp.mueve(x.p, 'reception', x.b, 60);
   perform pg_temp.telefono(x.a, x.s, 1, 50); perform pg_temp.telefono(x.b, x.s, 0);
-  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, case_state, escalated_at)
-  values (co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: la tiene el administrador', now() - interval '40 minutes', 'escalated', now() - interval '30 minutes');
+  insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, case_state, escalated_at, kind)
+  values (co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: la tiene el administrador', now() - interval '40 minutes', 'escalated', now() - interval '30 minutes', 'fuera_del_puesto');
   perform private.post_release_tick();
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and a2.severity = 'yellow'

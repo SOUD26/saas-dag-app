@@ -739,7 +739,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                   : null),
           attendCard(a,
               busy: _busy,
-              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsPresence(a) ? _alertArrive : null),
+              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) != null && alertNeedsPresence(a) ? _alertArrive : null),
           CasePanel(
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
@@ -825,7 +825,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         padding: const EdgeInsets.only(right: 8),
                         child: AlertReplaceButton(onPressed: _busy ? null : _cover),
                       ),
-                    if (_role != 'monitor' && a?['cover_state'] == null && !alertNeedsCover(a) && alertNeedsPresence(a) && a?['attend_state'] == null)
+                    if (_role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) == false && alertNeedsPresence(a) && a?['attend_state'] == null)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
@@ -835,7 +835,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         ),
                       ),
                     for (final e in _quickFor(a))
-                      if (e.key != 'on_way' || (!alertNeedsCover(a) && _role != 'monitor'))
+                      if (e.key != 'on_way' || (alertNeedsCover(a) == false && _role != 'monitor'))
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(

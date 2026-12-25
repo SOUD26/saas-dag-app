@@ -22,7 +22,7 @@
 
 ## Núcleo nuevo de alertas, pasos 0 y 1 (2026-12-17, contrato v2 congelado)
 - Todo EN SOMBRA: ninguna pantalla ni reloj lee lo nuevo (la prueba `nucleo_alertas_estado_y_conteo.sql` P9 lo vigila hasta el paso 2).
-- `private.alert_kind(a)` = único lugar que decide el tipo (fuente + título; lo desconocido = `otro`). Catálogo `alert_rules` con los valores de HOY: `enabled`, `level`, `can_disable` (pánico, sin señales, puesto sin guarda y puesto sigue sin guarda NO se apagan: lo impide un CHECK), `today_min`, pisos del contrato (`floor_min`, `super_floor_min`, `max_min`). Sigue cerrado a la app.
+- `private.alert_kind(a)` = único lugar que decide el tipo (desde el PR 237, por el hecho guardado en `alerts.kind`, no por el título; ver "Qué hecho es una alerta", al final). Catálogo `alert_rules` con los valores de HOY: `enabled`, `level`, `can_disable` (pánico, sin señales, puesto sin guarda y puesto sigue sin guarda NO se apagan: lo impide un CHECK), `today_min`, pisos del contrato (`floor_min`, `super_floor_min`, `max_min`). Sigue cerrado a la app.
 - `alert_alarm_steps.parallel` = suena junto con el paso anterior. Pánico en sombra = supervisor + monitoreo al instante, admin a 2 min (como el motor real).
 - Estado: `private.alert_status(a)` (cerrada · por_decidir · resuelta · en_sitio · tomada_vencida · tomada · cuando_se_pueda · nueva), `alert_owner` (admin si escalada), `alert_level` (nivel de nacimiento: `attend_orig_sev`), `alert_status_color` (no confundir con `private.alert_color`, que es de la sombra vieja). Regla de oro: `case_state = closed` gana siempre. "Entendido"/"Lo llamo" (attend_state `tomada` sin `on_way`) = Recibido: NO es tomada.
 - Conteo: `private.alert_counts(empresa, rol, usuario)` sin ventanas de tiempo; supervisor/monitoreo = por_atender; admin = por_atender + con_admin + por_decidir.
@@ -247,7 +247,7 @@ No hay botón ni pantalla nuevos: el cambio es que no se pierda ninguno.
   - Lo decide `private.alarm_repeats(a)`, la misma función que usa el reloj `alarm_repeat_tick` para hacerla sonar. **Prohibido** copiar esa condición: si cambia cuándo suena, la pantalla cambia sola. Un pánico sin atender nunca se pone gris (su alarma es otro motor).
 - Velocidad: `alert_card` contesta las cerradas sin calcular grupo ni puesto. No volver a pedir varias funciones de estado por fila.
 - Interruptor "motor nuevo" apagado: `group` y `color` vienen vacíos y manda la regla de siempre; `post` viene igual.
-- El puesto solo sale en alertas abiertas de relevo o de inicio de turno cuyo título no lo dice ya. `title` en la base no cambia: hay reglas que lo comparan.
+- El puesto solo sale en alertas abiertas de relevo o de inicio de turno cuyo título no lo dice ya. `title` en la base no cambia: es el texto que se ve en el historial. Ninguna regla lo compara desde el PR 237.
 
 | Grupo | Entra cuando | Sale cuando | Color | Cómo lo ve administrador | Cómo lo ven supervisor y monitoreo |
 |---|---|---|---|---|---|
@@ -357,3 +357,14 @@ Fallas F1 y F4 del diagnóstico "otros fallos lógicos de Seguridad" (24 dic). *
 **Datos personales** (para `registro-datos-legal`): la última ubicación que mandó el teléfono de un guarda mientras trabajaba se muestra, con su hora, a monitoreo, supervisores y administración de su empresa cuando ese guarda pide ayuda sin estar de turno y sin GPS al apretar. No se recolecta nada nuevo.
 
 **Publicación:** solo la migración y la web/APK de quien recibe. El teléfono del guarda no necesita APK nuevo para que su SOS salga (su app ya manda el pánico sin sitio; lo que cambió es que el servidor lo acepta). Con el APK nuevo, además, su SMS de respaldo dice "no está de turno" en vez de "en su sitio".
+
+## Qué hecho es una alerta: guardado como dato (2026-12-25, PR 237; migraciones `20261224213700_el_hecho_se_escribe` y `20261224213900_que_hecho_es_una_alerta`)
+Diseño completo: `docs/disenos/que-hecho-es-una-alerta.md`. Nadie ve, oye ni puede hacer nada distinto.
+
+- **El hecho** ("Puesto sin guarda", "Ronda no hecha"…) está en `alerts.kind` y nunca se deduce del título. El título es solo lo que se lee.
+- **La lista de hechos** es la tabla `private.alert_kinds`: con qué regla suena cada uno, si dice que el puesto está vacío, si le falta un guarda, si avisa una sola vez, si se puede decir "voy" y si se resuelve aprobando el teléfono.
+- **Crear una alerta:** solo `private.alert_open`. Cambiar el hecho y el título de una que ya existe: solo `private.alert_fact`, siempre los dos juntos. El color no tiene una sola dueña todavía: también lo cambian las que atienden, cubren o suben la alerta (eso lo junta el PR 226). Un `insert` en `alerts` fuera de ahí, o una función o archivo nuevo que nombre un título, pone en rojo `supabase/tests/una_regla_un_dueno.sql` (R13).
+- **Agregar un hecho nuevo:** un renglón en `private.alert_kinds` (y su regla en `alert_rules` si estrena una), en una migración. No se toca ninguna función que decide.
+- **La app** pregunta a `public.alert_card` (`kind`, `needs_cover`, `phone_grant`), que contesta `private.alert_kind_card`; no compara textos.
+- Los hechos `vieja_…` y `viejo_…` son solo de alertas anteriores al cambio con un título que ya no existe. Nada nuevo nace con ellos.
+- **La prueba de antes y después** (`supabase/tests/hecho_antes_y_despues.sql`) compara cada alerta con el resultado guardado. Si un PR cambia algo a propósito, se guarda de nuevo con `supabase/tests/replica/guardar_hecho.sh` y el PR muestra qué renglones cambiaron y por qué.

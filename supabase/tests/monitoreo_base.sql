@@ -45,7 +45,7 @@ begin
   insert into public.companies (id, name) values ('00000000-0000-0000-0000-0000000000aa', 'Empresa ajena monitoreo');
   insert into public.sites (company_id, name, lat, lng) values ('00000000-0000-0000-0000-0000000000aa', 'Sitio ajeno monitoreo', 14.7, -90.6);
   al := gen_random_uuid();
-  insert into public.alerts (id, company_id, site_id, severity, source, title) values (al, co, s, 'red', 'other', 'Prueba monitoreo');
+  insert into public.alerts (id, company_id, site_id, severity, source, title, kind) values (al, co, s, 'red', 'other', 'Prueba monitoreo', 'otro');
 
   -- M1 quién puede iniciar turno
   perform pg_temp.as_user(u_guard);

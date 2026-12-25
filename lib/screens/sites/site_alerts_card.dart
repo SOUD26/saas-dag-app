@@ -265,6 +265,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   /// Detalle y acciones en una hoja que sube desde abajo: la lista queda corta.
   Future<void> _open(Map<String, dynamic> a) async {
+    // La fila llegó sin el hecho (la app la tenía de antes de actualizar): se vuelve a pedir antes de ofrecer nada.
+    if (alertNeedsCover(a) == null && widget.testRows == null) {
+      await reload();
+      if (!mounted) return;
+      a = _rows.firstWhere((r) => r['id'] == a['id'], orElse: () => a);
+    }
     final red = _level(a) == 'red' && !_notMine(a);
     final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
@@ -330,9 +336,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                 ),
               ] else ...[
                 Text(
-                    alertNeedsCover(a)
-                        ? alertPostHint(a)
-                        : 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
+                    switch (alertNeedsCover(a)) {
+                      true => alertPostHint(a),
+                      false => 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
+                      null => 'Esta alerta es del sitio, no de un guarda.',
+                    },
                     style: const TextStyle(color: AppColors.muted)),
                 const SizedBox(height: 10),
                 // Puesto sin guarda (p. ej. quien lo cubría tocó "Me voy"): se resuelve poniendo a alguien, igual que en la conversación.
@@ -359,7 +367,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 attendCard(a),
-                if (alertNeedsPresence(a) && !alertNeedsCover(a) && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
+                if (alertNeedsPresence(a) && alertNeedsCover(a) == false && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
                   if (a['attend_state'] == null || a['attend_state'] == 'tarde' || a['attend_state'] == 'tomada')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),

@@ -202,8 +202,8 @@ begin
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, c1, s1, g3, now() - interval '30 minutes', now() + interval '6 hours');
   -- Se manda a cubrir desde la alerta (contrato de turnos, R17).
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, detail)
-  values (c1, s1, g3, 'late_start', 'orange', 'El guarda no ha iniciado su turno', 'Prueba');
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, detail, kind)
+  values (c1, s1, g3, 'late_start', 'orange', 'El guarda no ha iniciado su turno', 'Prueba', 'no_inicio_turno');
   perform pg_temp.as_user(u_sup);
   perform public.shift_cover(sh, gc, null, 'Se enfermó el guarda del turno');
   reset role;

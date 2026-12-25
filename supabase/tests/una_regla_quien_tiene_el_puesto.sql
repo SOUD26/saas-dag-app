@@ -199,8 +199,8 @@ begin
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p4, 'reception', gh, now() - interval '9 hours');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (gh, co, s, now(), now(), true);
   j := private.shift_end_tick();
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, p4, gh, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cuatro: prueba.')
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, p4, gh, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cuatro: prueba.', 'relevo_no_llego')
   on conflict (source, source_id) do nothing;
   select count(*) into n from public.alerts x where x.post_id = p4;
   r := pg_temp.t(r, 'J1 el naranja se junta con el amarillo y el caso conserva título y nivel',
@@ -209,8 +209,8 @@ begin
   r := pg_temp.t(r, 'J2 al entregar se cierra', (select x.reviewed_at is not null from public.alerts x where x.post_id = p4));
 
   -- ── La roja que se juntó con otro caso del puesto también se cierra (el cierre mira alert_merged) ──
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail)
-  values (co, s, p5, gi, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cinco: prueba.') returning id into host;
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+  values (co, s, p5, gi, 'relief', gen_random_uuid(), 'orange', 'El relevo no llegó', 'Puesto Cinco: prueba.', 'relevo_no_llego') returning id into host;
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p5, 'reception', gi, now() - interval '9 hours');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
   values (gi, co, s, now() - interval '7 minutes', now() - interval '7 minutes', true);

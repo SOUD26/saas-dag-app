@@ -18,12 +18,12 @@ begin
 end $f$;
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
-create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text) returns uuid
+create function pg_temp.al(p_co uuid, p_site uuid, p_guard uuid, p_source text, p_sev text, p_title text, p_kind text) returns uuid
 language plpgsql as $f$
 declare v uuid := gen_random_uuid();
 begin
-  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title)
-  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title);
+  insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, kind)
+  values (v, p_co, p_site, p_guard, p_source, gen_random_uuid(), p_sev, p_title, p_kind);
   return v;
 end $f$;
 
@@ -52,13 +52,13 @@ begin
   with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), otro_sup) returning id)
   insert into public.device_tokens (user_id, company_id, token, session_id) select otro_sup, co, 'ficha-' || otro_sup, id from ses;
 
-  a1 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Guarda fuera del puesto');
-  a2 := pg_temp.al(co, s1, g, 'panic', 'red', 'Pánico');
-  a3 := pg_temp.al(co, s1, g, 'other', 'orange', 'Incidente reportado');
-  a4 := pg_temp.al(co, s1, g, 'round', 'orange', 'Ronda no hecha');
-  a5 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin señales del guarda');
-  a6 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin ubicación');
-  b1 := pg_temp.al(off, so, null, 'presence', 'orange', 'Guarda fuera del puesto');
+  a1 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');
+  a2 := pg_temp.al(co, s1, g, 'panic', 'red', 'Pánico', p_kind => 'panic');
+  a3 := pg_temp.al(co, s1, g, 'other', 'orange', 'Incidente reportado', p_kind => 'incidente');
+  a4 := pg_temp.al(co, s1, g, 'round', 'orange', 'Ronda no hecha', p_kind => 'ronda_no_hecha');
+  a5 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin señales del guarda', p_kind => 'sin_senales');
+  a6 := pg_temp.al(co, s1, g, 'presence', 'orange', 'Sin ubicación', p_kind => 'vieja_presencia');
+  b1 := pg_temp.al(off, so, null, 'presence', 'orange', 'Guarda fuera del puesto', p_kind => 'fuera_del_puesto');
 
   r := pg_temp.t(r, 'N1 aviso suelto nace SIN número', (select case_no is null from public.alerts where id = a1));
   r := pg_temp.t(r, 'N2 pánico nace con número', (select case_no is not null from public.alerts where id = a2));

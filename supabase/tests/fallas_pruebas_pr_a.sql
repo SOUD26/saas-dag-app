@@ -92,8 +92,8 @@ begin
   r := pg_temp.t(r, 'C7 sin candado encendido cualquier teléfono recibe', err = 'sin error');
 
   -- ── 2) Respuesta a un caso ya cerrado ──
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title)
-  values (co, s, g1, 'other', 'orange', 'Caso de prueba PR A') returning id into al;
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, kind)
+  values (co, s, g1, 'other', 'orange', 'Caso de prueba PR A', 'otro') returning id into al;
   update public.alerts set case_state = 'closed', case_outcome = 'justified', closed_at = now() where id = al;
   perform pg_temp.as_user(g1);
   begin
@@ -118,8 +118,8 @@ begin
   select count(*) into n from public.alert_unread() u where u.alert_id = al;
   reset role;
   r := pg_temp.t(r, 'U1 un caso cerrado no cuenta como mensaje nuevo', n = 0);
-  insert into public.alerts (company_id, site_id, guard_id, source, severity, title)
-  values (co, s, g1, 'other', 'orange', 'Caso abierto PR A') returning id into al2;
+  insert into public.alerts (company_id, site_id, guard_id, source, severity, title, kind)
+  values (co, s, g1, 'other', 'orange', 'Caso abierto PR A', 'otro') returning id into al2;
   perform pg_temp.as_user(g1);
   perform public.alert_reply(al2, 'Aquí estoy', gen_random_uuid());
   reset role;
