@@ -432,6 +432,23 @@ void main() {
     expect((m['lecturas'] as List).cast<Map>().single['texto'], 'Ana leyó Portón, 3:05 PM');
   });
 
+  test('los puntos de ronda se piden en su orden, del primero al último', () async {
+    contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);
+    final e = await entrar();
+    await e.elegir('s');
+    expect(Nube.direcciones.singleWhere((u) => u.path.endsWith('/patrol_points')).queryParameters['order'], startsWith('sort_order.asc'));
+  });
+
+  test('los guardas van en el orden de las zonas del modelo, y sin modelo como los da la base', () {
+    final f = Respuesta.sitio('s', 'Sitio', deTurno: [guarda('b', 'Beto', 'Ronda'), guarda('c', 'Caro', 'Otro'), guarda('a', 'Ana', 'Garita')]);
+    final m = ModeloSitio.leer({
+      ...modeloInventado(),
+      'zonas': [['Garita', 0, 0, 40, 40], ['Ronda', 10, 0, 40, 40]],
+    }, demo: true);
+    expect([for (final g in SitioVista(f, modelo: ModeloDe(modelo: m)).guardas) g.nombre], ['Ana', 'Beto', 'Caro']);
+    expect([for (final g in SitioVista(f).guardas) g.nombre], ['Beto', 'Caro', 'Ana']);
+  });
+
   test('C62 un punto o una lectura que cae fuera de la maqueta no se manda a dibujar, y la ficha dice cuál', () async {
     // El sitio mide 100 m de radio y su base alcanza 113.6 m a cada lado: 0.001 grados al norte son 110.5 m, 0.0011 son 121.6 m.
     contestar(sitios: [Respuesta.sitio('s', 'Sitio', deTurno: [guarda('a', 'Ana', 'Garita')])]);

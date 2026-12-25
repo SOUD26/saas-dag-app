@@ -2,6 +2,8 @@
 private.alert_kinds	kind	keep
 private.alert_kinds	rule	keep
 private.alert_kinds	title	keep
+private.alert_number_todo	last_code	keep
+private.alert_number_todo	last_error	text
 private.cron_failing	command	keep
 private.cron_failing	jobname	keep
 private.cron_failing	problem	keep

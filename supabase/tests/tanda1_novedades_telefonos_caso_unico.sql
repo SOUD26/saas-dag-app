@@ -121,6 +121,7 @@ begin
   al := public.novelty_to_incident(n1, 'Lo confirmé por teléfono');
   al2 := public.novelty_to_incident(n1);
   reset role;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'N7 nace una alerta naranja con número de caso',
     exists (select 1 from public.alerts where id = al and severity = 'orange' and source = 'other' and source_id = n1 and case_no is not null));
   r := pg_temp.t(r, 'N7b repetir devuelve el mismo caso', al = al2 and (select count(*) from public.alerts where source_id = n1) = 1);

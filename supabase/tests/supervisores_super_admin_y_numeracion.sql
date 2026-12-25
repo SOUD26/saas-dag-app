@@ -88,17 +88,20 @@ begin
   -- N1 numeración: un aviso repetido que se descarta no gasta número
   insert into public.alerts (company_id, source, source_id, severity, title, kind)
   values (co2, 'other', src, 'yellow', 'Aviso repetido', 'otro') returning id into a1;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n1 from public.company_case_counter where company_id = co2;
   for k in 1..5 loop
     insert into public.alerts (company_id, source, source_id, severity, title, kind)
     values (co2, 'other', src, 'yellow', 'Aviso repetido', 'otro') on conflict (source, source_id) do nothing;
   end loop;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n2 from public.company_case_counter where company_id = co2;
   r := r || E'\nN1 5 intentos repetidos no gastan números (' || n1 || ' → ' || n2 || '): ' || case when n1 = n2 then 'ok' else 'FALLA' end;
   select count(*) into k from public.alerts where company_id = co2 and title = 'Aviso repetido';
   r := r || E'\nN2 sigue habiendo un solo aviso: ' || case when k = 1 then 'ok' else 'FALLA k=' || k end;
   insert into public.alerts (company_id, source, source_id, severity, title, kind)
   values (co2, 'other', gen_random_uuid(), 'yellow', 'Aviso nuevo', 'otro');
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   select last_no into n2 from public.company_case_counter where company_id = co2;
   r := r || E'\nN3 un aviso nuevo sí toma el siguiente número (' || n1 || ' → ' || n2 || '): ' || case when n2 = n1 + 1 then 'ok' else 'FALLA' end;
 

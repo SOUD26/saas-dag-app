@@ -9,6 +9,7 @@ import '../errors/error_reporter.dart';
 import '../place.dart';
 import '../push/native_alarm.dart' show NativeAlarm;
 import '../supabase.dart';
+import '../util/orden.dart';
 
 /// SOS en ruta (supervisor y administrador): mientras su pánico siga abierto y la ayuda no haya llegado, su posición
 /// se sigue mandando para que quien va a ayudar llegue adonde la persona está AHORA, no adonde apretó.
@@ -131,7 +132,7 @@ class PanicTrack {
         .isFilter('closed_at', null)
         .isFilter('help_arrived_at', null)
         .gt('created_at', since)
-        .order('created_at', ascending: false)
+        .primeroLoMasNuevo('created_at')
         .limit(1)
         .timeout(const Duration(seconds: 8));
     return rows.isEmpty ? null : rows.first['id'] as String;

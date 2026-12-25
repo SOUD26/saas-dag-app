@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../place.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import '../guard/patrol_code.dart';
@@ -275,15 +276,14 @@ class _PatrolPageState extends State<PatrolPage> {
           .from('patrol_points')
           .select('id, name, instructions, code, active, post_id, lat, lng, radius_m')
           .eq('site_id', widget.siteId)
-          .order('sort_order')
-          .order('created_at').limit(kMaxRows);
+          .ordenDeLaEmpresa(desempate: 'created_at').limit(kMaxRows);
       final set = await supabase.from('patrol_settings').select().eq('site_id', widget.siteId).maybeSingle();
       final posts = await supabase
           .from('site_posts')
           .select('id, name')
           .eq('site_id', widget.siteId)
           .eq('active', true)
-          .order('sort_order')
+          .ordenDeLaEmpresa(desempate: 'name')
           .limit(kMaxRows);
       final zoneSet = await supabase
           .from('patrol_post_settings')
@@ -295,7 +295,7 @@ class _PatrolPageState extends State<PatrolPage> {
           .select('id, due_at, expires_at, status, points_total, post_id, zoned')
           .eq('site_id', widget.siteId)
           .neq('status', 'cancelled')
-          .order('due_at', ascending: false)
+          .primeroLoMasNuevo('due_at')
           .limit(15);
       final ids = [for (final r in rounds) r['id'] as String];
       final scans = ids.isEmpty
@@ -1043,7 +1043,7 @@ class _PatrolPageState extends State<PatrolPage> {
           .select('id, point_id, scanned_at, method, photo_path, photo_deleted_at, distance_m, point_distance_m, outside, '
               'round_id, offline, time_review, is_mocked')
           .or('round_id.eq.${r['id']},attempt_round_id.eq.${r['id']}')
-          .order('scanned_at')
+          .primeroLoMasViejo('scanned_at', desempate: 'id')
           .limit(200);
       scans = [for (final x in rows) Map<String, dynamic>.from(x)];
     } catch (_) {

@@ -44,6 +44,7 @@ begin
   execute 'set local role authenticated';
   v := public.guard_return_answer(p_alert, p_reason, p_note, now());
   reset role;
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   return v;
 end $f$;
 
@@ -185,6 +186,7 @@ begin
   r := pg_temp.t(r, 'D3 no vuelve a sonar por lo mismo en la siguiente vuelta',
     (select count(*) = 1 from public.push_outbox o where o.user_id = sup and o.kind = 'alert' and o.title like '%El guarda no responde%'));
   n := private.case_escalate_tick();
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'D4 y la escalera sigue: pasa al administrador con número',
     (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al));
   -- Responde tarde y coincide, pero ya van 3 en 7 días: queda como caso "se repite"
@@ -408,6 +410,7 @@ begin
     select a.id into al from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed';
     update public.alerts set created_at = now() - interval '16 minutes' where id = al;
     n := private.case_escalate_tick();
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
     r := pg_temp.t(r, 'M0 ' || k || ': nadie la atendió: el reloj la sube con número',
       (select a.case_state = 'escalated' and a.escalated_auto and a.case_no is not null from public.alerts a where a.id = al));
     if k = 'silent' then
@@ -481,6 +484,7 @@ begin
   update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
   delete from public.push_outbox where company_id = co;
   n := private.alert_return_tick();
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'N3 no contesta: le suena al supervisor para que lo llame y pasa de una vez al administrador con número',
     (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al)
     and exists (select 1 from public.push_outbox o where o.user_id = sup and o.title like '%El guarda no responde%')
@@ -580,6 +584,7 @@ begin
     perform pg_temp.vuelve(g, j);
     perform pg_temp.vuelve(g, j);  -- el teléfono puede repetir el dato en otro latido
     n := private.presence_tick(); n := private.alert_return_tick();
+  set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
     if quien = adm then
       r := pg_temp.t(r, 'Q3 la cerró el administrador: ya lo decidió, no nace nada ni avisa',
         not exists (select 1 from public.alerts a where a.related_alert_id = al)

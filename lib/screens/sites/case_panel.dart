@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_chat.dart' show chatTime;
@@ -112,6 +113,9 @@ Future<String> currentCaseRole() async {
 }
 
 String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
+
+/// Por qué no se abrió el caso. 22023 lo escribe el servidor para la persona: qué pasó y qué hacer. Lo demás es un texto técnico.
+String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intenta de nuevo.';
 
 /// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
 class _CloseResult {
@@ -467,7 +471,7 @@ class _CasePanelState extends State<CasePanel> {
           .from('alert_case_events')
           .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
           .eq('alert_id', widget.alertId)
-          .order('created_at', ascending: false)
+          .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
       await Future.wait<Object?>([roleF, aF, evF]);
       final role = await roleF;
@@ -498,7 +502,7 @@ class _CasePanelState extends State<CasePanel> {
                   .from('case_consequence_events')
                   .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
                   .eq('alert_id', widget.alertId)
-                  .order('created_at', ascending: false)
+                  .primeroLoMasNuevo('created_at')
                   .limit(kHistoryRows))
               .then((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)]));
       // A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
@@ -570,7 +574,7 @@ class _CasePanelState extends State<CasePanel> {
       return true;
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso. Intenta de nuevo.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_openCaseError(e)), duration: const Duration(seconds: 6)));
       }
       return false;
     }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../entry_qr/entry_qr.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
+import '../../util/orden.dart';
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
 import 'shift_rules.dart' show loadDutyEnded, loadShiftRules;
@@ -350,7 +351,7 @@ class GuardSession extends ChangeNotifier {
         }
         _adoptServerDuty(s);
         if (visitorControl) {
-          final vc = await supabase.from('visitor_companies').select('id, name, sort_order').eq('active', true).order('sort_order').order('name').limit(kMaxRows);
+          final vc = await supabase.from('visitor_companies').select('id, name, sort_order').eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
           await store.setVisitorCompanies(vc);
           await refreshInside();
         }
