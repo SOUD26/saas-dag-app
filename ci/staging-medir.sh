@@ -15,7 +15,8 @@ supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/
 STG="$(cat supabase/.temp/pooler-url)"
 case "$STG" in *"$STG_REF"*) ;; *) anota "no se midió: la dirección no es la del staging"; exit 0 ;; esac
 rm -rf supabase
-# El disco es un total que solo sube: se guarda el de la vuelta anterior en la sesión y se anota cuánto subió.
+# El disco es un total que solo sube: se guarda el de la vuelta anterior en la sesión y se anota cuánto subió. También el total:
+# si la base deja de contestar, la sesión se pierde y solo con él se sabe cuánto se leyó en ese rato.
 cat > medir.sql <<'SQL'
 set default_transaction_read_only = on;
 set statement_timeout = :tope;
@@ -35,6 +36,7 @@ select to_char(clock_timestamp() at time zone 'utc', 'HH24:MI:SS') || ' trabajan
     || ' | la más larga ' || coalesce(round(extract(epoch from max(clock_timestamp() - query_start) filter (where activa)))::int, 0) || ' s'
     || ' | limpieza automática ' || count(*) filter (where limpieza)
     || ' | leído del disco ' || coalesce((select '+' || round((leido - antes) * 8 / 1024.0, 1) || ' MB' from disco), 'primera vuelta')
+    || ' (total ' || (select round(leido * 8 / 1024.0, 1) from disco) || ' MB)'
     || left(set_config('medir.leido', (select leido from disco)::text, false), 0)
   from a
 SQL

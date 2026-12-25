@@ -28,8 +28,8 @@ hay() { grep -qE "$1" "$T/sale" && echo si || echo no; }
 
 mide "$B" "base sana"
 dice "anota varias vueltas" "$([ "$(grep -c ' trabajando ' "$T/sale")" -ge 2 ] && echo si)" si
-dice "la primera no inventa cuánto disco se leyó" "$(head -1 "$T/sale" | grep -c 'leído del disco primera vuelta$')" 1
-dice "las demás dicen cuánto subió" "$(sed -n 2p "$T/sale" | grep -cE 'leído del disco \+[0-9.]+ MB$')" 1
+dice "la primera no inventa cuánto disco se leyó" "$(head -1 "$T/sale" | grep -c 'leído del disco primera vuelta (total [0-9.]* MB)$')" 1
+dice "las demás dicen cuánto subió" "$(sed -n 2p "$T/sale" | grep -cE 'leído del disco \+[0-9.]+ MB \(total [0-9.]+ MB\)$')" 1
 dice "al cumplirse el tiempo lo dice" "$(tail -1 "$T/sale" | grep -c 'fin de la medición')" 1
 dice "y no acusa a la base" "$(hay 'no contestó|no se pudo')" no
 
