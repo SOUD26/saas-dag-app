@@ -14,12 +14,13 @@ module.exports = async (aud) => {
   }
   const NUMEROS = ['PNC Zona 2', 'PNC Zona 9', 'PNC Zona 1', 'Bomberos Municipales'];
   await admin.rpc('save_site_emergency', { p_site_id: S.id, p_items: NUMEROS.map((label, i) => ({ kind: label.startsWith('PNC') ? 'police' : 'fire', label, phone: `5555000${i}` })) });
-  // En qué orden aparecen en el teléfono. La lista puede no caber: se desliza y se suma lo nuevo que va saliendo.
+  // En qué orden aparecen en el teléfono: cuenta la última vez que sale cada uno, porque el renglón de los nacionales también
+  // dice "Bomberos Municipales" y la alarma se lee después de la ficha que queda debajo. La lista puede no caber: se desliza y se suma lo nuevo que va saliendo.
   const orden = async () => {
     const vistos = [];
     for (let i = 0; i < 5 && vistos.length < NUMEROS.length; i++) {
       const x = t.texto().toUpperCase();
-      vistos.push(...NUMEROS.filter((n) => !vistos.includes(n) && x.includes(n.toUpperCase())).sort((a, b) => x.indexOf(a.toUpperCase()) - x.indexOf(b.toUpperCase())));
+      vistos.push(...NUMEROS.filter((n) => !vistos.includes(n) && x.includes(n.toUpperCase())).sort((a, b) => x.lastIndexOf(a.toUpperCase()) - x.lastIndexOf(b.toUpperCase())));
       if (vistos.length < NUMEROS.length) { t.sh('input swipe 540 1500 540 900 600'); await dormir(1500); }
     }
     return vistos;

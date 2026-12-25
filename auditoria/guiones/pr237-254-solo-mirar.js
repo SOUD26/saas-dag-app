@@ -13,9 +13,12 @@ module.exports = async (aud) => {
     await abrir(adm, /Alertas(?! pendientes)/);
     const t = await ui.see(adm, /Rojas \(\d+\)/, { timeout: 30000 });
     const ve = Object.fromEntries([...t.matchAll(/(Rojas|Naranjas|Amarillas) \((\d+)\)/g)].map((m) => [m[1], Number(m[2])]));
-    const abiertas = await yo.get(`alerts?company_id=eq.${yo.company_id}&case_state=neq.closed&reviewed_at=is.null&select=severity,kind`);
-    const n = (s) => abiertas.filter((a) => a.severity === s).length;
-    return `pantalla ${JSON.stringify(ve)} · base sin cerrar ni revisar: rojas ${n('red')}, naranjas ${n('orange')}, amarillas ${n('yellow')}`;
+    // Para el administrador son rojas las rojas y las que ya le pasaron, sea cual sea su color ("Rojas y las que te pasaron").
+    const abiertas = await yo.get(`alerts?company_id=eq.${yo.company_id}&case_state=neq.closed&reviewed_at=is.null&select=severity,case_state`);
+    const color = (a) => (a.case_state === 'escalated' ? 'red' : a.severity), n = (c) => abiertas.filter((a) => color(a) === c).length;
+    const base = { Rojas: n('red'), Naranjas: n('orange'), Amarillas: n('yellow') };
+    if (JSON.stringify(ve) !== JSON.stringify(base)) throw new Error(`la pantalla dice ${JSON.stringify(ve)} y la base ${JSON.stringify(base)}`);
+    return `${JSON.stringify(ve)}, igual que la base (${abiertas.filter((a) => a.case_state === 'escalated' && a.severity !== 'red').length} naranjas ya pasadas al administrador cuentan como rojas)`;
   });
   await paso('2 Caso viejo de Puesto sin guarda con su historial', adm, async () => {
     const viejas = await yo.get(`alerts?company_id=eq.${yo.company_id}&title=ilike.*sin guarda*&order=created_at.asc&limit=5&select=id,title,kind,created_at,case_state`);

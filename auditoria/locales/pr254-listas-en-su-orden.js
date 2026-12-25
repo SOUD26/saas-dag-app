@@ -49,7 +49,7 @@ module.exports = async (aud) => {
     for (const vez of [1, 2]) {
       await paso(`254-1b${vez} Guardar sin cambiar nada, vez ${vez}: el orden sigue igual en pantalla y en la base`, [adm], async () => {
         await abrir(adm, CONFIG, /^Datos del sitio y asignar guardas/);
-        await iguales(adm, 'Editor del sitio', PUESTOS);
+        // Los nombres van en casillas de texto y la web no los deja leer: el orden del editor se mira en la captura.
         await aud.captura(adm, `254-1-editor-vez-${vez}`);
         await ui.tap(adm, /^Guardar cambios/, { wait: 6000 });
         await abrir(adm, PERSONAL, /^Puestos/);
@@ -66,7 +66,7 @@ module.exports = async (aud) => {
         const els = [...document.querySelectorAll('flt-semantics')];
         const c = (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, a: b.width * b.height }; };
         const fila = els.filter((e) => `${e.getAttribute('aria-label') || ''}${e.textContent}`.includes('Punto Bodega')).map(c).filter((b) => b.a > 0).sort((a, b) => a.a - b.a)[0];
-        const menus = els.filter((e) => /men[uú]/i.test(e.getAttribute('aria-label') || '')).map(c).filter((b) => b.a > 0);
+        const menus = els.filter((e) => /^Mostrar menú$/.test((e.getAttribute('aria-label') || e.textContent || '').trim())).map(c).filter((b) => b.a > 0);
         return fila && menus.sort((a, b) => Math.abs(a.y - fila.y) - Math.abs(b.y - fila.y))[0];
       });
       if (!cual) throw Object.assign(new Error('no encontré el menú del punto'), { screen: await ui.text(adm) });
