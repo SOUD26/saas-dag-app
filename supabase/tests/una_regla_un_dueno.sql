@@ -282,6 +282,18 @@ create function pg_temp.entradas_y_camaras() returns text language sql as $f$
     'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
     'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
        where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R19: el contorno. Quién lo lee, quién lo escribe, quién lo pide (ninguna de llegada, latido o alerta), y quién cuenta si un lugar queda dentro.
+create function pg_temp.contorno() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
+  select concat_ws('; ',
+    'lee: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(from|join)\s+(public\.)?"?site_outline(s|_corners)\M'),
+    'escribe: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?(public\.)?"?site_outline(s|_corners)\M'),
+    'lo pide: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\msite_outline_view\s*\('),
+    'pregunta si está dentro: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\moutline_has\s*\('),
+    'revisa la forma: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\moutline_check\s*\('),
+    'cuenta por su lado: ' || (select string_agg(q, ', ' order by q) from f where c ~* '(::\s*(polygon|path)\M|\mst_(contains|within|covers|intersects)\M|%\s*2\s*=\s*1)' and c ~* '\m(lat|lng)\M'),
+    'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_outline_corners\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
 -- Quien mide o muestra un punto pregunta por su lugar y por si está confirmado: no lee sus columnas.
 create function pg_temp.pregunta_lugar(codigo text) returns boolean language sql as $f$
   select pg_temp.limpio(codigo) ~ 'private\.patrol_(round_)?point_spot\(' and pg_temp.limpio(codigo) !~* '\m(p|pp)\.(map_)?(lat|lng|located_at)\M' $f$;
@@ -777,13 +789,26 @@ begin
   -- R18 (C210 de docs/disenos/vista-entradas-y-camaras.md): entradas y cámaras.
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'R18 C210 entradas y cámaras: cada regla tiene una sola dueña (' || v || ')',
-    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view; escribe: public.save_site_marks; '
+    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view, public.site_outline_outside; escribe: public.save_site_marks; '
       || 'pide el resumen: public.save_site_marks, public.site_marks_view');
   create function private.zz_ve_camaras(p uuid) returns bigint language sql as $f$ select count(*) from public.site_marks where site_id = p $f$;
   create function private.zz_mueve_camara(p uuid) returns void language sql as $f$ update public.site_marks set lat = 14, lng = -90 where id = p $f$;
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'S18 C210 detecta a quien las lee, las escribe o las mueve sin medir por su cuenta  [' || v || ']',
     v like 'lee: private.site_marks_stamp, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
+  -- R19 (C312 de docs/disenos/vista-contorno.md): el contorno, que por ahora no decide nada.
+  v := pg_temp.contorno();
+  r := pg_temp.t(r, 'R19 C312 contorno: cada regla tiene una sola dueña, y ni la llegada, ni el latido, ni las alertas lo miran (' || v || ')',
+    v = 'lee: public.save_site_outline, public.site_outline_view; escribe: public.save_site_outline; lo pide: public.save_site_outline; pregunta si está dentro: public.site_outline_outside; '
+      || 'revisa la forma: public.save_site_outline, public.site_outline_outside; cuenta por su lado: private.outline_has');
+  create function private.zz_llega(p uuid) returns boolean language sql as $f$ select private.outline_has((public.site_outline_view(p) -> 'esquinas'), 14, -90) $f$;
+  create function private.zz_dentro(p uuid, lat float8, lng float8) returns boolean language sql as $f$
+    select point($3, $2) <@ (select ('(' || string_agg(point(c.lng, c.lat)::text, ',') || ')')::polygon from public.site_outline_corners c where c.site_id = p) $f$;
+  create function private.zz_mueve_esquina(p uuid) returns void language sql as $f$ update public.site_outline_corners set lat = 14, lng = -90 where site_id = p $f$;
+  v := pg_temp.contorno();
+  r := pg_temp.t(r, 'S19 C312 detecta a quien lo lee, lo mueve, lo usa para decidir o hace la cuenta por su lado  [' || v || ']',
+    v like 'lee: private.zz_dentro, %; escribe: private.zz_mueve_esquina, %; lo pide: private.zz_llega, %; pregunta si está dentro: private.zz_llega, %; %; '
+      || 'cuenta por su lado: private.outline_has, private.zz_dentro; escribe sin medir: private.zz_mueve_esquina');
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);

@@ -30,10 +30,10 @@ PIDE = {"shift_coverages": "puesto", "shift_cover_eta": "puesto", "post_handover
         "site_posts": "puesto", "guard_sites": "candado", "supervisor_sites": "candado", "guard_temp_assignments": "candado"}
 COBERTURA = ("covered", "cover_arrived", "cover_ended")  # los hechos de shift_events que cambian quién cubre
 # Candados propios de otro tema: qué funciones piden cada nombre, y su paso en el orden. "primero": antes que todo. Lo del mapa de un sitio
-# (recorridos, entradas y cámaras) comparte uno: son sus dos puertas de guardar.
+# (recorridos, entradas y cámaras, contorno) comparte uno: son sus tres puertas de guardar.
 TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("public.admin_action_attempt",), "primero"), "dnd:": (("public.report_phone_setup",), "primero"),
          "panic-ticket:": (("private.panic_by_ticket",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
-         "patrol-points:": (("public.save_patrol_points", "public.save_site_marks"), "primero")}
+         "patrol-points:": (("public.save_patrol_points", "public.save_site_marks", "public.save_site_outline"), "primero")}
 # Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.
