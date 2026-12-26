@@ -49,6 +49,8 @@ Una lectura es **normal** o **urgente**. Todas las que se repiten entran por el 
 - "Ayuda en camino", la franja roja y quién dijo "Voy" son lecturas normales aparte. Si se cuelgan, no detienen nada.
 - Los teléfonos de emergencia del sitio que salen en la pantalla roja, también: una lectura normal que se repite mientras ese pánico esté en pantalla y se deja de pedir cuando contesta. Hoy se piden una sola vez y, si falla, queda guardado como "no hay" y los botones para llamar a bomberos o policía faltan todo el pánico sin que nada lo diga.
 
+**Regla para `lib/panic/`: toda lectura que se pide sola se repite por el ritmo hasta que conteste.** Una pregunta hecha una sola vez y callada si falla es la misma causa en dos lugares: los teléfonos de arriba, y `lib/panic/panic_track.dart`, que al abrir pregunta si la persona tiene un SOS en ruta abierto. Si esa falla en la página, la posición de quien pidió auxilio deja de salir sin que nadie lo sepa. Ahora pregunta hasta que conteste y para cuando contesta, cuando se aprieta otro SOS o al cerrar sesión; espera los 25 s de todas, no sus 8 s de antes. Las que miran si ya atendieron antes de mandar el SMS insisten por su cuenta y quedan igual.
+
 **Quién se salta el espaciado de una lectura normal:**
 - "Reintentar", volver a la app y **lo que hace la propia persona** (atender, cerrar, comentar, mandar a cubrir, llegar): se pregunta ya. Si hay una en camino, salió antes de la acción y no alcanza: al terminar sale otra.
 - Un aviso en vivo no se lo salta: si la base no contesta, espera su turno.
@@ -151,6 +153,8 @@ Una prueba no puede adivinar qué hace un reloj. Por eso `test/ritmo_test.dart` 
 | C31 | La página pasa 45 s sin respuesta de las alarmas: lo dice. Con respuestas que tardan 15 s: no lo dice | `test/ritmo_test.dart` |
 | C32 | Una lectura de tabla falla por red, por 503 o se cuelga: sale una sola vez y su error llega al momento, a los 25 s como mucho. Todo `Supabase.initialize` de `lib/` lleva esas opciones | `test/ritmo_test.dart` |
 | C33 | Falla la primera lectura de los teléfonos de emergencia del sitio en la pantalla roja: a la vuelta siguiente aparecen sin tocar nada, y ya no se piden más | `test/ritmo_test.dart` |
+| C34 | Recarga la página con un SOS en ruta abierto y falla la primera pregunta: contesta la siguiente y su posición vuelve a salir sin tocar nada. Si contesta que no hay ninguno, o cierra sesión, no se pregunta más | `test/ritmo_test.dart` |
+| C35 | Aparece en `lib/panic/` una lectura de tabla que no está en la tabla de la prueba, con su motivo: sale en rojo | `test/ritmo_test.dart` |
 
 C20 no lleva un número escrito a mano: el tope sale de la regla (una igual, o dos si es urgente). Hoy, en staging, una sola página llegó a 223 esperando.
 
