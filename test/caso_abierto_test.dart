@@ -760,6 +760,47 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('C17: "Llegué al sitio" recarga la conversación, el expediente y la lista ya', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'source': 'other', 'site_id': 's1', 'attend_state': 'en_camino', 'attend_name': 'Ana', 'alert_card': {'needs_cover': false}})],
+      'rpc/alert_arrive': {'ok': true},
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    final antes = AlertLive.instance.tick.value;
+    FakeSupabase.asked.clear();
+    await t.tap(find.text('Llegué al sitio'));
+    await pasan(t, 1);
+    expect(veces('rpc/alert_arrive'), 1);
+    expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
+    expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('si el caso cambia de estado, lo abierto con "Resolverla sin esperar al guarda" se vuelve a esconder', (t) async {
+    const abre = 'Resolverla sin esperar al guarda';
+    Map<String, dynamic> caso(String state) => alerta({'source': 'presence', 'guard_id': 'g1', 'case_state': state});
+    FakeSupabase.answers.addAll({
+      'alerts': [caso('open')],
+      'rpc/alert_return_info': {
+        'kind': 'sin_senales', 'from': '2026-12-24T10:00:00Z', 'to': '2026-12-24T10:19:00Z', 'minutes': 19, 'span': 'sin señal',
+        'hold': true, 'state': 'preguntando', 'by_hand': false,
+      },
+    });
+    await abrir(t, const CasePanel(alertId: 'a1'), page: false);
+    await t.tap(find.text(abre));
+    await pasan(t, 1);
+    expect(find.text(abre), findsNothing);
+    FakeSupabase.answers.addAll({_stamp: 'h2', 'alert_case_events': []});
+    await pasan(t, 11);
+    expect(find.text(abre), findsNothing, reason: 'cambió otra cosa: lo abierto sigue abierto');
+    FakeSupabase.answers.addAll({_stamp: 'h3', 'alerts': [caso('escalated')]});
+    await pasan(t, 11);
+    FakeSupabase.answers.addAll({_stamp: 'h4', 'alerts': [caso('open')]});
+    await pasan(t, 11);
+    expect(find.text(abre), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('teléfono y ubicación del guarda: si fallan se dice, y aparecen solos', (t) async {
     FakeSupabase.answers.addAll({
       'alerts': [alerta({'source': 'relief', 'guard_id': 'g1'})],
