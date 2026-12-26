@@ -73,9 +73,9 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 | Apagan el sitio o el módulo | Se cancela | Ninguna |
 | Cualquiera de estas, pero a las 2:31 | De Beto | A nombre de Beto |
 
-**Una sola alerta por hecho.** Si el puesto quedó solo **antes de vencer la ronda** y su "Puesto sin guarda" sigue abierta, la ronda se anota en su historia y no suena otra. Si esa alerta está por salir en ese minuto, espera a la vuelta siguiente del reloj. Si no hay alerta abierta, suena la de la ronda: nunca quedan las dos calladas. Que está solo y cuál es su alerta lo dicen `private.post_empty` y `private.post_empty_case`.
+**Una sola alerta por hecho.** Si el puesto quedó solo **antes de vencer la ronda** y su "Puesto sin guarda" sigue abierta, la ronda se anota en su historia y no suena otra. Si esa alerta está por salir en ese minuto, espera a la vuelta siguiente del reloj. Si no hay alerta abierta, suena la de la ronda: nunca quedan las dos calladas. La ronda guarda en cuál se anotó (`noted_alert_id`): si después entran las lecturas que faltaban, `private.patrol_record` agrega ahí, una vez, "Escaneos completos recibidos" con su hora y "por revisar", igual que hoy en la alerta de ronda. Que está solo y cuál es su alerta lo dicen `private.post_empty` y `private.post_empty_case`.
 
-**"Dos rondas seguidas", en rojo,** cuenta solo rondas que sonaron con su propia alerta (`alert_id`). La que se anotó en "Puesto sin guarda" se salta, como hoy se salta la cancelada: la primera incompleta de Juan sale naranja. El guarda tampoco la ve entre sus rondas no hechas.
+**"Dos rondas seguidas", en rojo,** mira la ronda anterior del puesto y solo se salta la cancelada, como hoy, y la que se anotó en "Puesto sin guarda". Una hecha en medio corta la cuenta. Así, la primera incompleta de Juan sale naranja. El guarda tampoco la ve entre sus rondas no hechas.
 
 **"RONDA NO HECHA" en el teléfono** le suena a quien respondía al vencer, solo si todavía tiene o cubre el puesto. Ni a Beto, que entregó a las 2:31, ni a Pedro, que recibió después. Si se anotó en "Puesto sin guarda", a nadie.
 
@@ -97,10 +97,10 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 - `private.patrol_points_for`, `private.patrol_round_point_ids`, `private.patrol_round_for`, `private.patrol_round_left`, `private.patrol_notify`, `private.patrol_alarm_missed` y `private.patrol_open_rounds`: su rama de ronda única, y la última también su lectura de `private.photo_duty`.
 - `lib/screens/sites/patrol.dart`: el interruptor "Rondas por zona", la opción "Todo el sitio" y las frases "se cancela sin alerta".
 
-**Frente al diseño anterior** ya no hacen falta: `patrol_round_owner`, `patrol_void`, `patrol_my_round`; cuatro de las cinco columnas nuevas de la ronda; el índice nuevo; la espera al cambiar de modo; pasar la ronda a otro puesto; elegir para quién nace, y la lista de a quién se le recordó. De 24 casos quedan 15.
+**Frente al diseño anterior** ya no hacen falta: `patrol_round_owner`, `patrol_void`, `patrol_my_round`; tres de las cinco columnas nuevas de la ronda; el índice nuevo; la espera al cambiar de modo; pasar la ronda a otro puesto; elegir para quién nace, y la lista de a quién se le recordó. De 24 casos quedan 15.
 
 ## Qué más cambia
-- `public.patrol_rounds`: columna `method`, que anota al nacer `private.trg_patrol_round_points`. `guard_id` se anota al cerrar con quien respondía al vencer.
+- `public.patrol_rounds`: columna `method`, que anota al nacer `private.trg_patrol_round_points`, y `noted_alert_id`, que anota `private.patrol_tick` y lee `private.patrol_record`. `guard_id` se anota al cerrar con quien respondía al vencer.
 - `public.patrol_settings`: columnas `disabled_at` y `disabled_by`, que escribe `public.save_patrol_settings`.
 - `private.patrol_round_left`: si quitaron el puesto de la ronda, dice "(quitaron el puesto con la ronda abierta)" y no que pasaron el punto a otro.
 - `private.patrol_can_scan`, `public.patrol_status` y `public.site_rounds`: le preguntan a la dueña. Las llaves que leen las apps viejas siguen y dicen siempre "por puesto".
@@ -131,6 +131,7 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 | Guarda que recibe Garita | Hay una a medias | La ve en su lista con lo que falta |
 | Supervisor, monitoreo y administración | Vence incompleta | "Ronda incompleta · Garita", "Ronda de 2:00 PM a 2:30 PM · 1 de 3 puntos · faltan: Patio, Bodega · escanearon: Beto 1". Según el caso agrega "relevo: Pedro recibió 2:12 PM", "Josselyn apagó las rondas a las 2:10 PM" o "nadie tenía el puesto al vencer" |
 | Los mismos | El puesto quedó solo | En la historia de "Puesto sin guarda": "Ronda de 2:00 PM a 2:30 PM sin terminar: 1 de 3 puntos · faltan: Patio, Bodega" |
+| Los mismos | Después entran las lecturas que faltaban | En esa misma historia: "Escaneos completos recibidos 3:10 PM: por revisar" |
 
 ## Decidido por Claude
 Se le muestra a Isaac antes de fusionar. Las cinco primeras cambian el color o a quién le suena algo:
@@ -161,7 +162,7 @@ Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y
 | C3 | Cambian foto por QR, y fijo por al azar: termina como empezó; la siguiente sale con lo nuevo | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C4 | Cada fila de "Qué pasa si": de quién es antes y al vencer, y una sola alerta donde dice la tabla | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C5 | Un guion arma los órdenes de hasta tres hechos (recibir, entregar, cambiar de puesto, cerrar el turno, llegar y dejar de cubrir), antes y después de vencer. Siempre: responde uno solo, que tenía o cubría el puesto a esa hora; una sola alerta, salvo lo dicho en Límites; y preguntar más tarde contesta lo mismo | `supabase/tests/la_ronda_es_del_puesto.sql` |
-| C6 | Cierran "Puesto sin guarda" antes de juzgar la ronda: suena la de la ronda. Una anotada ahí y la siguiente de Juan incompleta: naranja. Dos que sonaron, con una anotada en medio: roja | `supabase/tests/la_ronda_es_del_puesto.sql` |
+| C6 | Cierran "Puesto sin guarda" antes de juzgar la ronda: suena la de la ronda. Una anotada ahí y la siguiente de Juan incompleta: naranja. Dos que sonaron, con una anotada o cancelada en medio: roja; con una hecha en medio: naranja. Beto se va sin entregar y sus lecturas entran después de anotada: "por revisar" en la historia de "Puesto sin guarda", una vez, y la ronda sigue sin cerrarse como hecha | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C7 | Vence en espera por "Sin señales". Nadie llega: se juzga al volver el teléfono o a las 12 horas. Juan recibe, o Sahir llega a cubrir: se juzga en la vuelta siguiente a nombre de Beto, sin alargarse, y a quien llegó le nace la suya | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C8 | "RONDA NO HECHA" suena una vez a Beto si sigue; a nadie si entregó a las 2:31, si Pedro recibió después o si se anotó en "Puesto sin guarda". Apagan el módulo o el sitio: se cancela sin alerta, y no toca a otra empresa | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C9 | Sahir cubre: antes de su hora sigue siendo de Beto; se queda esperando; se va sin avisar con Beto ahí, y Beto la ve y la puede terminar | `supabase/tests/la_ronda_es_del_puesto.sql` |
