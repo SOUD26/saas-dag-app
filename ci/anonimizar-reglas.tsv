@@ -226,6 +226,7 @@ public.post_handovers	note	text
 public.post_handovers	result	keep
 public.post_handovers	severity	keep
 public.post_holder_ends	reason	keep
+public.post_stays	reason	keep
 public.presence_justifications	justified_name	name
 public.presence_justifications	justified_role	keep
 public.presence_justifications	kind	keep

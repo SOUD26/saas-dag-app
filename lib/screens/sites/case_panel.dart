@@ -3,7 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
-import '../../alerts/alert_live.dart';
+import '../../alerts/case_watch.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
@@ -425,123 +425,151 @@ class _CasePanelState extends State<CasePanel> {
   String? _guardName;
   String? _photoUrl;
   String _role = 'other';
-  final LoadState _state = LoadState();
-  // Lo que se pide aparte conserva lo último que se vio y su hora: si falla, no se vuelve "no hay".
-  final LoadState _consState = LoadState();
-  final LoadState _ringsState = LoadState();
-  final LoadState _moreState = LoadState();
   bool _busy = false;
+
+  bool get _seesCons => _role == 'admin' || _role == 'supervisor';
+  bool get _seesRings => _seesCons || _role == 'monitor';
+
+  // Lo que se pide aparte. Cada parte conserva lo último que se vio y su hora: si falla, no se vuelve "no hay", y se repite sola.
+
+  /// A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
+  late final CasePart _ringsPart = CasePart(
+    stamped: true,
+    about: () => _seesRings ? 'avisos' : null,
+    ask: () async {
+      final v = await supabase.rpc('alert_rings', params: {'p_alert': widget.alertId}) as List?;
+      return PartAnswer(() => _rings = [for (final e in v ?? const []) Map<String, dynamic>.from(e as Map)]);
+    },
+  );
+
+  /// Pánico: a cuántos se les confirmó el SMS que mandó el teléfono (lo dice el teléfono; null = no mandó).
+  late final CasePart _smsPart = CasePart(
+    stamped: true,
+    about: () => _seesRings && _a?['source'] == 'panic' ? _a!['source_id'] : null,
+    ask: () async {
+      final v = await supabase
+          .from('panic_events')
+          .select('sms_total, sms_confirmed, sms_sending, sms_missing, sms_unknown, sms_told_at')
+          .eq('id', _a!['source_id'] as Object)
+          .maybeSingle();
+      return PartAnswer(() => _sms = v);
+    },
+  );
+
+  /// Alerta de presencia: si la causa terminó sola, cuánto duró y qué dijeron el guarda y su teléfono.
+  late final CasePart _returnPart = CasePart(
+    stamped: true,
+    about: () => _a?['source'] == 'presence' ? 'volvió' : null,
+    ask: () async {
+      final v = await AlertReturn.load(widget.alertId);
+      return PartAnswer(() => _return = v);
+    },
+  );
+
+  late final CasePart _consPart = CasePart(
+    stamped: true,
+    about: () => _seesCons ? 'consecuencia' : null,
+    ask: () async {
+      final cF = runOnce(supabase
+          .from('case_consequences')
+          .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
+          .eq('alert_id', widget.alertId)
+          .neq('state', 'void')
+          .maybeSingle());
+      final eF = runOnce(supabase
+          .from('case_consequence_events')
+          .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
+          .eq('alert_id', widget.alertId)
+          .primeroLoMasNuevo('created_at')
+          .limit(kHistoryRows));
+      await Future.wait<Object?>([cF, eF]);
+      final c = await cF, e = await eF;
+      return PartAnswer(() {
+        _cons = c;
+        _consEvents = [for (final x in e.reversed) Map<String, dynamic>.from(x)];
+      });
+    },
+  );
+
+  /// El nombre lo da una función del servidor, y solo a quien ya puede ver la alerta (monitoreo no abre perfiles).
+  late final CasePart _namePart = CasePart(
+    about: () => _a?['guard_id'],
+    ask: () async {
+      final v = await supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId}) as String?;
+      return PartAnswer(() => _guardName = v);
+    },
+  );
+
+  late final CasePart _photoPart = CasePart(
+    about: () => _a?['photo_path'],
+    renew: kPhotoLinkRenew,
+    ask: () async {
+      final v = await supabase.storage
+          .from('incident_photos')
+          .createSignedUrl(_a!['photo_path'] as String, kPhotoLinkLife.inSeconds)
+          .timeout(kPhotoLinkWait);
+      return PartAnswer(() => _photoUrl = v);
+    },
+  );
+
+  late final CaseView _case = CaseView(widget.alertId,
+      load: _load, parts: [_returnPart, _ringsPart, _smsPart, _consPart, _namePart, _photoPart], setState: (paint) {
+    if (!mounted) return;
+    setState(paint);
+    // Lo de arriba (título, duración y veredicto) lo pinta quien muestra el expediente.
+    final a = _a;
+    if (_case.state.at != null && _returnPart.known) {
+      widget.onReturn?.call(_return, (a?['case_state'] as String?) ?? 'open', AlertCard.parse(a?['alert_card']));
+    }
+  });
 
   @override
   void initState() {
     super.initState();
-    AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_load);
-    _load();
+    _case.open();
   }
 
   @override
   void dispose() {
-    AlertLive.instance.tick.removeListener(_load);
-    AlertLive.instance.stop();
+    _case.close();
     super.dispose();
   }
 
-  static Future<PartResult<T>> _none<T>(T v) => Future.value(PartResult.ok(v));
+  /// La alerta (que dice con qué papel la mira) y la historia del caso, a la vez.
+  Future<Paint> _load() async {
+    final aF = runOnce(supabase
+        .from('alerts')
+        .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
+            'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, attend_state, changed_at, changed_name, '
+            'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
+        .eq('id', widget.alertId)
+        .maybeSingle());
+    final evF = runOnce(supabase
+        .from('alert_case_events')
+        .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
+        .eq('alert_id', widget.alertId)
+        .primeroLoMasNuevo('created_at')
+        .limit(kHistoryRows));
+    await Future.wait<Object?>([aF, evF]);
+    final a = await aF, ev = await evF;
+    return () {
+      // Si el caso cambió de estado, lo que se abrió "sin esperar al guarda" ya no aplica.
+      if (_a?['case_state'] != a?['case_state']) _actNow = false;
+      _role = alertRole(a);
+      _a = a == null ? null : Map<String, dynamic>.from(a);
+      _events = [for (final e in ev) Map<String, dynamic>.from(e)];
+      if (!_seesRings) _rings = [];
+      if (!_seesCons) {
+        _cons = null;
+        _consEvents = [];
+      }
+    };
+  }
 
-  Future<void> _load() async {
-    try {
-      // Primera tanda, todo a la vez: la alerta (que dice con qué papel la mira) y la historia del caso.
-      final aF = runOnce(supabase
-          .from('alerts')
-          .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
-              'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, attend_state, changed_at, changed_name, '
-              'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
-          .eq('id', widget.alertId)
-          .maybeSingle());
-      final evF = runOnce(supabase
-          .from('alert_case_events')
-          .select('kind, actor_name, actor_role, outcome, fault_type, prev_outcome, prev_fault_type, note, created_at')
-          .eq('alert_id', widget.alertId)
-          .primeroLoMasNuevo('created_at')
-          .limit(kHistoryRows));
-      await Future.wait<Object?>([aF, evF]);
-      final a = await aF;
-      final role = alertRole(a);
-      final ev = await evF;
-
-      // Segunda tanda, también a la vez: lo que depende de la alerta o del rol. Cada dato es opcional.
-      // El nombre lo da una función del servidor, y solo a quien ya puede ver la alerta (monitoreo no abre perfiles).
-      final nameF = a?['guard_id'] == null
-          ? _none<String?>(null)
-          : loadPart(runOnce(supabase.rpc('alert_guard_name', params: {'p_alert': widget.alertId})).then((v) => v as String?));
-      final pp = a?['photo_path'] as String?;
-      final photoF = pp == null
-          ? _none<String?>(null)
-          : loadPart<String?>(supabase.storage.from('incident_photos').createSignedUrl(pp, 3600));
-      final seesCons = role == 'admin' || role == 'supervisor';
-      final consF = !seesCons
-          ? _none<Map<String, dynamic>?>(null)
-          : loadPart<Map<String, dynamic>?>(runOnce(supabase
-                  .from('case_consequences')
-                  .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
-                  .eq('alert_id', widget.alertId)
-                  .neq('state', 'void')
-                  .maybeSingle()));
-      final consEvF = !seesCons
-          ? _none(const <Map<String, dynamic>>[])
-          : loadPart(runOnce(supabase
-                  .from('case_consequence_events')
-                  .select('kind, actor_name, actor_role, consequence_kind, damage_amount, note, created_at')
-                  .eq('alert_id', widget.alertId)
-                  .primeroLoMasNuevo('created_at')
-                  .limit(kHistoryRows))
-              .then((ce) => [for (final e in ce.reversed) Map<String, dynamic>.from(e)]));
-      // A quién se avisó cada vez que sonó: lo ve quien atiende (el servidor decide por la alerta).
-      final seesRings = role == 'admin' || role == 'supervisor' || role == 'monitor';
-      final ringsF = !seesRings
-          ? _none(const <Map<String, dynamic>>[])
-          : loadPart(runOnce(supabase.rpc('alert_rings', params: {'p_alert': widget.alertId}))
-              .then((v) => [for (final e in (v as List? ?? const [])) Map<String, dynamic>.from(e as Map)]));
-      // Pánico: a cuántos se les confirmó el SMS que mandó el teléfono (lo dice el teléfono; null = no mandó).
-      final smsF = !seesRings || a?['source'] != 'panic' || a?['source_id'] == null
-          ? _none<Map<String, dynamic>?>(null)
-          : loadPart<Map<String, dynamic>?>(
-              runOnce(supabase.from('panic_events').select().eq('id', a!['source_id'] as Object).maybeSingle()));
-      // Alerta de presencia: si la causa terminó sola, cuánto duró y qué dijeron el guarda y su teléfono.
-      final returnF = a?['source'] != 'presence'
-          ? _none<AlertReturn?>(null)
-          : loadPart<AlertReturn?>(AlertReturn.load(widget.alertId));
-      await Future.wait<Object?>([nameF, photoF, consF, consEvF, ringsF, returnF, smsF]);
-      final sms = await smsF;
-      final retP = await returnF;
-      final rings = await ringsF;
-      final guardName = await nameF;
-      final photoUrl = await photoF;
-      final cons = await consF;
-      final consEv = await consEvF;
-      if (!mounted) return;
-      final ret = retP.or(_return);
-      setState(() {
-        _cons = cons.or(_cons);
-        _consEvents = consEv.or(_consEvents);
-        cons.ok && consEv.ok ? _consState.ok() : _consState.fail();
-        _rings = rings.or(_rings);
-        rings.mark(_ringsState);
-        _sms = sms.or(_sms);
-        _return = ret;
-        sms.ok && retP.ok && guardName.ok ? _moreState.ok() : _moreState.fail();
-        _role = role;
-        _a = a == null ? null : Map<String, dynamic>.from(a);
-        _guardName = guardName.or(_guardName);
-        _photoUrl = photoUrl.or(_photoUrl);
-        _events = [for (final e in ev) Map<String, dynamic>.from(e)];
-        _state.ok();
-      });
-      widget.onReturn?.call(ret, (a?['case_state'] as String?) ?? 'open', AlertCard.parse(a?['alert_card']));
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+  /// "Reintentar" del aviso que junta varias partes: solo pide las que faltan.
+  Widget _partStrip(List<CasePart> parts, String what) {
+    final failed = parts.where((p) => p.state.failed).toList();
+    return StaleStrip.card(since: failed.first.state.at, what: what, onRetry: () => _case.retry(failed));
   }
 
   Future<void> _act(Future<bool> Function() f) async {
@@ -550,10 +578,9 @@ class _CasePanelState extends State<CasePanel> {
     final ok = await f();
     if (!mounted) return;
     setState(() => _busy = false);
-    if (ok) {
-      await _load();
-      widget.onChanged?.call();
-    }
+    if (!ok) return;
+    await CaseView.acted(widget.alertId);
+    widget.onChanged?.call();
   }
 
   Future<bool> _openCase(BuildContext context) async {
@@ -641,7 +668,8 @@ class _CasePanelState extends State<CasePanel> {
               ),
             )
           else
-            const Text('Foto adjunta (no se pudo cargar ahora).', style: TextStyle(color: AppColors.muted)),
+            Text(_photoPart.state.failed ? 'Foto adjunta: no se pudo cargar. Se vuelve a intentar solo.' : 'Foto adjunta: cargando…',
+                style: const TextStyle(color: AppColors.muted)),
         ],
         const SizedBox(height: 4),
         Text(chatTime(a['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
@@ -654,7 +682,7 @@ class _CasePanelState extends State<CasePanel> {
     final isAdmin = _role == 'admin';
     final st = c?['state'] as String?;
     // Sin saber qué se decidió, no se dice "por decidir" ni se ofrece decidir otra vez.
-    final sure = _consState.good && _state.good;
+    final sure = _consPart.state.good && _case.state.good;
     final col = c == null && !sure ? AppColors.muted : consequenceStateColor(st);
     return Container(
       margin: const EdgeInsets.only(top: 10),
@@ -663,11 +691,8 @@ class _CasePanelState extends State<CasePanel> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Consecuencia · ${c != null ? consequenceStateLabel(st) : sure ? 'Por decidir' : kNoData}',
             style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 15)),
-        if (_consState.failed)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: StaleStrip.card(since: _consState.at, what: 'consecuencia', onRetry: _load),
-          ),
+        if (_consPart.state.failed)
+          Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: _partStrip([_consPart], 'consecuencia')),
         if (c == null && sure)
           const Padding(
             padding: EdgeInsets.only(top: 4),
@@ -722,12 +747,13 @@ class _CasePanelState extends State<CasePanel> {
   @override
   Widget build(BuildContext context) {
     final a = _a;
-    if (a == null) {
+    // En una alerta de presencia, "¿Qué pasó?" decide el título y los botones: se espera a saberlo para no ofrecer unos y quitarlos.
+    if (a == null || !_returnPart.known) {
       // Sin expediente no se esconde el fallo: parecería que la alerta no tiene caso.
-      return _state.failed
+      return _case.state.failed
           ? Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: StaleStrip.card(since: _state.at, what: 'expediente', onRetry: _load))
+              child: StaleStrip.card(since: _case.state.at, what: 'expediente', onRetry: _case.reload))
           : const SizedBox.shrink();
     }
     final state = (a['case_state'] as String?) ?? 'open';
@@ -771,11 +797,11 @@ class _CasePanelState extends State<CasePanel> {
         border: Border.all(color: AppColors.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (_state.failed)
-          ...[StaleStrip.card(since: _state.at, onRetry: _load), const SizedBox(height: 8)]
+        if (_case.state.failed)
+          ...[StaleStrip.card(since: _case.state.at, onRetry: _case.reload), const SizedBox(height: 8)]
         else
-          for (final (s, what) in [(_ringsState, 'a quién se avisó'), (_moreState, 'detalle del aviso')])
-            if (s.failed) ...[StaleStrip.card(since: s.at, what: what, onRetry: _load), const SizedBox(height: 8)],
+          for (final (parts, what) in [([_ringsPart], 'a quién se avisó'), ([_smsPart, _returnPart, _namePart], 'detalle del aviso')])
+            if (parts.any((p) => p.state.failed)) ...[_partStrip(parts, what), const SizedBox(height: 8)],
         _report(a),
         Row(children: [
           Icon(st.$3, color: st.$2),
