@@ -4,6 +4,7 @@
 # segunda: toma dos alertas en la misma acción (sin orden escrito todavía). resumen: junta el resumen de un turno con una alerta sin tener el puesto.
 duena private.cover_lock a1a95867f81258669bc99517a4fcba7a
 duena private.next_case_no 247f076a06b5d90ea4744cecd556f503
+duena private.post_person_lock 99de1ff420416a3d3d4863d651ae2b82
 duena private.posts_lock 75c36eebf98a840cf3bb62f02d2fb01b
 duena private.shift_write_lock accb44bc719a024fc64921b685d0eaae
 duena private.site_rows_lock 973c8ae8c8306fabb1b6b0704ca96cd2
@@ -32,6 +33,7 @@ mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post�
 mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_lock
+mide persona: rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide puesto: alert_ladder_tick > alert_commit > cover_lock
 mide puesto: case_reopen > cover_lock
 mide puesto: cover_cant_arrive > alert_commit > cover_lock
@@ -59,7 +61,6 @@ mide puesto: relief_decide > cover_lock
 mide puesto: relief_decide > relief_stay_open > cover_lock
 mide puesto: relief_decide > shift_cover_do > cover_lock
 mide puesto: relief_decide > site_cover_open > shift_cover_do > cover_lock
-mide puesto: rotate_post > record_handover > submit_handover_do > posts_lock
 mide puesto: save_site > save_site|update site_posts
 mide puesto: save_site > sites_lock
 mide puesto: save_site > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock

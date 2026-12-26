@@ -7,6 +7,7 @@
 #   Se comprueba a sí mismo: con cambios malos puestos a propósito en una copia, cada uno tiene que salir en rojo con su nombre.
 # C133: el espía (comun/espia.sql) anota en otra copia cada candado que toma cada acción al ejecutarse. Tiene que pasar por
 #   todos los caminos que el guion no puede decidir leyendo.
+# C25 de docs/disenos/estancias-en-el-puesto.md: el candado de la persona es el paso 0 del mismo orden. Sus cambios malos son zz70 y zz71.
 # Uso: orden_de_candados.sh <url de la base de pruebas>. No escribe en ella: trabaja en copias que borra al terminar.
 #   SOLO_LEER=1  solo la lectura de C126 sobre la base, sin copias (medio minuto)
 set -u
