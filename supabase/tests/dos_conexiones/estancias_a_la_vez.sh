@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Quién está en cada puesto, guardado, con DOS PERSONAS (o dos teléfonos) EN EL MISMO SEGUNDO y publicando con gente adentro
 # (docs/disenos/estancias-en-el-puesto.md, casos C21 a C24). Después de cada cruce, lo guardado tiene que ser lo que hoy se deduce.
-# Cada cruce se corre en los dos órdenes y con el primero ya terminado de tocar pero sin guardar, que es cuando el segundo no lo ve.
+# Hay dos maneras de cruzarse, y cada una ve daños que la otra no:
+#   · cruza: en los dos órdenes, con el primero ya terminado de tocar pero sin guardar, que es cuando el segundo no lo ve.
+#   · juntos: los dos tocan en el mismo instante, muchas veces. Solo así se ve a dos que toman los puestos en orden contrario.
+# Al final se le quita al código cada candado, de a uno, y la prueba tiene que salir en rojo con cada uno.
 # Uso: estancias_a_la_vez.sh <url de la base de pruebas>. Trabaja en copias, que borra al final.
 set -u
 DB="${1:?falta la url de la base}"
 . "$(dirname "$0")/comun/preparar.sh"
+cd "$RAIZ"; . "$COMUN/base_antes.sh"
 copia estancias_vez "$COMUN/reloj.sql" "$COMUN/estancias.sql"; BASE="$COPIA"
 c() { psql "$BASE" -qAtX -v ON_ERROR_STOP=1 "$@" 2>&1; }
 # Un mundo nuevo y lo que pasa antes, guardado de verdad.
@@ -26,15 +30,37 @@ cruza() {  # nombre, lo de antes, lo que hace uno, lo que hace el otro, cómo ti
     t "$1, orden $o ($sale${mal:+; $mal})" "$([ -z "$mal" ] && { [ "$sale" = "$5 / igual" ] || [ "$sale" = "$6 / igual" ]; } && echo 1)"
   done
 }
+# Los dos en el mismo instante, tantas veces. Deja VUELTAS (las que se corrieron) y MALAS; con "hasta la primera" para al ver una.
+juntos() {  # lo de antes, lo que hace uno, lo que hace el otro, cómo tiene que quedar, veces, hasta la primera (o vacío)
+  local ini sale; VUELTAS=0; MALAS=0; DICE=""
+  toca() { printf '%s\n' "set deadlock_timeout = '100ms'; set lock_timeout = '15s'; begin; select est.va(50);" \
+    "select pg_sleep(greatest(0, $ini + random() * 0.012 - extract(epoch from pg_catalog.clock_timestamp())));" "$1; commit;" | psql "$BASE" -qAtX 2>&1; }
+  while [ $VUELTAS -lt "$5" ]; do
+    arma "$1"; VUELTAS=$((VUELTAS + 1)); ini="$(c -c "select extract(epoch from pg_catalog.clock_timestamp()) + 0.15")"
+    toca "$2" > "$TMP/uno" & toca "$3" > "$TMP/dos"; wait $!
+    sale="$(grep -hoE 'ERROR [0-9A-Z]{5} .*|ERROR:.*' "$TMP/uno" "$TMP/dos" | sed 's/.*ERROR \([0-9A-Z]\{5\} \)/ERROR \1/' | head -1)"
+    sale="${sale:-$(c -1 -c "do \$\$ begin perform est.va(51); end \$\$" -c "select est.abiertas() || ' / ' || est.difs()")}"
+    [ "$sale" = "$4 / igual" ] && continue
+    MALAS=$((MALAS + 1)); DICE="; $sale"; [ -n "${6:-}" ] && return
+  done
+}
 
 ENVIO="select est.va(20); select est.manda('Juan');"
 cruza "C21 Ana y Beto se cruzan de puesto" "select est.recibe('Ana', 'Garita'); select est.recibe('Beto', 'Portón');" \
   "select est.recibe('Ana', 'Portón')" "select est.recibe('Beto', 'Garita')" "Ana tiene Portón | Beto tiene Garita" -
+CRUCE=("select est.recibe('Ana', 'Garita'); select est.recibe('Beto', 'Portón');" "select est.recibe('Ana', 'Portón')" "select est.recibe('Beto', 'Garita')" "Ana tiene Portón | Beto tiene Garita")
+juntos "${CRUCE[@]}" 40
+t "C21 Ana y Beto se cruzan de puesto en el mismo instante ($MALAS mal de $VUELTAS veces$DICE)" "$([ $MALAS = 0 ] && echo 1)"
+CAMBIO=("${CRUCE[0]}" "select est.rota('Ana', 'Garita', 'Portón')" "select est.rota('Beto', 'Portón', 'Garita')" "${CRUCE[3]}")
+juntos "${CAMBIO[@]}" 20
+t "C21 lo mismo, con \"Cambiar de puesto\" ($MALAS mal de $VUELTAS veces$DICE)" "$([ $MALAS = 0 ] && echo 1)"
 cruza "C22 Ana recibe dos puestos desde dos teléfonos" "select 1" \
   "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Portón')" "Ana tiene Garita" "Ana tiene Portón"
 cruza "C22b Juan llega a cubrir Garita y la recibe" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Garita')" "Juan tiene Garita" -
 cruza "C22b Juan llega a cubrir Garita y recibe Portón" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Portón')" "Juan tiene Portón" -
 cruza "C22b lo mismo, y había tocado Llegué antes, sin señal" "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Portón')" "Juan tiene Portón" -
+cruza "C22b Juan llega a cubrir Garita y recibe Bodega, en otro sitio" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
+cruza "C22b lo mismo, y había tocado Llegué antes, sin señal" "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
 EVA="select est.recibe('Eva', 'Portón'); select est.va(20); select est.manda('Eva');"
 RELOJ="select private.post_release_tick()"
 cruza "C23 Eva llega a cubrir mientras Leo recibe ese puesto" "$EVA" "select est.llega('Eva')" "select est.recibe('Leo', 'Garita')" "Eva tiene Portón | Leo tiene Garita" -
@@ -44,16 +70,44 @@ cruza "C23 Ana cambia de puesto mientras corre el reloj" "select est.recibe('Ana
 cruza "C23 Ana entrega mientras Beto recibe" "select est.recibe('Ana', 'Garita')" "select est.entrega('Ana', 'Garita')" "select est.recibe('Beto', 'Garita')" "Beto tiene Garita" -
 cruza "C23 desactivan a Ana mientras recibe otro puesto" "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Portón')" "select est.desactiva('Ana')" "nadie" "Ana tiene Portón"
 
-# La prueba se prueba: sin el candado de la persona, un teléfono no ve al otro.
-bien="$r"; r=""
-c -c "create or replace function private.post_person_lock(p_guard uuid) returns void language sql security definer set search_path to '' as 'select null::void'" >/dev/null
-cruza "sin candado" "select 1" "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Portón')" "Ana tiene Garita" "Ana tiene Portón"
-cruza "sin candado" "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Portón')" "Juan tiene Portón" -
-mal="$(grep -c 'FALLA$' <<< "$r")"; r="$bien"
-t "C22 sin el candado de la persona, la prueba lo ve ($mal de 4 cruces mal)" "$([ "$mal" -ge 2 ] && echo 1)"
+# La prueba se prueba: se le quita al código un candado a la vez, sobre la función de verdad, y algún cruce tiene que salir mal.
+# Un candado nuevo de esta parte se agrega aquí con el cruce que lo cuida.
+sin() {  # función, lo que se le quita, lo que queda en su lugar
+  c -v f="$1" -v a="$2" -v b="$3" -f - > "$TMP/sin" <<'SQL'
+create table if not exists est.antes (f text primary key, def text not null);
+insert into est.antes values (:'f', pg_get_functiondef(:'f'::regproc));
+select case when cardinality(string_to_array(def, :'a')) = 2 then replace(def, :'a', :'b')
+            else 'do $x$ begin raise exception ''lo que se quita no está, o está más de una vez''; end $x$' end from est.antes where f = :'f' \gexec
+SQL
+  [ $? = 0 ] || mala "no se pudo quitar el candado de $1: $(grep -m1 ERROR "$TMP/sin")"
+}
+devuelve() { c -c "do \$\$ declare v text; begin for v in select def from est.antes loop execute v; end loop; delete from est.antes; end \$\$" > /dev/null || mala "no se pudo devolver el candado"; }
+# Cuántos cruces hacen el daño que ese candado evita: alguien queda donde no va, o la base le rechaza su segundo puesto con un error (la
+# regla de "uno solo" de post_stays). Otro error no cuenta: sería la prueba rota.
+ve() {  # qué se quitó, lo de cruza (cinco datos por cruce)
+  local que="$1" bien="$r" mal todos; shift; r=""
+  while [ $# -gt 0 ]; do cruza "sin candado" "$1" "$2" "$3" "$4" "$5"; shift 5; done
+  mal="$(grep 'FALLA$' <<< "$r" | grep -cE '^[^;]*$|post_stays_one_held')"; todos="$(grep -c 'sin candado' <<< "$r")"; r="$bien"
+  t "$que, la prueba lo ve ($mal de $todos cruces mal)" "$([ "$mal" -gt 0 ] && echo 1)"
+}
+PERSONA="perform private.post_person_lock"
+sin private.post_move_lock "$PERSONA(p_guard)" "null"
+ve "C22 si recibir no toma a la persona" "select 1" "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Bodega')" "Ana tiene Garita" "Ana tiene Bodega"
+devuelve
+sin private.cover_arrive_lock "$PERSONA(p_user)" "null"
+ve "C22b si llegar a cubrir no toma a la persona" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" - \
+  "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
+devuelve
+sin private.post_move_lock "st.guard_id = p_guard" "false"
+juntos "${CRUCE[@]}" 40 "hasta la primera"
+t "C21 si recibir no toma el puesto que se deja, la prueba lo ve ($MALAS mal en $VUELTAS veces$DICE)" "$([[ "$DICE" == *40P01* ]] && echo 1)"
+# "Cambiar de puesto" lo toma dos veces: por lo guardado y porque el teléfono dice de cuál sale. Se ve al quitar las dos.
+sin public.rotate_post "array[p_from_post, p_to_post]" "array[p_to_post]"
+juntos "${CAMBIO[@]}" 40 "hasta la primera"
+t "C21 si cambiar de puesto tampoco lo toma, la prueba lo ve ($MALAS mal en $VUELTAS veces$DICE)" "$([[ "$DICE" == *40P01* ]] && echo 1)"
+devuelve
 
 # C24: PUBLICAR CON GENTE ADENTRO. La base como estaba antes, con seis guardas que reciben, cambian y entregan sin parar y con el reloj de verdad.
-cd "$RAIZ"; . "$COMUN/base_antes.sh"
 UNA=20261226083300_estancias_lo_que_se_agrega.sql; DOS=20261226083700_estancias_desde_ahora.sql
 base_antes estancias_antes "$UNA"
 cat > "$TMP/gente.sql" <<'SQL'

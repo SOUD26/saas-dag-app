@@ -26,6 +26,10 @@ begin
   perform pg_temp.queda('C2 Ana entrega: termina', 'Ana tuvo Garita 12:00 a 12:10 delivered');
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.recibe('Beto', 'Garita');
   perform pg_temp.queda('C3 Beto recibe con Ana ahí: la de Ana termina como relevada', 'Ana tuvo Garita 12:00 a 12:10 displaced | Beto tiene Garita 12:10');
+  perform est.va(20); perform est.recibe('Ana', 'Portón');
+  select o.reason || ' ' || to_char(o.at at time zone 'America/Guatemala', 'HH24:MI') into a from public.post_handovers h
+    cross join lateral private.post_stay_over(h.post_id, h.id, null, reloj.now()) o where h.actor_id = est.i('Ana') and h.post_id = est.i('Garita');
+  perform pg_temp.di('C3 después Ana recibe Portón: si se vuelve a preguntar, Garita terminó por lo primero que pasó', a = 'displaced 12:10', a);
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.rota('Ana', 'Garita', 'Portón');
   perform pg_temp.queda('C4 Ana cambia de puesto: sale de uno y entra al otro', 'Ana tuvo Garita 12:00 a 12:10 delivered | Ana tiene Portón 12:10');
 
