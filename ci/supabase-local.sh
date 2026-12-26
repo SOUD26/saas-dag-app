@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Levanta una base Supabase NUEVA dentro de esta corrida del CI, con las migraciones del PR. Única regla de cómo se
-# levanta: la usan simulacro-local y matriz-local. Nunca toca staging ni la real.
+# levanta: la usan simulacro-local, matriz-local, auditoria-local y auditoria-emulador (lo vigila ci/barrera/base-local.sh).
+# Nunca toca staging ni la real, y tampoco le llama: las migraciones traen escrita la dirección de la real, y aquí se cambia
+# por una que no existe ANTES de aplicarlas, porque los relojes corren desde que su migración los crea.
 #
 # Uso: JWT_EXP=<segundos> [CON_FUNCIONES=1] ci/supabase-local.sh
 #   CON_FUNCIONES=1  también sirve las funciones de servidor del PR (supabase/functions), sin la verificación de JWT de
@@ -27,8 +29,16 @@ if [ "${CON_FUNCIONES:-}" = 1 ]; then
 else
   fuera="$fuera,edge-runtime"
 fi
+# Las migraciones se cambian solo mientras se levanta la base; al salir quedan como estaban, también si algo falla.
+guardadas="$(mktemp -d)"; cp -a supabase/migrations "$guardadas/"
+trap 'rm -rf supabase/migrations && mv "$guardadas/migrations" supabase/migrations && rmdir "$guardadas"' EXIT
+bash "$(dirname "$0")/direccion-de-las-migraciones.sh" supabase/migrations
 # Lo que la nube ya trae y las migraciones dan por existente (primera migración, solo en este equipo).
 cp supabase/local/prelude.sql supabase/migrations/20200101000000_local_prelude.sql
 supabase start -x "$fuera"
 echo "Supabase local listo en $(( $(date +%s) - T0 )) s"
 supabase status -o env > /tmp/sb.env
+# Se comprueba en la base ya levantada, no en los archivos. Si algo apunta a la nube, se apaga y sale en rojo.
+DB_URL="$(sed -n 's/^DB_URL="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /tmp/sb.env)"
+psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v permitida= -f "$(dirname "$0")/sin-direccion-ajena.sql" \
+  || { supabase stop --no-backup >/dev/null; echo "::error::La base de prueba apunta a una base de la nube (arriba dice qué función o reloj). Se apagó."; exit 1; }
