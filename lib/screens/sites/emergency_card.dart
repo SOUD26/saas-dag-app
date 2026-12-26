@@ -211,7 +211,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, 'No se guardó: ${e.message}');
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó: revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó: revise su conexión.');
     }
   }
 

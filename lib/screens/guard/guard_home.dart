@@ -51,6 +51,7 @@ import 'guard_ui.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
+import '../../widgets/sign_out.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
 import '../supervisor/cover_cant_arrive.dart' show CantArriveButton;
@@ -556,6 +557,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 CircularProgressIndicator(color: gNavy),
                 SizedBox(height: 18),
                 Text('Buscando su ubicación…', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                SizedBox(height: 8),
+                Text('Puede tardar hasta 20 segundos. No cierre la aplicación.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
               ],
             ),
           ),
@@ -1222,7 +1226,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         GuardTitle(title, sub: sub),
         ...extra,
         GuardButton(icon: Icons.refresh_rounded, label: 'Reintentar', color: gNavy, onTap: onRetry ?? () => _s?.refresh()),
-        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _signOut),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: () => confirmSignOut(context)),
       ],
     );
   }
@@ -1564,7 +1568,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           backgroundColor: gBg,
           extendBody: true,
           body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
-          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, visits: s.visitorControl, docs: s.docs.length),
         ),
       ),
     );

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../panic/emergency_calls.dart';
-import '../supabase.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
+import '../widgets/sign_out.dart';
 
 class NoAccessScreen extends StatelessWidget {
   const NoAccessScreen({
@@ -52,7 +52,7 @@ class NoAccessScreen extends StatelessWidget {
                 ],
                 if (canSignOut)
                   OutlinedButton(
-                    onPressed: () => supabase.auth.signOut(),
+                    onPressed: () => confirmSignOut(context),
                     child: const Text('Cerrar sesión'),
                   ),
                 if (emergency) ...[

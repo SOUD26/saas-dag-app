@@ -140,7 +140,7 @@ class _ImplDialogState extends State<_ImplDialog> {
 
   Future<void> _save() async {
     if (_name.text.trim().isEmpty) {
-      setState(() => _error = 'Escribe el nombre.');
+      setState(() => _error = 'Escriba el nombre.');
       return;
     }
     setState(() {
@@ -171,7 +171,7 @@ class _ImplDialogState extends State<_ImplDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'No se pudo guardar. Revisa tu conexión.';
+        _error = 'No se pudo guardar. Revise su conexión.';
       });
     }
   }
