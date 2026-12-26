@@ -60,14 +60,17 @@
 --      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
 --   R16 "¿Quién puede ver las rondas de un sitio, y qué puntos tiene cada una?" (docs/disenos/vista-ver-su-ronda.md, C12): dueñas
 --      private.can_see_rounds, que solo le pregunta a private.site_role (R18), y
---      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al cerrarse
---      (patrol_rounds.point_ids) los escribe solo private.trg_patrol_round_points.
+--      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al abrirse
+--      (patrol_rounds.point_ids y points_total) los escribe solo private.trg_patrol_round_points.
 --   R17 "¿Cuántos guardas a la vez lleva un puesto?" (25 dic): uno; dueña private.site_post_one_guard.
 --   R18 "¿Con qué papel mira y actúa esta persona en este sitio?" (docs/disenos/sitios-al-cubrir-monitoreo.md, C16): para mirar,
 --      private.site_role; para actuar, private.acting_role por el sitio y public.alert_view_role por la alerta. Quien cubre
 --      monitoreo conserva su rol de supervisor, así que leer el rol de la cuenta contesta mal en un sitio que no es suyo. Toda
 --      función que lo lee y toca un sitio, un puesto, un turno, una alerta o un pánico está en la lista cerrada leen_rol, y el
 --      diseño dice por qué. Una nueva se suma ahí con su motivo, o mejor: pregunta a la dueña.
+--   R19 "¿Está completa esta ronda?" (docs/disenos/ronda-completa.md, C16): qué puntos lleva una nueva, private.patrol_points_for, y solo
+--      le pregunta el disparador; si le falta alguno, private.patrol_round_left; para qué ronda es una lectura, private.patrol_round_for;
+--      qué rondas hay en curso, private.patrol_open_rounds. Quien cuenta lo leído solo para mostrarlo está en una lista cerrada.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -280,6 +283,21 @@ create function pg_temp.no_preguntan(lista text[]) returns text language sql as 
 create function pg_temp.escriben_puntos() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* '(\mset|,)\s*"?point_ids"?\s*=|\mnew\."?point_ids"?\s*:?=(?!=)|insert\s+into\s+(public\.)?"?patrol_rounds"?\s*\([^)]*\mpoint_ids\M' $f$;
+-- R19: quién escribe el total de una ronda, quién mira lo leído en una, quién busca la ronda de una lectura y quién llama a cada dueña.
+create function pg_temp.ronda_completa() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* 'patrol_|point_ids|points_total')
+  select concat_ws('; ',
+    'escribe el total: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '(\mset\M|,)\s*points_total\s*=|\mnew\.points_total\s*:?=(?!=)|insert\s+into\s+public\.patrol_rounds\s*\([^)]*\mpoints_total\M'),
+    'mira lo leído en una ronda: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mpatrol_scans\M' and c ~* '(?<!attempt_)\mround_id\s*=\s*\w'),
+    'busca la ronda de una lectura: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mpatrol_rounds\M' and c ~* '\mdue_at\s*<=\s*(?!now\(\)|new\.)\w'),
+    'pide los de una nueva: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_points_for\s*\('),
+    'pide lo que falta: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_round_left\s*\('),
+    'pide la ronda de una lectura: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_round_for\s*\('),
+    'pide las que hay en curso: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_open_rounds\s*\('),
+    'cierra una ronda sin preguntar: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* 'update\s+public\.patrol_rounds\M((?!\mwhere\M)[^;])*\mstatus\s*=\s*''(done|missed)''' and c !~* 'private\.patrol_round_left\s*\(')) $f$;
 -- R17: el lugar de un punto de ronda. Quién habla del lugar del mapa, del que anota una ronda cerrada, quién resume los puntos de un sitio y
 -- quién escribe un lugar sin preguntar si queda muy lejos.
 create function pg_temp.lugar_del_punto() returns text language sql as $f$
@@ -820,6 +838,23 @@ begin
   create function private.zz_puntos_no(p uuid) returns boolean language sql as $f$ select point_ids = '{}' from public.patrol_rounds where id = p $f$;
   v := pg_temp.escriben_puntos();
   r := pg_temp.t(r, 'S16 C12 detecta a quien los escribe por su cuenta, y no a quien los lee  [' || coalesce(v, 'nada') || ']', v = 'private.trg_patrol_round_points, private.zz_puntos_1, private.zz_puntos_2');
+  drop function private.zz_puntos_1(uuid); drop function private.zz_puntos_2(); drop function private.zz_puntos_no(uuid);
+  -- R19: cuándo está completa una ronda.
+  v := pg_temp.ronda_completa();
+  r := pg_temp.t(r, 'R19 C16 cada pregunta sobre una ronda tiene una sola dueña, y quien cuenta para mostrar está en la lista (' || v || ')',
+    v = 'escribe el total: private.trg_patrol_round_points; '
+      || 'mira lo leído en una ronda: private.patrol_my_missed, private.patrol_round_left, private.patrol_tick, public.client_patrol_day, public.patrol_guard_state, public.patrol_status, public.site_rounds; '
+      || 'busca la ronda de una lectura: private.patrol_round_for; pide los de una nueva: private.trg_patrol_round_points; '
+      || 'pide lo que falta: private.patrol_notify, private.patrol_open_rounds, private.patrol_record, private.patrol_tick; '
+      || 'pide la ronda de una lectura: private.patrol_record; pide las que hay en curso: public.patrol_status');
+  create function private.zz_total(p uuid) returns void language sql as $f$ update public.patrol_rounds set held_at = null, points_total = 2 where id = p $f$;
+  create function private.zz_cuenta(p uuid) returns bigint language sql as $f$ select count(*) from public.patrol_scans x where x.round_id = p $f$;
+  create function private.zz_busca(p timestamptz) returns uuid language sql as $f$ select id from public.patrol_rounds where due_at <= p and p <= expires_at limit 1 $f$;
+  create function private.zz_elige(p uuid) returns bigint language sql as $f$ select count(*) from private.patrol_points_for(p, null, false) $f$;
+  create function private.zz_cierra(p uuid) returns void language sql as $f$ update public.patrol_rounds set status = 'done' where id = p $f$;
+  v := pg_temp.ronda_completa();
+  r := pg_temp.t(r, 'S19 C16 detecta a quien escribe el total, cuenta lo leído, busca la ronda, elige los puntos o la cierra sin preguntar  [' || v || ']',
+    v like 'escribe el total: %private.zz_total; mira lo leído en una ronda: %private.zz_cuenta%; busca la ronda de una lectura: %private.zz_busca; %private.zz_elige; %; cierra una ronda sin preguntar: private.zz_cierra');
   -- R17: el lugar de un punto de ronda.
   v := pg_temp.lugar_del_punto();
   r := pg_temp.t(r, 'R17 C122 cada regla del lugar de un punto tiene una sola dueña (' || v || ')',

@@ -59,11 +59,11 @@ class PartesRecorridos extends PartesPanel {
   List<Widget> alQuitar(SitioVista s) {
     final ultimo = x.borrador.ultimoQuitado!;
     return [
-      Text(ultimo.nuevo ? 'Quitó ${ultimo.nombre}.' : '${ultimo.nombre}: se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse.', style: kChico.copyWith(color: kTinta)),
+      Text(ultimo.nuevo ? 'Quitó ${ultimo.nombre}.' : '${ultimo.nombre}: al guardar, ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía. Su historial queda.', style: kChico.copyWith(color: kTinta)),
       if (x.recorrido.isEmpty && x.ajustes.encendidas)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text('Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará.', style: kChico.copyWith(color: kTinta, fontWeight: FontWeight.w700)),
+          child: Text('Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará.', style: kChico.copyWith(color: kTinta, fontWeight: FontWeight.w700)),
         ),
     ];
   }
@@ -76,7 +76,7 @@ class PartesRecorridos extends PartesPanel {
         kEspacio,
         BotonPanel('Terminar de poner puntos', () => x.poner(false), fuerte: true, alto: 62),
         kEspacio,
-        Text(_deQuien(x), style: kChico),
+        Text(_deQuien(x, s), style: kChico),
         if (x.recorrido.isEmpty) _vacio(x) else Text(_texto(x, s), style: kFuerte),
         const SizedBox(height: 6),
       ];
@@ -84,9 +84,9 @@ class PartesRecorridos extends PartesPanel {
   // ─────────── La lista ───────────
 
   static String _texto(EdicionRecorridos x, SitioVista s) => textoRecorrido(s, [for (final p in x.recorrido) puntoDe(p)]);
-  static String _deQuien(EdicionRecorridos x) => switch (x.deQuien) {
+  static String _deQuien(EdicionRecorridos x, SitioVista s) => switch (x.deQuien) {
         null => 'Todo el sitio',
-        (:final nombre, :final guarda, id: _) => guarda == null ? '$nombre, hoy sin guarda' : '$nombre, hoy con $guarda',
+        (:final id, :final nombre) => switch (s.enPuesto(id)) { null => '$nombre, hoy sin guarda', final guarda => '$nombre, hoy con $guarda' },
       };
 
   static Widget _vacio(EdicionRecorridos x) => LoadScope(
@@ -110,15 +110,15 @@ class PartesRecorridos extends PartesPanel {
         Opciones<String?>([for (final q in a.puestos) (q.id, q.nombre), (null, 'Todo el sitio')], x.puesto, x.elegirPuesto),
       ],
       const SizedBox(height: 14),
-      Text(_deQuien(x), style: kChico),
+      Text(_deQuien(x, s), style: kChico),
       if (puntos.isEmpty) _vacio(x) else Text(_texto(x, s), style: kFuerte.copyWith(fontSize: 18)),
       if (x.hayRonda)
-        const Padding(padding: EdgeInsets.only(top: 6), child: Text('Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo.', style: kChico)),
+        const Padding(padding: EdgeInsets.only(top: 6), child: Text('Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente.', style: kChico)),
       const SizedBox(height: 12),
       if (s.enMapa)
         BotonPanel('Poner puntos', x.editable ? () => x.poner(true) : null, fuerte: true, alto: 62)
       else
-        Text(noSePuedePoner('un punto', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
+        Text(noSePuedePoner('un punto', leida: estado.conLugares, rol: estado.papel), style: kApagadoEstilo),
       if (puntos.isNotEmpty)
         Parte('En este orden', [
           for (final (i, q) in puntos.indexed)
