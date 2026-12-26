@@ -6,8 +6,9 @@ Lee ci/chequeos-obligatorios.txt y los flujos de .github/workflows. Falla si un 
   - no corre en todo pull request hacia app-login (filtro de rutas, de ramas o de tipo de evento);
   - puede saltarse (condición `if`, o depende de un trabajo que no es obligatorio): un chequeo saltado cuenta como
     aprobado para GitHub;
-  - puede tragarse una falla: `continue-on-error` u otro intérprete, en él, en uno de sus pasos o en un trabajo del que depende;
-  - se salta pasos de otra forma que la de .github/actions/ya-paso (`salto_mal_escrito`).
+  - puede tragarse una falla: `continue-on-error` u otro intérprete, en él, en uno de sus pasos o en un trabajo del que depende.
+Y falla si cualquier trabajo se salta pasos por «ya pasó» sin estar en PUEDEN_SALTAR o escrito de otra forma
+(`salto_mal_escrito`), o si cambió la acción que lo decide (`accion_cambiada`).
 Con --ruleset <archivo.json> (la regla tal como la devuelve GitHub) compara además la lista con lo que la regla exige.
 
 Uso: python3 ci/barrera/obligatorios.py [--lista ARCHIVO] [--flujos CARPETA] [--ruleset ARCHIVO.json]
@@ -42,17 +43,43 @@ CLAVES_PASO = {"name", "env", "run"}
 INTERPRETES = {"bash", "sh"}
 # Un trabajo largo puede saltarse sus pasos si ya pasó completo con el mismo código (ci/ya-paso.sh), escrito de una sola forma.
 YA_PASO = "./.github/actions/ya-paso"
+# Los únicos que pueden, y con qué nombre anota cada uno. Un trabajo que mira algo fuera del código (como `barrera`, que lee
+# la descripción y los comentarios del PR) no puede estar aquí.
+PUEDEN_SALTAR = {
+    ("build.yml", "build"): "build",
+    ("simulacro-local.yml", "local"): "local-${{ matrix.jwt }}",
+    ("pruebas-sql.yml", "pruebas-en-partes"): "sql-${{ matrix.parte }}",
+}
 CORRE = "steps.ya.outputs.paso != 'true'"
 EN_PR = "github.event_name == 'pull_request'"
+FUERA_DE_PR = "github.event_name != 'pull_request'"
 ANOTA = {
     "if": "steps.ya.outputs.anotar == 'true'",
     "uses": "actions/cache/save@v4",
     "with": {"path": "${{ runner.temp }}/ya-paso", "key": "${{ steps.ya.outputs.llave }}"},
 }
-# Antes de anotar, cada paso corre siempre que haga falta. Lo demás que se acepta no revisa nada en un PR.
-IF_ANTES = {CORRE, f"{EN_PR} && {CORRE}", "github.event_name != 'pull_request'", "failure()"}
-IF_DESPUES = {"always()", f"always() && {CORRE}", "!cancelled()", "failure()", "github.event_name != 'pull_request'",
-              "success() && github.event_name != 'pull_request'"}
+# Qué condición puede llevar cada paso según dónde está. Después de anotar no corre nada en un PR que pueda ser una prueba:
+# si fallara, lo anotado ya diría que pasó.
+IF_ANTES_DE_YA = {"", EN_PR, FUERA_DE_PR}
+IF_ANTES_DE_ANOTAR = {CORRE, f"{EN_PR} && {CORRE}", f"always() && {CORRE}", "always()", "!cancelled()", "failure()", FUERA_DE_PR}
+IF_DESPUES = {"failure()", FUERA_DE_PR, f"success() && {FUERA_DE_PR}"}
+# La acción, cable por cable. Lo único que no está es la orden de `decide`: esa la corre ci/barrera/ya_paso_prueba.sh.
+ACCION = {
+    "inputs": {"trabajo": {"required": True}},
+    "outputs": {
+        "paso": {"value": "${{ steps.decide.outputs.paso }}"},
+        "anotar": {"value": "${{ steps.decide.outputs.anotar }}"},
+        "llave": {"value": "${{ steps.huella.outputs.llave }}"},
+    },
+    "runs": {"using": "composite", "steps": [
+        {"id": "huella", "shell": "bash", "run": 'bash ci/ya-paso.sh "$TRABAJO"',
+         "env": {"TRABAJO": "${{ inputs.trabajo }}", "EVENTO": "${{ github.event_name }}", "INTENTO": "${{ github.run_attempt }}"}},
+        {"id": "antes", "if": "${{ steps.huella.outputs.buscar == 'true' }}", "uses": "actions/cache/restore@v4",
+         "with": {"path": "${{ runner.temp }}/ya-paso", "key": "${{ steps.huella.outputs.llave }}"}},
+        {"id": "decide", "shell": "bash",
+         "env": {"ENCONTRADO": "${{ steps.antes.outputs.cache-hit }}", "LLAVE": "${{ steps.huella.outputs.llave }}"}},
+    ]},
+}
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
 
 
@@ -117,43 +144,60 @@ def sin_llaves(condicion):
     return m.group(1) if m else str(condicion).strip()
 
 
-def salto_mal_escrito(trabajo):
+def accion_cambiada(ruta):
+    """Por qué la acción que decide el salto no está conectada como se espera. Un cable suelto deja verde lo que no se probó."""
+    try:
+        accion = yaml.safe_load(open(ruta, encoding="utf-8"))
+        accion = {k: v for k, v in accion.items() if k not in ("name", "description")}
+        for parte in ("inputs", "outputs"):
+            accion[parte] = {k: {x: y for x, y in v.items() if x != "description"} for k, v in accion[parte].items()}
+        decide = accion["runs"]["steps"][-1]
+        orden = decide.pop("run")
+    except (OSError, yaml.YAMLError, AttributeError, KeyError, IndexError, TypeError) as e:
+        return [f"{ruta}: no se puede leer la acción que decide el salto ({type(e).__name__})."]
+    if accion != ACCION or "${{" in orden:
+        return [f"{ruta}: cambió cómo se conecta la acción que decide el salto. Si es a propósito, cambia también ACCION en ci/barrera/obligatorios.py: ahí se ve qué queda distinto."]
+    return []
+
+
+def salto_mal_escrito(archivo, clave, trabajo):
     """Por qué el salto por «ya pasó con este mismo código» podría dejar sin correr una prueba que sí hacía falta."""
     pasos = [p for p in trabajo.get("steps") or [] if isinstance(p, dict)]
+    anota_como = PUEDEN_SALTAR.get((os.path.basename(archivo), clave))
     usa = [i for i, p in enumerate(pasos) if str(p.get("uses", "")).rstrip("/") == YA_PASO]
+    if anota_como is None:
+        texto = json.dumps(trabajo, ensure_ascii=False, default=str)
+        if "ya-paso" in texto or "probado-" in texto:
+            return ["usa el salto por «ya pasó» y no está en PUEDEN_SALTAR (ci/barrera/obligatorios.py): podría quedar verde sin probar, o anotar por otro."]
+        return []
     if not usa:
-        return [f"el paso '{p.get('name') or p.get('uses')}' se salta según otro paso (`if: {p['if']}`): solo se acepta con {YA_PASO}."
-                for p in pasos if "steps." in str(p.get("if", ""))]
+        return [] if "ya-paso" not in json.dumps(trabajo, default=str) else [f"nombra el salto sin usar {YA_PASO}."]
     motivos = []
     ya = pasos[usa[0]]
-    if len(usa) > 1 or ya.get("id") != "ya" or "if" in ya or sum(p.get("id") == "ya" for p in pasos) != 1:
+    if len(usa) > 1 or set(ya) - {"name", "id", "uses", "with"} or ya.get("id") != "ya" or sum(p.get("id") == "ya" for p in pasos) != 1:
         motivos.append(f"usa {YA_PASO} mal: va una sola vez, con `id: ya` y sin `if`.")
-    nombre = str((ya.get("with") or {}).get("trabajo", ""))
+    if ya.get("with") != {"trabajo": anota_como}:
+        motivos.append(f"tiene que anotar con el nombre `{anota_como}` (PUEDEN_SALTAR).")
     matriz = (trabajo.get("strategy") or {}).get("matrix") or {}
-    ejes = set(re.findall(r"\$\{\{ matrix\.([\w-]+) \}\}", nombre))
-    if not isinstance(matriz, dict) or {"include", "exclude"} & set(matriz) or ejes != set(matriz):
-        motivos.append("`trabajo` tiene que nombrar cada valor de la matriz: si no, una combinación que pasó haría saltar a otra que no corrió.")
+    if not isinstance(matriz, dict) or set(matriz) != set(re.findall(r"\$\{\{ matrix\.([\w-]+) \}\}", anota_como)):
+        motivos.append("el nombre con que anota tiene que llevar cada valor de la matriz: si no, una combinación que pasó haría saltar a otra que no corrió.")
     anota = [i for i, p in enumerate(pasos) if str(p.get("uses", "")).startswith("actions/cache/save")]
     if len(anota) != 1 or {**{k: v for k, v in pasos[anota[0]].items() if k != "name"}, "if": sin_llaves(pasos[anota[0]].get("if", ""))} != ANOTA:
         motivos.append("tiene que anotar que pasó una sola vez, con el paso «Anotar que pasó» copiado de otro trabajo.")
         return motivos
     for i, p in enumerate(pasos):
-        if i <= usa[0] or i == anota[0]:
+        if i in (usa[0], anota[0]):
             continue
         cual, si = p.get("name") or p.get("uses") or str(p.get("run", ""))[:40], sin_llaves(p.get("if", ""))
-        if i < anota[0] and si not in IF_ANTES:
-            motivos.append(f"el paso '{cual}' tiene que llevar `if: ${{{{ {CORRE} }}}}` (tiene: {si or 'nada'}).")
-        if i > anota[0] and si not in IF_DESPUES:
-            motivos.append(f"el paso '{cual}' va después de anotar que pasó: una prueba ahí no contaría. Muévelo antes de «Anotar que pasó».")
+        if i < usa[0]:
+            if si not in IF_ANTES_DE_YA:
+                motivos.append(f"el paso '{cual}', antes de decidir el salto, tiene una condición que no se acepta (`{si}`).")
+        elif i < anota[0]:
+            if si not in IF_ANTES_DE_ANOTAR:
+                motivos.append(f"el paso '{cual}' tiene que llevar `if: ${{{{ {CORRE} }}}}` (tiene: {si or 'nada'}).")
+        elif si not in IF_DESPUES and p.get("name") not in PASOS_PERMITIDOS:
+            motivos.append(f"el paso '{cual}' va después de anotar que pasó: si es una prueba y falla, ya quedó anotada como buena. Muévelo antes de «Anotar que pasó».")
     return motivos
-
-
-def nombre_para_anotar(trabajo):
-    """Con qué nombre anota el trabajo que ya pasó (sin los valores de la matriz), o None si no anota."""
-    for p in trabajo.get("steps") or []:
-        if isinstance(p, dict) and str(p.get("uses", "")).rstrip("/") == YA_PASO:
-            return re.sub(r"\$\{\{.*?\}\}", "*", str((p.get("with") or {}).get("trabajo", "")))
-    return None
 
 
 def exige_que_pase(trabajo, necesita, flujo):
@@ -179,7 +223,7 @@ def por_que_no_llega(clave, flujo):
     trabajo = (flujo.get("jobs") or {}).get(clave)
     if not isinstance(trabajo, dict) or "uses" in trabajo:
         return [f"`{clave}` no existe o llama a otro flujo: no se puede ver si sus fallas salen en rojo."]
-    motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo) + salto_mal_escrito(trabajo)]
+    motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo)]
     if "needs" in trabajo:
         motivos.append(f"`{clave}`, que a su vez depende de otro (`needs`). No se acepta una cadena: el de en medio puede correr aunque falle el anterior y tapar esa falla. Quítale `needs`.")
     return motivos
@@ -195,7 +239,6 @@ def revisar(lista, carpeta, ruleset=None):
 
     # nombre del chequeo -> [(archivo, clave del trabajo, flujo, trabajo)]
     quien = {}
-    anotan = {}  # nombre con que un trabajo anota que ya pasó -> trabajos que lo usan
     for archivo in sorted(glob.glob(os.path.join(carpeta, "*.yml")) + glob.glob(os.path.join(carpeta, "*.yaml"))):
         try:
             flujo = yaml.safe_load(open(archivo, encoding="utf-8")) or {}
@@ -203,16 +246,12 @@ def revisar(lista, carpeta, ruleset=None):
             errores.append(f"{archivo}: no se puede leer como YAML: {str(e).splitlines()[0]}")
             continue
         for clave, trabajo in (flujo.get("jobs") or {}).items():
-            if isinstance(trabajo, dict) and nombre_para_anotar(trabajo) is not None:
-                anotan.setdefault(nombre_para_anotar(trabajo), []).append(f"{archivo}:{clave}")
+            if isinstance(trabajo, dict):  # todos, también los que no son obligatorios: podrían anotar por uno que sí
+                errores += [f"{archivo}, trabajo {clave}: {m}" for m in salto_mal_escrito(archivo, clave, trabajo)]
             if not isinstance(trabajo, dict) or "uses" in trabajo:
                 continue  # un trabajo que llama a otro flujo sale con otro nombre ("a / b"): no puede ser de la lista
             for n in nombres_del_trabajo(clave, trabajo):
                 quien.setdefault(n, []).append((archivo, clave, flujo, trabajo))
-
-    for nombre, trabajos in anotan.items():
-        if len(trabajos) > 1:
-            errores.append(f"Varios trabajos anotan que pasaron con el mismo nombre '{nombre}' ({', '.join(trabajos)}): uno haría saltar al otro. Cada uno lleva el suyo.")
 
     for chequeo in todos:
         lugares = quien.get(chequeo, [])
@@ -257,7 +296,7 @@ def revisar(lista, carpeta, ruleset=None):
             necesarios = []
         elif condicion is not None and str(condicion).strip() not in IF_PERMITIDOS and not corre_siempre:
             errores.append(f"{donde}: tiene una condición `if` ({str(condicion).strip()[:90]}). Si da \"no\", el chequeo se salta y GitHub lo cuenta como aprobado. Quítala o, si en un PR siempre da \"sí\", agrégala a IF_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
-        errores += [f"{donde}: {m}" for m in se_traga_fallas(trabajo, flujo) + salto_mal_escrito(trabajo)]
+        errores += [f"{donde}: {m}" for m in se_traga_fallas(trabajo, flujo)]
         if corre_siempre:
             errores += [f"{donde}: depende de {m}" for n in necesarios for m in por_que_no_llega(n, flujo)]
         for necesita in [] if corre_siempre else necesarios:
@@ -292,10 +331,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lista", default="ci/chequeos-obligatorios.txt")
     ap.add_argument("--flujos", default=".github/workflows")
+    ap.add_argument("--accion", default=".github/actions/ya-paso/action.yml")
     ap.add_argument("--ruleset")
     a = ap.parse_args()
     ruleset = json.load(open(a.ruleset, encoding="utf-8")) if a.ruleset else None
     errores, avisos, exigidos, pendientes = revisar(a.lista, a.flujos, ruleset)
+    errores += accion_cambiada(a.accion)
     for x in avisos:
         print(f"::warning::{x}")
     for x in errores:

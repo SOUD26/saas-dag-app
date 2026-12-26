@@ -130,14 +130,6 @@ jobs:
         working-directory: e2e
         run: node simulacro.js
 
-      # Solo si todo lo de arriba pasó. Después de esto no va ninguna prueba.
-      - name: Anotar que pasó
-        if: ${{ steps.ya.outputs.anotar == 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/ya-paso
-          key: ${{ steps.ya.outputs.llave }}
-
       - name: Capturas y registro
         if: ${{ always() && steps.ya.outputs.paso != 'true' }}
         uses: actions/upload-artifact@v4
@@ -154,3 +146,10 @@ jobs:
       - name: Registro de Supabase local si falló
         if: failure()
         run: docker ps -a --format '{{.Names}} {{.Status}}' | head -20; docker logs --tail 40 supabase_auth_$(basename "$PWD") 2>&1 | tail -40 || true
+      # Siempre al final: solo si todo lo de arriba pasó.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}

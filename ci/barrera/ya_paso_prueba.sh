@@ -46,19 +46,8 @@ for e in push workflow_dispatch schedule ''; do corre build "$e"; bien "$rc:$lla
 corre "a b"; bien "$rc" 1 "nombre de trabajo inválido: rojo"
 mkdir -p "$T/bin"; printf '#!/bin/sh\necho 20990101\n' > "$T/bin/date"; chmod +x "$T/bin/date"; PATH="$T/bin:$PATH" corre; bien "$(igual)" corre "otro día: corre"
 mkdir "$T/vacio" && cd "$T/vacio"; : > "$T/s"; EVENTO=pull_request INTENTO=1 GITHUB_OUTPUT="$T/s" bash "$GUION" build >/dev/null 2>&1; bien "$?:$(tr '\n' ' ' < "$T/s")" "0:llave= buscar=false " "no se puede leer el código: corre todo"
-# Lo que decide la acción, con el guion que trae escrito: se corre tal cual.
-python3 - "$ACCION" "$T/decide.sh" <<'PY'
-import sys, yaml
-a = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-p = {x["id"]: x for x in a["runs"]["steps"]}
-open(sys.argv[2], "w").write(p["decide"]["run"])
-antes = p["antes"]
-bien = (antes["uses"] == "actions/cache/restore@v4" and set(antes["with"]) == {"path", "key"}
-        and antes["if"] == "${{ steps.huella.outputs.buscar == 'true' }}" and antes["with"]["key"] == "${{ steps.huella.outputs.llave }}")
-print("ok   solo vale la llave exacta" if bien else "MAL  la acción busca de otra forma que con la llave exacta")
-sys.exit(not bien)
-PY
-[ $? = 0 ] || mal=1
+# Lo que decide la acción, con la orden que trae escrita: se corre tal cual. Sus cables los mira ci/barrera/obligatorios.py.
+python3 -c 'import sys, yaml; print({x["id"]: x for x in yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["runs"]["steps"]}["decide"]["run"])' "$ACCION" > "$T/decide.sh" || mal=1
 # decide <encontrado> <llave>
 decide() { rm -rf "$T/r"; mkdir -p "$T/r/ya-paso"; echo antes > "$T/r/ya-paso/corrida.txt"; : > "$T/s"; : > "$T/res"
   ENCONTRADO="$1" LLAVE="$2" RUNNER_TEMP="$T/r" GITHUB_OUTPUT="$T/s" GITHUB_STEP_SUMMARY="$T/res" GITHUB_SERVER_URL=u GITHUB_REPOSITORY=r GITHUB_RUN_ID=1 bash -e "$T/decide.sh" >/dev/null; tr '\n' ' ' < "$T/s"; }

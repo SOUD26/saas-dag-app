@@ -38,7 +38,8 @@
 - **Qué es "el mismo código":** todo lo que quedaría al fusionar (el PR unido con `app-login`), menos `docs/**/*.md`, `CLAUDE.md` y `README.md`. Cualquier otro archivo distinto, del PR o de `app-login`, hace correr todo. La regla vive solo en `ci/ya-paso.sh`.
 - **Por qué no puede tapar una falla:** solo se anota un trabajo que terminó bien; cada combinación anota lo suyo; GitHub no deja que un PR lea lo que anotó otro; y esos documentos se borran de la copia antes de probar, así que una prueba que lea uno falla. Si GitHub no contesta, corre todo.
 - **Al publicar nunca se salta nada**, tampoco al lanzarlo a mano. Para obligar a repetir en un PR: "Re-run all jobs".
-- **Cómo se escribe:** `ci/barrera/obligatorios.py` solo acepta la forma de `simulacro-local.yml`: el paso `ya`, cada prueba con su condición y "Anotar que pasó" después de la última prueba. Pruebas: `ci/barrera/ya_paso_prueba.sh` y `ci/barrera/obligatorios_prueba.sh`.
+- **Qué no ve:** si un trabajo pasó, se repite a mano y esa vez falla, lo anotado sigue valiendo ese día: el siguiente cambio de documentos lo pone en verde. Una falla así se busca, no se tapa con otro envío.
+- **Cómo se escribe:** `ci/barrera/obligatorios.py` solo deja saltar a los trabajos de su lista `PUEDEN_SALTAR` y solo con la forma de `simulacro-local.yml`: el paso `ya`, cada prueba con su condición y "Anotar que pasó" al final. También compara la acción, cable por cable. `barrera` no puede estar en la lista: mira la descripción y los comentarios, que no son código. Pruebas: `ci/barrera/ya_paso_prueba.sh` y `ci/barrera/obligatorios_prueba.sh`.
 
 ## Pruebas que escriben datos: SOLO en el staging (Isaac, 2026-12-19)
 - Motivo: dos simulacros a la vez saturaron la base real; un pánico real en ese momento habría recibido error.

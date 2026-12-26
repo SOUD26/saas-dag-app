@@ -71,13 +71,6 @@ jobs:
           PARTE: ${{ matrix.parte }}/3
           ANOTAR: ${{ runner.temp }}/ya-paso/parte-${{ matrix.parte }}.txt
         run: bash supabase/tests/replica/correr_todo.sh
-      # Solo si todo lo de arriba pasó. Después de esto no va ninguna prueba.
-      - name: Anotar que pasó
-        if: ${{ steps.ya.outputs.anotar == 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/ya-paso
-          key: ${{ steps.ya.outputs.llave }}
       # Si no se repitió, entrega la lista de la corrida que sí lo probó: el trabajo final la revisa igual.
       - name: Entregar qué corrió esta parte
         if: ${{ !cancelled() }}
@@ -88,6 +81,13 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+      # Siempre al final: solo si todo lo de arriba pasó.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}
 
   todas-las-pruebas:
     # El chequeo obligatorio. Corre SIEMPRE, también si una parte falla, se cancela o se salta: un chequeo saltado cuenta

@@ -3,14 +3,15 @@
 # Uso: bash ci/barrera/obligatorios_prueba.sh
 set -u
 GUION="${GUION:-$(cd "$(dirname "$0")" && pwd)/obligatorios.py}"
+ACCION="$(cd "$(dirname "$0")/../.." && pwd)/.github/actions/ya-paso/action.yml"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mal=0
 # caso <nombre> <salida esperada> <texto que debe salir, o ''> [--ruleset]   (el flujo llega por stdin)
 caso() {
   local nombre="$1" espera="$2" busca="$3" regla="${4:-}"
-  rm -rf "$T/f"; mkdir -p "$T/f"; cat > "$T/f/uno.yml"
+  rm -rf "$T/f"; mkdir -p "$T/f"; cat > "$T/f/${FLUJO:-uno.yml}"
   printf 'uno\npendiente: dos\n' > "$T/lista.txt"
-  python3 "$GUION" --lista "$T/lista.txt" --flujos "$T/f" ${regla:+--ruleset "$T/regla.json"} > "$T/out" 2>&1; local dio=$?
+  python3 "$GUION" --lista "$T/lista.txt" --flujos "$T/f" --accion "$ACCION" ${regla:+--ruleset "$T/regla.json"} > "$T/out" 2>&1; local dio=$?
   if [ "$dio" != "$espera" ]; then echo "MAL  $nombre: salió $dio y se esperaba $espera"; sed 's/^/       /' "$T/out"; mal=1
   elif [ -n "$busca" ] && ! grep -qF -- "$busca" "$T/out"; then echo "MAL  $nombre: no dijo '$busca'"; sed 's/^/       /' "$T/out"; mal=1
   else echo "ok   $nombre"; fi
@@ -468,26 +469,31 @@ jobs:
     steps: [{ run: "true" }]
 YML
 # El salto por «ya pasó con este mismo código» (.github/actions/ya-paso): una sola forma. Cada caso cambia UNA cosa del bueno.
+# Es el trabajo `local` de simulacro-local.yml en pequeño: solo los de PUEDEN_SALTAR pueden saltar.
+FLUJO=simulacro-local.yml
 SALTO='on: pull_request
 jobs:
-  uno:
+  local:
     runs-on: ubuntu-latest
-    strategy: { matrix: { n: [1, 2] } }
+    strategy: { matrix: { jwt: [1, 2] } }
     name: uno
     steps:
       - uses: actions/checkout@v4
       - id: ya
         uses: ./.github/actions/ya-paso
-        with: { trabajo: "uno-${{ matrix.n }}" }
+        with: { trabajo: "local-${{ matrix.jwt }}" }
       - name: Probar
         if: ${{ steps.ya.outputs.paso != '"'true'"' }}
+        run: "true"
+      - name: Capturas
+        if: ${{ always() && steps.ya.outputs.paso != '"'true'"' }}
         run: "true"
       - name: Anotar que pasó
         if: ${{ steps.ya.outputs.anotar == '"'true'"' }}
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/ya-paso", key: "${{ steps.ya.outputs.llave }}" }
-      - name: Capturas
-        if: always()
+      - name: Registro
+        if: failure()
         run: "true"
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 '
@@ -498,41 +504,58 @@ salto() {
   caso "$1" 1 "$2" <<< "$malo"
 }
 SI_YA="if: \${{ steps.ya.outputs.paso != 'true' }}"
+REGISTRO='      - name: Registro
+        if: failure()'
 caso "Se salta lo que ya pasó, bien escrito: pasa" 0 "OK" <<< "$SALTO"
 salto "La prueba se salta al revés: frena" "tiene que llevar" "paso != 'true'" "paso == 'true'"
 salto "La prueba con otra condición: frena" "tiene que llevar" "$SI_YA" "if: \${{ github.actor == 'x' }}"
 salto "Un paso antes de anotar sin condición: frena" "tiene que llevar" "$SI_YA
         run" "run"
-salto "Un paso que corre siempre, antes de anotar: frena" "tiene que llevar" "$SI_YA" "if: always()"
-salto "La matriz no entra en el nombre: frena" "cada valor de la matriz" 'uno-${{ matrix.n }}' 'uno-1'
+salto "La matriz tiene otro eje que no entra en el nombre: frena" "cada valor de la matriz" 'jwt: [1, 2]' 'jwt: [1, 2], z: [1, 11]'
+salto "Anota con otro nombre: frena" "con el nombre" 'local-${{ matrix.jwt }}' 'build'
 salto "Anota aunque algo falle: frena" "una sola vez" "if: \${{ steps.ya.outputs.anotar == 'true' }}" "if: \${{ always() && steps.ya.outputs.anotar == 'true' }}"
 salto "Anota con otra llave: frena" "una sola vez" 'key: "${{ steps.ya.outputs.llave }}"' 'key: "fija"'
 salto "Nunca anota: frena" "una sola vez" "uses: actions/cache/save@v4" "uses: actions/otra@v4"
-salto "Una prueba después de anotar: frena" "después de anotar" "if: always()" "$SI_YA"
+for c in "$SI_YA" "if: \${{ always() && steps.ya.outputs.paso != 'true' }}" "if: always()" "if: \${{ !cancelled() }}" "name: Otra prueba"; do
+  salto "Una prueba después de anotar ($c): frena" "después de anotar" "$REGISTRO" "      - name: Prueba
+        ${c/name: Otra prueba/timeout-minutes: 5}"
+done
 salto "El paso que decide lleva condición: frena" "va una sola vez" "- id: ya" "- id: ya
         if: failure()"
 salto "El paso que decide tiene otro id: frena" "va una sola vez" "- id: ya" "- id: otro"
-salto "Otro trabajo anota con el mismo nombre: frena" "mismo nombre" "  dos: { runs-on: ubuntu-latest, steps: [{ run: \"true\" }] }" '  dos: { runs-on: ubuntu-latest, steps: [{ uses: ./.github/actions/ya-paso, id: ya, with: { trabajo: "uno-${{ matrix.n }}" } }] }'
-caso "Un paso se salta según otro paso cualquiera: frena" 1 "según otro paso" <<'YML'
-on: pull_request
-jobs:
-  uno: { runs-on: ubuntu-latest, steps: [{ id: x, run: "true" }, { if: "${{ steps.x.outputs.y }}", run: "true" }] }
-  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
-YML
-caso "El salto mal escrito en un trabajo del que depende un obligatorio: frena" 1 "según otro paso" <<'YML'
-on: pull_request
-jobs:
-  previo: { runs-on: ubuntu-latest, steps: [{ id: x, run: "true" }, { if: "${{ steps.x.outputs.y }}", run: "true" }] }
-  uno:
-    runs-on: ubuntu-latest
-    needs: [previo]
-    if: ${{ always() }}
-    steps:
-      - env: { PARTES: "${{ needs.previo.result }}" }
-        run: |
-          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; }
-  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
-YML
+salto "Una prueba antes de decidir, saltada por otro paso: frena" "antes de decidir" "      - id: ya" "      - { id: x, run: 'true' }
+      - { if: \"\${{ steps.x.outputs.y == 'si' }}\", run: 'true' }
+      - id: ya"
+DOS='  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }'
+salto "Otro trabajo quiere saltar con el nombre de uno que sí puede: frena" "no está en PUEDEN_SALTAR" "$DOS" '  dos: { runs-on: ubuntu-latest, steps: [{ uses: ./.github/actions/ya-paso, id: ya, with: { trabajo: "local-300" } }] }'
+salto "Un trabajo que no es obligatorio también: frena" "no está en PUEDEN_SALTAR" "$DOS" "$DOS"'
+  corto: { runs-on: ubuntu-latest, steps: [{ uses: ./.github/actions/ya-paso, id: ya, with: { trabajo: "local-300" } }] }'
+salto "Un trabajo pide la llave por su cuenta: frena" "no está en PUEDEN_SALTAR" "$DOS" '  dos: { runs-on: ubuntu-latest, steps: [{ id: h, run: "bash ci/ya-paso.sh build" }] }'
+FLUJO=otro.yml caso "El mismo trabajo en otro archivo: frena" 1 "no está en PUEDEN_SALTAR" <<< "$SALTO"
+unset FLUJO
+# La acción que decide, cable por cable: cada cambio deja verde algo que no se probó.
+BUENA="$ACCION"
+cable() {
+  ACCION="$T/accion.yml"
+  python3 - "$BUENA" "$ACCION" "$2" "$3" <<'PY' || { echo "MAL  $1: el caso no cambió nada"; mal=1; ACCION="$BUENA"; return; }
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+if t.count(sys.argv[3]) != 1: sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(t.replace(sys.argv[3], sys.argv[4]))
+PY
+  caso "$1" 1 "cambió cómo se conecta" <<< "$BIEN"; ACCION="$BUENA"
+}
+cable "Acción: \`paso\` siempre true: frena" '${{ steps.decide.outputs.paso }}' "'true'"
+cable "Acción: \`anotar\` siempre true: frena" '${{ steps.decide.outputs.anotar }}' "'true'"
+cable "Acción: ENCONTRADO fijo: frena" '${{ steps.antes.outputs.cache-hit }}' "'true'"
+cable "Acción: INTENTO fijo: frena" '${{ github.run_attempt }}' "1"
+cable "Acción: TRABAJO fijo: frena" '${{ inputs.trabajo }}' "build"
+cable "Acción: EVENTO fijo: frena" '${{ github.event_name }}' "pull_request"
+cable "Acción: busca siempre: frena" "\${{ steps.huella.outputs.buscar == 'true' }}" "always()"
+cable "Acción: vale una llave parecida: frena" '        key: ${{ steps.huella.outputs.llave }}' '        key: ${{ steps.huella.outputs.llave }}
+        restore-keys: probado-'
+cable "Acción: la orden que decide mira otra cosa: frena" 'if [ "$ENCONTRADO" = true ]' 'if [ "${{ github.actor }}" = x ]'
+ACCION="$T/no-existe.yml" caso "Acción: no existe: frena" 1 "no se puede leer la acción" <<< "$BIEN"
 regla active '{"context":"uno"}'
 caso "La regla exige lo de la lista; el pendiente avisa y no frena" 0 "todavía NO lo exige" x <<< "$BIEN"
 regla active '{"context":"uno"},{"context":"dos"}'

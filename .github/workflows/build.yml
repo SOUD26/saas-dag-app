@@ -349,7 +349,7 @@ jobs:
             echo "::error::Las pruebas de Kotlin no corrieron en este paso (el registro no nombra ninguna que pasara)."; exit 1
           fi
 
-      # Solo si todo lo de arriba pasó. Después de esto no va ninguna prueba.
+      # Solo si todo lo de arriba pasó. Después de esto no va nada que corra en un PR, salvo publicar el registro.
       - name: Anotar que pasó
         if: ${{ steps.ya.outputs.anotar == 'true' }}
         uses: actions/cache/save@v4
@@ -385,7 +385,7 @@ jobs:
 
       # Si falla (dos corridas empujando a la vez), no deja `build` en rojo: de `build` cuelgan la migración y la publicación.
       - name: Publicar registro en la rama ci-logs
-        if: always()
+        if: ${{ always() && steps.ya.outputs.paso != 'true' }}
         continue-on-error: true
         env:
           LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}
