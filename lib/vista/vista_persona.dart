@@ -8,7 +8,7 @@ import 'vista_ficha.dart';
 import 'vista_mapa.dart' show textoRecorrido;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
-import 'vista_recorridos.dart' show BotonRecorridos;
+import 'vista_panel.dart' show BotonRecorridos;
 import 'vista_ronda.dart';
 
 /// Lo que la ficha de un guarda todavía no trae.
@@ -97,8 +97,15 @@ class FichaGuarda extends StatelessWidget {
       if (g.relevo != null) Dato('Lo releva', '${g.relevo}${g.relevoEmpieza == null ? '' : ', ${cuando(g.relevoEmpieza!)}'}'),
       if (r?.hora case final h?) Dato('Última señal', haceCuanto(h, e.ahora())),
       if (r?.bateria case final b?) Dato('Batería', '$b %${r!.cargando ? ', cargando' : ''}'),
-      if (modelo != null)
-        Dato('Cámara que lo ve', modelo.conCamaras ? (a == null && !e.estaFuera(g) ? modelo.camaraDe(g.puesto) : null) ?? 'Ninguna' : modelo.sinCamaras ? 'Ninguna' : 'Sin marcar', etiqueta: 'nuevo'),
+      if (e.vigilancia case final v?)
+        Dato(
+            'Cámara que lo ve',
+            !v.conCamaras
+                ? (e.ficha.marcas!.sinCamaras ? 'Ninguna' : 'Sin marcar')
+                : a != null || e.estaFuera(g)
+                    ? 'No se sabe: no está en su puesto'
+                    : v.dePuesto(g.puesto),
+            etiqueta: 'nuevo'),
       if (m != null) ...[
         Dato('Faltas este mes', m.faltas == 0 ? 'Ninguna' : '${m.faltas}', etiqueta: 'ya se guarda'),
         Dato('Documentos', m.documentos, etiqueta: 'ya se guarda'),
@@ -177,7 +184,7 @@ class _CajaAviso extends StatelessWidget {
       );
 }
 
-/// Una entrada o una cámara del modelo del sitio.
+/// Una entrada o una cámara del sitio.
 class FichaDeMarca extends StatelessWidget {
   const FichaDeMarca({super.key, required this.estado, this.orilla = 18});
   final VistaEstado estado;
@@ -185,25 +192,36 @@ class FichaDeMarca extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final e = estado, s = e.sitio, m = s?.modelo?.marcas.elementAtOrNull(e.marca ?? -1);
-    if (s == null || m == null) return const SizedBox.shrink();
-    final camara = m.tipo == TipoMarca.camara;
+    final e = estado, s = e.sitio, m = e.marca, v = e.vigilancia;
+    if (s == null) return const SizedBox.shrink();
     return ListView(
-      key: ValueKey('marca-${s.id}-${e.marca}'),
+      key: ValueKey('marca-${s.id}-${e.marcaElegida}'),
       physics: const ClampingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(orilla, 8, orilla, 16),
       children: [
         Transform.translate(offset: const Offset(-6, 0), child: Volver(s.nombre, () => e.elegirMarca(null))),
-        _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
-        Dato(camara ? 'Alcanza a ver' : 'Cámara que la ve', m.ve.isEmpty ? 'Ninguna' : m.ve.join(', '), etiqueta: 'nuevo'),
-        if (camara) ...[
-          const Dato('Video', 'No conectado'),
-          const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text('La app sabe dónde está la cámara y hacia dónde mira. Ver el video en vivo es otro trabajo y depende de la marca.', style: kNota),
-          ),
+        if (m == null || v == null)
+          const Padding(padding: EdgeInsets.only(top: 10), child: Text('Ya no está puesta en este sitio.', style: kApagadoEstilo))
+        else ...[
+          _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
+          if (v.noSale(m) case final t?) Text(t, style: kFuerte),
+          if (m.esCamara) ...[
+            if (v.sale(m)) Dato('Alcanza a ver', v.alcanza(m), etiqueta: 'nuevo'),
+            Dato('Mira', m.haciaDonde, etiqueta: 'nuevo'),
+            const Dato('Video', 'No conectado'),
+            for (final t in [if (v.sale(m)) v.salvo(m), v.aviso, 'La app sabe dónde está la cámara y hacia dónde mira. No muestra su video.'].nonNulls)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kNota)),
+          ] else if (v.conCamaras) ...[
+            if (v.sale(m)) Dato('Cámara que la ve', v.deEntrada(m), etiqueta: 'nuevo'),
+          ] else
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(textoSinCamaras(e), style: kApagadoEstilo)),
         ],
       ],
     );
   }
 }
+
+/// Un sitio sin ninguna cámara puesta: que no tiene y que nadie las ha marcado no son lo mismo.
+String textoSinCamaras(VistaEstado e) => e.ficha.marcas!.sinCamaras
+    ? 'Este sitio no tiene cámaras.'
+    : 'Las cámaras de este sitio no están marcadas.${e.ficha.marcas!.puede ? ' Márquelas en Entradas y cámaras.' : ''}';

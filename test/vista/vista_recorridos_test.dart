@@ -8,13 +8,17 @@ import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_edicion.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
-import 'package:saas_dag_app/vista/vista_mapa.dart';
+import 'package:saas_dag_app/vista/vista_lugares.dart';
 import 'package:saas_dag_app/vista/vista_pantalla.dart';
 import 'package:saas_dag_app/vista/vista_piezas.dart';
 
 import 'apoyo.dart';
 
 typedef Fila = Map<String, dynamic>;
+
+extension on VistaEstado {
+  EdicionRecorridos get suya => edicion! as EdicionRecorridos;
+}
 
 /// Los puntos y ajustes de un sitio, como los guarda la base: guardar suma códigos y cambia la marca.
 class Base {
@@ -194,6 +198,21 @@ void main() {
       await cerrarVista(t, e);
     });
 
+    testWidgets('sin ubicación, al supervisor se le dice que avise', (t) async {
+      dar(rol: 'supervisor', lugares: [Respuesta.lugar('s', 'e1', null, null)]);
+      final e = await editar(t);
+      dice(t, ['Este sitio no tiene ubicación guardada, y sin ella un punto no tiene coordenada. Avise a la administración.'], ['Póngala', 'Poner puntos']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('no se pudo leer la ubicación: se dice eso, y no se manda a ponerla', (t) async {
+      dar();
+      Nube.caidas.add('sites');
+      final e = await editar(t);
+      dice(t, ['No se pudo leer la ubicación de este sitio.'], ['no tiene ubicación', 'Póngala', 'Poner puntos']);
+      await cerrarVista(t, e);
+    });
+
     testWidgets('no abrió: lo dice, con Reintentar; una falla no se ve como un recorrido vacío', (t) async {
       dar();
       Nube.caidas.add('rpc/patrol_editor');
@@ -308,7 +327,7 @@ void main() {
       await toca(t, 'Patio');
       await toca(t, 'Guardar');
       dice(t, ['Póngale un nombre de 2 letras o más, para que el guarda sepa cuál es.', 'Garita, hoy con Juan']);
-      expect(e.edicion!.elegido, 'b');
+      expect(e.suya.elegido, 'b');
       expect(base.guardados, isEmpty);
       await cerrarVista(t, e);
     });
@@ -321,7 +340,7 @@ void main() {
       base.no = Nube.rechazo(400, '22023', 'Ese lugar queda a 2,400 m del sitio. Póngalo más cerca.', 'b');
       await toca(t, 'Guardar');
       dice(t, ['Ese lugar queda a 2,400 m del sitio. Póngalo más cerca.', 'Guardar']);
-      expect(e.edicion!.elegido, 'b');
+      expect(e.suya.elegido, 'b');
       await cerrarVista(t, e);
     });
 
@@ -422,14 +441,14 @@ void main() {
       final e = await editar(t);
       await toca(t, 'Poner puntos');
       await mapa(t, e, 'ponerPunto', [10, -10]);
-      final nuevo = e.edicion!.recorrido.last;
+      final nuevo = e.suya.recorrido.last;
       entraSinRespuesta();
-      if (e.edicion!.elegido != nuevo.id) e.edicion!.elegir(nuevo.id);
+      if (e.suya.elegido != nuevo.id) e.suya.elegir(nuevo.id);
       await asentar(t);
       await toca(t, 'Guardar');
       expect(base.puntos, hasLength(4));
       await toca(t, 'Quitar');
-      expect(e.edicion!.cambios, 0);
+      expect(e.suya.cambios, 0);
       dice(t, ['Guardar'], ['Salir sin guardar']);
       await toca(t, 'Salir');
       dice(t, ['No sabemos si se guardó lo último que mandó. Para confirmarlo, siga editando y toque Guardar.', 'Salir así'], ['Tiene cambios sin guardar']);
@@ -438,7 +457,7 @@ void main() {
       await toca(t, 'Guardar');
       dice(t, ['Guardado. 2 puntos en Garita.'], ['Otra persona']);
       expect([for (final p in base.puntos) if (p['active'] == true) p['name']], ['Cisterna', 'Portón', 'Muro']);
-      expect(e.edicion!.porGuardar, isFalse);
+      expect(e.suya.porGuardar, isFalse);
       await cerrarVista(t, e);
     });
 
@@ -490,7 +509,7 @@ void main() {
       expect(base.guardados, hasLength(antes));
       await toca(t, 'Poner lo mío sobre lo nuevo');
       dice(t, ['Lo suyo ya estaba guardado.', 'Tanque', 'Reja']);
-      expect(e.edicion!.porGuardar, isFalse);
+      expect(e.suya.porGuardar, isFalse);
       await cerrarVista(t, e);
     });
 
@@ -523,7 +542,7 @@ void main() {
       final e = await editar(t);
       await toca(t, 'Portón');
       await escribe(t, 0, 'Reja');
-      final x = e.edicion!, va = x.guardar();
+      final x = e.suya, va = x.guardar();
       expect(x.ocupada, isTrue);
       x
         ..renombrar('Verja')
@@ -546,10 +565,10 @@ void main() {
       Nube.caidas.add('rpc/patrol_editor');
       await toca(t, 'Guardar');
       dice(t, ['Guardado. No se pudo volver a leer el recorrido.'], ['Salir sin guardar']);
-      expect((e.edicion!.editable, e.edicion!.porGuardar), (false, false), reason: 'ya está guardado: salir no pregunta');
+      expect((e.suya.editable, e.suya.porGuardar), (false, false), reason: 'ya está guardado: salir no pregunta');
       Nube.caidas.clear();
       await toca(t, 'Reintentar');
-      expect(e.edicion!.editable, isTrue);
+      expect(e.suya.editable, isTrue);
       await cerrarVista(t, e);
     });
   });
@@ -566,10 +585,10 @@ void main() {
       await toca(t, 'Guardar');
       dice(t, ['Otra persona cambió los puntos de este sitio mientras usted editaba. Lo suyo sigue aquí, sin guardar.', 'Reja', 'Cisterna'], ['Tanque']);
       final van = base.guardados.length;
-      unawaited(e.edicion!.guardar());
+      unawaited(e.suya.guardar());
       await asentar(t);
       expect(base.guardados, hasLength(van), reason: 'primero se escoge qué hacer con lo de la otra persona');
-      expect(e.edicion!.borrador.dudoso, isFalse, reason: 'la base contestó que no entró');
+      expect(e.suya.borrador.dudoso, isFalse, reason: 'la base contestó que no entró');
       return e;
     }
 
@@ -724,7 +743,7 @@ void main() {
       await asentar(t);
       dice(t, ['Tiene cambios sin guardar.']);
       await toca(t, 'Seguir editando');
-      expect(e.edicion!.cambios, 1);
+      expect(e.suya.cambios, 1);
       await toca(t, 'Salir sin guardar');
       await toca(t, 'Salir sin guardar');
       expect(e.edicion, isNull);

@@ -21,10 +21,22 @@ void main() {
   test('M4 un modelo entero se lee igual después de pasar por la base, y a la escena no le llega lo de muestra', () {
     final m = ModeloSitio.leer(jsonDecode(jsonEncode(modeloInventado())), demo: true)!;
     expect(m.puestos, {'Garita', 'Ronda'});
-    expect([for (final x in m.marcas) (x.tipo, x.nombre)], [(TipoMarca.ambas, 'Portón'), (TipoMarca.camara, 'Cámara patio')]);
-    expect((m.camaraDe('Garita'), m.camaraDe('Ronda')), ('Cámara patio', null));
     expect(m.muestra!.puestos['Ronda']!.aviso!.corto, 'Fuera del puesto, 7 min (de muestra)');
     expect(m.escena, isNot(anyOf(contains('muestra'), contains('Rosa'), contains('Fuera del puesto'))));
+  });
+
+  test('C213 las entradas y cámaras escritas en un modelo no se leen: con ellas, sin ellas o mal escritas, se abre igual', () {
+    String escena(void Function(Map<String, dynamic> m) cambia) {
+      final m = modeloInventado();
+      cambia(m);
+      return ModeloSitio.leer(m, demo: true)!.escena;
+    }
+
+    final con = escena((m) {});
+    expect(con, isNot(anyOf(contains('marcas'), contains('amaras'), contains('Cámara patio'))));
+    expect(escena((m) => m.remove('marcas')), con);
+    expect(escena((m) => m['marcas'] = [{'tipo': 'ventana'}]), con);
+    expect(escena((m) => m['camaras'] = 'no tiene'), con);
   });
 
   test('C129 con `ruta`, solo con `camino` o sin ninguno, se abre; la vigilancia recibe la misma línea que antes, y los puntos ya no se leen', () {
@@ -53,10 +65,6 @@ void main() {
     'una pieza a la que le falta un dato': ((m) => m['casas'] = [[0, 0, 1, 1]], FallaModelo.incompleto),
     'algo a más de 2 km del pin': ((m) => m['casas'] = [[2100, 0, 5, 5, 0]], FallaModelo.incompleto),
     'un material que no existe': ((m) => (m['suelo'] as List).first['material'] = 'oro', FallaModelo.incompleto),
-    'una clase de marca que no existe': ((m) => (m['marcas'] as List).first['tipo'] = 'ventana', FallaModelo.incompleto),
-    'una marca sin nombre': ((m) => (m['marcas'] as List).first['nombre'] = ' ', FallaModelo.incompleto),
-    'una cámara sin alcance': ((m) => (m['marcas'] as List).last.remove('alcance'), FallaModelo.incompleto),
-    'dice que no tiene cámaras y trae una': ((m) => m['camaras'] = 'no tiene', FallaModelo.incompleto),
     'una nave con la punta más baja que los hombros': ((m) => (m['naves'] as List).first['punta'] = 5, FallaModelo.incompleto),
     'límites al revés': ((m) => (m['vista'] as Map)['limites'] = [90, -90, -60, 60], FallaModelo.incompleto),
     'un color que no es color': ((m) => ((m['muestra'] as Map)['puestos'] as Map)['Garita']['color'] = 'red', FallaModelo.incompleto),

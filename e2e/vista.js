@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { servir } = require('./vista-servidor');
 const { LUGAR, CUADRO, mapaFalso, baseFalsa, guarda, sitio, en } = require('./vista-falsos');
-const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, lejos } = require('./vista-modelos');
+const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, demoMarcable, marcaFalsa, lejos } = require('./vista-modelos');
 
 const RAIZ = path.resolve(__dirname, '../build/vista');
 const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
@@ -19,7 +19,7 @@ const SIN_MAPA = 'Este equipo no pudo abrir el mapa. La lista de sitios sigue co
 const PUBLICO = 'Edificios del mapa público, con alturas aproximadas.';
 const TELEFONO = { width: 360, height: 780 };
 const PC = { width: 1366, height: 768 };
-const VACIA = { encuadre: 'x', carga: 0, elegido: null, guarda: null, marca: null, completo: false, ciegos: false, pc: false, fondo: 0, titulo: 'T', subtitulo: 'S', textoFila: 'Fila.', sitios: [], puntos: [], ronda: null, lecturas: [] };
+const VACIA = { encuadre: 'x', carga: 0, elegido: null, guarda: null, marca: null, completo: false, ciegos: false, pc: false, fondo: 0, titulo: 'T', subtitulo: 'S', textoFila: 'Fila.', sitios: [], marcas: [], puntos: [], ronda: null, lecturas: [] };
 const deSitio = (id, mas) => ({ id, nombre: `Sitio ${id}`, estado: '1 de turno', tono: '#1f8a4c', tinta: null, radio: 100, alcance: 100, guardas: [], nota: 'Sin ubicación.', ...mas });
 
 const exigir = (bien, que) => {
@@ -530,7 +530,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir(await p.locator('.vm-credito').isVisible(), 'falta el crédito del mapa');
     // Leyó hace una hora: de 12 a 1 de la madrugada eso fue ayer, y la hora va con su día.
     exigir((await p.locator('.vm-guarda').count()) === 1 && /^Ana leyó Portón, (\d\d\/\d\d )?\d+:\d\d [AP]M$/.test(await p.locator('.vm-lectura').getAttribute('aria-label')), 'el guarda o su lectura');
-    exigir((await p.locator('.vm-camara, .vm-puerta').count()) === 0, 'staging no tiene entradas ni cámaras');
+    exigir((await p.locator('.vm-camara, .vm-puerta').count()) === 0, 'salieron entradas o cámaras que nadie marcó');
     const antes = await quieto(p), pedidos = cuadrosDe(p);
     exigir(pedidos.length >= 2 && pedidos.length <= 10 && pedidos.every((u) => /\/(planet|\d+\/\d+\/\d+\.pbf)$/.test(u)), `cuadros: ${pedidos}`);
     await foto(p, 'telefono-7-staging');
@@ -678,6 +678,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       await bajarA(p, parte);
       const antes = (await parte.boundingBox()).height;
       await parte.click({ position: { x: 40, y: 20 } });
+      await quieto(p);
+      await p.mouse.wheel(0, 300); // solo se mide lo que cabe en la ficha
       await quieto(p);
       const despues = (await parte.boundingBox()).height;
       exigir(antes < 140 && despues > antes + 40 && /Ver menos/.test(await parte.innerText()), `el parte largo mide ${antes} cortado y ${despues} abierto`);
@@ -844,6 +846,103 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     exigir((await barra.count()) === 0, 'a un sitio sin cámaras se le inventó cuánto se vigila');
   });
 
+  caso('C217 y C222 qué ve cada cámara sale de la geometría: frente a un puesto lo ve, con un edificio en medio no, y al girarla tampoco', async (abre) => {
+    const p = await abre(PC), nada = casiVacio(); // una casa de 8 m en el centro
+    const modelo = { ...nada, vista: { ...nada.vista, cabe: [45, 45] }, puestos: { Garita: [0, 20], Fondo: [0, -20] } };
+    const s = deSitio('a', { modelo: true, nota: '', ...LUGAR }), camara = (id, este, sur, rumbo, alcance = 50) => ({ id, tipo: 'camara', nombre: id, en: [este, sur], rumbo, alcance });
+    const conModelo = { ...VACIA, elegido: 'a', sitios: [s], marcas: [
+      camara('sur', 0, 38, 0), camara('de espaldas', 0, 38, 180), camara('corta', 0, 38, 0, 10), camara('de lado', 20, 20, 270),
+      { id: 'reja', tipo: 'entrada', nombre: 'Reja', en: [0, 30], rumbo: 0, alcance: null },
+    ] };
+    await escena(p, VACIA);
+    await p.evaluate(([m, d]) => { window.escena.modelo('a', m); window.escena.datos(JSON.stringify(d)); }, [JSON.stringify(modelo), conModelo]);
+    await quieto(p);
+    const ven = () => p.evaluate(() => Object.fromEntries(window.avisos.filter(([q]) => q === 'ven').at(-1)[1].slice(1).map(([id, a, b]) => [id, [...a, ...b].join()])));
+    const uno = await ven();
+    exigir(uno.sur === 'Garita,reja' && uno['de espaldas'] === '' && uno.corta === 'reja' && uno['de lado'] === 'Garita,reja', `con modelo ve: ${JSON.stringify(uno)}`); // Fondo queda detrás de la casa
+    await cambiar(p, { ...conModelo, marcas: conModelo.marcas.map((q) => (q.id === 'sur' ? { ...q, rumbo: 90 } : q)) });
+    exigir((await ven()).sur === '', 'girada, sigue viendo lo mismo');
+    // Sin modelo no se sabe de los puestos ni de lo que tapan los edificios; de las entradas, sí.
+    await cambiar(p, { ...conModelo, sitios: [{ ...s, modelo: false }] });
+    exigir((await ven()).sur === 'reja', 'sin modelo no contesta por la entrada');
+    // Un sitio dibujado con giro: hacia dónde mira cada una se sigue midiendo desde el norte.
+    const q = await abre(PC);
+    await escena(q, VACIA);
+    await q.evaluate(([m, d]) => { window.escena.modelo('a', m); window.escena.datos(JSON.stringify(d)); }, [JSON.stringify({ ...modelo, origen: { x: 0, z: 0, giro: 1.2 }, puestos: {} }), conModelo]);
+    await quieto(q);
+    const girado = await q.evaluate(() => Object.fromEntries(window.avisos.filter(([k]) => k === 'ven').at(-1)[1].slice(1).map(([id, a, b]) => [id, [...a, ...b].join()])));
+    exigir(girado.sur === 'reja' && girado['de espaldas'] === '' && girado.corta === 'reja' && girado['de lado'] === 'reja', `con el modelo girado ve: ${JSON.stringify(girado)}`);
+    // La que se pide otra vez igual no se vuelve a contar.
+    const cuantas = () => p.evaluate(() => window.avisos.filter(([q]) => q === 'ven').length), n = await cuantas();
+    await cambiar(p, { ...conModelo, carga: 1, sitios: [{ ...s, modelo: false }] });
+    exigir((await cuantas()) === n, 'se contó otra vez sin que nada cambiara');
+  });
+
+  caso('C218 cuánto se vigila cambia al mover una cámara antes de guardar, y vuelve si se sale sin guardar', async (abre) => {
+    const base = demoMarcable(), p = await abre(PC, { base });
+    await entrar(p);
+    await p.locator('.vm-sitio[data-k=ss1]').click();
+    await quieto(p);
+    const barra = p.getByRole('img', { name: /^Con cámara \d+ %/ }), dice = async () => { await bajarA(p, barra); return barra.getAttribute('aria-label'); };
+    const antes = await dice();
+    const boton = p.getByRole('button', { name: 'Entradas y cámaras', exact: true });
+    await bajarA(p, boton);
+    await boton.click();
+    await quieto(p);
+    await p.locator('.vm-camara').nth(1).click();
+    await quieto(p);
+    const quitar = p.getByRole('button', { name: 'Quitar', exact: true });
+    await bajarA(p, quitar);
+    await quitar.click();
+    await quieto(p);
+    exigir((await p.locator('.vm-camara').count()) === 3, 'no se quitó del mapa');
+    await p.evaluate(() => vistaAtras());
+    await p.getByRole('button', { name: 'Seguir editando' }).waitFor();
+    await p.getByRole('button', { name: 'Salir sin guardar' }).click();
+    await quieto(p);
+    exigir((await p.locator('.vm-camara').count()) === 4 && base.marcados.length === 0, 'al salir sin guardar no volvió la cámara, o se guardó');
+    exigir((await dice()) === antes, `se vigilaba ${antes} y al salir sin guardar dice ${await dice()}`);
+
+    // Mientras se edita, el panel tapa los porcentajes: se leen de lo que la escena avisa, que es de donde los toma la ficha.
+    const q = await abre(PC), nada = casiVacio();
+    const modelo = { ...nada, vista: { ...nada.vista, cabe: [45, 45] }, calles: [[6, [[-35, 15], [35, 15]]]] };
+    const con = (en, rumbo) => ({ ...VACIA, elegido: 'a', sitios: [deSitio('a', { modelo: true, nota: '', ...LUGAR })],
+      editando: { de: 'edita marcas', marcas: true, mueve: true, poniendo: false, elegido: 'c', alcance: [3, 150] },
+      marcas: [{ id: 'c', tipo: 'camara', nombre: 'c', en, rumbo, alcance: 25 }] });
+    await escena(q, VACIA);
+    await q.evaluate(([m, d]) => { window.escena.modelo('a', m); window.escena.datos(JSON.stringify(d)); }, [JSON.stringify(modelo), con([0, 35], 0)]);
+    await quieto(q);
+    const partes = () => q.evaluate(() => window.avisos.filter(([k]) => k === 'vigila').at(-1)[1].slice(1));
+    const uno = await partes();
+    await cambiar(q, con([33, 35], 0));
+    const orilla = await partes();
+    await cambiar(q, con([0, 35], 180));
+    exigir(uno[0] > orilla[0] && orilla[0] > 0 && (await partes())[0] === 0, `editando se vigila ${uno} al centro, ${orilla} en la orilla y ${await partes()} de espaldas`);
+  });
+
+  caso('C226 una cámara y una entrada a 9 km: las demás contestan, y de esas se lee que no salen', async (abre) => {
+    const base = demoMarcable(), p = await abre(PC, { base }), hoja = p.locator('flt-semantics-host');
+    const alla = (id, kind, name) => ({ id, kind, name, ...lejos(LUGAR, 0, -9000), heading: 0, range_m: kind === 'camara' ? 25 : null, active: true });
+    base.puestas.s1.marcas.push(alla('vieja', 'camara', 'Vieja'), alla('afuera', 'entrada', 'Portón viejo'));
+    await entrar(p);
+    await p.locator('.vm-sitio[data-k=ss1]').click();
+    await quieto(p);
+    exigir((await p.locator('.vm-camara').count()) === 4, 'la que quedó lejos se dibujó, o falta alguna');
+    const vieja = p.getByRole('button', { name: /Vieja/ });
+    await bajarA(p, vieja);
+    exigir(/Vieja[^]*No sale en el mapa/.test(await vieja.innerText()), `la lista dice: ${await vieja.innerText()}`);
+    exigir(!(await hoja.innerText()).includes('Calculando'), 'las demás se quedaron calculando');
+    await bajarA(p, p.getByRole('img', { name: /^Con cámara \d+ %/ }));
+    exigir((await leido(p)).includes('No cuenta Vieja: no sale en el mapa.'), 'los porcentajes callan que falta una');
+    await p.mouse.wheel(0, -4000);
+    await quieto(p);
+    await bajarA(p, vieja);
+    await vieja.click();
+    await quieto(p);
+    const dice = await hoja.innerText();
+    exigir(dice.includes('Vieja no sale en el mapa: está a 9.0 km del centro del sitio.') && !dice.includes('Alcanza a ver'), `la ficha dice: ${dice}`);
+  });
+
   // Lo que se lee en la ficha y en la lista, entero aunque haya que bajar.
   const leido = (p) => p.locator('flt-semantics-host').evaluate((x) => [x.innerText, ...[...x.querySelectorAll('[aria-label]')].map((y) => y.getAttribute('aria-label'))].join('\n'));
   const tilesDe = (p) => p.pedidas.filter((u) => u.includes('tiles.openfreemap.org')).length;
@@ -859,7 +958,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.locator('.vm-sitio[data-k=ss1]').click();
     await p.getByText('El modelo de este sitio está incompleto. Se ven los edificios del mapa público.').waitFor();
     await quieto(p);
-    exigir(tilesDe(p) > 0 && (await p.locator('.vm-camara').count()) === 0, 'no pasó al mapa público, o dejó sus cámaras');
+    exigir(tilesDe(p) > 0 && (await p.locator('.vm-camara').count()) === 4, 'no pasó al mapa público, o dejó de mostrar sus cámaras, que no dependen del modelo');
     await p.evaluate(() => vistaAtras());
     await p.locator('.vm-sitio[data-k=ss2]').click();
     await quieto(p);
@@ -926,23 +1025,28 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     }
   });
 
-  caso('M10d el sitio cambia de ubicación: el modelo va con él y los puntos de ronda quedan en su coordenada', async (abre) => {
-    const donde = async (lugar) => {
-      const base = demoFalsa();
+  caso('M10d el sitio cambia de ubicación: el modelo va con él; los puntos de ronda, las entradas y las cámaras quedan en su coordenada', async (abre) => {
+    const abierto = async (lugar, mas) => {
+      const base = Object.assign(demoFalsa(), mas);
       Object.assign(base.lugares.s1, lugar);
       const p = await abre(PC, { base });
       await entrar(p);
       await p.locator('.vm-sitio[data-k=ss1]').click();
       await quieto(p);
-      const en = (que) => p.locator(que).evaluateAll((l) => l.map((x) => x.getBoundingClientRect().x));
-      const suyo = await en('.vm-guarda, .vm-puerta, .vm-camara');
+      return [p, (que) => p.locator(que).evaluateAll((l) => l.map((x) => x.getBoundingClientRect().x))];
+    };
+    const donde = async (lugar) => {
+      // El nombre de un guarda se corre si una cámara le cae encima: el lugar del modelo se mide en un sitio sin marcas.
+      const [[, solo], [p, en]] = await Promise.all([abierto(lugar, { 'rpc/site_marks_view': () => ({ puede: true, marca: 'e0', sin_camaras: false, marcas: [] }) }), abierto(lugar)]);
+      const suyo = await solo('.vm-guarda'), camaras = await en('.vm-camara');
       await enEscena(p, 'Noemí').click();
       await p.locator('.vm-punto').first().waitFor();
       await quieto(p);
-      return [suyo, (await en('.vm-punto')).map((x, _, l) => x - l[0]), (await en('.vm-punto'))[0] - (await en('.vm-guarda'))[0]];
+      return [suyo, camaras, (await en('.vm-punto')).map((x, _, l) => x - l[0]), (await en('.vm-punto'))[0] - (await en('.vm-guarda'))[0]];
     };
-    const [suyo, ronda, separa] = await donde({}), [suyo2, ronda2, separa2] = await donde(lejos(LUGAR, 60, 0));
-    exigir(suyo.length > 6 && suyo.every((x, i) => cerca(x, suyo2[i], 2)), `el modelo no fue con el sitio: ${suyo} y ${suyo2}`);
+    const [suyo, cam, ronda, separa] = await donde({}), [suyo2, cam2, ronda2, separa2] = await donde(lejos(LUGAR, 60, 0));
+    exigir(suyo.length === 4 && suyo.every((x, i) => cerca(x, suyo2[i], 2)), `el modelo no fue con el sitio: ${suyo} y ${suyo2}`);
+    exigir(cam.length === 4 && cam.every((x, i) => Math.abs(x - cam2[i]) > 5), `las cámaras se movieron con el sitio: ${cam} y ${cam2}`);
     exigir(ronda.length === 7 && ronda.every((x, i) => cerca(x, ronda2[i], 2)), `los puntos cambiaron entre sí: ${ronda} y ${ronda2}`);
     exigir(Math.abs(separa - separa2) > 5, `los puntos se movieron con el sitio: ${separa} y ${separa2}`);
   });
@@ -1058,7 +1162,18 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     const boton = p.getByRole('button', { name: /^(Cambiar el|Crear su) recorrido$/ });
     await bajarA(p, boton);
     await boton.click();
-    await p.getByRole('heading', { name: 'Recorridos' }).or(p.getByText('Toque en el mapa el primer punto.')).first().waitFor();
+    await p.getByText('El recorrido es del puesto.').or(p.getByText('Toque en el mapa el primer punto.')).first().waitFor();
+    await quieto(p);
+  };
+  /** Abre ese sitio y entra a editar sus entradas y cámaras. */
+  const editarMarcas = async (p, k, tel) => {
+    await p.locator(`.vm-sitio[data-k=${k}]`).click();
+    await quieto(p);
+    if (tel) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+    const boton = p.getByRole('button', { name: 'Entradas y cámaras', exact: true });
+    await bajarA(p, boton);
+    await boton.click();
+    await p.getByText('Elija qué va a marcar.').first().waitFor();
     await quieto(p);
   };
   const centro = async (que) => { const c = await que.boundingBox(); return [c.x + c.width / 2, c.y + c.height / 2]; };
@@ -1121,6 +1236,65 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       // Lo que volvió de la base se dibuja en el mismo lugar que se dejó.
       const despues = await lugares(p);
       for (const k of ['p0', 'p1', 'p2']) exigir(cerca(antes[k][0], despues[k][0], 3) && cerca(antes[k][1], despues[k][1], 3), `${k} se corrió al guardar`);
+      exigir(p.errores.length === 0, `errores: ${p.errores.join('; ')}`);
+    });
+
+    caso(`C216 ${equipo}: poner una cámara tocando, arrastrarla, girarla con el punto blanco y con los botones, y guardar; queda y mira donde se dejó`, async (abre) => {
+      const base = demoMarcable(), p = await abre(tamano, { base }), cuantas = () => p.locator('.vm-camara').count();
+      await entrar(p);
+      await editarMarcas(p, 'ss2', tel);
+      const llevar = async (de, a) => {
+        if (tel) return dedos(p, [de], [a]);
+        await p.mouse.move(...de);
+        await p.mouse.down();
+        await p.mouse.move(...a, { steps: 8 });
+        await p.mouse.up();
+      };
+      exigir((await cuantas()) === 0 && (await p.locator('.vm-puerta').count()) === 2 && (await p.locator('.vm-gira').count()) === 0, 'no empieza con las dos entradas y nada elegido');
+      const boton = p.getByRole('button', { name: 'Cámara', exact: true });
+      await bajarA(p, boton);
+      await boton.click();
+      await p.getByText('Toque en el mapa dónde está la cámara.').first().waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-12-poniendo-camara`);
+      const caja = await p.locator('.vm').first().boundingBox(), medio = [caja.x + (tel ? caja.width : caja.width * .55) / 2, tel ? 260 : 330];
+      if (tel) await p.touchscreen.tap(...medio); else await p.mouse.click(...medio);
+      await p.locator('.vm-gira').waitFor();
+      await quieto(p);
+      exigir((await cuantas()) === 1 && (await p.locator('.vm-camara').getAttribute('aria-pressed')) === 'true', 'no quedó puesta y elegida');
+      const tam = await p.locator('.vm-gira').boundingBox();
+      exigir(tam.width === 44 && tam.height === 44, `el punto blanco mide ${tam.width}`);
+      const cam = () => centro(p.locator('.vm-camara')), gira = () => centro(p.locator('.vm-gira'));
+      const [x, y] = await cam(), a = [x - 50, y + 25], g0 = await gira();
+      await llevar([x, y], a);
+      await quieto(p);
+      const [x2, y2] = await cam(), g1 = await gira();
+      exigir(cerca(x2, a[0], 6) && cerca(y2, a[1], 6), `se soltó en ${a} y quedó en ${x2}, ${y2}`);
+      exigir(cerca(g1[0] - x2, g0[0] - x, 6) && cerca(g1[1] - y2, g0[1] - y, 6), 'al moverla cambió a dónde mira');
+      const b = [x2 + 70, y2 + 60];
+      await llevar(g1, b);
+      await quieto(p);
+      const g2 = await gira();
+      exigir(cerca(g2[0], b[0], 8) && cerca(g2[1], b[1], 8), `el punto blanco se soltó en ${b} y quedó en ${g2}`);
+      await foto(p, `${equipo}-12-camara-girada`);
+      const dice = async () => { const [, hacia, metros] = (await leido(p)).match(/Cámara\. (Hacia [^.]+)\. Alcanza (\d+) m/); return [hacia, +metros]; };
+      const [, metros] = await dice(), derecha = p.getByRole('button', { name: 'Girar a la derecha', exact: true }).last();
+      await bajarA(p, derecha);
+      for (let i = 0; i < 3; i++) await derecha.click();
+      const mas = p.getByRole('button', { name: 'Más alcance' });
+      await bajarA(p, mas);
+      await mas.click();
+      await quieto(p);
+      exigir((await dice())[1] === metros + 5, `el botón no cambió el alcance: ${metros} y ${await dice()}`);
+      const antes = await lugares(p);
+      await p.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await p.locator('flt-semantics').getByText('Guardado. 2 entradas y 1 cámara.').first().waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-12-guardada`);
+      const va = base.marcados.at(-1).filter((q) => q.kind === 'camara');
+      exigir(base.marcados.length === 1 && va.length === 1 && Math.abs(va[0].lat - LUGAR.lat) < .001 && cerca(va[0].range_m, metros + 5, 1), `se mandó ${JSON.stringify(va)}`);
+      const despues = await lugares(p), suya = Object.keys(antes).find((k) => k === `m${va[0].id}`);
+      exigir(suya && [0, 1].every((i) => cerca(antes[suya][i], despues[suya][i], 3)), 'se corrió al guardar');
       exigir(p.errores.length === 0, `errores: ${p.errores.join('; ')}`);
     });
 

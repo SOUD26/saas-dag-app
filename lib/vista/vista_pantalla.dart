@@ -7,7 +7,7 @@ import 'vista_estado.dart';
 import 'vista_hoja.dart';
 import 'vista_mapa.dart';
 import 'vista_persona.dart';
-import 'vista_recorridos.dart';
+import 'vista_panel.dart';
 import 'vista_ronda.dart';
 import 'vista_sitios.dart';
 
@@ -22,7 +22,6 @@ class VistaPantalla extends StatefulWidget {
 }
 
 class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserver {
-  bool _sinMapa = false;
   final _mapa = GlobalKey();
 
   @override
@@ -47,11 +46,6 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
     final atras = widget.estado.atras;
     atras?.call();
     return atras != null;
-  }
-
-  void _mapaFallo() {
-    setState(() => _sinMapa = true);
-    widget.estado.ponerMapaCompleto(false);
   }
 
   @override
@@ -94,16 +88,16 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         final mini = e.mapaCompleto && !e.conDetalle; // el mapa completo se achica solo para enseñar lo que se tocó
         final fondo = e.plano ? kFondoPlano : kFondo3D;
         final abajo = HojaQueSube.altoDe(h, e.hoja == 0 ? 0 : 1, mini: mini && e.hoja == 0);
-        final escena = MapaVista(key: _mapa, estado: e, pc: pc, fondo: pc || _sinMapa ? 0 : h - abajo, alFallar: _mapaFallo);
+        final escena = MapaVista(key: _mapa, estado: e, pc: pc, fondo: pc || e.sinMapa ? 0 : h - abajo, alFallar: e.mapaFallo);
         final panel = switch (e) {
           VistaEstado(sitio: null) => ListaSitios(estado: e),
-          VistaEstado(edicion: _?) => PanelRecorridos(estado: e),
+          VistaEstado(edicion: _?) => PanelDeEditar(estado: e),
           VistaEstado(rondaElegida: _?) => FichaRonda(estado: e),
           VistaEstado(guardaElegido: _?) => FichaGuarda(estado: e),
-          VistaEstado(marca: _?) => FichaDeMarca(estado: e),
+          VistaEstado(marcaElegida: _?) => FichaDeMarca(estado: e),
           _ => FichaSitio(estado: e),
         };
-        if (_sinMapa) {
+        if (e.sinMapa) {
           return Material(
             color: Colors.white,
             child: Center(
