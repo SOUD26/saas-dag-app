@@ -979,19 +979,23 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
   });
 
   caso('M10d el sitio cambia de ubicación: el modelo va con él; los puntos de ronda, las entradas y las cámaras quedan en su coordenada', async (abre) => {
-    const donde = async (lugar) => {
-      const base = demoFalsa();
+    const abierto = async (lugar, mas) => {
+      const base = Object.assign(demoFalsa(), mas);
       Object.assign(base.lugares.s1, lugar);
       const p = await abre(PC, { base });
       await entrar(p);
       await p.locator('.vm-sitio[data-k=ss1]').click();
       await quieto(p);
-      const en = (que) => p.locator(que).evaluateAll((l) => l.map((x) => x.getBoundingClientRect().x));
-      const suyo = await en('.vm-guarda'), camaras = await en('.vm-camara');
+      return [p, (que) => p.locator(que).evaluateAll((l) => l.map((x) => x.getBoundingClientRect().x))];
+    };
+    const donde = async (lugar) => {
+      // El nombre de un guarda se corre si una cámara le cae encima: el lugar del modelo se mide en un sitio sin marcas.
+      const [[, solo], [p, en]] = await Promise.all([abierto(lugar, { 'rpc/site_marks_view': () => ({ puede: true, marca: 'e0', sin_camaras: false, marcas: [] }) }), abierto(lugar)]);
+      const suyo = await solo('.vm-guarda'), camaras = await en('.vm-camara');
       await enEscena(p, 'Noemí').click();
       await p.locator('.vm-punto').first().waitFor();
       await quieto(p);
-      return [suyo, camaras.map((x) => x - suyo[0]), (await en('.vm-punto')).map((x, _, l) => x - l[0]), (await en('.vm-punto'))[0] - (await en('.vm-guarda'))[0]];
+      return [suyo, camaras, (await en('.vm-punto')).map((x, _, l) => x - l[0]), (await en('.vm-punto'))[0] - (await en('.vm-guarda'))[0]];
     };
     const [suyo, cam, ronda, separa] = await donde({}), [suyo2, cam2, ronda2, separa2] = await donde(lejos(LUGAR, 60, 0));
     exigir(suyo.length === 4 && suyo.every((x, i) => cerca(x, suyo2[i], 2)), `el modelo no fue con el sitio: ${suyo} y ${suyo2}`);
@@ -1111,7 +1115,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     const boton = p.getByRole('button', { name: /^(Cambiar el|Crear su) recorrido$/ });
     await bajarA(p, boton);
     await boton.click();
-    await p.getByRole('heading', { name: 'Recorridos' }).or(p.getByText('Toque en el mapa el primer punto.')).first().waitFor();
+    await p.getByText('El recorrido es del puesto.').or(p.getByText('Toque en el mapa el primer punto.')).first().waitFor();
     await quieto(p);
   };
   /** Abre ese sitio y entra a editar sus entradas y cámaras. */

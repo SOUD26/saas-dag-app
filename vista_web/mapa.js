@@ -1039,7 +1039,7 @@ export function crear(caja, avisar, alFallar) {
       if (e.target.closest('.vm-mandos, .vm-abajo, .vm-zonas') || (e.button && e.button !== 2)) return;
       dedos.set(e.pointerId, [...en(e), ...en(e), e.button]);
       soltarPunto();
-      const numero = datos?.editando?.mueve && dedos.size === 1 && !e.button && e.target.closest('.vm-punto, .vm-camara, .vm-puerta, .vm-gira');
+      const numero = datos?.editando?.mueve && dedos.size === 1 && !e.button ? e.target.closest('.vm-punto, .vm-camara, .vm-puerta, .vm-gira') : null;
       if (numero?.classList.contains('vm-gira')) {
         const q = rotulos.find((r) => r.e === numero), o = base.get(datos.elegido).todo.position, c = q.gira;
         punto = { gira: c, x: o.x + c.x, z: o.z + c.z, de: suelo(...en(e)), en: [q.x, q.z], a: null };
