@@ -681,12 +681,33 @@ void main() {
     }
   });
 
+  testWidgets('C223 al salir del sitio y volver, lo que veía cada cámara se vuelve a calcular', (t) async {
+    dar(modelos: {'s': modeloInventado(muestra: false)});
+    final e = await ficha(t);
+    e.sinMapa = false;
+    await ven(t, e, {'c': ([], ['p'])});
+    e.elegirMarca('c');
+    await asentar(t);
+    dice(t, [], ['Calculando']);
+    unawaited(e.elegir(null));
+    await asentar(t);
+    unawaited(e.elegir('s'));
+    await asentar(t);
+    e.elegirMarca('c');
+    await asentar(t);
+    dice(t, ['Calculando qué ven las cámaras…']);
+    await cerrarVista(t, e);
+  });
+
   testWidgets('C223 el mapa está abriendo, o no abre: se dice, nunca "Ninguna"', (t) async {
     dar(modelos: {'s': modeloInventado(muestra: false)});
     final e = await ficha(t);
     e.sinMapa = false; // la prueba no tiene mapa: se hace como si estuviera abriendo
     e.elegirMarca('c');
     await asentar(t);
+    dice(t, ['Calculando qué ven las cámaras…'], ['Ninguna', 'No alcanza']);
+    // Una respuesta que llega tarde, de otro sitio, no es de este.
+    await mapa(t, e, 'ven', ['otro', ['c', ['p1'], ['p']]]);
     dice(t, ['Calculando qué ven las cámaras…'], ['Ninguna', 'No alcanza']);
     e.mapaFallo();
     await asentar(t);
