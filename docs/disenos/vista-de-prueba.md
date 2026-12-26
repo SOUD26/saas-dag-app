@@ -28,7 +28,7 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 | `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos`, `site_rounds` | seis funciones que solo leen. `person_photos` dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`); `site_rounds`, las rondas de un sitio, sin el código de los QR (`vista-ver-su-ronda.md`) |
 | `POST` | `/rest/v1/rpc/patrol_editor`, `save_patrol_points`, `save_patrol_settings` | leer y cambiar los puntos y ajustes de las rondas de un sitio; quién puede lo decide la base (`vista-editar-recorridos.md`) |
 | `POST` | `/rest/v1/rpc/site_marks_view`, `save_site_marks` | leer y cambiar las entradas y cámaras de un sitio; quién puede lo decide la base (`vista-entradas-y-camaras.md`) |
-| `POST` | `/rest/v1/rpc/site_outline_view`, `site_outline_check`, `save_site_outline` | leer el contorno de un sitio, saber qué queda fuera y cambiarlo; quién puede lo decide la base (`vista-contorno.md`) |
+| `POST` | `/rest/v1/rpc/site_outline_view`, `site_outline_outside`, `save_site_outline` | leer el contorno de un sitio, saber qué queda fuera y cambiarlo; quién puede lo decide la base (`vista-contorno.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
