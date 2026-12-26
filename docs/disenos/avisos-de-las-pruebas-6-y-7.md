@@ -37,9 +37,9 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 | Lo demás | El aviso corto de hoy, mismo canal | Callado | Callado | el tono del teléfono |
 | "Su SOS NO ha salido", "no se confirmó" y "lo rechazó" | Tono de la naranja con vibración, **solo si se va a oír** | Solo vibra | Solo vibra | 10 s |
 
-- **"Se va a oír"** = timbre en normal, volumen de notificación mayor que cero y «No molestar» apagado. Si falta una, el aviso sale en el canal sin sonido y el teléfono vibra fuerte y repetido. Esa vibración no es de la notificación (en silencio Android no la dejaría): se pide directa, con uso de alarma, como en `PanicAlarmService`. Si el proceso muere a mitad, se corta; el aviso queda en la barra y `PanicTrackRule.mustWarn` lo repite cada 5 min, como hoy. En «No molestar» con silencio total puede no vibrar: es un límite del teléfono.
+- **"Se va a oír"** = timbre en normal, volumen de notificación mayor que cero y «No molestar» apagado. Si falta una, el aviso sale en el canal "Avisos sin sonido" y el teléfono vibra fuerte y repetido. Ese canal es de importancia alta, sin sonido ni vibración propios: asoma en pantalla y se ve completo en la bloqueada. Esa vibración no es de la notificación (en silencio Android no la dejaría): se pide directa, con uso de alarma, como en `PanicAlarmService`. Si el proceso muere a mitad, se corta; el aviso queda en la barra y `PanicTrackRule.mustWarn` lo repite cada 5 min, como hoy. En «No molestar» con silencio total puede no vibrar: es un límite del teléfono.
 - **Con el timbre encendido, "NO ha salido" suena** 10 s y se repite cada 5 min hasta que salga. Ya se repetía; ahora se oye más.
-- **SOS propio abierto** (`PanicTrackStore.id`, hasta que llegue la ayuda o se cierre): la roja y la naranja no suenan en ese teléfono, solo vibran 10 s, para no delatar a quien está escondido. Se le pregunta a Isaac antes de fusionar. A un guarda no le llegan rojas ni naranjas: suenan a supervisor, monitoreo y administración.
+- **SOS propio abierto** (`PanicTrackStore.id`, hasta que llegue la ayuda o se cierre): la roja y la naranja no suenan en ese teléfono: salen en "Avisos sin sonido" con la misma vibración directa de 10 s, que funciona también en silencio, para no delatar a quien está escondido. Se le pregunta a Isaac antes de fusionar. A un guarda no le llegan rojas ni naranjas: suenan a supervisor, monitoreo y administración.
 - **Quién corta a quién.** Orden: sirena, ronda, roja, naranja, corto. Un aviso suena solo si va igual o más arriba que lo que está sonando; si va más abajo, se muestra sin sonido y no corta nada. Así una naranja no corta una roja, y una roja no corta la ronda ni la sirena: el teléfono ya está sonando y la roja se repite cada 5 min. Una roja sí corta una naranja. "Está sonando" se lee de la barra: un aviso de ese canal puesto hace menos de lo que dura; ronda y sirena, mientras su aviso siga ahí.
 - **Hasta que la vea.** La roja y la naranja son un sonido que dura eso y suena una sola vez, sin relojes. Lo cortan:
   1. tocar el aviso o bajar la barra (lo hace Android);
@@ -53,7 +53,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 - **Fuera de la dueña, y por qué:** la sirena (`PanicAlarm.kt`, `PanicAlarmService.kt`) y el despertador de la ronda (`RoundAlarm.kt`) conservan sus canales, ya probados en el Redmi. La dueña solo decide que `patrol_alarm` va a la ronda (hoy lo decide un desvío en `GuardNotice.kt`, que se borra) y en qué orden cortan. Los canales mudos de servicio (turno, envío y ubicación del SOS) no suenan. Una prueba guardiana prohíbe elegir sonido, vibración o canal en cualquier otro archivo Kotlin.
 - **Permisos: ninguno nuevo.** La ventana de prueba dice lo que puede callar una roja: el volumen de «Alarma» en cero, «No molestar» en silencio total y una llamada en curso.
 - **Oírlos sin crear alertas:** el botón que hoy prueba el pánico (administrador y supervisor) abre una lista: Aviso corto, Naranja, Roja y Pánico. Suenan en ese teléfono, dicen "PRUEBA" y no tocan la base.
-- **Quién manda el color:** solo `private.alert_ring`, que es quien hace sonar una alerta. Otros avisos con 🔴 o 🟠 en el título quedan cortos a propósito, porque cuentan algo y no son la alarma: "no puede llegar" (`public.cover_cant_arrive`, su alerta suena aparte), la verificación que decide la administración (`private.entry_alert_open`), "Trabajador dentro después del cierre" (`private.overstay_tick`, al guarda) y el informe de un caso ya cerrado (`public.submit_incident_report`).
+- **Quién manda el color:** los dos avisos que le pasan una alerta a alguien. `private.alert_ring`, cuando suena por sus pasos, y `public.case_escalate`, cuando una persona la pasa a la administración: "Caso pasado a ti" lleva el color a las mismas personas de hoy, solo si la alerta sigue sin atender (`private.alert_unattended`); si está en espera, o es un pánico, queda corto. Otros avisos con 🔴 o 🟠 en el título quedan cortos a propósito, porque cuentan algo y no son la alarma: "no puede llegar" (`public.cover_cant_arrive`, su alerta suena aparte), la verificación que decide la administración (`private.entry_alert_open`), "Trabajador dentro después del cierre" (`private.overstay_tick`, al guarda) y el informe de un caso ya cerrado (`public.submit_incident_report`).
 
 **Notificación fija**, en este orden:
 1. Llave rechazada: el texto de hoy, abre la app.
@@ -89,6 +89,7 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 ## Qué más cambia
 - `public.alerts`: columna nueva `fact_at`.
 - `private.alert_ring`: "Sin atender hace X min" cuenta desde `fact_at`.
+- `public.case_escalate`: su aviso lleva el color si la alerta sigue sin atender.
 - `private.alert_kind_card`: agrega `since` (la hora del hecho).
 - `private.alert_card_who`: agrega `off_hours` (no suena por el horario) y deja de repetir "nadie la atendió a tiempo" cuando no hay nota guardada.
 - `GuardNotice.kt`, `MainActivity.kt`, `PanicTrackService.kt` y `PanicTrackRule.kt`: preguntan el sonido a su dueña.
@@ -105,11 +106,12 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 Se le muestra a Isaac antes de fusionar.
 1. Con un SOS propio abierto, la roja y la naranja solo vibran en ese teléfono. **Cambia lo que él eligió para la roja: espera su respuesta.**
 2. "Su SOS NO ha salido" solo vibra si el teléfono está en silencio, en «No molestar» o sin volumen.
-3. Sirena, ronda, roja, naranja, corto: el de abajo no corta al de arriba y se muestra sin sonido.
+3. Sirena, ronda, roja, naranja, corto: el de abajo no corta al de arriba y se muestra sin sonido. El costo: una naranja que llega durante el minuto de una roja se queda sin su tono en ese paso.
 4. Abrir la app o esa alerta corta el sonido.
 5. Duraciones: roja 60 s (suyo), naranja 10 s (con su 👍; la ajusta al oírla), SOS sin salir 10 s.
 6. La ventana de prueba trae los cuatro sonidos, para administrador y supervisor.
-7. "Alerta desde…" en vez de la hora en que nació la primera alerta.
+7. Cuando alguien pasa una alerta a la administración, ese aviso suena con el color de la alerta en vez de corto. Les llega a los mismos de hoy.
+8. "Alerta desde…" en vez de la hora en que nació la primera alerta.
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
@@ -122,8 +124,8 @@ Se le muestra a Isaac antes de fusionar.
 | C6 | Cambiar la duración crea otro canal y borra el viejo; el corto y los de pánico y ronda no se tocan. Actualizar sin cambiarla conserva el canal, y su sonido va por nombre de archivo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C7 | Naranja o corto mientras suena una roja: se muestran sin sonido y la roja sigue; pasados los 60 s, suenan. Roja mientras suena una naranja: suena. Roja durante la ronda o la sirena: se muestra sin sonido | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C8 | Volver a la app corta lo que suena y deja el aviso en la barra; abrir esa alerta quita solo su aviso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
-| C9 | SOS sin salir: suena si se va a oír; en silencio, vibración, «No molestar» o volumen cero, solo vibra con uso de alarma. El canal viejo se borra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
-| C10 | El color que manda `private.alert_ring` es el que lee el teléfono, también en las repeticiones | `supabase/tests/avisos_pruebas_6_y_7.sql` |
+| C9 | SOS sin salir: suena si se va a oír; en silencio, vibración, «No molestar» o volumen cero, solo vibra con uso de alarma, en un canal de importancia alta sin sonido ni vibración. El canal viejo se borra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
+| C10 | `private.alert_ring` manda el color, también en las repeticiones | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C11 | La ventana de prueba ofrece los cuatro sonidos y no llama a la base | `test/probar_sonidos_test.dart` |
 | C12 | Ubicación apagada: su texto y sus ajustes; al encenderla vuelve el último reporte | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 | C13 | Sin permiso: su texto y los permisos de la app, también si además está apagada | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
@@ -142,11 +144,12 @@ Se le muestra a Isaac antes de fusionar.
 | C26 | Nadie puede oír: la nota nombra también la página sin sonido activado | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C27 | Cerrar turno dice que la roja sale, y que si a esa hora el puesto no pide guarda queda a la vista sin sonar | `test/caso_boton_arriba_test.dart` |
 | C28 | Solo `private.post_off_hours` junta "no pide guarda" con "no está vacío", y solo `private.alert_fact` escribe `fact_at` | `supabase/tests/una_regla_un_dueno.sql` |
-| C29 | Con un SOS propio abierto, roja y naranja no suenan y vibran 10 s; al cerrarse, suenan | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
+| C29 | Con un SOS propio abierto, roja y naranja no suenan y piden la vibración directa de 10 s, también en silencio; al cerrarse, suenan | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C30 | Ningún otro archivo Kotlin elige sonido, vibración o canal, salvo los nombrados arriba | `test/un_solo_dueno_del_sonido_test.dart` |
 | C31 | Android 7: el aviso lleva su sonido, su volumen y su vibración | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C32 | `directo`, `falla`, `decidir`, `persona` y `reabre` conservan su texto de hoy | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C33 | Quitar el permiso: al revivir, el servicio arranca con el texto del permiso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 | C34 | Quien iba a un puesto que ya no pide guarda: `alert_commit` deja de esperarlo, como hoy | `supabase/tests/avisos_pruebas_6_y_7.sql` |
+| C35 | Pasan a la administración una roja o una naranja sin atender: el aviso lleva su color. Con alguien en camino, o un pánico: sin color. Las personas son las mismas | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 
 Falta ver en el Redmi: los sonidos, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.
