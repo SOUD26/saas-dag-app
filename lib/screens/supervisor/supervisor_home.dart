@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../../app_version.dart';
 import '../../alerts/alert_live.dart';
-import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../push/push_status.dart';
 import '../../models/profile.dart';
@@ -14,6 +13,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/run_once.dart';
+import '../../util/ritmo.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
@@ -55,8 +55,33 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   // Así el administrador y monitoreo ven si está activo (y no solo con la app abierta sobre la mesa).
   DateTime _touched = DateTime.now();
   Timer? _beat;
-  // Los avisos de alertas no recargan el inicio más de una vez cada 8 s (ver CoalescedLoader).
-  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+  late final _list = Ritmo(
+    () async {
+      final reliefF = loadPart<MonitorRelief?>(runOnce(MonitorRelief.load()));
+      final board = await loadSiteBoard();
+      return (board: board, relief: await reliefF);
+    },
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: (r) {
+      final ok = r.board.complete && r.relief.ok;
+      setState(() {
+        _sites = r.board.sites;
+        _relief = r.relief.or(_relief);
+        ok ? _state.ok() : _state.fail();
+      });
+      _loadPhotos(r.board.sites);
+      return ok;
+    },
+    failed: (_, __) => setState(() {
+      _state.fail();
+      markUnsure(_sites ?? const []);
+    }),
+  );
+
+  /// Pone el inicio al día ya: al abrirlo, "Reintentar" o por algo que hizo la propia persona.
+  Future<void> _load() => _list.now();
 
   @override
   void initState() {
@@ -65,7 +90,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     NoticeRouter.instance.pending.addListener(_onNotice);
     _onNotice();
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_liveLoad.request);
+    AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
     _sendBeat();
     _beat = Timer.periodic(const Duration(minutes: 1), (_) => _sendBeat());
@@ -86,8 +111,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   @override
   void dispose() {
     _beat?.cancel();
-    AlertLive.instance.tick.removeListener(_liveLoad.request);
-    _liveLoad.dispose();
+    AlertLive.instance.unfollow(_list);
+    _list.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
@@ -109,27 +134,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _openSite(m['site_id']!);
     });
-  }
-
-  Future<void> _load() async {
-    try {
-      final reliefF = loadPart<MonitorRelief?>(runOnce(MonitorRelief.load()));
-      final b = await loadSiteBoard();
-      final relief = await reliefF;
-      if (!mounted) return;
-      setState(() {
-        _sites = b.sites;
-        _relief = relief.or(_relief);
-        b.complete && relief.ok ? _state.ok() : _state.fail();
-      });
-      _loadPhotos(b.sites);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _state.fail();
-        markUnsure(_sites ?? const []);
-      });
-    }
   }
 
   /// Fotos de los guardas de turno (perfil con foto; si falla, se ven las iniciales).

@@ -112,7 +112,7 @@ void main() {
     test('la pantalla de alarma le pregunta al servidor cuando quien mira es supervisor, y no decide por la fila', () {
       final src = File('lib/panic/panic.dart').readAsStringSync();
       expect(src, contains("supabase.rpc('panic_off_duty_mine')"));
-      expect(src, contains('offDutyMine: offDutyMine'));
+      expect(src, contains('offDutyMine: sure && widget.profile.role == AppRole.supervisor ? const {} : null'));
       final regla = File('lib/panic/panic_alarm_rows.dart').readAsStringSync();
       expect(regla.contains("e['supervisors_at']"), isFalse);
     });

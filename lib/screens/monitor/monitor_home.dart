@@ -5,7 +5,6 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:flutter/services.dart';
 
 import '../../alerts/alert_live.dart';
-import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../push/push_status.dart';
 import '../../models/profile.dart';
@@ -21,6 +20,7 @@ import '../supervisor/site_board.dart';
 import 'wake.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
+import '../../util/ritmo.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/sign_out.dart';
 
@@ -65,15 +65,42 @@ class _MonitorHomeState extends State<MonitorHome> {
   final LoadState _state = LoadState(); // estado de monitoreo y mi turno
   final LoadState _sitesState = LoadState();
 
-  // Estado y tablero de sitios se recargan por UNA sola vía agrupada: nunca dos cargas a la vez y,
-  // entre una y otra, al menos 8 s (ver CoalescedLoader). Las alertas se actualizan solas (AlertLive).
-  late final CoalescedLoader _statusLoad = CoalescedLoader(_load);
-  late final CoalescedLoader _sitesLoad = CoalescedLoader(_loadSites);
+  /// Estado de monitoreo y mi turno. Las alertas se actualizan solas (AlertLive).
+  late final _statusList = Ritmo(
+    _askStatus,
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: _gotStatus,
+    failed: (_, __) => setState(_state.fail),
+  );
 
-  void _requestRefresh() {
-    _statusLoad.request();
-    _sitesLoad.request();
-  }
+  /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
+  late final _sitesList = Ritmo(
+    loadSiteBoard,
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: (b) {
+      final list = b.sites
+        ..removeWhere((x) => x['status'] != 'approved')
+        ..sort(SiteLevels.compare); // mismo orden que el supervisor: lo más grave arriba
+      setState(() {
+        _sites = list;
+        b.complete ? _sitesState.ok() : _sitesState.fail();
+      });
+      return b.complete;
+    },
+    // Sin la lista, el tablero de alertas sigue funcionando; el fallo se dice en la sección de sitios.
+    failed: (_, __) => setState(() {
+      _sitesState.fail();
+      markUnsure(_sites ?? const []);
+    }),
+  );
+
+  /// Al día ya: al abrir, "Reintentar" o por algo que hizo la propia persona.
+  Future<void> _load() => _statusList.now();
+  Future<void> _loadSites() => _sitesList.now();
 
   int get _presMin => (_status?['presence_minutes'] as num?)?.toInt() ?? 20;
 
@@ -86,9 +113,10 @@ class _MonitorHomeState extends State<MonitorHome> {
     // Los avisos en vivo (cambio de una alerta) refrescan el tablero; el reloj de un minuto cubre
     // los cambios que solo dependen de la hora (llegadas tarde, fin de turno).
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_sitesLoad.request);
+    AlertLive.instance.follow(_sitesList);
     _refresh = Timer.periodic(const Duration(seconds: 60), (_) {
-      _requestRefresh();
+      _statusList.notice();
+      _sitesList.notice();
       if (_beat != null) keepAwake();
     });
   }
@@ -96,10 +124,10 @@ class _MonitorHomeState extends State<MonitorHome> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
-    AlertLive.instance.tick.removeListener(_sitesLoad.request);
+    AlertLive.instance.unfollow(_sitesList);
     AlertLive.instance.stop();
-    _statusLoad.dispose();
-    _sitesLoad.dispose();
+    _statusList.dispose();
+    _sitesList.dispose();
     _beat?.cancel();
     _watch?.cancel();
     _refresh?.cancel();
@@ -121,51 +149,31 @@ class _MonitorHomeState extends State<MonitorHome> {
     _activeSinceBeat = true;
   }
 
-  Future<void> _load() async {
+  /// Quien cubre con un código pregunta primero si su relevo sigue vigente. Si la pregunta falla (sin conexión), falla la carga como
+  /// siempre: no se da por terminado.
+  Future<({MonitorRelief? relief, Map<String, dynamic>? status, Map<String, dynamic>? open})> _askStatus() async {
+    final relief = widget.covering ? await MonitorRelief.load() : null;
     final me = supabase.auth.currentUser?.id;
-    if (me == null) return;
-    try {
-      if (widget.covering && await _reliefOver()) return;
-      // El estado de monitoreo y mi turno abierto se piden a la vez.
-      final sF = runOnce(supabase.rpc('monitor_status'));
-      final openF = runOnce(supabase
-          .from('monitor_shifts')
-          .select('id, started_at')
-          .eq('user_id', me)
-          .isFilter('ended_at', null)
-          .maybeSingle());
-      await Future.wait<Object?>([sF, openF]);
-      final s = await sF;
-      final open = await openF;
-      if (!mounted) return;
-      setState(() {
-        _status = Map<String, dynamic>.from(s as Map);
-        _state.ok();
-        _onDuty = open != null;
-        _since = DateTime.tryParse((open?['started_at'] as String?) ?? '')
-            ?.toLocal();
-      });
-      if (_onDuty) {
-        _startTimers();
-      } else {
-        _stopTimers();
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(_state.fail);
-    }
+    if (me == null || relief?.active == false) return (relief: relief, status: null, open: null);
+    // El estado de monitoreo y mi turno abierto se piden a la vez.
+    final sF = runOnce(supabase.rpc('monitor_status'));
+    final openF = runOnce(supabase
+        .from('monitor_shifts')
+        .select('id, started_at')
+        .eq('user_id', me)
+        .isFilter('ended_at', null)
+        .maybeSingle());
+    await Future.wait<Object?>([sF, openF]);
+    return (relief: relief, status: Map<String, dynamic>.from(await sF as Map), open: await openF);
   }
 
-  /// Quien cubre con un código pregunta primero si su relevo sigue vigente. Si no, se detiene todo y se dice por qué.
-  /// Si la pregunta falla (sin conexión), falla la carga como siempre: no se da por terminado.
-  Future<bool> _reliefOver() async {
-    final r = await MonitorRelief.load();
+  /// Si el relevo ya no está vigente, se detiene todo y se dice por qué.
+  bool _stopIfOver(MonitorRelief r) {
     if (r.active) {
       // Volvió a cubrir con otro código mientras esta pantalla seguía abierta.
-      if (mounted && _over != null) setState(() => _over = null);
+      if (_over != null) setState(() => _over = null);
       return false;
     }
-    if (!mounted) return true;
     _stopTimers();
     setState(() {
       _over = r;
@@ -175,27 +183,23 @@ class _MonitorHomeState extends State<MonitorHome> {
     return true;
   }
 
-  /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
-  Future<void> _loadSites() async {
-    try {
-      final b = await loadSiteBoard();
-      final list = b.sites
-        ..removeWhere((x) => x['status'] != 'approved')
-        ..sort(SiteLevels
-            .compare); // mismo orden que el supervisor: lo más grave arriba
-      if (!mounted) return;
-      setState(() {
-        _sites = list;
-        b.complete ? _sitesState.ok() : _sitesState.fail();
-      });
-    } catch (_) {
-      // Sin la lista, el tablero de alertas sigue funcionando; el fallo se dice en la sección de sitios.
-      if (!mounted) return;
-      setState(() {
-        _sitesState.fail();
-        markUnsure(_sites ?? const []);
-      });
-    }
+  Future<bool> _reliefOver() async {
+    final r = await MonitorRelief.load();
+    return !mounted || _stopIfOver(r);
+  }
+
+  bool _gotStatus(({MonitorRelief? relief, Map<String, dynamic>? status, Map<String, dynamic>? open}) r) {
+    final relief = r.relief;
+    if (relief != null && _stopIfOver(relief)) return true;
+    if (r.status == null) return true;
+    setState(() {
+      _status = r.status;
+      _state.ok();
+      _onDuty = r.open != null;
+      _since = DateTime.tryParse((r.open?['started_at'] as String?) ?? '')?.toLocal();
+    });
+    _onDuty ? _startTimers() : _stopTimers();
+    return true;
   }
 
   void _openSite(String id) => openSite(context,

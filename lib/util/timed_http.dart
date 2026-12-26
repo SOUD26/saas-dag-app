@@ -1,15 +1,71 @@
 import 'dart:async';
 
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClientOptions;
 
-/// Ninguna consulta a la base espera para siempre.
+/// La librería repetiría sola, hasta 3 veces más, cada lectura de una tabla que falla o se pasa de tiempo: con la base lenta, cuatro
+/// consultas por una y 107 s hasta saberlo. Cuándo se vuelve a preguntar lo decide `ritmo.dart`, o la persona con "Reintentar".
+const kRestOptions = PostgrestClientOptions(retryEnabled: false);
+
+/// Cuánto se espera una consulta a la base antes de darla por fallida.
+const kReadWait = Duration(seconds: 25);
+
+/// Las funciones de la base que solo leen: las únicas que se pueden cancelar. Lista cerrada.
 ///
-/// Sin esto, una consulta que el servidor o la red dejan colgada no termina nunca: la pantalla se queda con datos
-/// viejos sin decirlo y quien la pidió no vuelve a cargar. Con esto, toda consulta (`/rest/v1/`: tablas y funciones)
-/// termina en [limit] con un error normal de red, que cada pantalla ya sabe mostrar o reintentar.
+/// Entra una función que la base declara `stable` (lo comprueba `test/ritmo_test.dart` en las migraciones). La excepción es
+/// `web_listen`: anota que la página escucha, y si la página no recibió la respuesta es cierto que no escuchó.
+/// Lo que no está aquí se trata como un envío: esperar de más no hace daño, cortar un pánico sí.
+const kReads = {
+  // Pánicos y alarmas
+  'panic_off_duty_mine', 'web_listen',
+  // Alertas y casos
+  'alert_case_stamp', 'alert_unread', 'alert_rings', 'alert_return_info', 'alert_guard_location', 'alert_guard_name', 'alert_engine_on',
+  'guard_alert_threads',
+  // Tableros
+  'supervisor_overview', 'sites_attention', 'site_guard_presence', 'relief_status', 'person_photos', 'supervisors_status', 'phones_list',
+  'monitor_status', 'monitor_relief_state',
+  // Cubrir y relevo
+  'my_cover_active', 'my_cover_pending', 'my_cover_off', 'guard_relief_status', 'guard_return_pending',
+};
+
+/// ¿Esta consulta solo lee? Una tabla que se mira, o una función de [kReads]. Todo lo demás es un envío.
+bool isRead(String method, Uri url) {
+  final name = url.path.split('/rest/v1/').last;
+  if (name.startsWith('rpc/')) return kReads.contains(name.substring(4));
+  return method == 'GET' || method == 'HEAD';
+}
+
+/// Las lecturas de una carga: se cancelan juntas cuando esa carga ya no le sirve a nadie (se cerró la pantalla, o se pasó de su tope).
+/// Un envío hecho desde la misma carga no se cancela.
+class ReadScope {
+  ReadScope({this.onlyReads = false});
+
+  /// La carga se repite sola: no puede enviar nada, porque se repetiría también el envío.
+  final bool onlyReads;
+  final Completer<void> _cancelled = Completer<void>();
+
+  static const _key = #readScope;
+  static ReadScope? get _current => Zone.current[_key] as ReadScope?;
+
+  T run<T>(T Function() body) => runZoned(body, zoneValues: {_key: this});
+
+  /// Para una lectura que comparten varias pantallas: que se cierre una no se la quita a las demás.
+  static T shared<T>(T Function() body) => runZoned(body, zoneValues: {_key: null});
+
+  void cancel() {
+    if (!_cancelled.isCompleted) _cancelled.complete();
+  }
+}
+
+/// Ninguna consulta a la base espera para siempre. Dueño único de cuánto se espera y de qué se cancela
+/// (docs/disenos/una-consulta-lenta-no-se-amontona.md).
+///
+/// Toda consulta (`/rest/v1/`: tablas y funciones) termina en [limit], contando la respuesta entera, con un error normal de red
+/// que cada pantalla ya sabe mostrar o reintentar. Si es una lectura, además se cancela: una consulta que ya nadie espera le sigue
+/// quitando fuerza a una base lenta. Un envío nunca se cancela: solo se deja de esperar, y puede haber quedado hecho.
 /// No toca la entrada de sesión, las fotos ni las funciones de servidor: esas tienen sus propios tiempos.
 class TimedClient extends http.BaseClient {
-  TimedClient({http.Client? inner, this.limit = const Duration(seconds: 25)}) : _inner = inner ?? http.Client();
+  TimedClient({http.Client? inner, this.limit = kReadWait}) : _inner = inner ?? http.Client();
 
   final http.Client _inner;
   final Duration limit;
@@ -17,14 +73,25 @@ class TimedClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (!request.url.path.startsWith('/rest/v1/')) return _inner.send(request);
-    TimeoutException late() => TimeoutException('La consulta tardó más de ${limit.inSeconds} s', limit);
-    final r = await _inner.send(request).timeout(limit, onTimeout: () => throw late());
-    // También el cuerpo: una respuesta que empieza y se queda a medias cuenta igual.
+    final read = isRead(request.method, request.url);
+    final scope = ReadScope._current;
+    assert(read || scope == null || !scope.onlyReads, '${request.url.path} no está en la lista de lecturas y se está repitiendo sola');
+    final late = Completer<void>();
+    final sent = read && request is http.Request
+        ? _abortable(request, scope == null ? late.future : Future.any([late.future, scope._cancelled.future]))
+        : request;
+    return _whole(sent).timeout(limit, onTimeout: () {
+      late.complete();
+      throw TimeoutException('La consulta tardó más de ${limit.inSeconds} s', limit);
+    });
+  }
+
+  /// La respuesta entera: una que empieza y se queda a medias cuenta igual.
+  Future<http.StreamedResponse> _whole(http.BaseRequest request) async {
+    final r = await _inner.send(request);
+    final body = await r.stream.toBytes();
     return http.StreamedResponse(
-      r.stream.timeout(limit, onTimeout: (sink) {
-        sink.addError(late());
-        sink.close();
-      }),
+      Stream.value(body),
       r.statusCode,
       contentLength: r.contentLength,
       request: r.request,
@@ -34,6 +101,13 @@ class TimedClient extends http.BaseClient {
       reasonPhrase: r.reasonPhrase,
     );
   }
+
+  static http.Request _abortable(http.Request r, Future<void> trigger) => http.AbortableRequest(r.method, r.url, abortTrigger: trigger)
+    ..headers.addAll(r.headers)
+    ..bodyBytes = r.bodyBytes
+    ..followRedirects = r.followRedirects
+    ..maxRedirects = r.maxRedirects
+    ..persistentConnection = r.persistentConnection;
 
   @override
   void close() => _inner.close();

@@ -1,4 +1,5 @@
 import '../supabase.dart';
+import '../util/timed_http.dart';
 
 /// Interruptor por empresa "motor nuevo de alertas" (contrato v2, paso 2).
 ///
@@ -29,7 +30,8 @@ class AlertEngine {
     if (_on != null && _askedKey == _key) return Future.value(_on!);
     _uid = _me;
     _askedKey = _key;
-    return _loading ??= () async {
+    // La comparten varias pantallas: que se cierre una no se la quita a las demás.
+    return _loading ??= ReadScope.shared<Future<bool>>(() async {
       try {
         final r = await supabase.rpc('alert_engine_on', params: {'p_company': _company});
         _on = r == true;
@@ -40,6 +42,6 @@ class AlertEngine {
       } finally {
         _loading = null;
       }
-    }();
+    });
   }
 }

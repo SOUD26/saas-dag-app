@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:saas_dag_app/util/timed_http.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -27,14 +28,16 @@ class FakeSupabase {
   /// Se cayó todo: cualquier consulta contesta con este error.
   static Object? allDown;
 
-  static Future<void> start() async {
+  /// [timed]: con el cliente de la app, que deja de esperar a los 25 s y cancela las lecturas.
+  static Future<void> start({bool timed = false}) async {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'http://prueba.local',
       anonKey: 'prueba',
       debug: false,
+      postgrestOptions: kRestOptions,
       authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false, autoRefreshToken: false),
-      httpClient: MockClient((req) async {
+      httpClient: _client(timed, MockClient((req) async {
         if (req.url.path == '/auth/v1/token') {
           return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
         }
@@ -53,9 +56,11 @@ class FakeSupabase {
         if (single && v is List) v = v.isEmpty ? null : v.first;
         return http.Response(jsonEncode(v ?? (path.startsWith('rpc/') ? null : [])), 200,
             headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
-      }),
+      })),
     );
   }
+
+  static http.Client _client(bool timed, http.Client fake) => timed ? TimedClient(inner: fake) : fake;
 
   static const uid = '00000000-0000-0000-0000-000000000001';
 

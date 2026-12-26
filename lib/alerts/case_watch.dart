@@ -4,24 +4,19 @@ import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../supabase.dart';
+import '../util/ritmo.dart';
 import '../widgets/load_state.dart';
 import 'alert_live.dart';
 import 'coalesced_loader.dart';
 
-// ¿Cuándo se pregunta por un caso abierto en pantalla y cuándo se vuelve a cargar? Dueño único de la respuesta
-// (docs/disenos/el-caso-abierto-no-se-pide-solo.md).
+// ¿Qué se vuelve a cargar de un caso abierto en pantalla? Dueño único de la respuesta
+// (docs/disenos/el-caso-abierto-no-se-pide-solo.md). Cuándo se pregunta lo decide `Ritmo`.
 //
 // Mientras un caso está en pantalla se hace UNA pregunta chica cada 10 segundos: la huella (`alert_case_stamp`), que cambia
 // si cambia cualquier cosa que el caso enseña. Si es la misma, no se pide nada más. Si cambió, cada pieza que lo mira vuelve
 // a cargar lo suyo. No depende de la conexión en vivo: esa solo hace que la pregunta salga antes.
 //
 // Antes, la conversación se cargaba entera cada 10 segundos y con cada carga hacía recargar todo lo demás.
-
-/// Cada cuánto se pregunta si algo cambió.
-const kCaseBeat = Duration(seconds: 10);
-
-/// Cuánto puede ocupar el turno la carga de una pieza antes de contar como fallo.
-const kCaseLoadCap = Duration(seconds: 90);
 
 /// Lo que se hace para pintar lo que llegó. Corre dentro del `setState` de la pieza.
 typedef Paint = void Function();
@@ -89,7 +84,11 @@ class CaseView {
   /// Lo principal: ¿es bueno, y de cuándo?
   final LoadState state = LoadState();
 
-  late final CoalescedLoader _loader = CoalescedLoader.capped(_run, cap: kCaseLoadCap, onCap: () => _paint(state.fail));
+  late final CoalescedLoader _loader = CoalescedLoader(_run, ended: (_, {required ok, required capped}) {
+    if (!capped) return;
+    _loading = null;
+    _paint(state.fail);
+  });
   _CaseWatch? _watch;
   Object? _seen; // para qué marca es lo que se ve
   Object? _loading; // para qué marca es lo que viene en camino
@@ -102,7 +101,7 @@ class CaseView {
   void open() {
     _open = true;
     _watch = _CaseWatch.of(alertId);
-    _loader.request();
+    unawaited(_loader.load());
     _watch!.join(this);
   }
 
@@ -137,23 +136,25 @@ class CaseView {
     if (_open) setState(p);
   }
 
-  Future<void> _run(bool Function() current) async {
+  Future<bool> _run(LoadTurn turn) async {
     final mark = _loading = _mark;
+    var ok = false;
     try {
-      final paint = await load();
-      if (!current()) return;
+      final paint = await turn.read(load);
+      if (!turn.current) return false;
       _seen = mark;
       _paint(() {
         paint();
         state.ok();
       });
+      ok = true;
     } catch (_) {
-      if (!current()) return;
+      if (!turn.current) return false;
       _paint(state.fail);
-    } finally {
-      if (current()) _loading = null;
     }
+    _loading = null;
     _pump(retry: false); // ya se sabe de qué alerta se trata: salen las partes que le tocan
+    return ok;
   }
 
   /// Contestó la huella.
@@ -167,7 +168,7 @@ class CaseView {
         }
       });
     } else if (!(_loader.running && _loading == _mark)) {
-      _loader.request();
+      unawaited(_loader.load());
     }
     _pump(retry: false);
   }
@@ -235,19 +236,35 @@ class _CaseWatch with WidgetsBindingObserver {
   static final Map<String, _CaseWatch> _open = {};
   static _CaseWatch of(String alertId) => _open.putIfAbsent(alertId, () => _CaseWatch._(alertId));
 
-  /// A la vez, por si una se quedó colgada.
-  static const _atOnce = 2;
-
   final String alertId;
   final List<CaseView> _views = [];
 
   /// La última huella que contestó. '' = no hay nada que ver.
   String? stamp;
-  Timer? _beat;
-  int _asked = 0;
-  int _heard = 0; // la pregunta más nueva que ya contestó
-  int _flying = 0;
-  bool _again = false;
+  bool _awake = false;
+  late final Ritmo<String> _stamp = Ritmo.urgent(
+    () async => (await supabase.rpc('alert_case_stamp', params: {'p_alert': alertId}) as String?) ?? '',
+    every: Every.openCase,
+    got: (got) {
+      stamp = got;
+      for (final v in [..._views]) {
+        v._heard();
+      }
+      return true;
+    },
+    // Se dice en pantalla y se vuelve a preguntar en la vuelta siguiente.
+    failed: (_, __) {
+      for (final v in [..._views]) {
+        v._deaf();
+      }
+    },
+    // Con cada vuelta, cada pieza repite lo que le falló.
+    onBeat: () {
+      for (final v in [..._views]) {
+        v._pump(retry: true);
+      }
+    },
+  );
 
   void join(CaseView v) {
     _views.add(v);
@@ -264,62 +281,27 @@ class _CaseWatch with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     AlertLive.instance.tick.removeListener(_ask);
     AlertLive.instance.stop();
-    _beat?.cancel();
+    _stamp.dispose();
   }
 
   void _wake() {
-    if (_beat != null) return;
-    _beat = Timer.periodic(kCaseBeat, (_) => _round());
-    _ask();
+    if (_awake) return;
+    _awake = true;
+    unawaited(_stamp.start());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // `inactive` es una ventana a la vista sin el foco (dos lado a lado): esa sigue preguntando.
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
-      _beat?.cancel();
-      _beat = null;
+      _awake = false;
+      _stamp.pause();
     } else {
       _wake();
     }
   }
 
-  void _round() {
-    if (_flying < _atOnce) _ask(); // si las dos siguen sin contestar, esta vuelta no suma otra
-    for (final v in [..._views]) {
-      v._pump(retry: true);
-    }
-  }
-
-  Future<void> _ask() async {
-    if (_beat == null) return; // nadie está mirando
-    if (_flying >= _atOnce) {
-      _again = true;
-      return;
-    }
-    final n = ++_asked;
-    _flying++;
-    String? got;
-    try {
-      got = (await supabase.rpc('alert_case_stamp', params: {'p_alert': alertId}) as String?) ?? '';
-    } catch (_) {
-      // Se dice en pantalla y se vuelve a preguntar en la vuelta siguiente.
-    }
-    _flying--;
-    if (_views.isEmpty) return;
-    // Vale la pregunta que salió más tarde: una respuesta vieja no pisa a una nueva.
-    if (n > _heard) {
-      if (got != null) {
-        _heard = n;
-        stamp = got;
-      }
-      for (final v in [..._views]) {
-        got != null ? v._heard() : v._deaf();
-      }
-    }
-    if (_again) {
-      _again = false;
-      unawaited(_ask());
-    }
+  void _ask() {
+    if (_awake) _stamp.notice(); // si no, nadie está mirando
   }
 }
