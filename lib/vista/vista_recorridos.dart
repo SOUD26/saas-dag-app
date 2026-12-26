@@ -76,7 +76,7 @@ class PartesRecorridos extends PartesPanel {
         kEspacio,
         BotonPanel('Terminar de poner puntos', () => x.poner(false), fuerte: true, alto: 62),
         kEspacio,
-        Text(_deQuien(x), style: kChico),
+        Text(_deQuien(x, s), style: kChico),
         if (x.recorrido.isEmpty) _vacio(x) else Text(_texto(x, s), style: kFuerte),
         const SizedBox(height: 6),
       ];
@@ -84,9 +84,9 @@ class PartesRecorridos extends PartesPanel {
   // ─────────── La lista ───────────
 
   static String _texto(EdicionRecorridos x, SitioVista s) => textoRecorrido(s, [for (final p in x.recorrido) puntoDe(p)]);
-  static String _deQuien(EdicionRecorridos x) => switch (x.deQuien) {
+  static String _deQuien(EdicionRecorridos x, SitioVista s) => switch (x.deQuien) {
         null => 'Todo el sitio',
-        (:final nombre, :final guarda, id: _) => guarda == null ? '$nombre, hoy sin guarda' : '$nombre, hoy con $guarda',
+        (:final id, :final nombre) => switch (s.enPuesto(id)) { null => '$nombre, hoy sin guarda', final guarda => '$nombre, hoy con $guarda' },
       };
 
   static Widget _vacio(EdicionRecorridos x) => LoadScope(
@@ -110,7 +110,7 @@ class PartesRecorridos extends PartesPanel {
         Opciones<String?>([for (final q in a.puestos) (q.id, q.nombre), (null, 'Todo el sitio')], x.puesto, x.elegirPuesto),
       ],
       const SizedBox(height: 14),
-      Text(_deQuien(x), style: kChico),
+      Text(_deQuien(x, s), style: kChico),
       if (puntos.isEmpty) _vacio(x) else Text(_texto(x, s), style: kFuerte.copyWith(fontSize: 18)),
       if (x.hayRonda)
         const Padding(padding: EdgeInsets.only(top: 6), child: Text('Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo.', style: kChico)),

@@ -171,6 +171,9 @@ class SitioVista {
   String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
   String get abiertas => alertas == 0 ? 'Ninguna' : '$alertas abierta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
 
+  /// Quién está de turno en un puesto; nulo si nadie.
+  String? enPuesto(String id) => switch ([for (final g in guardas) if (g.puestoId == id) g.nombre]) { [] => null, final n => n.join(' y ') };
+
   /// En cuántos puestos hay alguien. Uno que está fuera del suyo no cuenta.
   int get cubiertos => {for (final g in guardas) if (muestraDe(g)?.aviso == null) g.puestoId ?? g.puesto}.length;
   String get cuantos => puestos == 0 && guardas.isEmpty ? 'Sin puestos' : '$cubiertos de ${math.max(puestos, cubiertos)}';
@@ -470,8 +473,8 @@ class NoAceptado extends Rechazo {
 
 enum MetodoRonda { qr, foto }
 
-/// Un puesto abierto del sitio, y quién está en él.
-typedef PuestoVista = ({String id, String nombre, String? guarda});
+/// Un puesto abierto del sitio. Quién está en él lo dice [SitioVista.enPuesto]: el `guard_name` que trae `patrol_status` es de la última ronda.
+typedef PuestoVista = ({String id, String nombre});
 
 /// Cómo se hacen las rondas de un sitio (`patrol_status`).
 class AjustesRonda {
@@ -483,7 +486,7 @@ class AjustesRonda {
   /// Nulo: nadie lo ha elegido.
   MetodoRonda? get metodo => const {'qr': MetodoRonda.qr, 'photo': MetodoRonda.foto}[_f['method']];
   late final List<PuestoVista> puestos = [
-    for (final z in _filas(_f['zones'])) (id: '${z['post_id']}', nombre: (z['name'] as String?) ?? 'Puesto', guarda: _texto(z['guard_name'])),
+    for (final z in _filas(_f['zones'])) (id: '${z['post_id']}', nombre: (z['name'] as String?) ?? 'Puesto'),
   ];
 
   /// "Cada 2 h, con 30 min para hacerla."
@@ -1084,7 +1087,7 @@ abstract final class Respuesta {
   static Fila punto(String id, String nombre, double? lat, double? lng, {String? puesto}) =>
       {'id': id, 'name': nombre, 'post_id': puesto == null ? null : 'puesto-$puesto', 'lat': lat, 'lng': lng};
 
-  /// Lo que contesta `patrol_editor`. [puestos]: los abiertos del sitio, y quién está en cada uno.
+  /// Lo que contesta `patrol_editor`. [puestos]: los abiertos del sitio, y quién hizo la última ronda de cada uno.
   static Fila editor(List<Fila> puntos,
           {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}}) =>
       {

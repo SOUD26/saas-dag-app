@@ -101,6 +101,46 @@ print("ok   el staging comprueba que las funciones arrancan después de publicar
 sys.exit(0 if bien else 1)
 PY
 
+# Revisión del PR 273: el staging nunca le apunta a la real. La dirección se cambia ANTES de aplicar migraciones (cambiarla
+# después lo dejaba llamándole a la real si una fallaba a la mitad) y se comprueba en la base pase lo que pase. En la real, nunca.
+direccion() { python3 - "$1" "$2" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]
+pasos = d["aplicar"]["steps"]
+run = lambda s: str(s.get("run", ""))
+def donde(texto):
+    return next((i for i, s in enumerate(pasos) if texto in run(s)), -1)
+cam = donde('bash ci/direccion-de-las-migraciones.sh supabase/migrations "$STG_REF"')
+com = donde('-v permitida="$STG_REF" -f ci/sin-direccion-ajena.sql')
+aplican = [i for i, s in enumerate(pasos) if "supabase db push --yes" in run(s) or "supabase migration up" in run(s)]
+bien = (cam >= 0 and aplican and cam < min(aplican) and max(aplican) < com
+        and not any(k in pasos[cam] for k in ("if", "continue-on-error")) and "||" not in run(pasos[cam])
+        and pasos[com].get("if") == "always() && steps.migrar.outcome != 'skipped'" and pasos[aplican[0]].get("id") == "migrar"
+        and not pasos[com].get("continue-on-error") and "||" not in run(pasos[com]))
+bien = bien and "direccion-de-las-migraciones" not in open(sys.argv[2], encoding="utf-8").read()
+sys.exit(0 if bien else 1)
+PY
+}
+direccion "$F/staging.yml" "$F/build.yml" && ok "el staging cambia la dirección de la real antes de migrar y la comprueba después, también si la migración falla" \
+  || no "staging.yml no cambia la dirección antes de migrar, no la comprueba siempre después, o build.yml la cambia en la real"
+J=$(mktemp -d)
+rota() { # rota <qué se rompe> <python que cambia la lista pasos>
+  python3 - "$F/staging.yml" "$J/staging.yml" "$2" <<'PY'
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1], encoding="utf-8")); pasos = w["jobs"]["aplicar"]["steps"]
+i = lambda t: next(n for n, s in enumerate(pasos) if t in str(s.get("run", "")))
+exec(sys.argv[3]); yaml.safe_dump(w, open(sys.argv[2], "w", encoding="utf-8"), allow_unicode=True)
+PY
+  [ $? = 0 ] && ! direccion "$J/staging.yml" "$F/build.yml" && ok "dirección: $1: frena" || no "dirección: $1: no frena"
+}
+rota "cambiarla después de migrar" 'p = pasos.pop(i("direccion-de-las")); pasos.insert(i("push --yes") + 1, p)'
+rota "no cambiarla" 'pasos.pop(i("direccion-de-las"))'
+rota "poder saltarse el cambio" 'pasos[i("direccion-de-las")]["continue-on-error"] = True'
+rota "apagar el cambio (if: false)" 'pasos[i("direccion-de-las")]["if"] = False'
+rota "no comprobar si la migración falla" 'pasos[i("sin-direccion-ajena")].pop("if")'
+rota "no comprobar" 'pasos.pop(i("sin-direccion-ajena"))'
+rm -rf "$J"
+
 # F6 (segunda revisión): como una publicación ya no se cancela, un trabajo colgado retendría la fila hasta 6 horas.
 python3 - "$F/build.yml" "$F/staging.yml" <<'PY' || mal=1
 import sys, yaml
