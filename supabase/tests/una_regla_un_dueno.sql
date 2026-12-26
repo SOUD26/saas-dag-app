@@ -461,7 +461,7 @@ declare
     'public.client_novelties', 'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member',
     'public.gate_devices_list', 'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates',
     'public.guard_app_info', 'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended',
-    'public.guard_log_detail', 'public.guard_phone_claim', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
+    'public.guard_log_detail', 'public.guard_phone_claim', 'public.guard_track_send', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
     'public.monitor_status', 'public.my_alert_counts', 'public.my_client_sites', 'public.my_entry_qr',
     'public.novelty_to_incident', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
     'public.panic_sms_contacts', 'public.panic_sms_report', 'public.panic_ticket_issue', 'public.password_reset_effects',
