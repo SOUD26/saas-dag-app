@@ -82,5 +82,5 @@ class EdicionMarcas extends Edicion<MarcasVista, MarcaEditada, BorradorMarcas> {
   @override
   String get esTope => 'Un sitio puede tener hasta 60 entradas y cámaras.';
   @override
-  String get esNombre => 'Póngale un nombre de 2 letras o más, para saber cuál es.';
+  String get esIncompleta => 'Póngale un nombre de 2 letras o más, para saber cuál es.';
 }

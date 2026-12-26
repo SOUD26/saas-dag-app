@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { servir } = require('./vista-servidor');
 const { LUGAR, CUADRO, mapaFalso, baseFalsa, guarda, sitio, en } = require('./vista-falsos');
-const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, demoMarcable, marcaFalsa, lejos } = require('./vista-modelos');
+const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, demoMarcable, demoTrazable, marcaFalsa, lejos } = require('./vista-modelos');
 
 const RAIZ = path.resolve(__dirname, '../build/vista');
 const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
@@ -1176,6 +1176,18 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.getByText('Elija qué va a marcar.').first().waitFor();
     await quieto(p);
   };
+  /** Un texto de la ficha. Según lo que tenga al lado, Flutter lo pone como texto o como etiqueta. */
+  const seLee = (p, t) => p.locator('flt-semantics').getByText(t).or(p.locator(`flt-semantics[aria-label*="${t}"]`)).first();
+  const referencia = (p, metros) => seLee(p, `Contorno: solo de referencia. La llegada y las alertas usan el círculo de ${metros} m.`);
+  /** Con el sitio ya abierto. */
+  const editarContorno = async (p, tel) => {
+    if (tel) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+    const boton = p.getByRole('button', { name: 'Contorno del sitio', exact: true });
+    await bajarA(p, boton);
+    await boton.click();
+    await p.getByText('Por ahora solo se ve.', { exact: false }).first().waitFor();
+    await quieto(p);
+  };
   const centro = async (que) => { const c = await que.boundingBox(); return [c.x + c.width / 2, c.y + c.height / 2]; };
 
   for (const [equipo, tamano] of [['telefono', { width: 392, height: 800 }], ['pc', { width: 1280, height: 800 }]]) {
@@ -1296,6 +1308,131 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       const despues = await lugares(p), suya = Object.keys(antes).find((k) => k === `m${va[0].id}`);
       exigir(suya && [0, 1].every((i) => cerca(antes[suya][i], despues[suya][i], 3)), 'se corrió al guardar');
       exigir(p.errores.length === 0, `errores: ${p.errores.join('; ')}`);
+    });
+
+    for (const [cual, modelos] of [['con modelo girado', {}], ['sin modelo', { s2: null }]]) {
+      caso(`C317 y C318 ${equipo}, ${cual}: dibujar el contorno tocando, cerrarlo, arrastrar una esquina, sacar otra de un lado y guardar; cae donde se tocó, y al salir la vista vuelve a como estaba`, async (abre) => {
+        const base = demoTrazable(), esquinas = () => p.locator('.vm-esquina'), corre = `${equipo}-13-${cual === 'sin modelo' ? 'sin' : 'con'}`;
+        Object.assign(base.modelos, modelos);
+        const p = await abre(tamano, { base });
+        await entrar(p);
+        await p.locator('.vm-sitio[data-k=ss2]').click();
+        await quieto(p);
+        const vista = () => p.locator('.vm-letreros > *').evaluateAll((l) => l.filter((x) => x.dataset.k && x.style.visibility !== 'hidden').map((x) => { const r = x.getBoundingClientRect(); return [x.dataset.k, Math.round(r.x), Math.round(r.y)].join(); }).sort().join(' '));
+        const antes = await vista();
+        await editarContorno(p, tel);
+        const caja = await p.locator('.vm').first().boundingBox(), cx = caja.x + (tel ? caja.width : caja.width * .55) / 2, cy = tel ? 270 : 360;
+        const llevar = async (de, a) => {
+          if (tel) return dedos(p, [de], [a]);
+          await p.mouse.move(...de);
+          await p.mouse.down();
+          await p.mouse.move(...a, { steps: 8 });
+          await p.mouse.up();
+        };
+        // Mover y acercar el mapa mientras se dibuja no pone esquinas.
+        await llevar([cx, cy], [cx + 25, cy + 20]);
+        if (tel) await dedos(p, [[120, 300], [220, 300]], [[110, 300], [230, 300]]); else { await p.mouse.move(cx, cy); await p.mouse.wheel(0, -120); }
+        await quieto(p);
+        exigir((await esquinas().count()) === 0, 'mover el mapa puso una esquina');
+        const toques = [[cx - 90, cy - 80], [cx + 90, cy - 70], [cx + 80, cy + 80], [cx - 80, cy + 70]];
+        for (const [i, q] of toques.entries()) {
+          if (tel) await p.touchscreen.tap(...q); else await p.mouse.click(...q);
+          await esquinas().nth(i).waitFor();
+          await quieto(p);
+        }
+        await foto(p, `${corre}-dibujando`);
+        for (const [i, q] of toques.entries()) {
+          const [x, y] = await centro(esquinas().nth(i));
+          exigir(cerca(x, q[0], 6) && cerca(y, q[1], 6), `la esquina ${i + 1} quedó en ${x}, ${y} y se tocó en ${q}`);
+        }
+        exigir((await p.locator('.vm-medio').count()) === 0, 'salen los puntos de en medio sin cerrar');
+        const primera = await centro(esquinas().first());
+        if (tel) await p.touchscreen.tap(...primera); else await p.mouse.click(...primera);
+        await p.locator('.vm-medio').first().waitFor();
+        await quieto(p);
+        if (tel) { // al cerrar, la ficha sube a decir cuánto encierra; al arrastrar baja
+          await p.getByRole('button', { name: 'Bajar la ficha' }).click();
+          await quieto(p);
+        }
+        const mide = await esquinas().nth(2).boundingBox();
+        exigir(mide.width >= 44 && mide.height >= 44, `una esquina se agarra en ${mide.width} px`);
+        const deja = async (que, dx, dy) => { // soltarla donde se dejó
+          const [x, y] = await centro(que()), a = [x + dx, y + dy];
+          await llevar([x, y], a);
+          await quieto(p);
+          return a;
+        };
+        const a = await deja(() => esquinas().nth(2), 26, 22), [x2, y2] = await centro(esquinas().nth(2));
+        exigir(cerca(x2, a[0], 6) && cerca(y2, a[1], 6), `se soltó en ${a} y quedó en ${x2}, ${y2}`);
+        const b = await deja(() => p.locator('.vm-medio').first(), 0, -30);
+        exigir((await esquinas().count()) === 5, 'del lado no nació una esquina');
+        const [x1, y1] = await centro(esquinas().nth(1));
+        exigir(cerca(x1, b[0], 6) && cerca(y1, b[1], 6), `la nueva se soltó en ${b} y quedó en ${x1}, ${y1}`);
+        await foto(p, `${corre}-cerrado`);
+        const pantalla = [];
+        for (let i = 0; i < 5; i++) pantalla.push(await centro(esquinas().nth(i)));
+        await p.getByRole('button', { name: 'Guardar', exact: true }).click();
+        if (cual === 'sin modelo') {
+          await p.getByText('No se revisaron los puestos: su lugar no está marcado en este sitio. Mire que queden adentro.').first().waitFor();
+          await quieto(p);
+          await foto(p, `${corre}-pregunta`);
+          await p.getByRole('button', { name: 'Guardar así', exact: true }).click();
+        }
+        await seLee(p, 'Contorno guardado.').waitFor();
+        await quieto(p);
+        await foto(p, `${corre}-guardado`);
+        const van = base.trazados.at(-1);
+        exigir(base.trazados.length === 1 && van.length === 5, `se mandó ${JSON.stringify(base.trazados)}`);
+        // Con el norte arriba, un píxel son los mismos metros hacia cualquier lado y desde cualquier esquina.
+        const metros = van.map(([lat, lng]) => [(lng - LUGAR.lng) * 111320 * Math.cos((LUGAR.lat * Math.PI) / 180), (LUGAR.lat - lat) * 110540]);
+        const largo = Math.hypot(metros[3][0] - metros[0][0], metros[3][1] - metros[0][1]) / Math.hypot(pantalla[3][0] - pantalla[0][0], pantalla[3][1] - pantalla[0][1]);
+        for (let i = 1; i < 5; i++) {
+          for (const eje of [0, 1]) exigir(cerca((metros[i][eje] - metros[0][eje]) / largo, pantalla[i][eje] - pantalla[0][eje], 4), `la esquina ${i + 1} se guardó en otro lugar del que se ve`);
+        }
+        await p.getByRole('button', { name: /Bodega Norte/ }).first().click();
+        await bajarA(p, referencia(p, 100));
+        if (tel) await p.getByRole('button', { name: 'Bajar la ficha' }).click().catch(() => {});
+        await quieto(p);
+        await foto(p, `${corre}-ficha`);
+        exigir((await vista()) === antes, `al salir la vista no volvió a como estaba:\n${antes}\n${await vista()}`);
+        exigir(p.errores.length === 0, `errores: ${p.errores.join('; ')}`);
+      });
+    }
+
+    caso(`C319 y C320 ${equipo}: lo que queda fuera se ve en rojo y se dice antes de guardar, y se puede guardar igual; monitoreo ve la línea y no la cambia`, async (abre) => {
+      const base = demoTrazable(), en = (este, sur) => { const { lat, lng } = lejos(LUGAR, este, sur); return [lat, lng]; };
+      base.contornos.s1 = { puede: true, marca: 'c1', activo: true, esquinas: [en(-300, -300), en(300, -300), en(300, 300), en(-300, 300)] };
+      base.fuera = [{ que: 'puesto', id: 'Garita' }, { que: 'punto', id: 'r2-0' }, { que: 'punto', id: 'r2-1' }];
+      const p = await abre(tamano, { base });
+      await entrar(p);
+      await p.locator('.vm-sitio[data-k=ss1]').click();
+      await quieto(p);
+      await editarContorno(p, tel);
+      await p.locator('.vm-esquina').first().click();
+      await p.getByText('Esquina 1 de 4').first().waitFor();
+      const norte = p.getByRole('button', { name: 'Al norte', exact: true });
+      await bajarA(p, norte);
+      await norte.click();
+      await p.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await p.getByText('Quedan fuera del contorno: Garita y 2 puntos de ronda.').first().waitFor();
+      await quieto(p);
+      await foto(p, `${equipo}-14-fuera`);
+      exigir((await p.locator('.vm-fuera').count()) === 3 && base.trazados.length === 0, `en rojo hay ${await p.locator('.vm-fuera').count()} y se mandaron ${base.trazados.length}`);
+      await p.getByRole('button', { name: 'Guardar así', exact: true }).click();
+      await seLee(p, 'Contorno guardado.').waitFor();
+      exigir(base.trazados.length === 1, 'no se guardó');
+
+      base.rol = 'monitoreo';
+      base.contornos.s1.puede = false;
+      const m = await abre(tamano, { base });
+      await entrar(m);
+      await m.locator('.vm-sitio[data-k=ss1]').click();
+      await quieto(m);
+      if (tel) await m.getByRole('button', { name: 'Subir la ficha' }).click();
+      await bajarA(m, referencia(m, 600));
+      await foto(m, `${equipo}-14-monitoreo`);
+      exigir((await m.getByRole('button', { name: 'Contorno del sitio' }).count()) === 0 && (await m.locator('.vm-esquina').count()) === 0, 'monitoreo puede cambiarlo');
+      exigir([...p.errores, ...m.errores].length === 0, `errores: ${[...p.errores, ...m.errores].join('; ')}`);
     });
 
     caso(`C137 ${equipo}: cada QR en pantalla y en la hoja da el código de su punto, con el aviso de que son de prueba`, async (abre) => {

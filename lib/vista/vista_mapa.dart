@@ -9,6 +9,7 @@ import 'vista_borrador.dart';
 import 'vista_camino.dart';
 import 'vista_datos.dart';
 import 'vista_edicion.dart';
+import 'vista_edicion_contorno.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_estado.dart';
 import 'vista_lugares.dart';
@@ -50,12 +51,21 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
     'editando': x == null
         ? null
         : {
-            'de': switch (x) { EdicionRecorridos(lista: true, :final puesto) => 'edita ${puesto ?? 'todo'}', EdicionMarcas() => 'edita marcas', _ => 'edita ' },
+            'de': switch (x) { EdicionRecorridos(lista: true, :final puesto) => 'edita ${puesto ?? 'todo'}', EdicionMarcas() => 'edita marcas', EdicionContorno() => 'edita contorno', _ => 'edita ' },
             'marcas': x is EdicionMarcas,
             'poniendo': x.poniendo && x.editable,
             'mueve': x.editable,
             'elegido': x.elegido,
             if (x is EdicionMarcas) 'alcance': const [kAlcanceMenor, kAlcanceMayor],
+            // Las esquinas van numeradas: e0, e1… y la mitad del lado que sale de cada una, m0, m1…
+            if (x is EdicionContorno) ...{'contorno': true, 'cierra': x.sePuedeCerrar, 'mala': x.mala, 'fuera': [for (final f in x.fuera) '${f.que} ${f.id}']},
+          },
+    'contorno': uno == null || (e.contorno == null && x is! EdicionContorno)
+        ? null
+        : {
+            'esquinas': [for (final p in e.contorno?.esquinas ?? const <(double, double)>[]) _par(metrosDesde(uno, p))].nonNulls.toList(),
+            'cerrado': e.contorno?.cerrada ?? false,
+            'radio': uno.enMapa ? uno.radio : null,
           },
     'marcas': [
       if (uno != null)
@@ -87,7 +97,8 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
         },
     ],
     'puntos': [
-      for (final p in e.ficha.puntos) {'nombre': p.nombre, 'en': _en(uno, p)},
+      for (final p in e.ficha.puntos)
+        {'id': p.id, 'nombre': p.nombre, 'en': x is EdicionContorno && uno != null ? _par(alEditar(uno, (p.lat, p.lng))) : _en(uno, p)},
     ],
     'lecturas': [
       for (final p in e.ficha.lecturas)
@@ -116,12 +127,13 @@ String _queTocar(SitioVista s, Iterable<MarcaEditada> marcas) {
 String _editandoQue(Edicion x) => switch (x) {
       EdicionMarcas(:final tipo?) => 'Toque el mapa para poner la ${tipo.nombre.toLowerCase()}',
       EdicionMarcas() => 'Editando entradas y cámaras',
+      EdicionContorno() => x.poniendo ? 'Toque el mapa para poner las esquinas' : 'Editando el contorno',
       _ => x.poniendo ? 'Toque el mapa para poner puntos' : 'Editando recorridos',
     };
 
 /// El recorrido que se está editando, o el del puesto del guarda elegido: sus puntos en su orden, y por dónde pasa la línea.
 Map<String, Object?>? _recorrido(VistaEstado e, SitioVista s) {
-  if (e.edicion is EdicionMarcas) return null;
+  if (e.edicion is EdicionMarcas || e.edicion is EdicionContorno) return null;
   final x = e.edicion as EdicionRecorridos?, g = e.guarda;
   if (x == null && (g == null || s.modelo == null)) return null;
   final puntos = x != null ? [for (final p in x.recorrido) puntoDe(p)] : e.ficha.puntosDe(g!);

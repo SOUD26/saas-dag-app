@@ -266,7 +266,7 @@ void main() {
     final e = await entrar();
     await e.elegir('s');
     expect((modelosPedidos(), e.fallaModelo), (1, null));
-    expect(e.sitio!.modelo?.puestos, {'Garita', 'Ronda'});
+    expect(e.sitio!.modelo?.puestos.keys, {'Garita', 'Ronda'});
     await e.cargar();
     expect(modelosPedidos(), 1);
 
@@ -279,7 +279,7 @@ void main() {
     darLugares([movido], {'s': modeloInventado()..['puestos'] = {'Garita': [0, 0]}});
     await e.cargar();
     expect(e.fallaModelo, isNull);
-    expect(e.sitio!.modelo!.puestos, {'Garita'});
+    expect(e.sitio!.modelo!.puestos.keys, {'Garita'});
   });
 
   test('M5b lo borran con la vista abierta: lo suelta y lo dice', () async {

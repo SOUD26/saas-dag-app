@@ -69,11 +69,9 @@ class Vigilancia {
 
   /// Los puestos sin lugar en el modelo: de ellos no se sabe quién los ve. Nulo: no falta ninguno.
   String? get _sinLugar {
-    final marcados = sitio.modelo?.puestos ?? const <String>{};
-    if (marcados.isEmpty) return 'El lugar de los puestos no está marcado: no se sabe si los ve.';
-    final faltan = {for (final g in sitio.guardas) if (!marcados.contains(g.puesto)) g.puesto}.toList();
-    if (faltan.isEmpty && sitio.puestos <= marcados.length) return null;
-    return switch (faltan) {
+    if (sitio.modelo?.puestos.isEmpty ?? true) return 'El lugar de los puestos no está marcado: no se sabe si los ve.';
+    return switch (puestosSinLugar(sitio)) {
+      null => null,
       [] => 'El lugar de algunos puestos no está marcado: no se sabe si los ve.',
       [final uno] => 'El lugar de $uno no está marcado: no se sabe si lo ve.',
       [...final otros, final ultimo] => 'El lugar de ${otros.join(', ')} y $ultimo no está marcado: no se sabe si los ve.',
@@ -119,7 +117,7 @@ class Vigilancia {
 
   /// "Cámara que lo ve", en la ficha de un guarda.
   String dePuesto(String puesto) {
-    if (!(sitio.modelo?.puestos.contains(puesto) ?? false)) return 'No se sabe: su puesto no está marcado en el mapa';
+    if (!(sitio.modelo?.puestos.containsKey(puesto) ?? false)) return 'No se sabe: su puesto no está marcado en el mapa';
     if (!cuentaAlguna) return 'No se sabe: las cámaras no salen en el mapa';
     if (sinMapa) return 'No se pudo calcular';
     if (falta != null) return falta!;
