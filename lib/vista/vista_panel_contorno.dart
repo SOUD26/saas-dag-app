@@ -70,7 +70,7 @@ class PartesContorno extends PartesPanel {
     final i = x.esquina, puede = x.editable;
     if (!x.cerrado) {
       return [
-        if (!s.enMapa) Text(noSePuedePoner('el contorno', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
+        if (!s.enMapa) Text(noSePuedePoner('el contorno', leida: estado.conLugares, rol: estado.papel), style: kApagadoEstilo),
         ..._volverAPonerlo,
         _alto,
         _soloSeVe(s),
