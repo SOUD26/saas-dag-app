@@ -165,7 +165,7 @@ void main() {
 
   // El SOS en ruta: sin guarda y sin sitio.
   Map<String, dynamic> sos([Map<String, dynamic> mas = const {}]) => {
-        'id': 'a1', 'site_id': null, 'post_id': null, 'guard_id': null, 'source': 'panic', 'source_id': 'p1', 'severity': 'red', 'title': 'PÁNICO',
+        'id': 'a1', 'alert_view_role': 'supervisor', 'site_id': null, 'post_id': null, 'guard_id': null, 'source': 'panic', 'source_id': 'p1', 'severity': 'red', 'title': 'PÁNICO',
         'detail': 'SOS del supervisor Sahir Monterroso, en ruta (no está en un sitio).',
         'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 3)).toIso8601String(),
         'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'cover_state': null, 'sites': null,
@@ -183,15 +183,12 @@ void main() {
     Future<void> abrir(WidgetTester t, {required bool own, required Size s}) async {
       size(t, s);
       FakeSupabase.answers.addAll({
-        'profiles': [
-          {'role': 'supervisor'},
-        ],
         'alerts': [sos({'alert_own_panic': own})],
         'panic_events': [
           {'id': 'p1', 'sender_id': own ? FakeSupabase.uid : 'otra-persona'},
         ],
       });
-      await t.pumpWidget(app(Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [sos()], testRole: 'supervisor')))));
+      await t.pumpWidget(app(Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [sos()])))));
       await t.pump();
       await t.tap(find.text('PÁNICO'));
       await settle(t);
@@ -233,10 +230,7 @@ void main() {
     testWidgets('el administrador único: en su propio SOS sí ve cómo cerrar el caso', (t) async {
       size(t, const Size(360, 1400));
       FakeSupabase.answers.addAll({
-        'profiles': [
-          {'role': 'company_admin'},
-        ],
-        'alerts': [sos({'alert_own_panic': false})],
+        'alerts': [sos({'alert_own_panic': false, 'alert_view_role': 'admin'})],
         'panic_events': [
           {'id': 'p1', 'sender_id': FakeSupabase.uid},
         ],
@@ -253,9 +247,6 @@ void main() {
     testWidgets('si no se pudo saber quién lo envió se dice, no se ofrecen respuestas rápidas y se puede escribir', (t) async {
       size(t, const Size(360, 1400));
       FakeSupabase.answers.addAll({
-        'profiles': [
-          {'role': 'supervisor'},
-        ],
         'alerts': [sos()],
       });
       FakeSupabase.failures['panic_events'] = {'code': '57014', 'message': 'canceling statement due to statement timeout'};
@@ -271,10 +262,7 @@ void main() {
     testWidgets('administrador: desde su hoja llega a la conversación del SOS, donde se lee lo que escribió quien pidió ayuda', (t) async {
       size(t, const Size(360, 1400));
       FakeSupabase.answers.addAll({
-        'profiles': [
-          {'role': 'company_admin'},
-        ],
-        'alerts': [sos()],
+        'alerts': [sos({'alert_view_role': 'admin'})],
         'panic_events': [
           {'id': 'p1', 'sender_id': 'otra-persona'},
         ],

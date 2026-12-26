@@ -21,7 +21,6 @@ import 'fake_supabase.dart';
 /// Al comparar, el título que recibe la app no dice nada: si alguna pantalla todavía lo mirara, saldría en rojo.
 final _guardar = Platform.environment['GUARDAR_HOY'] == '1';
 File _hoy(String rol) => File('test/fixtures/hecho_de_la_alerta_hoy_$rol.json');
-const _roles = {'admin': 'company_admin', 'supervisor': 'supervisor', 'monitor': 'monitoreo'};
 const _mudo = 'Título que no dice nada';
 
 typedef Hecho = ({String source, String title, String kind, bool cover, bool coverNoSite, bool phone});
@@ -59,7 +58,7 @@ const _textos = {
   'Abrir la conversación del caso',
 };
 
-/// Un rol por archivo de prueba: la app averigua el rol una sola vez y lo recuerda.
+/// Un rol por archivo de prueba, para repartir el trabajo.
 void pruebasDelHecho(String rol) {
   setUpAll(() async {
     WidgetController.hitTestWarningShouldBeFatal = true;
@@ -83,6 +82,7 @@ void pruebasDelHecho(String rol) {
     'title': _guardar ? h.title : _mudo,
     'created_at': '2026-12-25T05:00:00Z',
     'case_state': 'open',
+    'alert_view_role': rol, // con qué papel la mira: lo contesta la base
     'sites': {'name': 'Casa'},
     'alert_card': {
       'group': 'actuar_ya',
@@ -107,7 +107,8 @@ void pruebasDelHecho(String rol) {
     return (vistos.toList()..sort()).join(' | ');
   }
 
-  void comparar(String pantalla, Map<String, List<String>> ofrecido) {
+  /// [yaNo]: lo que esa pantalla dejó de ofrecer a propósito; si vuelve, la comparación cae.
+  void comparar(String pantalla, Map<String, List<String>> ofrecido, {Set<String> yaNo = const {}}) {
     if (_guardar) {
       guardado[pantalla] = ofrecido;
       return;
@@ -116,7 +117,7 @@ void pruebasDelHecho(String rol) {
     final distintos = <String>[];
     final antes = {
       for (final e in hoy.entries)
-        for (final c in e.value) c: e.key,
+        for (final c in e.value) c: e.key.split(' | ').where((x) => !yaNo.contains(x)).join(' | '),
     };
     final ahora = {
       for (final e in ofrecido.entries)
@@ -150,12 +151,7 @@ void pruebasDelHecho(String rol) {
       for (final e in _estados.entries) {
         for (final sitio in [true, if (e.key == 'nadie va') false]) {
           final f = fila(h, e.value, sitio: sitio, guarda: 'g1');
-          FakeSupabase.answers.addAll({
-            'profiles': [
-              {'role': _roles[rol]},
-            ],
-            'alerts': [f],
-          });
+          FakeSupabase.answers['alerts'] = [f];
           await t.pumpWidget(
             MaterialApp(
               home: AlertChatPage(key: UniqueKey(), alertId: 'a1'),
@@ -184,7 +180,7 @@ void pruebasDelHecho(String rol) {
             MaterialApp(
               home: Scaffold(
                 body: SingleChildScrollView(
-                  child: SiteAlertsCard(key: UniqueKey(), testRows: [f], testRole: rol, includeEscalated: true),
+                  child: SiteAlertsCard(key: UniqueKey(), testRows: [f], includeEscalated: true),
                 ),
               ),
             ),
@@ -201,7 +197,8 @@ void pruebasDelHecho(String rol) {
         }
       }
     }
-    comparar('hoja, $rol', o);
+    // Monitoreo atiende a distancia: la base ya le rechazaba la llegada y la hoja se la seguía ofreciendo.
+    comparar('hoja, $rol', o, yaNo: rol == 'monitor' ? const {'Voy en camino', 'Llegué al sitio'} : const {});
     await FakeSupabase.closeScreen(t);
   });
 
@@ -215,7 +212,7 @@ void pruebasDelHecho(String rol) {
     for (final h in _hechos) {
       for (final e in _estados.entries.where((e) => estadosDeLaHoja.contains(e.key))) {
         for (final (quien, guarda, otro) in const [('sin guarda', null, null), ('con guarda', 'g1', null), ('con guarda y otro', 'g1', 'g2')]) {
-          final f = fila(h, e.value, guarda: guarda);
+          final f = {...fila(h, e.value, guarda: guarda), 'alert_view_role': 'admin'};
           FakeSupabase.answers.addAll({
             'profiles': [
               {'role': 'company_admin'},

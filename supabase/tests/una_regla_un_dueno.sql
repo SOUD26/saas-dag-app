@@ -59,10 +59,15 @@
 --   R15 "¿Quién puede ver la foto de perfil de esta persona?" (25 dic): dueña private.can_view_person. La política de lectura de
 --      los archivos de avatars y public.person_photos solo le preguntan; ninguna suma por su cuenta a nadie.
 --   R16 "¿Quién puede ver las rondas de un sitio, y qué puntos tiene cada una?" (docs/disenos/vista-ver-su-ronda.md, C12): dueñas
---      private.can_see_rounds, que solo suma lo que digan private.photo_manages_site y private.monitor_company con el módulo, y
+--      private.can_see_rounds, que solo le pregunta a private.site_role (R18), y
 --      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al cerrarse
 --      (patrol_rounds.point_ids) los escribe solo private.trg_patrol_round_points.
 --   R17 "¿Cuántos guardas a la vez lleva un puesto?" (25 dic): uno; dueña private.site_post_one_guard.
+--   R18 "¿Con qué papel mira y actúa esta persona en este sitio?" (docs/disenos/sitios-al-cubrir-monitoreo.md, C16): para mirar,
+--      private.site_role; para actuar, private.acting_role por el sitio y public.alert_view_role por la alerta. Quien cubre
+--      monitoreo conserva su rol de supervisor, así que leer el rol de la cuenta contesta mal en un sitio que no es suyo. Toda
+--      función que lo lee y toca un sitio, un puesto, un turno, una alerta o un pánico está en la lista cerrada leen_rol, y el
+--      diseño dice por qué. Una nueva se suma ahí con su motivo, o mejor: pregunta a la dueña.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -247,14 +252,30 @@ create function pg_temp.deciden_foto() returns text language sql as $f$
    where schemaname = 'storage' and tablename = 'objects' and permissive = 'PERMISSIVE' and cmd in ('SELECT', 'ALL')
      and (qual ~ 'avatars' or qual !~ 'bucket_id = ''[a-z_]+''::text')
      and regexp_replace(qual, '\s+', '', 'g') <> '((bucket_id=''avatars''::text)ANDprivate.can_view_person(private.try_uuid((storage.foldername(name))[1])))' $f$;
--- R16: site_rounds pregunta primero y corta, y sus puntos son los de la dueña; can_see_rounds es esa cuenta y ninguna otra.
+-- R16: site_rounds pregunta primero y corta, y sus puntos son los de la dueña; can_see_rounds es una pregunta a private.site_role y nada más.
 create function pg_temp.rondas_pregunta(codigo text) returns boolean language sql as $f$
   select pg_temp.limpio(codigo) ~ 'begin\s+if not private\.can_see_rounds\(p_site\) then\s+raise exception'
      and pg_temp.limpio(codigo) ~ 'where p\.id in \(select private\.patrol_round_point_ids\(r\.id\)\)\) x\s'
      and pg_temp.limpio(codigo) !~ 'point_ids\M(?!\()' $f$;
 create function pg_temp.rondas_decide(codigo text) returns boolean language sql as $f$
-  select regexp_replace(pg_temp.limpio(codigo), '\s+', '', 'g') = 'selectcoalesce((selectprivate.photo_manages_site(s.id)'
-    || 'or(s.company_id=private.monitor_company()andprivate.module_on(s.company_id,''monitoreo''))frompublic.sitesswheres.id=p_site),false)' $f$;
+  select regexp_replace(pg_temp.limpio(codigo), '\s+', '', 'g') = 'selectprivate.site_role(p_site)isnotnull' $f$;
+-- R18: con qué papel se mira un sitio es esa cuenta y ninguna otra.
+create function pg_temp.papel_decide(codigo text) returns boolean language sql as $f$
+  select regexp_replace(pg_temp.limpio(codigo), '\s+', '', 'g') = 'selectcasewhenprivate.photo_manages_site(p_site)then''manager'''
+    || 'whenexists(select1frompublic.sitesswheres.id=p_siteands.company_id=private.monitor_company()'
+    || 'andprivate.module_on(s.company_id,''monitoreo''))then''monitor''end' $f$;
+-- R18: quién lee el rol de la cuenta y toca un sitio, un puesto, un turno, una alerta o un pánico.
+create function pg_temp.leen_el_rol() returns text[] language sql as $f$
+  select coalesce(array_agg(distinct q), '{}') from (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind = 'f') f
+   where (c ~ 'private\.(user_role|monitor_company|alert_actor_role)\s*\(' or (c ~ 'public\.profiles' and c ~ '\mrole\M'))
+     and c ~* '(site|post|shift|alert|panic)' $f$;
+-- R18: de la lista "función > a quién le pregunta", las que no le preguntan (o no existen).
+create function pg_temp.no_preguntan(lista text[]) returns text language sql as $f$
+  select string_agg(x, ', ' order by x) from unnest(lista) x
+   where not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                      where n.nspname || '.' || p.proname = split_part(x, ' > ', 1)
+                        and strpos(pg_temp.limpio(p.prosrc), split_part(x, ' > ', 2) || '(') > 0) $f$;
 -- R16: quién escribe los puntos que guarda una ronda, en un cambio de la tabla o en un disparador.
 create function pg_temp.escriben_puntos() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -376,6 +397,54 @@ declare
   -- R11 (sin ; de por medio: el hecho va en la misma llamada)
   pat_vacio constant text := '\malert_open\s*\([^;]*''puesto_sin_guarda''';
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
+  -- R18: el porqué de cada una, por grupo, en docs/disenos/sitios-al-cubrir-monitoreo.md. Aquí están además las dos dueñas.
+  leen_rol constant text[] := array[
+    'private.acting_role', 'private.alert_alarm_plan', 'private.alert_auto_escalate', 'private.alert_case_sync',
+    'private.alert_recipients', 'private.alert_ring_audience', 'private.alert_rings_data', 'private.attend_tick',
+    'private.can_manage_shifts', 'private.can_upload_incident_photo', 'private.can_upload_photo_report',
+    'private.can_upload_visitor_doc', 'private.can_view_incident_photo', 'private.can_view_patrol_photo',
+    'private.can_view_person', 'private.can_view_photo_report', 'private.case_can_act', 'private.close_duty_on_deactivation',
+    'private.condo_my_managed_sites', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_end_without_site',
+    'private.cover_leave', 'private.cover_not_yours', 'private.cover_notify', 'private.cover_people', 'private.cover_release',
+    'private.cover_release_from_handover', 'private.cover_what_now', 'private.entry_alert_open', 'private.fault_reply_recipients',
+    'private.guard_beat_store', 'private.manages_residents', 'private.monitor_gap_tick', 'private.my_sites',
+    'private.my_supervised_guards', 'private.my_supervised_sites', 'private.novelty_can_manage', 'private.panic_audience',
+    'private.panic_by_ticket', 'private.panic_helper_role', 'private.panic_peers', 'private.panic_sms_chain',
+    'private.photo_asker', 'private.photo_client_requests_today', 'private.photo_guard_site', 'private.photo_manages_site',
+    'private.photo_requester_kind', 'private.register_verification_do', 'private.relief_coverage_notify',
+    'private.relief_decision_to_case', 'private.sees_site', 'private.shift_apply', 'private.shift_cover_do', 'private.site_role',
+    'private.submit_handover_do', 'private.supervises_guard', 'private.supervisor_idle_tick', 'private.supervisor_sees_alert',
+    'private.timing_site_company', 'public.add_log_entry', 'public.alert_arrive', 'public.alert_case_open',
+    'public.alert_catalog', 'public.alert_contact_guard', 'public.alert_engine_on', 'public.alert_guard_name',
+    'public.alert_respond', 'public.attend_panic', 'public.case_consequence_set', 'public.case_escalate', 'public.case_files',
+    'public.client_novelties', 'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member',
+    'public.gate_devices_list', 'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates',
+    'public.guard_app_info', 'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended',
+    'public.guard_log_detail', 'public.guard_phone_claim', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
+    'public.monitor_status', 'public.my_alert_counts', 'public.my_client_sites', 'public.my_entry_qr',
+    'public.novelty_to_incident', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
+    'public.panic_sms_contacts', 'public.panic_sms_report', 'public.panic_ticket_issue', 'public.password_reset_effects',
+    'public.phone_check', 'public.phone_key_link', 'public.post_checklist', 'public.presence_justifications_list',
+    'public.recognize_plate', 'public.record_handover', 'public.record_location_evidence', 'public.redeem_member_invite',
+    'public.register_entry', 'public.register_exit', 'public.relief_ack', 'public.relief_decide', 'public.relief_status',
+    'public.report_phone_setup', 'public.report_rejected_op', 'public.review_photo_misses', 'public.save_site',
+    'public.save_site_emergency', 'public.save_site_survey', 'public.set_company_alert_engine', 'public.set_company_module',
+    'public.set_company_shift_rules', 'public.set_guard_sites', 'public.set_site_guards', 'public.set_site_region',
+    'public.set_supervisor_sites', 'public.shift_entry_scans', 'public.site_alerts_off', 'public.site_guard_presence',
+    'public.site_inside', 'public.site_passes_now', 'public.submit_incident_report', 'public.supervisor_file',
+    'public.supervisor_overview', 'public.supervisors_status', 'public.trigger_panic', 'public.web_listen'];
+  preguntan_papel constant text[] := array[
+    'public.supervisor_overview > private.site_role', 'public.my_alert_counts > private.site_role',
+    'private.novelty_can_see > private.site_role', 'private.cover_sender > private.site_role',
+    'private.can_see_rounds > private.site_role', 'private.acting_role > private.site_role',
+    'private.shift_cover_do > private.acting_role', 'private.cover_link > private.acting_role',
+    'private.cover_end_without_site > private.acting_role', 'public.cover_cant_arrive > private.acting_role',
+    'public.shift_cover_arrive > private.acting_role', 'public.mark_arrival > private.acting_role',
+    'public.shift_clock_review > private.acting_role', 'public.novelty_to_incident > private.acting_role',
+    'public.alert_view_role > private.acting_role', 'public.alert_respond > public.alert_view_role',
+    'public.alert_arrive > public.alert_view_role', 'public.alert_contact_guard > public.alert_view_role',
+    'public.case_close > public.alert_view_role', 'public.case_escalate > public.alert_view_role',
+    'public.case_consequence_set > public.alert_view_role', 'public.alert_case_open > private.case_can_act'];
 begin
   -- Las dueñas existen (si alguien las renombra, las reglas quedarían sin dueño sin que nadie lo note).
   r := pg_temp.t(r, 'A1 existen post_guards, push_enqueue y presence_limits',
@@ -731,10 +800,9 @@ begin
     and not pg_temp.rondas_pregunta(replace(w, 'where p.id in (select private.patrol_round_point_ids(r.id))) x', 'where p.site_id = r.site_id and p.active) x'))
     and not pg_temp.rondas_pregunta(replace(w, 'where p.id in (select private.patrol_round_point_ids(r.id))) x', 'where p.id in (select private.patrol_round_point_ids(r.id)) or p.id = any (r.point_ids)) x')));
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'can_see_rounds';
-  r := pg_temp.t(r, 'R16 C12 quién ve las rondas lo suman photo_manages_site y monitor_company, y nadie más', pg_temp.rondas_decide(w));
-  r := pg_temp.t(r, 'S16 C12 detecta si can_see_rounds decide sola o suelta el módulo',
-    not pg_temp.rondas_decide(replace(w, 'private.photo_manages_site(s.id)', 'private.photo_manages_site(s.id) or private.current_role() = ''monitoreo'''))
-    and not pg_temp.rondas_decide(replace(w, ' and private.module_on(s.company_id, ''monitoreo'')', '')));
+  r := pg_temp.t(r, 'R16 C12 quién ve las rondas lo contesta private.site_role, y nadie más', pg_temp.rondas_decide(w));
+  r := pg_temp.t(r, 'S16 C12 detecta si can_see_rounds decide sola',
+    not pg_temp.rondas_decide(replace(w, 'is not null', 'is not null or private.user_role() = ''monitoreo''')));
   v := pg_temp.escriben_puntos();
   r := pg_temp.t(r, 'R16 C12 solo private.trg_patrol_round_points escribe los puntos de una ronda (los escribe: ' || coalesce(v, 'nadie') || ')', v = 'private.trg_patrol_round_points');
   create function private.zz_puntos_1(p uuid) returns void language plpgsql as $f$ begin update public.patrol_rounds set status = 'done', point_ids = '{}' where id = p; end $f$;
@@ -777,6 +845,30 @@ begin
   r := pg_temp.t(r, 'S14 C27 detecta a quien pide un número, lo pone, manda a ponerlo, decide si es un caso o lo nombra por su cuenta  [' || coalesce(v, 'nada') || ']',
     v = 'pide un número: private.zz_pide; pone un número: private.zz_pone; manda a numerar: private.zz_numera; pregunta si es un caso: private.zz_pregunta; '
         || 'decide si es un caso: private.zz_decide; nombra el caso: private.zz_nombra');
+
+  -- R18: con qué papel mira y actúa una persona en un sitio.
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'site_role';
+  r := pg_temp.t(r, 'R18 C16 con qué papel se mira un sitio lo suman photo_manages_site y monitor_company con el módulo, y nadie más', pg_temp.papel_decide(w));
+  r := pg_temp.t(r, 'S18 C16 detecta si site_role mira la cuenta o suelta el módulo',
+    w is not null and not pg_temp.papel_decide(replace(w, 'private.photo_manages_site(p_site)', 'private.photo_manages_site(p_site) or private.user_role() = ''supervisor'''))
+    and not pg_temp.papel_decide(regexp_replace(w, 'and private\.module_on\(s\.company_id, ''monitoreo''\)', '')));
+  select string_agg(x, ', ' order by x) into v from unnest(pg_temp.leen_el_rol()) x where x <> all (leen_rol);
+  r := pg_temp.t(r, 'R18 C16 nadie más lee el rol de la cuenta para algo de un sitio' || coalesce(' (' || v || ')', ''), v is null);
+  select string_agg(x, ', ' order by x) into v from unnest(leen_rol) x where x <> all (pg_temp.leen_el_rol());
+  r := pg_temp.t(r, 'R18 C16 la lista no trae de más' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.no_preguntan(preguntan_papel);
+  r := pg_temp.t(r, 'R18 C16 las que pasaron a la dueña le preguntan' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R18 C16 ya no existen las que decidían por la cuenta', not exists (select 1 from pg_proc where proname in ('alert_actor_role', 'counts_role')));
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'supervisor_overview';
+  r := pg_temp.t(r, 'R18 C16 la lista de sitios dice cuáles son de los suyos', pg_temp.limpio(w) ~ '''mine'', q\.quien = ''manager''');
+  create function private.zz_actua(p uuid) returns boolean language sql as $f$ select private.user_role() = 'supervisor' and exists (select 1 from public.sites where id = p) $f$;
+  create function private.zz_actua_2(p uuid) returns boolean language sql as $f$
+    select exists (select 1 from public.alerts a join public.profiles x on x.company_id = a.company_id where a.id = p and x.role = 'supervisor') $f$;
+  create function private.zz_actua_no(p uuid) returns text language sql as $f$ select 'x' /* private.user_role() */ from public.sites where id = p $f$;
+  select string_agg(x, ', ' order by x) into v from unnest(pg_temp.leen_el_rol()) x where x <> all (leen_rol);
+  r := pg_temp.t(r, 'S18 C16 detecta una función nueva que decide por la cuenta, también con un join  [' || coalesce(v, 'nada') || ']', v = 'private.zz_actua, private.zz_actua_2');
+  r := pg_temp.t(r, 'S18 C16 detecta a quien deja de preguntarle', pg_temp.no_preguntan(array['private.zz_actua > private.site_role', 'private.novelty_can_see > private.site_role']) = 'private.zz_actua > private.site_role');
+  drop function private.zz_actua(uuid); drop function private.zz_actua_2(uuid); drop function private.zz_actua_no(uuid);
 
   -- R17 (C311 de docs/disenos/un-puesto-un-guarda-en-la-ficha.md): cuántos guardas a la vez lleva un puesto lo decide private.site_post_one_guard.
   v := pg_temp.deciden_cupo(leen_cupo);
