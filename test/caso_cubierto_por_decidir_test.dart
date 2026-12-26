@@ -21,7 +21,7 @@ void main() {
       ],
       'alerts': [
         {
-          'id': 'a1', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
+          'id': 'a1', 'alert_view_role': 'admin', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
           'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': at, 'reopen_count': 0, 'alert_admin_only': false,
           'review_pending': true, 'suggested_fault': 'off_site', 'cover_state': cover,
         },

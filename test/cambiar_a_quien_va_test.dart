@@ -63,7 +63,7 @@ void main() {
   void servidor({Object? onWay}) {
     FakeSupabase.answers.addAll({
       'profiles': [
-        {'role': 'supervisor'},
+        {'company_id': 'c1'},
       ],
       'rpc/site_cover_options': {
         'sender': 'manager',

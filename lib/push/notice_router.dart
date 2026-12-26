@@ -27,7 +27,14 @@ class NoticeRouter with WidgetsBindingObserver {
 
   Future<void> poll() async {
     final m = await NativeAlarm.takeNotice();
-    if (m != null) pending.value = m;
+    if (m != null) open(m);
+  }
+
+  /// Se tocó un aviso. Las pantallas lo abren al terminar de pintar: con la app abierta y quieta no hay nada por pintar,
+  /// así que se pide; si no, el aviso esperaría hasta que algo se moviera.
+  void open(Map<String, String> m) {
+    pending.value = m;
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// Toma el aviso si cumple la condición (y lo borra para que nadie más lo use).
