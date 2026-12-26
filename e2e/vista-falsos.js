@@ -67,7 +67,7 @@ async function baseFalsa(ctx, que) {
       };
       case 'auth/user': return user;
       case 'profiles': return [{ role: que.rol ?? 'company_admin', full_name: 'Persona', active: true, company_id: empresa().id, companies: { ...empresa(), time_format: '12h', active: true } }];
-      case 'rpc/supervisor_overview': return que.sitios;
+      case 'rpc/supervisor_overview': return que.rol === 'monitoreo' ? que.sitios.map((s) => ({ ...s, mine: false })) : que.sitios; // ninguno es suyo
       case 'sites': {
         const fila = (s) => ({ id: s.id, company_id: empresa().id, radius_m: 100, updated_at: '2027-01-01', ...LUGAR, ...que.lugares?.[s.id] });
         const pide = u.searchParams.get('id') ?? '', conModelo = u.searchParams.get('select')?.includes('modelo:');

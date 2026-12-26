@@ -1432,7 +1432,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.getByRole('button', { name: 'Pasa antes' }).click();
     await p.evaluate(() => vistaAtras()); // cierra el punto
     await p.evaluate(() => vistaAtras());
-    await p.getByText('Tiene cambios sin guardar.').waitFor();
+    // Al salir la pregunta, el lector de pantalla la anuncia: por un momento el texto está dos veces en la página.
+    await p.getByText('Tiene cambios sin guardar.').first().waitFor();
     await foto(p, 'pc-13-sin-guardar');
     await p.getByRole('button', { name: 'Seguir editando' }).click();
     await p.getByRole('button', { name: 'Guardar', exact: true }).waitFor();

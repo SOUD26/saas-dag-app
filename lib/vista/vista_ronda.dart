@@ -151,7 +151,7 @@ String _enElCamino(TramoVista tramo, Pisada aqui, DateTime t) {
 
 /// Por qué [g] no tiene ronda que ver, y qué hacer; o quién lleva la suya. Vacío si no hay nada que explicar.
 List<String> avisosDeRonda(VistaEstado e, GuardaVista g) {
-  final q = e.ficha.rondas, rol = e.quien?.rol;
+  final q = e.ficha.rondas, rol = e.papel;
   if (q == null) return const [];
   final suyas = e.ficha.rondasDe(g.id, g.puestoId), nueva = suyas.firstOrNull;
   final loEnciende = q.puedeEncender ? 'Se encienden en Editar recorridos, en la ficha del sitio.' : 'Pídale al administrador que las encienda.';

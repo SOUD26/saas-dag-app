@@ -41,7 +41,7 @@ class RetratoDe extends StatelessWidget {
 
 /// Por qué no se ve su foto y qué hacer. Nulo si se ve, si viene en camino o si no hubo respuesta (eso lo dice [FranjaFicha]).
 String? avisoDeFoto(VistaEstado e, GuardaVista g) {
-  final rol = e.quien?.rol;
+  final rol = e.papel;
   // Solo la administración puede subir una foto; los demás se la piden.
   final admin = rol == AppRole.companyAdmin || rol == AppRole.superAdmin;
   // Sin respuesta de la base no se afirma nada, y por quien acaba de entrar de turno todavía no se ha preguntado.
