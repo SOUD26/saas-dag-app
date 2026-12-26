@@ -26,8 +26,8 @@ void main() {
     for (final f in dart('lib/vista')) {
       final t = f.readAsStringSync();
       expect(t.contains('cover_name'), isFalse, reason: '${f.path} nombra cover_name');
+      if (f.path.endsWith('vista_datos.dart')) continue; // el código del QR lo da `patrol_editor`, y solo a quien puede editar
       expect(RegExp(r'''['", (]code['",)]''').hasMatch(t), isFalse, reason: '${f.path} nombra el código del QR');
-      if (f.path.endsWith('vista_datos.dart')) continue;
       expect(RegExp(r'supabase\s*\.(from|rpc|auth|storage|functions|channel)|\.rpc\(|supabase_flutter').hasMatch(t), isFalse, reason: '${f.path} habla con el servidor');
       // vista_mapa.dart le escribe al mapa con sus propias palabras (lat, lng): ahí no se lee ninguna respuesta.
       // vista_modelo.dart lee el dibujo del sitio, que también tiene 'puntos': los del recorrido, no los de `site_rounds`.

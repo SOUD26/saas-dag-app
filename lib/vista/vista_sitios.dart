@@ -10,6 +10,7 @@ import 'vista_ficha.dart';
 import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_recorridos.dart' show BotonRecorridos;
 import 'vista_ronda.dart' show kSinPermisoRondas;
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
@@ -275,6 +276,7 @@ class FichaSitio extends StatelessWidget {
         Dato('Alertas', s.abiertas),
         if (e.confirmada(ParteFicha.ronda) || e.ficha.leidas.isNotEmpty) Dato('Rondas', _rondas(e)),
         if (m?.ingresos case final x?) Dato('Ingresos', x),
+        BotonRecorridos(e, 'Editar recorridos'),
       ]),
       Incidentes(e, key: ValueKey('incidentes-${s.id}')),
       Parte('Entradas y cámaras', etiqueta: 'nuevo', [
@@ -344,6 +346,7 @@ class FichaSitio extends StatelessWidget {
                   '${s.guardas.where((g) => g.id == l.guardaId).firstOrNull?.nombre ?? 'Un guarda'} leyó ${l.nombre}${enMaqueta(s, l) == null ? ' (no sale en la maqueta)' : ''}', null,
                   apagado: true, fuerte: false),
           ],
+          BotonRecorridos(e, 'Editar recorridos'),
         ]),
         const Parte('Alertas', [
           Text('La lista de alertas llega después. Aquí solo ve cuántas hay por sitio; para leerlas y atenderlas, use la app de siempre.',

@@ -27,7 +27,7 @@ En metros, `x` al este y `z` al sur, con giro. **La ubicación la da el sitio:**
 | `casas`, `naves`, `piezas` | Casas, naves de dos aguas (alto al hombro y a la punta, giro, láminas claras) y piezas sueltas |
 | `muros`, `portones`, `puente` | Los cierres |
 | `marcas`, `camaras` | Entradas y cámaras, hacia dónde miran y su alcance. `camaras: "no tiene"` no es lo mismo que no haberlas marcado |
-| `puestos`, `recorridos`, `zonas` | El lugar de cada puesto por su nombre, el camino entre sus puntos de ronda, y las partes a las que lleva cada botón |
+| `puestos`, `recorridos`, `zonas` | El lugar de cada puesto por su nombre, por dónde pasa cada recorrido (`ruta`, o `camino` en los modelos viejos: solo para calcular qué parte vigilan las cámaras; los puntos los guarda la base y se editan en el mapa, `vista-editar-recorridos.md`), y las partes a las que lleva cada botón |
 | `toque`, `fuente`, `credito` | Textos: qué se puede tocar, de dónde salen las formas y el crédito que va en la esquina del mapa |
 | `muestra` | Solo en la empresa Demo (abajo) |
 
@@ -158,6 +158,6 @@ Ninguno cambia quién puede, a quién le suena ni quién responde.
 - Tres incidentes inventados al día en la bitácora de Demo.
 - El guarda se dibuja en su puesto, y se dice que no es dónde está su teléfono.
 - Si el modelo falla, se ven los edificios del mapa público y se dice por qué.
-- Los botones del artefacto que hacen algo (marcar entradas, llamar, escribir, "qué ve el cliente") no salen: la vista solo mira, y un botón muerto está prohibido. Van en la lista de diferencias.
+- Los botones del artefacto que hacen algo (marcar entradas, llamar, escribir, "qué ve el cliente") no salen: la vista no tiene dónde guardarlos, y un botón muerto está prohibido. Van en la lista de diferencias.
 
 La cuenta de Demo tiene clave sencilla y con ella se ve la ubicación de los dos sitios. Mostrarla lo decidió Isaac (`cmsg_01TX43QbsF339eUqDUfQV4WuQSSXcBDbhg5Kk42bBie2sK`). El riesgo se le dice en una línea **antes** de cargarlos, sin volver a preguntarle.

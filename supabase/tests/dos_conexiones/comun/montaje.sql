@@ -22,6 +22,7 @@ declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_s
 begin
   insert into public.companies (id, name) values (v_co, 'Cruces ' || p_pareja);
   insert into public.clients (company_id, name) values (v_co, 'Cliente');
+  if p_pareja ~ 'recorrido' then insert into public.company_modules (company_id, module, enabled) values (v_co, 'rondas', true) on conflict (company_id, module) do update set enabled = true; end if;
   if p_pareja ~ '^estricto:' then insert into public.company_shift_rules (company_id, strict_start, strict_end) values (v_co, true, true)
     on conflict (company_id) do update set strict_start = true, strict_end = true; end if;
   if p_pareja ~ '^numera' then insert into public.company_alert_engine (company_id, new_engine) values (v_co, true)
@@ -189,6 +190,9 @@ begin
     when 'aprobar' then perform public.approve_site(c.s);
     when 'orden' then perform public.set_sites_order(c.co, (select array_agg(x.s order by random()) from cruces.caso x where x.co = c.co));
     when 'cliente' then perform public.set_client_sites((select id from public.clients where company_id = c.co), (select array_agg(x.s order by random()) from cruces.caso x where x.co = c.co and x.i % 2 = c.i % 2));
+    when 'recorrido' then perform public.save_patrol_points(c.s, (select jsonb_agg(x) from (  -- lo que ya había, un punto nuevo en cada puesto
+      select jsonb_build_object('id', id, 'name', name, 'post_id', post_id) x from public.patrol_points where site_id = c.s and active
+      union all select jsonb_build_object('id', gen_random_uuid(), 'name', 'Punto', 'post_id', sp.id, 'map_lat', 14.6, 'map_lng', -90.5) from public.site_posts sp where sp.id in (c.p1, c.p2)) y));
     when 'guardas' then perform public.set_site_guards(c.s, (select jsonb_agg(jsonb_build_object('guard_id', g, 'post_id', null)) from unnest(array[c.titular, c.beto, c.ana, c.nuevo]) g));
     when 'quitar' then perform public.set_site_guards(c.s, (select jsonb_agg(jsonb_build_object('guard_id', g, 'post_id', null)) from unnest(array[c.titular, c.ana]) g));
     when 'supervisores' then perform public.set_site_supervisors(c.s, array[c.sup2]);

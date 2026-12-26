@@ -86,3 +86,8 @@
 .vm-hoja { position: absolute; z-index: 8; left: 0; right: 0; bottom: -18px; height: 18px; border-radius: 20px 20px 0 0; box-shadow: 0 -4px 18px #0002; pointer-events: none; }
 .vm-hoja[hidden] { display: none; }
 .vm-al-lado { left: 100%; right: auto; top: 14px; bottom: 14px; width: 336px; height: auto; border-radius: 16px; box-shadow: 0 12px 34px #0003; }
+
+/* Editando un recorrido: el número elegido en negro, y poniendo puntos el mapa entero recibe el toque, también bajo los letreros. */
+.vm-punto[aria-pressed='true'] { z-index: 6; background: #14171b; border-color: #14171b !important; color: #fff !important; box-shadow: 0 0 0 5px rgb(20 23 27 / .22); }
+.vm-poniendo { cursor: crosshair; }
+.vm-poniendo .vm-letreros, .vm-poniendo .vm-letreros * { pointer-events: none !important; }

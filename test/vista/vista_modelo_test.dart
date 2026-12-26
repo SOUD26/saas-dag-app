@@ -23,9 +23,24 @@ void main() {
     expect(m.puestos, {'Garita', 'Ronda'});
     expect([for (final x in m.marcas) (x.tipo, x.nombre)], [(TipoMarca.ambas, 'Portón'), (TipoMarca.camara, 'Cámara patio')]);
     expect((m.camaraDe('Garita'), m.camaraDe('Ronda')), ('Cámara patio', null));
-    expect(m.recorridos['Ronda']!.texto, '2 puntos, 80 m, unos 2 min caminando');
     expect(m.muestra!.puestos['Ronda']!.aviso!.corto, 'Fuera del puesto, 7 min (de muestra)');
     expect(m.escena, isNot(anyOf(contains('muestra'), contains('Rosa'), contains('Fuera del puesto'))));
+  });
+
+  test('C129 con `ruta`, solo con `camino` o sin ninguno, se abre; la vigilancia recibe la misma línea que antes, y los puntos ya no se leen', () {
+    List<Object?> rutas(void Function(Map<String, dynamic> r) cambia) {
+      final m = modeloInventado();
+      cambia((m['recorridos'] as Map)['Ronda'] as Map<String, dynamic>);
+      final leido = ModeloSitio.leer(m, demo: true)!;
+      final escena = jsonDecode(leido.escena) as Map;
+      expect(escena.containsKey('recorridos'), isFalse);
+      return escena['rutas']! as List<Object?>;
+    }
+
+    expect(rutas((r) {}), [[[-40, 0], [40, 0]]]);
+    expect(rutas((r) => r['ruta'] = [[-40, 0], [0, 0]]), [[[-40, 0], [0, 0]]], reason: 'la que se carga aparte manda');
+    expect(rutas((r) => r..remove('camino')..remove('puntos')), isEmpty);
+    expect((jsonDecode(ModeloSitio.leer(modeloInventado()..remove('recorridos'), demo: true)!.escena) as Map)['rutas'], isEmpty);
   });
 
   // Qué se cambia del modelo inventado, y lo que se dice.

@@ -7,6 +7,7 @@ import 'vista_estado.dart';
 import 'vista_hoja.dart';
 import 'vista_mapa.dart';
 import 'vista_persona.dart';
+import 'vista_recorridos.dart';
 import 'vista_ronda.dart';
 import 'vista_sitios.dart';
 
@@ -96,6 +97,7 @@ class _VistaPantallaState extends State<VistaPantalla> with WidgetsBindingObserv
         final escena = MapaVista(key: _mapa, estado: e, pc: pc, fondo: pc || _sinMapa ? 0 : h - abajo, alFallar: _mapaFallo);
         final panel = switch (e) {
           VistaEstado(sitio: null) => ListaSitios(estado: e),
+          VistaEstado(edicion: _?) => PanelRecorridos(estado: e),
           VistaEstado(rondaElegida: _?) => FichaRonda(estado: e),
           VistaEstado(guardaElegido: _?) => FichaGuarda(estado: e),
           VistaEstado(marca: _?) => FichaDeMarca(estado: e),
@@ -131,7 +133,7 @@ const kAnchoPc = 840.0;
 /// El color con que se ve la escena detrás de la ficha: `FONDO` y `FONDO_PLANO` de `vista_web/mapa.js`.
 const kFondo3D = Color(0xFFECF2F8), kFondoPlano = Color(0xFFE6EBF0);
 
-const kFranjaPrueba = 'Vista de prueba: solo para mirar y no suena. Si hay una emergencia, use la app de siempre.';
+const kFranjaPrueba = 'Vista de prueba: no suena. Si hay una emergencia, use la app de siempre.';
 const kFranjaCorta = 'No suena. Emergencias: la app de siempre.';
 
 /// Lo que siempre se lee arriba: que es una prueba, que no suena y, dentro, de quién son los datos y cómo salir. Es una sola para

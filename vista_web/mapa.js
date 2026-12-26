@@ -2,7 +2,7 @@
 // `lib/vista/vista_mapa.dart` y devuelve toques: no consulta al servidor ni decide colores, palabras o quién está. Todo texto
 // entra con textContent, nunca como HTML.
 import * as X from './three/three.module.min.js';
-import { SUELO, abanico, construir, entre, pasos, preparar, vigilancia } from './modelo.js';
+import { SUELO, abanico, construir, pasos, preparar, vigilancia } from './modelo.js';
 import { plano } from './plano_publico.js';
 
 const MEDIA = 10; // media base
@@ -87,7 +87,8 @@ function levantar(formas) {
 }
 
 /** `avisar(qué, valor)`: 'nota' texto, 'sitio' id, 'guarda' id, 'marca' número, 'completo' y 'plano' sí o no, 'ciegos' no, 'zona' número,
- * 'vigila' [id del sitio, % con cámara, % solo ronda, % nada], 'sinModelo' id del sitio que no se pudo dibujar. */
+ * 'vigila' [id del sitio, % con cámara, % solo ronda, % nada], 'sinModelo' id del sitio que no se pudo dibujar. Editando un
+ * recorrido, en metros al este y al sur del centro del sitio: 'ponerPunto' [este, sur], 'moverPunto' [id, este, sur], 'punto' id. */
 export function crear(caja, avisar, alFallar) {
   const raiz = el('div', 'vm');
   const letreros = el('div', 'vm-letreros'), credito = el('div', 'vm-credito', CREDITO);
@@ -323,15 +324,10 @@ export function crear(caja, avisar, alFallar) {
   let desliza = null, enCurso = 0; // { via, t0 }: la figura va por ahí
   /** Los puntos de la ronda abierta en la escena, y por dónde pasa la línea que une los leídos. */
   function abiertaDe(s) {
-    const r = s && datos.elegido === s.id ? datos.ronda : null, m = mod(s);
+    const r = s && datos.elegido === s.id ? datos.ronda : null;
     if (!r) return null;
-    const puntos = r.puntos.map((p) => ({ ...p, c: p.en && (m ? m.desdePin(p.en) : enBase(s, p.en)) })), leidos = r.leidos.map((i) => puntos[i]).filter((p) => p.c);
-    /** De un punto leído al que leyó después: por el camino del puesto si van seguidos; si se saltó alguno, recta. */
-    const via = (a, b) => {
-      const suyos = puntos.filter((p) => p.puesto === a.puesto), camino = a.puesto && a.puesto === b.puesto && m?.caminos[a.puesto], i = suyos.indexOf(a);
-      return camino && suyos[i + 1] === b && suyos.slice(0, i + 2).every((p) => p.c) ? entre(camino, suyos.map((p) => p.c), i) : [a.c, b.c];
-    };
-    return { ...r, puntos, leidos, vias: leidos.slice(1).map((b, i) => via(leidos[i], b)), ultimo: leidos.at(-1) ?? null };
+    const puntos = r.puntos.map((p) => ({ ...p, c: enEscena(s, p.en) })), leidos = r.leidos.map((i) => puntos[i]).filter((p) => p.c);
+    return { ...r, puntos, leidos, vias: r.vias.map((v) => v.map((q) => enEscena(s, q))), ultimo: leidos.at(-1) ?? null };
   }
   const largoDe = (via) => via.slice(1).reduce((t, b, i) => t + Math.hypot(b[0] - via[i][0], b[1] - via[i][1]), 0);
   /** El punto de una línea que está a esa parte de su largo (0 a 1), y lo que lleva andado. */
@@ -392,15 +388,14 @@ export function crear(caja, avisar, alFallar) {
     if (desliza) requestAnimationFrame(cuadroDe);
   }
 
-  /** El recorrido del puesto del guarda elegido: el camino lo da el modelo; los puntos, la base. */
+  /** El recorrido que se edita, o el del puesto del guarda elegido, ya en la escena. */
   function ronda(s) {
-    const g = s && datos.elegido === s.id && !datos.ronda && s.guardas.find((q) => q.id === datos.guarda), m = mod(s), camino = g && m?.caminos[g.puesto];
-    const puntos = camino ? datos.puntos.filter((p) => p.puesto === g.puesto && p.en) : [];
-    return puntos.length ? { camino, color: g.color, puntos: puntos.map((p) => ({ nombre: p.nombre, c: m.desdePin(p.en) })) } : null;
+    const r = s && datos.elegido === s.id ? datos.recorrido : null;
+    return r && { ...r, camino: r.camino.map((q) => enEscena(s, q)), puntos: r.puntos.map((p) => ({ ...p, c: enEscena(s, p.en) })) };
   }
   function ponerRonda(s, b, d = ojo.d) {
     if (datos.ronda) { b.tramo = Math.round(Math.log2(crece(d)) * 1.5); return ponerLinea(s, b, d); }
-    const r = ronda(s), k = crece(d), alto = d * VISTA;
+    const r = ronda(s), k = mod(s) ? crece(d) : 1, alto = d * VISTA;
     vaciar(b.ronda);
     b.tramo = Math.round(Math.log2(k) * 1.5);
     if (!r) return;
@@ -459,7 +454,7 @@ export function crear(caja, avisar, alFallar) {
       ponerMarcas(s, b, capa);
       if (datos.ciegos) repetir(b.gente, G.cubo, liso(TINTES.piel, { transparent: true, opacity: .42, depthWrite: false }), (b.vigila?.ciegos ?? []).map(([x, z, g, l, w]) => [[x, capa(1, SUELO + .18), z], [l, .02, w], g]));
       ponerRonda(s, b, d);
-    } else if (aqui && datos.ronda) ponerLinea(s, b, d);
+    } else if (aqui) ponerRonda(s, b, d);
     // Sin modelo no hay figura que marque el puesto con el problema: el borde de la base lleva el color, aunque su letrero quede
     // detrás de otro.
     b.borde.visible = !!s.tinta && !m;
@@ -569,11 +564,12 @@ export function crear(caja, avisar, alFallar) {
 
   /** La parte del sitio que hay que enseñar: [x, z, ancho, fondo], o [x, z, 0, 0, d]. */
   function parte(s, m) {
-    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? m.marcas[datos.marca] : null, con = abiertaDe(s)?.puntos.filter((q) => q.c), r = con?.length ? { puntos: con } : ronda(s);
-    if (r) {
-      const xs = r.puntos.map((q) => q.c[0]), zs = r.puntos.map((q) => q.c[1]), a = Math.min(...xs), b = Math.max(...xs), e = Math.min(...zs), f = Math.max(...zs);
+    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? m.marcas[datos.marca] : null, con = (abiertaDe(s) ?? ronda(s))?.puntos.filter((q) => q.c);
+    if (con?.length) {
+      const xs = con.map((q) => q.c[0]), zs = con.map((q) => q.c[1]), a = Math.min(...xs), b = Math.max(...xs), e = Math.min(...zs), f = Math.max(...zs);
       return [(a + b) / 2, (e + f) / 2, b - a, f - e];
     }
+    if (datos.editando) return null; // sin puntos todavía: el sitio entero
     if (i >= 0) return [...lugares(s)[i], 0, 0, 48];
     if (!c) return null;
     const t = c.tipo === 'camara' ? c.alcance : 0;
@@ -710,6 +706,9 @@ export function crear(caja, avisar, alFallar) {
   // ---------- letreros ----------
   /** De metros desde el centro a la maqueta. Nulo: queda fuera de ella, y la ficha lo dice. */
   const enBase = (s, en) => en && en.map((v) => v * porMetro(s));
+  /** Lo mismo, con el modelo del sitio si lo tiene; y de vuelta. */
+  const enEscena = (s, en) => en && (mod(s)?.desdePin(en) ?? enBase(s, en));
+  const enMetros = (s, c) => (mod(s)?.haciaPin(c) ?? c.map((v) => v / porMetro(s))).map((v) => Math.round(v * 100) / 100);
   let rotulos = []; // { e, x, y, z, como, evita, sube }
   function letreroDeSitio(s) {
     const e = boton('vm-letrero vm-sitio', null, () => avisar('sitio', s.id));
@@ -748,7 +747,7 @@ export function crear(caja, avisar, alFallar) {
         e.append(el('b', null, ab.nombre), document.createTextNode(ab.hora));
         poner(e, 'ronda', 'letrero', p.x + ab.ultimo.c[0], m ? 1.9 : SUELO, p.z + ab.ultimo.c[1], { evita: true, primero: true, sube: 18 });
       }
-      if (!m && !ab) datos.lecturas.forEach((l, i) => {
+      if (!m && !ab && !datos.editando) datos.lecturas.forEach((l, i) => {
         const q = enBase(uno, l.en);
         if (!q) return;
         const e = el('div', 'vm-lectura', l.hora);
@@ -759,10 +758,11 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `l${i}`, 'lado', p.x + q[0], SUELO + .2, p.z + q[1], { evita: true });
       });
       // Con modelo, los puntos del guarda elegido; sin él, todos los del sitio.
-      const puntos = ab ? ab.puntos : r ? r.puntos : m ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
-      puntos.forEach(({ nombre, c, estado, detalle }, i) => {
+      const edita = datos.editando, puntos = ab ? ab.puntos : r ? r.puntos : m || edita ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
+      puntos.forEach(({ id, nombre, c, estado, detalle }, i) => {
         if (!c) return;
-        const e = boton('vm-punto', `${i + 1}`, () => { abierta = abierta === `p${i}` ? null : `p${i}`; rotular(); });
+        const e = boton('vm-punto', `${i + 1}`, () => { if (edita) return avisar('punto', id); abierta = abierta === `p${i}` ? null : `p${i}`; rotular(); });
+        if (edita) { e.dataset.id = id; e.setAttribute('aria-pressed', id === edita.elegido); }
         if (estado) e.classList.add(`vm-${estado}`);
         e.setAttribute('aria-label', `Punto ${i + 1}, ${nombre}${detalle ? `. ${detalle}` : ''}`);
         e.title = nombre;
@@ -968,6 +968,7 @@ export function crear(caja, avisar, alFallar) {
 
   function gestos() {
     const dedos = new Map();
+    let punto = null; // el número que se está arrastrando
     let arrastra = false, varios = false, giro = 0, gira = false, rueda = 0;
     const en = (e) => { const b = raiz.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
     const llevar = (a, z) => mover(ojo.x + a[0] - z[0], ojo.z + a[1] - z[1], ojo.d);
@@ -975,6 +976,12 @@ export function crear(caja, avisar, alFallar) {
       if (e.isPrimary) { dedos.clear(); arrastra = varios = false; }
       if (e.target.closest('.vm-mandos, .vm-abajo, .vm-zonas') || (e.button && e.button !== 2)) return;
       dedos.set(e.pointerId, [...en(e), ...en(e), e.button]);
+      soltarPunto();
+      const numero = datos?.editando?.mueve && dedos.size === 1 && !e.button && e.target.closest('.vm-punto');
+      if (numero) {
+        const q = rotulos.find((r) => r.e === numero);
+        punto = { id: numero.dataset.id, x: q.x, z: q.z, de: suelo(...en(e)), a: null };
+      }
       if (dedos.size > 1) { varios = true; giro = 0; gira = false; }
     });
     raiz.addEventListener('pointermove', (e) => {
@@ -985,6 +992,13 @@ export function crear(caja, avisar, alFallar) {
         if (dedos.size < 2 && Math.hypot(x - p[2], y - p[3]) < 8) return;
         arrastra = true;
         for (const id of dedos.keys()) try { raiz.setPointerCapture(id); } catch { /* el dedo ya se levantó: el gesto sigue sin él */ }
+      }
+      if (punto) {
+        // Se lleva el número, no el mapa. Se busca cada vez: si llegó una actualización, es otro.
+        const q = rotulos.find((r) => r.e.dataset.id === punto.id), [a, b] = suelo(x, y);
+        punto.a = [punto.x + a - punto.de[0], punto.z + b - punto.de[1]];
+        if (q) [q.x, q.z] = punto.a;
+        return pintar();
       }
       if (dedos.size === 1) {
         if (p[4] === 2) { if (!arriba) ojo.az -= (x - p[0]) * .008; mover(ojo.x, ojo.z, ojo.d); } else llevar(suelo(p[0], p[1]), suelo(x, y));
@@ -1000,6 +1014,15 @@ export function crear(caja, avisar, alFallar) {
       mover(ojo.x, ojo.z, (ojo.d * d0) / d1);
       llevar(antes, suelo((x + o[0]) / 2, (y + o[1]) / 2));
     });
+    /** Lo que se estaba moviendo queda donde estaba, si no se soltó ahí a propósito. */
+    const soltarPunto = () => { if (punto?.a) rotular(); punto = null; };
+    raiz.addEventListener('pointerup', (e) => {
+      if (!punto?.a || !dedos.has(e.pointerId)) return;
+      const s = elegido(), o = base.get(s.id).todo.position, { id, a } = punto;
+      punto = null;
+      avisar('moverPunto', [id, ...enMetros(s, [a[0] - o.x, a[1] - o.z])]);
+    });
+    raiz.addEventListener('pointercancel', soltarPunto);
     const soltar = (e) => { if (dedos.delete(e.pointerId) && arrastra) { ponerZonas(); if (!dedos.size) sombra(); } };
     raiz.addEventListener('pointerup', soltar);
     raiz.addEventListener('pointercancel', soltar);
@@ -1014,7 +1037,7 @@ export function crear(caja, avisar, alFallar) {
     }, { passive: false });
     // Dos toques seguidos acercan.
     raiz.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button') || !elegido()) return;
+      if (e.target.closest('button') || !elegido() || datos.editando?.poniendo) return;
       const a = suelo(...en(e));
       seMovio(true);
       ir(true, { ...limitar((a[0] + ojo.x) / 2, (a[1] + ojo.z) / 2, ojo.d / 2), alto: ojo.alto });
@@ -1033,6 +1056,11 @@ export function crear(caja, avisar, alFallar) {
     const uno = elegido();
     if (uno) {
       const b = base.get(uno.id), p = b.todo.position;
+      if (datos.editando) {
+        const [x, z] = suelo(px, py);
+        if (datos.editando.poniendo) avisar('ponerPunto', enMetros(uno, [x - p.x, z - p.z]));
+        return;
+      }
       let mejor = null, cerca = 34;
       uno.guardas.forEach((g, i) => {
         const [x, y] = enPantalla(p.x + b.lugares[i][0], SUELO + altoGuarda(uno) / 2, p.z + b.lugares[i][1]), d = Math.hypot(x - px, y - py);
@@ -1060,6 +1088,7 @@ export function crear(caja, avisar, alFallar) {
     if (nuevo) tanda++;
     raiz.classList.toggle('vm-completo', datos.completo);
     raiz.classList.toggle('vm-pc', datos.pc);
+    raiz.classList.toggle('vm-poniendo', !!datos.editando?.poniendo);
     // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
     raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     for (const [id, b] of base) {
@@ -1068,7 +1097,7 @@ export function crear(caja, avisar, alFallar) {
     }
     for (const s of datos.sitios) if (!base.has(s.id)) base.set(s.id, Object.assign(levantarMaqueta(s), { firma: firma(s) }));
     acomodarBases();
-    const uno = elegido(), hay = uno?.guardas.some((g) => g.id === datos.guarda), mira = uno && `${uno.id}|${hay ? datos.guarda : ''}|${mod(uno) && datos.marca != null ? datos.marca : ''}|${datos.ronda?.id ?? ''}`;
+    const uno = elegido(), hay = uno?.guardas.some((g) => g.id === datos.guarda), mira = uno && `${uno.id}|${hay ? datos.guarda : ''}|${mod(uno) && datos.marca != null ? datos.marca : ''}|${datos.ronda?.id ?? ''}|${datos.editando?.de ?? ''}`;
     const otraClase = !uno ? 't' : mod(uno) ? `m${uno.id}` : 's', cambio = mira !== foco, giro = otraClase !== clase || nuevo ? giroDe(otraClase) : ojo.az;
     if (cambio || nuevo) { abierta = null; desliza = null; seMovio(false); if (hay || datos.marca != null || otraClase !== clase) zona = 0; }
     clase = otraClase;
@@ -1112,7 +1141,7 @@ export function crear(caja, avisar, alFallar) {
     if (!datos) return;
     acomodarBases();
     rotular();
-    if (!movido) ir(false);
+    if (!movido && !datos.editando) ir(false);
     // Aquí mismo: esperar al siguiente cuadro dejaría un parpadeo vacío mientras el panel sube.
     cuadro();
   });
