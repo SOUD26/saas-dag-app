@@ -15,6 +15,7 @@ En lo peor, 95 de cada 100 consultas ya no las esperaba nadie. La base nunca tra
 **Por qué.** Nace en la app:
 1. `lib/util/timed_http.dart` deja de esperar a los 25 s, pero no cancela.
 2. Cada pantalla repite con su propio reloj sin mirar si la anterior terminó. Las que más se juntaron: alertas, mensajes, pánicos y perfiles.
+3. La librería de Supabase repite sola, sin avisar, toda lectura de una tabla que falla o se pasa de tiempo: hasta 3 veces más (`postgrest` 2.7 en adelante; lo trae encendido). Con la base colgada, una sola lectura de alertas sale 4 veces y ocupa su lugar 107 s, no 25. Las cuatro que más se juntaron son tablas. Visto en el código de la librería al programar esto; la vista 3D ya la tenía apagada por esta razón, la app no.
 
 **Qué más sale de lo mismo.** Una respuesta vieja puede pintar encima de una nueva. Y la página pregunta por las alarmas con solo 10 s de espera: con la base contestando en 15 s, nunca recibe una respuesta.
 
@@ -84,6 +85,7 @@ El ritmo solo acepta lecturas de esa lista o de tablas. Así toda lectura repeti
 | Una a la vez, o dos si es urgente (hoy `_atOnce` en `case_watch.dart`), y los 90 s que puede ocupar una carga de varias consultas | `coalesced_loader.dart` |
 
 ## Qué se borra
+- La repetición automática de la librería: se apaga en `lib/main.dart`. `lib/vista/vista_datos.dart` ya la apagaba por su cuenta; los dos usan las mismas opciones, escritas una vez en `lib/util/timed_http.dart`. Cuándo se vuelve a preguntar lo decide solo `ritmo.dart`.
 - El reloj propio de cada lectura repetida en `lib/panic/panic.dart`, `lib/panic/emergency_calls.dart`, `lib/alerts/alert_live.dart`, `lib/alerts/web_alarm_web.dart` y `lib/alerts/case_watch.dart`. En `web_alarm_web.dart` se va el reloj de respaldo; el hilo aparte se queda.
 - Las llamadas directas a la lectura de pánicos dentro de `lib/panic/panic.dart`: pasan por el ritmo.
 - Las esperas de 10 s escritas a mano en `lib/alerts/web_alarm_web.dart`.
@@ -93,7 +95,7 @@ El ritmo solo acepta lecturas de esa lista o de tablas. Así toda lectura repeti
 ## Qué más cambia
 - `lib/screens/supervisor/supervisor_home.dart`, `lib/screens/admin/admin_home.dart`, `lib/screens/sites/site_alerts_card.dart` y `lib/screens/monitor/monitor_home.dart`: sus listas preguntan por medio del ritmo.
 - `lib/alerts/case_watch.dart` sigue decidiendo qué se recarga de un caso; cuándo se pregunta pasa a la dueña.
-- `pubspec.yaml`: versión mínima de `http`.
+- `pubspec.yaml`: versión mínima de `http` y de `supabase_flutter` (la que deja apagar la repetición).
 - `docs/estabilidad.md` (la regla de "Ninguna consulta espera para siempre") y las filas de `docs/mapa-de-pantallas.md` de las pantallas nombradas aquí.
 - Sin migración, sin función de servidor. Necesita web y APK nuevos.
 
@@ -146,6 +148,7 @@ Una prueba no puede adivinar qué hace un reloj. Por eso `test/ritmo_test.dart` 
 | C29 | Cierra una alerta desde su caso con la lista espaciada: la lista pregunta ya | `test/ritmo_test.dart` |
 | C30 | Aviso en vivo con `alert_unread` colgada: el caso abierto pregunta y las listas se enteran sin esperarla | `test/ritmo_test.dart` |
 | C31 | La página pasa 45 s sin respuesta de las alarmas: lo dice. Con respuestas que tardan 15 s: no lo dice | `test/ritmo_test.dart` |
+| C32 | Una lectura de tabla falla por red, por 503 o se cuelga: sale una sola vez y su error llega al momento, a los 25 s como mucho. Todo `Supabase.initialize` de `lib/` lleva esas opciones | `test/ritmo_test.dart` |
 
 C20 no lleva un número escrito a mano: el tope sale de la regla (una igual, o dos si es urgente). Hoy, en staging, una sola página llegó a 223 esperando.
 
@@ -154,6 +157,7 @@ Nada cambia quién puede, a quién le suena ni quién responde.
 - Una pantalla que no logra actualizarse pregunta más espaciado, hasta un minuto. Pánicos, alarmas y caso abierto no se espacian.
 - Con la base sin contestar, una lista que cambia puede tardar hasta un minuto en ponerse al día al volver. Ni la sirena ni las alarmas dependen de ella.
 - La página espera hasta 25 s la respuesta de las alarmas, en vez de 10 s.
+- Una lectura que no se repite (abrir una ficha, un historial) ya no se reintenta sola por detrás: si falla, la pantalla lo dice enseguida y ofrece "Reintentar". Hoy, con mala señal, lo intentaba otras 3 veces en unos 7 s; con la base colgada, tardaba 107 s en decirlo.
 
 ## Aparte: la primera ráfaga (sin diseñar)
 Falta medir en una base propia qué lecturas gastan más procesador al nacer una alerta. En la base real, desde el 26 nov, las más caras de las que hoy se usan seguido son `supervisor_overview` (292 ms de media) y la lista de `alerts` (244 ms). Es una pista, no la causa probada.
