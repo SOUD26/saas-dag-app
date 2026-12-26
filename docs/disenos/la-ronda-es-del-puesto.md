@@ -19,7 +19,7 @@ El diseño anterior conservaba las dos clases y les buscaba dueño. De la única
 - Quién tenía o cubría un puesto a una hora: `private.post_people_at`
 - De qué puesto es un punto que no tiene: `private.patrol_points_settle`
 
-`private.post_people_at` devuelve a lo sumo a quien cubre y a quien lo tiene, en ese orden. De cada quien dice si lo tiene o lo cubre y desde qué hora. **De la ronda responde el primero**; el orden no decide quién responde por el puesto en lo demás, que es del PR 224. Es la única que lee `public.post_stays`, y el paso 2 del PR 224 la reutiliza. Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina su estancia.
+`private.post_people_at` devuelve a lo sumo a quien cubre y a quien lo tiene, en ese orden. De cada quien dice si lo tiene o lo cubre y desde qué hora. **La ronda es del primero, y solo suya: la ve, le suena y responde por ella**; el orden no decide quién responde por el puesto en lo demás, que es del PR 224. Es la única que lee `public.post_stays`, y el paso 2 del PR 224 la reutiliza. Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina su estancia.
 
 `private.patrol_points_settle` recibe un sitio: si tiene un solo puesto activo, le da los puntos sin puesto; con varios o ninguno, no toca nada. Corre al publicar, al guardar puntos, al encender y al crear, quitar o reactivar un puesto. Esto último, con el disparador nuevo `private.trg_patrol_points_settle` de `public.site_posts`, que corre al terminar de guardar la ficha: quitar Patio y crear Piscina a la vez no le pasa nada a Garita.
 
@@ -77,7 +77,9 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 
 **"Dos rondas seguidas", en rojo,** mira la ronda anterior del puesto y solo se salta la cancelada, como hoy, y la que se anotó en "Puesto sin guarda". Una hecha en medio corta la cuenta. Así, la primera incompleta de Juan sale naranja. El guarda tampoco la ve entre sus rondas no hechas.
 
-**"RONDA NO HECHA" en el teléfono** le suena a quien respondía al vencer, solo si todavía tiene o cubre el puesto. Ni a Beto, que entregó a las 2:31, ni a Pedro, que recibió después. Si se anotó en "Puesto sin guarda", a nadie.
+**Una ronda, una persona.** Mientras Sahir cubre Garita, el puesto es de Sahir: el inicio, el recordatorio y "RONDA NO HECHA" le suenan solo a Sahir, y Beto deja de verla con un mensaje que se lo dice. Lo que Beto lea o tenga guardado en su teléfono también cuenta para la ronda, y la alerta dice quién leyó qué.
+
+**A quien ya no tiene el puesto no le suena nada de la ronda.** Si Beto respondía al vencer y entregó a las 2:31, "RONDA NO HECHA" no le suena a Beto ni a Pedro: la alerta ya la tiene el supervisor, a nombre de Beto. Si se anotó en "Puesto sin guarda", tampoco suena.
 
 **Cuándo nace.** Si alguien tiene o cubre el puesto, no está solo, y el puesto pide guarda ahora y a la hora de vencer (`private.post_needs_guard`).
 
@@ -103,6 +105,8 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 - `public.patrol_rounds`: columna `method`, que anota al nacer `private.trg_patrol_round_points`, y `noted_alert_id`, que anota `private.patrol_tick` y lee `private.patrol_record`. `guard_id` se anota al cerrar con quien respondía al vencer.
 - `public.patrol_settings`: columnas `disabled_at` y `disabled_by`, que escribe `public.save_patrol_settings`.
 - `private.patrol_round_left`: si quitaron el puesto de la ronda, dice "(quitaron el puesto con la ronda abierta)" y no que pasaron el punto a otro.
+- `private.patrol_notify` y `private.patrol_alarm_missed`: le suenan a una sola persona, la que dice la dueña en ese momento; la segunda, además, solo si es quien respondía al vencer.
+- `public.patrol_guard_state`: le da la ronda a esa misma persona, y a quien la tenía le dice quién cubre.
 - `private.patrol_can_scan`, `public.patrol_status` y `public.site_rounds`: le preguntan a la dueña. Las llaves que leen las apps viejas siguen y dicen siempre "por puesto".
 - `public.save_patrol_points` y `public.save_patrol_settings` llaman a `private.patrol_points_settle`. Con varios puestos, una app vieja que mande "Todo el sitio" no recibe error: el punto queda "Sin puesto".
 - `by_zone` y `zoned` quedan escritas en `true` para las apps viejas y el historial. Ninguna función decide con ellas.
@@ -127,23 +131,25 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 | Los mismos | Enciende en un sitio sin puestos | "Este sitio no tiene puestos. Cree el puesto del guarda y después encienda las rondas." |
 | Guarda | Apagan o cambian a media ronda | Nada cambia: sigue con sus puntos y su cámara o su QR |
 | Guarda o quien cubre | Lee un punto sin puesto | "Ese punto no tiene puesto", "No cuenta en su ronda. Avise a su supervisor." Con el APK viejo: "Ese punto es de ningún puesto" |
-| Guarda que respondía al vencer | Vence incompleta y sigue en el puesto | "RONDA NO HECHA · Garita", el mismo aviso de hoy |
+| Guarda que está en el puesto | Otra persona llega a cubrirlo | "Sahir cubre Garita desde las 2:12 PM. La ronda la termina Sahir." Con el APK viejo, la ronda sale de su lista sin mensaje |
+| Quien respondía al vencer | Vence incompleta y el puesto sigue siendo suyo | "RONDA NO HECHA · Garita", el mismo aviso de hoy |
 | Guarda que recibe Garita | Hay una a medias | La ve en su lista con lo que falta |
 | Supervisor, monitoreo y administración | Vence incompleta | "Ronda incompleta · Garita", "Ronda de 2:00 PM a 2:30 PM · 1 de 3 puntos · faltan: Patio, Bodega · escanearon: Beto 1". Según el caso agrega "relevo: Pedro recibió 2:12 PM", "Josselyn apagó las rondas a las 2:10 PM" o "nadie tenía el puesto al vencer" |
 | Los mismos | El puesto quedó solo | En la historia de "Puesto sin guarda": "Ronda de 2:00 PM a 2:30 PM sin terminar: 1 de 3 puntos · faltan: Patio, Bodega" |
 | Los mismos | Después entran las lecturas que faltaban | En esa misma historia: "Escaneos completos recibidos 3:10 PM: por revisar" |
 
 ## Decidido por Claude
-Se le muestra a Isaac antes de fusionar. Las cinco primeras cambian el color o a quién le suena algo:
-- En un sitio con varios puestos que usaba una ronda única, ahora la ronda le suena al guarda del puesto que tenga los puntos, y no al último que entró. Hoy no hay ninguno.
-- Si Beto sigue en Garita sin haber entregado mientras Sahir la cubre, los avisos de la ronda les llegan a los dos, como hoy. Responde Sahir, también si se fue sin avisar.
-- No nace una ronda con el puesto solo, fuera de su horario, ni una que venza fuera de él.
-- "RONDA NO HECHA" le suena a quien respondía al vencer, si sigue en el puesto. Hoy le suena a quien lo tenga en ese momento.
-- Una ronda anotada en "Puesto sin guarda" no cuenta para "Dos rondas seguidas". Hoy sí cuenta la de quien se fue sin entregar.
+Se le muestra a Isaac antes de fusionar. Las cinco primeras cambian el color o a quién le suena algo; cada una dice de qué regla suya sale:
+- Ronda única que desaparece: le suena al guarda del puesto que tenga los puntos, y no al último que entró. "Las rondas pertenecen al puesto". Hoy no hay ningún sitio así.
+- Mientras Sahir cubre Garita, los avisos son solo de Sahir. Hoy les llegan a los dos. "1 puesto 1 guarda" y "Sí, mientras esté cubriendo".
+- No nace una ronda con el puesto solo, fuera de su horario, ni una que venza fuera de él. La ronda es del puesto, y fuera de su horario el puesto no genera alertas.
+- "RONDA NO HECHA" le suena a quien respondía, si el puesto sigue siendo suyo. Hoy le suena a quien lo tenga en ese momento. "Las rondas pertenecen al puesto": sin el puesto, ya no hay ronda que hacer.
+- Una ronda anotada en "Puesto sin guarda" no cuenta para "Dos rondas seguidas". Hoy sí cuenta la de quien se fue sin entregar. "Si el puesto quedó solo, va en esa alerta": ya avisó ahí.
 - Los puntos sin puesto no se reparten solos cuando hay varios puestos.
-- El nombre de quien apagó sale en la alerta. Si las encienden y apagan otra vez, vale la última.
+- Si encienden y apagan otra vez, en la alerta vale el nombre de quien apagó al último.
 
 ## Límites
+- Si Sahir deja de cubrir sin avisar y Beto sigue en Garita, la ronda sigue siendo de Sahir hasta que termine su estancia o alguien reciba el puesto. El supervisor se entera con la primera "Ronda no hecha", a nombre de Sahir. Las lecturas de Beto cuentan.
 - La estancia usa la hora en que el hecho entró a la base. Un relevo recibido sin señal figura con hora tardía; se corrige en el paso 2 del PR 224.
 - Si Beto se va caminando en los últimos minutos del plazo, la alerta del puesto tarda más que la de la ronda y salen las dos.
 - Una ronda vencida que espera al teléfono detiene las siguientes de ese puesto hasta 12 horas, como hoy, pero solo mientras nadie más lo reciba o lo cubra.
@@ -164,8 +170,8 @@ Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y
 | C5 | Un guion arma los órdenes de hasta tres hechos (recibir, entregar, cambiar de puesto, cerrar el turno, llegar y dejar de cubrir), antes y después de vencer. Siempre: responde uno solo, que tenía o cubría el puesto a esa hora; una sola alerta, salvo lo dicho en Límites; y preguntar más tarde contesta lo mismo | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C6 | Cierran "Puesto sin guarda" antes de juzgar la ronda: suena la de la ronda. Una anotada ahí y la siguiente de Juan incompleta: naranja. Dos que sonaron, con una anotada o cancelada en medio: roja; con una hecha en medio: naranja. Beto se va sin entregar y sus lecturas entran después de anotada: "por revisar" en la historia de "Puesto sin guarda", una vez, y la ronda sigue sin cerrarse como hecha | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C7 | Vence en espera por "Sin señales". Nadie llega: se juzga al volver el teléfono o a las 12 horas. Juan recibe, o Sahir llega a cubrir: se juzga en la vuelta siguiente a nombre de Beto, sin alargarse, y a quien llegó le nace la suya | `supabase/tests/la_ronda_es_del_puesto.sql` |
-| C8 | "RONDA NO HECHA" suena una vez a Beto si sigue; a nadie si entregó a las 2:31, si Pedro recibió después o si se anotó en "Puesto sin guarda". Apagan el módulo o el sitio: se cancela sin alerta, y no toca a otra empresa | `supabase/tests/la_ronda_es_del_puesto.sql` |
-| C9 | Sahir cubre: antes de su hora sigue siendo de Beto; se queda esperando; se va sin avisar con Beto ahí, y Beto la ve y la puede terminar | `supabase/tests/la_ronda_es_del_puesto.sql` |
+| C8 | "RONDA NO HECHA" suena una vez a Beto si el puesto sigue siendo suyo; a nadie si entregó a las 2:31, si Pedro recibió o Sahir empezó a cubrir después, o si se anotó en "Puesto sin guarda". Apagan el módulo o el sitio: se cancela sin alerta, y no toca a otra empresa | `supabase/tests/la_ronda_es_del_puesto.sql` |
+| C9 | Sahir cubre: antes de su hora sigue siendo de Beto; después, inicio, recordatorio y "RONDA NO HECHA" le suenan solo a Sahir, y solo Sahir la ve; Beto ve quién cubre y sus lecturas cuentan. Se queda esperando al relevo: sigue siendo de Sahir. Se va sin avisar con Beto ahí: a nombre de Sahir, hasta que alguien reciba. Nunca les suena a dos | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C10 | Eva con Portón y Garita: ve la que vence primero y después la otra; lo que lee cuenta en la que toca | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C11 | Nacer: puesto solo, fuera de horario o que cierra antes de vencer, no. Puesto de 24 horas sin turnos cargados, y guarda con más de 14 horas que aún lo tiene, sí | `supabase/tests/la_ronda_es_del_puesto.sql` |
 | C12 | Publicar: un solo puesto recibe los puntos; con varios quedan sin puesto y no se puede encender. Una única abierta se cancela con nota, también junto a la de un puesto. Las cerradas no cambian. Quitan Patio y queda Garita: hereda sus puntos. Quitan Patio y crean Piscina a la vez: no. Crean el primer puesto con puntos ya puestos: se puede encender. Encendidas con puntos sin puesto: se guarda el horario. La app vieja que manda `by_zone` en falso no revive la única | `supabase/tests/la_ronda_es_del_puesto.sql` |
