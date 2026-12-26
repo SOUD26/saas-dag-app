@@ -36,9 +36,9 @@ El 26 de diciembre, en tarjetas:
 **Supuesto, sin respuesta de Isaac:** de su regla se saca que la ronda de todo el sitio desaparece y que cada punto queda en un puesto. Se le dijo en el chat y no ha contestado. Antes de fusionar el código se le muestra el resultado.
 
 ## Cambio del contrato de rondas
-Pasa de v1.2 a v1.3 cuando esto se publique; hasta entonces vale la v1.2, que se conserva entera.
+El texto nuevo va en `contrato-rondas.md` con la marca "la app aún no lo cumple: PR 277", que se quita al publicar. La versión anterior se conserva entera en `contratos-anteriores/`. Lo que sale de que no haya ronda de todo el sitio va ahí como "sin confirmar", igual que aquí.
 
-| | Dice hoy (v1.2) | Dirá (v1.3) |
+| | Decía (v1.2) | Dirá |
 |---|---|---|
 | R1 | "La ronda es del PUESTO, no de la persona; nadie carga la culpa de otro (el detalle de la alerta dice quién escaneó qué y cuándo hubo relevo)." | Lo mismo, y: "Toda ronda es de un puesto; no hay ronda de todo el sitio. Responde quien lo tiene al vencer o, si alguien lo cubre, quien cubre." |
 | R8 | "Sitio sin zonas funciona exactamente igual que siempre (compatibilidad con APK viejos; no se quitan parámetros de funciones)." | "Un sitio de un solo puesto tiene una sola ronda, con todos sus puntos. Los APK viejos siguen funcionando; no se quitan parámetros de funciones." |
