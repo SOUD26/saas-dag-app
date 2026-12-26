@@ -2,6 +2,7 @@
 set client_min_messages = info; set track_functions = 'all';
 \o /dev/null
 -- La prueba de antes y después (casos C1, C4 a C13, C25 a C28, C37 y C38 de docs/disenos/que-hecho-es-una-alerta.md).
+-- Es también el caso C20 de docs/disenos/estancias-en-el-puesto.md: guardar quién está en cada puesto no cambia ni un renglón de aquí.
 -- Los mismos pasos corren en la base de hoy y en la del cambio, y se compara el resultado completo: alertas, historial,
 -- avisos sumados, veces que sonó, avisos al teléfono, fallas anotadas y lo que contestó cada función, también sus errores.
 -- Nada está escrito a mano: lo de hoy se guarda con supabase/tests/replica/guardar_hecho.sh, y cualquier renglón distinto es FALLA.
