@@ -187,8 +187,10 @@ Sin mala intención es mucho menos: a las 18:02 mandan a [Persona A] para las 18
 | Hasta cuándo es la promesa de un envío y si todavía vale: leerla | `private.cover_promise` (nueva) |
 | Subir de paso, hacer sonar y pasar a administración | `private.alert_climb` (nueva) |
 | De quién hereda el paso una alerta que nace, o si empieza de cero | `private.alert_problem` (nueva; lee el dato de `private.alert_kinds`). Se pregunta en un solo lugar, al nacer cada alerta, después de `private.alert_one_case`: una que ya se juntó no pregunta |
-| Si una alerta que nace o que se reabre espera a alguien: quién va, quién ya está en el puesto, o quién iba y no llegó | `private.alert_who_goes` (nueva; lo lee del envío y del puesto, con `private.post_on_way`, `private.post_guards` y `private.post_broken`). La llaman `private.alert_problem` y `public.case_reopen`; ninguna de las dos lo decide por su cuenta |
+| Si una alerta que nace o que se reabre espera a alguien o ya terminó: quién va, quién la resolvió, o quién iba y no llegó | `private.alert_who_goes` (nueva; lo lee de lo que pasó en el puesto, con `private.post_on_way` y `private.post_broken`, y le pregunta a las tres de abajo). La llaman `private.alert_problem` y `public.case_reopen`; ninguna de las dos lo decide por su cuenta |
 | Qué alertas resuelve alguien que cubre un puesto | `private.cover_ends` (nueva; la condición estaba escrita dentro de `private.cover_alerts`, que ahora le pregunta, igual que la de arriba) |
+| Qué alertas resuelve un guarda que inicia turno | `private.start_ends` (nueva; la condición estaba escrita dentro de `private.late_start_close`, que ahora le pregunta, igual que `private.alert_who_goes`) |
+| Qué alertas resuelve quien recibe o entrega un puesto | `private.handover_ends` (nueva; la condición estaba escrita dentro de `private.shift_end_close`, que ahora le pregunta, igual que `private.alert_who_goes`) |
 | Los minutos de un sitio | `public.set_site_alert_steps` |
 | A quién tiene que llamar una persona: "su supervisor", "la administración" o a nadie | `private.cover_off_who` (nueva). La usa la de abajo, y el 224 en sus propios mensajes |
 | Qué se le dice a quien ya no va o ya no cubre | `private.cover_off_text` (nueva). Hoy lo escriben por su cuenta `private.shift_cover_do`, `private.cover_release` y `private.cover_end_without_site`; pasan a preguntarle |
@@ -223,7 +225,7 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_arrival_tick` (
 - **Funciones nuevas que ayudan a las dueñas** (ninguna decide una regla):
   - De la escalera: `private.alert_next` y `private.alert_climbs_to` (cómo se llama el siguiente que puede oír, para los mensajes), `private.alert_first_people` (a quién se le cuenta que el guarda contestó, sin hacer sonar), `private.alert_nobody` (escribe en el caso que nadie puede oír), `private.alert_repeats` (si ya toca repetir), `private.alert_goes_straight` (lee `straight_to_admin`) y `private.alert_shift` (de qué turno es una alerta).
   - De la promesa: `private.alert_commit_write` (escribe a la persona y su hora; solo la llama la dueña), `private.commit_ask_text` y `private.commit_decides_text` (lo que lee quien decide y quien no puede decidir), `private.cover_moved` (si la vez ya se usó), `private.cover_decides`, `private.cover_next` y `private.step_of` (quién decide ahora, a quién le sonaría y de qué paso es una persona), `private.cover_at_tap` (de cuál de sus envíos habla un aviso guardado sin señal: el que estaba vigente cuando lo tocó) y `private.cover_failed_open` (abre "Dijo que cubría y no ha llegado").
-  - Del puesto: `private.post_closed_case` (la que cerró una persona con el puesto vacío, si nadie lo ha tenido desde entonces), `private.post_broken` (la última promesa rota de ese puesto) y `private.post_return_text` (por qué vuelve y quién la cerró).
+  - Del puesto: `private.post_closed_case` (la que cerró una persona con el puesto vacío, si nadie lo ha tenido desde entonces), `private.post_broken` (la última promesa rota de ese puesto), `private.post_return_text` (por qué vuelve y quién la cerró), `private.shift_at_post` (si un turno es de ese puesto; en un sitio sin puestos, o con uno solo, basta el sitio) y `private.post_empty_cases` (las alertas abiertas que ya dicen que ese puesto está solo; `private.post_empty_case`, que ya existe, da la primera).
   - `private.cover_off_notify`: manda el texto de `private.cover_off_text` por la clave de siempre.
   - De lo que lee la pantalla: `private.alert_card_who` (quién va, hasta qué hora, qué pidió y quién decide; no decide si la promesa vale, se lo pregunta a la dueña), `private.commit_can_wait` (si quien mira puede esperar a la misma persona o le toca a otro), `private.post_on_way_json` (quién va a cada puesto, para elegir a quién mandar), `private.alert_close_warning` (el aviso antes de cerrar) y `private.case_admin_only_text` (por qué solo la cierra el administrador).
   - Al reabrir: `private.alert_true_color` (de qué color es una alerta que se cerró pintada de amarillo cuando el compromiso pintaba).
@@ -237,7 +239,7 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_arrival_tick` (
 - **Leen la promesa por la misma puerta:** `private.guard_covering` y `public.my_cover_pending`. `private.cover_allowed` acepta mandar a alguien con la alerta cerrada y el puesto vacío. `private.shift_cover_do` deja además cambiar la hora de quien ya va en un turno de cobertura.
 - **`private.monitor_gap_tick`** pierde su lista de administradores: "Sin monitoreo" avisa por su fila.
 - **`private.alert_color`:** un pánico es rojo hasta que termina, lo atienda quien lo atienda.
-- **Reabrir un caso** deja la alerta diciendo lo que pasa en el puesto en ese momento, no lo que decía al cerrarla. La tabla completa, por tipo y por situación, está en "Reabrir un caso: la tabla completa". Todas sus filas las contesta `private.alert_who_goes`, la misma función que usa una alerta que nace; `public.case_reopen` escribe lo que ella diga y no agrega condiciones.
+- **Reabrir un caso** deja la alerta igual que si nunca se hubiera cerrado, pero con administración. La regla y las diferencias a propósito están en "Reabrir un caso: la regla y la tabla". Todo lo contesta `private.alert_who_goes`, la misma función que usa una alerta que nace; `public.case_reopen` escribe lo que ella diga y no agrega condiciones.
   - Para que nadie llegue ni cambie a quien va mientras se reabre, `public.case_reopen` toma antes el candado del sitio, en el orden de siempre: el sitio y después la alerta.
   - Un "voy en camino" o una llamada que no eran para cubrir el puesto se borran: esa persona contestó a la alerta que se cerró.
   - Si alguien va a cubrir y ya había pedido otra hora, la vez sigue usada.
@@ -252,6 +254,9 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_arrival_tick` (
 - **Color.** `severity` ya no se pinta de amarillo cuando alguien va: el amarillo se calcula al mostrarla (`private.alert_color`) y el servidor lo manda siempre en `public.alert_card`, también con el motor nuevo apagado, para que la app instalada lo pinte igual. Subirlo o cambiar el hecho es solo de `private.alert_fact` (PR 237), que avisa a `private.alert_climb`. Dejan de escribirlo `private.alert_one_case`, `private.duty_end`, `private.cover_link`, `private.cover_arrived_apply`, `private.cover_release`, `private.fault_to_decide` y `private.post_guard_back`.
 - **Siguen leyendo si está en administración, sin cambiar:** `private.alert_owner`, `private.alert_is_case`, `private.alert_cause_over`, `private.alert_needs_person`, `private.post_case_filled` y `public.supervisor_overview`. Lo que cambia es que solo `private.alert_climb` lo escribe.
 - **Preguntan a las dueñas:** `private.alert_notify`, `private.alert_ring`, `private.alert_status`, `private.alert_state`, `private.alert_overdue`, `private.cover_alerts`, `private.cover_fills_post`, `private.cover_arrived_apply`, `private.cover_release`, `private.fault_to_decide`, `private.post_empty_case`, `public.site_cover_open`, `public.alert_contacts`, `private.alert_group`, `private.alert_return_case`, `private.alert_return_settle`, `public.alert_respond`, `public.alert_arrive`, `public.alert_reply`, `public.case_escalate`, `public.cover_cant_arrive`, `public.case_reopen`, `private.photo_request_guard_msg`, `private.shift_cover_do`, `public.supervisors_status`, `public.sites_attention`, `public.alert_catalog`.
+- **Con qué papel actúa cada persona** lo decide la dueña del PR 269, ya publicado (`docs/disenos/sitios-al-cubrir-monitoreo.md`): `private.acting_role`, y `public.alert_view_role` cuando hay una alerta. Todo lo que este PR rehace le pregunta. De ahí sale quién puede decidir que se espere a quien va (`private.commit_can_wait`): un supervisor que cubre monitoreo decide como monitoreo en los sitios que no lleva, y como supervisor en los suyos. Ocho funciones dejan de leer el papel de la cuenta, porque ya no eligen a quién le suena. Dos nuevas lo leen, y no deciden qué puede hacer nadie:
+  - `private.step_people` arma la lista de a quién le suena cada paso: los supervisores del sitio, las cuentas de monitoreo y la administración, como hoy.
+  - `private.cover_off_who` escoge las palabras "su supervisor" o "la administración" según quién lee.
 - **Nueva para avisar:** `public.cover_delay`, el botón "Me atraso". Comprueba que quien toca es quien va y le pregunta a `private.alert_commit`. Preguntan también a esa dueña, en vez de contar por su cuenta: `private.post_on_way`, `private.cover_deadline` y `private.cover_link`.
 - **"Ya no vaya" con el botón para llamar.** Hoy es solo una notificación: si la persona la borra, en la app no queda nada. Donde estaba la franja "Va a cubrir" queda una tarjeta con el mismo texto, hasta que la cierre, la manden a otro puesto, reciba uno o pasen 12 horas. La lee `public.my_cover_off`, con el texto de `private.cover_off_text`. El botón es el "Llamar a mi supervisor" que el guarda ya tiene, con la misma forma de elegir: el primer supervisor de su sitio, de la lista que el teléfono guarda (sirve sin internet). Si su sitio no tiene supervisor, o no tiene teléfono anotado, el texto dice "Llame a la administración" y no sale el botón: hoy el guarda no ve teléfonos de la administración y este PR no se los abre. A un supervisor también le dice "la administración", como ya hace el PR 225. A un administrador que iba a cubrir no le dice que llame a nadie: lee quién lo cambió. Que la cerró queda en el envío (`public.shift_cover_eta`, columna `off_closed_at`), no en el teléfono: si entra con otro, no le vuelve a salir. La escribe `public.my_cover_off_close`, por la misma cola: sin señal la tarjeta se va de una vez y el dato sale después; dos veces vale una. Un envío sin hora no tiene hoy renglón en esa tabla: la columna `eta` pasa a poder ir vacía. El 224 usa esta tarjeta.
 - **Nueva para leer:** `public.site_alert_steps`, los minutos del sitio y de dónde salen.
@@ -336,27 +341,38 @@ No cambian: "Abrir caso", "Pasar al administrador", cerrar con falta, reabrir, c
 | Administrador | En la ficha del sitio | "Roja: suena al supervisor de inmediato, a monitoreo a los 8 min y a usted a los 18." |
 | Administrador | Pone 4 o 61 | "El supervisor debe tener entre 5 y 60 minutos antes de que suba." En el paso de monitoreo: "Monitoreo debe tener entre 5 y 60 minutos antes de que suba." (los números salen de la fila) |
 
-## Reabrir un caso: la tabla completa
+## Reabrir un caso: la regla y la tabla
 
-Un caso reabierto lo tiene la administración y lo cierra solo ella, como hoy. Si nadie lo lleva, les suena a los tres (supervisor, monitoreo y administración): una roja cada 5 minutos y una naranja cada hora, contando desde la última vez que sonó. Una roja que sonó hace 5 minutos o más suena en el primer minuto de reabierta.
+**La regla: una alerta reabierta queda igual que si nunca se hubiera cerrado, pero con administración.** Si lo que la termina ya ocurrió, antes o después de cerrarla, no suena y queda por decidir. Si no ha ocurrido y alguien va a cubrir ese puesto a tiempo, dice quién y espera callada hasta su hora. Si no, les suena a los tres (supervisor, monitoreo y administración): una roja cada 5 minutos y una naranja cada hora, contando desde la última vez que sonó. La cierra solo administración, como hoy.
 
-Solo espera callada la alerta que esa ida resuelve. Lo dice `private.cover_ends`, igual que cuando la alerta está abierta. Que alguien vaya a cubrir el puesto no resuelve un incidente ni un teléfono callado.
+**Las filas salen de las funciones que cierran una alerta abierta, una por cada una.** Lo que decide un inicio de turno o una entrega está en una sola función, y la leen la abierta y la reabierta. En la llegada de quien cubre, `private.cover_ends` decide a qué alertas se enlaza el envío y cuáles resuelve la reabierta; `private.cover_fills_post` y `private.cover_release`, que no cambian de regla, cierran las del puesto y las enlazadas a ese envío. Que den lo mismo lo comprueba C124.
 
-| Al reabrirla | Pánico | Incidente, ronda no hecha, "Sin señales", "Fuera del puesto", sin ubicación y "El relevo no llegó" | "Puesto sin guarda", "No ha iniciado su turno" y "Dijo que cubría y no ha llegado" |
+| Lo que pasó desde que nació la alerta | Quién lo dice al reabrir | Quién cierra la abierta | Qué lee administración en la reabierta |
 |---|---|---|---|
-| Nadie va | No suena; queda en administración, como hoy | Suena a los tres | Suena a los tres |
-| Alguien va a cubrir ese puesto, a tiempo | No suena | Suena a los tres, y no dice que alguien va | Dice quién va y a qué hora. Callada hasta esa hora; si no llega, suena a los tres |
-| Antes de cerrarla alguien le dijo "voy en camino" | No suena | Se borra: suena a los tres | En "No ha iniciado su turno" se borra. A las otras dos no se les puede decir "voy" sin cubrir el puesto: el sistema dice qué tocar. Suena a los tres |
-| Quien iba ya llegó, antes o después de cerrarla | No suena | Suena a los tres | No suena: dice quién está y queda por decidir |
-| Quien iba llegó y además recibió el puesto | No suena | Suena a los tres | No suena: queda por decidir |
-| Llegó y recibió el guarda que faltaba | No suena | Suena a los tres | No suena: queda por decidir |
-| Su guarda salió y volvió sin recibir otra vez | No suena | Suena a los tres | "Puesto sin guarda" no suena: queda por decidir |
-| A quien iba se le pasó la hora | No suena | Suena a los tres | Suena a los tres y dice quién no llegó |
-| Hay otra alerta abierta en el mismo puesto | No suena | Suena a los tres: cada una por la suya | Suena a los tres: cada una por la suya |
+| Quien iba a cubrir marcó "Llegué" | `private.cover_ends` | `private.cover_arrived_apply` y `private.cover_fills_post` | "[Persona A] llegó a cubrir. Falta decidir si fue falta." |
+| Un guarda relevó al supervisor o al administrador que cubría o venía | `private.cover_ends` | `private.cover_release` | "[Persona B] relevó a [Persona A]. Falta decidir si fue falta." |
+| Alguien recibió el puesto, o lo entregó quien lo tenía sin entregar | `private.handover_ends` | `private.shift_end_close` | "[Persona A] recibió el puesto. Falta decidir si fue falta." (o "entregó el puesto") |
+| El guarda que faltaba inició turno | `private.start_ends` | `private.late_start_close` | "[Persona A] inició turno. Falta decidir si fue falta." |
+| El guarda salió y volvió sin recibir otra vez | `private.post_empty_check` | `private.post_guard_back` | Lo de siempre: volvió y falta decidir |
+| Faltaba un guarda y ya están todos | La cuenta de `private.post_short_tick`, que no cambia | La misma | "[Persona A] completó el puesto. Falta decidir si fue falta." |
 
-- **"El relevo no llegó" va en la columna del medio** porque el puesto no está vacío: el guarda anterior sigue ahí. Reabierta hace lo mismo que si nunca se hubiera cerrado: hoy tampoco se apaga cuando alguien recibe, y eso no cambia en este PR.
-- **"Queda por decidir"** es lo de siempre: a administración le llega "Puesto cubierto, falta por decidir" y ella dice si hubo falta.
+- **Un sitio puede no tener puestos.** Ahí la alerta y el turno se buscan por el sitio (`private.shift_at_post`), igual al ver quién va, quién llegó y quién no cumplió.
+- **Si la alerta dice que el puesto está vacío, sigue vacío y ninguna otra alerta abierta lo dice, suena**, aunque alguien haya llegado antes: quien llegó se fue. Si otra ya lo dice, suena esa sola, como cuando nunca se cerró.
+- **Turno cancelado o terminado y puesto apagado:** igual que abierta.
+- **"El relevo no llegó"** no se apaga cuando alguien recibe, ni abierta ni reabierta: hoy es así y no cambia en este PR.
+- **"Queda por decidir"** es lo de siempre: a administración le llega "Puesto cubierto, falta por decidir" y ella dice si hubo falta. Una reabierta nunca se cierra sola.
 - **El pánico** no cambia: reabierto no le suena a nadie, medido hoy y con el cambio.
+
+**Se comprueba comparando, no con una lista escrita a mano.** La prueba C124 hace cada situación dos veces, con la alerta cerrada y reabierta y sin cerrarla nunca, y compara qué dice y a quién le suena. Son 15 tipos de alerta, en un puesto con guarda, en uno solo, en uno que espera a su guarda y en un sitio sin puestos, contra 23 cosas que pueden pasar, antes de cerrarla, después o a medias. Corrida entera sobre lo ya publicado, con el PR 269: 1.254 situaciones, 801 que la app deja hacer, y solo salen distintas las de esta tabla. Cualquier diferencia que no esté en esta tabla la pone en rojo, y una de esta tabla que deje de verse, también:
+
+| Sale distinta a propósito | Sin cerrar | Reabierta | Por qué |
+|---|---|---|---|
+| Alguien le había dicho "voy en camino" sin ir a cubrir | Espera hasta su hora | Suena a los tres | Esa persona contestó a la alerta que se cerró |
+| "Falta un guarda en el puesto", y se fue también el que estaba | Se cierra: ya suena la del puesto vacío | Suenan las dos | Más vale de más: el puesto está vacío. Ese tipo desaparece con el PR 224 |
+| "No ha iniciado su turno": se cierra, quien iba a cubrir no llega, y el guarda inicia turno sin recibir el puesto | Se había convertido en la del puesto vacío, y suena | No suena y queda por decidir | Con ella cerrada, la del puesto vacío nació aparte: suena esa |
+| "Relevo sin decisión" con el guarda anterior todavía ahí; quien llegó a cubrir se fue | Sigue diciendo que el puesto está vacío, como hoy | No suena y queda por decidir | El puesto no está vacío |
+
+En ninguna de las cuatro queda un puesto vacío sin que suene una alerta.
 
 ## Tocar una alerta no choca con quien guarda algo en ella
 
@@ -402,7 +418,7 @@ Es una falla de la base publicada, y viaja aquí porque este PR rehace 15 de las
 - `private.shift_end_close` es la tercera que escribe en `alert_merged`, sobre casos que ya tiene tomados. No hay más.
 - **Contra quien cierra el caso a mano** (`public.case_close`, que también lo toma) vale lo mismo: o lo juntado entra antes y quien cierra lo ve en el historial, o el caso ya se cerró y el aviso nace solo.
 - **La espera que queda es correcta y es la de hoy:** quien recibe, cierra o sube espera al reloj que en ese instante le está juntando un aviso a ese mismo caso.
-- **Una segunda alerta en la misma acción.** `private.alert_one_case` corre al nacer una y toma otra, y por eso queda anotada como `segunda` en la lista del guion de candados. No se cruza: la que nace todavía no la ve nadie, así que nadie puede tenerla y esperar por la otra.
+- **Una segunda alerta en la misma acción.** `private.alert_one_case` corre al nacer una y toma otra, y por eso queda anotada como `segunda` en la lista del guion de candados. No se cruza: la que nace todavía no la ve nadie, así que nadie puede tenerla y esperar por la otra. `public.case_reopen` también: toma el sitio, la alerta y después puede tocar otra de ese puesto, porque pregunta si sigue vacío. La prueba por parejas la cruza con cada una de las demás acciones y ninguna se traba (`supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh`).
 
 **La vigilan dos pruebas** en `supabase/tests/una_regla_un_dueno.sql`: nadie toma una alerta con `for update`, sin excepciones (C309); y si una columna es parte de un índice único completo, la tabla tiene otras que apuntan a ella y alguna función cambia esa columna, sale roja y la nombra (C305), con dos anotadas y su motivo: `alerts.source_id` en `public.report_rejected_op` y `patrol_points.code` en `public.patrol_regenerate_code`.
 
@@ -410,14 +426,14 @@ Es una falla de la base publicada, y viaja aquí porque este PR rehace 15 de las
 
 ## Publicar con gente adentro
 
-Tres migraciones seguidas en el mismo PR (`docs/contrato-y-revision.md` §10). Cada una entra entera o no entra.
+Cuatro migraciones seguidas en el mismo PR (`docs/contrato-y-revision.md` §10). Cada una entra entera o no entra.
 
 | Migración | Qué hace | Con qué regla suena después |
 |---|---|---|
-| 1. `20261226020700_alertas_lo_que_se_agrega.sql` | Solo agrega: columnas vacías o con su valor de fábrica, valores permitidos de más, y el índice del número. No cambia ninguna función | La de hoy, entera |
-| 2. `20261226020900_una_alerta_no_se_calla_gratis.sql` | Pasa a decidir con la escalera: filas, funciones, un solo reloj, y las alertas abiertas puestas en su paso sin volver a avisar. No borra nada que use el texto viejo | La escalera, entera |
-| 3. `20261226021300_alertas_lo_viejo_se_borra.sql` | Borra lo viejo, y desde ella nadie llama a lo que solo servía para el cambio | La escalera |
-| 4. `20261226021700_alertas_fin_de_la_publicacion.sql` | Espera y borra dos funciones: las que solo servían para el cambio | La escalera |
+| 1. `20261226070700_alertas_lo_que_se_agrega.sql` | Solo agrega: columnas vacías o con su valor de fábrica, valores permitidos de más, y el índice del número. No cambia ninguna función | La de hoy, entera |
+| 2. `20261226070900_una_alerta_no_se_calla_gratis.sql` | Pasa a decidir con la escalera: filas, funciones, un solo reloj, y las alertas abiertas puestas en su paso sin volver a avisar. No borra nada que use el texto viejo | La escalera, entera |
+| 3. `20261226071300_alertas_lo_viejo_se_borra.sql` | Borra lo viejo, y desde ella nadie llama a lo que solo servía para el cambio | La escalera |
+| 4. `20261226071700_alertas_fin_de_la_publicacion.sql` | Espera y borra dos funciones: las que solo servían para el cambio | La escalera |
 
 **Por qué cuatro y no las dos del §10.** La segunda del §10 exige y borra a la vez, y eso sirve cuando lo borrado no lo llama nadie más. Aquí no: una función que se quedó esperando mientras la segunda se publicaba sigue con su texto viejo, pero cada función que llama después ya es la nueva. Si esa misma migración borra las que el texto viejo llama, la acción falla a la mitad. Medido con una sola migración: un guarda toca "No puedo tomar la foto", le dice que quedó, y no le suena a nadie. Con el borrado aparte, detrás de otra espera, cuando se borra ya no queda nadie que lo llame.
 
@@ -608,8 +624,11 @@ Las demás acciones, el resto del pánico, el registro rechazado y el teléfono 
 | C121 | Quien iba no llegó, la cierran y la reabren: suena y sigue diciendo quién no llegó | `supabase/tests/escalera_reabrir.sql` |
 | C122 | Un "voy en camino" que no es de cubrir se borra al reabrir | `supabase/tests/escalera_reabrir.sql` |
 | C123 | Lo mismo que C114 con "No ha iniciado su turno", que no es de puesto vacío: dice quién va en su lugar | `supabase/tests/escalera_reabrir.sql` |
-| C124 | La tabla de "Reabrir un caso" entera: diez tipos de alerta contra nueve situaciones, 90 filas. En cada una, qué dice la alerta, a quién le suena y en qué minuto; las calladas se miran 65 minutos | `supabase/tests/escalera_reabrir_tabla.sql` |
+| C124 | Cada tipo de alerta, en cada lugar y con lo que puede pasar en el puesto: reabierta dice lo mismo y les suena a los mismos que sin cerrarla nunca. En cada PR corre una muestra de 86 situaciones; con `-v todo=1` van todas | `supabase/tests/escalera_reabrir_tabla.sql` |
 | C125 | El guarda salió del sitio y su puesto quedó sin guarda; la cierran, vuelve sin recibir otra vez y la reabren: no suena y queda por decidir | `supabase/tests/escalera_reabrir.sql` |
+| C126 | Un pánico reabierto queda en administración y no le suena a nadie en 65 minutos, como hoy | `supabase/tests/escalera_reabrir.sql` |
+| C127 | El caso reabierto dice quién lo resolvió y cómo: "llegó a cubrir", "recibió el puesto", "inició turno" o relevó a quien cubría | `supabase/tests/escalera_reabrir.sql` |
+| C128 | Un supervisor cubre monitoreo y la alerta está en el paso de monitoreo: en un sitio que no lleva puede decidir que se espere a quien va, y calla; en uno suyo no le alcanza, como a cualquier supervisor | `supabase/tests/escalera_mensajes.sql` |
 | C301 | Un reloj anota algo en una alerta y después la toca, y en medio el administrador toca "Abrir caso": ningún error, el reloj termina y el administrador lee el número que quedó guardado | `supabase/tests/dos_conexiones/abrir_caso_a_la_vez.sh` |
 | C302 | Alguien está guardando una nota en la alerta (3 segundos) y el administrador toca "Abrir caso": el número sale en menos de 0,6 segundos y la nota queda | `supabase/tests/dos_conexiones/abrir_caso_a_la_vez.sh` |
 | C303 | Dos alertas de la misma empresa con el mismo número: la base no lo deja | `supabase/tests/numero_de_caso.sql` |
