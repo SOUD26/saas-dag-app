@@ -50,7 +50,12 @@ class AppNavBar extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-          child: SizedBox(
+          // En pantalla ancha la barra no se estira de lado a lado: queda centrada.
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: SizedBox(
             height: cell,
             child: Stack(
               clipBehavior: Clip.none, // la sombra de la barra no se corta
@@ -88,6 +93,8 @@ class AppNavBar extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
             ),
           ),
         ),

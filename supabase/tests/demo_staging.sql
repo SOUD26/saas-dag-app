@@ -58,6 +58,7 @@ declare
     "face_templates": {"embedding": "{0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1}"},
     "patrol_rounds": {"expires_at": "infinity"},
     "photo_tasks": {"expires_at": "infinity"},
+    "site_alert_timing": {"kind": "roja"},
     "site_emergency_numbers": {"phone": "110"}}';
   -- Tablas que se pueden consultar y no tienen company_id: qué columna dice de quién es la fila y de qué tabla sale ese id.
   -- Los catálogos son iguales para todos.
@@ -66,6 +67,7 @@ declare
     "company_summary": ["id", "companies"],
     "post_handover_items": ["handover_id", "post_handovers"],
     "notice_reads": ["notice_id", "site_notices"],
+    "site_alert_timing": ["site_id", "sites"],
     "alert_staff_reads": ["alert_id", "alerts"]}';
   catalogos constant text[] := array['countries', 'modules', 'permissions'];
   u record;

@@ -1,6 +1,7 @@
 -- Prueba: estado único de la alerta en sombra. Se mueve la alerta con las acciones reales (responder, llegar, reloj,
 -- cerrar) y se comprueba que el estado y el color derivados dicen lo correcto en cada paso.
 -- Corre como cada rol y se deshace al final. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid(); adm uuid := gen_random_uuid();
@@ -37,7 +38,7 @@ begin
   select private.alert_state(a), private.alert_color(a) into st, col from public.alerts a where id = a1;
   r := r || ' | E2 "Voy en camino": en_camino y amarillo: ' || case when st = 'en_camino' and col = 'yellow' then 'ok' else 'FALLA ' || st || '/' || col end;
   select private.alert_state(a), private.alert_color(a) into st, col from public.alerts a where id = a3;
-  r := r || ' | E3 "Entendido" (tomada) cuenta como en_camino: ' || case when st = 'en_camino' and col = 'yellow' then 'ok' else 'FALLA ' || st || '/' || col end;
+  r := r || ' | E3 "Entendido" no la toma: sigue abierta y con su color: ' || case when st = 'abierta' and col = 'orange' then 'ok' else 'FALLA ' || st || '/' || col end;
 
   set local role authenticated;
   perform public.alert_arrive(a1, 14.6, -90.5);
@@ -50,7 +51,7 @@ begin
   perform public.alert_respond(a2, 'on_way', null, now() + interval '20 minutes');
   reset role;
   update public.alerts set attend_eta = now() - interval '5 minutes' where id = a2;
-  perform private.attend_tick();
+  perform private.alert_ladder_tick();
   select private.alert_state(a), private.alert_color(a), private.alert_overdue(a) into st, col, od from public.alerts a where id = a2;
   r := r || ' | E5 reloj vencido: abierta, vencida y roja: ' || case when st = 'abierta' and col = 'red' and od then 'ok' else 'FALLA ' || st || '/' || col || '/' || od::text end;
 

@@ -81,9 +81,9 @@ class _MonitorSettingsCardState extends State<MonitorSettingsCard> {
       if (mounted) toast(context, required ? 'Monitoreo 24/7 exigido' : 'Monitoreo no exigido');
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

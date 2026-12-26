@@ -1,22 +1,24 @@
 -- "Todavía no se guarda": el aviso de un registro que el servidor no logra guardar y el teléfono sigue intentando (PR 218).
 -- Abre a los 10 min (lo decide el teléfono), se cierra solo si entra, pasa a ser rechazo si no se acepta. Un rechazo no se cierra por ahí.
 -- Se deshace sola (termina con raise exception INFORME).
+\ir replica/con_telefono.sql
 create function pg_temp.t(r text, que text, ok boolean) returns text language sql as $f$ select r || E'\n' || que || ': ' || case when ok then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$ select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true) $f$;
 create function pg_temp.abierta(p uuid) returns boolean language sql as $f$ select private.relief_case_open(a) from public.alerts a where a.id = p $f$;
 
 do $$
 declare
-  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); ana uuid := gen_random_uuid(); beto uuid := gen_random_uuid(); u uuid;
+  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); ana uuid := gen_random_uuid(); beto uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); u uuid;
   op uuid := gen_random_uuid(); op2 uuid := gen_random_uuid(); op3 uuid := gen_random_uuid(); op4 uuid := gen_random_uuid();
   a1 uuid; a2 uuid; x public.alerts%rowtype; r text := ''; n int;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Aviso');
-  foreach u in array array[ana, beto] loop
+  foreach u in array array[ana, beto, adm] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (u, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', u || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, username) values (ana, co, 'guard', 'Ana', 'avisoa'), (beto, co, 'guard', 'Beto', 'avisob');
+  insert into public.profiles (id, company_id, role, full_name, email) values (adm, co, 'company_admin', 'Admin Aviso', adm || '@prueba.invalid');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio', 14.6, -90.5, 100);
   insert into public.guard_sites (guard_id, site_id, company_id) values (ana, s, co), (beto, s, co);
   perform pg_temp.como(ana);
@@ -26,8 +28,7 @@ begin
   select * into x from public.alerts where id = a1;
   r := pg_temp.t(r, 'A1 abre una sola, naranja, y dice que se sigue intentando', a1 = a2 and x.severity = 'orange'
                  and x.title = 'Todavía no se guarda: Novedad de Ana' and x.detail like '%lo sigue intentando%');
-  update public.alerts set created_at = now() - interval '3 hours' where id = a1;
-  perform private.case_escalate_tick();
+  perform pg_temp.nadie_atiende(a1);
   select * into x from public.alerts where id = a1;
   r := pg_temp.t(r, 'A2 mientras no entra, sube como cualquier naranja', x.case_state = 'escalated');
   perform pg_temp.como(beto);

@@ -160,6 +160,7 @@ void main() {
         'lib/panic/emergency_calls.dart': (1, 'pánico: usa los números guardados en el teléfono'),
         'lib/push/push_status.dart': (1, 'estado de los avisos de este teléfono: su propia franja dice "No se pudo revisar"'),
         'lib/push/push.dart': (1, 'avisos del teléfono'),
+        'lib/screens/supervisor/cover_off_card.dart': (1, 'queda lo último que se supo; la pantalla que la lleva ya dice que no cargó'),
         'lib/screens/sites/site_survey_page.dart': (1, 'solo guarda; las respuestas llegan de la ficha ya cargada'),
         'lib/screens/condo/client_home.dart': (1, condo),
         'lib/screens/condo/client_novelties.dart': (1, condo),

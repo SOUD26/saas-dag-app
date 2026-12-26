@@ -10,6 +10,10 @@ begin
   insert into public.profiles (id, company_id, role, full_name, username, email)
   values (v, p_co, p_rol::public.app_role, p_nombre, case when p_rol = 'guard' then 'cr' || left(replace(v::text, '-', ''), 14) end,
           case when p_rol <> 'guard' then v || '@prueba.invalid' end);
+  if p_rol <> 'guard' then  -- con su teléfono: sin nadie que oiga, las alertas no tienen a quién sonar
+    insert into auth.sessions (id, user_id) values (v, v);
+    insert into public.device_tokens (user_id, company_id, token, session_id) values (v, p_co, 'ficha-' || v, v);
+  end if;
   return v;
 end $$;
 create function cruces.soy(p uuid) returns void language sql as
@@ -139,6 +143,9 @@ begin
       end if;
       perform set_config('session_replication_role', 'origin', true);
     end if;
+    if p_pareja ~ '^cierra_caso:' then  -- ya la tiene la administración: aunque llegue alguien, la decide y la cierra ella
+      perform private.alert_climb(a.id, 'directo') from public.alerts a where a.site_id = c.s and a.post_id = c.p1 and a.case_state <> 'closed';
+    end if;
     if p_pareja ~ '^numera' then  -- la alerta de Garita, abierta y sin número; y otra del mismo puesto que nació después
       perform set_config('session_replication_role', 'replica', true);
       update public.alerts set case_no = null, case_state = 'open', escalated_at = null, escalated_name = null, escalated_auto = false, guard_id = c.titular where company_id = v_co and site_id = c.s and case_state <> 'closed';
@@ -172,10 +179,14 @@ begin
 end $$;
 -- Quién toca cada puerta (nulo = un reloj del servidor).
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
-  select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'latido', 'panico_suelto') then c.beto
+  select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'atrasa', 'cierra_aviso', 'latido', 'panico_suelto') then c.beto
               when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro', 'inicia_tarde') then c.nuevo when p = 'marca' then c.sup
               when p in ('entrega', 'rota') then c.ana when p in ('relojes', 'reloj_fuera', 'libera') then null else c.adm end $$;
 -- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
+-- El envío de Beto a Garita: él no puede leer shift_events, la app se lo da en public.my_cover_off.
+create function cruces.envio(c cruces.caso) returns uuid language sql security definer as $$
+  select e.id from public.shift_events e where e.shift_id = c.sh and e.event = 'covered' and e.covered_by = c.beto order by e.happened_at desc limit 1
+$$;
 create function cruces.caso_abierto(c cruces.caso, p_cerrado boolean default false) returns uuid language sql security definer as $$
   select a.id from public.alerts a where a.site_id = c.s and (a.post_id = case when p_cerrado then c.p2 else c.p1 end or a.post_id is null)
      and a.title = case when p_cerrado then 'Caso cerrado' else 'Puesto sin guarda' end order by a.detail = 'otra' desc, a.created_at limit 1 $$;
@@ -207,6 +218,8 @@ begin
         p_eta => now() + interval '10 minutes', p_post => c.p1, p_replace => true);
     when 'llega' then perform public.shift_cover_arrive(c.sh, 14.6, -90.5);
     when 'no_llega' then perform public.cover_cant_arrive(c.sh, 'averia');
+    when 'atrasa' then perform public.cover_delay(gen_random_uuid(), c.sh, now() + interval '20 minutes', 'Hay tráfico');
+    when 'cierra_aviso' then perform public.my_cover_off_close(cruces.envio(c));
     when 'recibe' then perform public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb);
     when 'entrega' then perform public.record_handover(gen_random_uuid(), c.p2, 'delivery', '[]'::jsonb);
     when 'rota' then perform public.rotate_post(gen_random_uuid(), c.p2, '[]'::jsonb, c.p1, '[]'::jsonb);
@@ -244,7 +257,7 @@ begin
     when 'abre_caso' then perform public.alert_case_open(cruces.caso_abierto(c));
     when 'reabre_caso' then perform public.case_reopen(cruces.caso_abierto(c, true), 'prueba de cruces');
     when 'relojes' then
-      perform private.temp_assign_tick(); perform private.cover_alert_tick(); perform private.cover_arrival_tick();
+      perform private.temp_assign_tick(); perform private.alert_ladder_tick(); perform private.cover_arrival_tick();
       perform private.relief_tick(); perform private.shift_end_tick();
   end case;
 end $$;

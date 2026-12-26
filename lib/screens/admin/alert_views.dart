@@ -11,6 +11,7 @@ import '../../theme.dart';
 import '../../util/time_text.dart';
 import '../../widgets/app_sheet.dart';
 import '../../widgets/load_state.dart';
+import '../sites/alert_attend.dart' show TakePhase;
 import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
@@ -120,10 +121,8 @@ class AlertTile extends StatelessWidget {
                         ].join(' · '),
                         style: const TextStyle(color: AppColors.muted, fontSize: 13),
                       ),
-                      if (a.coverState == 'en_camino')
-                        Text(
-                            'En camino: ${a.coverName ?? 'alguien'}${a.coverEta == null ? '' : ' · llega ${coverHm(a.coverEta)}'}',
-                            style: const TextStyle(color: AppColors.ink, fontSize: 13, fontWeight: FontWeight.w700)),
+                      if (a.take != null)
+                        Text(a.take!.line, style: const TextStyle(color: AppColors.ink, fontSize: 13, fontWeight: FontWeight.w700)),
                       if (a.repeatCount > 0)
                         Text('Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'}',
                             style: const TextStyle(color: AppColors.danger, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -175,17 +174,17 @@ bool _autoByNobody(AAlert a) => a.escalatedAuto && a.ret?.needsPerson != true;
 ({String label, Color color, String hint}) _say(AAlert a, AlertCard card, {required bool escalated}) {
   final level = card.level(a.severity);
   final color = sevColor(level);
-  final head = coverHeadline(a.coverState, a.coverEta);
-  if (a.motor == null && head != null) return head; // motor apagado: la regla de siempre
+  final take = a.take;
+  if (a.motor == null && take != null) return (label: take.label, color: take.color, hint: take.line); // motor apagado: la regla de siempre
   switch (card.group(severity: a.severity, escalated: escalated)) {
     case AlertGroup.backAlone:
       return (label: 'Volvió sola', color: color, hint: 'La señal ya volvió. No sigue subiendo mientras el guarda contesta.');
     case AlertGroup.toDecide:
       return (label: 'Por decidir', color: color, hint: kDecideHint);
     case AlertGroup.inProgress:
-      return (label: head?.label ?? 'En curso', color: color, hint: head?.hint ?? 'Alguien ya la atiende.');
+      return (label: take?.label ?? 'En curso', color: color, hint: take?.line ?? 'Alguien ya la atiende.');
     case AlertGroup.actNow:
-      if (a.coverState == 'tarde' && head != null) return (label: head.label, color: color, hint: head.hint);
+      if (take != null && !take.valid && take.phase != TakePhase.covered) return (label: take.label, color: color, hint: take.line);
       if (escalated) return (label: 'Urgente', color: AppColors.danger, hint: 'Te la pasaron: actuar ya.');
       return (label: sevLabel(level), color: color, hint: sevHint(level));
     case AlertGroup.today:
@@ -248,15 +247,9 @@ class _AlertRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                       ),
-                      if (a.pending && a.coverState == 'cubierto')
-                        Text('Cubierto: ${a.coverName ?? 'alguien'} llegó al sitio · falta decidir el resultado',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: AppColors.ink, fontSize: 12.5, fontWeight: FontWeight.w700)),
-                      if (a.pending && a.coverState == 'en_camino')
-                        Text(
-                            'En camino: ${a.coverName ?? 'alguien'}${a.coverEta == null ? '' : ' · llega ${coverHm(a.coverEta)}'}',
-                            maxLines: 1,
+                      if (a.take != null)
+                        Text(a.take!.line,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: AppColors.ink, fontSize: 12.5, fontWeight: FontWeight.w700)),
                     ]),
@@ -749,9 +742,8 @@ class _AlertSheetState extends State<_AlertSheet> {
           const SizedBox(height: 4),
           if (_ret == null) Text(hint, style: TextStyle(color: color, fontWeight: FontWeight.w600)) else AlertReturnCard(info: _ret!),
           const SizedBox(height: 12),
-          if (a.coverState != null && a.reviewedAt == null && a.caseState != 'closed')
-            CoverNowBlock(
-                alertId: a.id, state: a.coverState!, name: a.coverName, since: a.coverSince, eta: a.coverEta),
+          if (a.take != null && !closed)
+            CoverNowBlock(alertId: a.id, take: a.take!, sender: a.sentBy, shiftId: a.coverShift, onChanged: () => widget.reload()),
           if (isIdle) ...[
             _row('Supervisor', d.guardName(a.relatedGuardId)),
           ] else ...[
@@ -786,7 +778,7 @@ class _AlertSheetState extends State<_AlertSheet> {
           if (postEmpty && a.reviewedAt == null) ...[
             const SizedBox(height: 14),
             ReliefContacts(
-                coverState: a.coverState,
+                covering: a.take != null && a.take!.covered,
                 alertId: a.id, title: title, site: d.siteName(a.siteId), onChanged: () => widget.reload()),
           ],
           if (alertAboutPerson(guardId: a.guardId, source: a.source)) ...[

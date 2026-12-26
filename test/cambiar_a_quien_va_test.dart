@@ -10,6 +10,7 @@ import 'package:saas_dag_app/screens/supervisor/shift_cover.dart' show CoverSave
 import 'package:saas_dag_app/theme.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/quien_va.dart';
 import 'support/layout_check.dart';
 
 /// Con alguien EN CAMINO a un puesto no se ofrece cubrirlo: sale "Cambiar a quien va", que pide confirmar con el nombre
@@ -36,13 +37,12 @@ void main() {
         'case_state': 'open',
         'response_kind': null,
         'resolved_at': null,
-        'cover_state': null,
         'sites': {'name': 'Casa'},
         // Lo que contesta la base: a este hecho le falta un guarda.
         'alert_card': const {'needs_cover': true},
         ...mas,
       };
-  Map<String, dynamic> enCamino() => roja({'cover_state': 'en_camino', 'cover_name': 'Pedro', 'severity': 'yellow'});
+  Map<String, dynamic> enCamino() => conQuienVa(roja(), 'va', name: 'Pedro');
   const pedro = {'user_id': 'u-pedro', 'name': 'Pedro', 'sent_name': 'Sahir', 'mine': false, 'can_replace': true};
 
   Future<void> settle(WidgetTester t) async {
@@ -100,12 +100,12 @@ void main() {
     expect(alertOffersReplace(enCamino(), 'admin'), isTrue);
     expect(alertOffersReplace(enCamino(), 'monitor'), isTrue, reason: 'el servidor le dice si puede; si no, le explica por qué');
     expect(alertOffersReplace(roja(), 'supervisor'), isFalse, reason: 'nadie va: se ofrece cubrir, no cambiar');
-    expect(alertOffersReplace(roja({'cover_state': 'tarde'}), 'supervisor'), isFalse, reason: 'no llegó: se ofrece cubrir otra vez');
-    expect(alertOffersReplace(roja({'cover_state': 'cubierto'}), 'supervisor'), isFalse);
-    expect(alertOffersReplace(roja({'cover_state': 'en_camino', 'case_state': 'closed'}), 'supervisor'), isFalse);
+    expect(alertOffersReplace(conQuienVa(roja(), 'tarde'), 'supervisor'), isFalse, reason: 'no llegó: se ofrece cubrir otra vez');
+    expect(alertOffersReplace(conQuienVa(roja(), 'cubierto'), 'supervisor'), isFalse);
+    expect(alertOffersReplace(conQuienVa(roja({'case_state': 'closed'}), 'va'), 'supervisor'), isFalse);
     // Nunca las dos a la vez.
-    for (final st in [null, 'en_camino', 'tarde', 'cubierto']) {
-      final a = roja({'cover_state': st});
+    for (final st in [null, 'va', 'tarde', 'cubierto']) {
+      final a = conQuienVa(roja(), st);
       expect(alertOffersCover(a, 'supervisor') && alertOffersReplace(a, 'supervisor'), isFalse);
     }
   });
@@ -117,7 +117,7 @@ void main() {
       await pantalla(t, SiteAlertsCard(testRows: [enCamino()]), size: size);
       await t.tap(find.textContaining('Puesto sin guarda').first);
       await t.pumpAndSettle();
-      expect(find.textContaining('Pedro ya va en camino'), findsOneWidget);
+      expect(find.textContaining('Pedro va en camino a cubrir el puesto'), findsOneWidget);
       expect(find.text('Voy a cubrir'), findsNothing);
       expect(find.text('Mandar a alguien'), findsNothing);
       expect(find.widgetWithText(OutlinedButton, 'Cambiar a quien va'), findsOneWidget);
@@ -328,7 +328,7 @@ void main() {
 
   group('"No puedo llegar"', () {
     setUp(() async {
-      CantArriveOutbox.resetForTest();
+      CoverOutbox.resetForTest();
       SharedPreferences.setMockInitialValues({});
     });
 
@@ -360,7 +360,7 @@ void main() {
         expect(find.text('Avisado'), findsOneWidget);
         await t.tap(find.text('Entendido'));
         await settle(t);
-        expect(CantArriveOutbox.waiting.value, isEmpty);
+        expect(CoverOutbox.waiting.value, isEmpty);
       });
     }
 
@@ -394,7 +394,7 @@ void main() {
       expect(find.text('Guardado, sin señal'), findsOneWidget);
       await t.tap(find.text('Entendido'));
       await settle(t);
-      expect(CantArriveOutbox.waiting.value, {'t9'});
+      expect(CoverOutbox.waiting.value, {'cant:t9'});
       expect(find.text('No puedo llegar'), findsNothing, reason: 'no se le pide otra vez: su aviso está guardado');
       expect(find.textContaining('sale solo al volver la señal'), findsOneWidget);
       expect(narrowTexts(t), isEmpty);
@@ -402,11 +402,11 @@ void main() {
       // Vuelve la señal.
       FakeSupabase.allDown = null;
       FakeSupabase.answers['rpc/cover_cant_arrive'] = {'ok': true};
-      final refused = await t.runAsync(CantArriveOutbox.flush);
+      final refused = await t.runAsync(CoverOutbox.flush);
       await settle(t);
       expect(refused, isEmpty);
       expect((FakeSupabase.sent['rpc/cover_cant_arrive'] as Map?)?['p_reason'], 'emergencia');
-      expect(CantArriveOutbox.waiting.value, isEmpty);
+      expect(CoverOutbox.waiting.value, isEmpty);
     });
 
     testWidgets('si el servidor no lo acepta, se le dice por qué y no queda esperando', (t) async {
@@ -421,7 +421,7 @@ void main() {
       expect(find.textContaining('Usted ya marcó su llegada'), findsOneWidget);
       await t.tap(find.text('Entendido'));
       await settle(t);
-      expect(CantArriveOutbox.waiting.value, isEmpty);
+      expect(CoverOutbox.waiting.value, isEmpty);
     });
   });
 }

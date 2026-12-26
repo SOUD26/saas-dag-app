@@ -260,7 +260,7 @@ class TestAlarmButton extends StatelessWidget {
             title: const Text('Probar alarma'),
             content: const Text(
               'La sirena sonará fuerte en este teléfono durante 10 segundos y se abrirá la pantalla roja. '
-              'Toca "SOLO CALLAR ESTE TELÉFONO" para callarla. Para probarla con el teléfono bloqueado: bloquéalo en esos 10 segundos.',
+              'Toque "SOLO CALLAR ESTE TELÉFONO" para callarla. Para probarla con el teléfono bloqueado: bloquéelo en esos 10 segundos.',
               style: TextStyle(fontSize: 16),
             ),
             actions: [

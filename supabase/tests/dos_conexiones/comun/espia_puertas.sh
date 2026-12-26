@@ -46,5 +46,8 @@ for v in record register; do for q in se_va manda; do m "$q:r5$v"
   x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C"
   if [ $v = record ]; then o inicia_$q c.titular "select public.record_verification(gen_random_uuid(), c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now())"
   else o inicia_vieja_$q c.titular "select public.register_verification(c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null)"; fi; done; done
+# 7. Le quitan el sitio a la supervisora que va en camino: su ida termina y la alerta vuelve a sonar. Por las dos fichas.
+m manda:quita_sup1; o quita_sup1_va c.sup2 "select public.shift_cover(c.sh, c.sup2, null, 'voy', $eta, true)"; o quita_sup_sitio c.adm "select public.set_site_supervisors(c.s, array[c.sup])"
+m manda:quita_sup2; o quita_sup2_va c.sup2 "select public.shift_cover(c.sh, c.sup2, null, 'voy', $eta, true)"; o quita_sup_persona c.adm "select public.set_supervisor_sites(c.sup2, '{}'::uuid[])"
 # 6. El reloj completo quita un permiso vencido.
 m estricto:relojes:r6; o reloj_reglas "" "select private.shift_rules_tick()"
