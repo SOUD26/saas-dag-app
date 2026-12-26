@@ -83,9 +83,15 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         current = this
         PanicAlarm.ensureChannels(this)
-        GuardNotice.ensureChannel(this)
+        AlertSound.ensureChannels(this)
         RoundAlarm.ensureChannel(this)
         GuardNotice.capture(intent)
+    }
+
+    /** Ya tiene la app a la vista: la roja o la naranja que suena se calla y su aviso se queda en la barra. */
+    override fun onResume() {
+        super.onResume()
+        AlertSound.silence(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -104,6 +110,8 @@ class MainActivity : FlutterActivity() {
                 "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
                 "takeNotice" -> result.success(GuardNotice.take())
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
+                // Se abrió esa alerta en la app: su aviso sale de la barra y deja de sonar.
+                "alertSeen" -> { AlertSound.seen(this, call.argument<String>("id") ?: ""); result.success(true) }
                 "stopRoundAlarm" -> { RoundAlarm.stop(this); result.success(true) }
                 "manufacturer" -> result.success(Build.MANUFACTURER.lowercase())
                 // Nombre legible del teléfono ("Xiaomi Redmi Note 12"): la administración ve en cuál recibe avisos cada quien.
@@ -319,6 +327,13 @@ class MainActivity : FlutterActivity() {
                 "openMiuiPerms" -> result.success(openMiuiPerms())
                 "testAlarm" -> {
                     PanicAlarm.show(this, mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono"))
+                    result.success(true)
+                }
+                // Oír el sonido de un color en este teléfono: el mismo camino de una alerta real, sin tocar la base.
+                "testSound" -> {
+                    GuardNotice.show(this, mapOf(
+                        "key" to "prueba_sonido", "title" to "PRUEBA: ${call.argument<String>("title") ?: ""}",
+                        "body" to "Es solo una prueba de sonido. No hay ninguna alerta.", "sev" to (call.argument<String>("sev") ?: "")))
                     result.success(true)
                 }
                 else -> result.notImplemented()

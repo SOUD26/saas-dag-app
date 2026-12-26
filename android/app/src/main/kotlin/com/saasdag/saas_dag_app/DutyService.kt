@@ -17,9 +17,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Servicio de turno activo. Mientras el guarda está de turno muestra la notificación fija "Turno activo en Sitio X"
@@ -54,7 +51,10 @@ class DutyService : Service() {
     private var shutdownOn = false
 
     /** Lo que cambia en el teléfono avisa al momento, aunque la app esté cerrada: no espera a la vuelta de 3 min. */
-    private val watch = PhoneWatch(this) { beatNow() }
+    private val watch = PhoneWatch(this) {
+        refreshNotification() // la notificación fija lo dice ya, sin esperar a que salga el latido
+        beatNow()
+    }
 
     /** Pidieron un latido inmediato que todavía no empieza. Se toca solo con [clock]. */
     private var again = false
@@ -101,7 +101,7 @@ class DutyService : Service() {
         wanted = true
         val site = intent?.getStringExtra(EXTRA_SITE) ?: BeatStore.site(this)
         ensureChannel(this)
-        if (!enterForeground(buildNotification(this, site, BeatStore.lastStoredAt(this)))) {
+        if (!enterForeground(DutyNotice.build(this, site, BeatStore.lastStoredAt(this)))) {
             // Android no deja arrancarlo ahora (por ejemplo, sin permiso de notificaciones). La alarma de guardia
             // lo vuelve a intentar y, mientras tanto, manda ella el latido.
             armWatchdog(this)
@@ -233,7 +233,7 @@ class DutyService : Service() {
     private fun refreshNotification() {
         try {
             getSystemService(NotificationManager::class.java)
-                ?.notify(NOTIF_ID, buildNotification(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
+                ?.notify(NOTIF_ID, DutyNotice.build(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
         } catch (_: Exception) {
         }
     }
@@ -272,38 +272,6 @@ class DutyService : Service() {
                     setShowBadge(false)
                 }
             )
-        }
-
-        fun buildNotification(context: Context, site: String, lastStoredAt: Long): Notification {
-            val open = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            val pi = PendingIntent.getActivity(
-                context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
-            }
-            // Dice la verdad: cuándo fue el último reporte que el servidor recibió, no un "todo bien" fijo.
-            val text = when {
-                BeatStore.authBad(context) -> "Abra la app: hay que volver a entrar para seguir reportando."
-                lastStoredAt > 0 -> "Último reporte: " +
-                    SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.getDefault())
-                        .format(Date(lastStoredAt)) + ". Toque para abrir."
-                else -> "SaaS-DAG está al pendiente. Toque para abrir."
-            }
-            return b.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Turno activo en $site")
-                .setContentText(text)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(pi)
-                .build()
         }
 
         /** Enciende (o deja encendido) el servicio. false = Android no dejó arrancarlo ahora. */
