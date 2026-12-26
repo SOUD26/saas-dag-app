@@ -18,9 +18,9 @@ import subprocess
 import sys
 
 sys.setrecursionlimit(20000)
-PASO = {"al final": -1, "primero": 0, "sitio": 1, "candado": 2, "puesto": 3, "turnos": 4, "foto": 4, "foto suelta": 4, "alerta": 6, "numeracion": 7}
+PASO = {"al final": -1, "primero": 0, "persona": 0, "sitio": 1, "candado": 2, "puesto": 3, "turnos": 4, "foto": 4, "foto suelta": 4, "alerta": 6, "numeracion": 7}
 # Dueñas: lo único que toma cada candado. (tipo que queda tomado, posición del dato "esperar" o None)
-DUENAS = {"private.site_rows_lock": (["sitio"], None), "private.cover_lock": (["candado", "puesto"], 1),
+DUENAS = {"private.post_person_lock": (["persona"], None), "private.site_rows_lock": (["sitio"], None), "private.cover_lock": (["candado", "puesto"], 1),
           "private.sites_lock": (["candado", "puesto"], None), "private.posts_lock": (["puesto"], 1), "private.shift_write_lock": (["turnos"], None),
           "private.next_case_no": (["numeracion"], 1)}
 VIGILADAS = {"alerts", "shifts", "shift_events", "shift_coverages", "shift_cover_eta", "post_handovers", "post_holder_ends", "site_posts", "sites", "guard_sites", "supervisor_sites", "guard_temp_assignments"}

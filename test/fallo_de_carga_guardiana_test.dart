@@ -115,6 +115,7 @@ void main() {
         'lib/modules.dart': (1, 'copia guardada en el teléfono'),
         'lib/errors/error_reporter.dart': (2, 'el reporte de un fallo no puede causar otro'),
         'lib/alerts/alert_live.dart': (3, 'conexión en vivo: la cubre el sondeo; el contador conserva lo último'),
+        'lib/alerts/case_watch.dart': (2, 'sin respuesta: unas líneas después se anota en el LoadState de la pieza o de la parte'),
         'lib/screens/login_screen.dart': (2, 'entrada'),
         'lib/widgets/phone.dart': (2, 'reglas de teléfono del país: quedan las de Guatemala; no es un dato que se muestre'),
         'lib/screens/supervisor/site_board.dart': (1, 'null = sin confirmar: markUnsure'),
@@ -124,7 +125,6 @@ void main() {
         'lib/screens/admin/staff_file.dart': (1, 'borrar la foto vieja'),
         'lib/screens/admin/phones_card.dart': (1, 'lo dice la tarjeta de teléfonos, que lee lo mismo'),
         'lib/screens/super/super_home.dart': (1, 'lo anota en su LoadState después'),
-        'lib/screens/sites/alert_chat.dart': (4, 'conexión en vivo (la cubre el sondeo), marcar visto y ruta alterna de la foto'),
         'lib/screens/sites/novelties.dart': (1, 'marcar visto'),
         'lib/screens/sites/patrol.dart': (1, 'miniatura: donde falta se escribe "Foto: —"'),
         'lib/screens/sites/photo_request.dart': (1, 'miniatura: el estado de cada pedido se muestra igual'),
@@ -143,13 +143,14 @@ void main() {
     );
   });
 
+  // `CaseView` (lib/alerts/case_watch.dart) trae el suyo: lo principal del caso y cada parte.
   test('Toda pantalla que lee del servidor lleva su LoadState', () {
     check(
       {
         for (final e in sources.entries)
           if (e.value.contains('extends State<') &&
               RegExp(r'supabase\s*\.\s*(rpc|from)\(').hasMatch(e.value) &&
-              !RegExp(r'\bLoad(State|Gate|Scope)\b').hasMatch(e.value))
+              !RegExp(r'\b(Load(State|Gate|Scope)|CaseView)\b').hasMatch(e.value))
             e.key: ['lee sin LoadState'],
       },
       const {

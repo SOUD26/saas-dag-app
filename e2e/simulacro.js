@@ -95,6 +95,18 @@ const cuenta = (txt, re) => (txt.match(re) || []).length;
 
 // Mira la pantalla de alguien hasta que aparezca lo que debe verse. El administrador y monitoreo
 // se actualizan con el botón "Actualizar": si todavía no está, se vuelve a tocar y se mira otra vez.
+// La conversación baja sola al último mensaje y la tarjeta de quién va puede quedar arriba, fuera de la vista: primero se exige el
+// mensaje nuevo a la vista y después se sube a leer la tarjeta, como haría la persona. Si entra otro mensaje, vuelve a bajar: se sube otra vez.
+async function verEnConversacion(p, mensaje, tarjeta, { timeout }) {
+  const fin = Date.now() + timeout;
+  await ui.see(p, mensaje, { timeout });
+  for (;;) {
+    await p.page.mouse.move(550, 400);
+    await p.page.mouse.wheel(0, -4000);
+    const queda = fin - Date.now();
+    try { return await ui.see(p, tarjeta, { timeout: Math.max(1500, Math.min(5000, queda)) }); } catch (e) { if (queda <= 0) throw e; }
+  }
+}
 async function verRefrescando(p, re, { timeout = 75000 } = {}) {
   const fin = Date.now() + timeout;
   let ultimo = '';
@@ -301,7 +313,8 @@ async function escribir(p, textoNota) {
     }
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
-    await ui.see(sup, sinConversacion ? /No llegó a la hora: PRUEBA Supervisor/ : /PRUEBA Supervisor iba a cubrir y no llegó/, { timeout: 40000 });
+    if (sinConversacion) await ui.see(sup, /No llegó a la hora: PRUEBA Supervisor/, { timeout: 40000 });
+    else await verEnConversacion(sup, /PRUEBA Supervisor iba a llegar a [^.]* y no llegó/, /PRUEBA Supervisor iba a cubrir y no llegó/, { timeout: 40000 });
     // Exige el caso con su número y que ya NO diga "En camino": con la tarjeta vieja no alcanza.
     const tarjeta = new RegExp(`#${vencida.case_no} · ${TITULO}`);
     await verRefrescando(adm, (t) => tarjeta.test(t) && /No llegó a la hora: PRUEBA Supervisor/.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
@@ -314,7 +327,8 @@ async function escribir(p, textoNota) {
 
   await paso('5. El supervisor entra al sitio y su llegada se marca sola (GPS): el administrador lo ve', [adm, sup, mon], async () => {
     await ubicar(sup, SITE_GEO);
-    await ui.see(sup, sinConversacion ? /Está cubriendo [^.]*PRUEBA Sitio B/ : /Cubierto: PRUEBA Supervisor ya está en el puesto/, { timeout: 90000 });
+    if (sinConversacion) await ui.see(sup, /Está cubriendo [^.]*PRUEBA Sitio B/, { timeout: 90000 });
+    else await verEnConversacion(sup, /Cubierto: PRUEBA Supervisor llegó al sitio/, /Cubierto: PRUEBA Supervisor ya está en el puesto/, { timeout: 90000 });
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
     await verRefrescando(adm, /Cubierto: PRUEBA Supervisor/);
