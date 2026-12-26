@@ -59,7 +59,7 @@ class PartesRecorridos extends PartesPanel {
   List<Widget> alQuitar(SitioVista s) {
     final ultimo = x.borrador.ultimoQuitado!;
     return [
-      Text(ultimo.nuevo ? 'Quitó ${ultimo.nombre}.' : '${ultimo.nombre}: se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse.', style: kChico.copyWith(color: kTinta)),
+      Text(ultimo.nuevo ? 'Quitó ${ultimo.nombre}.' : '${ultimo.nombre}: al guardar, ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía. Su historial queda.', style: kChico.copyWith(color: kTinta)),
       if (x.recorrido.isEmpty && x.ajustes.encendidas)
         Padding(
           padding: const EdgeInsets.only(top: 6),
