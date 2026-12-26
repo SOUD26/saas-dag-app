@@ -27,7 +27,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 - Si a esta hora el puesto ya no pide guarda: `private.post_off_hours`
 - Si por eso esta alerta no suena: `private.alert_off_hours`
 - Que nadie puede oír la alerta: `private.alert_nobody`
-- Si la app vuelve a encender el servicio de turno que no está corriendo: `GuardBeat` en `lib/screens/guard/guard_beat.dart`
+- Si el teléfono del guarda enciende el servicio de turno: `GuardBeat` en `lib/screens/guard/guard_beat.dart`
 
 ## Cómo decide
 **Sonido.** `AlertSoundRule.of(kind, sev)` da el tono, y con el estado del teléfono dice cómo sale:
@@ -81,17 +81,34 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 
 **Fuera de horario.** `post_off_hours` es la condición que hoy está escrita dos veces, en `alert_hold` y en `alert_commit`; las dos le preguntan. `alert_off_hours` le suma que la alerta sea de puesto vacío, como ya hace `alert_hold`; la usan `alert_hold` y la tarjeta. Mismo resultado que hoy.
 
-**Turno que ya no existe** (`GuardBeat`). Quién está de turno lo dice el servidor, y en el teléfono la sesión del guarda (`GuardSession.reports`), que lo copia. Cuando el servicio se apaga porque el servidor lo dijo (`DutyService.endedByServer`), lo deja anotado (`BeatStore`) y `beatStatus` lo cuenta como `ended`. Con esa marca, `GuardBeat` no enciende nada ni manda ubicación con su copia: primero relee el turno (`GuardSession.refresh`, que ya es quien lo compara con la cola).
+**Turno que ya no existe** (`GuardBeat`). Si hay turno lo dice el servidor; la sesión del guarda (`GuardSession.reports`) es una copia. Cuando el servicio se apaga porque el servidor dijo que ya no hay turno (`DutyService.endedByServer`), el teléfono anota la hora (`BeatStore`), y `beatStatus` la cuenta como `endedAt`. Es la marca.
+
+En el teléfono del guarda solo `GuardBeat.start` enciende el servicio. Pasan por ella las tres puertas: abrir la app o cambiar la sesión (`_syncDutyService`), la vuelta de 45 segundos (`tick`) y el cambio del GPS (`sendNow`). Si responde que no, tampoco sale ubicación.
+
+| La marca | Qué hace |
+|---|---|
+| No hay: Android lo cerró, o nunca corrió | Enciende enseguida, como hoy |
+| Hay, y el puesto se recibió después de ella (`store.dutySince`) | Enciende: es otro turno |
+| Hay, y el turno es de antes, o va en camino a cubrir | Relee el turno en ese momento. Enciende solo si pudo compararlo y el turno sigue |
+
+Encender borra la marca; es lo único que la borra. Que la app apague el servicio no la borra.
+
+**Cómo se sabe que releyó.** `GuardSession.refresh` responde sí o no: sí, solo si llegó la respuesta del servidor y se comparó con la copia (`_adoptServerDuty`). La comparación pasa a hacerse apenas llega la respuesta, antes de leer conversaciones, faltas y listas del relevo; así, si una de esas falla, el turno ya quedó comparado. Responde no si falló antes, y también si el servidor no tiene turno pero no se pudo leer por qué (`duty_ended_unknown`), porque ahí la copia se queda sin decidir. No se usan `lastRefresh` ni `online`, ni se comparan horas: cuenta solo la relectura que pidió `GuardBeat.start` después de ver la marca.
+
 - Ya no hay turno: queda apagado y el guarda lee por qué, como hoy al abrir la app.
-- El turno sigue (se inició sin señal y su registro acababa de salir): se enciende otra vez.
-- No pudo releer (sin señal): no decide; pregunta de nuevo a los 45 segundos.
-Encender el servicio, o que la app lo apague al entregar, borra la marca. Sin la marca (Android lo cerró) se enciende enseguida, como hoy. El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de cada vuelta.
+- El turno sigue (se inició sin señal y su registro acababa de salir): se enciende.
+- Sin señal: no decide; pregunta de nuevo en la vuelta siguiente.
+
+El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de cada vuelta.
+
+**El teléfono que ya no es el del turno no lleva marca, a propósito.** Ahí el servidor también apaga el servicio y la app lo vuelve a encender. Pero esos latidos son los que pasan el turno: `private.duty_phone_check` lo pasa a este teléfono solo si el otro calló y este reporta dentro del sitio, y `guard_phone_claim` no sirve porque no dice dónde está. Si este se queda callado y el otro se rompe, el guarda ya no puede seguir su turno aquí y suena "Sin señales". El guarda ve hoy, y seguirá viendo, la pantalla "Está de turno en otro teléfono", y la notificación fija que se va y vuelve cada pocos minutos. Lo que está mal ahí es que se apague y lo que dice la notificación, no que siga preguntando: es otra regla y va en otro PR.
 
 ## Qué se borra
 - El canal "SOS sin confirmar" (`CHANNEL_LOUD`) de `PanicTrackService.kt`
 - La elección de texto dentro de `DutyService.kt`
 - El desvío de `patrol_alarm` y el canal dentro de `GuardNotice.kt`
 - La condición de horario escrita dentro de `private.alert_hold` y de `private.alert_commit`
+- El encendido del servicio dentro de `lib/screens/guard/guard_home.dart`
 - La exención de `lib/screens/sites/case_panel.dart` en `test/trato_de_usted_guardiana_test.dart`
 
 ## Qué más cambia
@@ -101,7 +118,9 @@ Encender el servicio, o que la app lo apague al entregar, borra la marca. Sin la
 - `private.alert_kind_card`: agrega `since` (la hora del hecho).
 - `private.alert_card_who`: agrega `off_hours` (no suena por el horario) y deja de repetir "nadie la atendió a tiempo" cuando no hay nota guardada.
 - `GuardNotice.kt`, `MainActivity.kt`, `PanicTrackService.kt` y `PanicTrackRule.kt`: preguntan el sonido a su dueña.
-- `BeatStore.kt`, `DutyService.kt` y `MainActivity.kt`: guardan y cuentan que al servicio lo apagó el servidor.
+- `BeatStore.kt`, `DutyService.kt` y `MainActivity.kt`: guardan y cuentan a qué hora el servidor apagó el servicio por no haber turno.
+- `guard_session.dart`: `refresh` compara el turno apenas llega y responde si lo comparó.
+- `guard_home.dart`: `_syncDutyService` le pide a `GuardBeat` que encienda.
 - Pantallas `case_rings.dart`, `case_panel.dart`, `alert_chat.dart`, `site_alerts_card.dart`, `alert_views.dart`, `admin_data.dart`, `alert_card.dart`, `close_duty.dart` y `native_alarm.dart`: textos, hora, orden y quitar el aviso al abrir la alerta.
 
 **Publicación con gente adentro.** Una sola migración: agrega una columna vacía y reescribe funciones con la misma firma. Una función vieja que siga corriendo no lee la columna; una nueva la lee vacía y usa `created_at`. Lo ya abierto no se toca: su hora y su nota quedan como están, y desde ahí se escribe lo nuevo. Una alerta abierta que nadie puede oír puede recibir la nota nueva una vez, porque su texto cambió.
@@ -109,7 +128,7 @@ Encender el servicio, o que la app lo apague al entregar, borra la marca. Sin la
 ## Qué no entra
 - Que la naranja deje de repetirse cada hora a la administración: es `private.alert_repeats`, cambia cuándo suena y las reglas base (punto 18) dicen que se queda igual hasta que Isaac conteste.
 - El canal de respaldo de la sirena, que guarda el sonido por número de recurso: va en otro PR.
-- El turno que está en otro teléfono: el que ya no es suyo se comporta como hoy.
+- La notificación fija en el teléfono que ya no es el del turno: el porqué está al final de "Turno que ya no existe".
 - El sonido de la página web, y la vibración del compañero en un pánico: no son de estas pruebas.
 
 ## Decidido por Claude
@@ -162,9 +181,14 @@ Se le muestra a Isaac antes de fusionar.
 | C34 | Quien iba a un puesto que ya no pide guarda: `alert_commit` deja de esperarlo, como hoy | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C35 | Pasan a la administración una roja o una naranja sin atender: el aviso lleva su color. Con alguien en camino, o un pánico: sin color. Las personas son las mismas | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C36 | El servidor apagó el servicio y al releer ya no hay turno: no se enciende otra vez ni sale ubicación, ni en la vuelta de 45 segundos ni al cambiar el GPS | `test/turno_cerrado_no_vuelve_test.dart` |
-| C37 | El servidor lo apagó y al releer el turno sigue: se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
-| C38 | El servidor lo apagó y no hay señal para releer: no se enciende; a la vuelta siguiente pregunta otra vez | `test/turno_cerrado_no_vuelve_test.dart` |
+| C37 | El servidor lo apagó y al releer el turno sigue (su registro estaba en la cola): se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
+| C38 | El servidor lo apagó y no hay señal para releer: no se enciende; en la vuelta siguiente pregunta otra vez | `test/turno_cerrado_no_vuelve_test.dart` |
 | C39 | Android cerró el servicio, sin la marca: se enciende enseguida, sin releer | `test/turno_cerrado_no_vuelve_test.dart` |
-| C40 | La marca queda al apagarlo el servidor, sobrevive a que Android cierre la app, y se borra al empezar otro turno o al entregar | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
+| C40 | La marca queda con su hora al apagarlo el servidor, sobrevive a que Android cierre la app y a que la app apague el servicio, y se borra al encender | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
+| C41 | Con la marca puesta, Android cerró la app y el guarda la abre sin señal: no se enciende y la marca sigue. Vuelve la señal y ya no hay turno: tampoco | `test/turno_cerrado_no_vuelve_test.dart` |
+| C42 | Con la marca puesta, recibe un puesto después, sin señal: es otro turno y se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
+| C43 | Llega la respuesta sin turno y falla la lista del relevo: el turno ya quedó comparado y no se enciende. Si no se pudo leer por qué terminó: no decide y no se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
+| C44 | Lo apagó porque el turno está en otro teléfono: no queda marca y sigue preguntando, para poder recibir el turno | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
+| C45 | Solo `guard_beat.dart` (guarda) y `cover_beat.dart` (quien cubre) llaman a encender el servicio | `test/turno_cerrado_no_vuelve_test.dart` |
 
 Falta ver en el Redmi: los sonidos, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.
