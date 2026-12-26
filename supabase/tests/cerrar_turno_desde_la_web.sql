@@ -74,7 +74,7 @@ begin
     pg_temp.fails(format('select public.duty_close_by_admin(%L, %L)', ra, '    '), '22023')
     and pg_temp.fails(format('select public.duty_close_by_admin(%L, null)', ra), '22023'));
   reset role;
-  r := pg_temp.t(r, 'P3 los intentos rechazados no cambiaron nada', not exists (select 1 from public.post_stays where guard_id = a and ended_at is not null));
+  r := pg_temp.t(r, 'P3 los intentos rechazados no cambiaron nada', not exists (select 1 from public.post_holder_ends where guard_id = a));
 
   -- ===== Se fue: su teléfono reportó por última vez fuera del sitio =====
   perform pg_temp.como(a);
@@ -96,7 +96,7 @@ begin
     not exists (select 1 from private.post_guards(garita)) and not exists (select 1 from private.post_holders(s) h where h.guard_id = a)
     and private.guard_duty_now(a) is null and private.site_on_duty(s) = '[]'::jsonb);
   r := pg_temp.t(r, 'C3 historial del puesto: motivo, quién, hora y último reporte',
-    exists (select 1 from public.post_stays x where x.reception_id = ra and x.reason = 'admin_closed' and x.by_guard_id = adm
+    exists (select 1 from public.post_holder_ends x where x.reception_id = ra and x.reason = 'admin_closed' and x.by_guard_id = adm
             and x.note like 'Cerrado por admin: Se fue sin entregar (Admin Cierre, %Último reporte de su teléfono: %, fuera del sitio'));
   r := pg_temp.t(r, 'C4 historial del turno: terminado a mano, con quién y motivo; no es una entrega del guarda',
     private.shift_state(sha) ->> 'delivered_at' is not null and private.shift_state(sha) ->> 'state' <> 'en_puesto'
@@ -161,7 +161,7 @@ begin
   j := public.duty_close_by_admin(rb, 'Se fue sin entregar');
   reset role;
   r := pg_temp.t(r, 'L3 entregó mientras el administrador escribía: no se toca nada y se le dice',
-    not (j ->> 'closed')::boolean and not exists (select 1 from public.post_stays x where x.reception_id = rb and x.reason = 'admin_closed'));
+    not (j ->> 'closed')::boolean and not exists (select 1 from public.post_holder_ends x where x.reception_id = rb));
 
   -- ===== Puesto de 2 y queda otro =====
   perform pg_temp.acta(b, entrada, 'reception');

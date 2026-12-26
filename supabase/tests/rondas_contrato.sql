@@ -47,7 +47,8 @@ begin
     (c, co, s2, 'Piscina', 'CONTRATOPUNTO0003', 1), (d, co, s2, 'Parqueo', 'CONTRATOPUNTO0004', 2);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po, 'reception', '[]'::jsonb);
-  update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
+  perform public.record_handover(gen_random_uuid(), po2, 'reception', '[]'::jsonb);
+  update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g;
 
   -- ===== R7: un sitio nuevo viene sin rondas =====
   perform pg_temp.como(adm);
@@ -194,11 +195,6 @@ begin
   perform pg_temp.como(adm);
   perform public.save_patrol_settings(s2, '{"enabled": true, "method": "photo", "every_minutes": 30, "window_minutes": 10, "client_view": "summary"}');
   update public.patrol_settings set enabled_at = now() - interval '2 hours' where site_id = s2;
-  -- Pasa al otro sitio: una persona, un puesto.
-  perform pg_temp.como(g);
-  perform public.record_handover(gen_random_uuid(), po2, 'reception', '[]'::jsonb);
-  reset role;
-  update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
   perform private.patrol_schedule(s2);
   x := pg_temp.abierta(s2);
   perform pg_temp.como(g);

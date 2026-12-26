@@ -44,7 +44,7 @@ begin
     insert into public.site_posts (id, company_id, site_id, name) values (garita, co, s, 'Garita'), (porton, co, s, 'Portón');
     perform pg_temp.como(ana); perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
     perform pg_temp.como(beto); perform public.record_handover(gen_random_uuid(), porton, 'reception', '[]'::jsonb);
-    update public.post_handovers set created_at = now() - interval '2 hours', happened_at = now() - interval '2 hours' where site_id = s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
+    update public.post_handovers set created_at = now() - interval '2 hours', happened_at = now() - interval '2 hours' where site_id = s;
 
     if k.al_reves then
       j1 := pg_temp.cambia(gen_random_uuid(), beto, porton, garita, k.hace_beto);
@@ -52,7 +52,7 @@ begin
     else
       j1 := pg_temp.cambia(gen_random_uuid(), ana, garita, porton, k.hace_ana);
       -- El aviso atrasado: entre uno y otro, Ana ya lleva 20 min en el puesto nuevo.
-      if k.n = 5 then update public.post_handovers set created_at = created_at - interval '20 minutes', happened_at = happened_at - interval '20 minutes' where site_id = s; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null; end if;
+      if k.n = 5 then update public.post_handovers set created_at = created_at - interval '20 minutes', happened_at = happened_at - interval '20 minutes' where site_id = s; end if;
       j2 := pg_temp.cambia(id2, beto, porton, garita, case when k.n = 5 then 18 else k.hace_beto end);
     end if;
     r := pg_temp.t(r, k.n || 'a ' || k.que || ': el servidor acepta los dos' || coalesce(' [' || coalesce(j1 ->> 'error', j2 ->> 'error') || ']', ''),

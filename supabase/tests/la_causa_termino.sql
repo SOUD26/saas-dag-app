@@ -260,7 +260,7 @@ begin
   n := private.presence_tick();
   r := pg_temp.t(r, 'F8 y al vencer el plazo sube igual como "el guarda no responde"',
     exists (select 1 from public.push_outbox o where o.user_id = sup and o.title like '%El guarda no responde%' and o.dedupe_key like 'alert_ring:' || al || '%'));
-  delete from public.post_handovers where actor_id = g and kind = 'delivery'; update public.post_stays set ended_at = null, reason = null where guard_id = g;
+  delete from public.post_handovers where actor_id = g and kind = 'delivery';
   delete from public.guard_beats where guard_id = g and power is not null;   -- G: nunca mandó el dato
 
   -- ===== G. App anterior (no manda su dato): congelada, sin pregunta, se cierra al reportar con regularidad =====

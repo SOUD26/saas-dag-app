@@ -1108,11 +1108,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (stuck) {
       await showDone(context,
           title: 'No se aceptó el cambio',
-          sub: moveRefusedText(
-              from: '${from['name']}',
-              to: '${to['name']}',
-              has: s.dutyPost == null ? null : '${s.dutyPost!['name']}',
-              why: s.store.rejected.where((o) => o.id == id).firstOrNull?.error),
+          sub: s.dutyPost == null
+              ? 'Ya no tiene ${from['name']} y tampoco tiene ${to['name']}. Avise a su supervisor.'
+              : 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${s.dutyPost!['name']}. Avise a su supervisor.',
           color: gRed,
           icon: Icons.error_rounded);
     } else if (res == null) {

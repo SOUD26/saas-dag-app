@@ -51,8 +51,8 @@ begin
   update public.alerts set created_at = created_at - d, closed_at = closed_at - d, reviewed_at = reviewed_at - d, resolved_at = resolved_at - d,
          escalated_at = escalated_at - d, first_response_at = first_response_at - d where site_id = p_site;
   if p_todo then
-    update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = p_site; update public.post_stays st set received_at = h.created_at, since = case when st.since = st.received_at then h.created_at else least(st.since, h.created_at) end, ended_at = case when h.kind = 'delivery' then now() end, reason = case when h.kind = 'delivery' then 'delivered' end from public.post_handovers h where h.id = st.reception_id and st.ended_at is null;
-    update public.post_stays set ended_at = ended_at - d where site_id = p_site;
+    update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = p_site;
+    update public.post_holder_ends set ended_at = ended_at - d where site_id = p_site;
     update public.guard_presence set happened_at = happened_at - d, last_beat_at = last_beat_at - d, outside_since = outside_since - d where site_id = p_site;
     update public.shift_events set happened_at = happened_at - d, cover_from = cover_from - d where site_id = p_site;
     update private.cover_presence set happened_at = happened_at - d, last_fix_at = last_fix_at - d, outside_since = outside_since - d where site_id = p_site;
@@ -168,7 +168,7 @@ begin
   perform pg_temp.pasan(x.s, 5 * 60 + 40);
   perform pg_temp.cierra(adm, x.p);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'A8 el sistema liberó el puesto', exists (select 1 from public.post_stays e where e.post_id = x.p and e.reason = 'abandoned'));
+  r := pg_temp.t(r, 'A8 el sistema liberó el puesto', exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
   r := pg_temp.t(r, 'A9 recién cerrada, liberar no la adelanta', pg_temp.abiertas(x.p) = 0);
   perform pg_temp.pasan(x.s, 31);
   perform pg_temp.vuelta(x.s);
@@ -196,7 +196,7 @@ begin
   perform pg_temp.pasan(x.s, 55);
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'B1 liberado, la roja del puesto sigue abierta y es una', pg_temp.abiertas(x.p) = 1
-    and exists (select 1 from public.post_stays e where e.post_id = x.p and e.reason = 'abandoned'));
+    and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'B2 "Guarda fuera del puesto" ya subida: deja de sonar y queda la falta por decidir',
     a2.case_state = 'escalated' and a2.review_pending and not private.alarm_repeats(a2));
@@ -600,7 +600,7 @@ begin
   perform private.post_release_tick();
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and a2.severity = 'yellow'
-    and not private.alarm_repeats(a2) and exists (select 1 from public.post_stays e where e.post_id = x.p and e.guard_id = x.a and e.ended_at is not null));
+    and not private.alarm_repeats(a2) and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
   -- Una recepción tan vieja (más de 15 días) que ya nadie la cuenta: el puesto está solo.
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 16 * 24 * 60); perform pg_temp.vuelta(x.s);
