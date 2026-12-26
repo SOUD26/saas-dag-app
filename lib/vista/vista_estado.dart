@@ -13,7 +13,7 @@ import 'vista_contorno.dart';
 import 'vista_edicion_contorno.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_fotos.dart';
-import 'vista_lugares.dart' show enElMundo;
+import 'vista_lugares.dart' show corrigeUbicacion, enElMundo;
 import 'vista_modelo.dart' show FallaModelo;
 import 'vista_ven.dart';
 
@@ -225,6 +225,7 @@ class VistaEstado extends ChangeNotifier {
         alCambiar: notifyListeners,
         ponerHoja: (v) => hoja = v,
         alGuardar: _cargarFicha,
+        corrige: corrigeUbicacion(quien?.rol),
       ));
 
   /// El contorno que se ve en el mapa: mientras se edita, el del borrador.

@@ -144,6 +144,7 @@ void contestar({
   Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s}];
   Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas();
   Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas(const [], puede: rol != 'monitoreo');
+  Nube.respuestas['rpc/site_outline_view'] = Respuesta.contorno(puede: rol != 'monitoreo');
   darLugares(lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)], modelos);
 }
 

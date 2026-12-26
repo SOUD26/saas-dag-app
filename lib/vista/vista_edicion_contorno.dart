@@ -17,7 +17,11 @@ class EdicionContorno extends Edicion<ContornoVista, FormaEditada, BorradorConto
     required super.alCambiar,
     required super.ponerHoja,
     required super.alGuardar,
+    required this.corrige,
   });
+
+  /// Quien edita puede corregir la ubicación del sitio.
+  final bool corrige;
 
   /// Lo que la última revisión encontró fuera, y la esquina que la base no acepta. Con el siguiente cambio dejan de valer.
   Set<LugarFuera> fuera = const {};
@@ -154,20 +158,24 @@ class EdicionContorno extends Edicion<ContornoVista, FormaEditada, BorradorConto
 
   // ─────────── Guardar ───────────
 
+  /// Quitarlo no deja nada fuera.
+  @override
+  bool get hayQueRevisar => cerrado;
+
   /// La base revisa la forma y busca, en ese momento, qué queda fuera.
   @override
-  Future<Pregunta?> antesDeGuardar(void Function() seguir) async {
+  Future<Pregunta?> antesDeGuardar(ContornoVista hoy, void Function() seguir) async {
     final s = sitio;
-    if (s == null || !cerrado) return null;
+    if (s == null) return null;
     fuera = await datos.fueraDelContorno(id, esquinas, {
       for (final p in s.modelo?.puestos.entries ?? const <MapEntry<String, Lugar>>[]) p.key: enElMundo(s, p.value.$1, p.value.$2),
     });
-    final dice = [_quedanFuera, _sinRevisar(s), if (_salio('sitio')) _kPinFuera].nonNulls.join(' ');
+    final dice = [_quedanFuera, _sinRevisar(s), if (_salio('sitio')) '$_kPinFuera ${corrige ? 'Corríjala en $kAppDePruebas, en la ficha del sitio.' : kAvise}'].nonNulls.join(' ');
     return dice.isEmpty ? null : Pregunta(dice, 'Guardar así', 'Corregir', seguir);
   }
 
   @override
-  String get siNoSePudoVer => 'No se pudo revisar qué queda fuera. No se guardó nada.';
+  String get noSePudoRevisar => 'No se pudo revisar qué queda fuera.';
 
   bool _salio(String que) => fuera.any((f) => f.que == que);
 
@@ -228,4 +236,4 @@ class EdicionContorno extends Edicion<ContornoVista, FormaEditada, BorradorConto
 }
 
 const kSiga = 'Siga por la orilla. Para terminar, toque la primera esquina o Cerrar.';
-const _kPinFuera = 'La ubicación del sitio queda fuera del contorno. Desde ahí se mide la llegada. Corríjala en la ficha del sitio.';
+const _kPinFuera = 'La ubicación del sitio queda fuera del contorno. Desde ahí se mide la llegada.';

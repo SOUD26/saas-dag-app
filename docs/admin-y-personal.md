@@ -31,3 +31,9 @@ Las guardan `site_marks` y `site_marks_sheets`; por ahora solo se usan en la vis
 
 ## Foto de perfil: quién la ve (2026-12-25)
 **Datos personales** (para `registro-datos-legal`): la foto de perfil de un guarda activo la ve ahora también quien está de monitoreo en su empresa, mientras el módulo Monitoreo esté encendido, para reconocerlo en una emergencia. No se recolecta nada nuevo ni se comparte fuera de la empresa. También ve las rondas de cada guarda de las últimas 24 horas: qué punto leyó, a qué hora, y si no contó, por qué (`public.site_rounds`). Son datos que ya se guardaban.
+
+## Contorno de un sitio: quién lo ve y quién lo cambia (2026-12-26)
+Lo guardan `site_outlines` y `site_outline_corners`; por ahora solo se usa en la vista de prueba (`docs/disenos/vista-contorno.md`).
+- **Solo de referencia:** la llegada, el latido y las alertas siguen con el círculo del sitio.
+- **Lo ven** los mismos que ven las entradas y cámaras. Lo decide `public.site_outline_view`.
+- **Lo dibujan, corrigen y quitan**: administrador, súper admin y el supervisor de ese sitio. Lo decide `public.save_site_outline`. Quitar es `active = false`, y queda en `audit_log` quién y cuántas esquinas, sin lugares.

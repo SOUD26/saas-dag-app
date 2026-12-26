@@ -93,7 +93,8 @@ class PartesContorno extends PartesPanel {
       if (s.enMapa) Text(medidasDe([for (final p in x.esquinas) metrosDesde(s, p)!]), style: kApagadoEstilo),
       _alto,
       _soloSeVe(s),
-      if (i == null) ...[_alto, BotonPanel('Quitar el contorno', puede ? x.quitar : null)],
+      _alto,
+      BotonPanel('Quitar el contorno', puede ? x.quitar : null),
     ];
   }
 

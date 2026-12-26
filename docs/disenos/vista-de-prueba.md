@@ -1,6 +1,6 @@
 # Diseño: vista de prueba
 
-Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Usarla con la base real queda fuera y llevará su propio diseño. Nació solo para mirar; desde el 2026-12-25 también cambia los recorridos de un sitio (`docs/disenos/vista-editar-recorridos.md`) y sus entradas y cámaras (`docs/disenos/vista-entradas-y-camaras.md`), y nada más.
+Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Usarla con la base real queda fuera y llevará su propio diseño. Nació solo para mirar; desde el 2026-12-25 también cambia los recorridos de un sitio (`docs/disenos/vista-editar-recorridos.md`), sus entradas y cámaras (`docs/disenos/vista-entradas-y-camaras.md`) y su contorno (`docs/disenos/vista-contorno.md`), y nada más.
 
 **Desde el 2026-12-25 se entra solo con correo y contraseña:** ya no hay datos de ejemplo ni otra entrada, y un sitio puede traer su propio modelo 3D (`docs/disenos/vista-sitios-modelados.md`).
 
@@ -28,11 +28,12 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 | `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos`, `site_rounds` | seis funciones que solo leen. `person_photos` dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`); `site_rounds`, las rondas de un sitio, sin el código de los QR (`vista-ver-su-ronda.md`) |
 | `POST` | `/rest/v1/rpc/patrol_editor`, `save_patrol_points`, `save_patrol_settings` | leer y cambiar los puntos y ajustes de las rondas de un sitio; quién puede lo decide la base (`vista-editar-recorridos.md`) |
 | `POST` | `/rest/v1/rpc/site_marks_view`, `save_site_marks` | leer y cambiar las entradas y cámaras de un sitio; quién puede lo decide la base (`vista-entradas-y-camaras.md`) |
+| `POST` | `/rest/v1/rpc/site_outline_view`, `site_outline_check`, `save_site_outline` | leer el contorno de un sitio, saber qué queda fuera y cambiarlo; quién puede lo decide la base (`vista-contorno.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
 
-Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, los demás archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben. Lo único que la vista escribe son los recorridos.
+Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, los demás archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben. Lo único que la vista escribe son los recorridos, las entradas, las cámaras y el contorno.
 
 **Segundo cierre, en el navegador.** El JavaScript del mapa y las conexiones en vivo no pasan por ese cliente. Por eso la página se publica con una política (CSP) cuyo `connect-src` solo permite la propia página, el servidor de staging por https y `https://tiles.openfreemap.org`. Sin `wss:`, así que tampoco hay conexiones en vivo. Los archivos de Flutter, el mapa y la letra van en la propia página, para no abrir más direcciones.
 

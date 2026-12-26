@@ -75,6 +75,7 @@ async function baseFalsa(ctx, que) {
         return que.sitios.filter((s) => pide.includes(s.id)).map((s) => ({ id: s.id, updated_at: fila(s).updated_at, modelo: que.modelos?.[s.id] ?? null }));
       }
       case 'rpc/site_marks_view': return { puede: true, marca: 'e0', sin_camaras: false, marcas: [] };
+      case 'rpc/site_outline_view': return { puede: true, marca: 'c0', activo: false, esquinas: [] };
       default: return [];
     }
   };

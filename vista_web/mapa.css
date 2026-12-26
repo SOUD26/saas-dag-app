@@ -106,6 +106,7 @@
 .vm-esquina.vm-mala::after { inset: 10px; background: #c81e28; border-color: #fff; box-shadow: 0 0 0 4px #c81e28; }
 .vm-cierra::after { inset: 9px; background: #1a7a44; border-color: #fff; box-shadow: 0 0 0 3px #1a7a44; }
 .vm-letreros .vm-fuera { z-index: 6; background: #c81e28 !important; border-color: #c81e28 !important; color: #fff !important; }
+.vm-letrero.vm-fuera { display: grid; align-content: center; }
 .vm-trazando :is(.vm-punto, .vm-camara, .vm-puerta, .vm-letrero) { pointer-events: none; }
 .vm-trazando .vm-plano { display: none; }
 .vm-poniendo .vm-letreros, .vm-poniendo .vm-letreros * { pointer-events: none !important; }

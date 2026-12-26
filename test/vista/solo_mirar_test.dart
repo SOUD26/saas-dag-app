@@ -89,6 +89,19 @@ void main() {
     }
   });
 
+  test('C314 el contorno: salen sus tres funciones, y leer o escribir las tablas directo no', () async {
+    for (final f in ['site_outline_view', 'site_outline_outside', 'save_site_outline']) {
+      await pasa('POST', '$rest/rpc/$f');
+      await corta('GET', '$rest/rpc/$f');
+    }
+    await corta('POST', '$rest/rpc/save_site_outline_todos');
+    for (final t in ['site_outlines', 'site_outline_corners']) {
+      for (final m in ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
+        await corta(m, '$rest/$t?select=site_id&site_id=eq.1');
+      }
+    }
+  });
+
   test('C212 entradas y cámaras: salen sus dos funciones, y leer o escribir las tablas directo no', () async {
     for (final f in ['site_marks_view', 'save_site_marks']) {
       await pasa('POST', '$rest/rpc/$f');

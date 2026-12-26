@@ -663,7 +663,9 @@ export function crear(caja, avisar, alFallar) {
       const [x0, x1, z0, z1] = m ? (m.vista.cabe ? [-m.vista.cabe[0], m.vista.cabe[0], -m.vista.cabe[1], m.vista.cabe[1]] : m.vista.limites) : [-MEDIA, MEDIA, -MEDIA, MEDIA];
       const g = giroPlano(), c = Math.cos(g), n = Math.sin(g), l = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], ...esquinasDe(s)].map(([x, z]) => [x * c - z * n, x * n + z * c]);
       const [a, b, e, f] = [Math.min(...l.map((q) => q[0])), Math.max(...l.map((q) => q[0])), Math.min(...l.map((q) => q[1])), Math.max(...l.map((q) => q[1]))], q = (a + b) / 2, r = (e + f) / 2;
-      return { x: o.x + q * c + r * n, z: o.z + r * c - q * n, alto: 0, d: Math.max((f - e) / .74, (b - a) / .9 / (util / h)) / VISTA };
+      // En el teléfono el título va arriba y los botones abajo: la forma queda entre los dos.
+      const alto = Math.max((f - e) / (pc ? .74 : .6), (b - a) / .9 / (util / h)), sur = r + (pc ? 0 : alto * .04);
+      return { x: o.x + q * c + sur * n, z: o.z + sur * c - q * n, alto: 0, d: alto / VISTA };
     }
     if (m) {
       const v = m.vista, p = parte(s, m), va = (x, z, d) => ({ x: o.x + x, z: o.z + z, d, alto: 1.5 }), libre = (pc ? w - 80 : w) / h;
@@ -1072,7 +1074,7 @@ export function crear(caja, avisar, alFallar) {
   /** Qué quiere decir cada marca de la ronda, y cada línea del contorno. */
   function ponerLeyenda() {
     const r = datos.ronda, c = datos.contorno;
-    leyenda.hidden = !r && !c;
+    leyenda.hidden = (!r && !c) || (!datos.pc && trazando()); // en el teléfono taparía las esquinas; la ficha ya dice qué cuenta
     const hay = (e) => r.puntos.some((p) => p.estado === e);
     leyenda.replaceChildren(...[...(!r ? [] : [['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ['linea', 'Estimado', true]]), ['contorno', 'Contorno', c?.esquinas.length], ['circulo', 'Este círculo es el que cuenta hoy', c?.radio]].filter((x) => x[2]).map(([clase, texto]) => {
       const e = el('span');
@@ -1086,7 +1088,7 @@ export function crear(caja, avisar, alFallar) {
   }
   /** En el teléfono, el sitio grande se recorre por zonas. */
   function ponerZonas() {
-    const m = mod(elegido()), hay = !datos.pc && !datos.ronda && !!m?.zonas.length, activa = zona && (datos.guarda != null || datos.marca != null || movido) ? -1 : zona;
+    const m = mod(elegido()), hay = !datos.pc && !datos.ronda && !trazando() && !!m?.zonas.length, activa = zona && (datos.guarda != null || datos.marca != null || movido) ? -1 : zona;
     chips.hidden = !hay;
     raiz.classList.toggle('vm-con-zonas', hay);
     if (!hay) return;
