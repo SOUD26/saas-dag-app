@@ -1,0 +1,89 @@
+name: vigilante-prueba
+
+# Prueba del vigilante externo de los relojes, SOLO en el STAGING.
+# Cómo se lanza: cambiando la fecha de ci/vigilante-prueba-lanzar.txt en un PR hacia app-login (al fusionar, corre).
+# También a mano: Actions > vigilante-prueba > Run workflow.
+# Prende los relojes del staging (en reposo están apagados: ci/staging-relojes.sql) unos minutos y los vuelve a apagar.
+# Si el vigilante externo está bien configurado (secreto STAGING_CRON_WATCH_URL), llega al teléfono un aviso de caída
+# pocos minutos después de apagarlos. Es el único flujo que deja al staging escribirle al vigilante: al terminar, poner
+# su revisión en pausa. Nunca toca la base real. Va por la fila de pruebas (ci/fila-e2e.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      minutos:
+        description: 'Minutos con los relojes prendidos (3 a 10)'
+        type: number
+        default: 3
+  push:
+    branches: [app-login]
+    paths: ['ci/vigilante-prueba-lanzar.txt']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vigilante-prueba
+  cancel-in-progress: false
+
+jobs:
+  prender-y-apagar:
+    if: ${{ github.repository == 'SOUD26/saas-dag-app' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200 # fila (hasta 170) + prueba
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      MINUTOS: ${{ inputs.minutos || 3 }}
+      STG_CRON_WATCH_URL: ${{ secrets.STAGING_CRON_WATCH_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Esperar turno en la fila de pruebas
+        id: fila
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
+
+      - name: Conectar con el staging
+        run: |
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          # Seguridad: aquí solo se escribe en el staging.
+          case "$(cat supabase/.temp/pooler-url)" in *"$STG_REF"*) ;; *) echo "::error::La dirección no es la del staging"; exit 1 ;; esac
+          [[ "$MINUTOS" =~ ^([3-9]|10)$ ]] || { echo "::error::Minutos fuera de rango (3 a 10)"; exit 1; }
+
+      # La dirección es un secreto: va por la entrada estándar y no se imprime. Primero se prueba: una dirección mal
+      # copiada dejaría al vigilante mudo sin que nadie lo note.
+      - name: Dirección del vigilante externo
+        run: |
+          [ -n "$STG_CRON_WATCH_URL" ] || { echo "::error::Falta el secreto STAGING_CRON_WATCH_URL"; exit 1; }
+          if ! curl -fsS -m 10 --retry 2 -o /dev/null "$STG_CRON_WATCH_URL" 2>/dev/null; then
+            echo "::error::La dirección del vigilante externo no respondió bien. Revisa que el secreto sea la dirección completa de la revisión (https://hc-ping.com/...) y vuelve a correr."
+            exit 1
+          fi
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$STG_CRON_WATCH_URL" >/dev/null \
+            <<< "select private.cron_watch_set_url(:'url');"
+
+      - name: Prender los relojes, también el del vigilante
+        run: bash ci/staging-relojes.sh vigilante
+
+      - name: Esperar con los relojes prendidos
+        run: sleep $((MINUTOS * 60))
+
+      # Sin esto la prueba sería falsa: el aviso de caída llegaría igual por la señal del paso de la dirección.
+      - name: Comprobar que el reloj del vigilante corrió
+        run: |
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          n=$(psql "$(cat supabase/.temp/pooler-url)" -qAt -v ON_ERROR_STOP=1 -c "select count(*) from private.cron_watch_marks where at > now() - interval '${MINUTOS} minutes'")
+          [ "$n" -gt 0 ] || { echo "::error::El reloj cron-watch no corrió en ${MINUTOS} min"; exit 1; }
+
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        run: |
+          bash ci/staging-relojes.sh apagar
+          echo "Relojes apagados a las $(date -u +%H:%M:%S) UTC. En unos minutos debe llegar al teléfono el aviso de caída. Después, pon esa revisión en pausa." | tee -a "$GITHUB_STEP_SUMMARY"

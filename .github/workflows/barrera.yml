@@ -1,0 +1,130 @@
+name: barrera
+
+# Barrera de fusión (PR 12 del plan de arreglos; H-33 y H-35 de la auditoría): lo que un PR puede romper sin que ningún
+# otro chequeo lo note. Corre en TODO pull request hacia app-login, sin filtro de rutas, para poder ser obligatorio.
+# No usa secretos ni ninguna base: solo lee el repositorio. Tarda alrededor de un minuto.
+#   1. Chequeos obligatorios: los de ci/chequeos-obligatorios.txt corren en todo PR, no se pueden saltar y son los que
+#      exige la regla de GitHub (proteger-app-login). Si alguien quita uno de la regla o le pone un filtro, falla.
+#   2. Funciones SQL reescritas: una migración nueva que vuelve a escribir una función y le quita algo tiene que decirlo.
+#      Tampoco se cambia una migración que ya está en app-login.
+#   3. Guiones que no corren en un PR (pruebas nocturnas, staging, publicación): al menos su sintaxis.
+#   4. Flujos de GitHub: que se puedan leer y sus expresiones existan (actionlint).
+#   5. Funciones de servidor: que compilen (antes eso se sabía recién al publicarlas en staging, ya fusionado).
+#   6. Funciones de servidor: librerías con versión exacta.
+#   7. Descripción del PR (salvo que el PR solo toque pruebas o documentos): trae las reglas del contrato con su prueba, los
+#      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
+#      las listas existan, no que sean verdad: eso sigue siendo del revisor.
+#   8. Diseño aprobado: un PR que toca la base, el servidor o la app trae su diseño (docs/disenos/), aprobado por un revisor antes de
+#      programar, y el código no se sale de él. No ve quién lo aprobó: todos escriben con la misma cuenta.
+#   9. Bases de prueba: solo ci/supabase-local.sh las levanta; es quien cambia la dirección de la real que traen las
+#      migraciones. Levantadas de otra forma, sus relojes le llaman a la base real.
+# Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
+# ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
+# trabajos, que la real reciba todas las funciones de servidor y que una fusión nueva no cancele una publicación en marcha.
+on:
+  pull_request:
+    branches: [app-login]
+    # `edited`: al corregir la descripción del PR, el chequeo se repite solo (paso 7).
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read # para leer la descripción del PR en el momento
+
+concurrency:
+  group: barrera-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  barrera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preparar (lector de YAML)
+        run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+
+      - name: La barrera se prueba a sí misma
+        run: |
+          bash ci/barrera/obligatorios_prueba.sh
+          bash ci/barrera/ya_paso_prueba.sh
+          bash ci/barrera/funciones_reescritas_prueba.sh
+          bash ci/barrera/candado-condominio-prueba.sh
+          bash ci/barrera/publicacion_prueba.sh
+          bash ci/barrera/descripcion_pr_prueba.sh
+          bash ci/barrera/diseno_aprobado_prueba.sh
+          bash ci/barrera/base-local-prueba.sh
+          bash ci/android-simulado-prueba.sh
+
+      # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
+      # que los chequeos sigan siendo obligatorios.
+      - name: Chequeos obligatorios (corren en todo PR y la regla de GitHub los exige)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash # con pipefail
+        run: |
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/rulesets" --jq '.[] | select(.name == "proteger-app-login") | .id')
+          [ -n "$id" ] || { echo "::error::No existe la regla proteger-app-login en GitHub: la rama app-login no está protegida."; exit 1; }
+          gh api "repos/${GITHUB_REPOSITORY}/rulesets/${id}" > "$RUNNER_TEMP/regla.json"
+          python3 ci/barrera/obligatorios.py --ruleset "$RUNNER_TEMP/regla.json"
+
+      # La descripción es texto ajeno: va de GitHub a un archivo y de ahí al guion; nunca se pega en un comando ni se
+      # imprime tal cual. Se lee de GitHub en el momento (no del evento guardado): así repetir una corrida vieja mira
+      # la descripción de ahora, no la que había cuando se creó. Si GitHub no la entrega, falla.
+      - name: Descripción del PR (reglas del contrato, supuestos con su marca, otros arreglos)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.event.pull_request.number }}
+        shell: bash # con pipefail
+        run: |
+          bash ci/barrera/archivos_tocados.sh "origin/${{ github.base_ref }}" > "$RUNNER_TEMP/tocados.txt"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMERO}" --jq '.body // ""' > "$RUNNER_TEMP/descripcion.md"
+          python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
+
+      # El comentario de aprobación también es texto ajeno: lo lee el guion, no se pega en un comando.
+      - name: Diseño aprobado antes de programar (si el PR toca la base, el servidor o la app)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.event.pull_request.number }}
+        run: |
+          python3 ci/barrera/diseno_aprobado.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt" \
+            --base "origin/${{ github.base_ref }}" --numero "$NUMERO"
+
+      - name: Funciones SQL reescritas y migraciones ya aplicadas
+        if: ${{ !cancelled() }}
+        run: python3 ci/barrera/funciones_reescritas.py "origin/${{ github.base_ref }}"
+
+      - name: Las bases de prueba se levantan de una sola forma (y no le llaman a la real)
+        if: ${{ !cancelled() }}
+        run: bash ci/barrera/base-local.sh
+
+      - name: Sintaxis de los guiones de pruebas y de CI
+        if: ${{ !cancelled() }}
+        run: bash ci/barrera/sintaxis.sh
+
+      # Solo la estructura y las expresiones de los flujos; el estilo de los guiones de bash no se juzga aquí.
+      - name: Flujos de GitHub (actionlint)
+        if: ${{ !cancelled() }}
+        shell: bash # con pipefail
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash | bash -s -- 1.7.7 "$RUNNER_TEMP"
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
+
+      # El CI publica todas las funciones en cada envío: sin versión exacta, la del pánico cambiaría de librería sola.
+      - name: Librerías de las funciones de servidor con versión exacta
+        if: ${{ !cancelled() }}
+        run: python3 ci/barrera/librerias_fijas.py supabase/functions
+
+      - uses: denoland/setup-deno@v2
+        if: ${{ !cancelled() }}
+        with:
+          deno-version: 2.1.4
+      - name: Funciones de servidor compilan (deno check)
+        if: ${{ !cancelled() }}
+        run: deno check --no-lock supabase/functions/*/index.ts

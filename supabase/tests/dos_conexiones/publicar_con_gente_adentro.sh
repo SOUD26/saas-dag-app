@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# PUBLICAR CON GENTE ADENTRO (docs/contrato-y-revision.md §10; casos C44 a C46 de docs/disenos/que-hecho-es-una-alerta.md y C36 de
+# docs/disenos/numero-de-caso.md; C104 a C106, C112 y C306 de docs/disenos/una-alerta-no-se-calla-gratis.md).
+# Una función que ya empezó sigue con su texto viejo hasta el final, aunque una migración la cambie mientras espera. Aquí cada
+# migración que toca alertas o pánico se aplica como lo hace el CI, entera o nada, mientras un guarda pide auxilio y otros mandan
+# avisos. Lo que quede tiene que ser lo mismo que si lo hubieran hecho en calma:
+#   · empiezan cuando la migración ya hizo todo lo suyo y todavía no lo guarda, con las tablas que tomó sin soltar;
+#   · o empezaron antes de publicar y se quedaron esperando otra cosa: siguen con el texto de antes.
+# "En calma" vale de dos maneras: hecho con todo publicado, o hecho justo antes de esa migración y publicado después. Una migración que cambia
+# una regla a propósito da dos resultados distintos, y los dos son buenos. Pero cada alerta queda entera de una de las dos, con sus colores, sus
+# mensajes y a quién se le avisó: una mezcla (que suene por la regla de antes y otra vez por la nueva, o que no suene) es FALLA.
+# Y si alguien tiene ocupada una tabla que la migración necesita, el pánico no se queda formado detrás de ella.
+# Las migraciones salen solas de la carpeta: desde la que se anota en base_antes, las últimas 8 que nombran las alertas o el pánico. Las de
+# antes ya están publicadas, no se vuelven a publicar y son parte de "lo que ya había".
+# Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".
+# Uso: publicar_con_gente_adentro.sh <url de la base de pruebas>. Solo usa esa dirección para crear bases aparte, que borra al final.
+set -u
+DB="${1:?falta la url de la base}"
+. "$(dirname "$0")/comun/preparar.sh"; . "$COMUN/base_antes.sh"
+cd "$RAIZ"
+N=publicando; . "$COMUN/publicar.sh"
+
+panico() { haz "g1: select public.trigger_panic(prueba.n(''sos''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())"; }
+telefono() { haz "g2: select public.report_phone_setup(false)"; }
+va() { haz "sup: select public.alert_respond((select id from public.alerts where title like ''%Suelta de Guarda Dos''), ''on_way'', ''nota'', now() + interval ''15 minutes'')"; }
+no_puede() { haz "sup2: select public.cover_cant_arrive((select shift_id from public.shift_events where event = ''covered'' and covered_by = prueba.u(''sup2'') order by created_at limit 1), ''averia'')"; }
+manda() { haz "mon: select public.site_cover_open(p_site => prueba.u(''porton-sitio''), p_covered_by => prueba.u(''g3''), p_until => now() + interval ''5 hours'', p_note => ''nota'', p_post => prueba.u(''porton''), p_eta => now() + interval ''15 minutes'')"; }
+acciones() {  # cada una por su lado, a la vez
+  panico & haz "${RECHAZO/REINTENTA/false}" & haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'')" & telefono & haz "$CORTE" &
+  va & no_puede & manda & }
+
+nueva $N; for x in $SIGUEN; do aplica "$x"; done; acciones; wait; quedo > "$TMP/calma"
+t "En calma, con todo publicado: las ocho acciones entran ($(grep -c '¦alerta' "$TMP/calma") alertas, $(grep -c '¦aviso' "$TMP/calma") avisos) $(errores)" \
+  "$([ -z "$(errores)" ] && [ "$(grep -c '¦alerta' "$TMP/calma")" = 9 ] && grep -q '¦aviso a sup: panic' "$TMP/calma" && grep -q 'Sigue en el caso' "$TMP/calma" && echo 1)"
+
+# Dos personas usan una de las tablas que la migración necesita, como se usa de verdad: escriben en ella, o solo la leen si es una tabla
+# en la que ninguna función escribe y nadie con sesión puede (las de tipos: solo las cambia una migración). Mientras tanto llegan pánicos, uno tras otro. La primera
+# empezó antes de publicar, y la segunda cuando la migración ya había contado a quién tenía que esperar.
+ocupada() {  # migración, tabla, número de copia
+  local x i t0 tardo modo espera=0; nueva "${N}_$3"; B="${DB%/*}/${N}_$3"
+  for x in $SIGUEN; do [ "$x" = "$1" ] && break; aplica "$x"; done
+  modo="$(b -c "select case when exists (select 1 from pg_proc where prosrc ~* ('\m(insert\s+into|update|delete\s+from)\s+(only\s+)?((public|private)\.)?${2#*.}\M'))
+    or has_table_privilege('authenticated', '$2', 'insert, update, delete') then 'row exclusive' else 'row share' end")"
+  ocupa() { b -c "begin" -c "lock table $2 in $modo mode" -c "select pg_sleep($1)" -c "commit" > "$3"; }
+  ocupa 5 "$2" "$TMP/uno$3" & sleep 0.3; ( b -1 -f "$1" > "$TMP/publica$3"; echo $? > "$TMP/rc$3" ) & sleep 0.7; ocupa 8 "$2" "$TMP/dos$3" &
+  for i in $(seq 300); do [ -e "$TMP/rc$3" ] && break; sleep 0.2; t0=$(ms)
+    haz "g1: select public.trigger_panic(prueba.n(''sos$i''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())"
+    tardo=$(( $(ms) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; done; wait
+  echo "$2 ($modo)|$espera|$(cat "$TMP/rc$3")|$(errores) $(grep -hm1 ERROR "$TMP/publica$3" "$TMP/uno$3" "$TMP/dos$3")" | sed 's/| *$/|/'; rm -f "$TMP/rc$3"
+}
+
+# Lo que habría quedado si las mismas acciones se hicieran en calma justo antes de esa migración, y todo se publicara después.
+antes_de() {
+  local x; nueva $N
+  for x in $SIGUEN; do [ "$x" = "$1" ] && { acciones; wait; }; aplica "$x"; done
+  quedo > "$TMP/antes"
+}
+
+# Si una de las cuatro del PR 226 no entra, lo que ya entró funciona completo: con la primera sola todo es como antes, y sin la tercera o sin la cuarta todo es
+# como después (lo que se conserva hasta ellas no cambia nada).
+if [ "${SIGUEN/20261226071300_alertas_lo_viejo_se_borra/}" != "$SIGUEN" ]; then
+  nueva $N; acciones; wait; quedo > "$TMP/hoy"
+  nueva $N; for x in $SIGUEN; do aplica "$x"; [[ "$x" = *20261226070700* ]] && break; done; acciones; wait; quedo > "$TMP/quedo"
+  t "C105 si la segunda no entra, las ocho acciones dejan lo mismo que antes de publicar $(errores) $(diff "$TMP/hoy" "$TMP/quedo" | head -6)" "$([ -z "$(errores)" ] && cmp -s "$TMP/hoy" "$TMP/quedo" && echo 1)"
+  nueva $N; for x in $SIGUEN; do aplica "$x"; [[ "$x" = *20261226070900* ]] && break; done; acciones; wait; quedo > "$TMP/quedo"
+  t "C106 si la tercera no entra, las ocho acciones dejan lo mismo que con todo publicado $(errores) $(diff "$TMP/calma" "$TMP/quedo" | head -6)" "$([ -z "$(errores)" ] && cmp -s "$TMP/calma" "$TMP/quedo" && echo 1)"
+  nueva $N; for x in $SIGUEN; do aplica "$x"; [[ "$x" = *20261226071300* ]] && break; done; acciones; wait; quedo > "$TMP/quedo"
+  t "C106 si la cuarta no entra, las ocho acciones dejan lo mismo que con todo publicado $(errores) $(diff "$TMP/calma" "$TMP/quedo" | head -6)" "$([ -z "$(errores)" ] && cmp -s "$TMP/calma" "$TMP/quedo" && echo 1)"
+fi
+
+for m in $TOCAN; do
+  n="$(basename "$m" .sql)"; nueva $N; for x in $SIGUEN; do [ "$x" = "$m" ] && break; aplica "$x"; done
+  b -c "create table prueba.habia as select n.nspname || '.' || p.proname as nombre, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as texto from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private')
+    union all select 'la tarea ' || jobname, command from cron.job" > /dev/null
+  ( b -1 -f "$m" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+  for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+  # Las tablas que ya existían y que la migración no deja usar mientras se publica.
+  tomadas="$(b -c "select string_agg(l.relation::regclass::text, ' ' order by 1) from (select distinct relation from pg_locks where locktype = 'relation' and granted and database = (select oid from pg_database where datname = current_database())
+    and mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')) l join pg_class c on c.oid = l.relation and c.relkind = 'r' join pg_namespace s on s.oid = c.relnamespace and s.nspname in ('public', 'private')")"
+  acciones; wait
+  [ "$(cat "$TMP/publica.rc")" = 0 ] || mala "$n no entró: $(grep -m1 ERROR "$TMP/publica")"
+  t "C44 $n: el pánico que empieza mientras se publica entra al primer intento, y los avisos y el latido también $(errores)" \
+    "$([ -z "$(errores)" ] && [ "$(b -c "select (select count(*) from public.panic_events) || ' ' || (select count(*) from public.guard_beats where id = prueba.u('b2'))")" = "1 1" ] && echo 1)"
+  colgadas="$(b -c "with hay as (select n.nspname || '.' || p.proname as nombre from pg_proc p join pg_namespace n on n.oid = p.pronamespace)
+    select string_agg(distinct q.nombre || ' llama a ' || f.nombre, ', ') from prueba.habia f join prueba.habia q on q.nombre <> f.nombre and q.texto ~ ('\m' || replace(f.nombre, '.', '\.') || '\s*\(')
+     where f.nombre like 'p%.%' and f.nombre not in (select nombre from hay) and (q.nombre in (select nombre from hay) or q.nombre like 'la tarea %')")"
+  sigue=""; for x in $SIGUEN; do [ -n "$sigue" ] && aplica "$x"; [ "$x" = "$m" ] && sigue=1; done
+  quedo > "$TMP/quedo"; mal="$(igual)"; [ -z "$mal" ] || { antes_de "$m"; mal="$(igual "$TMP/antes")"; }
+  t "C112 $n: no borra ninguna función que todavía llame algo que ya se estaba usando: quien empezó antes la llama al seguir $colgadas" "$([ -z "$colgadas" ] && echo 1)"
+  t "C45 C104 $n: cada alerta queda entera, como en calma antes o después: hechos, colores, números, mensajes y a quién se le avisó $mal" "$([ -z "$mal" ] && echo 1)"
+  i=0; for tabla in $tomadas; do i=$((i+1)); COPIAS="$COPIAS ${N}_$i"; ocupada "$m" "$tabla" "$i" > "$TMP/ocupada$i" & done; wait
+  for i in $(seq $i); do IFS='|' read -r tabla espera rc falla < "$TMP/ocupada$i"
+    t "C36 $n, con $tabla ocupada varios segundos: ningún pánico espera más de 3 (el que más, $espera ms), y la migración entra después $falla" \
+      "$([ -z "$falla" ] && [ "$espera" -lt 3000 ] && [ "$rc" = 0 ] && echo 1)"; done
+done
+
+# La que empezó antes de publicar: espera su propio candado, que otra tarea suelta 4 segundos después, y todavía no llega a las alertas.
+nueva $N
+( b -c "begin" -c "select pg_advisory_xact_lock(hashtext('dnd:' || prueba.u('g2')::text))" -c "select pg_sleep(4)" -c "commit" >/dev/null ) &
+for i in $(seq 100); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and granted")" -ge 1 ] && break; sleep 0.02; done
+telefono & for i in $(seq 100); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and not granted")" = 1 ] && break; sleep 0.02; done
+t0=$(ms); cayo=""; for x in $SIGUEN; do b -1 -f "$x" > "$TMP/publica" || cayo="$cayo $(basename "$x"): $(grep -m1 ERROR "$TMP/publica")"; done; tardo=$(( $(ms) - t0 ))
+wait; panico; haz "${RECHAZO/REINTENTA/false}"; haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'')"; haz "$CORTE"; va; no_puede; manda; quedo > "$TMP/quedo"; mal="$(igual)"
+t "C46 una acción que empezó antes de publicar termina bien y deja lo mismo que en calma (publicar tardó $tardo ms)$cayo $(errores) $mal" \
+  "$([ -z "$cayo$(errores)$mal" ] && echo 1)"
+echo "INFORME:$r"

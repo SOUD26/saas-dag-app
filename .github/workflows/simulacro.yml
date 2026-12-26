@@ -1,0 +1,182 @@
+name: simulacro
+
+# Prueba automática ("simulacro"): levanta la web de la rama, entra con las cuentas de la empresa de
+# PRUEBA en el STAGING (nunca en la base real: escribe turnos, pánicos y casos) y recorre el ciclo de vida de las alertas con varios roles a la vez. Falla si algo no se ve.
+# NO corre en los PR (Isaac, 2026-12-22): los frenaba en la fila y staging no tiene la migración del PR. En cada PR el mismo
+# recorrido lo hace `simulacro-local`, con base propia y la migración puesta. Aquí se mira de noche, con datos parecidos a los reales.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+# Las capturas de cada paso quedan como archivo descargable (1 día).
+# De noche lo lanza `noche.yml`; la hora la decide ci/noche.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Cada corrida espera su turno en la fila común (ci/fila-e2e.sh) porque comparten empresa y guarda de prueba.
+concurrency:
+  group: simulacro-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Compilar la web no toca la base: corre YA, en paralelo, aunque la fila de pruebas esté ocupada.
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      # La web del simulacro habla con el STAGING, no con la real.
+      - name: Compilar la web (apuntando al staging)
+        env:
+          STG_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+        run: |
+          [ -n "$STG_KEY" ] || { echo "::error::Falta el secreto STAGING_SUPABASE_ANON_KEY"; exit 1; }
+          flutter pub get
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL=https://vculwfdymwjfekrhwiwj.supabase.co --dart-define=SUPABASE_KEY=$STG_KEY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-simulacro
+          path: build/web
+          retention-days: 1
+
+  simulacro:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 180 # incluye la espera en la fila; la prueba en sí tiene su propio límite de 40 min
+    env:
+      # Todo contra el STAGING: contraseña de sus cuentas de prueba, dirección y llave pública.
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      E2E_OUT: ${{ github.workspace }}/e2e/capturas
+      E2E_BASE: http://localhost:8080/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar el secreto
+        run: |
+          if [ -z "$E2E_PASSWORD" ] || [ -z "$E2E_SUPABASE_KEY" ]; then
+            echo "::error::Faltan los secretos STAGING_TEST_PASSWORD / STAGING_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'simulacro' || '' }}
+        run: bash ci/fila-e2e.sh
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+
+      - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
+
+      # Se limpia justo antes de probar. El turno sin llegada lo carga el simulacro con las páginas ya abiertas;
+      # el aviso "no ha iniciado su turno" nace solo (tarea cada 5 min) y el simulacro lo espera.
+      - name: Limpiar el escenario (PRUEBA Sitio B)
+        timeout-minutes: 3
+        working-directory: e2e
+        shell: bash # con pipefail: si setup.js falla, el paso falla (antes "| tee" lo escondía y el simulacro esperaba 14 min en vano)
+        run: node setup.js | tee preparar.txt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-simulacro
+          path: build/web
+
+      - name: Servir la web
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      # Solo lectura y de fondo: qué se agota en la base mientras corre la prueba. Queda junto a las capturas.
+      - name: Medir la base mientras corre
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: |
+          mkdir -p "$E2E_OUT"
+          setsid nohup bash ci/staging-medir.sh "$E2E_OUT/base-durante-la-prueba.txt" > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/medir.pid"
+
+      - name: Correr el simulacro
+        timeout-minutes: 40
+        working-directory: e2e
+        run: node simulacro.js
+
+      # Usa la empresa de PRUEBA: solo si esta corrida tuvo su turno en la fila (si no, pisaría a otra).
+      - name: Fase nueva - no bloquea - mira lo que falta ver con las otras cuentas
+        if: ${{ !cancelled() && steps.fila.outcome == 'success' }} # si se canceló, no: GitHub corta a los 5 min y hay que alcanzar a apagar los relojes
+        continue-on-error: true
+        timeout-minutes: 15 # sin límite se colgó 2 h (2026-12-20) y retuvo la fila de todas las pruebas
+        working-directory: e2e
+        run: node fase-nueva.js
+
+      # Con todo su grupo (el guion, psql): así el archivo ya no cambia mientras se sube.
+      - name: Parar la medición
+        if: always() && steps.fila.outcome == 'success'
+        run: kill -- "-$(cat "$RUNNER_TEMP/medir.pid")" || echo "La medición ya había terminado"
+
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        timeout-minutes: 5
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
+
+      - name: Capturas del simulacro
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulacro-capturas
+          path: |
+            e2e/capturas
+            e2e/informe.md
+            e2e/informe-fase-nueva.md
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Resumen en la página del PR
+        if: always()
+        run: |
+          if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f e2e/informe-fase-nueva.md ]; then cat e2e/informe-fase-nueva.md >> "$GITHUB_STEP_SUMMARY"; fi

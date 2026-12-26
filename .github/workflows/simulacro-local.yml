@@ -1,0 +1,156 @@
+name: simulacro-local
+
+# Simulacro con una base Supabase NUEVA y propia en cada corrida (`supabase start` dentro del CI): no usa staging ni la fila
+# (ci/fila-e2e.sh) y varias corridas pueden ir a la vez. Staging queda para revisar con datos parecidos a los reales.
+# NO cubre: avisos push, SMS ni funciones de servidor con claves (no están levantadas aquí); tampoco la lentitud con
+# datos reales (la base nace casi vacía).
+# Corre en TODO pull request hacia app-login (sin filtro de rutas): la regla de fusión (ruleset proteger-app-login) lo exige,
+# y un chequeo exigido que no corre dejaría el PR esperando para siempre. El simulacro de staging NO se exige (Isaac, 2026-12-21).
+# `jwt_exp` (segundos) deja comparar permiso de entrada de 5 min contra 1 h sin tocar ningún staging.
+on:
+  pull_request:
+    branches: [app-login]
+  workflow_dispatch:
+    inputs:
+      jwt_exp:
+        description: 'Segundos de vida del permiso de entrada (300 = como staging, 3600 = como la real)'
+        default: '3600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulacro-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local:
+    # Dos corridas a la vez, cada una con su base: permiso de entrada de 1 h (como la real) y de 5 min (como staging).
+    strategy:
+      fail-fast: false
+      matrix:
+        jwt: ['3600', '300']
+    name: local (permiso ${{ matrix.jwt }} s)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_OUT: ${{ github.workspace }}/e2e/capturas
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: ${{ inputs.jwt_exp || matrix.jwt }}
+      # El puesto vacío tiene dos relojes y una sola alerta (PR 216). Cada corrida prueba siempre un camino: la de 300 s
+      # con el reloj del puesto primero (relief) y la de 3600 s con el del turno sin llegada primero (start).
+      SIMULACRO_PRIMERO: ${{ (inputs.jwt_exp || matrix.jwt) == '300' && 'relief' || 'start' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Si solo cambiaron documentos y este trabajo ya pasó hoy con este mismo código, no se repite (ci/ya-paso.sh).
+      - name: ¿Ya pasó con este mismo código?
+        id: ya
+        uses: ./.github/actions/ya-paso
+        with:
+          trabajo: local-${{ matrix.jwt }}
+      - uses: supabase/setup-cli@v1
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        with:
+          node-version: 22
+
+      - name: Levantar Supabase local (con las migraciones del PR)
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: |
+          # Una sola regla de cómo se levanta la base local: ci/supabase-local.sh (la usa también matriz-local).
+          bash ci/supabase-local.sh
+          . /tmp/sb.env
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "E2E_API_URL=$API_URL"
+            echo "E2E_SUPABASE_URL=$API_URL"
+            echo "E2E_SUPABASE_KEY=$ANON_KEY"
+            echo "E2E_SERVICE_KEY=$SERVICE_ROLE_KEY"
+            echo "E2E_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+          # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
+          PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      # Antes de compilar: cada lectura de tabla que la app tiene escrita en lib/ se corre contra el servidor de datos de
+      # esta base (con las migraciones del PR). Falla si el servidor la rechaza por su forma: unión ambigua o que no
+      # existe, tabla o columna que no existe (así se rompió la bitácora del sitio desde el PR 96 sin que nada avisara).
+      - name: Lecturas de la app contra el servidor de datos
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: node e2e/uniones.js
+
+      - uses: subosito/flutter-action@v2
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la web apuntando a la base local
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
+
+      - name: Instalar Playwright
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: La medición de consultas en espera cuenta bien
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        working-directory: e2e
+        run: node --test en-vuelo.test.js
+
+      # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
+      - name: Dejar lista la empresa de prueba
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: bash ci/sembrar-e2e-local.sh
+
+      - name: Servir la web
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      - name: Limpiar el escenario (PRUEBA Sitio B)
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        working-directory: e2e
+        shell: bash
+        run: node setup.js | tee preparar.txt
+
+      - name: Correr el simulacro
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        timeout-minutes: 30
+        working-directory: e2e
+        run: node simulacro.js
+
+      - name: Capturas y registro
+        if: ${{ always() && steps.ya.outputs.paso != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulacro-local-capturas-${{ matrix.jwt }}
+          path: |
+            e2e/capturas
+            e2e/informe.md
+          retention-days: 1
+      - name: Resumen
+        if: ${{ always() && steps.ya.outputs.paso != 'true' }}
+        run: |
+          if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro local no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Registro de Supabase local si falló
+        if: failure()
+        shell: bash
+        run: docker ps -a --format '{{.Names}} {{.Status}}' | head -20; docker logs --tail 40 supabase_auth_$(basename "$PWD") 2>&1 | tail -40 || true
+      # Siempre al final: solo si todo lo de arriba pasó.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}

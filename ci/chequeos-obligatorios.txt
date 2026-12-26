@@ -1,0 +1,18 @@
+# Chequeos que la regla de la rama app-login (ruleset "proteger-app-login" en GitHub) exige para fusionar.
+# Un nombre por línea, tal como sale en la página del PR. Lo vigila ci/barrera/obligatorios.py en cada PR:
+#   - cada chequeo de esta lista tiene que correr en TODO pull request hacia app-login (sin filtro de rutas, sin
+#     condición que lo salte), porque un chequeo exigido que no corre deja el PR esperando para siempre, y uno que
+#     "se salta" cuenta como aprobado;
+#   - la regla de GitHub tiene que exigir exactamente estos. Si la regla exige uno que no está aquí, o aquí hay uno
+#     que la regla no exige, el chequeo `barrera` falla.
+# "pendiente:" = ya corre en todo PR pero la regla de GitHub todavía no lo exige (solo Isaac cambia la regla). Mientras
+# tanto es un aviso, no un fallo. Cuando Isaac lo agregue a la regla, se quita la palabra "pendiente:" en un PR.
+build
+candado-condominio
+local (permiso 300 s)
+local (permiso 3600 s)
+barrera
+todas-las-pruebas
+numeracion-casos
+sonda-staging
+matriz-local

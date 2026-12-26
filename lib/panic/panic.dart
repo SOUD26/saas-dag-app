@@ -1,0 +1,1259 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb, visibleForTesting;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgresChangeEvent, RealtimeChannel;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../util/orden.dart';
+import 'emergency_calls.dart';
+import 'panic_alarm_rows.dart';
+import 'panic_lane.dart';
+import 'panic_outbox.dart';
+import 'panic_route_view.dart';
+import 'panic_track.dart';
+
+import '../alerts/web_alarm.dart';
+import '../models/profile.dart';
+import '../widgets/top_layer.dart';
+import '../errors/error_reporter.dart';
+import '../place.dart';
+import '../push/native_alarm.dart';
+import '../push/notice_router.dart';
+import '../screens/monitor/beep.dart';
+import '../screens/guard/readers.dart' show newId;
+import 'panic_arrive_gps.dart';
+import 'panic_open_banner.dart';
+import '../screens/sites/alert_chat.dart' show AlertChatPage;
+import '../screens/sites/case_panel.dart' show closeCaseFlow;
+import '../screens/sites/site_location.dart' show LocationButton;
+import '../supabase.dart';
+import '../theme.dart';
+import '../widgets/line_icons.dart';
+import '../util/clock.dart';
+
+const _red = Color(0xFFC62828);
+const _darkRed = Color(0xFF8E0000);
+
+/// Enlace entre el botón y la pantalla del guarda: el guarda envía por su propia cola (funciona sin señal).
+class PanicContext {
+  /// El guarda presionó el pánico. Sale por el carril propio del teléfono (o, sin carril, con la sesión y la cola)
+  /// y [progress] se mantiene al día con lo que de verdad pasó. Devuelve false solo si la pantalla del guarda
+  /// todavía no existe (no hay con qué enviarlo).
+  static Future<bool> Function(String id, Place pos, ValueNotifier<PanicProgress> progress)? guardSend;
+
+  /// "Fue un error": llega al servidor como evento (o queda en la cola). No frena el pánico ya enviado.
+  static Future<void> Function(String id)? guardCancel;
+
+  /// Números del sitio y del supervisor para la pantalla de llamadas después del pánico.
+  static ({List<EmergencyNumber> local, String? supName, String? supPhone}) Function()? guardInfo;
+}
+
+/// Ubicación para el pánico: no hace esperar. Máximo 1.5 s por una lectura fresca; si no, la última conocida.
+Future<Place> _quickPosition() => readPlace(limit: const Duration(milliseconds: 1500), quiet: true);
+
+String _hhmm(DateTime d) {
+  final l = d.toLocal();
+  return timeOf(l);
+}
+
+Future<void> _call(String phone) async {
+  try {
+    await launchUrl(Uri(scheme: 'tel', path: phone));
+  } catch (_) {}
+}
+
+// ───────────────────────── Botón (se mantiene presionado 2 segundos) ─────────────────────────
+
+class PanicButton extends StatefulWidget {
+  const PanicButton({super.key, required this.role, this.size = 52, this.asMenuItem = false});
+  final AppRole role;
+  final double size;
+  /// Se ve como una opción más del menú de abajo (ícono + etiqueta). Mismo gesto: mantener 2 s.
+  final bool asMenuItem;
+
+  @override
+  State<PanicButton> createState() => _PanicButtonState();
+}
+
+class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStateMixin {
+  late final AnimationController _hold = AnimationController(vsync: this, duration: const Duration(seconds: 2))
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed) _fired();
+      if (s == AnimationStatus.dismissed) _removeCurtain();
+    });
+  bool _busy = false;
+  Offset _origin = Offset.zero;
+  bool _focused = false; // con el teclado (Tab): se dibuja un borde para saber que Enter va al SOS
+  PhysicalKeyboardKey? _heldKey; // la tecla que está haciendo de dedo
+
+  // Cortina de luz roja: sale del botón y avanza con la presión hasta cubrir toda la pantalla (Isaac, 2026-11-28).
+  // Se dibuja DETRÁS del contenido (PanicCurtainLayer), no encima, para no tapar las letras.
+  void _showCurtain() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    _origin = box.localToGlobal(box.size.center(Offset.zero));
+    _hold.addListener(_pushCurtain);
+  }
+
+  void _pushCurtain() {
+    final t = Curves.easeOut.transform(_hold.value);
+    PanicCurtain.state.value = t <= 0 ? null : CurtainState(_origin, t);
+  }
+
+  void _removeCurtain() {
+    _hold.removeListener(_pushCurtain);
+    PanicCurtain.state.value = null;
+  }
+
+  @override
+  void dispose() {
+    _releaseKey();
+    _removeCurtain();
+    _hold.dispose();
+    super.dispose();
+  }
+
+  void _down() {
+    if (_busy) return;
+    HapticFeedback.mediumImpact();
+    _showCurtain();
+    _hold.forward(from: 0);
+  }
+
+  void _up() {
+    if (_hold.status != AnimationStatus.completed) _hold.reverse();
+  }
+
+  // Teclado (web y teclados conectados): mantener Enter o Espacio con el SOS elegido es el mismo gesto que el dedo.
+  static final _keys = {LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.space};
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent || !_keys.contains(e.logicalKey) || _heldKey != null) return KeyEventResult.ignored;
+    _heldKey = e.physicalKey;
+    FocusManager.instance.addEarlyKeyEventHandler(_whileHeld);
+    _down();
+    return KeyEventResult.handled;
+  }
+
+  /// Mientras la tecla siga abajo es del SOS, aunque ya se haya abierto la ventana de "fue un error": sin esto, el
+  /// repetir de la tecla podría apretar un botón de esa ventana sin que nadie lo decida.
+  KeyEventResult _whileHeld(KeyEvent e) {
+    if (e.physicalKey != _heldKey) return KeyEventResult.ignored;
+    if (e is KeyRepeatEvent) return KeyEventResult.handled;
+    _releaseKey();
+    _up();
+    return e is KeyUpEvent ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  void _releaseKey() {
+    if (_heldKey == null) return;
+    _heldKey = null;
+    FocusManager.instance.removeEarlyKeyEventHandler(_whileHeld);
+  }
+
+  void _onFocus(bool on) {
+    // Se cambió de ventana o de control a media presión: nadie avisará que la tecla se soltó, así que no cuenta.
+    if (!on && _heldKey != null) _up();
+    if (mounted) setState(() => _focused = on);
+  }
+
+  Future<void> _fired() async {
+    if (_busy || !mounted) return;
+    _busy = true;
+    HapticFeedback.heavyImpact();
+    try {
+      // El pánico sale AL INSTANTE al completar el gesto. Los 5 s que siguen son solo para avisar "fue un error".
+      await _send();
+    } finally {
+      _busy = false;
+      if (mounted) _hold.value = 0;
+    }
+  }
+
+  Future<void> _info(String title, String sub, {bool bad = false}) {
+    return showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => AlertDialog(
+        title: Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: bad ? _red : Colors.green.shade800)),
+        content: Text(sub, style: const TextStyle(fontSize: 19)),
+        actions: [FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido'))],
+      ),
+    );
+  }
+
+  Future<void> _send() async {
+    final id = newId();
+    final pos = await _quickPosition();
+    if (!mounted) return;
+    if (widget.role == AppRole.guard) {
+      final send = PanicContext.guardSend;
+      // La pantalla dice lo que de verdad pasó: "enviando" hasta que el servidor conteste o Android confirme el SMS.
+      final progress = ValueNotifier(PanicProgress.start(DateTime.now()));
+      final sending = send == null ? Future<bool>.value(false) : send(id, pos, progress); // sale ya: no se espera a nadie
+      final cancelled = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
+            useRootNavigator: true,
+            builder: (_) => _CancelWindowDialog(progress: progress),
+          ) ==
+          true;
+      final started = await sending;
+      if (!mounted) return;
+      if (!started) {
+        await _info('No se pudo enviar', 'La app todavía estaba abriendo. Presione otra vez o llame a su supervisor.', bad: true);
+        return;
+      }
+      if (cancelled) {
+        await PanicContext.guardCancel?.call(id);
+        if (mounted) await _info('Anotado: fue un error', progress.value.cancelledText);
+        return;
+      }
+      final info = PanicContext.guardInfo?.call();
+      await showEmergencyCalls(
+        context,
+        queued: !progress.value.received,
+        progress: progress,
+        local: info?.local ?? const [],
+        supervisorName: info?.supName,
+        supervisorPhone: info?.supPhone,
+        panicId: id,
+      );
+      return;
+    }
+    // Supervisor y administrador: SOS en ruta. Va por la persona, no por un sitio: no se pregunta nada.
+    try {
+      // Nombre de quien envía: del servidor si contesta en 3 s; si no, lo guardado (el botón sirve sin señal).
+      final ctx = await PanicOutbox.context();
+      if (!mounted) return;
+      // Sale al instante (con cola y, en el teléfono, SMS de respaldo); luego 5 s para marcar "fue un error".
+      // La misma pantalla viva del guarda: dice lo que el servidor contestó y lo que Android confirmó, nada más.
+      final progress = ValueNotifier(PanicProgress.start(DateTime.now(), onlyWhileOpen: true));
+      unawaited(PanicOutbox.send(
+        id: id,
+        senderName: ctx.name,
+        senderPhone: ctx.phone,
+        pos: pos,
+        progress: progress,
+      ));
+      if (!mounted) return;
+      final cancelled = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            barrierColor: Colors.transparent,
+            useRootNavigator: true,
+            builder: (_) => _CancelWindowDialog(progress: progress),
+          ) ==
+          true;
+      if (cancelled) {
+        unawaited(PanicOutbox.cancel(id)); // ya: el SMS no debe salir mientras se espera al servidor
+        if (mounted) await _info('Anotado: fue un error', progress.value.cancelledText);
+        return;
+      }
+      if (!mounted) return;
+      await showEmergencyCalls(context, queued: !progress.value.received, progress: progress, panicId: id);
+    } catch (e, st) {
+      ErrorReporter.reportUnlessOffline(e, st, area: 'panico');
+      if (mounted) await _info('No se pudo enviar', 'Revise la señal e intente otra vez. Si es una emergencia, llame.', bad: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Pánico: mantenga presionado 2 segundos',
+      child: Focus(
+        onKeyEvent: _onKey,
+        onFocusChange: _onFocus,
+        child: Semantics(
+          button: true,
+          child: Container(
+            foregroundDecoration: _focused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+                ? BoxDecoration(
+                    border: Border.all(color: AppColors.navy, width: 3),
+                    borderRadius: BorderRadius.circular(widget.asMenuItem ? 16 : widget.size / 2),
+                  )
+                : null,
+            child: _touchArea(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _touchArea() {
+    return Listener(
+      onPointerDown: (_) => _down(),
+      onPointerUp: (_) => _up(),
+      onPointerCancel: (_) => _up(),
+      behavior: HitTestBehavior.opaque,
+      child: widget.asMenuItem
+          ? Padding(
+              // Posiciones de la maqueta: ícono a 17 px del borde de la barra, palabra a 46 y aviso a 62.
+              padding: const EdgeInsets.only(top: 17),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const LineIcon(LineIcons.sos, size: 25, color: _red),
+                  const SizedBox(height: 4),
+                  const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
+                  // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('mantener 2 s', maxLines: 1, style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w500, color: Colors.grey.shade700)),
+                  ),
+                ],
+              ),
+            )
+          : AnimatedBuilder(
+        animation: _hold,
+        builder: (context, _) => SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: widget.size - 8,
+                height: widget.size - 8,
+                decoration: BoxDecoration(
+                  color: _red,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
+                ),
+                alignment: Alignment.center,
+                child: const Text('SOS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+              SizedBox(
+                width: widget.size,
+                height: widget.size,
+                child: ExcludeSemantics( // si no, los lectores de pantalla lo anuncian como barra de progreso y no como botón
+                  child: CircularProgressIndicator(
+                    value: _hold.value,
+                    strokeWidth: 4,
+                    color: Colors.amber,
+                    backgroundColor: Colors.transparent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CurtainState {
+  const CurtainState(this.origin, this.t);
+  final Offset origin; // en coordenadas de pantalla
+  final double t; // 0..1
+}
+
+class PanicCurtain {
+  static final ValueNotifier<CurtainState?> state = ValueNotifier(null);
+}
+
+/// Fondo de luz roja del pánico. Va como primera capa del cuerpo de la pantalla, debajo de las tarjetas y las letras.
+class PanicCurtainLayer extends StatelessWidget {
+  const PanicCurtainLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<CurtainState?>(
+          valueListenable: PanicCurtain.state,
+          builder: (ctx, st, _) {
+            if (st == null) return const SizedBox.shrink();
+            final box = ctx.findRenderObject() as RenderBox?;
+            final origin = box != null && box.hasSize ? box.globalToLocal(st.origin) : st.origin;
+            return CustomPaint(painter: _CurtainPainter(origin: origin, t: st.t));
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _CurtainPainter extends CustomPainter {
+  _CurtainPainter({required this.origin, required this.t});
+  final Offset origin;
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0) return;
+    // Distancia a la esquina más lejana: ahí termina de cubrir la pantalla.
+    final far = [Offset.zero, Offset(size.width, 0), Offset(0, size.height), Offset(size.width, size.height)]
+        .map((c) => (c - origin).distance)
+        .reduce((a, b) => a > b ? a : b);
+    final r = far * 1.1 * t;
+    final shader = RadialGradient(
+      colors: [_red.withValues(alpha: 0.62), _red.withValues(alpha: 0.5), _red.withValues(alpha: 0)],
+      stops: const [0, 0.78, 1],
+    ).createShader(Rect.fromCircle(center: origin, radius: r));
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurtainPainter old) => old.t != t || old.origin != origin;
+}
+
+/// 5 segundos para arrepentirse antes de enviar.
+/// Ventana de 5 s DESPUÉS de enviado el pánico: "fue un error". Devuelve true si lo cancelan.
+/// La cancelación no frena el pánico ya enviado: llega como un aviso más para que otro lo confirme.
+class _CancelWindowDialog extends StatefulWidget {
+  const _CancelWindowDialog({required this.progress});
+
+  /// Cómo va el envío: el título no dice "recibido" hasta que el servidor contesta.
+  final ValueListenable<PanicProgress> progress;
+
+  @override
+  State<_CancelWindowDialog> createState() => _CancelWindowDialogState();
+}
+
+class _CancelWindowDialogState extends State<_CancelWindowDialog> {
+  int _left = 5;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      if (_left <= 1) {
+        t.cancel();
+        Navigator.of(context).pop(false);
+      } else {
+        setState(() => _left--);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: _red,
+      insetPadding: const EdgeInsets.all(18),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ValueListenableBuilder<PanicProgress>(
+              valueListenable: widget.progress,
+              builder: (_, p, child) => Text(p.title,
+                  key: const ValueKey('panic-progress-title'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w700)),
+            ),
+            const SizedBox(height: 10),
+            Text('$_left',
+                textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 72, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            const Text('¿Fue un error? El pánico sale igual; se anotará que usted dice que fue un error.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 14),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size.fromHeight(64)),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('FUE UN ERROR', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── Quien lo recibe: supervisor y administrador ─────────────────────────
+
+/// Envuelve la pantalla del supervisor y del administrador: escucha los pánicos de su sitio/empresa,
+/// muestra la alerta a pantalla completa con sonido y vibración, y ofrece el botón SOS.
+class PanicHost extends StatefulWidget {
+  const PanicHost({super.key, required this.profile, required this.child, this.showButton = true, this.testOpen, this.testMinimized = const {}});
+  final Profile profile;
+  final Widget child;
+  final bool showButton;
+
+  /// Solo para pruebas de diseño: pánicos ya cargados (sin servidor, sin sirena) dibujados dentro del propio widget.
+  @visibleForTesting
+  final List<Map<String, dynamic>>? testOpen;
+  @visibleForTesting
+  final Set<String> testMinimized;
+
+  @override
+  State<PanicHost> createState() => _PanicHostState();
+}
+
+class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
+  List<Map<String, dynamic>> _open = [];
+  bool _hadOpen = false; // hubo pánicos abiertos: al quedar vacío hay que apagar también la sirena y la pantalla roja nativas
+  bool _loaded = false;
+  final Map<String, Map<String, dynamic>> _mine = {};
+  // Compañeros del sitio que dijeron "Voy" por pánico (no frena nada: solo informa). Por id de pánico.
+  final Map<String, List<Map<String, dynamic>>> _peers = {};
+  final Set<String> _arrived = {};
+  // "Ayuda en camino" que la persona redujo con OCULTAR: queda como pastilla naranja hasta marcar la llegada.
+  final Set<String> _mineHidden = {};
+  bool _arriving = false;
+  // Todos los pánicos abiertos de la empresa (atendidos o no): la franja roja fija de arriba.
+  List<Map<String, dynamic>> _banner = [];
+  // Respuesta a un botón de la pantalla de alarma. Va dentro de ella: un SnackBar queda tapado.
+  ({String id, String text})? _notice;
+  Timer? _poll;
+  Timer? _alarm;
+  Timer? _reshowT;
+  DateTime? _firstSeen;
+  // Pánicos reducidos a una pastilla roja ("Ver caso / Más opciones"): la pantalla grande no encierra a nadie.
+  // Si siguen sin atender, la pantalla grande vuelve sola a los 2 min. Atender o cerrar los saca de aquí.
+  final Map<String, DateTime> _minimized = {};
+  static const _reshowAfter = Duration(minutes: 2);
+
+  /// Pánicos abiertos que se muestran en pantalla grande (los reducidos no).
+  List<Map<String, dynamic>> get _full => [for (final e in _open) if (!_minimized.containsKey(e['id'])) e];
+  RealtimeChannel? _channel;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.testOpen != null) {
+      _open = List.of(widget.testOpen!);
+      for (final id in widget.testMinimized) {
+        _minimized[id] = DateTime.now();
+      }
+      return;
+    }
+    TopLayer.attach(this, _layer);
+    WidgetsBinding.instance.addObserver(this);
+    NoticeRouter.instance.start();
+    NoticeRouter.instance.pending.addListener(_attendNotice);
+    // En la web, la página pregunta al servidor qué le toca sonar; si llega algo de un pánico, se lee la base ya
+    // (con la pestaña en segundo plano el navegador frena el sondeo de 20 s).
+    if (_listensOnWeb) {
+      WebAlarm.instance.start();
+      WebAlarm.instance.panicSignal.addListener(_onWebPanic);
+      WebAlarm.instance.state.addListener(_onWebSound);
+    }
+    _load().then((_) => _attendNotice());
+    if (widget.profile.role != AppRole.monitoreo) {
+      unawaited(PanicOutbox.resume());
+      // Su propio SOS en ruta sigue abierto: su posición se sigue mandando (también tras recargar la página).
+      unawaited(PanicTrack.resume(widget.profile.id));
+      _freshContacts(force: true);
+    }
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) {
+      _load();
+      if (_ownContacts) _freshContacts();
+    });
+    _reshowT = Timer.periodic(const Duration(seconds: 5), (_) => _reshowDue());
+    try {
+      _channel = supabase
+          .channel('panic-${widget.profile.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'panic_events',
+            filter: companyFilter(widget.profile.companyId),
+            callback: (_) => _load(),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'panic_responders',
+            filter: companyFilter(widget.profile.companyId),
+            callback: (_) => unawaited(_loadPeers()),
+          )
+          .subscribe();
+    } catch (_) {
+      // Si no hay conexión en vivo, el sondeo cada 20 segundos lo cubre.
+    }
+  }
+
+  bool get _listensOnWeb =>
+      kIsWeb &&
+      const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
+
+  void _onWebPanic() => unawaited(_load());
+
+  /// El navegador acaba de dejar sonar (primer toque en la página): si hay un pánico abierto, la sirena arranca ya.
+  void _onWebSound() {
+    if (mounted && WebAlarm.instance.state.value.sound) _syncAlarm();
+  }
+
+  /// Con señal, guarda los teléfonos de respaldo de cada sitio para poder mandar SMS si después no hay.
+  void _freshContacts({bool force = false}) => unawaited(PanicOutbox.keepFresh(widget.profile.id, force: force));
+
+  /// El supervisor y el administrador también presionan SOS: su lista de números no puede quedarse con la de cuando
+  /// abrieron la app.
+  bool get _ownContacts =>
+      NativeAlarm.available && const {AppRole.supervisor, AppRole.companyAdmin}.contains(widget.profile.role);
+
+  @override
+  void dispose() {
+    if (widget.testOpen == null) {
+      TopLayer.detach(this);
+      // Igual que detach: se llama desde dispose(), no se puede redibujar en este mismo cuadro.
+      WidgetsBinding.instance.addPostFrameCallback((_) => TopLayer.topInset.value = 0);
+      WidgetsBinding.instance.removeObserver(this);
+      NoticeRouter.instance.pending.removeListener(_attendNotice);
+      if (_listensOnWeb) {
+        WebAlarm.instance.panicSignal.removeListener(_onWebPanic);
+        WebAlarm.instance.state.removeListener(_onWebSound);
+        WebAlarm.instance.stop();
+      }
+    }
+    _poll?.cancel();
+    _reshowT?.cancel();
+    _alarm?.cancel();
+    sirenStop();
+    try {
+      final c = _channel;
+      if (c != null) supabase.removeChannel(c);
+    } catch (_) {}
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final since = DateTime.now().toUtc().subtract(const Duration(hours: 12)).toIso8601String();
+      final rows = await supabase
+          .from('panic_events')
+          .select('*, sites(name, lat, lng)')
+          .isFilter('attended_at', null)
+          .gt('created_at', since)
+          .primeroLoMasNuevo('created_at').limit(kMaxRows);
+      if (!mounted) return;
+      // Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo
+      // atendió en 2 min o si el sitio no tiene supervisor (el servidor marca escalated_at).
+      var admin = widget.profile.role == AppRole.companyAdmin;
+      // Si el administrador está cubriendo monitoreo, le suena en la primera ola como a cualquier operador.
+      if (admin) {
+        try {
+          final me = supabase.auth.currentUser?.id;
+          final sh = await supabase.from('monitor_shifts').select('id').eq('user_id', me ?? '').isFilter('ended_at', null).limit(1);
+          if ((sh as List).isNotEmpty) admin = false;
+        } catch (_) {}
+      }
+      // Cerrado, propio o todavía no subido a la administración: no es alarma para esta persona (panicAlarmRows).
+      // Se filtra aquí y no en la consulta para que la pantalla siga funcionando mientras la base aún no tiene
+      // la columna `closed_at`.
+      // El SOS de un guarda que no está de turno: al supervisor le toca cuando el servidor lo dice (cubre monitoreo, o
+      // no hay nadie de monitoreo conectado). Solo se pregunta si hay alguno de esos en la lista.
+      final list = List<Map<String, dynamic>>.from(rows as List);
+      Set<String>? offDutyMine;
+      if (widget.profile.role == AppRole.supervisor) {
+        offDutyMine = <String>{};
+        if (list.any((e) => PanicRouteView(e).offDuty)) {
+          try {
+            offDutyMine = {for (final id in await supabase.rpc('panic_off_duty_mine') as List) '$id'};
+          } catch (_) {
+            // Sin respuesta del servidor no se sabe si le toca: se le muestra (de más, nunca de menos) y el pánico
+            // de un sitio que venga en la misma carga no se pierde. El sondeo vuelve a preguntar.
+            offDutyMine = null;
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _open = panicAlarmRows(list,
+          me: supabase.auth.currentUser?.id, adminWave: admin, offDutyMine: offDutyMine));
+      // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
+      for (final e in _open) {
+        _mine.remove(e['id']);
+        _arrived.remove(e['id']);
+        _mineHidden.remove(e['id']);
+      }
+      await _loadMine(since);
+      await _loadBanner();
+      _syncAlarm();
+    } catch (_) {
+      // Sin señal: se reintenta con el sondeo.
+    }
+  }
+
+  /// "Ayuda en camino" vive en el servidor, no solo en la memoria de la app: si quien atendió sale de la app (o
+  /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". A monitoreo, que atiende a
+  /// distancia y no marca llegada, le vuelve reducida a la pastilla. Cerrado el caso se quita en todos los roles,
+  /// también "LA AYUDA LLEGÓ".
+  Future<void> _loadMine(String since) async {
+    final me = supabase.auth.currentUser?.id;
+    if (me == null) return;
+    try {
+      final rows = await supabase
+          .from('panic_events')
+          .select('*, sites(name, lat, lng)')
+          .eq('attended_by', me)
+          .isFilter('closed_at', null)
+          .gt('created_at', since)
+          .primeroLoMasNuevo('created_at')
+          .limit(kMaxRows);
+      if (!mounted) return;
+      final ids = <String>{};
+      for (final e in List<Map<String, dynamic>>.from(rows as List)) {
+        final id = e['id'] as String;
+        // La ayuda ya llegó: solo sigue en pantalla para quien acaba de marcarlo, hasta que lo oculte.
+        if (e['help_arrived_at'] != null && !(_arrived.contains(id) && _mine.containsKey(id))) continue;
+        ids.add(id);
+        if (_remote && !_mine.containsKey(id)) _mineHidden.add(id);
+        _mine[id] = e;
+      }
+      // Cerrado o atendido por otro: ya no es "mío".
+      setState(() => _mine.removeWhere((id, _) => !ids.contains(id)));
+      _mineHidden.removeWhere((id) => !_mine.containsKey(id));
+    } catch (_) {
+      // Sin señal: se queda lo que había.
+    }
+  }
+
+  /// Monitoreo atiende a distancia: nunca va al sitio, no tiene hora de llegada ni la marca.
+  bool get _remote => widget.profile.role == AppRole.monitoreo;
+
+  bool get _hasBanner =>
+      const {AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(widget.profile.role);
+
+  /// Pánicos abiertos que este usuario puede ver (los permisos de la base deciden cuáles), atendidos o no y sin
+  /// tope de horas: mientras el caso siga abierto, la franja sigue arriba.
+  Future<void> _loadBanner() async {
+    if (!_hasBanner) return;
+    try {
+      final rows = await supabase
+          .from('panic_events')
+          .select('*, sites(name)') // toda la fila: sigue sirviendo si la base aún no tiene una columna nueva
+          .isFilter('closed_at', null)
+          .primeroLoMasNuevo('created_at')
+          .limit(20);
+      if (!mounted) return;
+      setState(() => _banner = PanicOpenBanner.sortForBanner(List<Map<String, dynamic>>.from(rows as List)));
+    } catch (_) {
+      // Sin señal: se queda la última lectura; el sondeo la corrige.
+    }
+  }
+
+  /// "Abrir" de la franja: lleva al caso del pánico. No atiende ni cierra nada.
+  Future<void> _openBannerCase(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    if (!mounted) return;
+    if (id == null) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('No se pudo abrir el caso: no hubo respuesta. Toque de nuevo.')));
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: PanicRouteView(e).place, onChanged: _load),
+    ));
+    if (mounted) await _load();
+  }
+
+  /// "ATENDER: VOY EN CAMINO" desde la pantalla roja del teléfono bloqueado (nativa): la app lo envía aquí.
+  Future<void> _attendNotice() async {
+    final m = NoticeRouter.instance.take((m) => m['kind'] == 'panic_attend');
+    if (m == null || !mounted) return;
+    final id = m['event_id'] ?? '';
+    if (id.isEmpty) return;
+    if (id == 'prueba') {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Era una prueba: la alarma de pánico funciona en este teléfono.')));
+      return;
+    }
+    await _load();
+    if (!mounted) return;
+    Map<String, dynamic>? e;
+    for (final x in _open) {
+      if (x['id'] == id) e = x;
+    }
+    if (e == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Ese pánico ya lo atiende otra persona o ya se cerró.')));
+      return;
+    }
+    _minimized.remove(id);
+    await _attend(e);
+  }
+
+  /// Quién dijo "Voy" en los pánicos que se están mostrando. Consulta aparte: si falla, la alarma sigue igual.
+  Future<void> _loadPeers() async {
+    try {
+      final ids = <String>{for (final e in _open) e['id'] as String, ..._mine.keys};
+      if (ids.isEmpty) {
+        if (_peers.isNotEmpty && mounted) setState(_peers.clear);
+        return;
+      }
+      final rows = await supabase
+          .from('panic_responders')
+          .select('event_id, user_name, responded_at')
+          .inFilter('event_id', ids.toList())
+          .primeroLoMasViejo('responded_at', desempate: 'user_name')
+          .limit(kMaxRows);
+      if (!mounted) return;
+      final by = <String, List<Map<String, dynamic>>>{};
+      for (final r in List<Map<String, dynamic>>.from(rows as List)) {
+        (by[r['event_id'] as String] ??= []).add(r);
+      }
+      setState(() {
+        _peers
+          ..clear()
+          ..addAll(by);
+      });
+    } catch (_) {}
+  }
+
+  /// Al volver a abrir la app (con el mismo usuario en 2 teléfonos, el otro pudo cerrar el caso mientras este
+  /// estaba dormido) se lee la base ANTES de mostrar nada: una alarma vieja no debe quedar en pantalla.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_load());
+    if (_ownContacts) _freshContacts(force: true);
+  }
+
+  /// Los reducidos que llevan 2 min sin atender vuelven a la pantalla grande, si el pánico sigue abierto.
+  Future<void> _reshowDue() async {
+    if (_minimized.isEmpty || !mounted) return;
+    final now = DateTime.now();
+    final due = [for (final en in _minimized.entries) if (now.difference(en.value) >= _reshowAfter) en.key];
+    if (due.isEmpty) return;
+    await _load(); // quita los cerrados o atendidos por otro teléfono antes de volver a sonar
+    if (!mounted) return;
+    final still = [for (final id in due) if (_open.any((e) => e['id'] == id)) id];
+    if (still.isEmpty) return;
+    setState(() => still.forEach(_minimized.remove));
+    _syncAlarm();
+  }
+
+  void _minimize(Map<String, dynamic> e) {
+    setState(() => _minimized[e['id'] as String] = DateTime.now());
+    unawaited(NativeAlarm.stopAll()); // calla también la sirena nativa; vuelve con la pantalla grande
+    _syncAlarm();
+  }
+
+  void _restore(String id) {
+    setState(() => _minimized.remove(id));
+    _syncAlarm();
+  }
+
+  Future<String?> _alertIdFor(String eventId) async {
+    try {
+      final r = await supabase.from('alerts').select('id').eq('source', 'panic').eq('source_id', eventId).limit(1).maybeSingle();
+      return r?['id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// "Ver caso / Más opciones": la alarma se reduce a la pastilla roja y se abre el caso. No se cierra nada.
+  Future<void> _openCase(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    _minimize(e);
+    if (!mounted) return;
+    if (id == null) {
+      _say(e, 'No se pudo abrir el caso. Revise la señal; la alarma quedó reducida arriba.');
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: PanicRouteView(e).place, onChanged: _load),
+    ));
+    if (mounted) await _load();
+  }
+
+  /// El guarda marcó "fue un error": quien lo recibe lo confirma llamando y cierra el caso con su nota.
+  Future<void> _falseAlarm(Map<String, dynamic> e) async {
+    final id = await _alertIdFor(e['id'] as String);
+    if (id == null) {
+      if (mounted) _say(e, 'No se pudo abrir el cierre. Revise la señal e intente de nuevo.');
+      return;
+    }
+    if (!mounted) return;
+    // El cierre abre un cuadro de diálogo: la alarma se reduce un momento para que se vea y se pueda escribir.
+    _minimize(e);
+    final ok = await closeCaseFlow(context, id,
+        hasGuard: e['sender_role'] == 'guard',
+        title: 'Falsa alarma confirmada',
+        initialOutcome: 'justified',
+        reasonLabel: 'Nota (obligatoria): con quién habló y por qué es falsa alarma');
+    if (!mounted) return;
+    if (!ok) _restore(e['id'] as String); // no se cerró: la alarma vuelve completa
+    await _load();
+  }
+
+  void _syncAlarm() {
+    unawaited(_loadPeers());
+    _minimized.removeWhere((id, _) => !_open.any((e) => e['id'] == id)); // atendido o cerrado: ya no hay qué reducir
+    if (_full.isEmpty) {
+      _alarm?.cancel();
+      _alarm = null;
+      _firstSeen = null;
+      sirenStop();
+      // Si el pánico se cerró (otro lo atendió o el administrador cerró el caso) la sirena y la notificación del
+      // teléfono también se apagan solas, sin recargar la app.
+      if (_open.isEmpty) {
+        if (_hadOpen || !_loaded) unawaited(NativeAlarm.stopAll());
+        _hadOpen = false;
+      }
+      _loaded = true;
+      return;
+    }
+    if (!_hadOpen) FocusManager.instance.primaryFocus?.unfocus(); // un teclado abierto taparía los botones
+    _hadOpen = true;
+    _loaded = true;
+    _firstSeen ??= DateTime.now();
+    sirenStart();
+    if (_alarm != null) return;
+    void beep() {
+      SystemSound.play(SystemSoundType.alert);
+      HapticFeedback.vibrate();
+    }
+
+    beep();
+    _alarm = Timer.periodic(const Duration(seconds: 2), (t) {
+      if (_full.isEmpty) return;
+      beep();
+      // Después de 2 minutos sin atender, más insistente.
+      final waited = DateTime.now().difference(_firstSeen ?? DateTime.now());
+      if (waited.inMinutes >= 2) {
+        Future<void>.delayed(const Duration(seconds: 1), beep);
+      }
+    });
+  }
+
+  final Map<String, List<EmergencyNumber>> _siteNums = {};
+
+  /// Números de emergencia del sitio del pánico (se cargan una vez).
+  List<EmergencyNumber> _numsFor(String? siteId) {
+    if (siteId == null || widget.testOpen != null) return const [];
+    final have = _siteNums[siteId];
+    if (have != null) return have;
+    _siteNums[siteId] = const [];
+    supabase
+        .from('site_emergency_numbers')
+        .select('kind, label, phone')
+        .eq('site_id', siteId)
+        .eq('active', true)
+        .ordenDeLaEmpresa(desempate: 'id').limit(kMaxRows)
+        .then((rows) {
+      if (!mounted) return;
+      setState(() => _siteNums[siteId] = [for (final r in rows) EmergencyNumber.fromMap(r)]);
+    }).catchError((_) {});
+    return const [];
+  }
+
+  /// Avisa dentro de la pantalla de alarma de [e]; el SnackBar queda para cuando esa pantalla ya se cerró.
+  void _say(Map<String, dynamic> e, String text) {
+    if (!mounted) return;
+    setState(() => _notice = (id: e['id'] as String, text: text));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _attend(Map<String, dynamic> e) async {
+    setState(() => _notice = null);
+    unawaited(NativeAlarm.stopAll());
+    sirenStop();
+    try {
+      final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}).timeout(const Duration(seconds: 15)) as bool;
+      if (first) {
+        _mine[e['id'] as String] = e;
+      } else {
+        _say(e, 'Ese pánico ya lo atiende otra persona o ya se cerró.');
+      }
+    } catch (err) {
+      // El servidor dice por qué no (permiso, ya cerrado); sin respuesta, se dice que NO quedó marcado.
+      _say(e, panicActionError(err, 'No quedó marcado: no hubo respuesta. Toque de nuevo o llame.'));
+      return;
+    }
+    await _load();
+  }
+
+  /// "Llegué" del pánico: GPS dentro del sitio o, en el SOS en ruta, junto a la posición más reciente de la persona
+  /// (lo mide el servidor: `panic_arrive`). Si nadie lo marca en 10 min, vuelve a sonar.
+  /// Nunca se queda "leyendo": cada espera tiene tope y el motivo exacto sale en la pantalla.
+  Future<void> _arrive(Map<String, dynamic> e) async {
+    setState(() {
+      _arriving = true;
+      _notice = null;
+    });
+    try {
+      final gps = await readArrivalGps();
+      final place = gps.place;
+      final r = await supabase
+          .rpc('panic_arrive', params: {'p_id': e['id'], 'p_lat': place.lat, 'p_lng': place.lng}).timeout(const Duration(seconds: 15));
+      if (place.hasFix) unawaited(sendPlaceEvidence('arrival', e['id'] as String, place));
+      final m = Map<String, dynamic>.from(r as Map);
+      if (m['closed'] == true) await _load(); // ya se cerró: la pantalla se va sola
+      if (m['ok'] == true) {
+        _arrived.add(e['id'] as String);
+      } else {
+        // Sin lectura, el motivo del teléfono (permiso, GPS apagado) es más útil que el genérico del servidor.
+        _say(e, gps.problem ?? '${m['message'] ?? 'No se pudo marcar la llegada.'}');
+      }
+    } catch (err) {
+      _say(e, panicActionError(err, 'La llegada NO quedó marcada: no hubo respuesta. Toque de nuevo.'));
+    } finally {
+      if (mounted) setState(() => _arriving = false);
+    }
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    TopLayer.changed(); // la alarma se dibuja fuera de este widget
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.testOpen == null
+      ? widget.child
+      : Stack(fit: StackFit.expand, children: [widget.child, _layer(context)]);
+
+  /// La alarma a pantalla completa. Va en [TopLayer], encima de cualquier pantalla abierta.
+  Widget _layer(BuildContext context) {
+    final mineShown = [for (final e in _mine.entries) if (!_mineHidden.contains(e.key)) e.value];
+    final mineHidden = [for (final e in _mine.entries) if (_mineHidden.contains(e.key)) e.value];
+    final showMine = mineShown.isNotEmpty;
+    final current = _full.isNotEmpty ? _full.first : (showMine ? mineShown.first : null);
+    final reduced = [for (final e in _open) if (_minimized.containsKey(e['id'])) e];
+    final isMine = current != null && _mine.containsKey(current['id']);
+    // La franja va cuando no está la pantalla grande (que ya lo dice todo). Las pantallas se bajan su alto.
+    final banner = current == null && _banner.isNotEmpty;
+    final pillTop = 6 + (banner ? PanicOpenBanner.height : 0.0);
+    final inset = banner ? PanicOpenBanner.height : 0.0;
+    if (TopLayer.topInset.value != inset) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => TopLayer.topInset.value = inset);
+    }
+    return Stack(
+      children: [
+        // El botón ya no flota en la esquina (Isaac, 2026-11-28): solo el guarda lo tiene, en su barra
+        // de menú y arriba en las pantallas que se abren encima. A supervisor y administrador les sigue
+        // llegando la alarma de abajo igual que antes.
+        if (current != null)
+          Positioned.fill(
+            child: Material(
+              color: isMine ? Colors.orange.shade900 : _red,
+              child: SafeArea(child: _alertView(current, isMine)),
+            ),
+          ),
+        if (banner)
+          Positioned(top: 0, left: 0, right: 0, child: PanicOpenBanner(rows: _banner, onOpen: _openBannerCase)),
+        // "Ayuda en camino" oculta: pastilla naranja arriba. Toca para volver y marcar "Llegué al sitio".
+        if (current == null && reduced.isEmpty && mineHidden.isNotEmpty)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: EdgeInsets.only(top: pillTop),
+                  child: Material(
+                    color: Colors.orange.shade900,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => setState(() => _mineHidden.remove(mineHidden.first['id'])),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(_remote ? Icons.support_agent_rounded : Icons.directions_run_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(_remote ? 'PÁNICO · LO ATIENDE USTED · VER' : 'AYUDA EN CAMINO · MARCAR LLEGADA',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        // Pánico reducido: pastilla roja fija arriba, al centro (no tapa los botones de las esquinas). Toca para volver.
+        if (current == null && reduced.isNotEmpty)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: EdgeInsets.only(top: pillTop),
+                  child: Material(
+                    color: _red,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => _restore(reduced.first['id'] as String),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.warning_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text('PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _alertView(Map<String, dynamic> e, bool mine) {
+    // Por sitio (guarda) o por la persona (SOS en ruta): qué dice y adónde se va lo decide PanicRouteView.
+    final view = PanicRouteView(e);
+    final name = view.name;
+    final phone = e['sender_phone'] as String?;
+    final target = view.target;
+    final targetLabel = view.targetLabel;
+    final at = DateTime.tryParse(e['happened_at'] as String? ?? '');
+    final more = _open.length > 1 ? _open.length - 1 : 0;
+    Widget big(String t, double s, {FontWeight w = FontWeight.w700}) =>
+        Text(t, textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: s, fontWeight: w));
+    Widget btn(String label, VoidCallback onTap, {bool solid = true}) => Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: solid ? Colors.white : _darkRed,
+              foregroundColor: solid ? _red : Colors.white,
+              minimumSize: const Size.fromHeight(66),
+            ),
+            onPressed: onTap,
+            child: Text(label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+          ),
+        );
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(22),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.warning_rounded, color: Colors.white, size: 84),
+              big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : view.heading, view.route && !mine ? 32 : 40),
+              if (mine && !_arrived.contains(e['id']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: big(
+                      _remote
+                          ? 'A distancia: llame ${view.route ? 'a ${view.firstName}' : 'al guarda'} y mande ayuda. A los 10 min el pánico vuelve a sonar ${view.ringsAgain}. Ahí el supervisor puede avisar que va.'
+                          : view.arriveHelp,
+                      15, w: FontWeight.w600),
+                ),
+              const SizedBox(height: 14),
+              big(name, 30),
+              big(view.place, 24, w: FontWeight.w700),
+              if (at != null) big(_panicWhen(e, at), 20, w: FontWeight.w600),
+              if (_lateWhy(e) != null) ...[
+                const SizedBox(height: 6),
+                big(_lateWhy(e)!, 17, w: FontWeight.w800),
+              ],
+              if (e['guard_cancel_at'] != null) ...[
+                const SizedBox(height: 8),
+                big('Quien lo envió marcó "fue un error". Confirme llamándolo antes de bajar la guardia.', 17, w: FontWeight.w800),
+              ],
+              if ((_peers[e['id']] ?? const []).isNotEmpty) ...[
+                const SizedBox(height: 8),
+                big(
+                  'Compañeros en camino: ${[for (final p in _peers[e['id']]!) '${p['user_name']} (${_hhmm(DateTime.tryParse('${p['responded_at']}') ?? DateTime.now())})'].join(', ')}',
+                  18,
+                  w: FontWeight.w800,
+                ),
+                big('Esto no detiene el aviso: sigue su curso.', 14, w: FontWeight.w600),
+              ],
+              // Dos pánicos (aunque sean de la misma persona) nunca se ven iguales: "Pánico 1 de 2" y la hora del otro (#7/M8).
+              if (more > 0) ...[
+                const SizedBox(height: 8),
+                big('Pánico ${_open.indexWhere((x) => x['id'] == e['id']) + 1} de ${_open.length}', 22),
+                for (final o in _open)
+                  if (o['id'] != e['id'] && o['sender_id'] != null && o['sender_id'] == e['sender_id'])
+                    big('$name envió otro a las ${_hhmm(DateTime.tryParse('${o['happened_at']}') ?? DateTime.now())}', 17, w: FontWeight.w700),
+              ],
+              const SizedBox(height: 10),
+              if (_notice != null && _notice!.id == e['id'])
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: const Color(0xFFFFF3C4), borderRadius: BorderRadius.circular(14)),
+                  child: Text(_notice!.text,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+              // Si quien lo envió marcó "fue un error": primero confirmar llamándolo y cerrar como falsa alarma.
+              if (!mine && e['guard_cancel_at'] != null) btn('LLAMÉ Y ES FALSA ALARMA', () => _falseAlarm(e)),
+              if (!mine)
+                btn(
+                  e['guard_cancel_at'] != null
+                      ? 'SIGUE EN PELIGRO · ${widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'}'
+                      : (widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'),
+                  () => _attend(e),
+                  solid: e['guard_cancel_at'] == null,
+                ),
+              if (mine && !_arrived.contains(e['id']) && !_remote)
+                btn(_arriving ? 'LEYENDO GPS…' : view.arriveButton, () {
+                  if (!_arriving) _arrive(e);
+                }),
+              if (phone != null && phone.isNotEmpty) btn('LLAMAR A ${name.split(' ').first.toUpperCase()}', () => _call(phone), solid: mine),
+              if (targetLabel != null) ...[
+                const SizedBox(height: 14),
+                big(targetLabel, 16, w: FontWeight.w700),
+              ],
+              if (target != null) ...[
+                const SizedBox(height: 6),
+                LocationButton(lat: target.lat, lng: target.lng, big: true, light: true),
+              ],
+              for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
+              if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada
+              // No cierra el caso. Sin llegada marcada queda como pastilla naranja (no se pierde el "Llegué al sitio").
+              if (mine)
+                btn('OCULTAR', () => setState(() {
+                      final id = e['id'] as String;
+                      if (_arrived.contains(id)) {
+                        _mine.remove(id);
+                      } else {
+                        _mineHidden.add(id);
+                      }
+                    }), solid: false),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Hora del pánico y, si llegó con atraso, "hace N min" bien visible (la hora sola engaña: 12:25 visto a las 12:40).
+String _panicWhen(Map<String, dynamic> e, DateTime at) {
+  final arrived = DateTime.tryParse('${e['created_at'] ?? ''}');
+  final late = arrived != null && arrived.difference(at).inMinutes >= 2;
+  if (!late) return _hhmm(at);
+  final ago = DateTime.now().difference(at).inMinutes;
+  return 'Presionado a las ${_hhmm(at)} · HACE $ago MIN';
+}
+
+/// Por qué llegó tarde, con la causa real que anotó el servidor (antes decía siempre "al volver la señal").
+String? _lateWhy(Map<String, dynamic> e) => switch (e['late_reason']) {
+      'sesion_cerrada' => 'Llegó sin sesión: el teléfono tenía la sesión cerrada (clave cambiada).',
+      'atraso' => 'Llegó con atraso: el teléfono no pudo enviarlo a tiempo (sin señal o sin conexión).',
+      _ => e['offline'] == true ? 'Llegó con atraso: el teléfono no pudo enviarlo a tiempo.' : null,
+    };

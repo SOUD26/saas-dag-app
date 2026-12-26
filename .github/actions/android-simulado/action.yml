@@ -1,0 +1,22 @@
+name: Android simulado
+description: >-
+  Deja listo el Android simulado de las pruebas de Kotlin (Robolectric): de la caché del CI o, si no está, bajado con
+  reintento y segunda fuente. Exporta ROBOLECTRIC_DIR, que es lo que hace que las pruebas no salgan a la red.
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/android-simulado
+        key: android-simulado-${{ hashFiles('ci/android-simulado.sh') }}
+    - shell: bash
+      run: |
+        bash ci/android-simulado.sh "$HOME/.cache/android-simulado"
+        echo "ROBOLECTRIC_DIR=$HOME/.cache/android-simulado" >> "$GITHUB_ENV"
+    # Se guarda apenas se baja, no al final del trabajo: así sirve aunque después falle otra cosa.
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/android-simulado
+        key: android-simulado-${{ hashFiles('ci/android-simulado.sh') }}

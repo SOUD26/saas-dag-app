@@ -1,0 +1,84 @@
+name: matriz-roles
+
+# Ataque automático al STAGING (nunca a la real): roles de una empresa contra datos de otra, subir de rol,
+# cambiar IDs, almacenamiento y admin-users. Ver ci/matriz-roles/matriz.mjs.
+# Las cuentas de prueba (MATRIZ A/B) las crea el propio script con claves inventadas en cada corrida:
+# nadie escribe ni ve contraseñas.
+# En los PR ya no corre: el staging va un PR atrás y una función nueva quedaba sin atacar. En los PR corre `matriz-local`
+# (base propia con las migraciones del PR). Aquí queda de noche, contra el staging con datos parecidos a los reales.
+# De noche lo lanza `noche.yml`; la hora la decide ci/noche.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
+      verificar_freno:
+        description: 'Comprobar también el freno de intentos (solo si el staging ya tiene las funciones nuevas)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matriz-roles
+  cancel-in-progress: false
+
+jobs:
+  matriz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 215 # fila (hasta 170) + el ataque (hasta 40)
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      STG_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: La matriz detecta una fuga (sin staging)
+        run: node --test ci/matriz-roles/funciones.test.mjs
+      # De uno en uno con el simulacro y demás pruebas contra el staging: la Free se ahoga si corren juntas.
+      - name: Esperar turno en la fila de pruebas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'matriz-roles' || '' }}
+        run: bash ci/fila-e2e.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Llave de servicio del STAGING (se oculta en los registros)
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$STG_ANON_KEY" ]; then
+            echo "::error::Faltan los secretos STAGING_SUPABASE_ACCESS_TOKEN / STAGING_SUPABASE_ANON_KEY."; exit 1
+          fi
+          supabase projects api-keys --project-ref "$STG_REF" -o json > /tmp/llaves.json
+          SR=$(jq -r '.[] | select(.name=="service_role") | .api_key' /tmp/llaves.json | head -1)
+          rm -f /tmp/llaves.json
+          if [ -z "$SR" ] || [ "$SR" = "null" ]; then echo "::error::No se obtuvo la llave de servicio del staging."; exit 1; fi
+          echo "::add-mask::$SR"
+          echo "STG_SERVICE_KEY=$SR" >> "$GITHUB_ENV"
+          echo "STG_URL=https://$STG_REF.supabase.co" >> "$GITHUB_ENV"
+      # Ataca permisos: no necesita ningún reloj. Apagados, no compiten con la prueba y ningún reloj cambia las
+      # cuentas de filas con que se detecta si una función escribió donde no debía.
+      - name: Apagar los relojes del staging
+        timeout-minutes: 5
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
+      - name: Atacar el staging
+        timeout-minutes: 25 # normal: 3 a 7 min. Sin tope propio se colgó 1 h 44 min con el staging ahogado (2026-12-22)
+        env:
+          VERIFICAR_FRENO: ${{ inputs.verificar_freno && '1' || '0' }}
+        run: node ci/matriz-roles/matriz.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matriz-roles-informe
+          path: matriz-roles-informe.md
+          retention-days: 7
+          if-no-files-found: ignore

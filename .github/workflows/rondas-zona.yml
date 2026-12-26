@@ -1,0 +1,87 @@
+name: rondas-zona
+
+# Prueba de punta a punta de "Rondas por zona" contra la web de STAGING (saas-dag-staging.pages.dev) y la base de staging
+# (nunca la real: escribe turnos y rondas),
+# solo en la empresa de prueba. Tarda ~40 min porque espera a que nazca una ronda (mínimo cada 30 min).
+# Se corre a mano (Actions > rondas-zona > Run workflow) o en un PR que toque este archivo o el script.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [app-login]
+    paths:
+      - 'e2e/rondas-zona.js'
+      - '.github/workflows/rondas-zona.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre pruebas distintas se espera en la fila
+# común (ci/fila-e2e.sh): comparten empresa y el guarda e2eguarda con el simulacro y Maestro.
+concurrency:
+  group: rondas-zona-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rondas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      E2E_OUT: ${{ github.workspace }}/e2e/capturas
+      E2E_BASE: https://saas-dag-staging.pages.dev/
+    steps:
+      - uses: actions/checkout@v4
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/fila-e2e.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Prender los relojes del staging (solo durante la prueba)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+      - name: Dejar lista la empresa de prueba en el staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Correr la prueba de rondas por zona
+        timeout-minutes: 90
+        working-directory: e2e
+        run: node rondas-zona.js
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
+      - name: Capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rondas-zona-capturas
+          path: |
+            e2e/capturas
+            e2e/informe-rondas.md
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Resumen
+        if: always()
+        run: if [ -f e2e/informe-rondas.md ]; then cat e2e/informe-rondas.md >> "$GITHUB_STEP_SUMMARY"; fi

@@ -1,0 +1,29 @@
+name: candado-condominio
+
+# Corre en TODO pull request hacia app-login para que pueda ser chequeo obligatorio.
+# Si el PR no toca código de Condominios (ni la rama es condo/*), pasa sin revisar nada. Si lo toca, solo deja tocar lo
+# propio de Condominios. La regla y su prueba: .github/scripts/candado-condominio.sh y ci/barrera/candado-condominio-prueba.sh.
+on:
+  pull_request:
+    branches: [app-login]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  candado-condominio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revisar archivos del PR
+        env:
+          RAMA: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          ETIQUETA: ${{ contains(github.event.pull_request.labels.*.name, 'compartido-con-contrato') }}
+        shell: bash # con pipefail: si `git diff` falla, sale en rojo y no "este PR no toca nada"
+        run: |
+          # --no-renames: un archivo movido cuenta como borrado en su sitio viejo y creado en el nuevo.
+          git diff --name-only --no-renames "origin/$BASE...HEAD" | bash .github/scripts/candado-condominio.sh "$RAMA" "$ETIQUETA"

@@ -1,0 +1,181 @@
+name: auditoria-emulador
+
+# Como auditoria-local (base Supabase nueva por guion, sin staging ni fila), y además el APK de esta rama en un emulador
+# Android que habla con esa misma base. Cada guion de auditoria/emulador/ maneja el teléfono (auditoria/telefono.js): GPS,
+# modo avión, línea para SMS y una cámara a la que se le pone un QR delante. Nunca toca staging ni la real.
+# NO cubre: SMS que lleguen a otra persona, avisos push (Firebase), ni lo propio de Xiaomi (batería, permisos, bloqueo).
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['auditoria/emulador/**', 'auditoria/telefono.js', '.github/workflows/auditoria-emulador.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lista:
+    runs-on: ubuntu-latest
+    outputs:
+      guiones: ${{ steps.l.outputs.guiones }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # Al subir, solo los guiones que cambió el último commit (cada uno tarda más de una hora); si no cambió ninguno, no corre nada. A mano, todos.
+      - id: l
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js'); else G=$(ls auditoria/emulador/*.js); fi
+          echo "guiones=$(echo "$G" | xargs -r -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+
+  guion:
+    needs: lista
+    if: needs.lista.outputs.guiones != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        guion: ${{ fromJson(needs.lista.outputs.guiones) }}
+    name: guion ${{ matrix.guion }} # con una palabra fija: así nunca sale igual a un chequeo obligatorio
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_OUT: ${{ github.workspace }}/auditoria/salida/capturas
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: '3600'
+      AUD_MODO: simular
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Se prueba lo que quedaría al fusionar: esta rama con lo ya publicado, igual que en los chequeos del PR. Solo en este equipo.
+      - name: Unir lo publicado (app-login)
+        run: |
+          git fetch -q origin app-login
+          git -c user.name=ci -c user.email=ci@localhost merge -q --no-edit FETCH_HEAD
+          git log --oneline -1 FETCH_HEAD
+      - name: Hacer sitio en el disco
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Levantar Supabase local (con las migraciones del PR)
+        run: |
+          # Una sola regla de cómo se levanta la base local: ci/supabase-local.sh.
+          bash ci/supabase-local.sh
+          . /tmp/sb.env
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "E2E_API_URL=$API_URL"
+            echo "E2E_SUPABASE_URL=$API_URL"
+            echo "E2E_SUPABASE_KEY=$ANON_KEY"
+            echo "E2E_SERVICE_KEY=$SERVICE_ROLE_KEY"
+            echo "E2E_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+          # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
+          PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la web apuntando a la base local
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
+
+      # Desde el emulador, este equipo es 10.0.2.2. La base local habla sin cifrar (http): solo este APK, que no se publica,
+      # lleva el permiso para eso.
+      - name: Compilar el APK apuntando a la misma base
+        run: |
+          python3 ci/patch_android.py
+          sed -i '0,/<application/s//<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=emulador \
+            --dart-define=SUPABASE_URL="http://10.0.2.2:${E2E_API_URL##*:}" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
+          pkill -f GradleDaemon || true
+          pkill -f kotlin-daemon || true
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
+      - name: Dejar lista la empresa de prueba
+        run: |
+          bash ci/sembrar-e2e-local.sh
+          bash ci/sembrar-auditoria-local.sh
+
+      - name: Servir la web
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      - name: Instalar Maestro y activar la aceleración del emulador
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Cámara virtual: muestra siempre /tmp/camara/ahora.png. Si no se puede crear, el teléfono usa la de fábrica del emulador.
+      - name: Cámara a la que se le puede poner un QR delante
+        if: contains(matrix.guion, 'qr')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qrencode ffmpeg v4l-utils "linux-headers-$(uname -r)" v4l2loopback-dkms
+          # Según el núcleo del equipo, los módulos de vídeo vienen de fábrica o en un paquete aparte.
+          modinfo videodev >/dev/null 2>&1 || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || { apt-cache search "linux-modules.*$(uname -r)"; exit 1; }
+          dkms status
+          sudo modprobe videodev
+          sudo modprobe v4l2loopback video_nr=0 card_label=camara exclusive_caps=0 max_buffers=2
+          sudo chmod 666 /dev/video0
+          mkdir -p /tmp/camara
+          ffmpeg -v error -y -f lavfi -i color=c=gray:s=1280x720 -frames:v 1 /tmp/camara/pared.png
+          cp /tmp/camara/pared.png /tmp/camara/ahora.png
+          nohup ffmpeg -v error -re -f image2 -loop 1 -framerate 10 -i /tmp/camara/ahora.png -vf format=yuv420p -f v4l2 /dev/video0 > /tmp/camara/ffmpeg.log 2>&1 &
+          sleep 4; v4l2-ctl -d /dev/video0 --all | head -30; cat /tmp/camara/ffmpeg.log
+          echo "CAMARA=webcam0" >> "$GITHUB_ENV"
+
+      - name: Correr el guion con el teléfono
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 125
+        env:
+          NODE_PATH: ${{ github.workspace }}/e2e/node_modules
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -memory 3072 -cores 3 -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back ${{ env.CAMARA || 'emulated' }} -camera-front emulated
+          script: bash ci/correr-emulador.sh "auditoria/emulador/${{ matrix.guion }}.js"
+
+      - name: Si el emulador se cayó, por qué
+        if: failure()
+        run: sudo dmesg -T | grep -iE "qemu|segfault|oom|killed|trap" | tail -20; free -m; ls -la /tmp/android-*/ 2>/dev/null | tail -20; true
+
+      - name: Resumen
+        if: always()
+        run: if [ -f auditoria/salida/informe-auditoria.md ]; then cat auditoria/salida/informe-auditoria.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Capturas e informe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-${{ matrix.guion }}
+          path: auditoria/salida
+          retention-days: 7
+          if-no-files-found: ignore

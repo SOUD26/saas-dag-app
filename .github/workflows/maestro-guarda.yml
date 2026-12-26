@@ -1,0 +1,169 @@
+name: maestro-guarda
+
+# Pruebas automáticas del APK del guarda con Maestro en un emulador Android.
+# Es INFORMATIVA: no bloquea ningún PR (no está marcada como obligatoria).
+# Usa SOLO la empresa "PRUEBA Claude (borrar)" y el guarda `e2eguarda` (los crea e2e/bootstrap-guard.js).
+# Corre contra el STAGING (nunca la real: escribe turnos y pánicos). La contraseña viene del secreto
+# STAGING_TEST_PASSWORD; aquí no se escribe ninguna clave.
+#
+# En un PR corre solo si cambian estas pruebas (maestro/): antes frenaba los PR del guarda en la fila de staging (Isaac, 2026-12-22).
+# El Kotlin se compila y se prueba en cada PR dentro de `build`. El resto, de noche.
+# OJO: GitHub solo dispara `workflow_dispatch` si este archivo está en la rama por defecto del repo.
+on:
+  pull_request:
+    branches: [app-login]
+    paths:
+      - 'maestro/**'
+  workflow_dispatch: # de noche lo lanza `noche.yml`; la hora la decide ci/noche.sh
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
+      probar_panico:
+        description: 'Intentar también el pánico sin señal (en el emulador suele caerse)'
+        type: boolean
+        default: false
+      solo:
+        description: 'Correr un solo grupo: "telefono" (vacío = todos)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Un empuje nuevo del mismo PR cancela la corrida anterior de ese PR. Entre pruebas distintas se espera en la fila
+# común (ci/fila-e2e.sh): comparten empresa y el guarda e2eguarda con el simulacro y rondas-zona.
+concurrency:
+  group: maestro-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  maestro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      CORRER_PANICO: ${{ inputs.probar_panico || false }}
+      SOLO: ${{ inputs.solo || '' }}
+      CODIGO_EMPRESA: AB3F3C # código de "PRUEBA Claude (borrar)"; no es secreto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar el secreto
+        run: |
+          if [ -z "$E2E_PASSWORD" ] || [ -z "$E2E_SUPABASE_KEY" ]; then
+            echo "::error::Faltan los secretos STAGING_TEST_PASSWORD / STAGING_SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle # evita bajar todo de internet cada vez (Maven a veces responde 429)
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Preparar Android y compilar el APK para emulador
+        run: |
+          # Sin ANDROID_KEYSTORE_* el build firma con la llave de depuración que Android crea sola en la corrida (solo para el
+          # emulador; no es la de firma real ni usa sus secretos). El archivo ci/debug.keystore se quitó en el PR 108.
+          python3 ci/patch_android.py
+          flutter pub get
+          flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro \
+            --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
+          ls -la build/app/outputs/flutter-apk/
+
+      # Compilar no toca la base: se hizo sin esperar. Desde aquí se usa la empresa de PRUEBA, así que se espera turno.
+      - name: Esperar turno en la fila de pruebas de punta a punta
+        id: fila
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ github.event_name == 'workflow_dispatch' && !inputs.a_cualquier_hora && 'maestro-guarda' || '' }}
+        run: bash ci/fila-e2e.sh
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh prender
+
+      - name: Dejar lista la empresa de prueba en el staging
+        timeout-minutes: 3
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/sembrar-e2e-staging.sh
+
+      # Limpia la empresa de PRUEBA (alertas, pánicos y turnos de corridas anteriores) y carga un turno de hoy para el guarda de prueba.
+      - name: Preparar el escenario en PRUEBA Sitio A
+        timeout-minutes: 3
+        run: node maestro/preparar-sitio.js
+
+      - name: Activar aceleración del emulador (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # Libera memoria para el emulador: el compilador de Android queda vivo tras el build.
+          pkill -f GradleDaemon || true
+          pkill -f kotlin-daemon || true
+          free -m
+
+      - name: Instalar Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Probar en el emulador
+        timeout-minutes: 65 # normal: 40. Sus minutos en ci/noche.sh cuentan con este tope
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -memory 4096 -cores 4 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash maestro/correr.sh
+
+      # También si la prueba falla o se cancela. Solo si tuvo su turno: si no, apagaría los de otra prueba.
+      - name: Apagar los relojes del staging
+        timeout-minutes: 5
+        if: always() && steps.fila.outcome == 'success'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: bash ci/staging-relojes.sh apagar
+
+      # Deja la empresa de PRUEBA limpia para quien venga después (simulacro web).
+      # Solo si esta corrida tuvo su turno en la fila: una corrida cancelada mientras compilaba o esperaba NO debe
+      # limpiar, porque pisaría a la que está probando en ese momento (2026-12-18: sacó al guarda del Sitio A a mitad
+      # de la prueba de otra corrida).
+      - name: Limpiar el escenario
+        timeout-minutes: 3
+        if: always() && steps.fila.outcome == 'success'
+        run: |
+          node -e "require('./e2e/setup').reset().then(console.log)"
+          node maestro/preparar-sitio.js salir
+
+      - name: Guardar capturas y registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-resultados
+          path: maestro-out/
+          retention-days: 3

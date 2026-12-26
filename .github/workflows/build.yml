@@ -1,0 +1,589 @@
+name: build-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      solo_probar_migraciones:
+        description: 'Solo probar la conexión y mostrar migraciones pendientes (no aplica nada, no publica nada)'
+        type: boolean
+        default: false
+  # Sin 'supabase/**' en la lista de ignorados: una migración sola también tiene que correr.
+  push:
+    branches: [app-login, main]
+    paths-ignore:
+      - 'README.md'
+  # Revisión de cada pull request: analiza, prueba y compila web y APK, sin firmar ni publicar nada.
+  # Sin filtro de rutas: la regla de rama exige el chequeo `build`, y un PR que no lo dispara se queda esperándolo
+  # para siempre (pasó con un PR solo de base de datos, 2026-12-17; lo vigila ci/barrera/obligatorios.py).
+  pull_request:
+    branches: [app-login, main]
+
+permissions:
+  contents: write
+
+# En un PR, un empuje nuevo cancela la corrida anterior. En app-login NUNCA se cancela una corrida en marcha: podría
+# estar migrando la real o entre el APK y la web. La fusión siguiente espera su turno (GitHub guarda una sola en espera:
+# si entran tres seguidas, la del medio se descarta; no se pierde nada porque cada corrida publica TODO lo de su commit:
+# migraciones pendientes, todas las funciones de servidor, web y APK).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Orden al fusionar en app-login: build (compila), staging-sonda, staging, migrate (base real), publicar y
+  # revision-real. Nada toca una base si la app no compiló, y en app-login nada se publica si la real no se migró.
+  # Lanzado a mano ("Run workflow") solo compila, o solo muestra las migraciones pendientes: nunca migra ni publica.
+  # Si un paso falla: "Re-run failed jobs" en esa misma corrida (conserva lo compilado). Detalle: docs/ci-y-entorno.md.
+  #
+  # 0) Sonda: ¿el staging contesta? El staging es una instancia Free que se cuelga horas bajo carga
+  # (2026-12-21: más de 2 h sin aceptar conexiones). Un staging INALCANZABLE no debe frenar la publicación a la real
+  # (decisión de Isaac, 2026-12-21). "Inalcanzable" = no conecta O no responde una consulta de prueba en 15 s (ci/sonda-staging.sh:
+  # un staging ahogado conecta pero no responde). Un staging que contesta y rechaza una migración SÍ la frena (job `staging`).
+  # Espera a `build`: la sonda vale para el momento en que se va a usar el staging, no para 8 minutos antes
+  # (mientras se compila el staging puede colgarse o revivir; revisión del PR 214, F2).
+  staging-sonda:
+    needs: build
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      alcanzable: ${{ steps.sonda.outputs.alcanzable }}
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+      STG_REF: vculwfdymwjfekrhwiwj
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Probar que el staging acepta conexiones
+        id: sonda
+        run: |
+          # Sin llaves no es "staging caído": es un error de configuración y se frena igual que antes.
+          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::Falta el secreto STAGING_* de $v."; exit 1; fi
+          done
+          ok=false
+          for i in 1 2 3; do
+            if supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null 2>&1 \
+               && PGPASSWORD="$SUPABASE_DB_PASSWORD" PGCONNECT_TIMEOUT=20 \
+                  bash ci/sonda-staging.sh "$(cat supabase/.temp/pooler-url)"; then
+              ok=true; break
+            fi
+            echo "Intento $i: el staging no contestó a tiempo (conexión o consulta de prueba, tope 15 s)."; sleep 20
+          done
+          echo "alcanzable=$ok" >> "$GITHUB_OUTPUT"
+          if [ "$ok" = true ]; then
+            echo "Staging alcanzable." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::El staging no acepta conexiones. Se publica a la real SIN probar antes en staging (decisión de Isaac). Reinícialo en Supabase (Project Settings, General, Restart project): la próxima publicación le aplicará lo pendiente."
+            echo "## ⚠️ Staging inalcanzable: migraciones y funciones NO probadas en staging" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # 2) Las migraciones van PRIMERO al staging (copia de la base real). Si fallan ahí, no se toca la real.
+  # Espera a `build`: si la app no compila o una prueba falla, no se migra ninguna base (H-33).
+  staging:
+    needs: [staging-sonda, build]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging-sonda.outputs.alcanzable == 'true' }}
+    uses: ./.github/workflows/staging.yml
+    with:
+      accion: aplicar
+    secrets: inherit
+
+  # 3) Aplica las migraciones nuevas a la base REAL: DESPUÉS de compilar (`build`) y ANTES de publicar (`publicar`).
+  # Solo en app-login, solo si la app compiló y solo si el staging pasó. Si falla, `publicar` no corre.
+  # Antes la real se migraba primero y se compilaba después: una compilación rota dejaba la base nueva con la app vieja
+  # publicada (H-33; pasó el 2026-12-19 y con el PR 168).
+  migrate:
+    needs: [staging-sonda, staging, build]
+    # Pasa si el staging aplicó bien, o si la sonda dijo que el staging está inalcanzable (staging se salta).
+    # Si el staging contestó y FALLÓ (migración mala), result == 'failure' y no se toca la real.
+    # `build` tiene que haber pasado: sin eso, un staging "saltado" porque la compilación falló contaría como inalcanzable.
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.build.result == 'success' && (needs.staging.result == 'success' || (needs.staging.result == 'skipped' && needs.staging-sonda.outputs.alcanzable == 'false'))) || (github.event_name == 'workflow_dispatch' && inputs.solo_probar_migraciones)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # normal: menos de 1 min. Sin tope, colgado retendría la fila de publicación hasta 6 h (2.ª revisión del PR 214, F6)
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: tkjgavqmiyinhnvvckvo
+      CRON_WATCH_URL: ${{ secrets.CRON_WATCH_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      - name: Comprobar que están las llaves
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_DB_PASSWORD" ]; then
+            echo "::error::Faltan los secretos SUPABASE_ACCESS_TOKEN o SUPABASE_DB_PASSWORD en GitHub (Settings > Secrets > Actions)."
+            exit 1
+          fi
+
+      - name: Conectar con el proyecto
+        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+
+      # Muestra qué se va a aplicar (si no hay nada nuevo, no hace nada).
+      - name: Migraciones pendientes
+        run: supabase db push --dry-run 2>&1 | tee /tmp/dry.txt
+
+      # Funciones de servidor: TODAS, en cada envío, ANTES de las migraciones (el staging ya las probó). Única regla
+      # de cómo se publican: ci/publicar-funciones.sh (la misma que usa staging.yml).
+      # Regla (docs/ci-y-entorno.md): una función nueva tiene que funcionar también con la base de antes. Así, si un
+      # paso posterior falla, nunca queda la base nueva con la función vieja (p. ej. un pánico que llega sin sirena).
+      # Antes se publicaban solo las que cambiaron respecto del envío anterior: si ese envío fallaba antes de llegar
+      # aquí, el siguiente ya no veía el cambio y la real se quedaba con la función vieja.
+      - name: Publicar funciones de servidor (todas)
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          echo "## Funciones publicadas en la base real" >> "$GITHUB_STEP_SUMMARY"
+          bash ci/publicar-funciones.sh "$PROJECT_REF"
+
+      - name: Aplicar migraciones
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          set -o pipefail
+          supabase db push 2>&1
+          {
+            echo "## Migraciones"
+            echo '```'
+            cat /tmp/dry.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Vigilante externo de los relojes (docs/estabilidad.md): guarda en Vault la dirección del secreto CRON_WATCH_URL.
+      # Sin el secreto no hace nada y el vigilante lo recuerda una vez al día en "Fallos de la app".
+      # La dirección es un secreto: va por la entrada estándar y no se imprime.
+      - name: Dirección del vigilante externo de los relojes
+        if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL != '' }}
+        run: |
+          # Primero se prueba la dirección (sin imprimirla): una dirección mal copiada dejaría al vigilante mudo sin
+          # que nadie lo note, porque el servicio no avisa de una revisión que nunca recibió señal. Esta primera
+          # señal además deja la revisión armada desde ya.
+          if ! curl -fsS -m 10 --retry 2 -o /dev/null "$CRON_WATCH_URL" 2>/dev/null; then
+            echo "::error::La dirección del vigilante externo no respondió bien. Revisa que el secreto sea la dirección completa de la revisión (https://hc-ping.com/...) y vuelve a correr."
+            exit 1
+          fi
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q -v url="$CRON_WATCH_URL" >/dev/null \
+            <<< "select private.cron_watch_set_url(:'url');"
+
+      - name: Aviso si falta la dirección del vigilante externo
+        if: ${{ github.event_name == 'push' && env.CRON_WATCH_URL == '' }}
+        run: |
+          echo "::warning::Falta el secreto CRON_WATCH_URL. Si los relojes de la base se caen, nadie será avisado (docs/estabilidad.md)."
+
+  # 4) Con las dos bases ya migradas, comprueba que los esquemas son iguales (solo lectura).
+  comparar-esquemas:
+    needs: [staging, migrate]
+    if: ${{ !cancelled() && needs.migrate.result == 'success' && needs.staging.result == 'success' && github.event_name == 'push' }}
+    uses: ./.github/workflows/staging.yml
+    with:
+      accion: comparar
+    secrets: inherit
+
+  # 1) Analiza, prueba y compila web y APK. No depende de nada ni toca ninguna base: en un PR es el chequeo obligatorio
+  # `build`; al fusionar es el primer paso, y de él cuelgan las migraciones (`staging`, `migrate`) y la publicación (`publicar`).
+  # Lo compilado viaja a `publicar` como archivos del flujo (saas-dag-apk y saas-dag-web): se publica lo mismo que se probó.
+  build:
+    if: ${{ !inputs.solo_probar_migraciones }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40 # normal: 8 a 15 min. Sin tope, colgado retendría la fila de publicación hasta 6 h
+    # bash con pipefail: si "flutter build ... | tee" falla, el paso falla ahí mismo (no más adelante).
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
+      # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
+      - name: Fechas de migraciones (las nuevas deben ser posteriores a la última de la rama base)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: ci/revisar-fechas-migraciones.sh "origin/${{ github.base_ref }}"
+
+      # Si solo cambiaron documentos y este trabajo ya pasó hoy con este mismo código, no se repite (ci/ya-paso.sh).
+      - name: ¿Ya pasó con este mismo código?
+        id: ya
+        uses: ./.github/actions/ya-paso
+        with:
+          trabajo: build
+
+      # Caché de Gradle: sin ella cada compilación baja todo de Maven Central y, con varias a la vez desde GitHub,
+      # Maven responde 429 "Too Many Requests" (2026-12-19 20:58Z: falló build-staging así).
+      # Solo la caché: NO se cambia el Java del runner (con actions/setup-java + Temurin 17 el lint de Android falló, 2026-12-20).
+      - uses: actions/cache@v4
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - uses: subosito/flutter-action@v2
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        with:
+          channel: stable
+          # Versión fija: así un Flutter nuevo no rompe el build sin que nadie toque el código.
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "Faltan los secretos de la llave de firma (ANDROID_KEYSTORE_*): no se publica un APK sin firma propia." >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/saas-dag-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/saas-dag-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+
+      - name: Carpetas android y web
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: |
+          mkdir -p ci-logs
+          flutter --version 2>&1 | tee ci-logs/00-flutter-version.txt
+          if [ ! -d android ] || [ ! -d web ]; then
+            flutter create /tmp/scaffold --org com.saasdag --project-name saas_dag_app --platforms=android,web
+            cp -rn /tmp/scaffold/android . || true
+            cp -rn /tmp/scaffold/web . || true
+            NEW_PLATFORMS=1
+          fi
+          python3 ci/patch_android.py
+
+      - name: Dependencias
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: flutter pub get 2>&1 | tee ci-logs/01-pub-get.txt
+
+      - name: Analizar
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: flutter analyze --no-fatal-infos 2>&1 | tee ci-logs/02-analyze.txt
+
+      - name: Pruebas
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: flutter test 2>&1 | tee ci-logs/02b-test.txt # si no encuentra ninguna prueba, falla
+
+      # Solo si algo falló: muestra el error exacto (archivo y línea) en la página del PR/build.
+      - name: Mostrar el error exacto
+        if: failure()
+        run: |
+          {
+            echo "## Falló la revisión"
+            echo
+            echo "Errores y avisos del analizador (archivo:línea):"
+            echo '```'
+            grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || echo "(ninguno en el analizador)"
+            echo '```'
+            echo "Pruebas que fallaron:"
+            echo '```'
+            grep -hE "\[E\]|Some tests failed|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Marca cada error en su archivo y línea dentro del PR.
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null | awk -F ' • ' '{
+            split($3, loc, ":");
+            sub(/^[ \t]+/, "", $1);
+            printf "::%s file=%s,line=%s,col=%s::%s\n", ($1=="error" ? "error" : "warning"), loc[1], loc[2], loc[3], $2
+          }' || true
+          echo "--- Detalle completo ---"
+          grep -hE "^\s+(error|warning) •" ci-logs/02-analyze.txt 2>/dev/null || true
+          grep -hE "\[E\]|Expected:|Actual:" ci-logs/02b-test.txt 2>/dev/null | head -40 || true
+
+      # En los PR también se compila (web y APK release, igual que al publicar, pero sin firma propia ni publicar):
+      # antes solo se compilaba al fusionar y una rotura de Android salía recién en la publicación (PR 168, 2026-12-20).
+      - name: Compilar web
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/03-build-web.txt
+
+      - name: Compilar APK
+        if: ${{ steps.ya.outputs.paso != 'true' }}
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
+
+      # Lo que las pruebas de Kotlin necesitan de la red se baja ANTES, en sus propios pasos: si la descarga falla, se ve
+      # que fue la descarga. Las pruebas corren después sin red (PR 224, 2026-12-24: Maven Central rechazó la descarga y
+      # cayeron 34 pruebas). Solo en los PR, igual que las pruebas: al publicar nada de esto corre.
+      - name: Android simulado para las pruebas de Kotlin (caché o descarga)
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
+        uses: ./.github/actions/android-simulado
+
+      # Las librerías se buscan primero en la copia de Maven Central de Google (el mismo guion en los dos pasos: Gradle
+      # solo encuentra sin red lo que bajó con las mismas direcciones).
+      - name: Librerías de las pruebas de Kotlin
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}" # el mismo Java que el paso siguiente
+          cd android
+          ./gradlew --init-script ../ci/copia-maven-central.init.gradle.kts :app:prepararPruebasKotlin --console=plain
+
+      # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado). No usa staging.
+      # Va después de compilar: usa el gradlew que deja `flutter build`. El registro nombra cada prueba que pasó.
+      - name: Pruebas de Kotlin (latido y carril del pánico)
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
+        run: |
+          # Java 21 solo en este paso: el Android simulado (Robolectric) no lee las clases del Java por defecto del runner,
+          # que es más nuevo (PR 190). El de compilar no se toca (nota de la caché de Gradle, arriba).
+          export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}"
+          cd android
+          ./gradlew --init-script ../ci/copia-maven-central.init.gradle.kts :app:testDebugUnitTest --offline --console=plain 2>&1 | tee ../ci-logs/05-kotlin-test.txt
+          # Si no corrió ninguna en ESTE paso, no vale (en la revisión del PR 235 corrían en el paso anterior, con red).
+          if ! grep -q ' PASSED$' ../ci-logs/05-kotlin-test.txt; then
+            echo "::error::Las pruebas de Kotlin no corrieron en este paso (el registro no nombra ninguna que pasara)."; exit 1
+          fi
+
+      # Solo si todo lo de arriba pasó. Después de esto no va nada que corra en un PR, salvo publicar el registro.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}
+
+      # Lo compilado se entrega a `publicar`. Si falta un archivo, falla aquí y no se migra ninguna base.
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          name: saas-dag-apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          name: saas-dag-web
+          path: build/web
+          if-no-files-found: error
+
+      - name: Guardar carpetas android/web generadas
+        if: ${{ success() && github.event_name != 'pull_request' }}
+        run: |
+          if [ -n "$(git status --porcelain android web)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android web
+            git commit -m "Carpetas android y web generadas por flutter create"
+            git push || true
+          fi
+
+      # Si falla (dos corridas empujando a la vez), no deja `build` en rojo: de `build` cuelgan la migración y la publicación.
+      - name: Publicar registro en la rama ci-logs
+        if: ${{ always() && steps.ya.outputs.paso != 'true' }}
+        continue-on-error: true
+        env:
+          LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}
+        run: |
+          mkdir -p /tmp/logs
+          cp -r ci-logs/. /tmp/logs/ 2>/dev/null || true
+          echo "commit: ${GITHUB_SHA}  rama: ${GITHUB_REF_NAME}  resultado: ${{ job.status }}" > /tmp/logs/resumen.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-logs-tmp
+          git rm -rf --cached --quiet . || true
+          mkdir -p logs && cp -r /tmp/logs/. logs/
+          git add -f logs
+          git commit -m "logs del build" --quiet
+          git push -f origin HEAD:"$LOGS_BRANCH"
+
+  # 5) Publica la web y el APK que compiló `build`, con la base real ya migrada. No compila nada.
+  # Solo al subir a la rama, nunca lanzado a mano (antes "Run workflow" publicaba desde cualquier rama y sin migrar).
+  # En app-login solo corre si `migrate` pasó. En `main` no hay migración (migrate se salta) y publica igual que antes.
+  publicar:
+    needs: [build, migrate]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && (needs.migrate.result == 'success' || (needs.migrate.result == 'skipped' && github.ref != 'refs/heads/app-login')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: saas-dag-apk
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: saas-dag-web
+          path: web
+
+      # Cloudflare Pages no acepta archivos de más de 25 MiB y el APK (con el lector de placas) pesa
+      # más: el APK va a GitHub Releases y la dirección de siempre redirige ahí.
+      - name: Armar sitio (web + enlaces al APK)
+        run: |
+          # Sin estos archivos no hay nada que publicar: se frena aquí, antes de tocar la web o el APK publicados.
+          for f in web/index.html web/main.dart.js apk/app-arm64-v8a-release.apk apk/app-armeabi-v7a-release.apk; do
+            [ -s "$f" ] || { echo "::error::Falta $f en lo que entregó build: no se publica nada."; exit 1; }
+          done
+          mkdir -p site
+          cp -r web/. site/
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/apk"
+          {
+            echo "/descargas/saas-dag.apk ${base}/saas-dag.apk 302"
+            echo "/descargas/saas-dag-32bits.apk ${base}/saas-dag-32bits.apk 302"
+          } > site/_redirects
+          # Sin caché para los archivos de la app: cada publicación se ve al abrir la página
+          # (antes el service worker mostraba la versión vieja hasta recargar dos veces).
+          {
+            echo "/"
+            echo "  Cache-Control: no-cache"
+            echo "/index.html"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_bootstrap.js"
+            echo "  Cache-Control: no-cache"
+            echo "/flutter_service_worker.js"
+            echo "  Cache-Control: no-cache"
+            echo "/main.dart.js"
+            echo "  Cache-Control: no-cache"
+            echo "/version.json"
+            echo "  Cache-Control: no-cache"
+          } > site/_headers
+          ls -la apk/
+
+      - name: Publicar APK en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp apk/app-arm64-v8a-release.apk /tmp/saas-dag.apk
+          cp apk/app-armeabi-v7a-release.apk /tmp/saas-dag-32bits.apk
+          if ! gh release view apk >/dev/null 2>&1; then
+            gh release create apk --title "App Android (última versión)" \
+              --notes "Se actualiza sola con cada compilación. Teléfonos normales: saas-dag.apk. Teléfonos viejos o de 32 bits: saas-dag-32bits.apk."
+          fi
+          gh release upload apk /tmp/saas-dag.apk /tmp/saas-dag-32bits.apk --clobber
+
+      - name: Publicar en Cloudflare Pages
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          set -o pipefail
+          npx --yes wrangler@3 pages project create saas-dag --production-branch main || true
+          npx --yes wrangler@3 pages deploy site --project-name saas-dag --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g'
+
+  # Revisión de la base REAL después de publicar: SOLO LECTURA (Isaac, 2026-12-19). Las pruebas que escriben
+  # (simulacro, Maestro, rondas-zona, matriz de roles) corren en el staging; aquí solo se mira que la web publicada
+  # sea la de este commit, que el acceso de la real responda y que el enlace del APK siga vivo. No entra con ninguna cuenta.
+  revision-real:
+    needs: publicar
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.publicar.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Web publicada, acceso y APK (solo lectura)
+        run: |
+          set -u
+          SHA="${GITHUB_SHA::7}"
+          ok=0
+          for i in $(seq 1 20); do
+            if curl -sf https://saas-dag.pages.dev/main.dart.js | grep -q "$SHA"; then ok=1; break; fi
+            echo "La web aún no muestra ${SHA}; espero 30 s (${i}/20)"; sleep 30
+          done
+          [ "$ok" = 1 ] || { echo "::error::La web publicada no es la de este commit (${SHA}) tras 10 min."; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://tkjgavqmiyinhnvvckvo.supabase.co/auth/v1/health \
+                 -H 'apikey: sb_publishable_MvO7khKCreAcn5rCNVOPOw_4bneumYx')
+          [ "$code" = 200 ] || { echo "::error::El acceso de la base real respondió ${code}."; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://saas-dag.pages.dev/descargas/saas-dag.apk)
+          [ "$code" = 302 ] || { echo "::error::El enlace del APK respondió ${code} (se esperaba 302)."; exit 1; }
+          echo "::notice::Real revisada (solo lectura): web ${SHA} publicada, acceso 200, enlace del APK vivo."
+
+  # APK y web de STAGING: misma app, apuntando a la base de staging, con otro paquete y nombre
+  # (se instala junto a la real sin pisarla). No toca el APK ni la web reales.
+  build-staging:
+    needs: staging
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/app-login' && needs.staging.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40 # normal: 8 a 15 min
+    defaults:
+      run:
+        shell: bash
+    env:
+      STAGING: '1'
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 5e33058b1d25ea0f1d50f2875293f813
+      STG_URL: https://vculwfdymwjfekrhwiwj.supabase.co
+      STG_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      STG_SITE: https://saas-dag-staging.pages.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      # Caché de Gradle: sin ella cada compilación baja todo de Maven Central y, con varias a la vez desde GitHub,
+      # Maven responde 429 "Too Many Requests" (2026-12-19 20:58Z: falló build-staging así).
+      # Solo la caché: NO se cambia el Java del runner (con actions/setup-java + Temurin 17 el lint de Android falló, 2026-12-20).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "Faltan los secretos de la llave de firma (ANDROID_KEYSTORE_*): no se publica un APK sin firma propia." >&2
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/saas-dag-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/saas-dag-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+
+      - name: Ajustar Android para staging (otro paquete, nombre "SaaS-DAG PRUEBAS" e ícono naranja)
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 ci/patch_android.py
+
+      - name: Dependencias
+        run: flutter pub get
+
+      - name: Compilar web y APK de staging
+        run: |
+          DEFS="--dart-define=APP_BUILD=staging-${GITHUB_SHA::7} --dart-define=APP_NAME=SaaS-DAG-PRUEBAS --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            --dart-define=SUPABASE_URL=$STG_URL --dart-define=SUPABASE_KEY=$STG_KEY \
+            --dart-define=APK_URL=$STG_SITE/descargas/saas-dag.apk --dart-define=MOBILE_REDIRECT=com.saasdag.staging://login-callback"
+          flutter build web --release --pwa-strategy=none $DEFS
+          flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} $DEFS
+
+      - name: Publicar APK de staging en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /tmp/saas-dag-staging.apk
+          if ! gh release view apk-staging >/dev/null 2>&1; then
+            gh release create apk-staging --title "App Android STAGING (última versión)" \
+              --notes "Solo para pruebas: usa la base de staging, no la real. Se instala junto a la app real."
+          fi
+          gh release upload apk-staging /tmp/saas-dag-staging.apk --clobber
+
+      - name: Publicar web de staging en Cloudflare Pages
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          mkdir -p site
+          cp -r build/web/. site/
+          echo "/descargas/saas-dag.apk https://github.com/${GITHUB_REPOSITORY}/releases/download/apk-staging/saas-dag-staging.apk 302" > site/_redirects
+          printf '/*\n  Cache-Control: no-cache\n' > site/_headers
+          npx --yes wrangler@3 pages project create saas-dag-staging --production-branch main || true
+          npx --yes wrangler@3 pages deploy site --project-name saas-dag-staging --branch main 2>&1 | sed -E 's/cfut_[A-Za-z0-9]+/[OCULTO]/g; s/Bearer [^ "]+/Bearer [OCULTO]/g'

@@ -1,0 +1,14 @@
+# Flujo 7, parte B: volvió la señal después del modo avión. Al abrir la app, pregunta "¿Qué pasó?" y el guarda contesta.
+appId: com.saasdag.saas_dag_app
+---
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: "(?s).*Díganos por qué.*"
+    timeout: 90000
+- takeScreenshot: maestro-out/07b-que-paso
+- tapOn: "No había señal"
+- extendedWaitUntil:
+    notVisible: "(?s).*Qué pasó.*"
+    timeout: 60000
+- takeScreenshot: maestro-out/07b-contestado
