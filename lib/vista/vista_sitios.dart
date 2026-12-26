@@ -4,6 +4,7 @@ import '../models/profile.dart';
 import '../screens/supervisor/site_board.dart' show PunctualityLine, SiteLevel;
 import '../util/clock.dart';
 import '../widgets/load_state.dart';
+import 'vista_contorno.dart' show conComas;
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
@@ -11,7 +12,7 @@ import 'vista_lugares.dart' show enMaqueta;
 import 'vista_mapa.dart' show sinLugar, textoPuntos;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
-import 'vista_panel.dart' show BotonMarcas, BotonPanel, BotonRecorridos;
+import 'vista_panel.dart' show BotonContorno, BotonMarcas, BotonPanel, BotonRecorridos;
 import 'vista_persona.dart' show textoSinCamaras;
 import 'vista_ronda.dart' show kSinPermisoRondas;
 
@@ -250,7 +251,7 @@ class FichaSitio extends StatelessWidget {
       for (final g in s.guardas)
         if (e.estaFuera(g))
           '${g.nombre}: su teléfono reportó fuera del sitio, se dibuja afuera.'
-        else if (!m.puestos.contains(g.puesto))
+        else if (!m.puestos.containsKey(g.puesto))
           'El puesto ${g.puesto} no está marcado en este plano: su guarda se dibuja afuera.',
     ];
   }
@@ -282,6 +283,7 @@ class FichaSitio extends StatelessWidget {
       ]),
       Incidentes(e, key: ValueKey('incidentes-${s.id}')),
       _marcas(e),
+      ..._contorno(e, s),
       if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && (e.vigilancia?.cuentaAlguna ?? false))
         _vigila(e, cam, ronda, ciego),
       if (modelo.medidas.isNotEmpty || modelo.nota != null)
@@ -314,6 +316,24 @@ class FichaSitio extends StatelessWidget {
         const Text('Cargando…', style: kChico),
       BotonMarcas(e),
     ]);
+  }
+
+  /// Quien solo mira un sitio sin contorno no lee nada nuevo.
+  List<Widget> _contorno(VistaEstado e, SitioVista s) {
+    final c = e.ficha.contorno, fallo = e.falloFicha.contains(ParteFicha.contorno);
+    if (c?.puesta == null && !(c?.puede ?? false) && !fallo) return const [];
+    return [
+      Parte('Contorno del sitio', etiqueta: 'nuevo', [
+        if (c?.puesta != null) Text('Contorno: solo de referencia. La llegada y las alertas usan el círculo de ${conComas(s.radio)} m.', style: kChico),
+        if (c?.puesta == null && c != null && !fallo) const Text('Este sitio no tiene contorno dibujado.', style: kChico),
+        if (fallo) ...[
+          const Text('No se pudo leer el contorno.', style: kChico),
+          const SizedBox(height: 8),
+          BotonPanel('Reintentar', e.reintentarFicha),
+        ],
+        BotonContorno(e),
+      ]),
+    ];
   }
 
   Widget _vigila(VistaEstado e, int cam, int ronda, int ciego) => Parte('Qué tanto se vigila de las calles', etiqueta: 'nuevo', [
@@ -359,6 +379,7 @@ class FichaSitio extends StatelessWidget {
           BotonRecorridos(e, 'Editar recorridos'),
         ]),
         _marcas(e),
+        ..._contorno(e, s),
         const Parte('Alertas', [
           Text('La lista de alertas llega después. Aquí solo ve cuántas hay por sitio; para leerlas y atenderlas, use la app de siempre.',
               style: kChico),

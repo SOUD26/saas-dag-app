@@ -9,6 +9,8 @@ import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
 import 'vista_datos.dart';
 import 'vista_edicion.dart';
+import 'vista_contorno.dart';
+import 'vista_edicion_contorno.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_fotos.dart';
 import 'vista_lugares.dart' show enElMundo;
@@ -191,7 +193,7 @@ class VistaEstado extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ─────────── Editar los recorridos, y las entradas y cámaras ───────────
+  // ─────────── Editar los recorridos, las entradas y cámaras, y el contorno ───────────
 
   /// Con esto abierto, el mapa y la ficha son de lo que se edita. La ficha de donde se vino sigue debajo.
   Edicion? edicion;
@@ -215,6 +217,21 @@ class VistaEstado extends ChangeNotifier {
         ponerHoja: (v) => hoja = v,
         alGuardar: _cargarFicha,
       ));
+
+  void editarContorno() => _editar((d) => EdicionContorno(
+        datos: d,
+        sitio: () => sitio,
+        ficha: () => ficha,
+        alCambiar: notifyListeners,
+        ponerHoja: (v) => hoja = v,
+        alGuardar: _cargarFicha,
+      ));
+
+  /// El contorno que se ve en el mapa: mientras se edita, el del borrador.
+  FormaEditada? get contorno => switch (edicion) {
+        EdicionContorno(lista: true, :final borrador) => borrador.activos.firstOrNull,
+        _ => ficha.contorno?.puesta,
+      };
 
   /// De una pestaña a la otra se sale como por el botón: con cambios sin guardar, pregunta.
   void _editar(Edicion Function(VistaDatos) nueva) {
@@ -618,7 +635,7 @@ class VistaEstado extends ChangeNotifier {
         x.tocarLugar(lugar(v! as List));
       case ('moverPunto', _): // cuál, y a dónde
         x.mover('${(v! as List).first}', lugar(v as List));
-      case ('punto', EdicionRecorridos()) || ('marca', EdicionMarcas()):
+      case ('punto', EdicionRecorridos()) || ('esquina', EdicionContorno()) || ('marca', EdicionMarcas()):
         x.elegir('$v');
       case ('girarMarca', final EdicionMarcas m): // cuál, a cuántos grados del norte y, una cámara, hasta cuántos metros
         final [id, rumbo as num, alcance as num?] = v! as List;
@@ -658,7 +675,7 @@ class VistaEstado extends ChangeNotifier {
     final x = edicion!;
     if (x.pregunta != null) return x.responder(false);
     if (x case EdicionRecorridos(conQr: true)) return x.verQr(false);
-    if (x.poniendo && !(x is EdicionRecorridos && x.recorrido.isEmpty)) return x.poner(false);
+    if (x.poniendo && x.dejaDePoner) return x.poner(false);
     if (x.elegido != null) return x.elegir(null);
     salirDeEditar();
   }

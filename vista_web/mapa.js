@@ -89,7 +89,7 @@ function levantar(formas) {
 /** `avisar(qué, valor)`: 'nota' texto, 'sitio' id, 'guarda' id, 'marca' id, 'completo' y 'plano' sí o no, 'ciegos' no, 'zona' número,
  * 'vigila' [id del sitio, % con cámara, % solo ronda, % nada], 'ven' [id del sitio, y por cámara: su id, los puestos y las entradas
  * que ve], 'sinModelo' id del sitio que no se pudo dibujar. Editando, en metros al este y al sur del centro del sitio: 'ponerPunto'
- * [este, sur], 'moverPunto' [id, este, sur], 'punto' id; y 'girarMarca' [id, grados desde el norte, hasta cuántos metros ve]. */
+ * [este, sur], 'moverPunto' [id, este, sur], 'punto' id, 'esquina' id; y 'girarMarca' [id, grados desde el norte, hasta cuántos metros ve]. */
 export function crear(caja, avisar, alFallar) {
   const raiz = el('div', 'vm');
   const letreros = el('div', 'vm-letreros'), credito = el('div', 'vm-credito', CREDITO);
@@ -106,6 +106,7 @@ export function crear(caja, avisar, alFallar) {
   let datos, encuadre, foco, quitado = false, R, malla, camara, sol, suelo3d, abierta = null;
   const base = new Map(); // id del sitio → { grupo, x, z, publico }
   const modelos = new Map(); // id del sitio → su modelo, ya en unidades de la escena
+  let antesDeTrazar = null; // cómo se veía al empezar a dibujar el contorno
   let dibujos = 0, turno = 0, tanda = 0, versiones = 0;
   /** El modelo de un sitio, si tiene. */
   const mod = (s) => (s?.modelo && modelos.get(s.id)) || null;
@@ -170,7 +171,7 @@ export function crear(caja, avisar, alFallar) {
 
   /** Con qué se mide y se dibuja lo que ven las cámaras: su modelo, o la maqueta sin edificios. */
   const lugarDe = (s) => mod(s) ?? sinModelo(porMetro(s));
-  let llevada = null; // la que se está arrastrando o girando, como va: { id, x, z, mira, alcance }
+  let llevada = null; // la marca que se está arrastrando o girando, o la esquina, como va: { id, x, z, mira, alcance }
   /** Las entradas y cámaras del sitio abierto, en la escena. */
   function marcasDe(s) {
     const m = lugarDe(s);
@@ -235,9 +236,44 @@ export function crear(caja, avisar, alFallar) {
   function moverMarca() {
     const s = elegido(), b = base.get(s.id);
     ponerMarcas(s, b);
+    ponerContorno(s, b);
     aplanar();
     escalados = 0;
     rotular();
+  }
+
+  // ---------- el contorno ----------
+  const LINEA = '#14171b', CIRCULO = '#59636e';
+  /** Se está dibujando: el mapa va desde arriba y con el norte arriba, y lo demás del sitio solo sirve de guía. */
+  const trazando = () => !!datos?.editando?.contorno;
+  /** El giro de la cámara en el plano: el de la maqueta, o el del norte. */
+  const giroPlano = () => (trazando() && elegido() ? lugarDe(elegido()).giro : 0);
+  /** Las esquinas en la escena, con la que se lleva el dedo; la de un lado (m0, m1…) nace ahí. */
+  function esquinasDe(s) {
+    const l = datos.contorno.esquinas.map((q) => enEscena(s, q)), i = trazando() && llevada ? +llevada.id.slice(1) : -1;
+    if (i >= 0) l.splice(llevada.id[0] === 'm' ? i + 1 : i, llevada.id[0] === 'm' ? 0 : 1, [llevada.x, llevada.z]);
+    return l;
+  }
+  /** La línea del contorno, su relleno, y el círculo punteado, que es el que cuenta. */
+  function ponerContorno(s, b, d = ojo.d) {
+    vaciar(b.contorno);
+    b.grueso = Math.round(Math.log2(d) * 2);
+    if (!datos.contorno) return;
+    const alto = d * VISTA, t = arriba ? alto / 170 : .26 * (mod(s) ? crece(d) : 1), y = (n, lado) => (arriba ? 19 + n : SUELO + lado), l = esquinasDe(s);
+    /** Una raya de un punto a otro: el cubo, acostado. */
+    const raya = ([ax, az], [bx, bz], ancho, h) => [[(ax + bx) / 2, h, (az + bz) / 2], [Math.hypot(bx - ax, bz - az), .02, ancho], Math.atan2(az - bz, bx - ax)];
+    const poner = (forma, color, lugares) => { const m = repetir(b.contorno, forma, liso(color), lugares); if (m) m.castShadow = false; };
+    if (datos.contorno.radio) {
+      const [x, z] = enEscena(s, [0, 0]), r = datos.contorno.radio * lugarDe(s).porMetro, n = Math.max(24, Math.min(240, Math.round((2 * Math.PI * r) / (t * 9)))), en = (i) => { const a = (i / n) * 2 * Math.PI; return [x + Math.sin(a) * r, z + Math.cos(a) * r]; };
+      poner(G.cubo, CIRCULO, Array.from({ length: n }, (_, i) => raya(en(i), en(i + .55), t * .8, y(0, .2))));
+    }
+    if (datos.contorno.cerrado) {
+      const caras = X.ShapeUtils.triangulateShape(l.map((q) => new X.Vector2(...q)), []), g = suya(new X.BufferGeometry());
+      g.setAttribute('position', new X.Float32BufferAttribute(caras.flat().flatMap((i) => [l[i][0], y(-.5, .16), l[i][1]]), 3));
+      b.contorno.add(new X.Mesh(g, liso(LINEA, { transparent: true, opacity: .1, depthWrite: false })));
+    }
+    poner(G.cubo, LINEA, l.slice(datos.contorno.cerrado ? 0 : 1).map((q, i) => raya(l.at(datos.contorno.cerrado ? i - 1 : i), q, t, y(1, .24))));
+    poner(G.punto, LINEA, l.map(([x, z]) => [[x, y(1, .26), z], [t / 2, 1, t / 2]]));
   }
 
   function circulo(g, s) {
@@ -352,6 +388,7 @@ export function crear(caja, avisar, alFallar) {
     if (!datos || Math.abs(ojo.d / escalados - 1) < .02) return;
     escalados = ojo.d;
     const s = elegido(), b = s && base.get(s.id), k = crece();
+    if (b && b.grueso !== Math.round(Math.log2(ojo.d) * 2)) ponerContorno(s, b);
     if (!mod(s)) return;
     for (const h of b.aEscala) h.scale.set(k, 1, k);
     for (const f of b.figuras) if (arriba) f.enPlano.scale.setScalar(k); else f.disco.scale.set(.5 * k, 1, .5 * k);
@@ -449,7 +486,7 @@ export function crear(caja, avisar, alFallar) {
     b.fila = b.lugares.some((l) => enFila(s, l));
     b.figuras = [];
     b.aEscala = [];
-    b.gente.add(b.ronda = new X.Group(), b.marcas = new X.Group());
+    b.gente.add(b.ronda = new X.Group(), b.marcas = new X.Group(), b.contorno = new X.Group());
     const m = mod(s), aqui = datos.elegido === s.id, k = m && !aqui ? m.vista.escala : 1, chico = altoGuarda(s) / FIGURA;
     // Desde arriba no hay altos: cada cosa va encima de la anterior, como en un plano.
     const capa = (n, y) => (arriba ? 18 + n : y);
@@ -490,7 +527,7 @@ export function crear(caja, avisar, alFallar) {
       b.gente.add(todo);
       b.figuras.push({ todo, disco, enPlano: plano });
     });
-    if (aqui) ponerMarcas(s, b);
+    if (aqui) { ponerMarcas(s, b); ponerContorno(s, b, d); }
     if (m && aqui) {
       if (datos.ciegos) repetir(b.gente, G.cubo, liso(TINTES.piel, { transparent: true, opacity: .42, depthWrite: false }), (b.vigila?.ciegos ?? []).map(([x, z, g, l, w]) => [[x, capa(1, SUELO + .18), z], [l, .02, w], g]));
       ponerRonda(s, b, d);
@@ -500,7 +537,7 @@ export function crear(caja, avisar, alFallar) {
     b.borde.visible = !!s.tinta && !m;
     for (const q of [b.borde.material, b.borde.userData.deLado]) q?.color.set(s.tono);
     b.losa.visible = !(m && aqui);
-    b.grupo.traverse((c) => { if (c.userData.soloAbierto) c.visible = aqui; if (c.name === 'radio') c.material.color.set(s.tono); });
+    b.grupo.traverse((c) => { if (c.userData.soloAbierto) c.visible = aqui; if (c.name === 'radio') { c.material.color.set(s.tono); c.visible = !(aqui && datos.contorno); } });
   }
 
   /** Desde arriba es un plano: colores parejos, sin sombras ni techos. */
@@ -531,7 +568,7 @@ export function crear(caja, avisar, alFallar) {
   const vistos = () => (elegido() ? [elegido()] : datos?.sitios ?? []);
 
   function apuntar() {
-    const { x, z, d } = ojo, h = (d * VISTA) / 2, w = (h * ancho()) / alto(), D = 1300, az = arriba ? 0 : ojo.az, pol = arriba ? 0 : INCLINA;
+    const { x, z, d } = ojo, h = (d * VISTA) / 2, w = (h * ancho()) / alto(), D = 1300, az = arriba ? giroPlano() : ojo.az, pol = arriba ? 0 : INCLINA;
     ojo.esc = alto() / (d * VISTA);
     Object.assign(camara, { left: -w, right: w, top: h, bottom: -h, near: 1, far: 2600 });
     camara.position.set(x + Math.sin(az) * Math.sin(pol) * D, Math.cos(pol) * D + ojo.alto, z + Math.cos(az) * Math.sin(pol) * D);
@@ -621,6 +658,13 @@ export function crear(caja, avisar, alFallar) {
     const s = elegido(), pc = datos.pc, w = ancho(), h = alto(), asp = w / h, util = pc ? w - 20 : w;
     if (!s) return { ...todos };
     const o = base.get(s.id).todo.position, m = mod(s);
+    if (trazando()) {
+      // El sitio entero, y la línea si se sale de él, medidos como se ven: girados.
+      const [x0, x1, z0, z1] = m ? (m.vista.cabe ? [-m.vista.cabe[0], m.vista.cabe[0], -m.vista.cabe[1], m.vista.cabe[1]] : m.vista.limites) : [-MEDIA, MEDIA, -MEDIA, MEDIA];
+      const g = giroPlano(), c = Math.cos(g), n = Math.sin(g), l = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], ...esquinasDe(s)].map(([x, z]) => [x * c - z * n, x * n + z * c]);
+      const [a, b, e, f] = [Math.min(...l.map((q) => q[0])), Math.max(...l.map((q) => q[0])), Math.min(...l.map((q) => q[1])), Math.max(...l.map((q) => q[1]))], q = (a + b) / 2, r = (e + f) / 2;
+      return { x: o.x + q * c + r * n, z: o.z + r * c - q * n, alto: 0, d: Math.max((f - e) / .74, (b - a) / .9 / (util / h)) / VISTA };
+    }
     if (m) {
       const v = m.vista, p = parte(s, m), va = (x, z, d) => ({ x: o.x + x, z: o.z + z, d, alto: 1.5 }), libre = (pc ? w - 80 : w) / h;
       if (zona && !p) {
@@ -674,7 +718,9 @@ export function crear(caja, avisar, alFallar) {
   function limitar(x, z, d) {
     const [min, max] = topes(), l = vistos().map((s) => {
       const p = base.get(s.id).todo.position, m = s.id === datos.elegido && mod(s), [a, b] = base.get(s.id).media;
-      const [x0, x1, z0, z1] = m ? m.vista.limites : [-a - 2.4, a + 2.4, -b - 3.4, b + 3.4];
+      let [x0, x1, z0, z1] = m ? m.vista.limites : [-a - 2.4, a + 2.4, -b - 3.4, b + 3.4];
+      // El terreno puede seguir más allá de lo dibujado: la línea se alcanza entera.
+      if (trazando()) for (const [x, z] of esquinasDe(s)) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)];
       return [p.x + x0, p.x + x1, p.z + z0, p.z + (m && base.get(s.id).fila ? Math.max(z1, fila(s)) : z1)];
     });
     return {
@@ -770,7 +816,7 @@ export function crear(caja, avisar, alFallar) {
       }
     } else {
       const b = base.get(uno.id), p = b.todo.position, m = mod(uno), r = ronda(uno), ab = abiertaDe(uno);
-      uno.guardas.forEach((g, i) => {
+      if (!trazando()) uno.guardas.forEach((g, i) => {
         if ((r && g.id !== datos.guarda) || (ab?.ultimo && g.id === ab.quien)) return;
         const e = boton('vm-letrero vm-guarda', null, () => avisar('guarda', g.id));
         if (g.aviso) { e.append(el('b', null, `${g.nombre}, ${g.puesto}`), document.createTextNode(g.aviso.texto)); llenar(e, g.aviso); } else {
@@ -798,7 +844,7 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `l${i}`, 'lado', p.x + q[0], SUELO + .2, p.z + q[1], { evita: true });
       });
       // Con modelo, los puntos del guarda elegido; sin él, todos los del sitio.
-      const edita = datos.editando, puntos = ab ? ab.puntos : r ? r.puntos : m || edita ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
+      const edita = datos.editando, guia = edita?.contorno ? new Set(edita.fuera) : null, puntos = guia ? datos.puntos.map((q) => ({ ...q, c: enEscena(uno, q.en) })) : ab ? ab.puntos : r ? r.puntos : m || edita ? [] : datos.puntos.map((q) => ({ nombre: q.nombre, c: enBase(uno, q.en) }));
       puntos.forEach(({ id, nombre, c, estado, detalle }, i) => {
         if (!c) return;
         const e = boton('vm-punto', `${i + 1}`, () => { if (edita) return avisar('punto', id); abierta = abierta === `p${i}` ? null : `p${i}`; rotular(); });
@@ -806,10 +852,11 @@ export function crear(caja, avisar, alFallar) {
         if (estado) e.classList.add(`vm-${estado}`);
         e.setAttribute('aria-label', `Punto ${i + 1}, ${nombre}${detalle ? `. ${detalle}` : ''}`);
         e.title = nombre;
+        senalar(e, 'punto', id);
         poner(e, `p${i}`, 'centro', p.x + c[0], 1, p.z + c[1]);
         if (abierta === `p${i}`) globo(nombre, detalle ?? 'Punto del recorrido', p.x + c[0], 1, p.z + c[1]);
       });
-      if (!edita || edita.marcas) marcasDe(uno).forEach((c, i) => {
+      if (!edita || edita.marcas || guia) marcasDe(uno).forEach((c, i) => {
         const cam = c.tipo === 'camara', sel = marcaElegida() === c.id;
         if ((r || ab) && !cam) return;
         const e = boton(cam ? 'vm-camara' : 'vm-puerta', cam ? null : c.nombre || MARCAS[c.tipo][0], () => avisar('marca', c.id));
@@ -817,11 +864,38 @@ export function crear(caja, avisar, alFallar) {
         e.dataset.id = c.id;
         e.setAttribute('aria-label', c.nombre || MARCAS[c.tipo][0]);
         e.setAttribute('aria-pressed', sel);
+        senalar(e, cam ? 'camara' : 'entrada', c.id);
         // De lejos solo se leen los puestos.
         const lejos = sel || edita ? Infinity : !cam && i ? 330 : datos.pc ? Infinity : 520;
         poner(e, `m${c.id}`, cam ? 'centro' : 'puerta', p.x + c.x, cam ? 3.1 : .9, p.z + c.z, { lejos });
         if (sel && edita?.mueve) poner(el('div', 'vm-gira'), 'gira', 'centro', p.x + c.x, SUELO, p.z + c.z, { gira: c });
       });
+      if (guia) {
+        const letrero = (k, texto, [x, z]) => poner(el('div', 'vm-letrero vm-fuera', texto), k, 'letrero', p.x + x, SUELO, p.z + z, { evita: true, primero: true, sube: 12 });
+        for (const [nombre, c] of Object.entries(m?.puestos ?? {})) if (guia.has(`puesto ${nombre}`)) letrero(`q${nombre}`, nombre, c);
+        if (guia.has(`sitio ${uno.id}`)) letrero('pin', 'Ubicación del sitio', enEscena(uno, [0, 0]));
+        const l = esquinasDe(uno), en = (q) => [p.x + q[0], SUELO, p.z + q[1]];
+        l.forEach((q, i) => {
+          const e = boton('vm-esquina', null, () => avisar('esquina', `e${i}`)), cierra = !i && edita.cierra;
+          e.dataset.id = `e${i}`;
+          e.setAttribute('aria-label', cierra ? 'Esquina 1. Tóquela para cerrar' : `Esquina ${i + 1}${i === edita.mala ? '. Está mal puesta' : ''}`);
+          e.setAttribute('aria-pressed', edita.elegido === `e${i}`);
+          e.classList.toggle('vm-mala', i === edita.mala);
+          e.classList.toggle('vm-cierra', cierra);
+          poner(e, `e${i}`, 'centro', ...en(q));
+          if (!datos.contorno.cerrado || llevada || !edita.mueve) return;
+          const z = l[(i + 1) % l.length], medio = boton('vm-medio', null, () => avisar('esquina', `m${i}`));
+          medio.dataset.id = `m${i}`;
+          medio.setAttribute('aria-label', `Agregar una esquina después de la ${i + 1}`);
+          poner(medio, `m${i}`, 'centro', ...en([(q[0] + z[0]) / 2, (q[1] + z[1]) / 2]), { entre: [en(q), en(z)] });
+        });
+      }
+      /** Lo que la base encontró fuera del contorno, en rojo. */
+      function senalar(e, que, id) {
+        if (!guia?.has(`${que} ${id}`)) return;
+        e.classList.add('vm-fuera');
+        e.setAttribute('aria-label', `${e.getAttribute('aria-label')}. Fuera del contorno`);
+      }
     }
     function globo(titulo, detalle, x, y, z) {
       const e = el('div', 'vm-globo');
@@ -882,10 +956,12 @@ export function crear(caja, avisar, alFallar) {
     // Con números de ronda a la vista, la cámara que cae encima de uno no sale.
     const cede = (r) => numeros.length > 0 && r.e.classList.contains('vm-camara');
     const turnoDe = (r) => (cede(r) ? 1 : !r.evita ? 0 : r.e.getAttribute('aria-pressed') === 'true' || r.primero ? 1 : 2);
+    // En un lado corto no cabe el punto de en medio: taparía las esquinas.
+    const junto = ([a, z]) => { const [ax, ay] = enPantalla(...a), [zx, zy] = enPantalla(...z); return Math.hypot(zx - ax, zy - ay) < 70; };
     const orden = rotulos.map((_, i) => i).sort((a, b) => turnoDe(rotulos[a]) - turnoDe(rotulos[b]));
     for (const i of orden) {
       const r = rotulos[i], [w, h] = medidas[i], [px, y0] = enPantalla(r.x, r.y + (r.de && !arriba ? altoGuarda(r.de) * 1.15 : 0), r.z), py = y0 - (r.sube ?? 0);
-      const fuera = r.como !== 'debajo' && (px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity));
+      const fuera = r.como !== 'debajo' && (px < -6 || px > W + 6 || py < -6 || py > H + 20 || ojo.d > (r.lejos ?? Infinity) || (r.entre && junto(r.entre)));
       const ajusta = ([x, y]) => [dentroDe(x, 8, Math.max(8, W - w - 8)), dentroDe(y, pc ? 66 : 58, H - h - (pc ? 64 : 26))];
       const choca = ([x, y], con) => con.some(([a, b, c, d]) => x < a + c + 2 && x + w + 2 > a && y < b + d + 2 && y + h + 2 > b);
       let sitios;
@@ -993,13 +1069,12 @@ export function crear(caja, avisar, alFallar) {
     abajo.append(mandos.ciegos, fila);
     raiz.append(c, abajo);
   }
-  /** Qué quiere decir cada marca de la ronda. */
+  /** Qué quiere decir cada marca de la ronda, y cada línea del contorno. */
   function ponerLeyenda() {
-    const r = datos.ronda;
-    leyenda.hidden = !r;
-    if (!r) return;
+    const r = datos.ronda, c = datos.contorno;
+    leyenda.hidden = !r && !c;
     const hay = (e) => r.puntos.some((p) => p.estado === e);
-    leyenda.replaceChildren(...[['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ['linea', 'Estimado', true]].filter((x) => x[2]).map(([clase, texto]) => {
+    leyenda.replaceChildren(...[...(!r ? [] : [['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ['linea', 'Estimado', true]]), ['contorno', 'Contorno', c?.esquinas.length], ['circulo', 'Este círculo es el que cuenta hoy', c?.radio]].filter((x) => x[2]).map(([clase, texto]) => {
       const e = el('span');
       e.append(el('i', `vm-${clase}`), document.createTextNode(texto));
       return e;
@@ -1039,7 +1114,7 @@ export function crear(caja, avisar, alFallar) {
       if (e.target.closest('.vm-mandos, .vm-abajo, .vm-zonas') || (e.button && e.button !== 2)) return;
       dedos.set(e.pointerId, [...en(e), ...en(e), e.button]);
       soltarPunto();
-      const numero = datos?.editando?.mueve && dedos.size === 1 && !e.button ? e.target.closest('.vm-punto, .vm-camara, .vm-puerta, .vm-gira') : null;
+      const numero = datos?.editando?.mueve && !datos.editando.poniendo && dedos.size === 1 && !e.button ? e.target.closest(trazando() ? '.vm-esquina, .vm-medio' : '.vm-punto, .vm-camara, .vm-puerta, .vm-gira') : null;
       if (numero?.classList.contains('vm-gira')) {
         const q = rotulos.find((r) => r.e === numero), o = base.get(datos.elegido).todo.position, c = q.gira;
         punto = { gira: c, x: o.x + c.x, z: o.z + c.z, de: suelo(...en(e)), en: [q.x, q.z], a: null };
@@ -1071,7 +1146,7 @@ export function crear(caja, avisar, alFallar) {
         const q = rotulos.find((r) => r.e.dataset.id === punto.id), [a, b] = suelo(x, y);
         punto.a = [punto.x + a - punto.de[0], punto.z + b - punto.de[1]];
         if (q) [q.x, q.z] = punto.a;
-        if (datos.editando?.marcas) {
+        if (datos.editando?.marcas || trazando()) {
           const o = base.get(datos.elegido).todo.position;
           llevada = { id: punto.id, x: punto.a[0] - o.x, z: punto.a[1] - o.z };
           return moverMarca();
@@ -1173,6 +1248,7 @@ export function crear(caja, avisar, alFallar) {
     raiz.classList.toggle('vm-completo', datos.completo);
     raiz.classList.toggle('vm-pc', datos.pc);
     raiz.classList.toggle('vm-poniendo', !!datos.editando?.poniendo);
+    raiz.classList.toggle('vm-trazando', trazando());
     // En el teléfono la ficha monta 18 px sobre la escena. Si sube más de la mitad la tapa, pero no la vuelve a encuadrar.
     raiz.style.height = datos.pc ? '' : `max(100% + 18px, ${datos.fondo + 18}px)`;
     for (const [id, b] of base) {
@@ -1180,6 +1256,18 @@ export function crear(caja, avisar, alFallar) {
       if (nuevo || !s || b.firma !== firma(s)) { vaciar(b.todo); malla.remove(b.todo); base.delete(id); }
     }
     for (const s of datos.sitios) if (!base.has(s.id)) base.set(s.id, Object.assign(levantarMaqueta(s), { firma: firma(s) }));
+    // Dibujar el contorno se hace desde arriba. Al salir, la escena vuelve a como estaba.
+    let vuelve = null;
+    if (trazando() && !antesDeTrazar) {
+      const o = base.get(datos.elegido).todo.position;
+      antesDeTrazar = { arriba, movido, zona, encuadre, sitio: datos.elegido, ojo: { ...ojo, x: ojo.x - o.x, z: ojo.z - o.z } };
+      if (!arriba) { arriba = true; ponerPlano(); contar('plano', true); }
+    } else if (!trazando() && antesDeTrazar) {
+      vuelve = antesDeTrazar;
+      antesDeTrazar = null;
+      if (arriba !== vuelve.arriba) { arriba = vuelve.arriba; ponerPlano(); contar('plano', arriba); }
+      if (vuelve.sitio !== datos.elegido || nuevo) vuelve = null;
+    }
     acomodarBases();
     const uno = elegido(), hay = uno?.guardas.some((g) => g.id === datos.guarda), mira = uno && `${uno.id}|${hay ? datos.guarda : ''}|${mod(uno) && datos.marca != null ? datos.marca : ''}|${datos.ronda?.id ?? ''}|${datos.editando?.de ?? ''}`;
     const otraClase = !uno ? 't' : mod(uno) ? `m${uno.id}` : 's', cambio = mira !== foco, giro = otraClase !== clase || nuevo ? giroDe(otraClase) : ojo.az;
@@ -1210,7 +1298,15 @@ export function crear(caja, avisar, alFallar) {
     rotular();
     notas();
     sombra();
-    if (nuevo || cambio) ir(!nuevo, fin, giro);
+    if (vuelve) {
+      const o = base.get(uno.id).todo.position;
+      vuelo++;
+      zona = vuelve.zona;
+      seMovio(vuelve.movido);
+      Object.assign(ojo, vuelve.ojo, { x: vuelve.ojo.x + o.x, z: vuelve.ojo.z + o.z });
+      ponerZonas();
+      sombra();
+    } else if (nuevo || cambio) ir(!nuevo, fin, giro);
     encuadre = datos.encuadre;
     foco = mira;
   }

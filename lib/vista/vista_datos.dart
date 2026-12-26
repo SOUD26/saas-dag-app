@@ -16,6 +16,7 @@ import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'solo_mirar.dart';
 import 'vista_borrador.dart';
 import 'vista_fotos.dart' show FotoNoEsta;
+import 'vista_contorno.dart';
 import 'vista_marcas.dart';
 import 'vista_modelo.dart';
 
@@ -374,6 +375,7 @@ enum ParteFicha {
   ronda('la ronda'),
   incidentes('los incidentes'),
   marcas('las entradas y cámaras'),
+  contorno('el contorno'),
   nombres('los nombres'),
   fotos('las fotos');
 
@@ -390,10 +392,14 @@ class FichaVista {
     this.nombres = const {},
     this.fotos = const {},
     this.marcas,
+    this.contorno,
   });
 
   /// Las entradas y cámaras. Nulo mientras la base no haya contestado: no es lo mismo que no tener.
   final MarcasVista? marcas;
+
+  /// El contorno. Nulo mientras la base no haya contestado: no es lo mismo que no tener.
+  final ContornoVista? contorno;
 
   /// Los de 30 días en el sitio, del más nuevo al más viejo, hasta [kHistoryRows].
   final List<IncidenteVista> incidentes;
@@ -502,6 +508,35 @@ abstract interface class LecturaDeSitio {
   String get marca;
 }
 
+/// El contorno de un sitio, como lo da la base.
+class ContornoVista implements LecturaDeSitio {
+  ContornoVista(Fila f)
+      : puede = f['puede'] == true,
+        marca = '${f['marca']}',
+        forma = switch (f['esquinas']) {
+          final List l when l.isNotEmpty => FormaEditada([for (final p in l) (_num((p as List)[0])!, _num(p[1])!)], activo: f['activo'] == true),
+          _ => null,
+        };
+
+  /// La base contestó que quien mira no puede verlo.
+  const ContornoVista.sinPermiso()
+      : puede = false,
+        marca = '',
+        forma = null;
+
+  /// Quien mira puede dibujarlo y quitarlo.
+  final bool puede;
+  @override
+  final String marca;
+
+  /// El que está puesto, o el que tuvo y se quitó. Nulo: nunca tuvo.
+  final FormaEditada? forma;
+  FormaEditada? get puesta => (forma?.activo ?? false) ? forma : null;
+}
+
+/// Algo del sitio que queda fuera de un contorno: qué es (sitio, punto, entrada, camara o puesto) y cuál.
+typedef LugarFuera = ({String que, String id});
+
 /// Las entradas y cámaras de un sitio, como las da la base.
 class MarcasVista implements LecturaDeSitio {
   MarcasVista(Fila f)
@@ -607,6 +642,12 @@ abstract class FuenteVista {
   /// Las entradas y cámaras del sitio, y guardarlas. Contestan que no como las de recorridos.
   Future<Fila> marcas(String sitio);
   Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca);
+
+  /// El contorno del sitio, qué queda fuera de una forma, y guardarlo. Contestan que no como las de recorridos.
+  /// [esquinas]: latitud y longitud de cada una; nulas al guardar, la forma queda como estaba.
+  Future<Fila> contorno(String sitio);
+  Future<List<Fila>> fueraDelContorno(String sitio, List<List<double>> esquinas, List<Fila> puestos);
+  Future<void> guardarContorno(String sitio, List<List<double>>? esquinas, bool activo, String marca);
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -678,6 +719,19 @@ class VistaDatos {
       sinCamaras,
       marca);
 
+  Future<ContornoVista> contorno(String sitio) async => ContornoVista(await fuente.contorno(sitio));
+  static List<List<double>> _pares(List<(double, double)> l) => [for (final (lat, lng) in l) [lat, lng]];
+
+  /// [puestos]: dónde está cada uno. La base no lo guarda: sale del modelo.
+  Future<Set<LugarFuera>> fueraDelContorno(String sitio, List<(double, double)> esquinas, Map<String, (double, double)> puestos) async => {
+        for (final f in await fuente.fueraDelContorno(sitio, _pares(esquinas), [for (final p in puestos.entries) {'id': p.key, 'lat': p.value.$1, 'lng': p.value.$2}]))
+          (que: '${f['que']}', id: '${f['id']}'),
+      };
+
+  /// Sin [esquinas], el contorno se quita.
+  Future<void> guardarContorno(String sitio, List<(double, double)>? esquinas, String marca) =>
+      fuente.guardarContorno(sitio, esquinas == null ? null : _pares(esquinas), esquinas != null, marca);
+
   /// Cambia un dato y nada más.
   Future<AjustesRonda> ajustar(String sitio, AjustesRonda antes, {bool? encendidas, bool? porPuesto, MetodoRonda? metodo}) async => antes.con(await fuente.ajustar(sitio, {
         if (encendidas != null) 'enabled': encendidas,
@@ -739,6 +793,14 @@ class VistaDatos {
     }
   }
 
+  Future<ContornoVista> _contorno(String sitio) async {
+    try {
+      return await contorno(sitio);
+    } on SinPermiso {
+      return const ContornoVista.sinPermiso();
+    }
+  }
+
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
   /// [deTurno]: quiénes están de turno en el sitio.
   Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
@@ -749,12 +811,13 @@ class VistaDatos {
     final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
     final rondasF = loadPart(_rondas(sitio));
     final marcasF = loadPart(_marcas(sitio));
+    final contornoF = loadPart(_contorno(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
     final fotosF = loadPart(_fotos({...deTurno}));
     // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
     final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
     final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
-    final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF, marcas = await marcasF;
+    final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF, marcas = await marcasF, contorno = await contornoF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
     return (
       ficha: FichaVista(
@@ -772,6 +835,7 @@ class VistaDatos {
         nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
         fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
         marcas: marcas.ok ? marcas.or(const MarcasVista.sinPermiso()) : ya.marcas,
+        contorno: contorno.ok ? contorno.or(const ContornoVista.sinPermiso()) : ya.contorno,
       ),
       fallo: {
         if (mal(reportes)) ParteFicha.reportes,
@@ -779,6 +843,7 @@ class VistaDatos {
         if (mal(rondas)) ParteFicha.ronda,
         if (mal(incidentes)) ParteFicha.incidentes,
         if (mal(marcas)) ParteFicha.marcas,
+        if (mal(contorno)) ParteFicha.contorno,
         if (mal(nombres)) ParteFicha.nombres,
         if (mal(fotos)) ParteFicha.fotos,
       },
@@ -925,6 +990,17 @@ class ServidorVista implements FuenteVista {
   @override
   Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca) =>
       _pedir('save_site_marks', {'p_site': sitio, 'p_marks': marcas, 'p_no_cameras': sinCamaras, 'p_seen': marca});
+
+  @override
+  Future<Fila> contorno(String sitio) async => Fila.from(await _pedir('site_outline_view', {'p_site': sitio}) as Map);
+
+  @override
+  Future<List<Fila>> fueraDelContorno(String sitio, List<List<double>> esquinas, List<Fila> puestos) async =>
+      _filas(await _pedir('site_outline_outside', {'p_site': sitio, 'p_corners': esquinas, 'p_posts': puestos}));
+
+  @override
+  Future<void> guardarContorno(String sitio, List<List<double>>? esquinas, bool activo, String marca) =>
+      _pedir('save_site_outline', {'p_site': sitio, 'p_corners': esquinas, 'p_active': activo, 'p_seen': marca});
 
   /// Un "no" de la base se dice por su nombre; lo demás es una falla, y sigue como llegó.
   Future<Object?> _pedir(String funcion, Fila con) async {
@@ -1121,6 +1197,14 @@ abstract final class Respuesta {
         'heading': rumbo,
         'range_m': alcance ?? (tipo == 'camara' ? 25 : null),
         'active': activa,
+      };
+
+  /// Lo que contesta `site_outline_view`.
+  static Fila contorno({List<(double, double)> esquinas = const [], bool activo = true, bool puede = true, String marca = 'c1'}) => {
+        'puede': puede,
+        'marca': marca,
+        'activo': activo && esquinas.isNotEmpty,
+        'esquinas': [for (final (lat, lng) in esquinas) [lat, lng]],
       };
 
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>

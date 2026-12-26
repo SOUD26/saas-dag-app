@@ -56,6 +56,10 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
     }
   }
 
+  /// Con el recorrido vacío no hay a qué volver.
+  @override
+  bool get dejaDePoner => recorrido.isNotEmpty;
+
   /// Un recorrido vacío empieza poniendo puntos, con el mapa libre.
   @override
   void alEntrar() {
@@ -90,7 +94,7 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   @override
   String get esTope => 'Un sitio puede tener hasta 60 puntos.';
   @override
-  String get esNombre => 'Póngale un nombre de 2 letras o más, para que el guarda sepa cuál es.';
+  String get esIncompleta => 'Póngale un nombre de 2 letras o más, para que el guarda sepa cuál es.';
 
   // ─────────── La lista ───────────
 

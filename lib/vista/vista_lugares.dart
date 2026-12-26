@@ -27,6 +27,14 @@ Map<MarcaEditada, Lugar> marcasEnMaqueta(SitioVista s, List<MarcaEditada> marcas
         if (alEditar(s, m.lugar) case final en?) m: en,
     };
 
+/// Los puestos que no están marcados en el modelo: los que se conocen, por quien está de turno en ellos. Sin nombres: falta alguno y no se sabe
+/// cuál. Nulo: están todos.
+List<String>? puestosSinLugar(SitioVista s) {
+  final marcados = s.modelo?.puestos ?? const <String, Lugar>{};
+  final faltan = {for (final g in s.guardas) if (!marcados.containsKey(g.puesto)) g.puesto}.toList();
+  return faltan.isEmpty && s.puestos <= marcados.length ? null : faltan;
+}
+
 /// Metros al este y al sur del centro del sitio.
 Lugar? metrosDesde(SitioVista s, (double?, double?) p) => switch (p) {
       (final lat?, final lng?) when s.enMapa => ((lng - s.lng!) * _porGrado(s), (s.lat! - lat) * _metrosPorGrado),
