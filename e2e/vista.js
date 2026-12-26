@@ -865,6 +865,13 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     // Sin modelo no se sabe de los puestos ni de lo que tapan los edificios; de las entradas, sí.
     await cambiar(p, { ...conModelo, sitios: [{ ...s, modelo: false }] });
     exigir((await ven()).sur === 'reja', 'sin modelo no contesta por la entrada');
+    // Un sitio dibujado con giro: hacia dónde mira cada una se sigue midiendo desde el norte.
+    const q = await abre(PC);
+    await escena(q, VACIA);
+    await q.evaluate(([m, d]) => { window.escena.modelo('a', m); window.escena.datos(JSON.stringify(d)); }, [JSON.stringify({ ...modelo, origen: { x: 0, z: 0, giro: 1.2 }, puestos: {} }), conModelo]);
+    await quieto(q);
+    const girado = await q.evaluate(() => Object.fromEntries(window.avisos.filter(([k]) => k === 'ven').at(-1)[1].slice(1).map(([id, a, b]) => [id, [...a, ...b].join()])));
+    exigir(girado.sur === 'reja' && girado['de espaldas'] === '' && girado.corta === 'reja' && girado['de lado'] === 'reja', `con el modelo girado ve: ${JSON.stringify(girado)}`);
     // La que se pide otra vez igual no se vuelve a contar.
     const cuantas = () => p.evaluate(() => window.avisos.filter(([q]) => q === 'ven').length), n = await cuantas();
     await cambiar(p, { ...conModelo, carga: 1, sitios: [{ ...s, modelo: false }] });

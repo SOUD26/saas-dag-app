@@ -198,6 +198,21 @@ void main() {
       await cerrarVista(t, e);
     });
 
+    testWidgets('sin ubicación, al supervisor se le dice que avise', (t) async {
+      dar(rol: 'supervisor', lugares: [Respuesta.lugar('s', 'e1', null, null)]);
+      final e = await editar(t);
+      dice(t, ['Este sitio no tiene ubicación guardada, y sin ella un punto no tiene coordenada. Avise a la administración.'], ['Póngala', 'Poner puntos']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('no se pudo leer la ubicación: se dice eso, y no se manda a ponerla', (t) async {
+      dar();
+      Nube.caidas.add('sites');
+      final e = await editar(t);
+      dice(t, ['No se pudo leer la ubicación de este sitio.'], ['no tiene ubicación', 'Póngala', 'Poner puntos']);
+      await cerrarVista(t, e);
+    });
+
     testWidgets('no abrió: lo dice, con Reintentar; una falla no se ve como un recorrido vacío', (t) async {
       dar();
       Nube.caidas.add('rpc/patrol_editor');
