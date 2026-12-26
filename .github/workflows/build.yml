@@ -202,10 +202,24 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
+      # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
+      - name: Fechas de migraciones (las nuevas deben ser posteriores a la última de la rama base)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: ci/revisar-fechas-migraciones.sh "origin/${{ github.base_ref }}"
+
+      # Si solo cambiaron documentos y este trabajo ya pasó hoy con este mismo código, no se repite (ci/ya-paso.sh).
+      - name: ¿Ya pasó con este mismo código?
+        id: ya
+        uses: ./.github/actions/ya-paso
+        with:
+          trabajo: build
+
       # Caché de Gradle: sin ella cada compilación baja todo de Maven Central y, con varias a la vez desde GitHub,
       # Maven responde 429 "Too Many Requests" (2026-12-19 20:58Z: falló build-staging así).
       # Solo la caché: NO se cambia el Java del runner (con actions/setup-java + Temurin 17 el lint de Android falló, 2026-12-20).
       - uses: actions/cache@v4
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         with:
           path: |
             ~/.gradle/caches
@@ -213,13 +227,8 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # Primer paso a propósito: en un PR, si una migración nueva trae fecha vieja, falla aquí con mensaje claro
-      # (antes fallaba recién al fusionar, en staging). Va dentro de `build` porque es el chequeo que la regla exige.
-      - name: Fechas de migraciones (las nuevas deben ser posteriores a la última de la rama base)
-        if: ${{ github.event_name == 'pull_request' }}
-        run: ci/revisar-fechas-migraciones.sh "origin/${{ github.base_ref }}"
-
       - uses: subosito/flutter-action@v2
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         with:
           channel: stable
           # Versión fija: así un Flutter nuevo no rompe el build sin que nadie toque el código.
@@ -243,6 +252,7 @@ jobs:
           echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
 
       - name: Carpetas android y web
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: |
           mkdir -p ci-logs
           flutter --version 2>&1 | tee ci-logs/00-flutter-version.txt
@@ -255,12 +265,15 @@ jobs:
           python3 ci/patch_android.py
 
       - name: Dependencias
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: flutter pub get 2>&1 | tee ci-logs/01-pub-get.txt
 
       - name: Analizar
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: flutter analyze --no-fatal-infos 2>&1 | tee ci-logs/02-analyze.txt
 
       - name: Pruebas
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: |
           # Si todavía no hay pruebas, no falla: lo dice y sigue.
           if [ -d test ] && [ -n "$(find test -name '*_test.dart' -print -quit)" ]; then
@@ -298,22 +311,24 @@ jobs:
       # En los PR también se compila (web y APK release, igual que al publicar, pero sin firma propia ni publicar):
       # antes solo se compilaba al fusionar y una rotura de Android salía recién en la publicación (PR 168, 2026-12-20).
       - name: Compilar web
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: flutter build web --release --pwa-strategy=none --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/03-build-web.txt
 
       - name: Compilar APK
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Lo que las pruebas de Kotlin necesitan de la red se baja ANTES, en sus propios pasos: si la descarga falla, se ve
       # que fue la descarga. Las pruebas corren después sin red (PR 224, 2026-12-24: Maven Central rechazó la descarga y
       # cayeron 34 pruebas). Solo en los PR, igual que las pruebas: al publicar nada de esto corre.
       - name: Android simulado para las pruebas de Kotlin (caché o descarga)
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
         uses: ./.github/actions/android-simulado
 
       # Las librerías se buscan primero en la copia de Maven Central de Google (el mismo guion en los dos pasos: Gradle
       # solo encuentra sin red lo que bajó con las mismas direcciones).
       - name: Librerías de las pruebas de Kotlin
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64:?El runner ya no trae Java 21}" # el mismo Java que el paso siguiente
           cd android
@@ -322,7 +337,7 @@ jobs:
       # Reglas del latido y del carril del pánico, y qué revive un pánico pendiente sin turno (Android simulado). No usa staging.
       # Va después de compilar: usa el gradlew que deja `flutter build`. El registro nombra cada prueba que pasó.
       - name: Pruebas de Kotlin (latido y carril del pánico)
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.ya.outputs.paso != 'true' }}
         run: |
           # Java 21 solo en este paso: el Android simulado (Robolectric) no lee las clases del Java por defecto del runner,
           # que es más nuevo (PR 190). El de compilar no se toca (nota de la caché de Gradle, arriba).
@@ -333,6 +348,14 @@ jobs:
           if ! grep -q ' PASSED$' ../ci-logs/05-kotlin-test.txt; then
             echo "::error::Las pruebas de Kotlin no corrieron en este paso (el registro no nombra ninguna que pasara)."; exit 1
           fi
+
+      # Solo si todo lo de arriba pasó. Después de esto no va nada que corra en un PR, salvo publicar el registro.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}
 
       # Lo compilado se entrega a `publicar`. Si falta un archivo, falla aquí y no se migra ninguna base.
       - uses: actions/upload-artifact@v4
@@ -362,7 +385,7 @@ jobs:
 
       # Si falla (dos corridas empujando a la vez), no deja `build` en rojo: de `build` cuelgan la migración y la publicación.
       - name: Publicar registro en la rama ci-logs
-        if: always()
+        if: ${{ always() && steps.ya.outputs.paso != 'true' }}
         continue-on-error: true
         env:
           LOGS_BRANCH: ${{ github.event_name == 'pull_request' && 'ci-logs-pr' || 'ci-logs' }}

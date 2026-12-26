@@ -48,6 +48,7 @@ jobs:
       - name: La barrera se prueba a sí misma
         run: |
           bash ci/barrera/obligatorios_prueba.sh
+          bash ci/barrera/ya_paso_prueba.sh
           bash ci/barrera/funciones_reescritas_prueba.sh
           bash ci/barrera/candado-condominio-prueba.sh
           bash ci/barrera/publicacion_prueba.sh
