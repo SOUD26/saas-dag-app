@@ -22,7 +22,8 @@ Es un rediseño. Las dos versiones anteriores cayeron por la misma causa: contes
 - Una vencida en espera impide hasta 12 horas que nazca la del otro modo.
 
 ## Función dueña de la regla
-- Para una ronda y una hora, si sigue viva, de quién es y a dónde va su aviso: `private.patrol_round_owner`
+- Para una ronda y una hora, si sigue viva, de quién es, desde cuándo y a dónde va su aviso: `private.patrol_round_owner`
+- Quién tenía o cubría un puesto a una hora: `private.post_people_at`
 
 ## Lo que decidió Isaac
 El 26 de diciembre, en el chat del proyecto:
@@ -45,7 +46,7 @@ El 26 de diciembre, en el chat del proyecto:
 - **En cualquier otro caso:** suena la alerta de la ronda, como hoy, a nombre de quien la tenía al vencer.
 - **El teléfono de quien la tenía está "Sin señales":** espera, como hoy, hasta 12 horas.
 
-Todo lo demás le pregunta: el recordatorio, la alerta, la alarma del guarda, el nombre en el aviso a quien cambia los ajustes y la cancelación. `private.patrol_people` pasa a ser su única lectura de las estancias, para un puesto o para todo el sitio.
+Todo lo demás le pregunta: el recordatorio, la alerta, la alarma del guarda, el nombre en el aviso a quien cambia los ajustes y la cancelación. Quién tenía o cubría un puesto a una hora lo contesta `private.post_people_at`, la única que lee las estancias. Es general: el paso 2 del PR 224 la reutiliza para la alarma y la tarjeta, así no nacen dos.
 
 **"Tener" no es "estar ahí".** La ronda es de quien responde por el puesto. Si Beto sale a la calle a hacerla, sigue siendo suya y la puede leer; si se fue, lo dice la alerta del puesto.
 
@@ -92,7 +93,7 @@ El resto no cambia. Con el "no", las filas de la tabla que dicen "De nadie" term
 
 **`private.patrol_my_round`** da la ronda en curso de quien pregunta, sin mirar los ajustes: la del puesto que tiene o cubre; si no hay, la de todo el sitio, que ven todos sus guardas, como hoy. Si hay una en plazo y otra vencida, la que está en plazo.
 
-**Quien llega con poco tiempo** tiene al menos 10 minutos, una sola vez, como ya pasa por puesto. Lo hace el mismo disparador de hoy, que pasa a escuchar las estancias: así ve igual a quien recibe y a quien cubre, y ya no depende de qué disparador corra primero. Solo mueve el plazo; no escribe de quién es la ronda.
+**Quien la recibe con poco tiempo** tiene al menos 10 minutos, una sola vez, como ya pasa por puesto. Hoy lo hace un disparador dentro del acta de recibir. Pasa al reloj, que antes de juzgar mira desde cuándo es suya: así ve igual a quien recibe, a quien cubre y al guarda al que le pasa sin recibir nada, y recibir un puesto ya no toca las rondas ni puede fallar o esperar por ellas. El reloj corre cada 5 minutos y una lectura se acepta hasta 5 minutos después de vencer, así que nadie pierde lo que lea mientras tanto.
 
 **Un recordatorio a cada dueño.** Hoy es uno por ronda. Si ya salió y la ronda pasó a otro, sale uno para el nuevo.
 
@@ -107,7 +108,7 @@ El resto no cambia. Con el "no", las filas de la tabla que dicen "De nadie" term
 - `private.patrol_tick`: sus dos cancelaciones, su plazo de 15 minutos y su `update` que cambia a quién le toca.
 - `public.set_company_module`: su cancelación de rondas.
 - `private.trg_site_post_deactivate`: su cancelación.
-- `private.trg_patrol_inherit`: que escriba de quién es la ronda, y que escuche las actas.
+- `private.trg_patrol_inherit`: completo, con su disparador en `public.post_handovers`.
 - `private.patrol_schedule_one`: su lectura de `photo_duty`.
 - `public.patrol_guard_state`: su salida temprana con las rondas apagadas y sus tres búsquedas de la ronda.
 - `lib/screens/sites/patrol.dart`: las tres frases que dicen "se cancela sin alerta".
@@ -116,14 +117,14 @@ El resto no cambia. Con el "no", las filas de la tabla que dicen "De nadie" term
 - `public.patrol_rounds`: columnas `method`, `home_post`, `off_by`, `off_at` y `reminded_to`, y el índice `patrol_rounds_one_open_zone_uq` con el modo. `guard_id` queda como para quién nació hasta que se cierra; al cerrar se anota de quién era.
 - `private.patrol_void`: nueva; escribe la cancelación de las que la dueña diga. La llaman `private.patrol_tick` y `public.set_company_module`.
 - `private.patrol_my_round`: nueva.
-- `private.patrol_people`: lee `public.post_stays`, para una hora, y acepta todo el sitio. `private.patrol_my_post` y `private.patrol_can_scan` siguen preguntándole.
+- `private.patrol_people`: le pregunta a `private.post_people_at` en vez de deducirlo. `private.patrol_my_post` y `private.patrol_can_scan` siguen preguntándole.
 - `private.trg_patrol_round_points`: anota también `method` y `home_post`.
 - `private.patrol_schedule`: espera a que cierre la del modo anterior.
 - `private.patrol_notify`, `private.patrol_open_rounds`, `private.patrol_alarm_missed` y `private.patrol_missed_alert`: le preguntan a la dueña. La alarma "Ronda no hecha" no le suena a quien ya no tenía la ronda.
 - `private.patrol_my_missed`: cuenta "dos seguidas" solo por alertas de ronda.
-- `public.post_stays`: el disparador que alarga el plazo. `public.post_handovers` pierde el suyo.
+- `public.post_stays`: solo se lee.
 - `lib/screens/sites/patrol.dart` y `lib/widgets/aviso_ronda_en_curso.dart`: el aviso al apagar o cambiar, y la tarjeta que dice que la ronda sigue.
-- `supabase/tests/una_regla_un_dueno.sql`: la dueña, y en la regla R20 del PR 224, que `private.patrol_people` puede leer las estancias. Las pruebas de rondas que esperan la cancelación, con la regla nueva.
+- `supabase/tests/una_regla_un_dueno.sql`: la dueña, y en la regla R20 del PR 224, que `private.post_people_at` puede leer las estancias. Las pruebas de rondas que esperan la cancelación, con la regla nueva.
 - `docs/guarda-y-rondas.md`, `docs/mapa-de-pantallas.md`, `docs/disenos/vista-editar-recorridos.md`.
 - Las funciones nuevas del esquema `private` no las puede llamar nadie desde fuera.
 
@@ -171,13 +172,18 @@ Se le muestran a Isaac antes de fusionar. Las cuatro primeras cambian a quién l
 - El nombre de quien apagó sale en la alerta; el de quien cambió lo demás queda en la bitácora, como hoy.
 - Al cambiar el modo, las rondas nuevas esperan a que cierre la que está en plazo.
 
+## Límites
+- La estancia usa la hora en que el hecho **entró** a la base. Si Pedro recibe sin señal a las 2:12 y su acta entra a las 2:40, a la hora de vencer el puesto figura vacío. Es como cuenta hoy; se corrige en el paso 2 del PR 224.
+- Quien cubría y se fue callado figura cubriendo hasta que otro reciba o pasen 12 horas. La ronda sigue a su nombre, pero la alerta no se duplica: `private.post_empty` sí sabe que ya no está.
+- Un guarda que marcó "Llegué" en dos sitios figura en los dos, como hoy, y le tocan las rondas de los dos.
+
 ## Lo que no entra aquí
 - Cambiar entre "Validar GPS" y "Solo registrar" vale de inmediato para la ronda en curso, como hoy.
 - A quién se le cuenta una lectura hecha sin señal justo antes de un relevo (`private.patrol_record`): está anotado para el paso 2 del PR 224.
 - Las fotos al azar siguen con `private.photo_duty`: también son del paso 2.
 
 ## Publicación con gente adentro
-Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y `public.post_stays` como aquella: espera poco, suelta y vuelve a intentar. A las rondas en curso les anota el método de su sitio y, como puesto de origen, el suyo o el que su guarda tiene en ese momento; las cerradas quedan sin ellos. No cambia alertas abiertas ni pánico. La app instalada del guarda sigue sirviendo. El aviso necesita la web o el APK nuevos; con la app vieja, la ronda tampoco se cancela.
+Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y `public.post_handovers` como aquella: espera poco, suelta y vuelve a intentar. A las rondas en curso les anota el método de su sitio y, como puesto de origen, el suyo o el que su guarda tiene en ese momento; las cerradas quedan sin ellos. No cambia alertas abiertas ni pánico. La app instalada del guarda sigue sirviendo. El aviso necesita la web o el APK nuevos; con la app vieja, la ronda tampoco se cancela.
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
@@ -196,7 +202,7 @@ Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y
 | C12 | Apagan el módulo o el sitio: se cancela, sin alerta; el módulo de una empresa no toca las rondas de otra | `supabase/tests/apagar_con_ronda.sql` |
 | C13 | Apagadas y con una ronda ya no hecha: el guarda conserva su aviso hasta que se cierre la alerta | `supabase/tests/apagar_con_ronda.sql` |
 | C14 | Guardar solo cada cuánto, plazo o GPS no toca la ronda en curso ni anota que las apagaron | `supabase/tests/apagar_con_ronda.sql` |
-| C15 | Falla si otra función cancela rondas, escribe o deduce de quién es una, o lee las estancias para rondas sin pasar por `private.patrol_people` | `supabase/tests/una_regla_un_dueno.sql` |
+| C15 | Falla si otra función cancela rondas, escribe o deduce de quién es una, o lee las estancias para rondas sin pasar por `private.post_people_at` | `supabase/tests/una_regla_un_dueno.sql` |
 | C16 | Dos conexiones: apagan, o alguien recibe, mientras el reloj cierra. La ronda queda en un solo estado, con el dueño que tenía al vencer, y nadie espera sin fin | `supabase/tests/dos_conexiones/ronda_y_puntos.sh` |
 | C17 | Al publicar, una ronda en curso conserva sus puntos y anota método y puesto de origen; las cerradas no cambian | `supabase/tests/apagar_con_ronda.sql` |
 | C18 | Apagar o cambiar con una ronda en curso muestra el aviso; "Volver" no cambia nada y "Apagar" sí. Sin ronda en curso no sale. Sin señal, no cambia y lo dice | `test/aviso_ronda_en_curso_test.dart` |
@@ -204,4 +210,4 @@ Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y
 | C20 | Las funciones nuevas no las puede llamar nadie desde fuera, y nadie de otra empresa ve una ronda | `supabase/tests/apagar_con_ronda.sql` |
 | C21 | Puesto con horario hasta las 6:00 PM: no nace a las 5:50 una que vence a las 6:20, ni a las 6:05; la que cabe, sí. Puesto de 24 horas sin turnos cargados, y guarda con 20 horas sin turno cargado: siguen naciendo, por puesto y por sitio | `supabase/tests/apagar_con_ronda.sql` |
 | C22 | El recordatorio ya le salió a Beto y la ronda pasa a Pedro: le sale uno a Pedro. A Beto no le vuelve a sonar nada, tampoco "Ronda no hecha" | `supabase/tests/apagar_con_ronda.sql` |
-| C23 | Pedro recibe, o Sahir llega a cubrir, con 3 minutos de plazo: tiene 10, una sola vez. Juan, que ya estaba en el sitio, también cuando la ronda le pasa a él | `supabase/tests/apagar_con_ronda.sql` |
+| C23 | Pedro recibe, o Sahir llega a cubrir, con 3 minutos de plazo: tiene 10, una sola vez. Juan, que ya estaba en el sitio, también cuando la ronda le pasa a él. Lo que lean antes de que el reloj la alargue, cuenta | `supabase/tests/apagar_con_ronda.sql` |
