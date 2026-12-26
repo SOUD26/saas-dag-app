@@ -147,6 +147,40 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('C28: ya lo atiende otra persona: calla con la respuesta, sin esperar a saber quién', (t) async {
+    server();
+    FakeSupabase.answers['rpc/attend_panic'] = (Uri _) {
+      FakeSupabase.answers['panic_events'] = (Uri _) => Completer<Object>().future; // el nombre no llega
+      return false;
+    };
+    await open(t, AppRole.supervisor);
+    await t.tap(button('VOY EN CAMINO'));
+    await settle(t);
+    expect(hushed, greaterThan(0));
+    expect(button('VOY EN CAMINO'), findsNothing);
+    await t.pump(const Duration(seconds: 4));
+    await settle(t);
+    expect(find.text('Ya lo atiende otra persona. La sirena se calló aquí.'), findsWidgets);
+    await t.pump(const Duration(seconds: 30));
+    await finish(t);
+  });
+
+  testWidgets('C28: si la pantalla se cerró mientras avisaba, la respuesta calla igual el teléfono', (t) async {
+    server();
+    final go = Completer<bool>();
+    FakeSupabase.answers['rpc/attend_panic'] = (Uri _) => go.future;
+    await open(t, AppRole.supervisor);
+    await t.tap(button('VOY EN CAMINO'));
+    await settle(t);
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
+    expect(hushed, 0);
+    go.complete(true);
+    await settle(t);
+    expect(hushed, greaterThan(0));
+    await finish(t);
+  });
+
   testWidgets('C32: un error de la base se reintenta solo, con la sirena sonando', (t) async {
     server();
     var n = 0;

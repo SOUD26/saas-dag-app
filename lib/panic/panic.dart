@@ -943,25 +943,27 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       _notice = (id: id, text: words(PanicStep.sending));
     });
     final r = await PanicAnswer.insist(() async => await supabase.rpc('attend_panic', params: {'p_id': id}) as bool);
+    // Primero se calla, aunque la pantalla ya se haya cerrado: el servidor contestó, y lo que sigue es solo el texto.
+    if (r.answer != null) unawaited(NativeAlarm.stopAll());
     if (!mounted) return;
     if (r.answer == null) {
       _answers[id] = r.step;
       _say(e, words(r.step));
       return;
     }
-    _answers.remove(id);
-    if (r.answer == true) {
-      _mine[id] = e;
+    // Deja de ser alarma aquí, aunque la siguiente lectura de la base falle.
+    setState(() {
+      _answers.remove(id);
       _notice = null;
-    } else {
-      final who = await _whoAttends(id);
-      if (!mounted) return;
-      _say(e, who.closed ? words(PanicStep.closed) : words(PanicStep.other, who.name));
-    }
-    // Ya hay respuesta: deja de ser alarma aquí, aunque la siguiente lectura de la base falle.
-    setState(() => _open.removeWhere((x) => x['id'] == id));
-    unawaited(NativeAlarm.stopAll());
+      if (r.answer == true) _mine[id] = e;
+      _open.removeWhere((x) => x['id'] == id);
+    });
     _syncAlarm();
+    if (r.answer == false) {
+      final who = await _whoAttends(id);
+      _say(e, who.closed ? words(PanicStep.closed) : words(PanicStep.other, who.name));
+      if (!mounted) return;
+    }
     await _load();
   }
 
