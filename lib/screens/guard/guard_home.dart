@@ -556,6 +556,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 CircularProgressIndicator(color: gNavy),
                 SizedBox(height: 18),
                 Text('Buscando su ubicación…', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                SizedBox(height: 8),
+                Text('Puede tardar hasta 20 segundos. No cierre la aplicación.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
               ],
             ),
           ),
@@ -1564,7 +1567,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           backgroundColor: gBg,
           extendBody: true,
           body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
-          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, visits: s.visitorControl, docs: s.docs.length),
         ),
       ),
     );

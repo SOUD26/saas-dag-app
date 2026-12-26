@@ -58,7 +58,7 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

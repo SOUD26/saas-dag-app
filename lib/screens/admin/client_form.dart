@@ -17,6 +17,7 @@ import 'admin_ui.dart';
 import 'staff_file.dart';
 import 'staff_form.dart';
 import '../condo/residents_page.dart' show openResidents;
+import '../../util/server_error.dart';
 
 const clientTypes = <String, String>{
   'condominium': 'Condominio',
@@ -153,9 +154,9 @@ class _ClientFormPageState extends State<ClientFormPage> {
       if (!mounted) return;
       toast(context, isNew ? 'Cliente creado. Ahora puede asignarle sus sitios.' : 'Cambios guardados.');
     } on PostgrestException catch (e) {
-      if (mounted) setState(() => _error = e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) setState(() => _error = serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se guardó. Revisa tu conexión.');
+      if (mounted) setState(() => _error = 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -210,9 +211,9 @@ class _ClientFormPageState extends State<ClientFormPage> {
       toast(context, 'Sitios del cliente guardados.');
       await widget.reload();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

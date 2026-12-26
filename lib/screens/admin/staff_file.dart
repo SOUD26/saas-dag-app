@@ -241,8 +241,8 @@ String friendlyDbError(PostgrestException e) {
   }
   if (e.code == '23514') {
     if (m.contains('dpi')) return 'El DPI debe tener 13 dígitos.';
-    if (m.contains('phone')) return 'Revisa los teléfonos: mínimo 8 dígitos.';
-    if (m.contains('dates')) return 'Revisa las fechas: el vencimiento no puede ser antes de la emisión.';
+    if (m.contains('phone')) return 'Revise los teléfonos: mínimo 8 dígitos.';
+    if (m.contains('dates')) return 'Revise las fechas: el vencimiento no puede ser antes de la emisión.';
     return 'Hay un dato con formato inválido.';
   }
   if (e.code == '22007' || e.code == '22008') return 'Hay una fecha inválida.';

@@ -70,7 +70,7 @@ class RoleScreen extends StatelessWidget {
                     const SizedBox(height: 28),
                     Center(
                       child: Text(
-                        'Rol detectado: ${_role.label} · v0.1 de prueba',
+                        'Rol detectado: ${_role.label}',
                         style: const TextStyle(color: AppColors.muted, fontSize: 12),
                       ),
                     ),
@@ -252,7 +252,7 @@ class RolePreviewPicker extends StatelessWidget {
         content: Text(
           r == AppRole.guard || r == AppRole.monitoreo
               ? 'La pantalla del $who funciona con su propia cuenta (turno, GPS, puesto), así que no se puede ver desde '
-                  'la tuya. Para verla: crea un usuario $who en tu empresa y entra con él en una ventana de incógnito '
+                  'la suya. Para verla: cree un usuario $who en su empresa y entre con él en una ventana de incógnito '
                   '(o en el APK para el guarda).'
               : 'La pantalla del $who todavía no existe: es un módulo por construir.',
         ),
@@ -279,7 +279,7 @@ class RolePreviewPicker extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Solo la ves tú. Abre la pantalla de cada rol sin cerrar sesión.',
+            'Solo la ve usted. Abra la pantalla de cada rol sin cerrar sesión.',
             style: TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const SizedBox(height: 16),

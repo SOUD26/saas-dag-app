@@ -8,6 +8,7 @@ import '../../theme.dart';
 import '../admin/staff_file.dart' show isoDate, parseIsoDate;
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
+import '../../util/server_error.dart';
 
 // ───────────────────────── Niveles de alerta ─────────────────────────
 // red = actuar ya · orange = revisar hoy · yellow = revisar cuando se pueda.
@@ -499,12 +500,7 @@ class SiteError implements Exception {
 }
 
 String siteDbError(PostgrestException e) {
-  // Las funciones del servidor responden en español con estos códigos.
-  if (e.code == '22023' || e.code == 'P0001') return e.message;
-  if (e.code == '42501') {
-    return e.message.startsWith('permission denied') ? 'No tienes permiso para hacer esto.' : e.message;
-  }
-  return 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
+  return serverText(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.');
 }
 
 Future<String> saveSite(String? siteId, Map<String, dynamic> payload, {bool submit = false}) async {

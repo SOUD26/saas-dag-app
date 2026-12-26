@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
+import '../../util/server_error.dart';
 
 // Guardas ↔ sitio (tabla guard_sites). Los asigna solo el administrador:
 // desde la ficha del guarda (set_guard_sites) o desde la ficha del sitio (set_site_guards).
@@ -78,10 +78,7 @@ Future<List<_Row>?> _pick(
   );
 }
 
-String _err(Object e) {
-  if (e is PostgrestException) return e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message;
-  return 'No se guardó. Revisa tu conexión.';
-}
+String _err(Object e) => serverText(e, 'No se guardó. Revise su conexión e intente de nuevo.');
 
 /// Desde la ficha del guarda: en qué sitios trabaja y en qué puesto. Devuelve los sitios guardados (null si no guardó).
 Future<Set<String>?> editGuardSites(
@@ -107,7 +104,7 @@ Future<Set<String>?> editGuardSites(
     ];
     posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
   } catch (_) {
-    if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
+    if (context.mounted) toast(context, 'No se pudo cargar la lista. Revise su conexión.');
     return null;
   }
   if (!context.mounted) return null;

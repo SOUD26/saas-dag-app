@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../alerts/alert_live.dart';
 import '../../alerts/coalesced_loader.dart';
@@ -23,6 +22,8 @@ import 'wake.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
 import '../../widgets/load_state.dart';
+import '../../util/server_error.dart';
+import '../../widgets/sign_out.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
 /// alertas de todos los sitios de la empresa y relevo por código.
@@ -324,8 +325,8 @@ class _MonitorHomeState extends State<MonitorHome> {
         toast(
             context,
             r['reason'] == 'sin_permiso'
-                ? 'Tu relevo terminó.'
-                : 'Tu turno ya no está activo.');
+                ? 'Su relevo terminó.'
+                : 'Su turno ya no está activo.');
         await _load();
         return;
       }
@@ -335,8 +336,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  String _err(Object e) =>
-      e is PostgrestException ? e.message : 'Revisa tu conexión.';
+  String _err(Object e) => serverText(e, 'Revise su conexión e intente de nuevo.');
 
   Future<void> _start() async {
     sirenUnlock(); // el navegador deja sonar solo después de un toque
@@ -353,6 +353,41 @@ class _MonitorHomeState extends State<MonitorHome> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Cerrar sesión no termina el turno: la señal deja de salir y a los 5 minutos avisa "Sin monitoreo".
+  Future<void> _signOut() async {
+    if (!_onDuty) return confirmSignOut(context);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Su turno de monitoreo sigue abierto'),
+        content: const Text('Si cierra sesión sin terminarlo y nadie más está de turno, la administración recibirá '
+            'un aviso a los 5 minutos. Si ya terminó de trabajar, toque "Terminar turno y salir".\n\n$kSignOutBody'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Seguir de turno')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'out'), child: const Text('Salir sin terminar')),
+          FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => Navigator.pop(ctx, 'end'),
+              child: const Text('Terminar turno y salir')),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'end') {
+      setState(() => _busy = true);
+      try {
+        await supabase.rpc('monitor_end');
+        _stopTimers();
+      } catch (e) {
+        if (mounted) toast(context, 'No se pudo terminar el turno y su sesión sigue abierta. ${_err(e)}');
+        return;
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    await supabase.auth.signOut();
   }
 
   Future<void> _end() async {
@@ -423,7 +458,7 @@ class _MonitorHomeState extends State<MonitorHome> {
               const SizedBox(height: 12),
               const Text(
                 'Dáselo al supervisor que va a cubrir. Sirve una sola vez y vale 12 horas para usarlo; '
-                'el relevo dura 12 horas desde que lo escriba. Quedará registrado que tú lo generaste.',
+                'el relevo dura 12 horas desde que lo escriba. Quedará registrado que usted lo generó.',
               ),
             ],
           ),
@@ -443,9 +478,8 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  String _hhmm(DateTime? d) => d == null
-      ? ''
-      : timeOf(d);
+  /// Con el día si no es de hoy: un turno abierto desde ayer no puede leerse como de hoy.
+  String _desde(DateTime? d) => d == null ? '' : fmtWhen(d);
 
   Widget _dutyCard() {
     final st = _status;
@@ -473,8 +507,8 @@ class _MonitorHomeState extends State<MonitorHome> {
               Expanded(
                 child: Text(
                   _onDuty
-                      ? 'Estás de turno desde las ${_hhmm(_since)}'
-                      : 'No estás de turno',
+                      ? 'Está de turno desde ${_desde(_since)}'
+                      : 'No está de turno',
                   style: const TextStyle(
                       fontSize: 18, fontWeight: FontWeight.w800),
                 ),
@@ -488,8 +522,8 @@ class _MonitorHomeState extends State<MonitorHome> {
           if (!_onDuty) ...[
             const Text(
               'Al iniciar turno, esta pantalla debe quedar abierta y visible. '
-              'Manda una señal cada minuto y te pedirá confirmar que sigues ahí si no la tocas. '
-              'En una computadora, desactiva el reposo del equipo y deja el sonido activado.',
+              'Mientras esté abierta manda su señal sola, y le pedirá confirmar que sigue ahí si no la toca. '
+              'En una computadora, desactive el reposo del equipo y deje el sonido activado.',
               style: TextStyle(color: AppColors.muted),
             ),
             const SizedBox(height: 12),
@@ -506,7 +540,7 @@ class _MonitorHomeState extends State<MonitorHome> {
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text(
-                  'Sin conexión con el servidor. Si dura más de 2 minutos dejas de contar como de turno.',
+                  'Sin conexión con el servidor. Si dura más de 2 minutos deja de contar como de turno.',
                   style: TextStyle(
                       color: AppColors.danger, fontWeight: FontWeight.w700),
                 ),
@@ -566,14 +600,14 @@ class _MonitorHomeState extends State<MonitorHome> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('No confirmaste tu presencia',
+                const Text('No confirmó su presencia',
                     style: TextStyle(
                         color: Colors.white,
                         fontSize: 18,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 const Text(
-                    'Dejaste de contar como de turno. Vuelve para que el monitoreo siga cubierto.',
+                    'Dejó de contar como de turno. Vuelva para que el monitoreo siga cubierto.',
                     style: TextStyle(color: Colors.white)),
                 const SizedBox(height: 10),
                 FilledButton(
@@ -606,7 +640,7 @@ class _MonitorHomeState extends State<MonitorHome> {
             if (widget.covering && _state.failed)
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text('Tu relevo terminó o no hay conexión.',
+                child: Text('Su relevo terminó o no hay conexión.',
                     textAlign: TextAlign.center),
               ),
             Expanded(child: FirstLoad(load: _state, onRetry: _load)),
@@ -688,7 +722,7 @@ class _MonitorHomeState extends State<MonitorHome> {
               IconButton(
                 tooltip: 'Cerrar sesión',
                 icon: const Icon(Icons.logout_rounded),
-                onPressed: () => supabase.auth.signOut(),
+                onPressed: _signOut,
               ),
           ],
         ),

@@ -8,6 +8,7 @@ import '../../widgets/load_state.dart';
 import '../../widgets/phone.dart';
 import '../../widgets/app_sheet.dart';
 import '../sites/guard_assign.dart' show editGuardSites;
+import '../../util/server_error.dart';
 import 'admin_data.dart';
 import 'admin_sheets.dart';
 import 'admin_ui.dart';
@@ -102,7 +103,7 @@ class _PersonnelViewState extends State<PersonnelView> {
         if (people.isEmpty)
           EmptyState(
             _roleIcon(_role),
-            'Aún no hay ${_rolePlural[_role]!.toLowerCase()}. Crea el primero con "Nuevo usuario".',
+            'Aún no hay ${_rolePlural[_role]!.toLowerCase()}. Cree el primero con "Nuevo usuario".',
           )
         else
           for (final x in people)
@@ -306,9 +307,9 @@ class _AccessBodyState extends State<_AccessBody> {
       toast(context, res.isEmpty ? 'Ya no supervisa ningún sitio.' : 'Supervisa ${res.length} sitio${res.length == 1 ? '' : 's'}.');
       await widget.reload();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -566,7 +567,7 @@ class _AccessBodyState extends State<_AccessBody> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(
               _isSelf
-                  ? 'Esta es tu propia cuenta: no puedes cambiar tus accesos aquí.'
+                  ? 'Esta es su propia cuenta: aquí no puede cambiar sus accesos. Pídalo a otro administrador.'
                   : 'Solo el súper administrador puede cambiar los accesos de un administrador.',
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),

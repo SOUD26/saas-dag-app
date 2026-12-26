@@ -261,11 +261,11 @@ class _StaffFormPageState extends State<StaffFormPage> {
     DateTime? date(String key, TextEditingController c, {bool required = false}) {
       final v = c.text.trim();
       if (v.isEmpty) {
-        if (required) _errs[key] = 'Escribe la fecha (dd/mm/aaaa).';
+        if (required) _errs[key] = 'Escriba la fecha (dd/mm/aaaa).';
         return null;
       }
       final d = parseDmy(v);
-      if (d == null) _errs[key] = 'Fecha inválida. Usa dd/mm/aaaa.';
+      if (d == null) _errs[key] = 'Fecha inválida. Use dd/mm/aaaa.';
       return d;
     }
 
@@ -291,18 +291,18 @@ class _StaffFormPageState extends State<StaffFormPage> {
         }
       }
       if ((_role == 'client' || _role == 'resident') && _clientId == null) {
-        _errs['client'] = 'Elige a qué cliente pertenece.';
+        _errs['client'] = 'Elija a qué cliente pertenece.';
       }
     }
 
     if (!_staff) {
-      need('fullName', _fullName, 'Escribe el nombre completo.');
+      need('fullName', _fullName, 'Escriba el nombre completo.');
       phone('phone', _phone);
       return _errs.isEmpty;
     }
 
-    need('first', _first, 'Escribe los nombres.');
-    need('last', _last, 'Escribe los apellidos.');
+    need('first', _first, 'Escriba los nombres.');
+    need('last', _last, 'Escriba los apellidos.');
     // Solo es obligatorio lo indispensable (nombres, apellidos, teléfono, cuenta). Todo lo demás se puede
     // completar después; lo que falte deja el perfil "incompleto" y avisa al administrador (profile_gaps).
     final dpi = onlyDigits(_dpi.text);
@@ -312,7 +312,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
       final t = todayDate();
       final adult = DateTime(t.year - 18, t.month, t.day);
       if (birth.isAfter(adult)) _errs['birth'] = 'Debe ser mayor de edad.';
-      if (birth.year < 1900) _errs['birth'] = 'Revisa el año.';
+      if (birth.year < 1900) _errs['birth'] = 'Revise el año.';
     }
     phone('phone', _phone, required: true);
     date('hire', _hire);
@@ -322,9 +322,9 @@ class _StaffFormPageState extends State<StaffFormPage> {
     void doc(String key, {bool numberRequired = false}) {
       final e = _docs[key]!;
       if (e.isEmpty) return;
-      if (numberRequired && e.number.text.trim().isEmpty) _errs['$key.number'] = 'Escribe el número.';
+      if (numberRequired && e.number.text.trim().isEmpty) _errs['$key.number'] = 'Escriba el número.';
       final exp = date('$key.expires', e.expires, required: true);
-      if (exp != null && exp.year < 2000) _errs['$key.expires'] = 'Revisa el año.';
+      if (exp != null && exp.year < 2000) _errs['$key.expires'] = 'Revise el año.';
     }
 
     doc(DocKey.dpi);
@@ -479,10 +479,10 @@ class _StaffFormPageState extends State<StaffFormPage> {
       _fail(e.message);
     } on StaffFileError catch (e) {
       _fail(_createdId != null && _isNew
-          ? 'La cuenta ya se creó, pero falta guardar la ficha: ${e.message} Corrige y vuelve a guardar.'
+          ? 'La cuenta ya se creó, pero falta guardar la ficha: ${e.message} Corrija y vuelva a guardar.'
           : e.message);
     } catch (_) {
-      _fail('No se pudo guardar. Revisa tu conexión e intenta de nuevo.');
+      _fail('No se pudo guardar. Revise su conexión e intente de nuevo.');
     }
   }
 
@@ -872,7 +872,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
           labelText: 'DPI (CUI) *',
           hintText: '1234 56789 0101',
           errorText: _errs['dpi'],
-          helperText: warn ? 'Revisa el número: el dígito verificador no cuadra.' : null,
+          helperText: warn ? 'Revise el número: el dígito verificador no cuadra.' : null,
           helperStyle: const TextStyle(color: kWarn),
         ),
       ),

@@ -503,10 +503,10 @@ class SiteDetailsPanel extends StatelessWidget {
             ],
             const SizedBox(height: 10),
             if (posts == 0)
-              const Text('Sin puestos configurados.',
+              const Text('Para asignar guardas, el administrador debe agregar un puesto en la ficha del sitio.',
                   style: TextStyle(color: AppColors.muted))
             else if (duty.isEmpty)
-              const Text('Sin guarda de turno registrado',
+              const Text('Llame al guarda que debía llegar o revise sus turnos.',
                   style: TextStyle(color: kOrange, fontWeight: FontWeight.w700))
             else
               for (final g in duty)
