@@ -168,10 +168,15 @@ void main() {
   });
 
   // Lo que se le prometió al guarda y lo que pide la base cambian juntos: con otro texto o con otra versión, unos aceptarían una cosa y
-  // la base creería otra.
+  // la base creería otra. El texto está copiado del diseño (docs/disenos/ubicacion-real-del-guarda.md): el CI borra los documentos antes
+  // de probar.
   test('C540 el texto es el del diseño aprobado, y su versión la que pide la base', () {
-    final diseno = File('docs/disenos/ubicacion-real-del-guarda.md').readAsStringSync();
-    expect(diseno, contains('"**Su teléfono guarda por dónde camina.** $kTrackNoticeText"'));
+    const texto = 'Desde que recibe el puesto hasta que lo entrega se guarda su ubicación cada 3 minutos. '
+    'En las rondas, o si sale del sitio, cada 20 segundos. También se guarda si tenía internet o lo apagó, cuánta señal había y su '
+    'compañía telefónica. Lo ven su supervisor, monitoreo y la administración. A los 90 días se borra, o cuando cierre el caso si hay '
+    'uno abierto. Queda un resumen de las zonas, sin su nombre. Si su horario ya terminó, fuera del sitio no se guarda nada, aunque no '
+    'haya entregado. Fuera del turno, tampoco.';
+    expect(kTrackNoticeText, texto);
     final limites = [
       for (final f in Directory('supabase/migrations').listSync().whereType<File>())
         if (RegExp(r'function private\.track_limits\(\s*out notice_version integer,.*?\$\$\s*select (\d+),', dotAll: true)
