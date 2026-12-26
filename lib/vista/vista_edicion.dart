@@ -84,6 +84,8 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   @override
   String get losQueEdita => 'el recorrido';
   @override
+  String get comoQueda => 'Verá el recorrido como está ahora en la base.';
+  @override
   String sePierden(int cuantos) => cuantos == 1 ? 'Se pierde el punto que cambió.' : 'Se pierden los $cuantos puntos que cambió.';
   @override
   String get esTope => 'Un sitio puede tener hasta 60 puntos.';

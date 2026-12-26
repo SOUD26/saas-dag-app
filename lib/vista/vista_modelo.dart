@@ -38,16 +38,6 @@ enum TipoMarca {
   final Color color;
 }
 
-/// Una entrada o una cámara, en el orden en que la escena las numera.
-class MarcaSitio {
-  const MarcaSitio(this.tipo, this.nombre, this.ve);
-  final TipoMarca tipo;
-  final String nombre;
-
-  /// De una cámara, lo que alcanza a ver. De una entrada, la cámara que la ve.
-  final List<String> ve;
-}
-
 /// Un lugar del sitio en metros: al este y al sur.
 typedef Lugar = (double, double);
 
@@ -116,8 +106,6 @@ class MuestraSitio {
 class ModeloSitio {
   const ModeloSitio._({
     required this.escena,
-    required this.marcas,
-    required this.sinCamaras,
     required this.puestos,
     required this.zonas,
     required this.plano,
@@ -130,10 +118,6 @@ class ModeloSitio {
 
   /// Lo que se le manda a la escena: el modelo reescrito, solo con lo que aquí se entendió. No lleva lo de muestra.
   final String escena;
-  final List<MarcaSitio> marcas;
-
-  /// El modelo dice que no hay. No es lo mismo que no haberlas marcado.
-  final bool sinCamaras;
   final Set<String> puestos;
 
   /// Los nombres de sus zonas, en el orden en que se recorren.
@@ -147,15 +131,9 @@ class ModeloSitio {
   /// Nulo fuera de la empresa Demo.
   final MuestraSitio? muestra;
 
-  bool get conCamaras => marcas.any((m) => m.tipo == TipoMarca.camara);
-
-  /// La cámara que mira a ese puesto. Nulo: ninguna.
-  String? camaraDe(String puesto) {
-    final n = [for (final m in marcas) if (m.tipo == TipoMarca.camara && m.ve.contains(puesto)) m.nombre];
-    return n.isEmpty ? null : n.join(', ');
-  }
-
   /// Lo de `muestra` solo se lee si el sitio es de la empresa Demo ([demo]); en otra ni se mira, aunque venga y esté mal escrito.
+  ///
+  /// Las entradas y cámaras no vienen aquí: las guarda la base (`site_marks`). Un modelo que todavía las traiga se abre igual, y no se leen.
   ///
   /// Nulo si el sitio no tiene modelo. Lanza [ModeloMalo] si tiene uno que no se puede dibujar entero: a medias engañaría.
   static ModeloSitio? leer(Object? crudo, {required bool demo}) {
@@ -239,7 +217,6 @@ class _Lector {
       return [_medida(l[0], 'calles'), _camino(l[1], 'calles')];
     }
 
-    final marcas = _cada(m['marcas'], 'marcas', _marca);
     final puestos = {
       for (final p in _mapa(m['puestos'] ?? const {}, 'puestos').entries)
         _texto(p.key, 'puestos'): () {
@@ -253,8 +230,6 @@ class _Lector {
     ];
     final medidas = _mapa(m['medidas'] ?? const {}, 'medidas');
     final puente = m['puente'] == null ? null : _mapa(m['puente'], 'puente');
-    final sinCamaras = switch (m['camaras']) { null => false, 'no tiene' => true, _ => _mal('camaras') };
-    if (sinCamaras && marcas.any((x) => x.$1.tipo == TipoMarca.camara)) _mal('camaras');
     final zonas = _cada(m['zonas'], 'zonas', (p) {
       final l = _lista(p, 'zonas', son: 5);
       return [_texto(l[0], 'zonas'), ..._en(l[1], l[2], 'zonas'), _medida(l[3], 'zonas'), _medida(l[4], 'zonas')];
@@ -323,8 +298,6 @@ class _Lector {
           _giro(l.elementAtOrNull(7), 'piezas'),
         ];
       }),
-      'marcas': [for (final x in marcas) x.$2],
-      'sinCamaras': sinCamaras,
       'puestos': puestos,
       'rutas': rutas,
       'credito': _siHay(m['credito'], 'credito'),
@@ -332,8 +305,6 @@ class _Lector {
     };
     return ModeloSitio._(
       escena: jsonEncode(escena),
-      marcas: [for (final x in marcas) x.$1],
-      sinCamaras: sinCamaras,
       puestos: {...puestos.keys},
       zonas: {for (final z in zonas) z.first as String},
       plano: _plano(escena),
@@ -349,22 +320,6 @@ class _Lector {
       fuente: _siHay(m['fuente'], 'fuente', kTopeNota),
       toque: _siHay(m['toque'], 'toque'),
       muestra: !demo || m['muestra'] == null ? null : _muestra(_mapa(m['muestra'], 'muestra')),
-    );
-  }
-
-  (MarcaSitio, Map<String, Object?>) _marca(Object? p) {
-    final q = _mapa(p, 'marcas'), en = _en(q['x'], q['z'], 'marcas');
-    final tipo = TipoMarca.values.asNameMap()[q['tipo']] ?? _mal('marcas: tipo'), nombre = _texto(q['nombre'], 'marcas');
-    return (
-      MarcaSitio(tipo, nombre, [for (final v in _lista(q['ve'], 'marcas')) _texto(v, 'marcas')]),
-      {
-        'tipo': tipo.name,
-        'nombre': nombre,
-        'x': en[0],
-        'z': en[1],
-        'mira': _giro(q['mira'], 'marcas'),
-        'alcance': tipo == TipoMarca.camara ? _n(q['alcance'], 'marcas', 1, 500) : null,
-      },
     );
   }
 

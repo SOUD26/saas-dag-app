@@ -76,11 +76,11 @@ void main() {
   });
 
   test('C124 editar recorridos: salen las tres suyas, y ninguna otra que escriba', () async {
-    for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings']) {
+    for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings', 'site_marks_view', 'save_site_marks']) {
       await pasa('POST', '$rest/rpc/$f');
       await corta('GET', '$rest/rpc/$f');
     }
-    for (final f in ['patrol_point_locate', 'patrol_regenerate_code', 'patrol_record', 'save_site_survey', 'save_patrol_points_todos']) {
+    for (final f in ['patrol_point_locate', 'patrol_regenerate_code', 'patrol_record', 'save_site_survey', 'save_patrol_points_todos', 'save_site_marks_todos']) {
       await corta('POST', '$rest/rpc/$f');
     }
     for (final m in ['POST', 'PATCH', 'PUT', 'DELETE']) {

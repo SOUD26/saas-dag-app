@@ -75,6 +75,7 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
 
   String get dondeQuedo; // "Guardado. ..."
   String get losQueEdita; // "el recorrido"
+  String get comoQueda; // si se descarta lo propio
   String sePierden(int cuantos);
   String get esTope;
   String get esNombre;
@@ -339,7 +340,7 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   }
 
   void descartarLoMio() => preguntar(Pregunta(
-        cambios == 0 ? 'Verá $losQueEdita como está ahora en la base.' : sePierden(cambios),
+        cambios == 0 ? comoQueda : sePierden(cambios),
         'Descartar',
         'Cancelar',
         () {

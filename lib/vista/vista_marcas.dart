@@ -26,8 +26,8 @@ class MarcaEditada extends Puesta<MarcaEditada> {
   final double? alcance;
   bool get esCamara => tipo == TipoMarca.camara;
 
-  /// "Hacia el noreste".
-  String get haciaDonde => 'Hacia ${_vientos[(rumbo / 45).round() % 8]}';
+  /// "Hacia el noreste": a donde apunta lo que se ve en el mapa. El rumbo de una puerta mira hacia adentro; la flecha de una salida, hacia afuera.
+  String get haciaDonde => 'Hacia ${_vientos[((rumbo + (tipo == TipoMarca.salida ? 180 : 0)) / 45).round() % 8]}';
   static const _vientos = ['el norte', 'el noreste', 'el este', 'el sureste', 'el sur', 'el suroeste', 'el oeste', 'el noroeste'];
 
   @override
