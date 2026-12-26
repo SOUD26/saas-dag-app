@@ -54,14 +54,16 @@ El tiempo de la ronda se parte en tramos, de una lectura buena a la siguiente, s
 
 | Tramo | Dónde pudo estar |
 |---|---|
-| 90 segundos o menos, y las dos lecturas con margen de 12 m o menos | En la línea: **línea segura** |
-| 90 segundos o menos, y alguna con margen de 12 a 40 m | En la franja de 10 metros más el margen mayor |
+| Una lectura detrás de otra: 30 segundos o menos (`read_s` y media) | En la línea, si las dos tienen margen de 12 m o menos: **línea segura**. Si alguna tiene de 12 a 40, en la franja de 10 metros más el margen mayor |
+| De 30 a 90 segundos: faltaron una, dos o tres | La misma línea segura o franja, **y además** hasta donde alcanzó a ir y llegar, como en más de 90 segundos |
 | Quieto: el teléfono venía siguiendo y ya llevaba quieto lo que dice `still_s` (2 minutos de lecturas a 25 metros o menos), y la que sigue llega antes de 4 minutos, a 25 metros o menos y sin ninguna mala en medio | Ahí mismo: línea segura si las dos tienen margen de 12 m o menos; si no, la franja |
-| Cualquier otro | Hasta donde alcanzó a ir y llegar en ese tiempo, al paso máximo, más 20 metros por el error. Si el tramo empezó antes de abrirse la ronda, solo cuenta lo que alcanzó después |
+| Más de 90 segundos | Hasta donde alcanzó a ir y llegar en ese tiempo, al paso máximo, más 20 metros por el error. Si el tramo empezó antes de abrirse la ronda, solo cuenta lo que alcanzó después |
 | Con una lectura en una sola punta (no hay buena antes de abrir, o no hay después de la última) | Lo que alcanzó desde esa punta |
-| Entre las dos puntas fue más rápido que el paso máximo, o no hay ninguna lectura buena | En cualquier parte |
+| Más de 30 segundos, y entre las dos puntas fue más rápido que el paso máximo; o no hay ninguna lectura buena | En cualquier parte |
 
-**El paso máximo** es 2 metros por segundo, o vez y cuarto lo más rápido que se le vio en esa ronda en tramos de 90 segundos o menos: si va en bicicleta, su hueco alcanza más.
+**La línea prueba dónde pasó; dónde no pasó lo dice siempre el alcance.** Si faltan dos lecturas al doblar una esquina, la recta corta por dentro: prueba la recta, y la esquina queda en "no se sabe".
+
+Las filas se leen en orden, y la de quieto va primero. **El paso máximo** es 2 metros por segundo, o vez y cuarto lo más rápido que se le vio en esa ronda en tramos de 90 segundos o menos: si va en bicicleta, su hueco alcanza más.
 
 **Quién caminó.** Cada persona con el puesto durante la ronda tiene sus tramos, desde que recibió o se abrió la ronda, y nunca se unen con los de otra. Si un punto lo leyó alguien sin lecturas en esa ronda (un supervisor que cubre, un teléfono viejo, el aviso sin aceptar), esa persona pudo estar en cualquier parte. También si hubo un rato sin nadie en el puesto. "No pasó" pide que ninguna haya podido llegar.
 
@@ -87,10 +89,11 @@ Dos pasadas en la misma ronda cuentan una, y diez minutos parado también. Donde
 | El teléfono empieza a seguir con el latido, 0 a 3 min tarde | Los primeros 100 m rayados; el resto normal |
 | Sin ubicación buena los primeros o los últimos 3 minutos y medio | Ese pedazo rayado; el resto normal |
 | Bicicleta a 4 m/s, con un hueco de 100 segundos | Todo el tramo del hueco rayado; donde se le vio, normal |
+| Faltan 1, 2, 3 o 4 lecturas seguidas al doblar una esquina, siempre ahí | De 1 a 11 pedazos rayados en la esquina; el resto normal |
 | Batería baja, solo el latido | Todo rayado |
 | El GPS falla siempre en un tramo | Ese tramo rayado |
 | Una calle lateral con 15 de 45, sitio grande, error de 0, 4 y 8 m | La vuelta normal y la lateral poco |
-| Igual, con 12 m de error (unos 18 de margen, que el diseño ya no acepta como línea segura) | La vuelta normal; la lateral poco en 8 de 9 pedazos |
+| Igual, con 12 m de error (unos 18 de margen, que el diseño ya no acepta como línea segura) | La vuelta normal y la lateral poco |
 | En casi todo el sitio se ven 15 de 45 por GPS malo; una calle descuidada tiene 10 de 45, sabidas | Lo visto a medias, rayado; la descuidada, poco |
 
 | La misma lateral en un sitio de un tercio del tamaño (40 m de calle), 8 m de error | La vuelta normal; de tres pedazos, uno poco, uno rayado y uno normal: tan cerca de la vuelta no se distinguen |
@@ -116,7 +119,7 @@ Los mismos tres niveles, límites y 30 días que ya usa la ficha del guarda (dis
 Por cuadro: su centro, su nivel, cuántas lecturas o cuántas rondas pasaron y de cuántas no se sabe, y la última vez que se sabe que pasó una. **Ni guardas, ni horas de cada lectura, ni caminos.** Las lecturas de después de entregar no cuentan, aunque todavía no se hayan borrado (C543 del PR 265).
 
 ### Cuánto tarda
-Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, 8 rondas al día en cada puesto. Internet y GPS, 30 días: 0.1 s. Calientes y frías, 7 días y unas 280 rondas: 1.2 s si una de cada seis tiene un hueco, y 2.3 s si lo tienen todas, de más de tres minutos. Con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Los cuadros se calculan solo dentro del corte de la capa. Se pide al encenderla, dice "Buscando…" y no se repite cada minuto. No se guarda una copia aparte.
+Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, 8 rondas al día en cada puesto. Internet y GPS, 30 días: 0.1 s. Calientes y frías, 7 días y unas 280 rondas: 1.6 s si una de cada seis tiene un hueco largo, y 3 s si lo tienen todas, de más de tres minutos; en las dos, además, faltan lecturas sueltas. Con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Los cuadros se calculan solo dentro del corte de la capa. Se pide al encenderla, dice "Buscando…" y no se repite cada minuto. No se guarda una copia aparte.
 
 ## Cómo se ve
 Igual a la muestra. Un botón **Capas** sobre el mapa del sitio abre la lista con un interruptor por capa. Cámaras se enciende sola o junto con otra; las otras tres pintan las calles y va una a la vez.
@@ -172,9 +175,9 @@ Migración y vista en la misma publicación, en ese orden. Una vista vieja abier
 |---|---|---|
 | C401 | Una ronda que pasa dos veces por un cuadro cuenta una; tres rondas, tres. Un guarda parado 10 minutos, una, y nada alrededor queda en "no se sabe" | `supabase/tests/vista_capas.sql` |
 | C402 | Dos lecturas a 25 metros: los cuadros de en medio también cuentan; a 9 metros del centro cuenta y a 11 no, también en la fila de arriba. Entre el guarda y su relevo, no se unen | `supabase/tests/vista_capas.sql` |
-| C403 | Hueco de 91 segundos, falso, flojo o sin ubicación: "no se sabe" hasta donde alcanzó, y "no pasó" justo fuera. Con margen de 12 m es línea segura; de 13, "no se sabe" en la franja | `supabase/tests/vista_capas.sql` |
+| C403 | 30 segundos: la línea sola. 31 y 90: la línea y además "no se sabe" hasta donde alcanzó. 91: solo lo segundo. Hueco falso, flojo o sin ubicación: "no se sabe" hasta donde alcanzó, y "no pasó" justo fuera. Con margen de 12 m es línea segura; de 13, "no se sabe" en la franja | `supabase/tests/vista_capas.sql` |
 | C404 | Las orillas: la orden de seguir que llega 1, 2 y 3 minutos tarde, 3 minutos y medio sin GPS al salir y al terminar, sin ninguna lectura antes de abrir, y relevo a media ronda. Lo que pudo alcanzar, "no se sabe" | `supabase/tests/vista_capas.sql` |
-| C428 | Ningún rato sin respuesta: en cada ronda de la prueba, los tramos de cada persona suman exactamente el tiempo de la ronda; al quitar una lectura cualquiera, ningún cuadro pasa de "pasó" o "no se sabe" a "no pasó" | `supabase/tests/vista_capas.sql` |
+| C428 | Ningún rato sin respuesta: en cada ronda de la prueba, los tramos de cada persona suman exactamente el tiempo de la ronda; al quitar una, dos o tres lecturas seguidas, en cualquier lugar y también en una esquina, ningún cuadro pasa de "pasó" o "no se sabe" a "no pasó". Con el paso máximo fijo, porque quitar la más rápida lo baja | `supabase/tests/vista_capas.sql` |
 | C429 | Más rápido que el paso máximo: "no se sabe" en todo. En bicicleta a 4 m/s, el hueco alcanza según su paso y no sale "nadie" donde pasó | `supabase/tests/vista_capas.sql` |
 | C430 | Ida y vuelta por una calle entre dos latidos, con batería baja: "no se sabe". Quieto de verdad, siguiendo y con 2 minutos quieto: ahí mismo, y nada alrededor en "no se sabe". Quieto con margen de 13 m: la franja | `supabase/tests/vista_capas.sql` |
 | C405 | 7 días cortan a la medianoche de `private.photo_tz`; la ronda de 11:50 PM a 12:10 AM entra entera por el día en que se abrió | `supabase/tests/vista_capas.sql` |
